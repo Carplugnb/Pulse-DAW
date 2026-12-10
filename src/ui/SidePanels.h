@@ -1,0 +1,405 @@
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "../engine/PluginCatalog.h"
+#include "../engine/Session.h"
+#include "Widgets.h"
+
+namespace pd
+{
+
+/** 브라우저 (Logic의 Browser): 악기 · 이펙트 목록.
+    톡 누르면 선택한 트랙에 넣고, 오른쪽 + 를 누르면 그 악기로 새 트랙을 만든다. */
+class BrowserPanel : public juce::Component, private juce::ListBoxModel
+{
+public:
+    explicit BrowserPanel (Session& s) : session_ (s)
+    {
+        for (auto* b : { &instruments_, &effects_ })
+        {
+            addAndMakeVisible (*b);
+            b->setRadioGroupId (4001);
+            b->setClickingTogglesState (true);
+            b->setWantsKeyboardFocus (false);
+            b->onClick = [this] { rebuildRows(); };
+        }
+        instruments_.setToggleState (true, juce::dontSendNotification);
+
+        addAndMakeVisible (list_);
+        list_.setModel (this);
+        list_.setRowHeight (52);
+        list_.setColour (juce::ListBox::backgroundColourId, theme::white);
+        list_.setOutlineThickness (0);
+        rebuildRows();
+    }
+
+    /** 이펙트를 넣었을 때 (Plug-ins 영역을 열 수 있게). */
+    std::function<void()> onEffectAdded;
+
+    struct Row
+    {
+        bool header = false;
+        juce::String title, subtitle;
+        std::function<void()> apply, addTrack;
+    };
+
+    int numRows() const { return (int) rows_.size(); }
+    const Row& row (int i) const { return rows_[(size_t) i]; }
+    void showInstruments (bool instruments)
+    {
+        (instruments ? instruments_ : effects_).setToggleState (true, juce::sendNotificationSync);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::white);
+        g.setColour (theme::ink);
+        g.fillRect (getWidth() - 2, 0, 2, getHeight());
+        g.setFont (theme::font (17.0f, true));
+        g.drawText (juce::String::fromUTF8 ("브라우저"), getLocalBounds().reduced (14, 0).removeFromTop (42), juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().withTrimmedRight (2).reduced (10, 0);
+        r.removeFromTop (42);
+        auto tabs = r.removeFromTop (40);
+        instruments_.setBounds (tabs.removeFromLeft (tabs.getWidth() / 2 - 3));
+        tabs.removeFromLeft (6);
+        effects_.setBounds (tabs);
+        r.removeFromTop (8);
+        list_.setBounds (r);
+    }
+
+private:
+    void rebuildRows()
+    {
+        rows_.clear();
+
+        if (instruments_.getToggleState())
+        {
+            rows_.push_back ({ true, juce::String::fromUTF8 ("내장 신스 · 4OSC"), {}, {}, {} });
+            for (int i = 0; i < numPresets; ++i)
+            {
+                const auto p = (InstrumentPreset) i;
+                rows_.push_back ({ false, presetName (p), "Tracktion 4OSC",
+                                   [this, p]
+                                   {
+                                       if (auto* t = session_.selectedTrack())
+                                       {
+                                           session_.applyPreset (*t, p);
+                                       }
+                                   },
+                                   [this, p] { session_.addInstrumentTrack (p); } });
+            }
+
+            rows_.push_back ({ true, juce::String::fromUTF8 ("Windows VST3 (브리지)"), {}, {}, {} });
+            rows_.push_back ({ false, juce::String::fromUTF8 ("준비 중"), juce::String::fromUTF8 ("Wine 브리지로 불러올 예정"), {}, {} });
+        }
+        else
+        {
+            juce::String lastCategory;
+            for (const auto& e : builtInEffects())
+            {
+                const auto cat = juce::String::fromUTF8 (e.category);
+                if (cat != lastCategory)
+                {
+                    rows_.push_back ({ true, cat, {}, {}, {} });
+                    lastCategory = cat;
+                }
+
+                rows_.push_back ({ false, e.name, e.source,
+                                   [this, type = juce::String (e.type)]
+                                   {
+                                       if (auto* t = session_.selectedTrack())
+                                           if (session_.addEffect (*t, type) != nullptr && onEffectAdded)
+                                               onEffectAdded();
+                                   },
+                                   {} });
+            }
+        }
+
+        list_.updateContent();
+        list_.repaint();
+    }
+
+    int getNumRows() override { return (int) rows_.size(); }
+
+    void paintListBoxItem (int index, juce::Graphics& g, int width, int height, bool) override
+    {
+        if (! juce::isPositiveAndBelow (index, (int) rows_.size()))
+            return;
+
+        const auto& r = rows_[(size_t) index];
+        if (r.header)
+        {
+            g.setColour (theme::mute);
+            g.setFont (theme::font (12.5f, true));
+            g.drawText (r.title, 4, height - 22, width - 8, 18, juce::Justification::bottomLeft);
+            return;
+        }
+
+        auto area = juce::Rectangle<int> (width, height).reduced (2, 3).withTrimmedRight (3).withTrimmedBottom (2);
+        const auto hovered = index == hoverRow_;
+        theme::drawCard (g, area.toFloat(), hovered ? theme::lime : theme::white, 10.0f, { 0.0f, hovered ? 3.0f : 0.0f });
+
+        auto text = area.reduced (12, 6);
+        if (r.addTrack != nullptr)
+        {
+            const auto plus = text.removeFromRight (30).toFloat().withSizeKeepingCentre (26.0f, 26.0f);
+            theme::drawCard (g, plus, theme::white, 13.0f, {});
+            g.setColour (theme::ink);
+            g.fillRect (plus.withSizeKeepingCentre (12.0f, 2.0f));
+            g.fillRect (plus.withSizeKeepingCentre (2.0f, 12.0f));
+        }
+
+        g.setColour (theme::ink);
+        g.setFont (theme::font (15.0f, true));
+        g.drawText (r.title, text.removeFromTop (text.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
+        g.setColour (theme::mute);
+        g.setFont (theme::pixel (10.0f));
+        g.drawText (r.subtitle, text, juce::Justification::topLeft, true);
+    }
+
+    void listBoxItemClicked (int index, const juce::MouseEvent& e) override
+    {
+        if (! juce::isPositiveAndBelow (index, (int) rows_.size()) || rows_[(size_t) index].header)
+            return;
+
+        const auto& r = rows_[(size_t) index];
+        const auto onPlus = r.addTrack != nullptr && e.x > list_.getVisibleRowWidth() - 48;
+        if (onPlus)
+            r.addTrack();
+        else if (r.apply != nullptr)
+            r.apply();
+
+        hoverRow_ = index;
+        list_.repaint();
+    }
+
+    Session& session_;
+    juce::TextButton instruments_ { juce::String::fromUTF8 ("악기") }, effects_ { juce::String::fromUTF8 ("이펙트") };
+    juce::ListBox list_;
+    std::vector<Row> rows_;
+    int hoverRow_ = -1;
+};
+
+/** 인스펙터 (Logic의 Inspector): 선택한 트랙과 클립의 설정. */
+class InspectorPanel : public juce::Component, private Session::Listener, private juce::Timer
+{
+public:
+    explicit InspectorPanel (Session& s) : session_ (s)
+    {
+        addAndMakeVisible (trackName_);
+        trackName_.setFont (theme::font (15.0f, true));
+        trackName_.setIndents (10, 6);
+        trackName_.onReturnKey = [this] { commitName(); };
+        trackName_.onFocusLost = [this] { commitName(); };
+
+        for (int i = 0; i < 8; ++i)
+        {
+            auto* b = swatches_.add (new juce::TextButton());
+            addAndMakeVisible (b);
+            b->setColour (juce::TextButton::buttonColourId, trackPaletteColour (i));
+            b->setWantsKeyboardFocus (false);
+            b->onClick = [this, i]
+            {
+                if (auto* t = session_.selectedTrack())
+                {
+                    session_.undoManager().beginNewTransaction ("Track colour");
+                    t->setColour (trackPaletteColour (i));
+                }
+            };
+        }
+
+        for (auto* sl : { &volume_, &pan_ })
+        {
+            addAndMakeVisible (*sl);
+            sl->setSliderStyle (juce::Slider::LinearHorizontal);
+            sl->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
+            sl->setWantsKeyboardFocus (false);
+        }
+        volume_.setRange (-60.0, 6.0, 0.1);
+        volume_.setSkewFactorFromMidPoint (-12.0);
+        volume_.setTextValueSuffix (" dB");
+        volume_.setDoubleClickReturnValue (true, 0.0);
+        pan_.setRange (-1.0, 1.0, 0.01);
+        pan_.setDoubleClickReturnValue (true, 0.0);
+        volume_.onDragStart = [this] { firstVolume_ = true; };
+        pan_.onDragStart = [this] { firstPan_ = true; };
+        volume_.onValueChange = [this] { if (auto* t = session_.selectedTrack()) session_.setVolumeDb (*t, (float) volume_.getValue(), std::exchange (firstVolume_, false)); };
+        pan_.onValueChange = [this] { if (auto* t = session_.selectedTrack()) session_.setPan (*t, (float) pan_.getValue(), std::exchange (firstPan_, false)); };
+
+        const std::pair<juce::TextButton*, int> transpose[] = { { &octDown_, -12 }, { &semiDown_, -1 }, { &semiUp_, 1 }, { &octUp_, 12 } };
+        for (auto [b, st] : transpose)
+        {
+            addAndMakeVisible (*b);
+            b->setWantsKeyboardFocus (false);
+            b->onClick = [this, st = st] { transposeClip (st); };
+        }
+
+        for (auto* b : { &shorter_, &longer_ })
+        {
+            addAndMakeVisible (*b);
+            b->setWantsKeyboardFocus (false);
+        }
+        shorter_.onClick = [this] { resizeClip (-4.0); };
+        longer_.onClick = [this] { resizeClip (4.0); };
+
+        session_.addListener (this);
+        refresh();
+        startTimerHz (5);
+    }
+
+    ~InspectorPanel() override { session_.removeListener (this); }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::white);
+        g.setColour (theme::ink);
+        g.fillRect (getWidth() - 2, 0, 2, getHeight());
+
+        g.setFont (theme::font (17.0f, true));
+        g.drawText (juce::String::fromUTF8 ("인스펙터"), getLocalBounds().reduced (14, 0).removeFromTop (42), juce::Justification::centredLeft);
+
+        const auto label = [&] (juce::Rectangle<int> r, const char* text)
+        {
+            g.setColour (theme::mute);
+            g.setFont (theme::font (12.5f, true));
+            g.drawText (juce::String::fromUTF8 (text), r, juce::Justification::bottomLeft);
+        };
+
+        label (trackLabel_, "트랙");
+        label (clipLabel_, "클립");
+
+        g.setColour (theme::ink);
+        g.setFont (theme::font (13.0f));
+        g.drawText (juce::String::fromUTF8 ("볼륨"), volume_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
+        g.drawText (juce::String::fromUTF8 ("팬"), pan_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
+
+        auto* clip = session_.selectedClip();
+        auto info = clipInfo_;
+        g.setFont (theme::font (14.0f, true));
+        if (clip != nullptr)
+        {
+            g.drawText (clip->getName(), info.removeFromTop (22), juce::Justification::centredLeft, true);
+            g.setFont (theme::pixel (11.0f));
+            g.setColour (theme::mute);
+            g.drawText ("BAR " + juce::String (session_.clipStartBeat (*clip) / 4.0 + 1.0, 2) + "  LEN "
+                            + juce::String (session_.clipLengthBeats (*clip) / 4.0, 2) + " BAR  NOTES "
+                            + juce::String (clip->getSequence().getNumNotes()),
+                        info, juce::Justification::centredLeft, true);
+        }
+        else
+        {
+            g.setColour (theme::mute);
+            g.setFont (theme::font (13.0f));
+            g.drawText (juce::String::fromUTF8 ("클립을 고르면 여기서 바꿀 수 있어요."), clipInfo_, juce::Justification::centredLeft, true);
+        }
+        g.setColour (theme::ink);
+        g.setFont (theme::font (12.5f));
+        g.drawText (juce::String::fromUTF8 ("음 옮기기"), transposeLabel_, juce::Justification::centredLeft);
+        g.drawText (juce::String::fromUTF8 ("길이"), lengthLabel_, juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().withTrimmedRight (2).reduced (14, 0);
+        r.removeFromTop (42);
+        trackLabel_ = r.removeFromTop (22);
+        trackName_.setBounds (r.removeFromTop (40));
+        r.removeFromTop (8);
+        auto sw = r.removeFromTop (30);
+        const auto swW = juce::jmin (34, (sw.getWidth() - 7 * 4) / 8);
+        for (auto* b : swatches_)
+        {
+            b->setBounds (sw.removeFromLeft (swW));
+            sw.removeFromLeft (4);
+        }
+        r.removeFromTop (10);
+        volume_.setBounds (r.removeFromTop (34).withTrimmedLeft (44));
+        pan_.setBounds (r.removeFromTop (34).withTrimmedLeft (44));
+
+        r.removeFromTop (14);
+        clipLabel_ = r.removeFromTop (22);
+        clipInfo_ = r.removeFromTop (44);
+        transposeLabel_ = r.removeFromTop (22);
+        auto row = r.removeFromTop (40);
+        const auto bw = (row.getWidth() - 3 * 6) / 4;
+        for (auto* b : { &octDown_, &semiDown_, &semiUp_, &octUp_ })
+        {
+            b->setBounds (row.removeFromLeft (bw));
+            row.removeFromLeft (6);
+        }
+        r.removeFromTop (6);
+        lengthLabel_ = r.removeFromTop (22);
+        auto lrow = r.removeFromTop (40);
+        shorter_.setBounds (lrow.removeFromLeft (lrow.getWidth() / 2 - 3));
+        lrow.removeFromLeft (6);
+        longer_.setBounds (lrow);
+    }
+
+    juce::TextEditor& trackNameEditor() { return trackName_; }
+    void transposeClip (int semitones)
+    {
+        auto* clip = session_.selectedClip();
+        if (clip == nullptr)
+            return;
+
+        auto& um = session_.undoManager();
+        um.beginNewTransaction ("Transpose");
+        for (auto* n : clip->getSequence().getNotes())
+            n->setNoteNumber (juce::jlimit (0, 127, n->getNoteNumber() + semitones), &um);
+        repaint();
+    }
+
+private:
+    void commitName()
+    {
+        if (auto* t = session_.selectedTrack())
+            session_.setTrackName (*t, trackName_.getText());
+    }
+
+    void resizeClip (double delta)
+    {
+        if (auto* clip = session_.selectedClip())
+            session_.resizeClip (*clip, juce::jmax (4.0, session_.clipLengthBeats (*clip) + delta));
+        repaint();
+    }
+
+    void refresh()
+    {
+        auto* t = session_.selectedTrack();
+        if (t != nullptr && ! trackName_.hasKeyboardFocus (true))
+            trackName_.setText (t->getName(), false);
+
+        if (t != nullptr)
+        {
+            if (! volume_.isMouseButtonDown())
+                volume_.setValue (session_.volumeDb (*t), juce::dontSendNotification);
+            if (! pan_.isMouseButtonDown())
+                pan_.setValue (session_.pan (*t), juce::dontSendNotification);
+            volume_.setColour (juce::Slider::trackColourId, t->getColour());
+        }
+
+        const auto hasClip = session_.selectedClip() != nullptr;
+        for (auto* b : { &octDown_, &semiDown_, &semiUp_, &octUp_, &shorter_, &longer_ })
+            b->setEnabled (hasClip);
+        repaint();
+    }
+
+    void selectionChanged() override { refresh(); }
+    void editReplaced() override { refresh(); }
+    void timerCallback() override { refresh(); }
+
+    Session& session_;
+    juce::TextEditor trackName_;
+    juce::OwnedArray<juce::TextButton> swatches_;
+    juce::Slider volume_, pan_;
+    bool firstVolume_ = true, firstPan_ = true;
+    juce::TextButton octDown_ { "-12" }, semiDown_ { "-1" }, semiUp_ { "+1" }, octUp_ { "+12" };
+    juce::TextButton shorter_ { juce::String::fromUTF8 ("- 1마디") }, longer_ { juce::String::fromUTF8 ("+ 1마디") };
+    juce::Rectangle<int> trackLabel_, clipLabel_, clipInfo_, transposeLabel_, lengthLabel_;
+};
+
+} // namespace pd

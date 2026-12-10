@@ -10,7 +10,7 @@ TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.
 {
     addAndMakeVisible (name_);
     name_.setFont (theme::font (15.0f, true));
-    name_.setColour (juce::Label::textColourId, theme::text);
+    name_.setColour (juce::Label::textColourId, theme::ink);
     name_.setInterceptsMouseClicks (false, false);
     name_.setMinimumHorizontalScale (0.7f);
     name_.onTextChange = [this]
@@ -26,10 +26,10 @@ TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.
         b->setWantsKeyboardFocus (false);
     }
 
-    mute_.setColour (juce::TextButton::buttonOnColourId, theme::mute);
-    mute_.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
-    solo_.setColour (juce::TextButton::buttonOnColourId, theme::solo);
-    solo_.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    mute_.setColour (juce::TextButton::buttonOnColourId, theme::muteOn);
+    mute_.setColour (juce::TextButton::textColourOnId, theme::ink);
+    solo_.setColour (juce::TextButton::buttonOnColourId, theme::soloOn);
+    solo_.setColour (juce::TextButton::textColourOnId, theme::ink);
     mute_.setTooltip ("Mute");
     solo_.setTooltip ("Solo");
     mute_.onClick = [this]
@@ -103,42 +103,41 @@ void TrackHeader::setCompact (bool c)
 void TrackHeader::paint (juce::Graphics& g)
 {
     auto* tr = track();
+    g.fillAll (theme::white);
     if (tr == nullptr)
-    {
-        g.fillAll (theme::panel);
         return;
-    }
 
     const auto selected = session_.selectedTrack() == tr;
-    g.setColour (selected ? theme::raised : theme::panel);
-    g.fillRect (getLocalBounds());
-
-    g.setColour (tr->getColour());
-    g.fillRect (0, 0, 5, getHeight());
-
     if (selected)
     {
-        g.setColour (tr->getColour().withAlpha (0.12f));
-        g.fillRect (getLocalBounds().withTrimmedLeft (5));
+        g.setColour (theme::blush);
+        g.fillRect (getLocalBounds());
     }
 
-    g.setColour (theme::line);
-    g.fillRect (0, getHeight() - 1, getWidth(), 1);
+    // 트랙 색 띠 (선택되면 두껍게)
+    g.setColour (tr->getColour());
+    g.fillRect (0, 0, selected ? 8 : 5, getHeight());
+    g.setColour (theme::ink);
+    g.fillRect (selected ? 8 : 5, 0, 2, getHeight());
+
+    g.setColour (theme::ink);
+    g.fillRect (0, getHeight() - 2, getWidth(), 2);
 
     if (! compact_ && getHeight() >= 56)
     {
         const auto preset = session_.presetOf (*tr);
-        g.setColour (theme::textDim);
-        g.setFont (theme::font (12.5f));
-        g.drawText (preset ? presetName (*preset) : juce::String ("4OSC"), 14, getHeight() - 30, 52, 20, juce::Justification::centredLeft);
+        g.setColour (theme::mute);
+        g.setFont (theme::pixel (11.0f));
+        g.drawText (preset ? presetName (*preset).toUpperCase() : juce::String ("4OSC"), 16, getHeight() - 30, 48, 20,
+                    juce::Justification::centredLeft);
     }
 }
 
 void TrackHeader::resized()
 {
-    auto r = getLocalBounds().withTrimmedLeft (12).reduced (0, 6).withTrimmedRight (8);
+    auto r = getLocalBounds().withTrimmedLeft (16).withTrimmedBottom (2).reduced (0, 6).withTrimmedRight (8);
     const auto twoRows = getHeight() >= 56;
-    const auto buttonSize = juce::jlimit (24, 32, getHeight() / 2 - 6);
+    const auto buttonSize = juce::jlimit (26, 32, getHeight() / 2 - 4);
 
     if (twoRows)
     {
@@ -220,9 +219,6 @@ void TrackHeader::showMenu()
 ArrangeView::ArrangeView (Session& s) : session_ (s)
 {
     setOpaque (true);
-    addAndMakeVisible (addTrack_);
-    addTrack_.onClick = [this] { showAddTrackMenu(); };
-    addTrack_.setTooltip (u8 ("트랙 추가"));
 
     session_.addListener (this);
     rebuildHeaders();
@@ -238,7 +234,7 @@ void ArrangeView::editReplaced()
 {
     scrollBeats_ = 0.0;
     scrollY_ = 0.0;
-    mode_ = Mode::none;
+    drag_ = Drag::none;
     rebuildHeaders();
     repaint();
 }
@@ -255,7 +251,6 @@ void ArrangeView::rebuildHeaders()
         headerIds_.add (t->itemID);
     }
 
-    addTrack_.toFront (false);
     layoutHeaders();
 }
 
@@ -278,9 +273,6 @@ void ArrangeView::layoutHeaders()
         if (h->getY() < (int) rulerHeight)
             h->setBounds (h->getBounds().withTrimmedTop ((int) rulerHeight - h->getY()));
 
-    const auto addTop = (int) trackTop (headers_.size()) + 8;
-    addTrack_.setBounds (12, juce::jmax ((int) rulerHeight + 4, addTop), theme::touchTarget, theme::touchTarget);
-    addTrack_.setVisible (addTop < getHeight());
 }
 
 void ArrangeView::resized()
@@ -310,7 +302,7 @@ juce::Rectangle<float> ArrangeView::clipBounds (const te::Clip& c, int trackInde
 {
     const auto start = session_.clipStartBeat (c);
     const auto len = session_.clipLengthBeats (c);
-    return { beatToX (start), trackTop (trackIndex) + 3.0f, (float) (len * pixelsPerBeat_), (float) trackHeight_ - 6.0f };
+    return { beatToX (start), trackTop (trackIndex) + 5.0f, (float) (len * pixelsPerBeat_), (float) trackHeight_ - 13.0f };
 }
 
 ArrangeView::Hit ArrangeView::hitTest (juce::Point<float> p, PointerKind kind) const
@@ -344,22 +336,63 @@ ArrangeView::Hit ArrangeView::hitTest (juce::Point<float> p, PointerKind kind) c
 }
 
 //==============================================================================
+std::vector<te::Clip*> ArrangeView::selectedClips() const
+{
+    std::vector<te::Clip*> result;
+    if (auto* primary = session_.selectedClip())
+        result.push_back (primary);
+
+    for (const auto& id : extraSelection_)
+        if (auto* c = te::findClipForID (session_.edit(), id))
+            if (std::find (result.begin(), result.end(), c) == result.end())
+                result.push_back (c);
+
+    return result;
+}
+
+bool ArrangeView::isSelected (const te::Clip* c) const
+{
+    return c != nullptr && (c == session_.selectedClip() || extraSelection_.count (c->itemID) > 0);
+}
+
 bool ArrangeView::perform (Action action)
 {
+    const auto clips = selectedClips();
     auto* clip = session_.selectedClip();
     const auto allTracks = session_.tracks();
 
     switch (action)
     {
         case Action::deleteSelection:
-            if (clip != nullptr)
-                session_.deleteClip (*clip);
-            return clip != nullptr;
+            if (clips.empty())
+                return false;
+            session_.batch ("Delete clips", [&]
+            {
+                std::vector<te::EditItemID> ids;
+                for (auto* c : clips)
+                    ids.push_back (c->itemID);
+                for (const auto& id : ids)
+                    if (auto* c = te::findClipForID (session_.edit(), id))
+                        session_.deleteClip (*c);
+            });
+            extraSelection_.clear();
+            ++editCount_;
+            return true;
 
         case Action::duplicateSelection:
             if (clip != nullptr)
                 session_.duplicateClip (*clip);
+            extraSelection_.clear();
+            ++editCount_;
             return clip != nullptr;
+
+        case Action::selectAll:
+            extraSelection_.clear();
+            for (auto* t : allTracks)
+                for (auto* c : t->getClips())
+                    extraSelection_.insert (c->itemID);
+            repaint();
+            return true;
 
         case Action::nudgeLeft:
         case Action::nudgeRight:
@@ -395,37 +428,90 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
 {
     downEvent_ = lastEvent_ = ev;
     moved_ = false;
-    mode_ = Mode::none;
+    drag_ = Drag::none;
     dragClipId_ = {};
+    originals_.clear();
 
     if (ev.pos.x < lanesLeft())
         return;
 
+    // 눈금자: 톡 = 이동(뗄 때), 끌기 = 루프 구간, 두 번 톡 = 거기서 재생 / 정지 (Logic)
     if (ev.pos.y < rulerHeight)
     {
-        mode_ = Mode::ruler;
+        if (ev.clicks >= 2)
+        {
+            if (session_.isPlaying())
+                session_.togglePlay();
+            else
+            {
+                session_.seek (juce::jmax (0.0, std::floor (xToBeat (ev.pos.x))));
+                session_.togglePlay();
+            }
+            drag_ = Drag::done;
+            return;
+        }
+
+        drag_ = Drag::ruler;
         return;
     }
 
     const auto hit = hitTest (ev.pos, ev.kind);
+    const auto selectMode = selectMod_ || ev.mods.isShiftDown();
 
     if (hit.clip != nullptr)
     {
-        session_.select (hit.track, dynamic_cast<te::MidiClip*> (hit.clip));
+        auto* midi = dynamic_cast<te::MidiClip*> (hit.clip);
+
+        // Select: 여러 클립 골랐다 풀기
+        if (selectMode)
+        {
+            if (isSelected (hit.clip) && session_.selectedClip() != hit.clip)
+                extraSelection_.erase (hit.clip->itemID);
+            else if (! isSelected (hit.clip))
+            {
+                if (auto* primary = session_.selectedClip())
+                    extraSelection_.insert (primary->itemID);
+                session_.select (hit.track, midi);
+            }
+            drag_ = Drag::done;
+            repaint();
+            return;
+        }
+
+        // Split: 누른 자리(스냅)에서 자르기
+        if (mode_ == Mode::split)
+        {
+            const auto beat = std::round (xToBeat (ev.pos.x) / snapGrid()) * snapGrid();
+            if (session_.splitClip (*hit.clip, beat) != nullptr)
+                ++editCount_;
+            drag_ = Drag::done;
+            repaint();
+            return;
+        }
+
+        if (! isSelected (hit.clip))
+            extraSelection_.clear();
+        session_.select (hit.track, midi);
 
         if (ev.clicks >= 2)
         {
-            mode_ = Mode::done; // 떼는 순간 선택이 풀리지 않게
+            drag_ = Drag::done; // 떼는 순간 선택이 풀리지 않게
             if (onOpenEditor != nullptr)
                 onOpenEditor();
             return;
         }
 
-        mode_ = hit.onRightEdge ? Mode::resize : Mode::move;
+        drag_ = hit.onRightEdge ? Drag::resize : Drag::move;
         dragClipId_ = hit.clip->itemID;
-        dragOrigStart_ = ghostStart_ = session_.clipStartBeat (*hit.clip);
-        dragOrigLength_ = ghostLength_ = session_.clipLengthBeats (*hit.clip);
-        dragOrigTrack_ = ghostTrack_ = hit.trackIndex;
+
+        const auto allTracks = session_.tracks();
+        for (auto* c : selectedClips())
+            originals_.push_back ({ c->itemID, session_.clipStartBeat (*c), session_.clipLengthBeats (*c),
+                                    allTracks.indexOf (dynamic_cast<te::AudioTrack*> (c->getTrack())) });
+
+        ghostDeltaBeats_ = 0.0;
+        ghostDeltaTracks_ = 0;
+        ghostLength_ = session_.clipLengthBeats (*hit.clip);
         return;
     }
 
@@ -433,12 +519,14 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
     {
         const auto start = std::floor (xToBeat (ev.pos.x) / 4.0) * 4.0;
         session_.createClip (*hit.track, start, 4.0);
-        mode_ = Mode::done;
+        extraSelection_.clear();
+        ++editCount_;
+        drag_ = Drag::done;
         return;
     }
 
     if (ev.kind == PointerKind::touch)
-        mode_ = Mode::touchPending;
+        drag_ = Drag::touchPending;
 }
 
 void ArrangeView::pointerDrag (const PointerEvent& ev)
@@ -449,41 +537,50 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
     const auto dxBeats = (ev.pos.x - downEvent_.pos.x) / pixelsPerBeat_;
     const auto grid = snapGrid();
 
-    switch (mode_)
+    switch (drag_)
     {
-        case Mode::ruler:
+        case Drag::ruler:
             repaint();
             break;
 
-        case Mode::touchPending:
+        case Drag::touchPending:
             if (! moved_)
                 break;
-            mode_ = Mode::touchPan;
+            drag_ = Drag::touchPan;
             [[fallthrough]];
 
-        case Mode::touchPan:
+        case Drag::touchPan:
             panZoom (ev.pos, ev.pos - lastEvent_.pos, 1.0f, 1.0f);
             break;
 
-        case Mode::move:
-            if (moved_)
+        case Drag::move:
+            if (moved_ && ! originals_.empty())
             {
-                ghostStart_ = juce::jmax (0.0, std::round ((dragOrigStart_ + dxBeats) / grid) * grid);
-                ghostTrack_ = juce::jlimit (0, juce::jmax (0, session_.tracks().size() - 1), trackIndexAt (ev.pos.y));
+                auto delta = std::round (dxBeats / grid) * grid;
+                auto dTracks = trackIndexAt (ev.pos.y) - trackIndexAt (downEvent_.pos.y);
+                const auto numTracks = session_.tracks().size();
+                for (const auto& o : originals_)
+                {
+                    delta = juce::jmax (delta, -o.start);
+                    dTracks = juce::jlimit (-o.track, numTracks - 1 - o.track, dTracks);
+                }
+                ghostDeltaBeats_ = delta;
+                ghostDeltaTracks_ = dTracks;
                 repaint();
             }
             break;
 
-        case Mode::resize:
+        case Drag::resize:
             if (moved_)
             {
-                ghostLength_ = juce::jmax (1.0, std::round ((dragOrigLength_ + dxBeats) / grid) * grid);
+                if (auto* c = te::findClipForID (session_.edit(), dragClipId_))
+                    ghostLength_ = juce::jmax (1.0, std::round ((session_.clipLengthBeats (*c) + dxBeats) / grid) * grid);
                 repaint();
             }
             break;
 
-        case Mode::none:
-        case Mode::done:
+        case Drag::none:
+        case Drag::done:
             break;
     }
 
@@ -495,9 +592,9 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
     const auto allTracks = session_.tracks();
     auto* clip = te::findClipForID (session_.edit(), dragClipId_);
 
-    switch (mode_)
+    switch (drag_)
     {
-        case Mode::ruler:
+        case Drag::ruler:
         {
             const auto a = xToBeat (downEvent_.pos.x);
             const auto b = xToBeat (ev.pos.x);
@@ -515,45 +612,78 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
             break;
         }
 
-        case Mode::move:
-            if (clip != nullptr && moved_ && (ghostStart_ != dragOrigStart_ || ghostTrack_ != dragOrigTrack_))
-                session_.moveClip (*clip, ghostStart_, allTracks[ghostTrack_]);
+        case Drag::move:
+            if (moved_ && (ghostDeltaBeats_ != 0.0 || ghostDeltaTracks_ != 0))
+            {
+                const auto copy = copyMod_ || ev.mods.isAltDown();
+                session_.batch (copy ? "Copy clips" : "Move clips", [&]
+                {
+                    for (const auto& o : originals_)
+                    {
+                        auto* c = te::findClipForID (session_.edit(), o.id);
+                        if (c == nullptr)
+                            continue;
+
+                        if (copy)
+                            if (auto* midi = dynamic_cast<te::MidiClip*> (c))
+                                c = session_.duplicateClip (*midi);
+
+                        if (c != nullptr)
+                            session_.moveClip (*c, o.start + ghostDeltaBeats_, allTracks[o.track + ghostDeltaTracks_]);
+                    }
+                });
+                ++editCount_;
+            }
             break;
 
-        case Mode::resize:
-            if (clip != nullptr && moved_ && ghostLength_ != dragOrigLength_)
+        case Drag::resize:
+            if (clip != nullptr && moved_ && ghostLength_ != session_.clipLengthBeats (*clip))
+            {
                 session_.resizeClip (*clip, ghostLength_);
+                ++editCount_;
+            }
             break;
 
-        case Mode::touchPending:
-        case Mode::none:
+        case Drag::touchPending:
+        case Drag::none:
         {
             const auto index = trackIndexAt (ev.pos.y);
             if (! moved_ && ev.pos.x >= lanesLeft() && ev.pos.y >= rulerHeight && juce::isPositiveAndBelow (index, allTracks.size()))
+            {
+                extraSelection_.clear();
                 session_.select (allTracks[index], nullptr);
+            }
             break;
         }
 
-        case Mode::touchPan:
-        case Mode::done:
+        case Drag::touchPan:
+        case Drag::done:
             break;
     }
 
-    mode_ = Mode::none;
+    drag_ = Drag::none;
     dragClipId_ = {};
+    originals_.clear();
     repaint();
 }
 
 void ArrangeView::pointerCancel()
 {
-    mode_ = Mode::none;
+    drag_ = Drag::none;
     dragClipId_ = {};
+    originals_.clear();
     repaint();
 }
 
 void ArrangeView::pointerHover (const PointerEvent& ev)
 {
     const auto hit = hitTest (ev.pos, ev.kind);
+    if (mode_ == Mode::split)
+    {
+        setMouseCursor (hit.clip != nullptr ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::NormalCursor);
+        return;
+    }
+
     setMouseCursor (hit.clip == nullptr ? juce::MouseCursor::NormalCursor
                     : hit.onRightEdge   ? juce::MouseCursor::LeftRightResizeCursor
                                         : juce::MouseCursor::DraggingHandCursor);
@@ -628,7 +758,8 @@ void ArrangeView::showAddTrackMenu()
             repaint();
         });
     }
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addTrack_));
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
+                         .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (8, 4, 40, 1))));
 }
 
 void ArrangeView::panZoom (juce::Point<float> centre, juce::Point<float> deltaPx, float scaleX, float scaleY)
@@ -678,7 +809,7 @@ void ArrangeView::timerCallback()
         lastPlayhead_ = pos;
 
         // 재생 중에 재생 위치가 화면 밖으로 나가면 한 페이지 넘긴다.
-        if (session_.isPlaying() && mode_ == Mode::none)
+        if (session_.isPlaying() && drag_ == Drag::none)
         {
             const auto x = beatToX (pos);
             if (x > getWidth() - 24.0f || x < lanesLeft())
@@ -698,22 +829,29 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
     if (b.getRight() < lanesLeft() || b.getX() > (float) getWidth())
         return;
 
-    g.setColour (colour.withAlpha (0.22f));
-    g.fillRoundedRectangle (b, 6.0f);
+    // 홈페이지 카드: 선택되면 왼쪽 위로 들리고 검은 그림자가 생긴다 (.ppl button:hover)
+    if (selected)
+        b = b.translated (-2.0f, -2.0f);
 
-    const auto titleHeight = juce::jmin (18.0f, b.getHeight() * 0.35f);
+    const auto corner = 7.0f;
+    theme::drawCard (g, b, colour.interpolatedWith (theme::white, 0.72f), corner,
+                     selected ? juce::Point<float> (4.0f, 4.0f) : juce::Point<float>());
+
+    const auto titleHeight = juce::jmin (18.0f, b.getHeight() * 0.36f);
     {
         juce::Graphics::ScopedSaveState s (g);
-        g.reduceClipRegion (b.toNearestInt());
-        g.setColour (colour.withAlpha (0.85f));
-        g.fillRoundedRectangle (b.withHeight (titleHeight + 6.0f), 6.0f);
-        g.fillRect (b.withTop (b.getY() + titleHeight).withHeight (0.0f));
+        g.reduceClipRegion (b.reduced (theme::border).toNearestInt());
+
+        g.setColour (colour);
+        g.fillRect (b.withHeight (titleHeight + theme::border));
+        g.setColour (theme::ink);
+        g.fillRect (b.withTop (b.getY() + titleHeight + theme::border).withHeight (theme::border));
 
         if (b.getWidth() > 30.0f)
         {
-            g.setColour (juce::Colours::black.withAlpha (0.85f));
+            g.setColour (theme::ink);
             g.setFont (theme::font (juce::jmin (12.5f, titleHeight - 3.0f), true));
-            g.drawText (c.getName(), b.withHeight (titleHeight).reduced (6.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
+            g.drawText (c.getName(), b.withHeight (titleHeight + 2.0f).reduced (7.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
         }
 
         // 노트 미리보기
@@ -729,25 +867,22 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
                     hi = juce::jmax (hi, n->getNoteNumber());
                 }
 
-                const auto area = b.withTrimmedTop (titleHeight + 3.0f).reduced (2.0f, 3.0f);
+                const auto area = b.withTrimmedTop (titleHeight + 6.0f).reduced (3.0f, 4.0f);
                 const auto range = (float) juce::jmax (8, hi - lo + 1);
-                const auto rowH = juce::jmax (1.5f, area.getHeight() / range);
+                const auto rowH = juce::jmax (2.0f, area.getHeight() / range);
                 const auto ppb = (float) pixelsPerBeat_;
-                g.setColour (colour.brighter (0.4f));
+                g.setColour (theme::ink);
 
                 for (auto* n : notes)
                 {
                     const auto x = b.getX() + (float) n->getStartBeat().inBeats() * ppb;
-                    const auto w = juce::jmax (1.5f, (float) n->getLengthBeats().inBeats() * ppb - 1.0f);
+                    const auto w = juce::jmax (2.0f, (float) n->getLengthBeats().inBeats() * ppb - 1.0f);
                     const auto y = area.getBottom() - ((float) (n->getNoteNumber() - lo) + 1.0f) * (area.getHeight() / range);
                     g.fillRect (x, y, w, juce::jmin (rowH, 3.0f));
                 }
             }
         }
     }
-
-    g.setColour (selected ? theme::text : colour.withAlpha (0.9f));
-    g.drawRoundedRectangle (b.reduced (selected ? 1.0f : 0.5f), 6.0f, selected ? 2.0f : 1.0f);
 }
 
 void ArrangeView::paint (juce::Graphics& g)
@@ -759,7 +894,6 @@ void ArrangeView::paint (juce::Graphics& g)
     const auto left = lanesLeft();
     const auto allTracks = session_.tracks();
     auto* selTrack = session_.selectedTrack();
-    auto* selClip = session_.selectedClip();
 
     // 레인
     for (int i = 0; i < allTracks.size(); ++i)
@@ -768,10 +902,10 @@ void ArrangeView::paint (juce::Graphics& g)
         if (top > h || top + trackHeight_ < rulerHeight)
             continue;
 
-        g.setColour (allTracks[i] == selTrack ? theme::raised.withAlpha (0.55f) : (i % 2 == 0 ? theme::background : theme::panel.withAlpha (0.5f)));
+        g.setColour (allTracks[i] == selTrack ? theme::blush : theme::white);
         g.fillRect (left, top, w - left, (float) trackHeight_);
-        g.setColour (theme::line.withAlpha (0.6f));
-        g.fillRect (left, top + (float) trackHeight_ - 1.0f, w - left, 1.0f);
+        g.setColour (theme::line);
+        g.fillRect (left, top + (float) trackHeight_ - 2.0f, w - left, 2.0f);
     }
 
     // 격자
@@ -787,8 +921,8 @@ void ArrangeView::paint (juce::Graphics& g)
         if (! isBar && ! beatsVisible)
             continue;
 
-        g.setColour (isBar ? theme::line : theme::line.withAlpha (0.35f));
-        g.fillRect (x, rulerHeight, 1.0f, h - rulerHeight);
+        g.setColour (isBar ? theme::lineMid : theme::line);
+        g.fillRect (x, rulerHeight, isBar ? 1.5f : 1.0f, h - rulerHeight);
     }
 
     // 루프 구간 (레인 위로 은은하게)
@@ -796,7 +930,7 @@ void ArrangeView::paint (juce::Graphics& g)
     const auto loopX2 = beatToX (session_.loopEndBeat());
     if (session_.loopEnabled())
     {
-        g.setColour (theme::accent.withAlpha (0.05f));
+        g.setColour (theme::lime.withAlpha (0.16f));
         g.fillRect (juce::jmax (left, loopX1), rulerHeight, juce::jmax (0.0f, loopX2 - juce::jmax (left, loopX1)), h - rulerHeight);
     }
 
@@ -813,26 +947,50 @@ void ArrangeView::paint (juce::Graphics& g)
 
             for (auto* c : allTracks[i]->getClips())
             {
-                const auto dragging = c->itemID == dragClipId_ && moved_ && (mode_ == Mode::move || mode_ == Mode::resize);
+                bool dragging = false;
+                if (moved_ && (drag_ == Drag::move || drag_ == Drag::resize))
+                    for (const auto& o : originals_)
+                        dragging = dragging || (o.id == c->itemID && (drag_ == Drag::move || o.id == dragClipId_));
+
+                const auto copying = drag_ == Drag::move && (copyMod_ || lastEvent_.mods.isAltDown());
                 auto b = clipBounds (*c, i);
-                drawClip (g, *c, b, allTracks[i]->getColour().withMultipliedAlpha (dragging ? 0.35f : 1.0f), c == selClip && ! dragging);
+                drawClip (g, *c, b, allTracks[i]->getColour().withMultipliedAlpha (dragging && ! copying ? 0.3f : 1.0f),
+                          isSelected (c) && ! dragging);
             }
         }
 
-        // 끌고 있는 클립의 새 자리
-        if (auto* c = te::findClipForID (session_.edit(), dragClipId_); c != nullptr && moved_ && (mode_ == Mode::move || mode_ == Mode::resize))
+        // 끌고 있는 클립들의 새 자리
+        if (moved_ && (drag_ == Drag::move || drag_ == Drag::resize))
         {
-            const auto trackIndex = mode_ == Mode::move ? ghostTrack_ : dragOrigTrack_;
-            const auto start = mode_ == Mode::move ? ghostStart_ : dragOrigStart_;
-            const auto len = mode_ == Mode::resize ? ghostLength_ : dragOrigLength_;
-            const juce::Rectangle<float> b (beatToX (start), trackTop (trackIndex) + 3.0f, (float) (len * pixelsPerBeat_), (float) trackHeight_ - 6.0f);
-            auto* t = allTracks[trackIndex];
-            drawClip (g, *c, b, t != nullptr ? t->getColour() : theme::accent, true);
+            for (const auto& o : originals_)
+            {
+                auto* c = te::findClipForID (session_.edit(), o.id);
+                if (c == nullptr)
+                    continue;
+
+                const auto isResized = drag_ == Drag::resize && o.id == dragClipId_;
+                const auto trackIndex = drag_ == Drag::move ? o.track + ghostDeltaTracks_ : o.track;
+                const auto start = drag_ == Drag::move ? o.start + ghostDeltaBeats_ : o.start;
+                const auto len = isResized ? ghostLength_ : o.length;
+                if (drag_ == Drag::resize && ! isResized)
+                    continue;
+
+                const juce::Rectangle<float> b (beatToX (start), trackTop (trackIndex) + 5.0f, (float) (len * pixelsPerBeat_), (float) trackHeight_ - 13.0f);
+                auto* t = allTracks[trackIndex];
+                drawClip (g, *c, b, t != nullptr ? t->getColour() : theme::accent, true);
+            }
+
+            if (drag_ == Drag::move && (copyMod_ || lastEvent_.mods.isAltDown()))
+            {
+                g.setColour (theme::ink);
+                g.setFont (theme::pixel (12.0f, true));
+                g.drawText ("+COPY", juce::Rectangle<float> (lastEvent_.pos.x + 12.0f, lastEvent_.pos.y - 24.0f, 60.0f, 16.0f), juce::Justification::centredLeft);
+            }
         }
     }
 
     // 눈금자
-    g.setColour (theme::panel);
+    g.setColour (theme::white);
     g.fillRect (0.0f, 0.0f, w, rulerHeight);
 
     {
@@ -840,7 +998,7 @@ void ArrangeView::paint (juce::Graphics& g)
         g.reduceClipRegion (juce::Rectangle<float> (left, 0.0f, w - left, rulerHeight).toNearestInt());
 
         auto loopA = loopX1, loopB = loopX2;
-        if (mode_ == Mode::ruler && moved_)
+        if (drag_ == Drag::ruler && moved_)
         {
             const auto a = xToBeat (downEvent_.pos.x), b = xToBeat (lastEvent_.pos.x);
             const auto start = std::floor (juce::jmin (a, b) / 4.0) * 4.0;
@@ -848,50 +1006,57 @@ void ArrangeView::paint (juce::Graphics& g)
             loopB = beatToX (juce::jmax (start + 4.0, std::ceil (juce::jmax (a, b) / 4.0) * 4.0));
         }
 
-        g.setColour (session_.loopEnabled() || mode_ == Mode::ruler ? theme::accent.withAlpha (0.8f) : theme::lineStrong);
-        g.fillRoundedRectangle (juce::Rectangle<float> (loopA, 3.0f, loopB - loopA, 8.0f), 3.0f);
+        // 루프 구간: 홈페이지 CTA처럼 연두 알약 + 검은 테두리 (꺼져 있으면 회색)
+        const auto loopRect = juce::Rectangle<float> (loopA, 4.0f, loopB - loopA, 9.0f);
+        g.setColour (session_.loopEnabled() || drag_ == Drag::ruler ? theme::lime : theme::line);
+        g.fillRoundedRectangle (loopRect, 4.5f);
+        g.setColour (session_.loopEnabled() || drag_ == Drag::ruler ? theme::ink : theme::lineMid);
+        g.drawRoundedRectangle (loopRect, 4.5f, 1.5f);
 
-        g.setFont (theme::font (12.0f, true));
+        g.setFont (theme::pixel (12.0f, true));
         for (int bar = (int) std::floor (scrollBeats_ / 4.0); beatToX (bar * 4.0) < w; ++bar)
         {
             if (bar % barStep != 0)
                 continue;
 
             const auto x = beatToX (bar * 4.0);
-            g.setColour (theme::lineStrong);
-            g.fillRect (x, rulerHeight - 10.0f, 1.0f, 10.0f);
-            g.setColour (theme::textDim);
-            g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, 12.0f, 40.0f, rulerHeight - 12.0f), juce::Justification::centredLeft);
+            g.setColour (theme::ink);
+            g.fillRect (x, rulerHeight - 9.0f, 1.5f, 9.0f);
+            g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, 13.0f, 40.0f, rulerHeight - 15.0f), juce::Justification::centredLeft);
         }
 
         // 재생 위치
         const auto px = beatToX (session_.positionBeats());
         juce::Path tri;
-        tri.addTriangle (px - 6.0f, rulerHeight - 10.0f, px + 6.0f, rulerHeight - 10.0f, px, rulerHeight);
-        g.setColour (theme::text);
+        tri.addTriangle (px - 7.0f, rulerHeight - 12.0f, px + 7.0f, rulerHeight - 12.0f, px, rulerHeight - 1.0f);
+        g.setColour (theme::pink);
         g.fillPath (tri);
+        g.setColour (theme::ink);
+        g.strokePath (tri, juce::PathStrokeType (1.5f));
     }
 
-    g.setColour (theme::line);
-    g.fillRect (0.0f, rulerHeight - 1.0f, w, 1.0f);
+    g.setColour (theme::ink);
+    g.fillRect (0.0f, rulerHeight - 2.0f, w, 2.0f);
 
     const auto px = beatToX (session_.positionBeats());
     if (px >= left)
     {
-        g.setColour (theme::text.withAlpha (0.85f));
-        g.fillRect (px - 0.5f, rulerHeight, 1.5f, h - rulerHeight);
+        g.setColour (theme::pink);
+        g.fillRect (px - 1.0f, rulerHeight, 2.0f, h - rulerHeight);
     }
 
     // 헤더 칸 바탕 (트랙 아래 빈 곳)
     const auto headersBottom = juce::jmax (rulerHeight, trackTop (allTracks.size()));
-    g.setColour (theme::panel);
+    g.setColour (theme::blush);
     g.fillRect (0.0f, headersBottom, left, h - headersBottom);
-    g.setColour (theme::line);
-    g.fillRect (left - 1.0f, 0.0f, 1.0f, h);
+    g.setColour (theme::white);
+    g.fillRect (0.0f, 0.0f, left, rulerHeight - 2.0f);
+    g.setColour (theme::ink);
+    g.fillRect (left - 2.0f, 0.0f, 2.0f, h);
 
     // 왼쪽 위 칸: 프로젝트 이름
-    g.setColour (theme::textDim);
-    g.setFont (theme::font (12.5f, true));
+    g.setColour (theme::ink);
+    g.setFont (theme::font (13.0f, true));
     g.drawText (session_.projectName(), juce::Rectangle<float> (12.0f, 0.0f, left - 20.0f, rulerHeight), juce::Justification::centredLeft, true);
 }
 

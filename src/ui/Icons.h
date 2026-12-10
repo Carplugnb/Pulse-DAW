@@ -10,7 +10,7 @@ namespace pd
     좌표는 0~1 사각형 기준이고 그릴 때 버튼 크기에 맞춰 늘린다. */
 namespace icons
 {
-    enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record };
+    enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind };
 
     inline juce::Path make (Kind kind)
     {
@@ -103,6 +103,67 @@ namespace icons
                 p.addRoundedRectangle (0.45f, 0.2f, 0.1f, 0.6f, 0.04f);
                 p.addRoundedRectangle (0.2f, 0.45f, 0.6f, 0.1f, 0.04f);
                 break;
+            case Kind::browser: // 왼쪽 칸이 있는 창
+                p.addRoundedRectangle (0.14f, 0.2f, 0.72f, 0.6f, 0.06f);
+                {
+                    juce::Path inner;
+                    inner.addRectangle (0.36f, 0.28f, 0.42f, 0.44f);
+                    p.setUsingNonZeroWinding (false);
+                    p.addPath (inner);
+                }
+                break;
+            case Kind::inspector: // i
+                p.addEllipse (0.43f, 0.16f, 0.14f, 0.14f);
+                p.addRoundedRectangle (0.43f, 0.38f, 0.14f, 0.46f, 0.04f);
+                p.addRoundedRectangle (0.34f, 0.38f, 0.16f, 0.08f, 0.02f);
+                p.addRoundedRectangle (0.34f, 0.78f, 0.32f, 0.08f, 0.02f);
+                break;
+            case Kind::plugins: // 타일 세 개
+                for (int i = 0; i < 3; ++i)
+                    p.addRoundedRectangle (0.12f + i * 0.27f, 0.28f, 0.22f, 0.44f, 0.04f);
+                break;
+            case Kind::settings: // 톱니
+            {
+                const auto c = juce::Point<float> (0.5f, 0.5f);
+                for (int i = 0; i < 8; ++i)
+                {
+                    const auto a = i * juce::MathConstants<float>::twoPi / 8.0f;
+                    const auto tip = c.getPointOnCircumference (0.36f, a);
+                    p.addEllipse (tip.x - 0.07f, tip.y - 0.07f, 0.14f, 0.14f);
+                }
+                p.addEllipse (0.22f, 0.22f, 0.56f, 0.56f);
+                juce::Path hole;
+                hole.addEllipse (0.38f, 0.38f, 0.24f, 0.24f);
+                p.setUsingNonZeroWinding (false);
+                p.addPath (hole);
+                break;
+            }
+            case Kind::power:
+            {
+                juce::Path arc;
+                arc.addCentredArc (0.5f, 0.54f, 0.28f, 0.28f, 0.0f, 0.6f, juce::MathConstants<float>::twoPi - 0.6f, true);
+                juce::PathStrokeType (0.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, arc);
+                p.addRoundedRectangle (0.45f, 0.14f, 0.1f, 0.38f, 0.05f);
+                break;
+            }
+            case Kind::close:
+            {
+                juce::Path x;
+                x.startNewSubPath (0.28f, 0.28f); x.lineTo (0.72f, 0.72f);
+                x.startNewSubPath (0.72f, 0.28f); x.lineTo (0.28f, 0.72f);
+                juce::PathStrokeType (0.11f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, x);
+                break;
+            }
+            case Kind::left:
+                p.addTriangle (0.64f, 0.24f, 0.64f, 0.76f, 0.3f, 0.5f);
+                break;
+            case Kind::right:
+                p.addTriangle (0.36f, 0.24f, 0.36f, 0.76f, 0.7f, 0.5f);
+                break;
+            case Kind::rewind:
+                p.addRoundedRectangle (0.22f, 0.24f, 0.08f, 0.52f, 0.02f);
+                p.addTriangle (0.74f, 0.24f, 0.74f, 0.76f, 0.34f, 0.5f);
+                break;
         }
         return p;
     }
@@ -134,28 +195,33 @@ public:
 
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
-        auto r = getLocalBounds().toFloat().reduced (1.0f);
         const auto on = getToggleState();
+        auto fill = theme::white;
+        auto iconColour = theme::ink;
 
-        auto bg = theme::raised;
-        if (on && ! tintOnly_)
-            bg = theme::accent;
-        else if (highlighted)
-            bg = theme::raisedHover;
+        if (on)
+        {
+            fill = tintOnly_ ? theme::ink : theme::lime;
+            iconColour = tintOnly_ ? theme::lime : theme::ink;
+        }
+        else if (highlighted && isEnabled())
+        {
+            fill = theme::lime;
+        }
+
+        auto r = getLocalBounds().toFloat();
+        theme::drawPill (g, r, fill, down, isEnabled());
+
+        auto body = r.withTrimmedBottom (theme::shadow);
         if (down)
-            bg = bg.brighter (0.12f);
+            body = body.translated (0.0f, theme::shadow - 1.0f);
 
-        g.setColour (bg);
-        g.fillRoundedRectangle (r, 8.0f);
-
-        const auto size = juce::jmin (r.getWidth(), r.getHeight()) * 0.62f;
-        const auto iconArea = r.withSizeKeepingCentre (size, size);
+        const auto size = juce::jmin (body.getWidth(), body.getHeight()) * 0.56f;
+        const auto iconArea = body.withSizeKeepingCentre (size, size);
         auto path = icons::make (kind_);
         path.applyTransform (juce::AffineTransform::scale (size, size).translated (iconArea.getX(), iconArea.getY()));
 
-        g.setColour (on ? (tintOnly_ ? theme::accent : juce::Colours::white) : theme::text);
-        if (! isEnabled())
-            g.setColour (theme::textDim.withAlpha (0.5f));
+        g.setColour (isEnabled() ? iconColour : theme::mute.withAlpha (0.5f));
         g.fillPath (path);
     }
 

@@ -3,100 +3,85 @@
 namespace pd
 {
 
-static juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
-
 MainComponent::MainComponent (Session& s)
-    : session_ (s), controlBar_ (s, *this), arrange_ (s), pianoRoll_ (s), mixer_ (s), keyboard_ (s), browser_ (s)
+    : session_ (s), controlBar_ (s, *this), viewBar_ (*this), tracks_ (s), editor_ (s), plugins_ (s), mixer_ (s),
+      keyboard_ (s), browser_ (s), inspector_ (s), projects_ (s)
 {
     setOpaque (true);
     setWantsKeyboardFocus (true);
 
     addAndMakeVisible (controlBar_);
-    addAndMakeVisible (arrange_);
-    addChildComponent (pianoRoll_);
-    addChildComponent (mixer_);
-    addChildComponent (keyboard_);
-    addChildComponent (browser_);
+    addAndMakeVisible (viewBar_);
+    addAndMakeVisible (tracks_);
+    for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_,
+                                (juce::Component*) &keyboard_, (juce::Component*) &browser_, (juce::Component*) &inspector_,
+                                (juce::Component*) &projects_ })
+        addChildComponent (c);
 
-    const std::pair<juce::TextButton*, const char*> tabs[] = { { &editorTab_, "에디터" }, { &mixerTab_, "믹서" }, { &keysTab_, "건반" } };
-    for (auto [b, text] : tabs)
+    tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
+    browser_.onEffectAdded = [this] { showPanel (Panel::plugins); };
+    plugins_.onShowOverlay = [this] (std::unique_ptr<juce::Component> c) { showOverlay (std::move (c)); };
+    controlBar_.onSettings = [this] { showAudioSettings(); };
+    projects_.onClose = [this]
     {
-        addAndMakeVisible (*b);
-        b->setButtonText (u8 (text));
-        b->setWantsKeyboardFocus (false);
-        b->setRadioGroupId (1001);
-    }
-    editorTab_.onClick = [this] { showPanel (Panel::editor); };
-    mixerTab_.onClick = [this] { showPanel (Panel::mixer); };
-    keysTab_.onClick = [this] { showPanel (Panel::keyboard); };
-
-    addAndMakeVisible (editorTitle_);
-    editorTitle_.setFont (theme::font (13.0f, true));
-    editorTitle_.setColour (juce::Label::textColourId, theme::textDim);
-    editorTitle_.setJustificationType (juce::Justification::centredRight);
-    editorTitle_.setInterceptsMouseClicks (false, false);
-
-    arrange_.onOpenEditor = [this] { showPanel (Panel::editor); };
-    browser_.onClose = [this]
-    {
-        browser_.setVisible (false);
+        projects_.setVisible (false);
         grabKeyboardFocus();
     };
 
     // 어느 영역을 마지막으로 만졌는지 알아야 Delete·Ctrl+D 같은 키를 보낼 곳이 정해진다.
-    arrange_.addMouseListener (this, true);
-    pianoRoll_.addMouseListener (this, true);
+    tracks_.addMouseListener (this, true);
+    editor_.addMouseListener (this, true);
 
     session_.addListener (this);
-    setSize (1180, 760);
-    showPanel (Panel::editor);
-    selectionChanged();
+    setSize (1180, 780);
+    updateVisibility();
 }
 
 MainComponent::~MainComponent()
 {
     session_.removeListener (this);
-    arrange_.removeMouseListener (this);
-    pianoRoll_.removeMouseListener (this);
+    tracks_.removeMouseListener (this);
+    editor_.removeMouseListener (this);
 }
 
 //==============================================================================
 bool MainComponent::perform (Action action)
 {
+    const auto toggle = [this] (Panel p) { showPanel (panel_ == p ? Panel::none : p); };
+
     switch (action)
     {
         case Action::togglePlay:      session_.togglePlay(); return true;
         case Action::stopAndRewind:   session_.stopAndRewind(); return true;
-        case Action::toggleLoop:      session_.setLoopEnabled (! session_.loopEnabled()); arrange_.repaint(); return true;
+        case Action::toggleLoop:      session_.setLoopEnabled (! session_.loopEnabled()); tracks_.repaint(); return true;
         case Action::toggleMetronome: session_.setMetronomeEnabled (! session_.metronomeEnabled()); return true;
         case Action::save:            session_.save(); return true;
 
-        case Action::toggleEditor:
-        case Action::toggleMixer:
-        case Action::toggleKeyboard:
-        {
-            const auto wanted = action == Action::toggleEditor ? Panel::editor
-                              : action == Action::toggleMixer  ? Panel::mixer
-                                                               : Panel::keyboard;
-            if (panelVisible_ && panel_ == wanted)
-                hidePanel();
-            else
-                showPanel (wanted);
+        case Action::toggleEditor:    toggle (Panel::editor); return true;
+        case Action::toggleMixer:     toggle (Panel::mixer); return true;
+        case Action::toggleKeyboard:  toggle (Panel::keyboard); return true;
+        case Action::togglePlugins:   toggle (Panel::plugins); return true;
+        case Action::toggleBrowser:   showSide (side_ == Side::browser ? Side::none : Side::browser); return true;
+        case Action::toggleInspector: showSide (side_ == Side::inspector ? Side::none : Side::inspector); return true;
+
+        case Action::closeAllPanels:
+            panel_ = Panel::none;
+            side_ = Side::none;
+            updateVisibility();
             return true;
-        }
 
         case Action::showProjects:
-            browser_.refresh();
-            browser_.setVisible (true);
-            browser_.toFront (true);
+            projects_.refresh();
+            projects_.setVisible (true);
+            projects_.toFront (true);
             return true;
 
         case Action::undo:
         case Action::redo:
         {
             // 피아노롤이 되돌리기와 함께 노트 선택도 정리한다.
-            const auto ok = pianoRoll_.perform (action);
-            arrange_.repaint();
+            const auto ok = editor_.roll().perform (action);
+            tracks_.repaint();
             return ok;
         }
 
@@ -104,10 +89,10 @@ bool MainComponent::perform (Action action)
             break;
     }
 
-    if (lastArea_ == Area::editor && panelVisible_ && panel_ == Panel::editor)
-        return pianoRoll_.perform (action);
+    if (lastArea_ == Area::editor && panel_ == Panel::editor)
+        return editor_.roll().perform (action);
 
-    return arrange_.perform (action);
+    return tracks_.arrange().perform (action);
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
@@ -120,13 +105,25 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
 bool MainComponent::backPressed()
 {
-    if (browser_.isVisible())
+    if (overlay_ != nullptr)
     {
-        browser_.setVisible (false);
+        showOverlay (nullptr);
         return true;
     }
 
-    if (panelVisible_)
+    if (projects_.isVisible())
+    {
+        projects_.setVisible (false);
+        return true;
+    }
+
+    if (side_ != Side::none)
+    {
+        showSide (Side::none);
+        return true;
+    }
+
+    if (panel_ != Panel::none)
     {
         hidePanel();
         return true;
@@ -135,118 +132,154 @@ bool MainComponent::backPressed()
     return false;
 }
 
+void MainComponent::showOverlay (std::unique_ptr<juce::Component> c)
+{
+    overlay_ = std::move (c);
+    if (overlay_ != nullptr)
+    {
+        addAndMakeVisible (*overlay_);
+        overlay_->setBounds (getLocalBounds());
+        overlay_->toFront (true);
+
+        if (auto* editor = dynamic_cast<GenericPluginEditor*> (overlay_.get()))
+            editor->onClose = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+                                                                        { if (safe) safe->showOverlay (nullptr); }); };
+    }
+}
+
+void MainComponent::showAudioSettings()
+{
+    auto* selector = new juce::AudioDeviceSelectorComponent (session_.deviceManager(), 0, 2, 2, 2, true, false, true, false);
+    selector->setSize (480, 420);
+
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned (selector);
+    options.dialogTitle = juce::String::fromUTF8 ("오디오 설정");
+    options.dialogBackgroundColour = theme::white;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    options.launchAsync();
+}
+
 //==============================================================================
 void MainComponent::showPanel (Panel p)
 {
-    panelVisible_ = true;
+    if (p != panel_)
+        maximized_ = false;
+
     panel_ = p;
-    updatePanelTabs();
+    updateVisibility();
+}
+
+void MainComponent::showSide (Side s)
+{
+    side_ = s;
+    updateVisibility();
+}
+
+void MainComponent::updateVisibility()
+{
+    editor_.setVisible (panel_ == Panel::editor);
+    plugins_.setVisible (panel_ == Panel::plugins);
+    mixer_.setVisible (panel_ == Panel::mixer);
+    keyboard_.setVisible (panel_ == Panel::keyboard);
+    browser_.setVisible (side_ == Side::browser);
+    inspector_.setVisible (side_ == Side::inspector);
+
+    viewBar_.setState (side_ == Side::browser, side_ == Side::inspector, panel_ == Panel::editor,
+                       panel_ == Panel::plugins, panel_ == Panel::mixer, panel_ == Panel::keyboard);
     resized();
-}
-
-void MainComponent::hidePanel()
-{
-    panelVisible_ = false;
-    updatePanelTabs();
-    resized();
-}
-
-void MainComponent::updatePanelTabs()
-{
-    pianoRoll_.setVisible (panelVisible_ && panel_ == Panel::editor);
-    mixer_.setVisible (panelVisible_ && panel_ == Panel::mixer);
-    keyboard_.setVisible (panelVisible_ && panel_ == Panel::keyboard);
-
-    for (auto* b : { &editorTab_, &mixerTab_, &keysTab_ })
-        b->setVisible (panelVisible_);
-    editorTitle_.setVisible (panelVisible_ && panel_ == Panel::editor);
-
-    editorTab_.setToggleState (panel_ == Panel::editor, juce::dontSendNotification);
-    mixerTab_.setToggleState (panel_ == Panel::mixer, juce::dontSendNotification);
-    keysTab_.setToggleState (panel_ == Panel::keyboard, juce::dontSendNotification);
-
-    controlBar_.setPanelState (panelVisible_ && panel_ == Panel::editor,
-                               panelVisible_ && panel_ == Panel::mixer,
-                               panelVisible_ && panel_ == Panel::keyboard);
-}
-
-void MainComponent::selectionChanged()
-{
-    auto* clip = session_.selectedClip();
-    auto* track = session_.selectedTrack();
-    juce::String title;
-
-    if (clip != nullptr)
-        title = clip->getName() + "  ·  " + juce::String (session_.clipStartBeat (*clip) / 4.0 + 1.0, 0)
-                + u8 ("마디부터 ") + juce::String (session_.clipLengthBeats (*clip) / 4.0, 0) + u8 ("마디");
-    else if (track != nullptr)
-        title = track->getName();
-
-    editorTitle_.setText (title, juce::dontSendNotification);
-}
-
-void MainComponent::editReplaced()
-{
-    selectionChanged();
     repaint();
 }
 
-//==============================================================================
+int MainComponent::sideWidth() const
+{
+    if (side_ == Side::none)
+        return 0;
+
+    // 폰 세로처럼 좁으면 트랙 위를 덮고, 넓으면 옆에 붙인다.
+    return getWidth() < 700 ? getWidth() : juce::jlimit (260, 320, getWidth() / 4);
+}
+
+juce::Rectangle<int> MainComponent::middleArea() const
+{
+    auto r = getLocalBounds();
+    r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight()));
+    r.removeFromBottom (ViewBar::heightFor (getHeight()));
+    return r;
+}
+
 juce::Rectangle<int> MainComponent::handleArea() const
 {
-    if (! panelVisible_)
+    if (panel_ == Panel::none)
         return {};
 
-    const auto available = getHeight() - barHeight();
-    const auto panelHeight = juce::jlimit (tabsHeight + 120, juce::jmax (tabsHeight + 120, available - 110),
-                                           (int) (available * panelFraction_));
-    return { 0, getHeight() - panelHeight - handleHeight, getWidth(), handleHeight };
+    auto r = middleArea();
+    if (getWidth() >= 700)
+        r.removeFromLeft (sideWidth());
+
+    const auto available = r.getHeight();
+    // 낮은 화면(폰 가로)에서는 아래 영역을 조금 더 크게
+    const auto fraction = maximized_ ? 0.86f : (getHeight() < 520 ? juce::jmax (panelFraction_, 0.5f) : panelFraction_);
+    const auto minPanel = getHeight() < 520 ? 140 : 180;
+    const auto panelHeight = juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
+                                           (int) (available * fraction));
+    return { r.getX(), r.getBottom() - panelHeight - handleHeight, r.getWidth(), handleHeight };
 }
 
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
-    controlBar_.setBounds (r.removeFromTop (barHeight()));
-    browser_.setBounds (getLocalBounds());
+    controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));
+    viewBar_.setBounds (r.removeFromBottom (ViewBar::heightFor (getHeight())));
+    projects_.setBounds (getLocalBounds());
+    if (overlay_ != nullptr)
+        overlay_->setBounds (getLocalBounds());
 
-    if (! panelVisible_)
+    const auto side = sideWidth();
+    if (side > 0)
     {
-        arrange_.setBounds (r);
+        const auto sideBounds = r.withWidth (side);
+        browser_.setBounds (sideBounds);
+        inspector_.setBounds (sideBounds);
+        if (getWidth() >= 700)
+            r.removeFromLeft (side);
+    }
+
+    if (panel_ == Panel::none)
+    {
+        tracks_.setBounds (r);
         return;
     }
 
     const auto handle = handleArea();
-    arrange_.setBounds (r.withBottom (handle.getY()));
-    auto panel = r.withTop (handle.getBottom());
+    tracks_.setBounds (r.withBottom (handle.getY()));
+    const auto panel = r.withTop (handle.getBottom());
 
-    auto tabs = panel.removeFromTop (tabsHeight).reduced (8, 4);
-    const auto tabWidth = juce::jmin (96, (tabs.getWidth() - 16) / 3);
-    editorTab_.setBounds (tabs.removeFromLeft (tabWidth));
-    tabs.removeFromLeft (4);
-    mixerTab_.setBounds (tabs.removeFromLeft (tabWidth));
-    tabs.removeFromLeft (4);
-    keysTab_.setBounds (tabs.removeFromLeft (tabWidth));
-    tabs.removeFromLeft (8);
-    editorTitle_.setBounds (tabs);
+    for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_, (juce::Component*) &keyboard_ })
+        c->setBounds (panel);
 
-    pianoRoll_.setBounds (panel);
-    mixer_.setBounds (panel);
-    keyboard_.setBounds (panel);
+    // 좁은 화면에서 옆 칸은 맨 위에 덮는다.
+    browser_.toFront (false);
+    inspector_.toFront (false);
+    projects_.toFront (false);
+    if (overlay_ != nullptr)
+        overlay_->toFront (false);
 }
 
 void MainComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (theme::background);
+    g.fillAll (theme::white);
 
-    if (panelVisible_)
+    if (panel_ != Panel::none)
     {
-        const auto handle = handleArea();
-        g.setColour (theme::panel);
-        g.fillRect (handle.getX(), handle.getY(), handle.getWidth(), handle.getHeight() + tabsHeight);
-        g.setColour (theme::line);
-        g.fillRect (handle.getX(), handle.getY(), handle.getWidth(), 1);
-        g.setColour (theme::lineStrong);
-        g.fillRoundedRectangle (handle.toFloat().withSizeKeepingCentre (48.0f, 4.0f), 2.0f);
+        auto handle = handleArea();
+        g.setColour (theme::pink);
+        g.fillRect (handle);
+        g.setColour (theme::ink);
+        g.fillRect (handle.removeFromTop (2));
+        g.fillRect (handle.removeFromBottom (2));
+        g.fillRoundedRectangle (handleArea().toFloat().withSizeKeepingCentre (48.0f, 4.0f), 2.0f);
     }
 }
 
@@ -255,13 +288,13 @@ void MainComponent::mouseDown (const juce::MouseEvent& e)
     if (e.eventComponent == this)
     {
         draggingHandle_ = handleArea().expanded (0, 10).contains (e.getPosition());
-        dragStartFraction_ = panelFraction_;
+        dragStartFraction_ = maximized_ ? 0.86f : panelFraction_;
         return;
     }
 
-    if (e.eventComponent == &arrange_ || arrange_.isParentOf (e.eventComponent))
+    if (e.eventComponent == &tracks_ || tracks_.isParentOf (e.eventComponent))
         lastArea_ = Area::arrange;
-    else if (e.eventComponent == &pianoRoll_ || pianoRoll_.isParentOf (e.eventComponent))
+    else if (e.eventComponent == &editor_ || editor_.isParentOf (e.eventComponent))
         lastArea_ = Area::editor;
 
     if (! hasKeyboardFocus (true))
@@ -273,10 +306,34 @@ void MainComponent::mouseDrag (const juce::MouseEvent& e)
     if (e.eventComponent != this || ! draggingHandle_)
         return;
 
-    const auto available = (float) (getHeight() - barHeight());
-    panelFraction_ = juce::jlimit (0.22f, 0.8f, dragStartFraction_ - (float) e.getDistanceFromDragStartY() / available);
+    const auto available = (float) middleArea().getHeight();
+    const auto f = dragStartFraction_ - (float) e.getDistanceFromDragStartY() / available;
+
+    // 끝까지 내리면 닫는다 (Logic과 같음)
+    if (f < 0.12f)
+    {
+        draggingHandle_ = false;
+        hidePanel();
+        return;
+    }
+
+    maximized_ = false;
+    panelFraction_ = juce::jlimit (0.2f, 0.86f, f);
     resized();
     repaint();
+}
+
+void MainComponent::mouseUp (const juce::MouseEvent& e)
+{
+    // 손잡이를 톡 = 최대화 ↔ 원래 크기 (Logic과 같음)
+    if (e.eventComponent == this && draggingHandle_ && ! e.mouseWasDraggedSinceMouseDown())
+    {
+        maximized_ = ! maximized_;
+        resized();
+        repaint();
+    }
+
+    draggingHandle_ = false;
 }
 
 } // namespace pd

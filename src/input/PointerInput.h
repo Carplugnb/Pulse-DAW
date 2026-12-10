@@ -37,6 +37,8 @@ public:
         /** 진행 중이던 드래그를 없던 일로 돌려야 할 때 (두 번째 손가락, 길게 누르기). */
         virtual void pointerCancel() {}
         virtual void pointerHover (const PointerEvent&) {}
+        /** 손가락·버튼이 모두 떨어졌을 때 항상 한 번 (길게 누르기 뒤에도). 미리듣기 끄기 등에 쓴다. */
+        virtual void pointerFinished() {}
         virtual void contextRequested (const PointerEvent&) {}
         /** deltaPx: 내용이 움직여야 하는 픽셀 양. scale: 1보다 크면 확대. */
         virtual void panZoom (juce::Point<float> /*centre*/, juce::Point<float> /*deltaPx*/, float /*scaleX*/, float /*scaleY*/) {}
@@ -150,7 +152,7 @@ public:
             touches_.erase (index);
 
             if (touches_.size() == 1)
-                return; // 핀치가 끝난 뒤 남은 손가락은 무시
+                return; // 핀치가 끝난 뒤 남은 손가락은 무시 (그 손가락이 떨어질 때 끝난다)
 
             if (! touches_.empty())
             {
@@ -163,6 +165,7 @@ public:
             listener_.pointerUp (ev);
 
         swallowed_ = false;
+        listener_.pointerFinished();
     }
 
     void wheel (juce::Point<float> pos, juce::ModifierKeys mods, float deltaX, float deltaY)

@@ -8,44 +8,57 @@
 - 글꼴: Pretendard (SIL OFL 1.1), 포인트 컬러 `#f1055a`
 - 라이선스: GPL-3.0-or-later (아래 "라이선스" 참고)
 
-## v0.3에 들어 있는 것
+## 화면 구성 (Logic Pro for iPad와 같은 배치)
 
-- **멀티 트랙**: 악기 트랙 추가·삭제, 이름 바꾸기, 뮤트·솔로·볼륨, 트랙마다 내장 신스(4OSC) 프리셋 5종(Bass, Lead, Pad, Keys, Pluck)
-- **어레인지 화면**: 클립 만들기·이동(다른 트랙으로도)·길이 조절·복제·삭제, 눈금자로 재생 위치와 루프 구간 지정
-- **아래 패널** (손잡이를 끌어 높이 조절)
-  - 에디터: 선택한 클립의 피아노롤
-  - 믹서: 트랙별 페이더·팬·뮤트·솔로·레벨 미터 + 마스터
-  - 건반: 화면 건반 (멀티 터치, 옥타브 이동)
-- **트랜스포트**: 재생·정지, 루프, 메트로놈, 템포(LCD에서 끌거나 두 번 눌러 입력)
-- **프로젝트**: 앱 전용 폴더에 자동 저장(15초마다·앱이 백그라운드로 갈 때·종료할 때), 목록·열기·새 이름으로 저장·삭제, WAV 내보내기
-- **외부 MIDI 건반**: USB·블루투스 MIDI 입력이 선택한 트랙으로 자동 연결 (꽂았다 빼도 다시 연결)
-- **화면 크기 대응**: 폰 세로(상단 바 두 줄), 폰 가로(얇은 상단 바), 태블릿, 데스크톱
-- **되돌리기**: 모든 편집이 되돌리기/다시 실행 대상
+```
+┌ 컨트롤 막대: 프로젝트 · 되돌리기 | 처음으로 · 정지 · 재생 · LCD(위치·템포) · 루프 · 메트로놈 | 설정 ┐
+│ [브라우저/인스펙터] │ Tracks 영역: 메뉴 막대(+ · Trim/Split · Select/Copy · Snap) + 트랙       │
+│                     ├─ 손잡이: 끌어서 높이, 톡 = 최대화, 끝까지 내리면 닫기 ─────────────────┤
+│                     │ 아래 영역: 에디터 · 플러그인 · 믹서 · 건반 중 하나                        │
+└ 보기 막대: 브라우저 · 인스펙터 | 에디터 · 플러그인 · 믹서 · 건반 (두 번 탭 = 다 닫기, 위로 끌기 = 건반) ┘
+```
 
-## 조작
+디자인은 의미부여증 홈페이지(semanti-symptom.org)와 같은 언어: 분홍 바탕, 흰 카드, 2px 검은 테두리,
+딱딱한 그림자, 알약 버튼, 연두 강조. 글꼴은 Pretendard(본문)·Unbounded(숫자)·Galmuri11(작은 라벨).
 
-| 동작 | 키보드·마우스 | 터치 |
-|---|---|---|
-| 클립 만들기 | 빈 레인 더블클릭 | 빈 레인 두 번 탭 |
-| 클립 이동 / 길이 | 드래그 / 오른쪽 끝 드래그 | 같음 |
-| 클립 메뉴 (열기·복제·삭제) | 우클릭 | 길게 누르기 |
-| 에디터에서 열기 | 클립 더블클릭, E | 클립 두 번 탭 |
-| 노트 추가 | 빈 곳 클릭 (끌면 길이) | 빈 곳 탭 |
-| 노트 이동 / 길이 | 드래그 / 오른쪽 끝 드래그 | 같음 (잡는 범위가 더 넓음) |
-| 노트 삭제 | 우클릭, Delete | 길게 누르기 |
-| 화면 이동 | 휠, Shift+휠 | 빈 곳 드래그, 두 손가락 드래그 |
-| 확대 | Ctrl+휠 (가로), Alt+휠 (세로) | 핀치 (가로·세로 따로) |
-| 재생 / 처음으로 | Space / Enter | ▶ / ■ |
-| 루프 구간 | 눈금자 드래그, C로 켜고 끄기 | 눈금자 드래그 |
-| 메트로놈 | K | 메트로놈 버튼 |
-| 에디터 / 믹서 / 건반 | E / X / P | 상단 바 오른쪽 버튼 |
-| 되돌리기 / 다시 실행 | Ctrl+Z / Ctrl+Shift+Z | 상단 바 버튼 |
-| 복제 / 전체 선택 | Ctrl+D / Ctrl+A | 클립은 메뉴에서 |
-| 음·클립 옮기기 | 방향키, Shift+↑↓ (옥타브) | |
-| 저장 / 프로젝트 창 | Ctrl+S / Ctrl+O | ☰ 버튼 |
-| 뒤로 | Esc 대신 안드로이드 뒤로 가기: 프로젝트 창 → 아래 패널 순서로 닫음 | |
+## 들어 있는 기능 (v0.4)
 
-Delete·Ctrl+D·방향키는 마지막으로 만진 영역(트랙 화면 또는 에디터)에 적용된다.
+- **Tracks 영역**: 악기 트랙 추가·삭제·이름·색, 뮤트·솔로·볼륨, 클립 만들기·이동(다른 트랙으로도)·길이·복제·삭제
+  - 편집 모드 **Trim**(기본)·**Split**(누른 자리에서 자르기), 보조 버튼 **Select**(여러 개 고르기)·**Copy**(끌면 복사)
+  - 보조 버튼은 Logic처럼 톡 = 켜고 끄기, 누른 채 다른 손가락으로 편집 = 그동안만 켜짐
+  - Snap(자동·마디·박·1/8·1/16), 눈금자 톡 = 이동, 끌기 = 루프 구간, **두 번 톡 = 거기서 재생/정지**
+- **피아노롤** (에디터): 모드 **Trim·Pencil·Brush·Velocity**, 보조 버튼 Select·Copy, Snap(1/4~1/32, 셋잇단), Q(퀀타이즈)
+  - Trim: 노트 이동·길이(앞·뒤 끝), 꾹 누르면 소리 듣기, 선택된 노트를 다시 톡 = 바로가기 메뉴
+  - Pencil: 톡 = 추가(끌면 길이), 노트 톡 = 삭제 / Brush: 문질러서 칠하기, 꾹 = 삭제 / Velocity: 위아래로 끌기
+  - 마우스: 빈 곳 끌기 = 사각형 선택, 더블클릭·Ctrl+클릭 = 추가, 우클릭 = 메뉴, Shift = Select, Alt = Copy
+  - 클립을 열면 클립 길이에 맞게 자동 확대, 자체 눈금자·루프·재생 위치
+- **플러그인 영역**: 트랙의 악기와 이펙트를 타일로(켜기/끄기, 주요 노브, 순서 바꾸기, 빼기, '전체'로 모든 파라미터)
+- **브라우저**: 악기(4OSC 프리셋 5종, 탭 = 지금 트랙에 / + = 새 트랙) · 이펙트 35종(분야별)
+- **인스펙터**: 트랙 이름·색·볼륨·팬, 클립 정보·음 옮기기(±1, ±12)·길이 조절
+- **믹서**: 트랙별 페이더·팬·뮤트·솔로·레벨 미터 + 마스터 / **건반**: 화면 건반(멀티 터치)
+- **내장 이펙트 35종** (전부 앱 안에 컴파일, arm64에서 에뮬레이션 없음)
+  - Tracktion: EQ, Low/High Pass, Compressor, Reverb, Delay, Chorus, Phaser, Pitch Shift
+  - Airwindows(MIT): EQ, Highpass 2, Air, Bass Kit, Pressure 4, ButterComp 2, VariMu, DeEss, PocketVerbs,
+    Nonlinear Space, Tape Delay, StarChild, Chorus Ensemble, Tremolo, Vibrato, Wider, Density, Purest Drive,
+    Drive, Mojo, Spiral 2, DeRez 2, ToTape 5, IronOxide 5, Console 5 Channel/Buss, Focus
+- **프로젝트**: 자동 저장(15초마다·앱이 백그라운드로 갈 때·종료할 때), 목록·열기·새 이름 저장·삭제, WAV 내보내기
+- **외부 MIDI 건반**: USB·블루투스 MIDI 입력이 선택한 트랙으로 자동 연결
+
+## 단축키 (Logic Pro 배치)
+
+| 키 | 동작 | 키 | 동작 |
+|---|---|---|---|
+| Space | 재생/정지 | Enter | 정지·처음으로 |
+| C | 루프 | K | 메트로놈 |
+| E | 에디터 | X | 믹서 |
+| B | 플러그인 영역 | P | 건반 |
+| Y | 브라우저 | I | 인스펙터 |
+| Q | 퀀타이즈 | Delete | 지우기 |
+| Ctrl+Z / Ctrl+Shift+Z | 되돌리기 / 다시 | Ctrl+D | 복제 |
+| Ctrl+A | 모두 선택 | 방향키, Shift+↑↓ | 옮기기, 옥타브 |
+| Ctrl+S / Ctrl+O | 저장 / 프로젝트 창 | Shift / Alt (누른 채) | Select / Copy |
+
+Delete·Ctrl+D·방향키는 마지막으로 만진 영역(트랙 또는 에디터)에 적용된다.
 
 ## 빌드: PC (개발은 여기서 먼저)
 
@@ -62,12 +75,13 @@ cmake --build build
 ## 자동 테스트
 
 ```
-build/PocketDAW_artefacts/Release/PocketDAW --selftest   # 엔진·프로젝트 (53개 항목)
-build/PocketDAW_artefacts/Release/PocketDAW --uitest     # 화면 조작 (45개 항목) + 화면 크기별 캡처
+build/PocketDAW_artefacts/Release/PocketDAW --selftest   # 엔진·프로젝트·이펙트 (62개 항목)
+build/PocketDAW_artefacts/Release/PocketDAW --uitest     # 화면 조작 (71개 항목) + 화면 크기별 캡처
 ```
 
-- `--selftest`: 데모 렌더링(길이·음량·박자마다 소리), 뮤트·솔로, 프리셋, 클립 편집과 되돌리기, 템포 변경,
-  저장·불러오기(한글 이름 포함), 종료 시 자동 저장을 확인한다.
+- `--selftest`: 데모 렌더링(길이·음량·박자마다 소리), 뮤트·솔로, 프리셋, 내장 이펙트 35종 각각 렌더링,
+  이펙트 체인 순서·우회, 클립 편집·자르기와 되돌리기, 템포 변경, 저장·불러오기(한글 이름·이펙트 포함),
+  종료 시 자동 저장을 확인한다.
 - `--uitest`: 마우스·터치(탭, 길게 누르기, 드래그, 핀치)·키보드 조작을 흉내 내서 결과를 확인하고,
   데스크톱·태블릿·폰 크기의 화면을 `uitest-output/` 에 PNG로 남긴다.
   상단 바 버튼이 겹치거나 화면 밖으로 나가는지도 검사한다.
@@ -87,6 +101,7 @@ JUCE의 CMake는 안드로이드를 지원하지 않아서 Projucer로 내보낸
    git submodule update --init modules/juce
    ```
 2. `tracktion_engine/modules/juce/extras/Projucer`를 빌드해서 `PocketDAW.jucer`를 열고 저장한다. `Builds/Android`가 생긴다.
+   (파일을 더하거나 뺐으면 먼저 `python3 tools/gen_jucer.py` 로 `.jucer`를 다시 만든다.)
 3. Android Studio로 `Builds/Android`를 열고 폰에 설치한다. (최소 Android 8.0, Release는 arm64-v8a, 오디오는 Oboe)
 
 아직 실기기에서 빌드해 보지 않았다. Tracktion Engine은 안드로이드를 지원 플랫폼으로 적어 두었지만
@@ -100,10 +115,17 @@ src/
   engine/Session.*          Tracktion Engine(Engine + Edit)을 감싼 층: 트랙·클립·트랜스포트·저장·프리셋·미터
   input/Actions.h           Action 목록과 단축키 테이블 (Logic Pro 키 배치)
   input/PointerInput.h      마우스·터치·펜 → 공통 제스처 (길게 누르기, 핀치, 휠)
-  ui/MainComponent.*        전체 배치: 상단 바 / 트랙 / 아래 패널, 단축키 분배
-  ui/ControlBar.h           상단 바와 LCD
+  engine/PluginCatalog.h    내장 이펙트 목록
+  ui/MainComponent.*        전체 배치 (Logic 배치), 단축키 분배
+  ui/ControlBar.h           컨트롤 막대와 LCD
+  ui/ViewBar.h              보기 막대
+  ui/TracksArea.h           Tracks 메뉴 막대 + ArrangeView
   ui/ArrangeView.*          트랙 헤더 + 클립 레인 + 눈금자
-  ui/PianoRoll.*            피아노롤
+  ui/EditorPanel.h          에디터 메뉴 막대 + 피아노롤
+  ui/PianoRoll.*            피아노롤 (편집 모드)
+  ui/PluginsArea.h          플러그인 타일, 전체 파라미터 창
+  ui/SidePanels.h           브라우저, 인스펙터
+  ui/Widgets.h              모드·보조·스냅 버튼
   ui/MixerView.*            믹서
   ui/KeyboardPanel.h        화면 건반
   ui/ProjectBrowser.h       프로젝트 창
@@ -130,6 +152,7 @@ resources/fonts/            Pretendard 글꼴과 라이선스
 ## 로드맵
 
 1. ~~아이패드 Logic Pro식 화면, 멀티 트랙, 프로젝트 저장~~ (v0.3)
+1. ~~Logic 조작법(편집 모드·보조 버튼·보기 막대), 홈페이지 디자인, 내장 이펙트 35종~~ (v0.4)
 2. 안드로이드 실기기 빌드와 레이턴시 튜닝
 3. 오디오 트랙·녹음, 오토메이션, 이펙트 (엔진에 이미 있음, UI만 붙이면 됨)
 4. 오픈소스 신스 내장
@@ -142,4 +165,6 @@ resources/fonts/            Pretendard 글꼴과 라이선스
 Tracktion Engine은 GPLv3, JUCE는 AGPLv3로 가져다 쓰므로, 빌드한 앱을 배포할 때는
 전체 소스를 같은 조건으로 공개해야 한다. JUCE가 AGPL이라 네트워크로 서비스하는 경우에도
 소스 공개 의무가 생긴다는 점이 일반 GPL과 다르다.
-Pretendard 글꼴은 SIL Open Font License 1.1이다 (`resources/fonts/OFL-Pretendard.txt`).
+Airwindows 이펙트는 MIT 라이선스다 (Chris Johnson, Tracktion Engine에 포함).
+글꼴 Pretendard·Unbounded·Galmuri는 SIL Open Font License 1.1이다 (`resources/fonts/OFL-*.txt`).
+Galmuri11은 영문·숫자만 남겨 줄인 것이다. 홈페이지의 큰 글자 글꼴(Y1 TypeAccelerator)은 라이선스를 확인하지 못해 넣지 않았다.

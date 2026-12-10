@@ -1,0 +1,465 @@
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "../engine/PluginCatalog.h"
+#include "../engine/Session.h"
+#include "Icons.h"
+#include "Widgets.h"
+
+namespace pd
+{
+
+/** 플러그인을 ID로 다시 찾는다 (포인터를 오래 들고 있지 않기 위해). */
+inline te::Plugin* findPlugin (te::AudioTrack& track, te::EditItemID id)
+{
+    for (auto* p : track.pluginList.getPlugins())
+        if (p->itemID == id)
+            return p;
+
+    return nullptr;
+}
+
+/** 4OSC는 수십 개 파라미터 중 자주 쓰는 것을 타일에 먼저 보여 준다. */
+inline juce::Array<te::AutomatableParameter*> mainParameters (te::Plugin& p, int maxCount)
+{
+    juce::Array<te::AutomatableParameter*> result;
+
+    if (auto* synth = dynamic_cast<te::FourOscPlugin*> (&p))
+    {
+        for (auto* param : { synth->filterFreq.get(), synth->filterResonance.get(), synth->ampAttack.get(), synth->ampRelease.get(),
+                             synth->reverbMix.get(), synth->masterLevel.get() })
+            if (param != nullptr && result.size() < maxCount)
+                result.add (param);
+        return result;
+    }
+
+    for (auto* param : p.getAutomatableParameters())
+        if (result.size() < maxCount)
+            result.add (param);
+
+    return result;
+}
+
+/** 파라미터 하나에 붙는 노브. 값은 정규화(0~1)로 주고받는다. */
+class ParamKnob : public juce::Component, private juce::Timer
+{
+public:
+    ParamKnob (te::AutomatableParameter& param, bool horizontal)
+        : param_ (&param)
+    {
+        addAndMakeVisible (slider_);
+        slider_.setSliderStyle (horizontal ? juce::Slider::LinearHorizontal : juce::Slider::RotaryHorizontalVerticalDrag);
+        slider_.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        slider_.setRange (0.0, 1.0);
+        slider_.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+        slider_.setWantsKeyboardFocus (false);
+        slider_.setValue (param.getCurrentNormalisedValue(), juce::dontSendNotification);
+        slider_.setDoubleClickReturnValue (true, param.valueRange.convertTo0to1 (param.getDefaultValue().value_or (param.getCurrentValue())));
+        slider_.onValueChange = [this]
+        {
+            if (param_ != nullptr)
+                param_->setNormalisedParameter ((float) slider_.getValue(), juce::sendNotificationSync);
+            repaint();
+        };
+
+        name_ = param.getParameterName();
+        horizontal_ = horizontal;
+        startTimerHz (10);
+    }
+
+    juce::Slider& slider() { return slider_; }
+
+    void paint (juce::Graphics& g) override
+    {
+        if (param_ == nullptr)
+            return;
+
+        g.setColour (theme::ink);
+        g.setFont (theme::font (11.5f, true));
+        auto r = getLocalBounds();
+
+        if (horizontal_)
+        {
+            g.drawFittedText (name_, r.removeFromLeft (getWidth() * 2 / 5).reduced (4, 0), juce::Justification::centredLeft, 1, 0.7f);
+            g.setFont (theme::pixel (11.0f));
+            g.drawText (param_->getCurrentValueAsString(), r.removeFromRight (70).reduced (4, 0), juce::Justification::centredRight);
+        }
+        else
+        {
+            g.drawFittedText (name_, r.removeFromBottom (28).removeFromTop (14), juce::Justification::centred, 1, 0.6f);
+            g.setColour (theme::mute);
+            g.setFont (theme::pixel (10.0f));
+            g.drawFittedText (param_->getCurrentValueAsString(), getLocalBounds().removeFromBottom (14), juce::Justification::centred, 1, 0.6f);
+        }
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        if (horizontal_)
+            slider_.setBounds (r.withTrimmedLeft (getWidth() * 2 / 5).withTrimmedRight (74));
+        else
+            slider_.setBounds (r.withTrimmedBottom (28));
+    }
+
+private:
+    void timerCallback() override
+    {
+        if (param_ != nullptr && ! slider_.isMouseButtonDown())
+        {
+            const auto v = param_->getCurrentNormalisedValue();
+            if (std::abs (v - slider_.getValue()) > 1.0e-4)
+            {
+                slider_.setValue (v, juce::dontSendNotification);
+                repaint();
+            }
+        }
+    }
+
+    te::AutomatableParameter::Ptr param_;
+    juce::Slider slider_;
+    juce::String name_;
+    bool horizontal_ = false;
+};
+
+/** 모든 파라미터를 세로로 늘어놓는 범용 편집 창 (어떤 플러그인이든 동작). */
+class GenericPluginEditor : public juce::Component
+{
+public:
+    GenericPluginEditor (te::Plugin& plugin, juce::Colour colour) : colour_ (colour), name_ (plugin.getName())
+    {
+        addAndMakeVisible (viewport_);
+        viewport_.setViewedComponent (&content_, false);
+        viewport_.setScrollBarsShown (true, false);
+        viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
+
+        for (auto* p : plugin.getAutomatableParameters())
+            content_.addAndMakeVisible (knobs_.add (new ParamKnob (*p, true)));
+
+        addAndMakeVisible (close_);
+        close_.onClick = [this] { if (onClose) onClose(); };
+    }
+
+    std::function<void()> onClose;
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colours::black.withAlpha (0.55f));
+        theme::drawCard (g, card_.toFloat(), theme::white, 14.0f, { 10.0f, 10.0f }, theme::pink);
+        auto head = card_.toFloat().withHeight (48.0f).reduced (2.0f, 2.0f);
+        {
+            juce::Graphics::ScopedSaveState s (g);
+            g.reduceClipRegion (card_.reduced (2));
+            g.setColour (colour_);
+            g.fillRect (head);
+        }
+        g.setColour (theme::ink);
+        g.fillRect (card_.getX(), card_.getY() + 48, card_.getWidth(), 2);
+        g.setFont (theme::font (18.0f, true));
+        g.drawText (name_, card_.withHeight (48).reduced (18, 0), juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        card_ = getLocalBounds().withSizeKeepingCentre (juce::jmin (620, getWidth() - 34), juce::jmin (640, getHeight() - 34)).translated (-5, -5);
+        close_.setBounds (card_.getRight() - 52, card_.getY() + 8, 40, 34);
+        auto body = card_.reduced (10).withTrimmedTop (44);
+        viewport_.setBounds (body);
+        const auto rowH = 40;
+        content_.setSize (body.getWidth() - viewport_.getScrollBarThickness(), juce::jmax (body.getHeight(), knobs_.size() * rowH));
+        for (int i = 0; i < knobs_.size(); ++i)
+            knobs_[i]->setBounds (0, i * rowH, content_.getWidth(), rowH);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! card_.contains (e.getPosition()) && onClose)
+            onClose();
+    }
+
+private:
+    juce::Colour colour_;
+    juce::String name_;
+    juce::Rectangle<int> card_;
+    juce::Viewport viewport_;
+    juce::Component content_;
+    juce::OwnedArray<ParamKnob> knobs_;
+    IconButton close_ { "Close", icons::Kind::close };
+};
+
+/** 플러그인 타일 하나 (Logic의 Plug-in Tile): 이름 · 켜기/끄기 · 노브 몇 개 · 순서 · 빼기 · 전체 편집. */
+class PluginTile : public juce::Component
+{
+public:
+    PluginTile (Session& s, te::AudioTrack& track, te::Plugin& p, bool isInstrument)
+        : session_ (s), trackId_ (track.itemID), pluginId_ (p.itemID), instrument_ (isInstrument)
+    {
+        name_ = p.getName();
+        if (const auto* info = findEffect (p.getPluginType()))
+            source_ = info->source;
+        else if (dynamic_cast<te::FourOscPlugin*> (&p) != nullptr)
+            source_ = "Tracktion 4OSC";
+
+        for (auto* param : mainParameters (p, instrument_ ? 6 : 4))
+            addAndMakeVisible (knobs_.add (new ParamKnob (*param, false)));
+
+        addAndMakeVisible (power_);
+        power_.setClickingTogglesState (true);
+        power_.setToggleState (p.isEnabled(), juce::dontSendNotification);
+        power_.onClick = [this]
+        {
+            if (auto* pl = plugin())
+                session_.setPluginEnabled (*pl, power_.getToggleState());
+            repaint();
+        };
+
+        for (auto* b : { &left_, &right_, &remove_ })
+        {
+            addAndMakeVisible (*b);
+            b->setVisible (! instrument_);
+        }
+        left_.onClick = [this] { if (auto* pl = plugin()) session_.movePlugin (*pl, -1); if (onChanged) onChanged(); };
+        right_.onClick = [this] { if (auto* pl = plugin()) session_.movePlugin (*pl, 1); if (onChanged) onChanged(); };
+        remove_.onClick = [this] { if (auto* pl = plugin()) session_.removePlugin (*pl); if (onChanged) onChanged(); };
+
+        addAndMakeVisible (edit_);
+        edit_.onClick = [this] { if (onOpenEditor) onOpenEditor (pluginId_); };
+    }
+
+    std::function<void()> onChanged;
+    std::function<void (te::EditItemID)> onOpenEditor;
+    te::EditItemID pluginId() const { return pluginId_; }
+
+    te::Plugin* plugin() const
+    {
+        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId_)))
+            return findPlugin (*t, pluginId_);
+        return nullptr;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto* p = plugin();
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId_));
+        const auto enabled = p != nullptr && p->isEnabled();
+        auto card = getLocalBounds().toFloat().reduced (2.0f).withTrimmedRight (5.0f).withTrimmedBottom (5.0f);
+
+        theme::drawCard (g, card, enabled ? theme::white : theme::blush, 12.0f, { 5.0f, 5.0f });
+
+        {
+            juce::Graphics::ScopedSaveState s (g);
+            g.reduceClipRegion (card.reduced (2.0f).toNearestInt());
+            g.setColour (instrument_ && t != nullptr ? t->getColour() : (enabled ? theme::lime : theme::line));
+            g.fillRect (card.withHeight (headerHeight));
+        }
+        g.setColour (theme::ink);
+        g.fillRect (card.getX(), card.getY() + headerHeight, card.getWidth(), 2.0f);
+
+        g.setFont (theme::font (14.0f, true));
+        g.drawFittedText (name_, card.toNearestInt().withHeight ((int) headerHeight).reduced (10, 0).withTrimmedRight (40),
+                          juce::Justification::centredLeft, 1, 0.7f);
+        g.setColour (theme::mute);
+        g.setFont (theme::pixel (10.0f));
+        g.drawText (instrument_ ? juce::String ("INSTRUMENT · ") + source_ : source_.toUpperCase(),
+                    card.toNearestInt().withTop ((int) card.getY() + (int) headerHeight + 4).withHeight (14).reduced (10, 0),
+                    juce::Justification::centredLeft, true);
+    }
+
+    void resized() override
+    {
+        auto card = getLocalBounds().reduced (2).withTrimmedRight (5).withTrimmedBottom (5);
+        power_.setBounds (card.getRight() - 40, card.getY() + 5, 34, (int) headerHeight - 8);
+
+        auto body = card.withTrimmedTop ((int) headerHeight + 20).reduced (8, 4);
+        auto footer = body.removeFromBottom (36);
+        edit_.setBounds (footer.removeFromRight (64));
+        if (! instrument_)
+        {
+            left_.setBounds (footer.removeFromLeft (34));
+            footer.removeFromLeft (4);
+            right_.setBounds (footer.removeFromLeft (34));
+            footer.removeFromLeft (4);
+            remove_.setBounds (footer.removeFromLeft (34));
+        }
+
+        const auto columns = 2;
+        const auto rows = (knobs_.size() + columns - 1) / columns;
+        if (rows == 0)
+            return;
+
+        const auto cellW = body.getWidth() / columns;
+        const auto cellH = juce::jmin (96, body.getHeight() / rows);
+        for (int i = 0; i < knobs_.size(); ++i)
+            knobs_[i]->setBounds (body.getX() + (i % columns) * cellW, body.getY() + (i / columns) * cellH, cellW, cellH);
+    }
+
+    static constexpr float headerHeight = 34.0f;
+
+private:
+    Session& session_;
+    const te::EditItemID trackId_, pluginId_;
+    const bool instrument_;
+    juce::String name_, source_;
+    juce::OwnedArray<ParamKnob> knobs_;
+    IconButton power_ { "Bypass", icons::Kind::power, true };
+    IconButton left_ { "Move left", icons::Kind::left }, right_ { "Move right", icons::Kind::right },
+               remove_ { "Remove", icons::Kind::close };
+    juce::TextButton edit_ { juce::String::fromUTF8 ("전체") };
+};
+
+/** Plug-ins 영역: 선택한 트랙의 악기 + 이펙트 타일을 가로로 늘어놓고, 끝에 '이펙트 추가'. */
+class PluginsArea : public juce::Component, private Session::Listener, private juce::Timer
+{
+public:
+    explicit PluginsArea (Session& s) : session_ (s)
+    {
+        setOpaque (true);
+        addAndMakeVisible (viewport_);
+        viewport_.setViewedComponent (&content_, false);
+        viewport_.setScrollBarsShown (false, true);
+        viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
+        content_.addAndMakeVisible (add_);
+        add_.onClick = [this] { showAddMenu(); };
+        session_.addListener (this);
+        rebuild();
+        startTimerHz (4);
+    }
+
+    ~PluginsArea() override { session_.removeListener (this); }
+
+    /** 범용 편집 창을 어디에 띄울지 (보통 MainComponent). */
+    std::function<void (std::unique_ptr<juce::Component>)> onShowOverlay;
+
+    void showAddMenu()
+    {
+        auto* track = session_.selectedTrack();
+        if (track == nullptr)
+            return;
+
+        juce::PopupMenu menu;
+        std::map<juce::String, juce::PopupMenu> byCategory;
+        juce::StringArray order;
+        for (const auto& e : builtInEffects())
+        {
+            const auto cat = juce::String::fromUTF8 (e.category);
+            order.addIfNotAlreadyThere (cat);
+            byCategory[cat].addItem (juce::String (e.name) + "  (" + e.source + ")", [this, type = juce::String (e.type)]
+            {
+                if (auto* t = session_.selectedTrack())
+                    session_.addEffect (*t, type);
+                rebuild();
+            });
+        }
+        for (const auto& cat : order)
+            menu.addSubMenu (cat, byCategory[cat]);
+
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add_));
+    }
+
+    int numTiles() const { return tiles_.size(); }
+    PluginTile* tile (int i) { return tiles_[i]; }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::blush);
+        if (session_.selectedTrack() == nullptr)
+        {
+            g.setColour (theme::mute);
+            g.setFont (theme::font (15.0f));
+            g.drawText (juce::String::fromUTF8 ("트랙을 고르면 악기와 이펙트가 여기 보여요."), getLocalBounds(), juce::Justification::centred);
+        }
+    }
+
+    void resized() override
+    {
+        viewport_.setBounds (getLocalBounds().reduced (8, 8));
+        layoutTiles();
+    }
+
+private:
+    void layoutTiles()
+    {
+        const auto h = juce::jmax (150, viewport_.getHeight() - viewport_.getScrollBarThickness());
+        const auto w = tileWidth (h);
+        int x = 0;
+        for (auto* t : tiles_)
+        {
+            t->setBounds (x, 0, w, h);
+            x += w + 6;
+        }
+        add_.setBounds (x + 4, 8, 96, juce::jmin (h - 16, 120));
+        content_.setSize (juce::jmax (viewport_.getWidth(), x + 110), h);
+    }
+
+    static int tileWidth (int height) { return juce::jlimit (170, 230, height); }
+
+    void selectionChanged() override { rebuildIfNeeded(); }
+    void editReplaced() override { rebuild(); }
+    void timerCallback() override { rebuildIfNeeded(); }
+
+    juce::Array<te::EditItemID> currentIds() const
+    {
+        juce::Array<te::EditItemID> ids;
+        if (auto* t = session_.selectedTrack())
+        {
+            ids.add (t->itemID);
+            if (auto* inst = session_.instrumentOf (*t))
+                ids.add (inst->itemID);
+            for (auto* p : session_.effectsOf (*t))
+                ids.add (p->itemID);
+        }
+        return ids;
+    }
+
+    void rebuildIfNeeded()
+    {
+        if (currentIds() != shownIds_)
+            rebuild();
+    }
+
+    void rebuild()
+    {
+        tiles_.clear();
+        shownIds_ = currentIds();
+
+        if (auto* t = session_.selectedTrack())
+        {
+            const auto addTile = [&] (te::Plugin& p, bool instrument)
+            {
+                auto* tile = tiles_.add (new PluginTile (session_, *t, p, instrument));
+                tile->onChanged = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PluginsArea> (this)]
+                                                                            { if (safe) safe->rebuild(); }); };
+                tile->onOpenEditor = [this, trackId = t->itemID] (te::EditItemID id) { openEditor (trackId, id); };
+                content_.addAndMakeVisible (tile);
+            };
+
+            if (auto* inst = session_.instrumentOf (*t))
+                addTile (*inst, true);
+            for (auto* p : session_.effectsOf (*t))
+                addTile (*p, false);
+        }
+
+        add_.setVisible (session_.selectedTrack() != nullptr);
+        layoutTiles();
+        repaint();
+    }
+
+    void openEditor (te::EditItemID trackId, te::EditItemID pluginId)
+    {
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId));
+        auto* p = t != nullptr ? findPlugin (*t, pluginId) : nullptr;
+        if (p == nullptr || onShowOverlay == nullptr)
+            return;
+
+        onShowOverlay (std::make_unique<GenericPluginEditor> (*p, t->getColour()));
+    }
+
+    Session& session_;
+    juce::Viewport viewport_;
+    juce::Component content_;
+    juce::OwnedArray<PluginTile> tiles_;
+    juce::TextButton add_ { juce::String::fromUTF8 ("+ 이펙트") };
+    juce::Array<te::EditItemID> shownIds_;
+};
+
+} // namespace pd

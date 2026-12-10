@@ -93,10 +93,22 @@ public:
     void setTrackName (te::AudioTrack&, const juce::String&);
     void setMute (te::AudioTrack&, bool);
     void setSolo (te::AudioTrack&, bool);
-    void setVolumeDb (te::AudioTrack&, float db, bool newTransaction);
-    void setPan (te::AudioTrack&, float pan, bool newTransaction);
+    void setVolumeDb (te::AudioTrack&, float db, bool startTransaction);
+    void setPan (te::AudioTrack&, float pan, bool startTransaction);
     float volumeDb (te::AudioTrack&) const;
     float pan (te::AudioTrack&) const;
+
+    //==============================================================================
+    // 플러그인 (트랙 신호 순서: 악기 → 이펙트들 → 볼륨·팬 → 미터)
+    te::Plugin* instrumentOf (te::AudioTrack&) const;
+    /** 악기·볼륨·미터를 뺀 이펙트들 (신호 순서대로). */
+    juce::Array<te::Plugin*> effectsOf (te::AudioTrack&) const;
+    /** 내장 이펙트를 체인 끝(볼륨 앞)에 넣는다. 실패하면 nullptr. */
+    te::Plugin* addEffect (te::AudioTrack&, const juce::String& type);
+    void removePlugin (te::Plugin&);
+    /** 이펙트 순서를 앞(-1)이나 뒤(+1)로 옮긴다. */
+    void movePlugin (te::Plugin&, int delta);
+    void setPluginEnabled (te::Plugin&, bool);
 
     //==============================================================================
     // 선택
@@ -111,6 +123,11 @@ public:
     void resizeClip (te::Clip&, double lengthBeats);
     te::MidiClip* duplicateClip (te::MidiClip&);
     void deleteClip (te::Clip&);
+    /** 클립을 그 박에서 둘로 나눈다. 뒤쪽 새 클립을 돌려준다. */
+    te::Clip* splitClip (te::Clip&, double beat);
+
+    /** 여러 동작을 되돌리기 한 번으로 묶는다. */
+    void batch (const char* name, const std::function<void()>& fn);
     double clipStartBeat (const te::Clip&) const;
     double clipLengthBeats (const te::Clip&) const;
     /** 클립들이 끝나는 지점을 마디 단위로 올림한 값. 최소 4마디. */
@@ -156,6 +173,8 @@ private:
     void routeMidiInputsToSelectedTrack();
     juce::File uniqueProjectFile (const juce::String& baseName) const;
     void notifySelection();
+    void newTransaction (const char* name);
+    int batchDepth_ = 0;
 
     static std::unique_ptr<te::UIBehaviour> makeUIBehaviour();
     te::Engine engine_ { "PocketDAW", makeUIBehaviour(), std::make_unique<te::EngineBehaviour>() };

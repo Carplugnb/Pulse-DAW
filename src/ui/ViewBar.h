@@ -1,0 +1,101 @@
+#pragma once
+
+#include "../input/Actions.h"
+#include "Icons.h"
+
+namespace pd
+{
+
+/** 화면 아래 보기 막대 (Logic의 View Control Bar).
+    왼쪽: 브라우저 · 인스펙터 / 가운데: 에디터 · 플러그인 · 믹서 · 건반(Play Surfaces)
+    막대 빈 곳을 두 번 누르면 트랙 화면만 남기고 모두 닫고, 위로 끌면 건반이 열린다. */
+class ViewBar : public juce::Component
+{
+public:
+    explicit ViewBar (ActionTarget& target) : target_ (target)
+    {
+        const std::pair<IconButton*, Action> buttons[] = { { &browser_, Action::toggleBrowser }, { &inspector_, Action::toggleInspector },
+                                                           { &editor_, Action::toggleEditor }, { &plugins_, Action::togglePlugins },
+                                                           { &mixer_, Action::toggleMixer }, { &keys_, Action::toggleKeyboard } };
+        for (auto [b, a] : buttons)
+        {
+            addAndMakeVisible (*b);
+            b->onClick = [this, a = a] { target_.perform (a); };
+        }
+
+        browser_.setTooltip (juce::String::fromUTF8 ("브라우저 (Y)"));
+        inspector_.setTooltip (juce::String::fromUTF8 ("인스펙터 (I)"));
+        editor_.setTooltip (juce::String::fromUTF8 ("에디터 (E)"));
+        plugins_.setTooltip (juce::String::fromUTF8 ("플러그인 (B)"));
+        mixer_.setTooltip (juce::String::fromUTF8 ("믹서 (X)"));
+        keys_.setTooltip (juce::String::fromUTF8 ("건반 (P)"));
+    }
+
+    void setState (bool browser, bool inspector, bool editor, bool plugins, bool mixer, bool keys)
+    {
+        browser_.setToggleState (browser, juce::dontSendNotification);
+        inspector_.setToggleState (inspector, juce::dontSendNotification);
+        editor_.setToggleState (editor, juce::dontSendNotification);
+        plugins_.setToggleState (plugins, juce::dontSendNotification);
+        mixer_.setToggleState (mixer, juce::dontSendNotification);
+        keys_.setToggleState (keys, juce::dontSendNotification);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::pink);
+        g.setColour (theme::ink);
+        g.fillRect (0, 0, getWidth(), 2);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().withTrimmedTop (2).reduced (8, getHeight() < 50 ? 4 : 5);
+        const auto s = r.getHeight();
+        const auto gap = 6;
+
+        browser_.setBounds (r.removeFromLeft (s));
+        r.removeFromLeft (gap);
+        inspector_.setBounds (r.removeFromLeft (s));
+
+        const auto groupW = 4 * s + 3 * gap;
+        auto centre = r.withSizeKeepingCentre (juce::jmin (groupW, r.getWidth()), s);
+        if (centre.getX() < inspector_.getRight() + gap * 2)
+            centre = r.removeFromRight (groupW);
+
+        for (auto* b : { &editor_, &plugins_, &mixer_, &keys_ })
+        {
+            b->setBounds (centre.removeFromLeft (s));
+            centre.removeFromLeft (gap);
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.getNumberOfClicks() >= 2)
+            target_.perform (Action::closeAllPanels);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! dragged_ && e.getDistanceFromDragStartY() < -24)
+        {
+            dragged_ = true;
+            target_.perform (Action::toggleKeyboard);
+        }
+    }
+
+    void mouseUp (const juce::MouseEvent&) override { dragged_ = false; }
+
+    /** 폰 가로처럼 낮은 화면에서는 얇게. */
+    static int heightFor (int screenHeight) { return screenHeight < 520 ? 46 : 58; }
+
+private:
+    ActionTarget& target_;
+    bool dragged_ = false;
+    IconButton browser_ { "Browser", icons::Kind::browser, true }, inspector_ { "Inspector", icons::Kind::inspector, true },
+               editor_ { "Editor", icons::Kind::piano, true }, plugins_ { "Plug-ins", icons::Kind::plugins, true },
+               mixer_ { "Mixer", icons::Kind::mixer, true }, keys_ { "Play Surfaces", icons::Kind::keyboard, true };
+};
+
+} // namespace pd

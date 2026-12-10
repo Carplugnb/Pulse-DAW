@@ -2,23 +2,33 @@
 
 #include "../engine/Session.h"
 #include "../input/Actions.h"
-#include "ArrangeView.h"
 #include "ControlBar.h"
+#include "EditorPanel.h"
 #include "KeyboardPanel.h"
 #include "MixerView.h"
-#include "PianoRoll.h"
+#include "PluginsArea.h"
 #include "ProjectBrowser.h"
+#include "SidePanels.h"
+#include "TracksArea.h"
+#include "ViewBar.h"
 
 namespace pd
 {
 
-/** 아이패드 Logic Pro처럼 위에는 트랙, 아래에는 에디터 / 믹서 / 건반 패널.
-    아래 패널은 위쪽 손잡이를 끌어 높이를 바꾸고, 상단 바 버튼이나 E·X·P 키로 열고 닫는다.
+/** Logic Pro for iPad와 같은 배치.
+
+      ┌ 컨트롤 막대 (프로젝트 · 되돌리기 · 트랜스포트 · LCD · 루프 · 메트로놈 · 설정) ┐
+      │ [브라우저/인스펙터] │ Tracks 영역 (메뉴 막대 + 트랙)                         │
+      │                     ├─ 손잡이 (끌어서 높이, 톡 = 최대화) ──────────────────┤
+      │                     │ 아래 영역: 에디터 · 플러그인 · 믹서 · 건반 중 하나       │
+      └ 보기 막대 (브라우저 · 인스펙터 | 에디터 · 플러그인 · 믹서 · 건반) ─────────┘
+
     키보드 단축키는 여기서 Action으로 바꿔서, 마지막으로 만진 영역(트랙 또는 에디터)에 보낸다. */
 class MainComponent : public juce::Component, public ActionTarget, private Session::Listener
 {
 public:
-    enum class Panel { editor, mixer, keyboard };
+    enum class Panel { none, editor, plugins, mixer, keyboard };
+    enum class Side { none, browser, inspector };
 
     explicit MainComponent (Session&);
     ~MainComponent() override;
@@ -30,50 +40,68 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
     void showPanel (Panel);
-    void hidePanel();
-    bool isPanelVisible() const { return panelVisible_; }
+    void hidePanel() { showPanel (Panel::none); }
+    bool isPanelVisible() const { return panel_ != Panel::none; }
     Panel currentPanel() const { return panel_; }
+    void showSide (Side);
+    Side currentSide() const { return side_; }
+
+    /** 화면 위에 덮는 창 (플러그인 전체 편집 등). nullptr이면 닫는다. */
+    void showOverlay (std::unique_ptr<juce::Component>);
 
     /** 안드로이드 뒤로 가기. 처리했으면 true. */
     bool backPressed();
 
     // ---- 테스트용 ----
-    ArrangeView& arrange() { return arrange_; }
-    PianoRoll& pianoRoll() { return pianoRoll_; }
+    TracksArea& tracksArea() { return tracks_; }
+    ArrangeView& arrange() { return tracks_.arrange(); }
+    EditorPanel& editorPanel() { return editor_; }
+    PianoRoll& pianoRoll() { return editor_.roll(); }
     MixerView& mixer() { return mixer_; }
+    PluginsArea& pluginsArea() { return plugins_; }
+    BrowserPanel& browser() { return browser_; }
+    InspectorPanel& inspector() { return inspector_; }
     ControlBar& controlBar() { return controlBar_; }
-    ProjectBrowser& projectBrowser() { return browser_; }
+    ViewBar& viewBar() { return viewBar_; }
+    ProjectBrowser& projectBrowser() { return projects_; }
+    juce::Component* overlay() { return overlay_.get(); }
 
 private:
-    void selectionChanged() override;
-    void editReplaced() override;
-    void updatePanelTabs();
+    void selectionChanged() override {}
+    void editReplaced() override { repaint(); }
+    void updateVisibility();
     juce::Rectangle<int> handleArea() const;
-    int barHeight() const { return ControlBar::heightFor (getWidth(), getHeight()); }
+    juce::Rectangle<int> middleArea() const;
+    int sideWidth() const;
+    void showAudioSettings();
 
     Session& session_;
     KeyMap keyMap_ = KeyMap::defaults();
 
     ControlBar controlBar_;
-    ArrangeView arrange_;
-    PianoRoll pianoRoll_;
+    ViewBar viewBar_;
+    TracksArea tracks_;
+    EditorPanel editor_;
+    PluginsArea plugins_;
     MixerView mixer_;
     KeyboardPanel keyboard_;
-    ProjectBrowser browser_;
-    juce::TextButton editorTab_, mixerTab_, keysTab_;
-    juce::Label editorTitle_;
+    BrowserPanel browser_;
+    InspectorPanel inspector_;
+    ProjectBrowser projects_;
+    std::unique_ptr<juce::Component> overlay_;
 
-    bool panelVisible_ = true;
     Panel panel_ = Panel::editor;
+    Side side_ = Side::none;
     float panelFraction_ = 0.46f;
+    bool maximized_ = false;
     float dragStartFraction_ = 0.0f;
     bool draggingHandle_ = false;
     enum class Area { arrange, editor } lastArea_ = Area::arrange;
 
-    static constexpr int tabsHeight = 42;
-    static constexpr int handleHeight = 12;
+    static constexpr int handleHeight = 14;
 };
 
 } // namespace pd

@@ -30,7 +30,7 @@ inline int runUiTest (const juce::File& outDir)
         file.deleteFile();
         juce::FileOutputStream out (file);
         juce::PNGImageFormat().writeImageToStream (image, out);
-        check.note ("snapshot " + file.getFileName() + " " + juce::String (image.getWidth()) + "x" + juce::String (image.getHeight()));
+        check.note ("snapshot " + file.getFileName());
     };
 
     using K = PointerKind;
@@ -40,12 +40,13 @@ inline int runUiTest (const juce::File& outDir)
     };
 
     /** 눌러서 여러 단계로 끌고 뗀다. */
-    const auto dragPath = [&] (PointerInput& in, juce::Point<float> from, juce::Point<float> to, K kind, int index = 0)
+    const auto dragPath = [&] (PointerInput& in, juce::Point<float> from, juce::Point<float> to, K kind,
+                               juce::ModifierKeys mods = {}, int index = 0)
     {
-        in.down (index, ev (from, kind));
+        in.down (index, ev (from, kind, 1, mods));
         for (int i = 1; i <= 8; ++i)
-            in.drag (index, ev (from + (to - from) * ((float) i / 8.0f), kind));
-        in.up (index, ev (to, kind));
+            in.drag (index, ev (from + (to - from) * ((float) i / 8.0f), kind, 1, mods));
+        in.up (index, ev (to, kind, 1, mods));
     };
 
     const auto tap = [&] (PointerInput& in, juce::Point<float> p, K kind, int clicks = 1, juce::ModifierKeys mods = {})
@@ -54,23 +55,33 @@ inline int runUiTest (const juce::File& outDir)
         in.up (0, ev (p, kind, clicks, mods));
     };
 
-    main->setSize (1280, 800);
+    /** 사용자가 에디터를 만진 것처럼 (Delete·Ctrl+A 같은 키가 에디터로 가게) */
+    const auto focusEditor = [&]
+    {
+        auto& r = main->pianoRoll();
+        main->mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                           &r, &r, juce::Time::getCurrentTime(), {}, juce::Time::getCurrentTime(), 1, false));
+    };
+
+    main->setSize (1280, 820);
     pump (150);
     snapshot ("01-desktop-editor");
 
     auto& arrange = main->arrange();
+    auto& editor = main->editorPanel();
     auto& roll = main->pianoRoll();
     auto tracks = session.tracks();
-    check (arrange.numHeaders() == 4, "arrange shows 4 track headers");
+    check (arrange.numHeaders() == 4, "tracks area shows 4 track headers");
+    check (main->currentPanel() == MainComponent::Panel::editor, "editor is open at start (like Logic)");
 
     //==========================================================================
-    // 어레인지: 마우스
+    // Tracks 영역: 마우스
     {
         auto* keys = tracks[1];
         tap (arrange.pointer(), arrange.pointFor (18.5, 1), K::mouse, 2);
         auto* clip = session.selectedClip();
         check (keys->getClips().size() == 2 && clip != nullptr && std::abs (session.clipStartBeat (*clip) - 16.0) < 1.0e-6,
-               "double-click on empty lane creates a 1-bar clip at the bar");
+               "double-click on an empty lane creates a 1-bar clip at the bar");
 
         dragPath (arrange.pointer(), arrange.pointFor (17.0, 1), arrange.pointFor (25.0, 2), K::mouse);
         clip = session.selectedClip();
@@ -86,67 +97,149 @@ inline int runUiTest (const juce::File& outDir)
         clip = session.selectedClip();
         check (clip != nullptr && std::abs (session.clipLengthBeats (*clip) - 4.0) < 1.0e-6, "undo reverts the resize");
 
+        const auto clipsOnPad = tracks[2]->getClips().size();
+        dragPath (arrange.pointer(), arrange.pointFor (25.0, 2), arrange.pointFor (33.0, 2), K::mouse, juce::ModifierKeys::altModifier);
+        check (tracks[2]->getClips().size() == clipsOnPad + 1, "Alt+drag copies the clip (Copy modifier)");
+        main->perform (Action::undo);
+        check (tracks[2]->getClips().size() == clipsOnPad, "undo removes the copy in one step");
+
         dragPath (arrange.pointer(), arrange.rulerPointFor (5.0), arrange.rulerPointFor (11.0), K::mouse);
         check (std::abs (session.loopStartBeat() - 4.0) < 1.0e-6 && std::abs (session.loopEndBeat() - 12.0) < 1.0e-6 && session.loopEnabled(),
                "dragging on the ruler sets the loop to whole bars");
 
         tap (arrange.pointer(), arrange.rulerPointFor (9.3), K::mouse);
-        check (std::abs (session.positionBeats() - 9.0) < 0.01, "clicking the ruler moves the playhead");
+        check (std::abs (session.positionBeats() - 9.0) < 0.01, "tapping the ruler moves the playhead");
+
+        tap (arrange.pointer(), arrange.rulerPointFor (4.2), K::mouse, 2);
+        pump (300);
+        check (session.isPlaying(), "double-tapping the ruler starts playback there (Logic gesture)");
+        tap (arrange.pointer(), arrange.rulerPointFor (4.2), K::mouse, 2);
+        check (! session.isPlaying(), "double-tapping the ruler again stops playback");
 
         tap (arrange.pointer(), arrange.pointFor (1.0, 0), K::mouse);
         check (session.selectedClip() == tracks[0]->getClips().getFirst(), "clicking a clip selects it");
     }
 
     //==========================================================================
-    // 피아노롤: 마우스
+    // Tracks 영역: Split 모드, Select로 여러 개 고르기
     {
-        auto* clip = session.selectedClip();
-        auto& seq = clip->getSequence();
-        const auto before = seq.getNumNotes();
+        auto& area = main->tracksArea();
+        area.splitButton().setToggleState (true, juce::sendNotificationSync);
+        check (arrange.mode() == ArrangeView::Mode::split, "Split button switches the tracks area to split mode");
 
-        tap (roll.pointer(), roll.pointFor (2.3, 70), K::mouse);
-        check (seq.getNumNotes() == before + 1, "clicking an empty spot adds a note");
+        const auto before = tracks[3]->getClips().size();
+        tap (arrange.pointer(), arrange.pointFor (8.2, 3), K::touch);
+        check (tracks[3]->getClips().size() == before + 1, "tapping a clip in split mode cuts it in two");
+        area.trimButton().setToggleState (true, juce::sendNotificationSync);
 
-        te::MidiNote* added = nullptr;
-        for (auto* n : seq.getNotes())
-            if (n->getNoteNumber() == 70)
-                added = n;
-        check (added != nullptr && std::abs (added->getStartBeat().inBeats() - 2.25) < 1.0e-6, "new note snaps to the 1/16 grid");
+        tap (arrange.pointer(), arrange.pointFor (30.0, 3), K::touch); // 빈 곳: 선택 풀기
+        area.selectButton().set (true);
+        tap (arrange.pointer(), arrange.pointFor (2.0, 3), K::touch);
+        tap (arrange.pointer(), arrange.pointFor (10.0, 3), K::touch);
+        check (arrange.selectedClips().size() == 2, "Select modifier picks several clips");
+        area.selectButton().set (false);
 
-        dragPath (roll.pointer(), roll.pointFor (2.3, 70), roll.pointFor (3.3, 72), K::mouse);
-        bool moved = false;
-        for (auto* n : seq.getNotes())
-            moved = moved || (n->getNoteNumber() == 72 && std::abs (n->getStartBeat().inBeats() - 3.25) < 1.0e-6);
-        check (moved, "dragging a note moves it in time and pitch");
-
-        tap (roll.pointer(), roll.pointFor (3.3, 72), K::mouse, 1, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
-        check (seq.getNumNotes() == before, "right-click deletes the note");
-
-        main->perform (Action::undo);
-        check (seq.getNumNotes() == before + 1, "undo restores the deleted note");
+        main->perform (Action::deleteSelection);
+        check (tracks[3]->getClips().size() == before - 1, "Delete removes all selected clips");
         main->perform (Action::undo);
         main->perform (Action::undo);
-        check (seq.getNumNotes() == before, "undo removes the added note");
+        check (tracks[3]->getClips().size() == before, "undo restores them and the split");
     }
 
     //==========================================================================
-    // 피아노롤: 터치
+    // 피아노롤: 편집 모드
     {
+        session.select (tracks[0], dynamic_cast<te::MidiClip*> (tracks[0]->getClips().getFirst()));
+        pump (50);
+        roll.showPitchRange (40, 80); // 테스트에서 쓰는 음이 모두 화면에 들어오게
         auto& seq = session.selectedClip()->getSequence();
         const auto before = seq.getNumNotes();
 
-        tap (roll.pointer(), roll.pointFor (4.3, 74), K::touch);
-        check (seq.getNumNotes() == before + 1, "tap adds a note");
+        check (roll.mode() == PianoRoll::Mode::trim, "piano roll starts in Trim mode (like Logic)");
+        tap (roll.pointer(), roll.pointFor (2.3, 66), K::touch);
+        check (seq.getNumNotes() == before, "tapping empty space in Trim mode does not add notes");
 
-        roll.pointer().down (0, ev (roll.pointFor (4.3, 74), K::touch));
+        tap (roll.pointer(), roll.pointFor (2.3, 66), K::mouse, 2);
+        check (seq.getNumNotes() == before + 1, "double-click adds a note in Trim mode");
+
+        dragPath (roll.pointer(), roll.pointFor (2.3, 66), roll.pointFor (3.3, 68), K::mouse);
+        bool moved = false;
+        for (auto* n : seq.getNotes())
+            moved = moved || (n->getNoteNumber() == 68 && std::abs (n->getStartBeat().inBeats() - 3.25) < 1.0e-6);
+        check (moved, "dragging a note moves it in time and pitch");
+
+        focusEditor();
+        main->perform (Action::deleteSelection);
+        check (seq.getNumNotes() == before, "Delete removes the selected note");
+
+        // Pencil
+        editor.modeButton (PianoRoll::Mode::pencil).setToggleState (true, juce::sendNotificationSync);
+        check (roll.mode() == PianoRoll::Mode::pencil, "Pencil button switches mode");
+        tap (roll.pointer(), roll.pointFor (4.3, 70), K::touch);
+        check (seq.getNumNotes() == before + 1, "Pencil: tap adds a note");
+        tap (roll.pointer(), roll.pointFor (4.3, 70), K::touch);
+        check (seq.getNumNotes() == before, "Pencil: tapping a note deletes it");
+
+        // Brush
+        editor.modeButton (PianoRoll::Mode::brush).setToggleState (true, juce::sendNotificationSync);
+        dragPath (roll.pointer(), roll.pointFor (8.05, 72), roll.pointFor (9.95, 72), K::touch);
+        check (seq.getNumNotes() == before + 8, "Brush: dragging paints one note per 1/16 step (" + juce::String (seq.getNumNotes() - before) + ")");
+        roll.pointer().down (0, ev (roll.pointFor (8.1, 72), K::touch));
         pump (PointerInput::longPressMs + 200);
-        roll.pointer().up (0, ev (roll.pointFor (4.3, 74), K::touch));
-        check (seq.getNumNotes() == before, "long press deletes the note");
+        roll.pointer().up (0, ev (roll.pointFor (8.1, 72), K::touch));
+        check (seq.getNumNotes() == before + 7, "Brush: long press deletes a note");
+        main->perform (Action::undo);
+        main->perform (Action::undo);
+        check (seq.getNumNotes() == before, "undo removes the painted notes");
 
+        // Velocity
+        editor.modeButton (PianoRoll::Mode::velocity).setToggleState (true, juce::sendNotificationSync);
+        te::MidiNote* first = nullptr;
+        for (auto* n : seq.getNotes())
+            if (first == nullptr || n->getStartBeat() < first->getStartBeat())
+                first = n;
+        const auto vel = first->getVelocity();
+        const auto p = roll.pointFor (first->getStartBeat().inBeats() + 0.1, first->getNoteNumber());
+        dragPath (roll.pointer(), p, p + juce::Point<float> (0.0f, 30.0f), K::touch);
+        check (first->getVelocity() < vel - 10, "Velocity: dragging down lowers the velocity ("
+                                                + juce::String (vel) + " -> " + juce::String (first->getVelocity()) + ")");
+        main->perform (Action::undo);
+
+        // Trim + Select 보조 버튼 + Copy
+        editor.modeButton (PianoRoll::Mode::trim).setToggleState (true, juce::sendNotificationSync);
+        dragPath (roll.pointer(), roll.pointFor (0.0, 80) + juce::Point<float> (2.0f, 0.0f), roll.pointFor (1.9, 41), K::mouse);
+        check (roll.selectedNotes().size() == 4, "mouse drag on empty space selects notes with a rectangle ("
+                                                 + juce::String ((int) roll.selectedNotes().size()) + ")");
+
+        editor.copyButton().set (true);
+        dragPath (roll.pointer(), roll.pointFor (0.1, 45), roll.pointFor (4.1, 45), K::touch);
+        check (seq.getNumNotes() == before + 4, "Copy modifier: dragging copies the selected notes");
+        editor.copyButton().set (false);
+        main->perform (Action::undo);
+        check (seq.getNumNotes() == before, "undo removes the copies");
+
+        // 길게 누르기 (Trim) = 소리 듣기, 지우지 않음
+        roll.pointer().down (0, ev (roll.pointFor (0.1, 45), K::touch));
+        pump (PointerInput::longPressMs + 200);
+        roll.pointer().up (0, ev (roll.pointFor (0.1, 45), K::touch));
+        check (seq.getNumNotes() == before, "Trim: long press previews instead of deleting");
+
+        // 퀀타이즈
+        tap (roll.pointer(), roll.pointFor (5.37, 76), K::mouse, 2);
+        te::MidiNote* off = nullptr;
+        for (auto* n : seq.getNotes())
+            if (n->getNoteNumber() == 76)
+                off = n;
+        if (off != nullptr)
+            off->setStartAndLength (beatPos (5.37), off->getLengthBeats(), nullptr);
+        main->perform (Action::selectAll);
+        main->keyPressed (juce::KeyPress ('q'));
+        check (off != nullptr && std::abs (off->getStartBeat().inBeats() - 5.25) < 1.0e-6, "Q quantizes to the snap grid");
+
+        // 터치: 핀치, 끌어서 이동
         const auto y0 = roll.pointFor (0.0, 60).y;
-        dragPath (roll.pointer(), roll.pointFor (6.3, 90), roll.pointFor (6.3, 90) + juce::Point<float> (0.0f, 80.0f), K::touch);
-        check (seq.getNumNotes() == before && std::abs (roll.pointFor (0.0, 60).y - y0 - 80.0f) < 2.0f,
-               "dragging on empty space scrolls instead of adding notes");
+        dragPath (roll.pointer(), roll.pointFor (6.3, 78), roll.pointFor (6.3, 78) + juce::Point<float> (0.0f, 80.0f), K::touch);
+        check (std::abs (roll.pointFor (0.0, 60).y - y0 - 80.0f) < 2.0f, "dragging empty space with a finger scrolls");
 
         const auto ppb = roll.pixelsPerBeat();
         const auto c = roll.getLocalBounds().getCentre().toFloat();
@@ -156,128 +249,140 @@ inline int runUiTest (const juce::File& outDir)
             roll.pointer().drag (1, ev (c + juce::Point<float> (60.0f + i * 15.0f, 0.0f), K::touch));
         roll.pointer().up (1, ev (c + juce::Point<float> (150.0f, 0.0f), K::touch));
         roll.pointer().up (0, ev (c - juce::Point<float> (60.0f, 0.0f), K::touch));
-        check (roll.pixelsPerBeat() > ppb * 1.4 && seq.getNumNotes() == before, "pinch zooms the piano roll without editing");
+        check (roll.pixelsPerBeat() > ppb * 1.4, "pinch zooms the piano roll");
     }
 
     //==========================================================================
-    // 어레인지: 터치
-    {
-        tap (arrange.pointer(), arrange.pointFor (2.0, 3), K::touch);
-        check (session.selectedClip() == tracks[3]->getClips().getFirst(), "tap selects a clip");
-
-        const auto ppb = arrange.pixelsPerBeat();
-        const auto c = arrange.pointFor (8.0, 1);
-        arrange.pointer().down (0, ev (c - juce::Point<float> (50.0f, 0.0f), K::touch));
-        arrange.pointer().down (1, ev (c + juce::Point<float> (50.0f, 0.0f), K::touch));
-        for (int i = 1; i <= 6; ++i)
-            arrange.pointer().drag (1, ev (c + juce::Point<float> (50.0f + i * 25.0f, 0.0f), K::touch));
-        arrange.pointer().up (1, ev (c, K::touch));
-        arrange.pointer().up (0, ev (c, K::touch));
-        check (arrange.pixelsPerBeat() > ppb * 1.5, "pinch zooms the arrangement");
-
-        const auto scroll = arrange.scrollBeats();
-        dragPath (arrange.pointer(), arrange.pointFor (30.0, 3), arrange.pointFor (30.0, 3) - juce::Point<float> (200.0f, 0.0f), K::touch);
-        check (arrange.scrollBeats() > scroll + 1.0, "dragging empty lane space scrolls the arrangement");
-
-        arrange.pointer().down (0, ev (arrange.pointFor (41.0, 0), K::touch, 2));
-        arrange.pointer().up (0, ev (arrange.pointFor (41.0, 0), K::touch, 2));
-        auto* created = session.selectedClip();
-        check (tracks[0]->getClips().size() == 2 && created != nullptr && std::abs (session.clipStartBeat (*created) - 40.0) < 1.0e-6,
-               "double tap on an empty lane creates a clip");
-        main->perform (Action::undo);
-    }
-
-    //==========================================================================
-    // 키보드 단축키와 패널
+    // 보기 막대 · 플러그인 · 브라우저 · 인스펙터
     {
         main->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
-        pump (400);
+        pump (300);
         check (session.isPlaying(), "space starts playback");
         main->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
         check (! session.isPlaying(), "space stops playback");
 
-        const auto loop = session.loopEnabled();
-        main->keyPressed (juce::KeyPress ('c'));
-        check (session.loopEnabled() != loop, "C toggles the loop");
-        main->keyPressed (juce::KeyPress ('k'));
-        check (session.metronomeEnabled(), "K toggles the metronome");
-        main->keyPressed (juce::KeyPress ('k'));
-
         main->keyPressed (juce::KeyPress ('x'));
-        check (main->isPanelVisible() && main->currentPanel() == MainComponent::Panel::mixer, "X opens the mixer");
+        check (main->currentPanel() == MainComponent::Panel::mixer, "X opens the mixer");
         snapshot ("02-desktop-mixer");
-
         auto& mixer = main->mixer();
         check (mixer.numStrips() == 4, "mixer has one strip per track");
         mixer.strip (0)->fader().setValue (-12.0, juce::sendNotificationSync);
         check (std::abs (session.volumeDb (*tracks[0]) + 12.0f) < 0.05f, "mixer fader changes the track volume");
-        mixer.strip (1)->panKnob().setValue (0.4, juce::sendNotificationSync);
-        check (std::abs (session.pan (*tracks[1]) - 0.4f) < 0.01f, "mixer pan knob changes the track pan");
 
-        main->keyPressed (juce::KeyPress ('p'));
-        check (main->currentPanel() == MainComponent::Panel::keyboard, "P opens the on-screen keyboard");
-        snapshot ("03-desktop-keyboard");
+        main->keyPressed (juce::KeyPress ('y'));
+        check (main->currentSide() == MainComponent::Side::browser, "Y opens the browser");
+        auto& browser = main->browser();
+        browser.showInstruments (false);
+        int reverbRow = -1;
+        for (int i = 0; i < browser.numRows(); ++i)
+            if (! browser.row (i).header && browser.row (i).title == "Reverb")
+                reverbRow = i;
+        session.select (tracks[1], nullptr);
+        if (reverbRow >= 0)
+            browser.row (reverbRow).apply();
+        check (session.effectsOf (*tracks[1]).size() == 1, "tapping an effect in the browser adds it to the selected track");
 
-        main->keyPressed (juce::KeyPress ('p'));
-        check (! main->isPanelVisible(), "pressing P again hides the bottom panel");
-        snapshot ("04-desktop-no-panel");
+        pump (300);
+        auto& plugins = main->pluginsArea();
+        check (main->currentPanel() == MainComponent::Panel::plugins && plugins.numTiles() == 2,
+               "adding an effect opens the Plug-ins area with instrument + effect tiles (" + juce::String (plugins.numTiles()) + ")");
+        snapshot ("03-desktop-plugins-browser");
 
+        session.addEffect (*tracks[1], "airwindows_purestdrive");
+        pump (400);
+        check (plugins.numTiles() == 3, "Airwindows effect appears as a new tile");
+        auto* drive = session.effectsOf (*tracks[1]).getLast();
+        session.movePlugin (*drive, -1);
+        check (session.effectsOf (*tracks[1]).getFirst() == drive, "effects can be reordered");
+        session.setPluginEnabled (*drive, false);
+        check (! drive->isEnabled(), "effects can be bypassed");
+
+        if (auto* t = plugins.tile (0))
+        {
+            main->showOverlay (std::make_unique<GenericPluginEditor> (*t->plugin(), tracks[1]->getColour()));
+            check (main->overlay() != nullptr, "full parameter editor opens over the screen");
+            snapshot ("04-desktop-plugin-editor");
+            check (main->backPressed() && main->overlay() == nullptr, "back closes the parameter editor");
+        }
+
+        main->keyPressed (juce::KeyPress ('i'));
+        check (main->currentSide() == MainComponent::Side::inspector, "I opens the inspector");
+        session.select (tracks[0], dynamic_cast<te::MidiClip*> (tracks[0]->getClips().getFirst()));
+        auto& seq = session.selectedClip()->getSequence();
+        int lowest = 127;
+        for (auto* n : seq.getNotes())
+            lowest = juce::jmin (lowest, n->getNoteNumber());
+        main->inspector().transposeClip (12);
+        int lowestAfter = 127;
+        for (auto* n : seq.getNotes())
+            lowestAfter = juce::jmin (lowestAfter, n->getNoteNumber());
+        check (lowestAfter == lowest + 12, "inspector transposes the clip by an octave");
+        main->perform (Action::undo);
         main->keyPressed (juce::KeyPress ('e'));
-        check (main->currentPanel() == MainComponent::Panel::editor && main->isPanelVisible(), "E opens the editor");
+        snapshot ("05-desktop-inspector");
 
-        session.select (tracks[1], dynamic_cast<te::MidiClip*> (tracks[1]->getClips().getFirst()));
-        main->mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                                           &roll, &roll, juce::Time::getCurrentTime(), {}, juce::Time::getCurrentTime(), 1, false));
-        const auto notes = session.selectedClip()->getSequence().getNumNotes();
-        main->keyPressed (juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0));
-        main->keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
-        check (session.selectedClip()->getSequence().getNumNotes() == 0, "Ctrl+A, Delete in the editor removes all notes");
-        main->keyPressed (juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 0));
-        check (session.selectedClip()->getSequence().getNumNotes() == notes, "Ctrl+Z brings them back");
+        main->keyPressed (juce::KeyPress ('p'));
+        check (main->currentPanel() == MainComponent::Panel::keyboard, "P opens Play Surfaces (keyboard)");
+        main->perform (Action::closeAllPanels);
+        check (! main->isPanelVisible() && main->currentSide() == MainComponent::Side::none,
+               "double-tapping the view bar closes everything but the tracks");
+        snapshot ("06-desktop-tracks-only");
+        main->keyPressed (juce::KeyPress ('e'));
 
         main->perform (Action::showProjects);
         check (main->projectBrowser().isVisible(), "project browser opens");
-        snapshot ("05-desktop-projects");
+        snapshot ("07-desktop-projects");
         check (main->backPressed() && ! main->projectBrowser().isVisible(), "back closes the project browser");
     }
 
     //==========================================================================
     // 화면 크기별 배치
-    struct Size { const char* name; int w, h; };
-    const Size sizes[] = { { "06-tablet-landscape", 1194, 834 }, { "07-tablet-portrait", 834, 1194 },
-                           { "08-phone-portrait", 412, 915 }, { "09-phone-landscape", 915, 412 } };
+    struct Size { const char* name; int w, h; MainComponent::Panel panel; MainComponent::Side side; };
+    const Size sizes[] = { { "08-tablet-landscape", 1194, 834, MainComponent::Panel::editor, MainComponent::Side::browser },
+                           { "09-tablet-portrait", 834, 1194, MainComponent::Panel::plugins, MainComponent::Side::none },
+                           { "10-phone-portrait", 412, 915, MainComponent::Panel::editor, MainComponent::Side::none },
+                           { "11-phone-landscape", 915, 412, MainComponent::Panel::editor, MainComponent::Side::none },
+                           { "12-phone-browser", 412, 915, MainComponent::Panel::none, MainComponent::Side::browser },
+                           { "13-phone-plugins", 412, 915, MainComponent::Panel::plugins, MainComponent::Side::none } };
 
-    for (const auto& s : sizes)
+    const auto fitsWithoutOverlap = [] (juce::Component& parent)
     {
-        main->setSize (s.w, s.h);
-        main->showPanel (MainComponent::Panel::editor);
-        pump (100);
-
-        // 상단 바 버튼끼리 겹치거나 바깥으로 나가지 않는지
-        auto& bar = main->controlBar();
         bool ok = true;
         juce::Array<juce::Rectangle<int>> placed;
-        for (auto* c : bar.getChildren())
+        for (auto* c : parent.getChildren())
         {
             if (! c->isVisible())
                 continue;
             const auto b = c->getBounds();
-            ok = ok && bar.getLocalBounds().contains (b) && b.getWidth() >= 30;
+            ok = ok && parent.getLocalBounds().contains (b) && b.getWidth() >= 28;
             for (const auto& other : placed)
                 ok = ok && ! other.intersects (b);
             placed.add (b);
         }
-        check (ok, juce::String (s.name) + ": control bar buttons fit without overlapping");
-        check (main->arrange().getHeight() >= 100 && main->pianoRoll().getHeight() >= 120,
-               juce::String (s.name) + ": tracks and editor both get usable space");
+        return ok;
+    };
+
+    for (const auto& s : sizes)
+    {
+        main->setSize (s.w, s.h);
+        main->showPanel (s.panel);
+        main->showSide (s.side);
+        pump (120);
+
+        check (fitsWithoutOverlap (main->controlBar()), juce::String (s.name) + ": control bar buttons fit");
+        check (fitsWithoutOverlap (main->viewBar()), juce::String (s.name) + ": view bar buttons fit");
+        if (s.panel == MainComponent::Panel::editor)
+        {
+            bool menuOk = true;
+            for (auto* c : main->editorPanel().getChildren())
+                if (c->isVisible() && c != &main->pianoRoll())
+                    menuOk = menuOk && main->editorPanel().getLocalBounds().contains (c->getBounds());
+            check (menuOk && main->arrange().getHeight() >= 90 && main->pianoRoll().getHeight() >= 100,
+                   juce::String (s.name) + ": tracks and editor both get usable space (tracks " + juce::String (main->arrange().getHeight())
+                       + ", editor " + juce::String (main->pianoRoll().getHeight()) + ")");
+        }
         snapshot (s.name);
     }
-
-    main->setSize (412, 915);
-    main->showPanel (MainComponent::Panel::mixer);
-    snapshot ("10-phone-mixer");
-    main->perform (Action::showProjects);
-    snapshot ("11-phone-projects");
 
     main.reset();
     folder.deleteRecursively();

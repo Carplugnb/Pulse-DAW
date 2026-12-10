@@ -9,9 +9,21 @@
 namespace pd
 {
 
-/** 피아노롤.
-    마우스/펜: 빈 곳 드래그 = 노트 그리기, 노트 드래그 = 이동, 오른쪽 끝 = 길이, 우클릭 = 삭제
-    터치:      빈 곳 탭 = 노트 추가, 빈 곳 드래그 = 화면 이동, 길게 누르기 = 삭제, 두 손가락 = 이동·확대 */
+/** 피아노롤 (Logic Pro for iPad의 Piano Roll Editor를 따라 만든 것).
+
+    편집 모드 (위 메뉴 막대의 기능 버튼)
+      Trim     기본. 노트 선택·이동·길이 조절. 노트를 꾹 누르면 소리를 들어 본다.
+               선택된 노트를 다시 톡 누르면 바로가기 메뉴.
+      Pencil   빈 곳을 누르면 노트 추가(끌면 길이), 노트를 톡 누르면 삭제.
+      Brush    빈 곳을 문지르면 격자마다 노트가 칠해진다. 노트를 꾹 누르면 삭제.
+      Velocity 노트를 위아래로 끌어 세기를 바꾼다.
+    보조 버튼
+      Select   누른 노트를 여러 개 고른다. 빈 곳을 끌면 사각형으로 고른다. (키보드 Shift)
+      Copy     노트를 끌면 복사된다. (키보드 Alt/Option)
+    공통
+      눈금자 탭 = 재생 위치 이동, 두 번 탭 = 거기서 재생 / 정지
+      두 손가락 = 이동, 핀치 = 확대 (가로·세로 따로)
+      마우스: 빈 곳 드래그 = 사각형 선택, 더블클릭·Ctrl+클릭 = 노트 추가, 우클릭 = 메뉴 */
 class PianoRoll : public juce::Component,
                   public ActionTarget,
                   private PointerInput::Listener,
@@ -19,17 +31,33 @@ class PianoRoll : public juce::Component,
                   private juce::Timer
 {
 public:
+    enum class Mode { trim, pencil, brush, velocity };
+
     explicit PianoRoll (Session&);
     ~PianoRoll() override;
 
-    /** 테스트에서 터치 입력을 흉내 낼 때 쓴다. */
-    PointerInput& pointer() { return pointer_; }
-    const std::set<te::MidiNote*>& selectedNotes() const { return selection_; }
-    double pixelsPerBeat() const { return pixelsPerBeat_; }
-    double rowHeight() const { return rowHeight_; }
-    juce::Point<float> pointFor (double beat, int pitch) const { return { beatToX (beat), pitchToY (pitch) + (float) rowHeight_ * 0.5f }; }
-
     bool perform (Action) override;
+
+    void setMode (Mode m) { mode_ = m; repaint(); }
+    Mode mode() const { return mode_; }
+    void setSelectModifier (bool on) { selectMod_ = on; }
+    void setCopyModifier (bool on) { copyMod_ = on; }
+    void setGrid (double beats) { grid_ = beats; repaint(); }
+    double grid() const { return grid_; }
+
+    /** 편집할 때마다 하나씩 늘어난다 (보조 버튼이 '잠깐 쓰기'였는지 알아내는 데 쓴다). */
+    int editCount() const { return editCount_; }
+    void quantizeSelection();
+
+    /** 이 음역이 세로로 꽉 차게 보이도록 확대·이동한다. */
+    void showPitchRange (int lowPitch, int highPitch)
+    {
+        const auto rows = juce::jmax (4, highPitch - lowPitch + 1);
+        rowHeight_ = juce::jlimit (8.0, 48.0, (getHeight() - rulerHeight) / (double) rows);
+        topPitch_ = highPitch + 1.0;
+        clampView();
+        repaint();
+    }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -42,8 +70,20 @@ public:
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override { pointer_.mouseWheelMove (e, w); }
     void mouseMagnify (const juce::MouseEvent& e, float s) override { pointer_.mouseMagnify (e, s); }
 
+    // ---- 테스트용 ----
+    PointerInput& pointer() { return pointer_; }
+    const std::set<te::MidiNote*>& selectedNotes() const { return selection_; }
+    double pixelsPerBeat() const { return pixelsPerBeat_; }
+    double rowHeight() const { return rowHeight_; }
+    juce::Point<float> pointFor (double beat, int pitch) const { return { beatToX (beat), pitchToY (pitch) + (float) rowHeight_ * 0.5f }; }
+    juce::Point<float> rulerPointFor (double beat) const { return { beatToX (beat), rulerHeight * 0.5f }; }
+
+    static constexpr float rulerHeight = 24.0f;
+    static constexpr float keyWidth = 56.0f;
+
 private:
-    enum class Mode { none, move, resize, audition, touchPending, touchPan };
+    enum class Drag { none, done, ruler, audition, move, trimEnd, trimStart, brush, velocity, marquee, touchPending, touchPan };
+    enum class Edge { none, start, end };
 
     // PointerInput::Listener
     void pointerDown (const PointerEvent&) override;
@@ -51,6 +91,7 @@ private:
     void pointerUp (const PointerEvent&) override;
     void pointerCancel() override;
     void pointerHover (const PointerEvent&) override;
+    void pointerFinished() override { stopPreview(); }
     void contextRequested (const PointerEvent&) override;
     void panZoom (juce::Point<float>, juce::Point<float>, float, float) override;
 
@@ -58,40 +99,39 @@ private:
     void editReplaced() override { selectionChanged(); }
     void selectionChanged() override;
 
-    te::MidiList* list() const;
-    const juce::Array<te::MidiNote*>& noteArray() const;
-    double clipLength() const;
-    double localPlayhead() const;
-    void scrollToNotes();
-
     // 좌표 변환
     float beatToX (double beat) const { return keyWidth + (float) ((beat - scrollBeats_) * pixelsPerBeat_); }
     double xToBeat (float x) const { return scrollBeats_ + (x - keyWidth) / pixelsPerBeat_; }
-    float pitchToY (int pitch) const { return (float) ((topPitch_ - pitch) * rowHeight_); }
-    int yToPitch (float y) const { return juce::jlimit (0, 127, (int) std::floor (topPitch_ - y / rowHeight_ + 1.0)); }
-    double snap (double beat) const { return std::round (beat / grid_) * grid_; }
+    float pitchToY (int pitch) const { return rulerHeight + (float) ((topPitch_ - pitch) * rowHeight_); }
+    int yToPitch (float y) const { return juce::jlimit (0, 127, (int) std::floor (topPitch_ - (y - rulerHeight) / rowHeight_ + 1.0)); }
+    double snap (double beat) const { return grid_ > 0.0 ? std::round (beat / grid_) * grid_ : beat; }
+    double snapDown (double beat) const { return grid_ > 0.0 ? std::floor (beat / grid_) * grid_ : beat; }
+    double minLength() const { return grid_ > 0.0 ? grid_ : 1.0 / 32.0; }
+
+    te::MidiList* list() const;
+    const juce::Array<te::MidiNote*>& noteArray() const;
+    double clipLength() const;
+    double clipStart() const;
+    double localPlayhead() const;
+    void scrollToNotes();
+    void fitClipWidth();
+
     juce::Rectangle<float> noteBounds (const te::MidiNote&) const;
     te::MidiNote* noteAt (juce::Point<float>) const;
+    Edge edgeAt (const te::MidiNote&, juce::Point<float>, PointerKind) const;
     bool exists (const te::MidiNote*) const;
-
+    void pruneSelection();
     void clampView();
     void setHovered (te::MidiNote*);
     void startPreview (int pitch);
     void stopPreview();
-    te::MidiNote* addNote (int pitch, double start, double length);
+    void beginEdit (const char* name);
+    te::MidiNote* addNote (int pitch, double start, double length, int velocity = 100);
     void deleteNotes (const std::set<te::MidiNote*>&);
-    void pruneSelection();
+    void duplicateSelection();
     void nudge (double beats, int semitones);
-
-    static constexpr float keyWidth = 56.0f;
-
-    /** 드래그를 시작할 때의 노트 상태. 끄는 동안은 항상 이 값에서 다시 계산한다. */
-    struct Original
-    {
-        te::MidiNote* note;
-        int pitch;
-        double start, length;
-    };
+    void rememberOriginals();
+    void showNoteMenu (juce::Point<float>, te::MidiNote*);
 
     Session& session_;
     PointerInput pointer_ { *this };
@@ -100,24 +140,39 @@ private:
     double pixelsPerBeat_ = 80.0;
     double rowHeight_ = 20.0;
     double scrollBeats_ = 0.0;
-    double topPitch_ = 74.0; // 맨 윗줄에 보이는 음 (실수: 부드러운 스크롤용)
-    double grid_ = 0.25;     // 16분음표
-    double lastLength_ = 1.0;
+    double topPitch_ = 74.0;
+    double grid_ = 0.25;
+    double lastLength_ = 0.25;
+    bool sizedOnce_ = false;
+    te::EditItemID shownClip_;
 
     // 편집 상태
-    // 노트는 포인터로 가리키되, 되돌리기 뒤에는 exists()로 걸러 낸 것만 쓴다.
+    Mode mode_ = Mode::trim;
+    bool selectMod_ = false, copyMod_ = false;
     std::set<te::MidiNote*> selection_;
     te::MidiNote* hovered_ = nullptr;
-    Mode mode_ = Mode::none;
+    Drag drag_ = Drag::none;
     PointerEvent downEvent_, lastEvent_;
-    std::vector<Original> dragOriginal_;
+    bool moved_ = false;
+    bool transactionOpen_ = false;
+    bool copyOnDrag_ = false, copiesMade_ = false;
+    bool pendingDelete_ = false, tapOnSelected_ = false;
+    std::set<te::MidiNote*> marqueeBase_;
+    juce::Rectangle<float> marquee_;
+    double lastBrushCell_ = -1.0;
+    int editCount_ = 0;
+
+    struct Original
+    {
+        te::MidiNote* note;
+        int pitch, velocity;
+        double start, length;
+    };
+    std::vector<Original> originals_;
     te::MidiNote* dragNote_ = nullptr;
-    bool dragEdited_ = false;
-    bool movedBeyondSlop_ = false;
+
     int previewPitch_ = -1;
     double lastPlayhead_ = -1.0;
-    te::EditItemID shownClip_;
-    bool sizedOnce_ = false;
 };
 
 } // namespace pd

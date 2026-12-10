@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TestUtils.h"
+#include "../engine/PluginCatalog.h"
 
 namespace pd
 {
@@ -102,6 +103,59 @@ inline int runSelfTest()
         }
 
         //======================================================================
+        // 내장 이펙트 (Tracktion + Airwindows): 전부 만들어지고, 소리가 나고, 터지지 않는지
+        {
+            auto* t = session.addInstrumentTrack (InstrumentPreset::keys, "FX test");
+            auto* clip = session.createClip (*t, 0.0, 4.0);
+            clip->getSequence().addNote (60, beatPos (0.0), beatLen (1.0), 100, 0, nullptr);
+            session.setSolo (*t, true);
+            session.setLoopRange (0.0, 4.0);
+
+            int created = 0, audible = 0;
+            juce::StringArray failed;
+            for (const auto& e : builtInEffects())
+            {
+                auto* fx = session.addEffect (*t, e.type);
+                if (fx == nullptr)
+                {
+                    failed.add (e.name);
+                    continue;
+                }
+
+                ++created;
+                const auto b = test::renderToBuffer (session, sr, true);
+                const auto peak = b.getNumSamples() > 0 ? b.getMagnitude (0, b.getNumSamples()) : 0.0f;
+                const auto finite = std::isfinite (peak);
+                if (finite && peak > 0.0005f && peak < 4.0f)
+                    ++audible;
+                else
+                    failed.add (juce::String (e.name) + " (peak " + juce::String (peak, 4) + ")");
+
+                session.removePlugin (*fx);
+            }
+
+            check ((size_t) created == builtInEffects().size(), "all " + juce::String ((int) builtInEffects().size()) + " built-in effects load");
+            check ((size_t) audible == builtInEffects().size(), "every effect passes sound without blowing up"
+                                                                + (failed.isEmpty() ? juce::String() : ": " + failed.joinIntoString (", ")));
+
+            auto* eq = session.addEffect (*t, "4bandEq");
+            auto* verb = session.addEffect (*t, "airwindows_pocketverbs");
+            if (! check (eq != nullptr && verb != nullptr && session.effectsOf (*t).size() == 2 && session.effectsOf (*t)[0] == eq,
+                         "effects chain keeps insertion order"))
+                return check.finish ("SELFTEST");
+            session.movePlugin (*verb, -1);
+            check (session.effectsOf (*t)[0] == verb, "move effect earlier in the chain");
+            auto plugins = t->pluginList.getPlugins();
+            check (plugins.getFirst()->isSynth() && dynamic_cast<te::VolumeAndPanPlugin*> (plugins[plugins.size() - 2].get()) != nullptr,
+                   "effects sit between the instrument and the volume plug-in");
+            session.setPluginEnabled (*verb, false);
+            check (! verb->isEnabled(), "bypass an effect");
+
+            session.deleteTrack (*t);
+            session.setLoopRange (0.0, 16.0);
+        }
+
+        //======================================================================
         // 클립 편집 + 되돌리기
         {
             auto& um = session.undoManager();
@@ -128,6 +182,12 @@ inline int runSelfTest()
                    "duplicate clip lands right after the original with its notes");
             check (session.songLengthBeats() == 36.0, "song length follows the last clip (36 beats)");
 
+            auto* tail = session.splitClip (*clip, 22.0);
+            check (tail != nullptr && keys->getClips().size() == 4 && std::abs (session.clipStartBeat (*tail) - 22.0) < 1.0e-6,
+                   "split a clip at a beat");
+            um.undo();
+            check (keys->getClips().size() == 3, "undo the split");
+
             session.deleteClip (*copy);
             check (keys->getClips().size() == 2 && session.selectedClip() == nullptr, "delete clip clears selection");
 
@@ -153,6 +213,7 @@ inline int runSelfTest()
 
         //======================================================================
         // 저장 / 불러오기
+        session.addEffect (*session.tracks()[2], "airwindows_tapedelay");
         session.setVolumeDb (*session.tracks()[2], -9.0f, true);
         session.setPan (*session.tracks()[3], -0.5f, true);
         session.setTrackName (*session.tracks()[0], juce::String::fromUTF8 ("뽕짝 베이스"));
@@ -178,6 +239,9 @@ inline int runSelfTest()
             check (std::abs (session.volumeDb (*reopened[2]) + 9.0f) < 0.1f, "track volume survives save/load");
             check (std::abs (session.pan (*reopened[3]) + 0.5f) < 0.01f, "track pan survives save/load");
             check (session.presetOf (*reopened[2]) == InstrumentPreset::pad, "instrument preset survives save/load");
+            check (session.effectsOf (*reopened[2]).size() == 1
+                       && session.effectsOf (*reopened[2])[0]->getPluginType() == "airwindows_tapedelay",
+                   "effects survive save/load");
             auto* padSynth = session.synthOf (*reopened[2]);
             check (padSynth != nullptr && std::abs (padSynth->masterLevelValue.get() + 16.0f) < 0.01f
                        && std::abs (padSynth->masterLevel->getCurrentValue() + 16.0f) < 0.01f

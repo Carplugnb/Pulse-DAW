@@ -5,6 +5,7 @@
 #include "../input/Actions.h"
 #include "../input/PointerInput.h"
 #include "Icons.h"
+#include <set>
 
 namespace pd
 {
@@ -60,6 +61,20 @@ public:
 
     bool perform (Action) override;
 
+    /** 편집 모드 (Logic Tracks 영역의 기능 버튼). Trim: 선택·이동·길이, Split: 톡 누른 자리에서 자르기 */
+    enum class Mode { trim, split };
+    void setMode (Mode m) { mode_ = m; repaint(); }
+    Mode mode() const { return mode_; }
+    void setSelectModifier (bool on) { selectMod_ = on; }
+    void setCopyModifier (bool on) { copyMod_ = on; }
+    /** 스냅 (박 단위). 0이면 확대 정도에 따라 박/마디 자동. */
+    void setSnap (double beats) { snap_ = beats; }
+    int editCount() const { return editCount_; }
+
+    /** 선택된 클립들 (Session의 주 선택 + Select로 더 고른 것). */
+    std::vector<te::Clip*> selectedClips() const;
+    bool isSelected (const te::Clip*) const;
+
     /** 클립을 두 번 눌렀을 때 (에디터 열기). */
     std::function<void()> onOpenEditor;
 
@@ -84,7 +99,7 @@ public:
     void showAddTrackMenu();
 
 private:
-    enum class Mode { none, done, move, resize, ruler, touchPending, touchPan };
+    enum class Drag { none, done, move, resize, ruler, touchPending, touchPan };
 
     struct Hit
     {
@@ -117,7 +132,7 @@ private:
     double xToBeat (float x) const { return scrollBeats_ + (x - lanesLeft()) / pixelsPerBeat_; }
     float trackTop (int index) const { return rulerHeight + (float) (index * trackHeight_ - scrollY_); }
     int trackIndexAt (float y) const { return (int) std::floor ((y - rulerHeight + scrollY_) / trackHeight_); }
-    double snapGrid() const { return pixelsPerBeat_ >= 16.0 ? 1.0 : 4.0; }
+    double snapGrid() const { return snap_ > 0.0 ? snap_ : (pixelsPerBeat_ >= 16.0 ? 1.0 : 4.0); }
     juce::Rectangle<float> clipBounds (const te::Clip&, int trackIndex) const;
     Hit hitTest (juce::Point<float>, PointerKind) const;
     void drawClip (juce::Graphics&, const te::Clip&, juce::Rectangle<float>, juce::Colour, bool selected) const;
@@ -127,7 +142,6 @@ private:
     Session& session_;
     PointerInput pointer_ { *this };
     juce::OwnedArray<TrackHeader> headers_;
-    IconButton addTrack_ { "Add track", icons::Kind::plus };
     juce::Array<te::EditItemID> headerIds_;
 
     double pixelsPerBeat_ = 22.0;
@@ -136,15 +150,27 @@ private:
     double trackHeight_ = 68.0;
     int headerWidth_ = 190;
 
-    Mode mode_ = Mode::none;
+    Drag drag_ = Drag::none;
     PointerEvent downEvent_, lastEvent_;
     bool moved_ = false;
     te::EditItemID dragClipId_;
-    double dragOrigStart_ = 0.0, dragOrigLength_ = 0.0;
-    int dragOrigTrack_ = 0;
-    double ghostStart_ = 0.0, ghostLength_ = 0.0;
-    int ghostTrack_ = 0;
+
+    struct Original
+    {
+        te::EditItemID id;
+        double start, length;
+        int track;
+    };
+    std::vector<Original> originals_;
+    double ghostDeltaBeats_ = 0.0, ghostLength_ = 0.0;
+    int ghostDeltaTracks_ = 0;
     double lastPlayhead_ = -1.0;
+
+    Mode mode_ = Mode::trim;
+    bool selectMod_ = false, copyMod_ = false;
+    double snap_ = 0.0;
+    std::set<te::EditItemID> extraSelection_;
+    int editCount_ = 0;
 };
 
 } // namespace pd

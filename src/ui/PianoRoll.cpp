@@ -1,21 +1,10 @@
 #include "PianoRoll.h"
+#include "Theme.h"
 
 namespace pd
 {
 
-namespace colours
-{
-    const juce::Colour background { 0xff141216 };
-    const juce::Colour blackRow   { 0xff0f0e11 };
-    const juce::Colour gridFine   { 0xff1d1a20 };
-    const juce::Colour gridBeat   { 0xff2a262e };
-    const juce::Colour gridBar    { 0xff4a4450 };
-    const juce::Colour note       { 0xffe9e4e8 };
-    const juce::Colour noteSel    { 0xfff4eef6 };
-    const juce::Colour playhead   { 0xfff1055a };
-    const juce::Colour keyWhite   { 0xffd9dce3 };
-    const juce::Colour keyBlack   { 0xff2a2d35 };
-}
+static juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
 
 static bool isBlackKey (int pitch)
 {
@@ -43,6 +32,7 @@ PianoRoll::~PianoRoll()
     session_.removeListener (this);
 }
 
+//==============================================================================
 te::MidiList* PianoRoll::list() const
 {
     auto* clip = session_.selectedClip();
@@ -62,10 +52,15 @@ double PianoRoll::clipLength() const
     return clip != nullptr ? session_.clipLengthBeats (*clip) : 16.0;
 }
 
-double PianoRoll::localPlayhead() const
+double PianoRoll::clipStart() const
 {
     auto* clip = session_.selectedClip();
-    return session_.positionBeats() - (clip != nullptr ? session_.clipStartBeat (*clip) : 0.0);
+    return clip != nullptr ? session_.clipStartBeat (*clip) : 0.0;
+}
+
+double PianoRoll::localPlayhead() const
+{
+    return session_.positionBeats() - clipStart();
 }
 
 void PianoRoll::selectionChanged()
@@ -79,23 +74,35 @@ void PianoRoll::selectionChanged()
         stopPreview();
         selection_.clear();
         hovered_ = nullptr;
-        mode_ = Mode::none;
-        dragOriginal_.clear();
+        drag_ = Drag::none;
+        originals_.clear();
         dragNote_ = nullptr;
         scrollBeats_ = 0.0;
+        fitClipWidth();
         scrollToNotes();
     }
 
     repaint();
 }
 
+/** Logic처럼 클립을 열면 클립 길이가 화면 너비에 맞게 자동 확대된다. */
+void PianoRoll::fitClipWidth()
+{
+    if (getWidth() <= (int) keyWidth + 40 || session_.selectedClip() == nullptr)
+        return;
+
+    pixelsPerBeat_ = juce::jlimit (16.0, 160.0, (getWidth() - keyWidth - 12.0) / juce::jmax (1.0, clipLength()));
+}
+
 /** 클립을 열 때 노트가 있는 음역이 화면 가운데 오게 한다. */
 void PianoRoll::scrollToNotes()
 {
     const auto& notes = noteArray();
+    const auto visibleRows = (getHeight() - rulerHeight) / rowHeight_;
+
     if (notes.isEmpty() || getHeight() <= 0)
     {
-        topPitch_ = 74.0;
+        topPitch_ = 72.0 + visibleRows * 0.5;
         clampView();
         return;
     }
@@ -107,12 +114,10 @@ void PianoRoll::scrollToNotes()
         hi = juce::jmax (hi, n->getNoteNumber());
     }
 
-    const auto visibleRows = getHeight() / rowHeight_;
     topPitch_ = (lo + hi) * 0.5 + visibleRows * 0.5;
     clampView();
 }
 
-//==============================================================================
 juce::Rectangle<float> PianoRoll::noteBounds (const te::MidiNote& n) const
 {
     return { beatToX (startOf (n)), pitchToY (n.getNoteNumber()), (float) (lengthOf (n) * pixelsPerBeat_), (float) rowHeight_ };
@@ -120,7 +125,7 @@ juce::Rectangle<float> PianoRoll::noteBounds (const te::MidiNote& n) const
 
 te::MidiNote* PianoRoll::noteAt (juce::Point<float> p) const
 {
-    if (p.x < keyWidth)
+    if (p.x < keyWidth || p.y < rulerHeight)
         return nullptr;
 
     const auto& notes = noteArray();
@@ -129,6 +134,20 @@ te::MidiNote* PianoRoll::noteAt (juce::Point<float> p) const
             return notes.getUnchecked (i);
 
     return nullptr;
+}
+
+PianoRoll::Edge PianoRoll::edgeAt (const te::MidiNote& n, juce::Point<float> p, PointerKind kind) const
+{
+    const auto b = noteBounds (n);
+    const auto edge = juce::jmin (PointerInput::grabMargin (kind), b.getWidth() * 0.3f);
+
+    if (p.x > b.getRight() - edge)
+        return Edge::end;
+    // 앞쪽 끝은 노트가 충분히 길 때만 (짧은 노트를 잡으면 대부분 '이동'이어야 한다)
+    if (p.x < b.getX() + edge * 0.7f && b.getWidth() >= 40.0f)
+        return Edge::start;
+
+    return Edge::none;
 }
 
 bool PianoRoll::exists (const te::MidiNote* note) const
@@ -153,15 +172,16 @@ void PianoRoll::clampView()
     const auto visibleBeats = (getWidth() - keyWidth) / pixelsPerBeat_;
     scrollBeats_ = juce::jlimit (0.0, juce::jmax (0.0, clipLength() + 4.0 - visibleBeats), scrollBeats_);
 
-    const auto minTop = juce::jmin (127.0, getHeight() / rowHeight_ - 1.0);
+    const auto minTop = juce::jmin (127.0, (getHeight() - rulerHeight) / rowHeight_ - 1.0);
     topPitch_ = juce::jlimit (minTop, 127.0, topPitch_);
 }
 
 void PianoRoll::resized()
 {
-    if (! sizedOnce_ && getHeight() > 0)
+    if (! sizedOnce_ && getHeight() > 0 && getWidth() > 0)
     {
         sizedOnce_ = true;
+        fitClipWidth();
         scrollToNotes();
     }
 
@@ -185,48 +205,87 @@ void PianoRoll::startPreview (int pitch)
     stopPreview();
     previewPitch_ = pitch;
     session_.previewNoteOn (pitch);
+    repaint ((int) 0, 0, (int) keyWidth, getHeight());
 }
 
 void PianoRoll::stopPreview()
 {
     if (previewPitch_ >= 0)
+    {
         session_.previewNoteOff (previewPitch_);
+        repaint ((int) 0, 0, (int) keyWidth, getHeight());
+    }
 
     previewPitch_ = -1;
 }
 
-te::MidiNote* PianoRoll::addNote (int pitch, double start, double length)
+void PianoRoll::beginEdit (const char* name)
+{
+    if (! transactionOpen_)
+    {
+        session_.undoManager().beginNewTransaction (name);
+        transactionOpen_ = true;
+        ++editCount_;
+    }
+}
+
+te::MidiNote* PianoRoll::addNote (int pitch, double start, double length, int velocity)
 {
     auto* l = list();
     if (l == nullptr)
         return nullptr;
 
-    auto& um = session_.undoManager();
-    um.beginNewTransaction ("Add note");
-
-    auto* note = l->addNote (pitch, beatPos (juce::jmax (0.0, start)), beatLen (juce::jmax (grid_, length)),
-                                           100, 0, &um);
-    selection_.clear();
-    if (note != nullptr)
-        selection_.insert (note);
-
+    beginEdit ("Add note");
+    auto* note = l->addNote (juce::jlimit (0, 127, pitch), beatPos (juce::jmax (0.0, start)),
+                             beatLen (juce::jmax (minLength(), length)), velocity, 0, &session_.undoManager());
     repaint();
     return note;
 }
 
 void PianoRoll::deleteNotes (const std::set<te::MidiNote*>& toDelete)
 {
-    if (toDelete.empty())
+    auto* l = list();
+    if (toDelete.empty() || l == nullptr)
         return;
 
-    auto& um = session_.undoManager();
-    um.beginNewTransaction ("Delete notes");
+    session_.undoManager().beginNewTransaction ("Delete notes");
+    ++editCount_;
 
     for (auto* note : toDelete)
-        if (auto* l = list(); l != nullptr && exists (note))
-            l->removeNote (*note, &um);
+        if (exists (note))
+            l->removeNote (*note, &session_.undoManager());
 
     pruneSelection();
+    repaint();
+}
+
+void PianoRoll::duplicateSelection()
+{
+    pruneSelection();
+    auto* l = list();
+    if (selection_.empty() || l == nullptr)
+        return;
+
+    double first = 1.0e9, last = 0.0;
+    for (auto* n : selection_)
+    {
+        first = juce::jmin (first, startOf (*n));
+        last = juce::jmax (last, startOf (*n) + lengthOf (*n));
+    }
+
+    // 박 단위로 올림해서 붙여야 반복 패턴이 어긋나지 않는다.
+    const auto unit = minLength();
+    const auto span = juce::jmax (unit, std::ceil ((last - first) / unit - 1.0e-9) * unit);
+    session_.undoManager().beginNewTransaction ("Duplicate notes");
+    ++editCount_;
+
+    std::set<te::MidiNote*> copies;
+    for (auto* n : selection_)
+        if (auto* copy = l->addNote (n->getNoteNumber(), beatPos (startOf (*n) + span), n->getLengthBeats(),
+                                     n->getVelocity(), n->getColour(), &session_.undoManager()))
+            copies.insert (copy);
+
+    selection_ = copies;
     repaint();
 }
 
@@ -238,6 +297,7 @@ void PianoRoll::nudge (double beats, int semitones)
 
     auto& um = session_.undoManager();
     um.beginNewTransaction ("Nudge notes");
+    ++editCount_;
 
     for (auto* n : selection_)
     {
@@ -246,6 +306,31 @@ void PianoRoll::nudge (double beats, int semitones)
     }
 
     repaint();
+}
+
+void PianoRoll::quantizeSelection()
+{
+    pruneSelection();
+    const auto unit = grid_ > 0.0 ? grid_ : 0.25;
+    const auto targets = selection_.empty() ? std::set<te::MidiNote*> (noteArray().begin(), noteArray().end()) : selection_;
+    if (targets.empty())
+        return;
+
+    auto& um = session_.undoManager();
+    um.beginNewTransaction ("Quantize");
+    ++editCount_;
+
+    for (auto* n : targets)
+        n->setStartAndLength (beatPos (std::round (startOf (*n) / unit) * unit), n->getLengthBeats(), &um);
+
+    repaint();
+}
+
+void PianoRoll::rememberOriginals()
+{
+    originals_.clear();
+    for (auto* n : selection_)
+        originals_.push_back ({ n, n->getNoteNumber(), n->getVelocity(), startOf (*n), lengthOf (*n) });
 }
 
 //==============================================================================
@@ -271,32 +356,8 @@ bool PianoRoll::perform (Action action)
             return true;
 
         case Action::duplicateSelection:
-        {
-            pruneSelection();
-            if (selection_.empty())
-                return true;
-
-            double first = 1.0e9, last = 0.0;
-            for (auto* n : selection_)
-            {
-                first = juce::jmin (first, startOf (*n));
-                last = juce::jmax (last, startOf (*n) + lengthOf (*n));
-            }
-
-            // 박 단위로 올림해서 붙여야 반복 패턴이 어긋나지 않는다.
-            const auto span = juce::jmax (grid_, std::ceil ((last - first) / grid_ - 1.0e-9) * grid_);
-            um.beginNewTransaction ("Duplicate notes");
-
-            std::set<te::MidiNote*> copies;
-            for (auto* n : selection_)
-                if (auto* copy = list()->addNote (n->getNoteNumber(), beatPos (startOf (*n) + span), n->getLengthBeats(),
-                                                           n->getVelocity(), n->getColour(), &um))
-                    copies.insert (copy);
-
-            selection_ = copies;
-            repaint();
+            duplicateSelection();
             return true;
-        }
 
         case Action::selectAll:
             selection_.clear();
@@ -305,13 +366,17 @@ bool PianoRoll::perform (Action action)
             repaint();
             return true;
 
+        case Action::quantize:
+            quantizeSelection();
+            return true;
+
         case Action::zoomIn:
         case Action::zoomOut:
             panZoom (getLocalBounds().toFloat().getCentre(), {}, action == Action::zoomIn ? 1.25f : 0.8f, 1.0f);
             return true;
 
-        case Action::nudgeLeft:   nudge (-grid_, 0); return true;
-        case Action::nudgeRight:  nudge (grid_, 0);  return true;
+        case Action::nudgeLeft:   nudge (-minLength(), 0); return true;
+        case Action::nudgeRight:  nudge (minLength(), 0);  return true;
         case Action::nudgeUp:     nudge (0.0, 1);    return true;
         case Action::nudgeDown:   nudge (0.0, -1);   return true;
         case Action::octaveUp:    nudge (0.0, 12);   return true;
@@ -328,138 +393,300 @@ bool PianoRoll::perform (Action action)
 void PianoRoll::pointerDown (const PointerEvent& ev)
 {
     downEvent_ = lastEvent_ = ev;
-    movedBeyondSlop_ = false;
-    dragEdited_ = false;
-    dragOriginal_.clear();
+    moved_ = false;
+    drag_ = Drag::none;
+    transactionOpen_ = false;
+    copyOnDrag_ = copiesMade_ = pendingDelete_ = tapOnSelected_ = false;
+    originals_.clear();
     dragNote_ = nullptr;
-    mode_ = Mode::none;
     pruneSelection();
 
-    if (ev.pos.x >= keyWidth && list() == nullptr)
-        return; // 열린 클립이 없으면 건반만 동작
+    // 눈금자: 톡 = 이동(뗄 때), 두 번 = 거기서 재생 / 정지
+    if (ev.pos.y < rulerHeight && ev.pos.x >= keyWidth)
+    {
+        if (ev.clicks >= 2)
+        {
+            if (session_.isPlaying())
+                session_.togglePlay();
+            else
+            {
+                session_.seek (clipStart() + juce::jmax (0.0, snapDown (xToBeat (ev.pos.x))));
+                session_.togglePlay();
+            }
+            drag_ = Drag::done;
+            return;
+        }
+
+        drag_ = Drag::ruler;
+        return;
+    }
 
     if (ev.pos.x < keyWidth)
     {
-        mode_ = Mode::audition;
+        drag_ = Drag::audition;
         startPreview (yToPitch (ev.pos.y));
         return;
     }
 
+    if (list() == nullptr)
+        return; // 열린 클립이 없으면 건반만 동작
+
     auto* hit = noteAt (ev.pos);
+    const auto selectMode = selectMod_ || ev.mods.isShiftDown();
+    copyOnDrag_ = copyMod_ || ev.mods.isAltDown();
+
+    // Select 보조 버튼: 노트는 골랐다 풀었다, 빈 곳은 사각형 선택
+    if (selectMode)
+    {
+        if (hit != nullptr)
+        {
+            if (selection_.erase (hit) == 0)
+                selection_.insert (hit);
+            drag_ = Drag::done;
+        }
+        else
+        {
+            marqueeBase_ = selection_;
+            drag_ = Drag::marquee;
+        }
+        repaint();
+        return;
+    }
+
+    const auto addAndStretch = [&]
+    {
+        const auto pitch = yToPitch (ev.pos.y);
+        if (auto* note = addNote (pitch, snapDown (xToBeat (ev.pos.x)), lastLength_))
+        {
+            selection_ = { note };
+            dragNote_ = note;
+            rememberOriginals();
+            drag_ = Drag::trimEnd;
+            startPreview (pitch);
+        }
+    };
 
     if (hit != nullptr)
     {
-        if (ev.mods.isCommandDown() || ev.mods.isShiftDown())
+        tapOnSelected_ = selection_.count (hit) > 0;
+
+        if (ev.mods.isCommandDown())
         {
             if (selection_.erase (hit) == 0)
                 selection_.insert (hit);
         }
-        else if (selection_.count (hit) == 0)
+        else if (! tapOnSelected_)
         {
             selection_ = { hit };
         }
 
+        dragNote_ = hit;
+        rememberOriginals();
+        startPreview (hit->getNoteNumber());
+
+        const auto edge = edgeAt (*hit, ev.pos, ev.kind);
+        switch (mode_)
+        {
+            case Mode::velocity:
+                drag_ = Drag::velocity;
+                break;
+
+            case Mode::pencil:
+                drag_ = edge == Edge::end ? Drag::trimEnd : edge == Edge::start ? Drag::trimStart : Drag::move;
+                pendingDelete_ = edge == Edge::none; // 움직이지 않고 떼면 삭제
+                break;
+
+            case Mode::trim:
+            case Mode::brush:
+                drag_ = edge == Edge::end ? Drag::trimEnd : edge == Edge::start ? Drag::trimStart : Drag::move;
+                break;
+        }
+
         repaint();
-
-        if (selection_.count (hit) == 0)
-            return;
-
-        const auto bounds = noteBounds (*hit);
-        const auto edge = juce::jmin (PointerInput::grabMargin (ev.kind), bounds.getWidth() * 0.4f);
-        mode_ = ev.pos.x > bounds.getRight() - edge ? Mode::resize : Mode::move;
-    }
-    else if (ev.kind == PointerKind::touch)
-    {
-        // 터치는 탭인지 화면 이동인지 손가락이 움직이는 걸 보고 정한다.
-        mode_ = Mode::touchPending;
         return;
     }
-    else
+
+    // 빈 곳
+    switch (mode_)
     {
-        // 마우스·펜: 누른 자리에 바로 그리고, 끌면 길이가 정해진다.
-        hit = addNote (yToPitch (ev.pos.y), std::floor (xToBeat (ev.pos.x) / grid_) * grid_, lastLength_);
-        if (hit == nullptr)
+        case Mode::pencil:
+            selection_.clear();
+            addAndStretch();
             return;
 
-        dragEdited_ = true;
-        mode_ = Mode::resize;
+        case Mode::brush:
+        {
+            selection_.clear();
+            const auto cell = snapDown (xToBeat (ev.pos.x));
+            if (auto* note = addNote (yToPitch (ev.pos.y), cell, minLength()))
+                selection_.insert (note);
+            lastBrushCell_ = cell;
+            drag_ = Drag::brush;
+            startPreview (yToPitch (ev.pos.y));
+            return;
+        }
+
+        case Mode::trim:
+        case Mode::velocity:
+            if (ev.kind != PointerKind::touch && (ev.clicks >= 2 || ev.mods.isCommandDown()))
+            {
+                selection_.clear();
+                addAndStretch();
+                return;
+            }
+
+            if (ev.kind == PointerKind::touch)
+            {
+                drag_ = Drag::touchPending;
+            }
+            else
+            {
+                selection_.clear();
+                marqueeBase_.clear();
+                drag_ = Drag::marquee;
+            }
+            repaint();
+            return;
     }
-
-    dragNote_ = hit;
-    for (auto* n : selection_)
-        dragOriginal_.push_back ({ n, n->getNoteNumber(), startOf (*n), lengthOf (*n) });
-
-    startPreview (hit->getNoteNumber());
 }
 
 void PianoRoll::pointerDrag (const PointerEvent& ev)
 {
     if (ev.pos.getDistanceFrom (downEvent_.pos) > 6.0f)
-        movedBeyondSlop_ = true;
+        moved_ = true;
 
-    switch (mode_)
+    const auto deltaBeats = snap ((ev.pos.x - downEvent_.pos.x) / pixelsPerBeat_);
+    auto& um = session_.undoManager();
+
+    switch (drag_)
     {
-        case Mode::audition:
+        case Drag::ruler:
+            if (moved_)
+                session_.seek (clipStart() + juce::jmax (0.0, snap (xToBeat (ev.pos.x))));
+            break;
+
+        case Drag::audition:
             startPreview (yToPitch (ev.pos.y));
             break;
 
-        case Mode::touchPending:
-            if (! movedBeyondSlop_)
+        case Drag::touchPending:
+            if (! moved_)
                 break;
-            mode_ = Mode::touchPan;
+            drag_ = Drag::touchPan;
             [[fallthrough]];
 
-        case Mode::touchPan:
+        case Drag::touchPan:
             panZoom (ev.pos, ev.pos - lastEvent_.pos, 1.0f, 1.0f);
             break;
 
-        case Mode::move:
-        case Mode::resize:
+        case Drag::marquee:
         {
-            if (! movedBeyondSlop_ || dragOriginal_.empty())
-                break;
-
-            auto deltaBeats = snap ((ev.pos.x - downEvent_.pos.x) / pixelsPerBeat_);
-            auto deltaPitch = yToPitch (ev.pos.y) - yToPitch (downEvent_.pos.y);
-            const auto resizing = mode_ == Mode::resize;
-
-            if (! resizing)
-            {
-                for (const auto& o : dragOriginal_)
-                {
-                    deltaBeats = juce::jmax (deltaBeats, -o.start);
-                    deltaPitch = juce::jlimit (-o.pitch, 127 - o.pitch, deltaPitch);
-                }
-            }
-
-            auto& um = session_.undoManager();
-            if (! dragEdited_)
-            {
-                um.beginNewTransaction (resizing ? "Resize notes" : "Move notes");
-                dragEdited_ = true;
-            }
-
-            for (const auto& o : dragOriginal_)
-            {
-                if (resizing)
-                {
-                    o.note->setStartAndLength (beatPos (o.start), beatLen (juce::jmax (grid_, o.length + deltaBeats)), &um);
-                }
-                else
-                {
-                    o.note->setStartAndLength (beatPos (o.start + deltaBeats), beatLen (o.length), &um);
-                    o.note->setNoteNumber (o.pitch + deltaPitch, &um);
-                }
-            }
-
-            if (! resizing && dragNote_ != nullptr)
-                startPreview (dragNote_->getNoteNumber());
-
+            marquee_ = juce::Rectangle<float> (downEvent_.pos, ev.pos);
+            selection_ = marqueeBase_;
+            for (auto* n : noteArray())
+                if (noteBounds (*n).intersects (marquee_))
+                    selection_.insert (n);
             repaint();
             break;
         }
 
-        case Mode::none:
+        case Drag::move:
+        {
+            if (! moved_ || originals_.empty())
+                break;
+
+            pendingDelete_ = false;
+            auto db = deltaBeats;
+            auto dp = yToPitch (ev.pos.y) - yToPitch (downEvent_.pos.y);
+            for (const auto& o : originals_)
+            {
+                db = juce::jmax (db, -o.start);
+                dp = juce::jlimit (-o.pitch, 127 - o.pitch, dp);
+            }
+
+            beginEdit (copyOnDrag_ ? "Copy notes" : "Move notes");
+
+            // Copy: 처음 움직일 때 원래 자리에 복사본을 남기고, 원본을 끌고 간다.
+            if (copyOnDrag_ && ! copiesMade_)
+            {
+                copiesMade_ = true;
+                for (const auto& o : originals_)
+                    list()->addNote (o.pitch, beatPos (o.start), beatLen (o.length), o.velocity, 0, &um);
+            }
+
+            for (const auto& o : originals_)
+            {
+                o.note->setStartAndLength (beatPos (o.start + db), beatLen (o.length), &um);
+                o.note->setNoteNumber (o.pitch + dp, &um);
+            }
+
+            if (dragNote_ != nullptr)
+                startPreview (dragNote_->getNoteNumber());
+            repaint();
+            break;
+        }
+
+        case Drag::trimEnd:
+        case Drag::trimStart:
+        {
+            if (originals_.empty() || (! moved_ && drag_ == Drag::trimStart))
+                break;
+
+            pendingDelete_ = false;
+            beginEdit ("Trim notes");
+
+            for (const auto& o : originals_)
+            {
+                if (drag_ == Drag::trimEnd)
+                {
+                    o.note->setStartAndLength (beatPos (o.start), beatLen (juce::jmax (minLength(), o.length + deltaBeats)), &um);
+                }
+                else
+                {
+                    const auto end = o.start + o.length;
+                    const auto start = juce::jlimit (0.0, end - minLength(), o.start + deltaBeats);
+                    o.note->setStartAndLength (beatPos (start), beatLen (end - start), &um);
+                }
+            }
+            repaint();
+            break;
+        }
+
+        case Drag::velocity:
+        {
+            if (! moved_)
+                break;
+
+            const auto dv = (int) std::round ((downEvent_.pos.y - ev.pos.y) * 0.6f);
+            beginEdit ("Velocity");
+            for (const auto& o : originals_)
+                o.note->setVelocity (juce::jlimit (1, 127, o.velocity + dv), &um);
+            repaint();
+            break;
+        }
+
+        case Drag::brush:
+        {
+            const auto cell = snapDown (xToBeat (ev.pos.x));
+            if (cell != lastBrushCell_ && cell >= 0.0)
+            {
+                lastBrushCell_ = cell;
+                const auto pitch = yToPitch (ev.pos.y);
+                bool occupied = false;
+                for (auto* n : noteArray())
+                    occupied = occupied || (n->getNoteNumber() == pitch && std::abs (startOf (*n) - cell) < 1.0e-6);
+
+                if (! occupied)
+                    if (auto* note = addNote (pitch, cell, minLength()))
+                        selection_.insert (note);
+
+                startPreview (pitch);
+            }
+            break;
+        }
+
+        case Drag::none:
+        case Drag::done:
             break;
     }
 
@@ -468,50 +695,77 @@ void PianoRoll::pointerDrag (const PointerEvent& ev)
 
 void PianoRoll::pointerUp (const PointerEvent& ev)
 {
-    if (mode_ == Mode::touchPending && list() != nullptr)
+    switch (drag_)
     {
-        const auto pitch = yToPitch (ev.pos.y);
-        addNote (pitch, std::floor (xToBeat (ev.pos.x) / grid_) * grid_, lastLength_);
-        startPreview (pitch);
+        case Drag::ruler:
+            if (! moved_)
+                session_.seek (clipStart() + juce::jmax (0.0, snap (xToBeat (ev.pos.x))));
+            break;
 
-        juce::Component::SafePointer<PianoRoll> safe (this);
-        juce::Timer::callAfterDelay (160, [safe]
-        {
-            if (safe != nullptr && safe->mode_ == Mode::none)
-                safe->stopPreview();
-        });
+        case Drag::touchPending:
+            // 빈 곳을 톡: 선택 풀기. 두 번 톡: 노트 추가 (Trim·Velocity 모드에서도 빠르게 넣을 수 있게)
+            if (ev.clicks >= 2 && list() != nullptr)
+            {
+                transactionOpen_ = false;
+                if (auto* note = addNote (yToPitch (ev.pos.y), snapDown (xToBeat (ev.pos.x)), lastLength_))
+                    selection_ = { note };
+            }
+            else
+            {
+                selection_.clear();
+            }
+            break;
+
+        case Drag::move:
+            if (! moved_)
+            {
+                if (pendingDelete_ && dragNote_ != nullptr)
+                {
+                    deleteNotes ({ dragNote_ });
+                }
+                else if (tapOnSelected_ && ev.kind == PointerKind::touch && dragNote_ != nullptr && exists (dragNote_))
+                {
+                    showNoteMenu (ev.pos, dragNote_); // 선택된 노트를 다시 톡 = 바로가기 메뉴
+                }
+            }
+            break;
+
+        case Drag::trimEnd:
+            if (dragNote_ != nullptr && exists (dragNote_))
+                lastLength_ = lengthOf (*dragNote_);
+            break;
+
+        case Drag::marquee:
+            marquee_ = {};
+            break;
+
+        default:
+            break;
     }
-    else
-    {
-        if (mode_ == Mode::resize && dragNote_ != nullptr)
-            lastLength_ = lengthOf (*dragNote_);
 
-        stopPreview();
-    }
-
-    dragOriginal_.clear();
+    drag_ = Drag::none;
+    transactionOpen_ = false;
+    originals_.clear();
     dragNote_ = nullptr;
-    mode_ = Mode::none;
+    stopPreview();
+    repaint();
 }
 
 void PianoRoll::pointerCancel()
 {
-    // 두 번째 손가락이나 길게 누르기로 드래그가 취소되면 원래 자리로 돌려놓는다.
-    if (dragEdited_ && (mode_ == Mode::move || mode_ == Mode::resize))
+    // 두 번째 손가락이나 길게 누르기로 드래그가 취소되면 이번 편집을 통째로 되돌린다.
+    if (transactionOpen_)
     {
-        auto& um = session_.undoManager();
-        for (const auto& o : dragOriginal_)
-        {
-            o.note->setStartAndLength (beatPos (o.start), beatLen (o.length), &um);
-            o.note->setNoteNumber (o.pitch, &um);
-        }
+        session_.undoManager().undoCurrentTransactionOnly();
+        --editCount_;
+        pruneSelection();
     }
 
-    dragEdited_ = false;
-    dragOriginal_.clear();
+    transactionOpen_ = false;
+    drag_ = Drag::none;
+    originals_.clear();
     dragNote_ = nullptr;
-    stopPreview();
-    mode_ = Mode::none;
+    marquee_ = {};
     repaint();
 }
 
@@ -519,24 +773,79 @@ void PianoRoll::pointerHover (const PointerEvent& ev)
 {
     if (auto* n = noteAt (ev.pos))
     {
-        const auto bounds = noteBounds (*n);
-        const auto edge = juce::jmin (PointerInput::grabMargin (ev.kind), bounds.getWidth() * 0.4f);
-        setMouseCursor (ev.pos.x > bounds.getRight() - edge ? juce::MouseCursor::LeftRightResizeCursor
-                                                            : juce::MouseCursor::DraggingHandCursor);
+        const auto edge = mode_ == Mode::velocity ? Edge::none : edgeAt (*n, ev.pos, ev.kind);
+        setMouseCursor (edge != Edge::none ? juce::MouseCursor::LeftRightResizeCursor
+                        : mode_ == Mode::velocity ? juce::MouseCursor::UpDownResizeCursor
+                                                  : juce::MouseCursor::DraggingHandCursor);
         setHovered (n);
     }
     else
     {
-        setMouseCursor (juce::MouseCursor::NormalCursor);
+        setMouseCursor (mode_ == Mode::pencil || mode_ == Mode::brush ? juce::MouseCursor::CrosshairCursor
+                                                                      : juce::MouseCursor::NormalCursor);
         setHovered (nullptr);
     }
 }
 
 void PianoRoll::contextRequested (const PointerEvent& ev)
 {
-    // 지금은 PC DAW 관례대로 바로 삭제. 나중에 여기서 컨텍스트 메뉴를 띄운다.
-    if (auto* n = noteAt (ev.pos))
-        deleteNotes ({ n });
+    if (ev.pos.y < rulerHeight || ev.pos.x < keyWidth || list() == nullptr)
+        return;
+
+    auto* hit = noteAt (ev.pos);
+
+    if (ev.kind == PointerKind::touch)
+    {
+        // 길게 누르기: Trim·Velocity는 소리 듣기(손을 뗄 때까지), Pencil·Brush는 삭제 (Logic과 같음)
+        if (hit != nullptr)
+        {
+            if (mode_ == Mode::pencil || mode_ == Mode::brush)
+                deleteNotes ({ hit });
+            else
+                startPreview (hit->getNoteNumber());
+            return;
+        }
+    }
+
+    showNoteMenu (ev.pos, hit);
+}
+
+void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
+{
+    if (hit != nullptr && selection_.count (hit) == 0)
+        selection_ = { hit };
+    repaint();
+
+    const auto pitch = yToPitch (pos.y);
+    const auto beat = snapDown (xToBeat (pos.x));
+    const auto hasSelection = ! selection_.empty();
+
+    juce::PopupMenu m;
+    if (hasSelection)
+    {
+        m.addItem (u8 ("삭제"), [this] { perform (Action::deleteSelection); });
+        m.addItem (u8 ("복제"), [this] { perform (Action::duplicateSelection); });
+        m.addItem (u8 ("퀀타이즈"), [this] { quantizeSelection(); });
+        m.addItem (u8 ("한 옥타브 위로"), [this] { nudge (0.0, 12); });
+        m.addItem (u8 ("한 옥타브 아래로"), [this] { nudge (0.0, -12); });
+        m.addSeparator();
+    }
+    else
+    {
+        m.addItem (u8 ("여기에 노트 추가"), [this, pitch, beat]
+        {
+            transactionOpen_ = false;
+            if (auto* note = addNote (pitch, beat, lastLength_))
+                selection_ = { note };
+            transactionOpen_ = false;
+        });
+    }
+    m.addItem (u8 ("모두 선택"), [this] { perform (Action::selectAll); });
+    m.addItem (u8 ("모두 퀀타이즈"), [this] { selection_.clear(); quantizeSelection(); });
+
+    m.showMenuAsync (juce::PopupMenu::Options()
+                         .withTargetComponent (this)
+                         .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (1, 1).withPosition (pos.toInt()))));
 }
 
 void PianoRoll::panZoom (juce::Point<float> centre, juce::Point<float> deltaPx, float scaleX, float scaleY)
@@ -550,9 +859,9 @@ void PianoRoll::panZoom (juce::Point<float> centre, juce::Point<float> deltaPx, 
 
     if (! juce::approximatelyEqual (scaleY, 1.0f))
     {
-        const auto anchor = topPitch_ - centre.y / rowHeight_;
+        const auto anchor = topPitch_ - (centre.y - rulerHeight) / rowHeight_;
         rowHeight_ = juce::jlimit (8.0, 48.0, rowHeight_ * scaleY);
-        topPitch_ = anchor + centre.y / rowHeight_;
+        topPitch_ = anchor + (centre.y - rulerHeight) / rowHeight_;
     }
 
     scrollBeats_ -= deltaPx.x / pixelsPerBeat_;
@@ -574,130 +883,211 @@ void PianoRoll::timerCallback()
 //==============================================================================
 void PianoRoll::paint (juce::Graphics& g)
 {
-    g.fillAll (colours::background);
+    g.fillAll (theme::white);
 
     const auto w = (float) getWidth();
     const auto h = (float) getHeight();
     const auto rowH = (float) rowHeight_;
     const auto lowPitch = yToPitch (h);
-    const auto highPitch = yToPitch (0.0f);
+    const auto highPitch = yToPitch (rulerHeight);
+    const auto gridArea = juce::Rectangle<float> (keyWidth, rulerHeight, w - keyWidth, h - rulerHeight);
+    const juce::Colour blackRow { 0xfffbf3f6 };
+    const juce::Colour barLine { 0xff8a7d84 };
 
     {
         juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (juce::Rectangle<float> (keyWidth, 0.0f, w - keyWidth, h).toNearestInt());
+        g.reduceClipRegion (gridArea.toNearestInt());
 
         for (int p = lowPitch; p <= highPitch; ++p)
         {
             const auto y = pitchToY (p);
             if (isBlackKey (p))
             {
-                g.setColour (colours::blackRow);
+                g.setColour (blackRow);
                 g.fillRect (keyWidth, y, w - keyWidth, rowH);
             }
-            if (p % 12 == 0)
-            {
-                g.setColour (colours::gridBeat);
-                g.fillRect (keyWidth, y + rowH - 1.0f, w - keyWidth, 1.0f);
-            }
+            g.setColour (p % 12 == 0 ? theme::lineMid : theme::line);
+            g.fillRect (keyWidth, y + rowH - 1.0f, w - keyWidth, 1.0f);
         }
 
-        const auto showFine = pixelsPerBeat_ * grid_ >= 10.0;
-        const auto step = showFine ? grid_ : 1.0;
+        const auto unit = grid_ > 0.0 ? grid_ : 0.25;
+        const auto showFine = pixelsPerBeat_ * unit >= 10.0;
+        const auto step = showFine ? unit : 1.0;
         for (auto beat = std::floor (scrollBeats_); beatToX (beat) < w; beat += step)
         {
             const auto isBeat = std::abs (beat - std::round (beat)) < 1.0e-6;
             const auto isBar = isBeat && ((int) std::round (beat)) % 4 == 0;
-            g.setColour (isBar ? colours::gridBar : isBeat ? colours::gridBeat : colours::gridFine);
-            g.fillRect (beatToX (beat), 0.0f, 1.0f, h);
+            g.setColour (isBar ? barLine : isBeat ? theme::lineMid : theme::line);
+            g.fillRect (beatToX (beat), rulerHeight, isBar ? 1.5f : 1.0f, h);
         }
 
-        // 마디 번호
-        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        for (int bar = (int) std::floor (scrollBeats_ / 4.0); beatToX (bar * 4.0) < w; ++bar)
+        // 클립 끝 바깥은 흐리게
+        const auto endX = beatToX (clipLength());
+        if (endX < w)
         {
-            if (pixelsPerBeat_ * 4.0 < 36.0 && bar % 2 != 0)
-                continue;
-            g.setColour (colours::gridBar.brighter (0.4f));
-            g.drawText (juce::String (bar + 1), juce::Rectangle<float> (beatToX (bar * 4.0) + 4.0f, 2.0f, 40.0f, 16.0f),
-                        juce::Justification::centredLeft);
+            g.setColour (theme::blush.withAlpha (0.85f));
+            g.fillRect (endX, rulerHeight, w - endX, h);
+            g.setColour (theme::ink);
+            g.fillRect (endX - 1.0f, rulerHeight, 2.0f, h);
         }
 
-        // 루프 바깥은 어둡게
-        const auto loopEndX = beatToX (clipLength());
-        if (loopEndX < w)
-        {
-            g.setColour (juce::Colours::black.withAlpha (0.35f));
-            g.fillRect (loopEndX, 0.0f, w - loopEndX, h);
-        }
-
-        auto noteColour = colours::note;
+        auto noteColour = theme::pink;
         if (auto* clip = session_.selectedClip())
             if (auto* t = clip->getTrack())
                 noteColour = t->getColour();
 
         for (auto* n : noteArray())
         {
-            const auto b = noteBounds (*n).reduced (0.5f);
-            if (b.getRight() < keyWidth || b.getX() > w || b.getBottom() < 0.0f || b.getY() > h)
+            auto b = noteBounds (*n).reduced (0.5f, 1.0f);
+            if (b.getRight() < keyWidth || b.getX() > w || b.getBottom() < rulerHeight || b.getY() > h)
                 continue;
 
-            auto c = selection_.count (n) > 0 ? colours::noteSel : noteColour;
-            c = c.withMultipliedBrightness (0.6f + 0.4f * (float) n->getVelocity() / 127.0f);
-            if (n == hovered_)
-                c = c.brighter (0.25f);
+            const auto selected = selection_.count (n) > 0;
+            const auto velocity = (float) n->getVelocity() / 127.0f;
+            auto c = selected ? theme::lime : noteColour;
+            c = c.interpolatedWith (theme::white, 0.5f * (1.0f - velocity)); // 세기는 진하기로
+            if (n == hovered_ && ! selected)
+                c = c.interpolatedWith (theme::lime, 0.35f);
 
+            const auto corner = juce::jmin (4.0f, b.getHeight() * 0.3f);
+            if (selected)
+            {
+                g.setColour (theme::ink);
+                g.fillRoundedRectangle (b.translated (2.0f, 2.0f), corner);
+            }
             g.setColour (c);
-            g.fillRoundedRectangle (b, 3.0f);
-            g.setColour (c.darker (0.6f));
-            g.drawRoundedRectangle (b, 3.0f, 1.0f);
+            g.fillRoundedRectangle (b, corner);
+
+            // Velocity 모드: 노트 안에 세기 막대
+            if (mode_ == Mode::velocity && b.getWidth() > 6.0f)
+            {
+                g.setColour (theme::ink.withAlpha (0.75f));
+                g.fillRect (b.getX() + 3.0f, b.getBottom() - 4.0f, (b.getWidth() - 6.0f) * velocity, 2.0f);
+            }
+
+            g.setColour (theme::ink);
+            g.drawRoundedRectangle (b, corner, selected ? 2.0f : 1.5f);
         }
 
-        g.setColour (colours::playhead);
-        g.fillRect (beatToX (localPlayhead()) - 1.0f, 0.0f, 2.0f, h);
+        if (drag_ == Drag::velocity && moved_ && dragNote_ != nullptr && exists (dragNote_))
+        {
+            const auto b = noteBounds (*dragNote_);
+            const auto label = juce::Rectangle<float> (b.getX(), b.getY() - 22.0f, 44.0f, 18.0f);
+            theme::drawCard (g, label, theme::ink, 9.0f, {});
+            g.setColour (theme::lime);
+            g.setFont (theme::pixel (11.0f, true));
+            g.drawText (juce::String (dragNote_->getVelocity()), label, juce::Justification::centred);
+        }
+
+        if (! marquee_.isEmpty())
+        {
+            g.setColour (theme::lime.withAlpha (0.25f));
+            g.fillRect (marquee_);
+            g.setColour (theme::ink);
+            const float dashes[] = { 5.0f, 4.0f };
+            g.drawDashedLine ({ marquee_.getTopLeft(), marquee_.getTopRight() }, dashes, 2, 1.5f);
+            g.drawDashedLine ({ marquee_.getBottomLeft(), marquee_.getBottomRight() }, dashes, 2, 1.5f);
+            g.drawDashedLine ({ marquee_.getTopLeft(), marquee_.getBottomLeft() }, dashes, 2, 1.5f);
+            g.drawDashedLine ({ marquee_.getTopRight(), marquee_.getBottomRight() }, dashes, 2, 1.5f);
+        }
+
+        g.setColour (theme::pink);
+        g.fillRect (beatToX (localPlayhead()) - 1.0f, rulerHeight, 2.0f, h);
     }
+
+    // 눈금자 (Tracks 화면과 같은 루프 구간·재생 위치)
+    {
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (juce::Rectangle<float> (keyWidth, 0.0f, w - keyWidth, rulerHeight).toNearestInt());
+        g.setColour (theme::white);
+        g.fillRect (keyWidth, 0.0f, w - keyWidth, rulerHeight);
+
+        if (session_.loopEnabled())
+        {
+            const auto a = beatToX (session_.loopStartBeat() - clipStart());
+            const auto b = beatToX (session_.loopEndBeat() - clipStart());
+            const auto r = juce::Rectangle<float> (a, 3.0f, b - a, 7.0f);
+            g.setColour (theme::lime);
+            g.fillRoundedRectangle (r, 3.5f);
+            g.setColour (theme::ink);
+            g.drawRoundedRectangle (r, 3.5f, 1.5f);
+        }
+
+        g.setFont (theme::pixel (11.0f, true));
+        for (int bar = (int) std::floor (scrollBeats_ / 4.0); beatToX (bar * 4.0) < w; ++bar)
+        {
+            if (pixelsPerBeat_ * 4.0 < 36.0 && bar % 2 != 0)
+                continue;
+            const auto x = beatToX (bar * 4.0);
+            const auto absoluteBar = (int) std::floor ((clipStart() + bar * 4.0) / 4.0) + 1;
+            g.setColour (theme::ink);
+            g.fillRect (x, rulerHeight - 8.0f, 1.5f, 8.0f);
+            g.drawText (juce::String (absoluteBar), juce::Rectangle<float> (x + 4.0f, 10.0f, 40.0f, rulerHeight - 12.0f),
+                        juce::Justification::centredLeft);
+        }
+
+        const auto px = beatToX (localPlayhead());
+        juce::Path tri;
+        tri.addTriangle (px - 6.0f, rulerHeight - 11.0f, px + 6.0f, rulerHeight - 11.0f, px, rulerHeight - 1.0f);
+        g.setColour (theme::pink);
+        g.fillPath (tri);
+        g.setColour (theme::ink);
+        g.strokePath (tri, juce::PathStrokeType (1.5f));
+    }
+
+    g.setColour (theme::ink);
+    g.fillRect (0.0f, rulerHeight - 2.0f, w, 2.0f);
 
     // 왼쪽 건반
-    g.setColour (colours::keyWhite);
-    g.fillRect (0.0f, 0.0f, keyWidth, h);
-    g.setFont (juce::FontOptions (juce::jmin (13.0f, rowH - 2.0f)));
-
-    for (int p = lowPitch; p <= highPitch; ++p)
+    g.setColour (theme::white);
+    g.fillRect (0.0f, rulerHeight, keyWidth, h - rulerHeight);
     {
-        const auto y = pitchToY (p);
-        if (isBlackKey (p))
-        {
-            g.setColour (colours::keyBlack);
-            g.fillRect (0.0f, y, keyWidth * 0.62f, rowH);
-        }
-        else
-        {
-            g.setColour (colours::keyBlack.withAlpha (0.25f));
-            g.fillRect (0.0f, y + rowH - 1.0f, keyWidth, 1.0f);
-        }
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (juce::Rectangle<float> (0.0f, rulerHeight, keyWidth, h - rulerHeight).toNearestInt());
+        g.setFont (theme::pixel (juce::jmin (11.0f, rowH - 2.0f), true));
 
-        if (p == previewPitch_)
+        for (int p = lowPitch; p <= highPitch; ++p)
         {
-            g.setColour (colours::note.withAlpha (0.6f));
-            g.fillRect (0.0f, y, keyWidth, rowH);
-        }
+            const auto y = pitchToY (p);
 
-        if (p % 12 == 0 && rowH >= 11.0f)
-        {
-            g.setColour (colours::keyBlack);
-            g.drawText (juce::MidiMessage::getMidiNoteName (p, true, true, 3),
-                        juce::Rectangle<float> (0.0f, y, keyWidth - 4.0f, rowH), juce::Justification::centredRight);
+            if (p == previewPitch_)
+            {
+                g.setColour (theme::pink);
+                g.fillRect (0.0f, y, keyWidth, rowH);
+            }
+
+            if (isBlackKey (p))
+            {
+                g.setColour (p == previewPitch_ ? theme::pink.darker (0.4f) : theme::ink);
+                g.fillRoundedRectangle (juce::Rectangle<float> (0.0f, y + 1.0f, keyWidth * 0.6f, rowH - 2.0f), 2.0f);
+            }
+            else if ((p % 12) == 4 || (p % 12) == 11 || (p % 12) == 0)
+            {
+                g.setColour (theme::ink.withAlpha (0.35f));
+                g.fillRect (0.0f, y + (p % 12 == 0 ? rowH - 1.0f : 0.0f), keyWidth, 1.0f);
+            }
+
+            if (p % 12 == 0 && rowH >= 10.0f)
+            {
+                g.setColour (theme::ink);
+                g.drawText (juce::MidiMessage::getMidiNoteName (p, true, true, 3),
+                            juce::Rectangle<float> (0.0f, y, keyWidth - 5.0f, rowH), juce::Justification::centredRight);
+            }
         }
     }
 
-    g.setColour (colours::gridBar);
-    g.fillRect (keyWidth - 1.0f, 0.0f, 1.0f, h);
+    g.setColour (theme::white);
+    g.fillRect (0.0f, 0.0f, keyWidth - 2.0f, rulerHeight - 2.0f);
+    g.setColour (theme::ink);
+    g.fillRect (keyWidth - 2.0f, 0.0f, 2.0f, h);
 
     if (list() == nullptr)
     {
-        g.setColour (juce::Colour (0xff948b9b));
-        g.setFont (juce::FontOptions (15.0f));
-        g.drawFittedText (juce::String::fromUTF8 ("트랙의 클립을 누르면 여기서 편집할 수 있어요.\n빈 곳을 두 번 누르면 새 클립이 생겨요."),
-                          getLocalBounds().withTrimmedLeft ((int) keyWidth).reduced (20), juce::Justification::centred, 3);
+        g.setColour (theme::mute);
+        g.setFont (theme::font (15.0f));
+        g.drawFittedText (u8 ("트랙의 클립을 누르면 여기서 편집할 수 있어요.\n빈 곳을 두 번 누르면 새 클립이 생겨요."),
+                          getLocalBounds().withTrimmedLeft ((int) keyWidth).withTrimmedTop ((int) rulerHeight).reduced (20),
+                          juce::Justification::centred, 3);
     }
 }
 

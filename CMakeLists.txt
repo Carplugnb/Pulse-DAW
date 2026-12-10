@@ -51,7 +51,10 @@ target_sources(PocketDAW PRIVATE
 # 한글 UI 글꼴 (Pretendard, SIL OFL 1.1)
 juce_add_binary_data(PocketDAWData SOURCES
     resources/fonts/Pretendard-Regular.ttf
-    resources/fonts/Pretendard-SemiBold.ttf)
+    resources/fonts/Pretendard-SemiBold.ttf
+    resources/fonts/Unbounded-ExtraBold.ttf
+    resources/fonts/Galmuri11-Latin.ttf
+    resources/fonts/Galmuri11-Bold-Latin.ttf)
 
 target_compile_definitions(PocketDAW PRIVATE
     JUCE_WEB_BROWSER=0
@@ -60,6 +63,7 @@ target_compile_definitions(PocketDAW PRIVATE
     JUCE_MODAL_LOOPS_PERMITTED=1
     JUCE_STRICT_REFCOUNTEDPOINTER=1
     JUCE_PLUGINHOST_VST3=1
+    TRACKTION_AIR_WINDOWS=1
     $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:PocketDAW,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:PocketDAW,JUCE_VERSION>")

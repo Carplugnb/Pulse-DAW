@@ -19,7 +19,9 @@ public:
         bpm_.setRange (40.0, 300.0, 1.0);
         bpm_.setTextValueSuffix (" BPM");
         bpm_.setWantsKeyboardFocus (false);
-        bpm_.setColour (juce::Slider::textBoxTextColourId, theme::text);
+        bpm_.setColour (juce::Slider::textBoxTextColourId, theme::white);
+        bpm_.setColour (juce::Slider::backgroundColourId, juce::Colour (0xff2a2530));
+        bpm_.setColour (juce::Slider::trackColourId, theme::pink.withAlpha (0.55f));
         bpm_.setVelocityBasedMode (false);
         bpm_.setMouseDragSensitivity (400);
         bpm_.onDragStart = [this] { session_.undoManager().beginNewTransaction ("Tempo"); };
@@ -35,7 +37,7 @@ public:
         const auto bar = (int) (beats / 4.0) + 1;
         const auto beat = (int) std::fmod (beats, 4.0) + 1;
         const auto sixteenth = (int) std::fmod (beats * 4.0, 4.0) + 1;
-        auto text = juce::String (bar) + " . " + juce::String (beat) + " . " + juce::String (sixteenth);
+        auto text = juce::String (bar) + "." + juce::String (beat) + "." + juce::String (sixteenth);
 
         if (text != position_)
         {
@@ -46,21 +48,19 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        auto r = getLocalBounds().toFloat();
-        g.setColour (theme::background);
-        g.fillRoundedRectangle (r, 10.0f);
-        g.setColour (theme::line);
-        g.drawRoundedRectangle (r.reduced (0.5f), 10.0f, 1.0f);
+        // 홈페이지 카드처럼: 검은 LCD + 딱딱한 그림자
+        auto r = getLocalBounds().toFloat().withTrimmedBottom (theme::shadow);
+        theme::drawCard (g, r, theme::ink, 12.0f, { 0.0f, theme::shadow });
 
-        auto text = getLocalBounds().withTrimmedRight (bpm_.getWidth() + 8);
-        g.setColour (theme::text);
-        g.setFont (theme::font (juce::jmin (24.0f, getHeight() * 0.55f), true));
+        auto text = getLocalBounds().withTrimmedBottom ((int) theme::shadow).withTrimmedRight (bpm_.getWidth() + 8);
+        g.setColour (theme::white);
+        g.setFont (theme::display (juce::jmin (20.0f, getHeight() * 0.42f)));
         g.drawText (position_, text, juce::Justification::centred);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (6);
+        auto r = getLocalBounds().withTrimmedBottom ((int) theme::shadow).reduced (7);
         bpm_.setBounds (r.removeFromRight (juce::jmin (110, getWidth() / 2)));
     }
 
@@ -72,7 +72,8 @@ private:
     juce::String position_;
 };
 
-/** 상단 바: 프로젝트 메뉴 · 되돌리기 | 트랜스포트 · LCD · 루프 · 메트로놈 | 에디터 · 믹서 · 건반 */
+/** 상단 컨트롤 막대 (Logic의 Control Bar): 프로젝트 · 되돌리기 | 처음으로 · 정지 · 재생 · LCD · 루프 · 메트로놈 | 설정
+    보기 전환(에디터·믹서 등)은 화면 아래 보기 막대(ViewBar)에 있다. */
 class ControlBar : public juce::Component, private juce::Timer
 {
 public:
@@ -89,39 +90,24 @@ public:
         connect (play_, Action::togglePlay);
         connect (cycle_, Action::toggleLoop);
         connect (click_, Action::toggleMetronome);
-        connect (editor_, Action::toggleEditor);
-        connect (mixer_, Action::toggleMixer);
-        connect (keys_, Action::toggleKeyboard);
+        rewind_.onClick = [this] { session_.seek (0.0); };
+        settings_.onClick = [this] { if (onSettings) onSettings(); };
 
         play_.setTintOnly (true);
         menu_.setTooltip (juce::String::fromUTF8 ("프로젝트 (Ctrl+O)"));
         undo_.setTooltip (juce::String::fromUTF8 ("되돌리기 (Ctrl+Z)"));
         redo_.setTooltip (juce::String::fromUTF8 ("다시 실행 (Ctrl+Shift+Z)"));
-        stop_.setTooltip (juce::String::fromUTF8 ("정지·처음으로 (Enter)"));
+        rewind_.setTooltip (juce::String::fromUTF8 ("처음으로"));
+        stop_.setTooltip (juce::String::fromUTF8 ("정지 (Enter)"));
         play_.setTooltip (juce::String::fromUTF8 ("재생 (Space)"));
         cycle_.setTooltip (juce::String::fromUTF8 ("루프 (C)"));
         click_.setTooltip (juce::String::fromUTF8 ("메트로놈 (K)"));
-        editor_.setTooltip (juce::String::fromUTF8 ("에디터 (E)"));
-        mixer_.setTooltip (juce::String::fromUTF8 ("믹서 (X)"));
-        keys_.setTooltip (juce::String::fromUTF8 ("건반 (P)"));
+        settings_.setTooltip (juce::String::fromUTF8 ("오디오 설정"));
 
         startTimerHz (20);
     }
 
-    /** 아래 패널이 지금 무엇을 보여 주는지 버튼에 반영한다. */
-    void setPanelState (bool editor, bool mixer, bool keys)
-    {
-        editor_.setToggleState (editor, juce::dontSendNotification);
-        mixer_.setToggleState (mixer, juce::dontSendNotification);
-        keys_.setToggleState (keys, juce::dontSendNotification);
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        g.fillAll (theme::panel);
-        g.setColour (theme::line);
-        g.fillRect (0, getHeight() - 1, getWidth(), 1);
-    }
+    std::function<void()> onSettings;
 
     /** 폰 세로 화면처럼 좁으면 두 줄, 폰 가로처럼 낮으면 얇게. */
     static int heightFor (int width, int height)
@@ -129,6 +115,14 @@ public:
         if (width < 560)
             return 104;
         return height < 520 ? 50 : 60;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        // 홈페이지 위쪽 메뉴: 분홍 바탕 + 2px 검은 선
+        g.fillAll (theme::pink);
+        g.setColour (theme::ink);
+        g.fillRect (0, getHeight() - 2, getWidth(), 2);
     }
 
     void resized() override
@@ -142,9 +136,8 @@ public:
 
         if (getWidth() < 560)
         {
-            // 1줄: 메뉴 · 되돌리기 · 다시 실행 · LCD
-            // 2줄: 정지 · 재생 · 루프 · 메트로놈 ...... 에디터 · 믹서 · 건반
-            auto r = getLocalBounds().reduced (8, 6);
+            // 1줄: 메뉴 · 되돌리기 · 다시 실행 · LCD / 2줄: 처음으로 · 정지 · 재생 · 루프 · 메트로놈 ...... 설정
+            auto r = getLocalBounds().withTrimmedBottom (2).reduced (8, 6);
             auto row1 = r.removeFromTop (r.getHeight() / 2 - 3);
             r.removeFromTop (6);
             auto row2 = r;
@@ -158,19 +151,18 @@ public:
             lcd_.setBounds (row1);
 
             const auto s2 = row2.getHeight();
+            place (rewind_, row2, true, s2);
             place (stop_, row2, true, s2);
             place (play_, row2, true, s2);
             place (cycle_, row2, true, s2);
             place (click_, row2, true, s2);
-            place (keys_, row2, false, s2);
-            place (mixer_, row2, false, s2);
-            place (editor_, row2, false, s2);
+            place (settings_, row2, false, s2);
             return;
         }
 
-        auto r = getLocalBounds().reduced (8, getHeight() < 56 ? 5 : 8);
+        auto r = getLocalBounds().withTrimmedBottom (2).reduced (8, getHeight() < 56 ? 4 : 7);
         const auto s = r.getHeight();
-        const auto narrow = getWidth() < 760;
+        const auto narrow = getWidth() < 700;
 
         place (menu_, r, true, s);
         undo_.setVisible (! narrow);
@@ -180,15 +172,13 @@ public:
             place (undo_, r, true, s);
             place (redo_, r, true, s);
         }
-
-        place (keys_, r, false, s);
-        place (mixer_, r, false, s);
-        place (editor_, r, false, s);
+        place (settings_, r, false, s);
 
         // 가운데 묶음
-        const auto lcdWidth = juce::jlimit (140, 300, r.getWidth() - 4 * (s + gap));
-        const auto groupWidth = 4 * (s + gap) + lcdWidth;
-        auto centre = r.withSizeKeepingCentre (juce::jmin (groupWidth, r.getWidth()), s);
+        const auto buttonsW = 5 * (s + gap);
+        const auto lcdWidth = juce::jlimit (150, 300, r.getWidth() - buttonsW - 20);
+        auto centre = r.withSizeKeepingCentre (juce::jmin (buttonsW + lcdWidth, r.getWidth()), s);
+        place (rewind_, centre, true, s);
         place (stop_, centre, true, s);
         place (play_, centre, true, s);
         place (click_, centre, false, s);
@@ -201,7 +191,7 @@ public:
 private:
     std::vector<juce::Component*> allButtons()
     {
-        return { &menu_, &undo_, &redo_, &stop_, &play_, &cycle_, &click_, &editor_, &mixer_, &keys_ };
+        return { &menu_, &undo_, &redo_, &rewind_, &stop_, &play_, &cycle_, &click_, &settings_ };
     }
 
     void connect (IconButton& b, Action a)
@@ -225,13 +215,12 @@ private:
     IconButton menu_ { "Projects", icons::Kind::menu },
                undo_ { "Undo", icons::Kind::undo },
                redo_ { "Redo", icons::Kind::redo },
+               rewind_ { "Go to start", icons::Kind::rewind },
                stop_ { "Stop", icons::Kind::stop },
                play_ { "Play", icons::Kind::play },
                cycle_ { "Cycle", icons::Kind::cycle },
                click_ { "Metronome", icons::Kind::metronome },
-               editor_ { "Editor", icons::Kind::piano },
-               mixer_ { "Mixer", icons::Kind::mixer },
-               keys_ { "Keyboard", icons::Kind::keyboard };
+               settings_ { "Settings", icons::Kind::settings };
     Lcd lcd_;
 };
 

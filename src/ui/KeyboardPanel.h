@@ -19,10 +19,6 @@ public:
         keyboard_.setScrollButtonsVisible (false);
         keyboard_.setOctaveForMiddleC (3); // 피아노롤과 같은 표기 (60 = C3)
         keyboard_.setWantsKeyboardFocus (false);
-        keyboard_.setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffe9e4ec));
-        keyboard_.setColour (juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour (0xff1c1a20));
-        keyboard_.setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, theme::lineStrong);
-        keyboard_.setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
 
         for (auto* b : { &down_, &up_ })
         {
@@ -40,9 +36,10 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (theme::background);
-        g.setColour (theme::textDim);
-        g.setFont (theme::font (13.0f, true));
+        g.fillAll (theme::blush);
+        g.setColour (theme::ink);
+        g.drawRect (keyboard_.getBounds().expanded (2), 2);
+        g.setFont (theme::pixel (13.0f, true));
         g.drawText (juce::MidiMessage::getMidiNoteName (lowestKey_, true, true, 3),
                     labelArea_, juce::Justification::centred);
     }

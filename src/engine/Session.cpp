@@ -48,6 +48,11 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
 {
     folder_.createDirectory();
 
+   #if TRACKTION_AIR_WINDOWS
+    // Airwindows 이펙트(MIT)는 엔진이 저절로 등록하지 않으므로 직접 등록한다.
+    engine_.getPluginManager().initialiseAirWindows();
+   #endif
+
     // 출력 2채널. 녹음을 붙일 때 입력 채널과 RECORD_AUDIO 권한을 추가한다.
     engine_.getDeviceManager().initialise (0, 2);
 
@@ -449,7 +454,7 @@ te::FourOscPlugin* Session::synthOf (te::AudioTrack& track) const
 
 te::AudioTrack* Session::addInstrumentTrack (InstrumentPreset preset, const juce::String& name)
 {
-    undoManager().beginNewTransaction ("Add track");
+    newTransaction ("Add track");
 
     const auto existing = tracks();
     auto track = edit_->insertNewAudioTrack (te::TrackInsertPoint (nullptr, existing.getLast()), nullptr);
@@ -465,7 +470,7 @@ te::AudioTrack* Session::addInstrumentTrack (InstrumentPreset preset, const juce
 
 void Session::deleteTrack (te::AudioTrack& track)
 {
-    undoManager().beginNewTransaction ("Delete track");
+    newTransaction ("Delete track");
     allPreviewNotesOff();
 
     const auto wasSelected = track.itemID == selectedTrackId_;
@@ -486,35 +491,35 @@ void Session::setTrackName (te::AudioTrack& t, const juce::String& name)
     if (name.trim().isEmpty() || name == t.getName())
         return;
 
-    undoManager().beginNewTransaction ("Rename track");
+    newTransaction ("Rename track");
     t.setName (name.trim());
 }
 
 void Session::setMute (te::AudioTrack& t, bool m)
 {
-    undoManager().beginNewTransaction ("Mute");
+    newTransaction ("Mute");
     t.setMute (m);
 }
 
 void Session::setSolo (te::AudioTrack& t, bool s)
 {
-    undoManager().beginNewTransaction ("Solo");
+    newTransaction ("Solo");
     t.setSolo (s);
 }
 
-void Session::setVolumeDb (te::AudioTrack& t, float db, bool newTransaction)
+void Session::setVolumeDb (te::AudioTrack& t, float db, bool startTransaction)
 {
-    if (newTransaction)
-        undoManager().beginNewTransaction ("Volume");
+    if (startTransaction)
+        newTransaction ("Volume");
 
     if (auto* vp = t.getVolumePlugin())
         vp->setVolumeDb (db);
 }
 
-void Session::setPan (te::AudioTrack& t, float p, bool newTransaction)
+void Session::setPan (te::AudioTrack& t, float p, bool startTransaction)
 {
-    if (newTransaction)
-        undoManager().beginNewTransaction ("Pan");
+    if (startTransaction)
+        newTransaction ("Pan");
 
     if (auto* vp = t.getVolumePlugin())
         vp->setPan (p);
@@ -530,6 +535,87 @@ float Session::pan (te::AudioTrack& t) const
 {
     auto* vp = t.getVolumePlugin();
     return vp != nullptr ? vp->getPan() : 0.0f;
+}
+
+//==============================================================================
+te::Plugin* Session::instrumentOf (te::AudioTrack& t) const
+{
+    for (auto* p : t.pluginList.getPlugins())
+        if (p->isSynth())
+            return p;
+
+    return nullptr;
+}
+
+static bool isChannelPlugin (te::Plugin* p)
+{
+    return dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (p) != nullptr;
+}
+
+juce::Array<te::Plugin*> Session::effectsOf (te::AudioTrack& t) const
+{
+    juce::Array<te::Plugin*> result;
+    for (auto* p : t.pluginList.getPlugins())
+        if (! p->isSynth() && ! isChannelPlugin (p))
+            result.add (p);
+
+    return result;
+}
+
+te::Plugin* Session::addEffect (te::AudioTrack& t, const juce::String& type)
+{
+    auto plugin = edit_->getPluginCache().createNewPlugin (type, {});
+    if (plugin == nullptr)
+        return nullptr;
+
+    newTransaction ("Add effect");
+
+    // 볼륨·팬 플러그인 바로 앞에 넣는다.
+    const auto plugins = t.pluginList.getPlugins();
+    int index = plugins.size();
+    for (int i = 0; i < plugins.size(); ++i)
+    {
+        if (isChannelPlugin (plugins[i].get()))
+        {
+            index = i;
+            break;
+        }
+    }
+
+    t.pluginList.insertPlugin (plugin, index, nullptr);
+    return plugin.get();
+}
+
+void Session::removePlugin (te::Plugin& p)
+{
+    newTransaction ("Remove plug-in");
+    p.deleteFromParent();
+}
+
+void Session::movePlugin (te::Plugin& p, int delta)
+{
+    auto* track = dynamic_cast<te::AudioTrack*> (p.getOwnerTrack());
+    if (track == nullptr || delta == 0)
+        return;
+
+    const auto effects = effectsOf (*track);
+    const auto from = effects.indexOf (&p);
+    const auto to = from + delta;
+    if (from < 0 || ! juce::isPositiveAndBelow (to, effects.size()))
+        return;
+
+    newTransaction ("Move plug-in");
+
+    // 이펙트들끼리만 자리를 바꾼다 (ValueTree에서 직접 옮겨 상태를 그대로 유지).
+    auto parent = p.state.getParent();
+    const auto targetIndex = parent.indexOf (effects[to]->state);
+    parent.moveChild (parent.indexOf (p.state), targetIndex, &undoManager());
+}
+
+void Session::setPluginEnabled (te::Plugin& p, bool enabled)
+{
+    newTransaction ("Bypass");
+    p.setEnabled (enabled);
 }
 
 //==============================================================================
@@ -574,6 +660,35 @@ void Session::select (te::AudioTrack* track, te::MidiClip* clip)
     notifySelection();
 }
 
+void Session::newTransaction (const char* name)
+{
+    if (batchDepth_ == 0)
+        edit_->getUndoManager().beginNewTransaction (name);
+}
+
+void Session::batch (const char* name, const std::function<void()>& fn)
+{
+    newTransaction (name);
+    ++batchDepth_;
+    fn();
+    --batchDepth_;
+}
+
+te::Clip* Session::splitClip (te::Clip& clip, double beat)
+{
+    const auto start = clipStartBeat (clip);
+    const auto end = start + clipLengthBeats (clip);
+    if (beat <= start + 1.0e-6 || beat >= end - 1.0e-6)
+        return nullptr;
+
+    auto* track = dynamic_cast<te::ClipTrack*> (clip.getTrack());
+    if (track == nullptr)
+        return nullptr;
+
+    newTransaction ("Split clip");
+    return track->splitClip (clip, te::TimePosition::fromSeconds (beatsToSeconds (beat)));
+}
+
 void Session::notifySelection()
 {
     listeners_.call ([] (Listener& l) { l.selectionChanged(); });
@@ -593,7 +708,7 @@ void Session::routeMidiInputsToSelectedTrack()
 //==============================================================================
 te::MidiClip* Session::createClip (te::AudioTrack& track, double startBeat, double lengthBeats)
 {
-    undoManager().beginNewTransaction ("Create clip");
+    newTransaction ("Create clip");
 
     startBeat = juce::jmax (0.0, startBeat);
     lengthBeats = juce::jmax (1.0, lengthBeats);
@@ -620,7 +735,7 @@ double Session::clipLengthBeats (const te::Clip& c) const
 
 void Session::moveClip (te::Clip& clip, double startBeat, te::AudioTrack* target)
 {
-    undoManager().beginNewTransaction ("Move clip");
+    newTransaction ("Move clip");
 
     if (target != nullptr && target != clip.getTrack())
         clip.moveTo (*target);
@@ -633,7 +748,7 @@ void Session::moveClip (te::Clip& clip, double startBeat, te::AudioTrack* target
 
 void Session::resizeClip (te::Clip& clip, double lengthBeats)
 {
-    undoManager().beginNewTransaction ("Resize clip");
+    newTransaction ("Resize clip");
 
     const auto start = clipStartBeat (clip);
     const auto end = start + juce::jmax (1.0, lengthBeats);
@@ -642,7 +757,7 @@ void Session::resizeClip (te::Clip& clip, double lengthBeats)
 
 te::MidiClip* Session::duplicateClip (te::MidiClip& clip)
 {
-    undoManager().beginNewTransaction ("Duplicate clip");
+    newTransaction ("Duplicate clip");
 
     const auto end = clipStartBeat (clip) + clipLengthBeats (clip);
     auto copy = te::duplicateClip (clip);
@@ -657,7 +772,7 @@ te::MidiClip* Session::duplicateClip (te::MidiClip& clip)
 
 void Session::deleteClip (te::Clip& clip)
 {
-    undoManager().beginNewTransaction ("Delete clip");
+    newTransaction ("Delete clip");
 
     if (clip.itemID == selectedClipId_)
     {

@@ -17,7 +17,8 @@ public:
         addAndMakeVisible (list_);
         list_.setModel (this);
         list_.setRowHeight (52);
-        list_.setColour (juce::ListBox::backgroundColourId, theme::panel);
+        list_.setColour (juce::ListBox::backgroundColourId, theme::white);
+        list_.setOutlineThickness (0);
 
         for (auto* b : { &close_, &newEmpty_, &newDemo_, &open_, &delete_, &saveAs_, &export_, &audio_ })
         {
@@ -32,7 +33,7 @@ public:
 
         addAndMakeVisible (status_);
         status_.setFont (theme::font (13.0f));
-        status_.setColour (juce::Label::textColourId, theme::textDim);
+        status_.setColour (juce::Label::textColourId, theme::mute);
 
         close_.onClick = [this] { if (onClose) onClose(); };
         newEmpty_.onClick = [this] { session_.newProject (false); done (u8 ("새 프로젝트를 만들었어요.")); };
@@ -44,10 +45,10 @@ public:
         audio_.onClick = [this] { showAudioSettings(); };
         name_.onReturnKey = [this] { saveAs(); };
 
-        // 카드 바탕과 구분되게 버튼은 한 단계 밝게
-        for (auto* b : { &close_, &newEmpty_, &newDemo_, &delete_, &saveAs_, &export_, &audio_ })
-            b->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff3a3240));
-        open_.setColour (juce::TextButton::buttonColourId, theme::accent);
+        // 홈페이지처럼 주 버튼은 연두, 나머지는 흰 알약
+        open_.setColour (juce::TextButton::buttonColourId, theme::lime);
+        saveAs_.setColour (juce::TextButton::buttonColourId, theme::ink);
+        saveAs_.setColour (juce::TextButton::textColourOffId, theme::white);
     }
 
     std::function<void()> onClose;
@@ -63,17 +64,17 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colours::black.withAlpha (0.55f));
-        g.setColour (theme::raised);
-        g.fillRoundedRectangle (card_.toFloat(), 14.0f);
-        g.setColour (theme::text);
-        g.setFont (theme::font (20.0f, true));
+        // 홈페이지 dialog: 검은 테두리 + 분홍 그림자 10px
+        g.fillAll (juce::Colours::black.withAlpha (0.6f));
+        theme::drawCard (g, card_.toFloat(), theme::white, 14.0f, { 10.0f, 10.0f }, theme::pink);
+        g.setColour (theme::ink);
+        g.setFont (theme::font (22.0f, true));
         g.drawText (u8 ("프로젝트"), card_.reduced (20, 14).removeFromTop (34), juce::Justification::centredLeft);
     }
 
     void resized() override
     {
-        card_ = getLocalBounds().withSizeKeepingCentre (juce::jmin (560, getWidth() - 24), juce::jmin (680, getHeight() - 24));
+        card_ = getLocalBounds().withSizeKeepingCentre (juce::jmin (560, getWidth() - 34), juce::jmin (680, getHeight() - 34)).translated (-5, -5);
         auto r = card_.reduced (20, 14);
 
         auto title = r.removeFromTop (34);
@@ -130,19 +131,20 @@ private:
         const auto& f = files_.getReference (row);
         auto r = juce::Rectangle<int> (width, height).reduced (4, 3);
 
-        g.setColour (selected ? theme::accent.withAlpha (0.25f) : theme::raised.withAlpha (0.4f));
-        g.fillRoundedRectangle (r.toFloat(), 8.0f);
+        r = r.withTrimmedRight (4).withTrimmedBottom (3);
+        theme::drawCard (g, r.toFloat(), selected ? theme::lime : theme::white, 10.0f,
+                         selected ? juce::Point<float> (3.0f, 3.0f) : juce::Point<float>());
 
         r = r.reduced (12, 4);
-        g.setColour (theme::text);
+        g.setColour (theme::ink);
         g.setFont (theme::font (16.0f, true));
         auto name = f.getFileNameWithoutExtension();
         if (f == session_.currentFile())
             name << u8 ("  · 열려 있음");
         g.drawText (name, r.removeFromTop (r.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
 
-        g.setColour (theme::textDim);
-        g.setFont (theme::font (12.5f));
+        g.setColour (theme::mute);
+        g.setFont (theme::pixel (11.0f));
         g.drawText (f.getLastModificationTime().formatted ("%Y-%m-%d %H:%M"), r, juce::Justification::topLeft, true);
     }
 
@@ -259,7 +261,7 @@ private:
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned (selector);
         options.dialogTitle = u8 ("오디오 설정");
-        options.dialogBackgroundColour = theme::raised;
+        options.dialogBackgroundColour = theme::white;
         options.useNativeTitleBar = true;
         options.resizable = false;
         options.launchAsync();

@@ -21,8 +21,8 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour (theme::background);
-        g.fillRoundedRectangle (r, 2.0f);
+        g.setColour (theme::white);
+        g.fillRoundedRectangle (r, 3.0f);
 
         const auto norm = juce::jlimit (0.0f, 1.0f, (shown_ + 60.0f) / 66.0f);
         auto bar = r.withTop (r.getBottom() - r.getHeight() * norm);
@@ -33,8 +33,11 @@ public:
         if (shown_ > -0.1f)
         {
             g.setColour (theme::accent);
-            g.fillRect (r.withHeight (3.0f));
+            g.fillRect (r.withHeight (4.0f));
         }
+
+        g.setColour (theme::ink);
+        g.drawRoundedRectangle (r.reduced (0.75f), 3.0f, 1.5f);
     }
 
 private:
@@ -98,7 +101,7 @@ private:
     juce::Array<te::EditItemID> ids_;
     int tick_ = 0;
 
-    static constexpr int stripWidth = 88;
+    static constexpr int stripWidth = 92;
 };
 
 } // namespace pd
