@@ -96,6 +96,12 @@ public:
     te::AudioTrack* addBuiltInTrack (const juce::String& builtInId, const juce::String& name = {});
     /** 트랙의 악기를 내장 악기로 바꾼다. 실패하면 false (원래 악기는 그대로). */
     bool setBuiltInInstrument (te::AudioTrack&, const juce::String& builtInId);
+    /** 엔진 목록의 플러그인(내장·브리지)으로 악기를 바꾼다. 실패하면 false와 lastPluginError(). */
+    bool setInstrumentPlugin (te::AudioTrack&, const juce::PluginDescription&);
+    te::AudioTrack* addPluginTrack (const juce::PluginDescription&);
+    /** 엔진 목록의 플러그인을 이펙트로 넣는다. */
+    te::Plugin* addEffectPlugin (te::AudioTrack&, const juce::PluginDescription&);
+    juce::String lastPluginError() const { return lastPluginError_; }
     void setTrackName (te::AudioTrack&, const juce::String&);
     void setMute (te::AudioTrack&, bool);
     void setSolo (te::AudioTrack&, bool);
@@ -186,6 +192,8 @@ private:
     void notifySelection();
     void newTransaction (const char* name);
     void removeInstruments (te::AudioTrack&);
+    te::Plugin::Ptr createExternal (const juce::PluginDescription&);
+    juce::String lastPluginError_;
     int batchDepth_ = 0;
 
     static std::unique_ptr<te::UIBehaviour> makeUIBehaviour();

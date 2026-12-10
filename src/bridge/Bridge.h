@@ -1,0 +1,166 @@
+#pragma once
+
+#include <tracktion_engine/tracktion_engine.h>
+#include "../../bridge/Protocol.h"
+
+namespace pd
+{
+
+namespace te = tracktion;
+
+/** 플러그인 브리지 (DAW 쪽).
+
+    다른 운영체제용 플러그인(주로 Windows VST3)을 별도 프로세스 PocketDAWBridge에서 띄우고
+    오디오·MIDI·파라미터를 주고받는다 (bridge/Protocol.h). Tracktion에는 "Bridge" 형식의
+    외부 플러그인으로 보여서 저장·되돌리기·오토메이션이 그대로 된다.
+
+    런타임 = 호스트를 어떻게 띄우는가:
+      - native : 같은 OS용 호스트 (리눅스 VST3). 브리지 자체 검사와 데스크톱용
+      - wine   : Wine 위의 PocketDAWBridge.exe 로 Windows VST3
+      - (안드로이드) Wine + Box64/FEX 런타임은 따로 내려받아 붙인다 (아직) */
+namespace bridge
+{
+
+struct Runtime
+{
+    juce::String id;            // "native", "wine"
+    juce::String name;          // 화면에 보이는 이름
+    juce::File hostExecutable;  // PocketDAWBridge(.exe)
+    juce::StringArray launcher; // 호스트 앞에 붙는 명령 (예: wine 경로)
+    bool windowsPaths = false;  // 호스트에 Z:\... 형식 경로를 넘긴다
+    juce::Array<juce::File> pluginFolders; // 기본으로 찾아볼 VST3 폴더
+    juce::String problem;       // 비어 있지 않으면 쓸 수 없는 이유
+
+    bool isAvailable() const { return problem.isEmpty(); }
+    /** 이 런타임의 호스트가 보는 경로로 바꾼다. */
+    juce::String toHostPath (const juce::File&) const;
+    juce::StringArray command (const juce::StringArray& hostArgs) const;
+};
+
+/** 앱 실행 파일이 있는 폴더 (브리지 호스트를 여기서 찾는다). */
+juce::File executableFolder();
+
+/** 이 기기에서 쓸 수 있는(또는 왜 못 쓰는지 알려 줄) 런타임들. */
+std::vector<Runtime> findRuntimes();
+std::optional<Runtime> findRuntime (const juce::String& id);
+
+constexpr const char* formatName = "Bridge";
+juce::String makeIdentifier (const juce::String& runtimeId, const juce::File& pluginFile);
+bool parseIdentifier (const juce::String& identifier, juce::String& runtimeId, juce::File& pluginFile);
+
+/** 폴더(또는 .vst3 하나)를 호스트로 검사해서 찾은 플러그인을 엔진 목록에 넣는다. */
+struct ScanResult
+{
+    juce::Array<juce::PluginDescription> found;
+    juce::StringArray failed;
+};
+ScanResult scan (te::Engine&, const Runtime&, const juce::File& folderOrPlugin, int timeoutMsPerPlugin = 120000);
+
+/** 엔진 목록에 있는 브리지 플러그인들. */
+juce::Array<juce::PluginDescription> knownBridgedPlugins (te::Engine&);
+
+/** 브리지 형식을 엔진에 등록한다. Engine을 만든 직후 한 번. */
+void registerFormat (te::Engine&);
+
+//==============================================================================
+class Process;
+
+/** 브리지 너머의 플러그인 하나. */
+class BridgedInstance : public juce::AudioPluginInstance
+{
+public:
+    /** 호스트를 띄우고 플러그인을 연다. 실패하면 nullptr과 error. */
+    static std::unique_ptr<BridgedInstance> create (const Runtime&, const juce::PluginDescription& bridgedDesc,
+                                                    double sampleRate, int blockSize, juce::String& error);
+    ~BridgedInstance() override;
+
+    bool isAlive() const;
+    /** 플러그인 자체 화면을 호스트 쪽 창으로 연다 (Wine 창). */
+    bool showRemoteEditor();
+    /** 테스트용: 호스트 프로세스를 강제로 끝낸다. */
+    void killHostForTesting();
+    int numLateBlocks() const { return lateBlocks_.load(); }
+
+    void fillInPluginDescription (juce::PluginDescription& d) const override { d = desc_; }
+    const juce::String getName() const override { return desc_.name; }
+    void prepareToPlay (double sampleRate, int blockSize) override;
+    void releaseResources() override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    double getTailLengthSeconds() const override { return tail_; }
+    bool acceptsMidi() const override { return acceptsMidi_; }
+    bool producesMidi() const override { return producesMidi_; }
+    bool hasEditor() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+
+    int getNumPrograms() override { return programs_.size(); }
+    int getCurrentProgram() override { return currentProgram_; }
+    void setCurrentProgram (int) override;
+    const juce::String getProgramName (int i) override { return programs_[i]; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    bool remoteHasEditor() const { return remoteHasEditor_; }
+
+protected:
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+
+private:
+    struct Param;
+    BridgedInstance (std::unique_ptr<Process>, const juce::PluginDescription&, const juce::ValueTree& info);
+
+    void handleNotification (const juce::ValueTree&);
+    void queueParam (int index, float value);
+    juce::String textFor (int index, float value);
+    float valueFor (int index, const juce::String& text);
+    bool processChunk (juce::AudioBuffer<float>&, int start, int num, const juce::MidiBuffer& in, juce::MidiBuffer& out);
+
+    std::unique_ptr<Process> process_;
+    juce::PluginDescription desc_;
+    int numInputs_ = 0, numOutputs_ = 2;
+    bool acceptsMidi_ = true, producesMidi_ = false, remoteHasEditor_ = false;
+    double tail_ = 0.0, sampleRate_ = 44100.0;
+    juce::StringArray programs_;
+    std::atomic<int> currentProgram_ { 0 };
+    std::atomic<bool> prepared_ { false };
+    std::atomic<int> lateBlocks_ { 0 };
+    juce::MemoryBlock lastState_;
+    juce::CriticalSection stateLock_;
+
+    juce::AbstractFifo paramFifo_ { 2048 };
+    std::vector<pdbridge::ParamChange> paramQueue_ = std::vector<pdbridge::ParamChange> (2048);
+    juce::SpinLock paramWriteLock_;
+
+    static BusesProperties busesFor (int numInputs, int numOutputs);
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BridgedInstance)
+};
+
+class BridgeFormat : public juce::AudioPluginFormat
+{
+public:
+    explicit BridgeFormat (te::Engine& e) : engine_ (e) {}
+
+    juce::String getName() const override { return formatName; }
+    void findAllTypesForFile (juce::OwnedArray<juce::PluginDescription>&, const juce::String&) override;
+    bool fileMightContainThisPluginType (const juce::String& id) override { return id.startsWith ("bridge:"); }
+    juce::String getNameOfPluginFromIdentifier (const juce::String& id) override;
+    bool pluginNeedsRescanning (const juce::PluginDescription&) override { return false; }
+    bool doesPluginStillExist (const juce::PluginDescription&) override;
+    bool canScanForPlugins() const override { return false; }
+    bool isTrivialToScan() const override { return false; }
+    juce::StringArray searchPathsForPlugins (const juce::FileSearchPath&, bool, bool) override { return {}; }
+    juce::FileSearchPath getDefaultLocationsToSearch() override { return {}; }
+    bool requiresUnblockedMessageThreadDuringCreation (const juce::PluginDescription&) const override { return false; }
+
+protected:
+    void createPluginInstance (const juce::PluginDescription&, double sampleRate, int blockSize,
+                               PluginCreationCallback) override;
+
+private:
+    te::Engine& engine_;
+};
+
+} // namespace bridge
+} // namespace pd

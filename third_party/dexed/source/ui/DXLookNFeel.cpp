@@ -40,7 +40,7 @@ Image findImage(String path) {
     if ( path.length() <= 3 ) 
         return img;
     //File imgFile(path); // it might cause an assertion in juce_File.cpp
-    File imgFile = File::getCurrentWorkingDirectory().getChildFile(path);
+    File imgFile = DexedAudioProcessor::dexedAppDir.getChildFile(path);
     img = ImageCache::getFromFile(imgFile);
     if (img.isNull()) {
         TRACE("img.isNull() == true: cannot load image from the path=%s", path.toRawUTF8());
@@ -59,7 +59,7 @@ void replaceImage(String path, Image &image) {
     if (path.length() <= 3) {
         return;
     }
-    File imgFile = File::getCurrentWorkingDirectory().getChildFile(path);
+    File imgFile = DexedAudioProcessor::dexedAppDir.getChildFile(path);
     img = ImageCache::getFromFile(imgFile);
     if (!img.isNull()) {
         // check sizes
@@ -87,7 +87,7 @@ void replaceImage(String path, Image &image) {
 DXLookNFeel::DXLookNFeel() {
     Colour ctrlBackground;
     
-    DexedAudioProcessor::dexedAppDir.setAsCurrentWorkingDirectory();
+    // PocketDAW: 앱 전체의 작업 폴더를 바꾸지 않는다 (테마 이미지는 dexedAppDir 기준으로 찾음)
     ctrlBackground = Colour(20,18,18);
 
     // WARNING! If you modify the colour IDs here, please actualize the file ''DexedTheme.md'' 

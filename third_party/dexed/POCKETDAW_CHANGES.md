@@ -13,3 +13,5 @@ PocketDAW 앱 안에 내장 악기로 직접 컴파일하려고 아래만 고쳤
 - `source/CMakeLists.txt` 삭제 (PocketDAW의 CMakeLists.txt가 대신 빌드)
 - `source/ui/PluginEditor.cpp`: `setDefaultLookAndFeel` 대신 `setLookAndFeel` — Dexed 화면을 열어도
   앱 전체 버튼 모양이 Dexed 모양으로 바뀌지 않게
+- `source/ui/DXLookNFeel.cpp`: 앱 전체 작업 폴더(cwd)를 Dexed 폴더로 바꾸던 코드를 빼고,
+  테마 이미지는 `dexedAppDir` 기준으로 찾게 함

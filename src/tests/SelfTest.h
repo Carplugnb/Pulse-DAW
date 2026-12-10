@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../plugins/BuiltIns.h"
+#include "../bridge/Bridge.h"
 
 #include "TestUtils.h"
 #include "../engine/PluginCatalog.h"
@@ -231,6 +232,112 @@ inline int runSelfTest()
             session.deleteTrack (*keys);
             session.setLoopRange (0.0, 16.0);
             session.undoManager().clearUndoHistory(); // 아래 '전부 되돌리기' 검사가 데모 상태에서 멈추게
+        }
+
+        //======================================================================
+        // 플러그인 브리지: 별도 프로세스의 VST3 (리눅스용 검사 신스 PDTestSynth)
+        {
+            auto vst = juce::File (juce::SystemStats::getEnvironmentVariable ("POCKETDAW_TEST_VST3", {}));
+            if (vst == juce::File())
+                vst = bridge::executableFolder().getChildFile ("../../tests/plugin/PDTestSynth_artefacts/Release/VST3/PDTestSynth.vst3");
+
+            const auto runtimeId = juce::SystemStats::getEnvironmentVariable ("POCKETDAW_TEST_RUNTIME", "native");
+            const auto runtime = bridge::findRuntime (runtimeId);
+            if (! vst.exists())
+            {
+                check.note ("bridge test skipped: no test plug-in at " + vst.getFullPathName());
+            }
+            else if (check (runtime && runtime->isAvailable(), "bridge runtime '" + runtimeId + "' is available"
+                                                                  + (runtime ? " " + runtime->problem : juce::String())))
+            {
+                const auto scanned = bridge::scan (session.engine(), *runtime, vst.getParentDirectory());
+                check (scanned.found.size() == 1 && scanned.found[0].name == "PDTestSynth" && scanned.found[0].isInstrument
+                           && bridge::knownBridgedPlugins (session.engine()).size() >= 1,
+                       "folder scan finds the test synth through the bridge" + scanned.failed.joinIntoString ("; "));
+
+                auto* t = scanned.found.isEmpty() ? nullptr : session.addPluginTrack (scanned.found[0]);
+                auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session.instrumentOf (*t)) : nullptr;
+                auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;
+                if (check (inst != nullptr && inst->isAlive() && inst->getParameters().size() >= 2,
+                           "bridged synth loads in its own process (" + session.lastPluginError() + ")"))
+                {
+                    check (session.programNames (*ext) == juce::StringArray { "Init", "Soft", "Loud" }, "bridged programs are listed");
+                    check (session.instrumentLabel (*t) == "PDTestSynth", "track shows the bridged synth name");
+
+                    auto* clip = session.createClip (*t, 0.0, 4.0);
+                    for (int i = 0; i < 4; ++i)
+                        clip->getSequence().addNote (57 + i * 2, beatPos (i * 1.0), beatLen (0.8), 110, 0, nullptr);
+                    session.setSolo (*t, true);
+                    session.setLoopRange (0.0, 4.0);
+
+                    const auto peakOf = [] (const juce::AudioBuffer<float>& b) { return b.getNumSamples() > 0 ? b.getMagnitude (0, b.getNumSamples()) : 0.0f; };
+                    const auto a = test::renderToBuffer (session, sr, true);
+                    // Gain 0.5 × 벨로시티(110/127) × 0.5 ≈ 0.217, 트랙 팬(가운데, -3 dB)을 거쳐 ≈ 0.153
+                    check (peakOf (a) > 0.13f && peakOf (a) < 0.18f && test::rms (a) > 0.03f,
+                           "bridged synth renders the notes (peak " + juce::String (peakOf (a), 3) + ")");
+
+                    te::AutomatableParameter* gain = nullptr;
+                    for (auto* p : ext->getAutomatableParameters())
+                        if (p->getParameterName() == "Gain")
+                            gain = p;
+
+                    if (check (gain != nullptr, "bridged parameters are visible to the engine"))
+                    {
+                        gain->setParameter (0.0f, juce::sendNotificationSync);
+                        check (peakOf (test::renderToBuffer (session, sr, true)) < 1.0e-4f, "setting Gain to 0 through the bridge silences it");
+                        gain->setParameter (1.0f, juce::sendNotificationSync);
+                        const auto loud = peakOf (test::renderToBuffer (session, sr, true));
+                        check (loud > 0.26f && loud < 0.36f, "Gain 1.0 doubles the level (peak " + juce::String (loud, 3) + ")");
+
+                        session.setProgram (*ext, 1);
+                        juce::Thread::sleep (300);
+                        check (session.currentProgram (*ext) == 1 && std::abs (gain->getCurrentValue() - 0.2f) < 0.01f,
+                               "program change on the plug-in side comes back (Gain " + juce::String (gain->getCurrentValue(), 3) + ")");
+                    }
+
+                    check (inst->showRemoteEditor(), "plug-in window opens in the bridge process");
+                    check (inst->numLateBlocks() == 0, "offline render never waited too long ("
+                                                       + juce::String (inst->numLateBlocks()) + " late blocks)");
+
+                    // 저장하고 다시 열면 새 프로세스에서 상태가 돌아온다.
+                    const auto trackName = t->getName();
+                    check (session.save(), "save project with a bridged plug-in");
+                    check (session.open (session.currentFile()), "reopen project with a bridged plug-in");
+                    te::AudioTrack* again = nullptr;
+                    for (auto* tr : session.tracks())
+                        if (tr->getName() == trackName)
+                            again = tr;
+                    auto* ext2 = again != nullptr ? dynamic_cast<te::ExternalPlugin*> (session.instrumentOf (*again)) : nullptr;
+                    auto* inst2 = ext2 != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext2->getAudioPluginInstance()) : nullptr;
+                    float restoredGain = -1.0f;
+                    if (ext2 != nullptr)
+                        for (auto* p : ext2->getAutomatableParameters())
+                            if (p->getParameterName() == "Gain")
+                                restoredGain = p->getCurrentValue();
+                    check (inst2 != nullptr && inst2->isAlive() && std::abs (restoredGain - 0.2f) < 0.01f,
+                           "bridged plug-in state survives save/load (Gain " + juce::String (restoredGain, 3) + ")");
+
+                    // 플러그인 프로세스가 죽어도 DAW는 살아 있고, 그 트랙만 조용해진다.
+                    if (inst2 != nullptr)
+                    {
+                        inst2->killHostForTesting();
+                        juce::Thread::sleep (200);
+                        const auto dead = test::renderToBuffer (session, sr, true);
+                        check (! inst2->isAlive() && dead.getNumSamples() > 0 && peakOf (dead) < 1.0e-6f,
+                               "a crashed bridge process only silences its own track");
+                        session.setSolo (*again, false);
+                        check (peakOf (test::renderToBuffer (session, sr, true)) > 0.01f, "other tracks keep playing after the crash");
+                        session.deleteTrack (*again);
+                    }
+                }
+                else if (t != nullptr)
+                {
+                    session.deleteTrack (*t);
+                }
+            }
+
+            session.setLoopRange (0.0, 16.0);
+            session.undoManager().clearUndoHistory();
         }
 
         //======================================================================

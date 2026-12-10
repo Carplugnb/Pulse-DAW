@@ -43,6 +43,7 @@ target_sources(PocketDAW PRIVATE
     src/Main.cpp
     src/engine/Session.cpp
     src/plugins/BuiltIns.cpp
+    src/bridge/Bridge.cpp
     src/ui/ArrangeView.cpp
     src/ui/MainComponent.cpp
     src/ui/MixerView.cpp
@@ -127,3 +128,15 @@ juce_add_binary_data(DexedResources
     ${DEXED_DIR}/assets/ui/SwitchLighted_48x26.png
     ${DEXED_DIR}/assets/builtin_pgm.zip)
 target_link_libraries(PocketDAW PRIVATE DexedResources)
+
+# ---- 플러그인 브리지 ----
+# PocketDAWBridge: 플러그인을 대신 띄우는 별도 프로세스. 앱 실행 파일 옆에 둔다.
+add_subdirectory(bridge)
+add_dependencies(PocketDAW PocketDAWBridge)
+
+# 브리지 검사용 VST3 신스 (--selftest가 리눅스용으로 끝까지 검사한다)
+option(POCKETDAW_TEST_PLUGIN "브리지 검사용 VST3 신스(PDTestSynth)도 빌드" ON)
+if(POCKETDAW_TEST_PLUGIN)
+    add_subdirectory(tests/plugin)
+    add_dependencies(PocketDAW PDTestSynth_VST3)
+endif()

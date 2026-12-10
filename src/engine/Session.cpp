@@ -1,5 +1,6 @@
 #include "Session.h"
 #include "../plugins/BuiltIns.h"
+#include "../bridge/Bridge.h"
 
 namespace pd
 {
@@ -56,6 +57,8 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
 
     // 앱 안에 넣은 오픈소스 악기 (Dexed 등)
     registerBuiltIns (engine_);
+    // 다른 OS용 플러그인(Windows VST3 등)을 별도 프로세스로 띄우는 브리지
+    bridge::registerFormat (engine_);
 
     // 출력 2채널. 녹음을 붙일 때 입력 채널과 RECORD_AUDIO 권한을 추가한다.
     engine_.getDeviceManager().initialise (0, 2);
@@ -460,19 +463,36 @@ void Session::removeInstruments (te::AudioTrack& track)
             p->deleteFromParent();
 }
 
-bool Session::setBuiltInInstrument (te::AudioTrack& track, const juce::String& id)
-{
-    auto* info = findBuiltIn (id);
-    if (info == nullptr || ! info->isInstrument)
-        return false;
+static bool isChannelPlugin (te::Plugin*);
 
-    auto created = edit_->getPluginCache().createNewPlugin (te::ExternalPlugin::create (engine_, describe (*info)));
+te::Plugin::Ptr Session::createExternal (const juce::PluginDescription& desc)
+{
+    lastPluginError_.clear();
+    auto created = edit_->getPluginCache().createNewPlugin (te::ExternalPlugin::create (engine_, desc));
     auto* ext = dynamic_cast<te::ExternalPlugin*> (created.get());
     if (ext == nullptr)
-        return false;
+    {
+        lastPluginError_ = "plug-in could not be created";
+        return {};
+    }
 
     ext->initialiseFully();
     if (ext->getAudioPluginInstance() == nullptr)
+    {
+        lastPluginError_ = ext->getLoadError();
+        return {};
+    }
+
+    return created;
+}
+
+bool Session::setInstrumentPlugin (te::AudioTrack& track, const juce::PluginDescription& desc)
+{
+    if (! desc.isInstrument)
+        return false;
+
+    auto created = createExternal (desc);
+    if (created == nullptr)
         return false;
 
     newTransaction ("Change instrument");
@@ -482,10 +502,15 @@ bool Session::setBuiltInInstrument (te::AudioTrack& track, const juce::String& i
     return true;
 }
 
-te::AudioTrack* Session::addBuiltInTrack (const juce::String& id, const juce::String& name)
+bool Session::setBuiltInInstrument (te::AudioTrack& track, const juce::String& id)
 {
     auto* info = findBuiltIn (id);
-    if (info == nullptr)
+    return info != nullptr && info->isInstrument && setInstrumentPlugin (track, describe (*info));
+}
+
+te::AudioTrack* Session::addPluginTrack (const juce::PluginDescription& desc)
+{
+    if (! desc.isInstrument)
         return nullptr;
 
     newTransaction ("Add track");
@@ -495,12 +520,12 @@ te::AudioTrack* Session::addBuiltInTrack (const juce::String& id, const juce::St
     if (track == nullptr)
         return nullptr;
 
-    track->setName (name.isNotEmpty() ? name : info->name);
+    track->setName (desc.name);
     track->setColour (trackPaletteColour (existing.size()));
 
     {
         const juce::ScopedValueSetter<int> svs (batchDepth_, batchDepth_ + 1); // 같은 되돌리기 단위로
-        if (! setBuiltInInstrument (*track, id))
+        if (! setInstrumentPlugin (*track, desc))
         {
             edit_->deleteTrack (track.get());
             return nullptr;
@@ -509,6 +534,40 @@ te::AudioTrack* Session::addBuiltInTrack (const juce::String& id, const juce::St
 
     select (track.get(), nullptr);
     return track.get();
+}
+
+te::Plugin* Session::addEffectPlugin (te::AudioTrack& t, const juce::PluginDescription& desc)
+{
+    auto plugin = createExternal (desc);
+    if (plugin == nullptr)
+        return nullptr;
+
+    newTransaction ("Add effect");
+    const auto plugins = t.pluginList.getPlugins();
+    int index = plugins.size();
+    for (int i = 0; i < plugins.size(); ++i)
+    {
+        if (isChannelPlugin (plugins[i].get()))
+        {
+            index = i;
+            break;
+        }
+    }
+
+    t.pluginList.insertPlugin (plugin, index, nullptr);
+    return plugin.get();
+}
+
+te::AudioTrack* Session::addBuiltInTrack (const juce::String& id, const juce::String& name)
+{
+    auto* info = findBuiltIn (id);
+    if (info == nullptr)
+        return nullptr;
+
+    auto* track = addPluginTrack (describe (*info));
+    if (track != nullptr && name.isNotEmpty())
+        track->setName (name);
+    return track;
 }
 
 juce::StringArray Session::programNames (te::Plugin& p) const
