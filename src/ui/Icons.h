@@ -192,42 +192,44 @@ public:
 
     /** 켜졌을 때 바탕 대신 아이콘만 색을 바꿀지 (재생 버튼 등). */
     void setTintOnly (bool tintOnly) { tintOnly_ = tintOnly; }
+    /** 켜졌을 때 바탕·아이콘 색 (사이클은 Logic처럼 노란색). */
+    void setOnColours (juce::Colour fill, juce::Colour icon) { onFill_ = fill; onIcon_ = icon; }
 
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
+        // Logic 막대 버튼: 평소엔 바탕 없이 아이콘만, 켜지면 밝은 회색 바탕에 어두운 아이콘.
         const auto on = getToggleState();
-        auto fill = theme::white;
-        auto iconColour = theme::ink;
+        auto fill = juce::Colours::transparentBlack;
+        auto iconColour = theme::text;
 
         if (on)
         {
-            fill = tintOnly_ ? theme::ink : theme::lime;
-            iconColour = tintOnly_ ? theme::lime : theme::ink;
+            fill = tintOnly_ ? juce::Colours::transparentBlack : onFill_;
+            iconColour = tintOnly_ ? theme::green : onIcon_;
         }
-        else if (highlighted && isEnabled())
+        else if (down || (highlighted && isEnabled()))
         {
-            fill = theme::lime;
+            fill = theme::raised;
         }
 
         auto r = getLocalBounds().toFloat();
-        theme::drawPill (g, r, fill, down, isEnabled());
+        if (! fill.isTransparent())
+            theme::drawButtonShape (g, r, fill, down, isEnabled());
 
-        auto body = r.withTrimmedBottom (theme::shadow);
-        if (down)
-            body = body.translated (0.0f, theme::shadow - 1.0f);
-
-        const auto size = juce::jmin (body.getWidth(), body.getHeight()) * 0.56f;
+        const auto body = r;
+        const auto size = juce::jmin (body.getWidth(), body.getHeight()) * 0.5f;
         const auto iconArea = body.withSizeKeepingCentre (size, size);
         auto path = icons::make (kind_);
         path.applyTransform (juce::AffineTransform::scale (size, size).translated (iconArea.getX(), iconArea.getY()));
 
-        g.setColour (isEnabled() ? iconColour : theme::mute.withAlpha (0.5f));
+        g.setColour (isEnabled() ? iconColour : theme::textDim.withAlpha (0.5f));
         g.fillPath (path);
     }
 
 private:
     icons::Kind kind_;
     bool tintOnly_ = false;
+    juce::Colour onFill_ = theme::selected, onIcon_ = theme::onSelected;
 };
 
 } // namespace pd

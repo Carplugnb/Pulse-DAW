@@ -65,7 +65,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::blush);
+        paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::surface);
     }
 
     void resized() override

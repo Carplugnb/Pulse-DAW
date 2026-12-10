@@ -21,8 +21,8 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour (theme::white);
-        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (juce::Colour (0xff0e0e10));
+        g.fillRoundedRectangle (r, 2.0f);
 
         const auto norm = juce::jlimit (0.0f, 1.0f, (shown_ + 60.0f) / 66.0f);
         auto bar = r.withTop (r.getBottom() - r.getHeight() * norm);
@@ -32,12 +32,9 @@ public:
 
         if (shown_ > -0.1f)
         {
-            g.setColour (theme::accent);
+            g.setColour (theme::red);
             g.fillRect (r.withHeight (4.0f));
         }
-
-        g.setColour (theme::ink);
-        g.drawRoundedRectangle (r.reduced (0.75f), 3.0f, 1.5f);
     }
 
 private:

@@ -17,7 +17,7 @@ public:
         addAndMakeVisible (list_);
         list_.setModel (this);
         list_.setRowHeight (52);
-        list_.setColour (juce::ListBox::backgroundColourId, theme::white);
+        list_.setColour (juce::ListBox::backgroundColourId, theme::surface);
         list_.setOutlineThickness (0);
 
         for (auto* b : { &close_, &newEmpty_, &newDemo_, &open_, &delete_, &saveAs_, &export_, &audio_ })
@@ -33,7 +33,7 @@ public:
 
         addAndMakeVisible (status_);
         status_.setFont (theme::font (13.0f));
-        status_.setColour (juce::Label::textColourId, theme::mute);
+        status_.setColour (juce::Label::textColourId, theme::textDim);
 
         close_.onClick = [this] { if (onClose) onClose(); };
         newEmpty_.onClick = [this] { session_.newProject (false); done (u8 ("새 프로젝트를 만들었어요.")); };
@@ -45,10 +45,10 @@ public:
         audio_.onClick = [this] { showAudioSettings(); };
         name_.onReturnKey = [this] { saveAs(); };
 
-        // 홈페이지처럼 주 버튼은 연두, 나머지는 흰 알약
-        open_.setColour (juce::TextButton::buttonColourId, theme::lime);
-        saveAs_.setColour (juce::TextButton::buttonColourId, theme::ink);
-        saveAs_.setColour (juce::TextButton::textColourOffId, theme::white);
+        // iOS처럼 주 버튼은 파란색
+        open_.setColour (juce::TextButton::buttonColourId, theme::blue);
+        open_.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        saveAs_.setColour (juce::TextButton::buttonColourId, theme::raisedHi);
     }
 
     std::function<void()> onClose;
@@ -64,10 +64,9 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // 홈페이지 dialog: 검은 테두리 + 분홍 그림자 10px
         g.fillAll (juce::Colours::black.withAlpha (0.6f));
-        theme::drawCard (g, card_.toFloat(), theme::white, 14.0f, { 10.0f, 10.0f }, theme::pink);
-        g.setColour (theme::ink);
+        theme::drawCard (g, card_.toFloat(), theme::surface, 12.0f, theme::raisedHi);
+        g.setColour (theme::text);
         g.setFont (theme::font (22.0f, true));
         g.drawText (u8 ("프로젝트"), card_.reduced (20, 14).removeFromTop (34), juce::Justification::centredLeft);
     }
@@ -131,20 +130,21 @@ private:
         const auto& f = files_.getReference (row);
         auto r = juce::Rectangle<int> (width, height).reduced (4, 3);
 
-        r = r.withTrimmedRight (4).withTrimmedBottom (3);
-        theme::drawCard (g, r.toFloat(), selected ? theme::lime : theme::white, 10.0f,
-                         selected ? juce::Point<float> (3.0f, 3.0f) : juce::Point<float>());
+        if (selected)
+            theme::drawCard (g, r.toFloat(), theme::blue, 8.0f);
+        g.setColour (theme::separator);
+        g.fillRect (juce::Rectangle<int> (width, height).removeFromBottom (1).withTrimmedLeft (14));
 
         r = r.reduced (12, 4);
-        g.setColour (theme::ink);
+        g.setColour (selected ? juce::Colours::white : theme::text);
         g.setFont (theme::font (16.0f, true));
         auto name = f.getFileNameWithoutExtension();
         if (f == session_.currentFile())
             name << u8 ("  · 열려 있음");
         g.drawText (name, r.removeFromTop (r.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
 
-        g.setColour (theme::mute);
-        g.setFont (theme::pixel (11.0f));
+        g.setColour (selected ? juce::Colours::white.withAlpha (0.75f) : theme::textDim);
+        g.setFont (theme::small (11.5f));
         g.drawText (f.getLastModificationTime().formatted ("%Y-%m-%d %H:%M"), r, juce::Justification::topLeft, true);
     }
 
@@ -261,7 +261,7 @@ private:
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned (selector);
         options.dialogTitle = u8 ("오디오 설정");
-        options.dialogBackgroundColour = theme::white;
+        options.dialogBackgroundColour = theme::surface;
         options.useNativeTitleBar = true;
         options.resizable = false;
         options.launchAsync();

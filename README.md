@@ -5,7 +5,7 @@
 
 - 엔진: [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) (Waveform DAW의 엔진)
 - UI·플랫폼: JUCE 9, C++20
-- 글꼴: Pretendard (SIL OFL 1.1), 포인트 컬러 `#f1055a`
+- 글꼴: Pretendard (SIL OFL 1.1)
 - 라이선스: GPL-3.0-or-later (아래 "라이선스" 참고)
 
 ## 화면 구성 (Logic Pro for iPad와 같은 배치)
@@ -18,8 +18,9 @@
 └ 보기 막대: 브라우저 · 인스펙터 | 에디터 · 플러그인 · 믹서 · 건반 (두 번 탭 = 다 닫기, 위로 끌기 = 건반) ┘
 ```
 
-디자인은 의미부여증 홈페이지(semanti-symptom.org)와 같은 언어: 분홍 바탕, 흰 카드, 2px 검은 테두리,
-딱딱한 그림자, 알약 버튼, 연두 강조. 글꼴은 Pretendard(본문)·Unbounded(숫자)·Galmuri11(작은 라벨).
+화면 모양도 Logic Pro for iPad 원판을 따른다: 어두운 회색 바탕, 트랙 색 리전(머리줄 + 어두운 노트 선),
+노란 사이클, 흰 재생선, 파란 뮤트·노란 솔로, 세기에 따라 색이 바뀌는 피아노롤 노트(보라→초록→노랑→빨강),
+켜진 버튼은 밝은 회색. 글꼴은 Pretendard.
 
 ## 들어 있는 기능 (v0.5)
 
@@ -200,7 +201,7 @@ PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ Po
 ## 로드맵
 
 1. ~~아이패드 Logic Pro식 화면, 멀티 트랙, 프로젝트 저장~~ (v0.3)
-1. ~~Logic 조작법(편집 모드·보조 버튼·보기 막대), 홈페이지 디자인, 내장 이펙트 35종~~ (v0.4)
+1. ~~Logic 조작법(편집 모드·보조 버튼·보기 막대), 내장 이펙트 35종~~ (v0.4)
 1. ~~오픈소스 신스 내장 첫 단계: Dexed, 플러그인 자체 화면, 프로그램 선택~~ (v0.5)
 2. 안드로이드 실기기 빌드와 레이턴시 튜닝
 3. 오디오 트랙·녹음, 오토메이션, 이펙트 (엔진에 이미 있음, UI만 붙이면 됨)
@@ -217,5 +218,4 @@ Tracktion Engine은 GPLv3, JUCE는 AGPLv3로 가져다 쓰므로, 빌드한 앱�
 Airwindows 이펙트는 MIT 라이선스다 (Chris Johnson, Tracktion Engine에 포함).
 Dexed는 GPLv3다 (Pascal Gauthier 외, `third_party/dexed/LICENSE`). Dexed가 쓰는 tuning-library와
 surgesynthteam_tuningui는 MIT, MTS-ESP 클라이언트는 ODDSound의 0BSD식 허가 라이선스다 (각 폴더의 LICENSE).
-글꼴 Pretendard·Unbounded·Galmuri는 SIL Open Font License 1.1이다 (`resources/fonts/OFL-*.txt`).
-Galmuri11은 영문·숫자만 남겨 줄인 것이다. 홈페이지의 큰 글자 글꼴(Y1 TypeAccelerator)은 라이선스를 확인하지 못해 넣지 않았다.
+글꼴 Pretendard는 SIL Open Font License 1.1이다 (`resources/fonts/OFL-Pretendard.txt`).

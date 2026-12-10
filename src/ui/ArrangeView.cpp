@@ -11,7 +11,7 @@ TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.
 {
     addAndMakeVisible (name_);
     name_.setFont (theme::font (15.0f, true));
-    name_.setColour (juce::Label::textColourId, theme::ink);
+    name_.setColour (juce::Label::textColourId, theme::text);
     name_.setInterceptsMouseClicks (false, false);
     name_.setMinimumHorizontalScale (0.7f);
     name_.onTextChange = [this]
@@ -28,9 +28,9 @@ TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.
     }
 
     mute_.setColour (juce::TextButton::buttonOnColourId, theme::muteOn);
-    mute_.setColour (juce::TextButton::textColourOnId, theme::ink);
+    mute_.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
     solo_.setColour (juce::TextButton::buttonOnColourId, theme::soloOn);
-    solo_.setColour (juce::TextButton::textColourOnId, theme::ink);
+    solo_.setColour (juce::TextButton::textColourOnId, theme::onSelected);
     mute_.setTooltip ("Mute");
     solo_.setTooltip ("Solo");
     mute_.onClick = [this]
@@ -104,30 +104,22 @@ void TrackHeader::setCompact (bool c)
 void TrackHeader::paint (juce::Graphics& g)
 {
     auto* tr = track();
-    g.fillAll (theme::white);
+    const auto selected = tr != nullptr && session_.selectedTrack() == tr;
+    g.fillAll (selected ? theme::raised : theme::surface);
     if (tr == nullptr)
         return;
 
-    const auto selected = session_.selectedTrack() == tr;
-    if (selected)
-    {
-        g.setColour (theme::blush);
-        g.fillRect (getLocalBounds());
-    }
-
-    // 트랙 색 띠 (선택되면 두껍게)
+    // Logic: 왼쪽 가장자리에 트랙 색 띠
     g.setColour (tr->getColour());
-    g.fillRect (0, 0, selected ? 8 : 5, getHeight());
-    g.setColour (theme::ink);
-    g.fillRect (selected ? 8 : 5, 0, 2, getHeight());
+    g.fillRect (0, 0, 4, getHeight());
 
-    g.setColour (theme::ink);
-    g.fillRect (0, getHeight() - 2, getWidth(), 2);
+    g.setColour (theme::separator);
+    g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
     if (! compact_ && getHeight() >= 56)
     {
-        g.setColour (theme::mute);
-        g.setFont (theme::pixel (11.0f));
+        g.setColour (theme::textDim);
+        g.setFont (theme::small (11.0f));
         g.drawFittedText (session_.instrumentLabel (*tr).toUpperCase(), 16, getHeight() - 30, 48, 20,
                           juce::Justification::centredLeft, 1, 0.7f);
     }
@@ -865,27 +857,22 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
     if (b.getRight() < lanesLeft() || b.getX() > (float) getWidth())
         return;
 
-    // 홈페이지 카드: 선택되면 왼쪽 위로 들리고 검은 그림자가 생긴다 (.ppl button:hover)
-    if (selected)
-        b = b.translated (-2.0f, -2.0f);
+    // Logic 리전: 트랙 색 몸통 + 조금 진한 머리띠, 노트는 어두운 선. 선택되면 밝아지고 흰 테두리.
+    const auto corner = 4.0f;
+    const auto body = selected ? colour.brighter (0.15f) : colour.withMultipliedBrightness (0.78f);
+    theme::drawCard (g, b, body.withMultipliedSaturation (0.85f), corner);
 
-    const auto corner = 7.0f;
-    theme::drawCard (g, b, colour.interpolatedWith (theme::white, 0.72f), corner,
-                     selected ? juce::Point<float> (4.0f, 4.0f) : juce::Point<float>());
-
-    const auto titleHeight = juce::jmin (18.0f, b.getHeight() * 0.36f);
+    const auto titleHeight = juce::jmin (16.0f, b.getHeight() * 0.32f);
     {
         juce::Graphics::ScopedSaveState s (g);
-        g.reduceClipRegion (b.reduced (theme::border).toNearestInt());
+        g.reduceClipRegion (b.toNearestInt());
 
-        g.setColour (colour);
-        g.fillRect (b.withHeight (titleHeight + theme::border));
-        g.setColour (theme::ink);
-        g.fillRect (b.withTop (b.getY() + titleHeight + theme::border).withHeight (theme::border));
+        g.setColour (selected ? colour.brighter (0.3f) : colour);
+        g.fillRect (b.withHeight (titleHeight));
 
         if (b.getWidth() > 30.0f)
         {
-            g.setColour (theme::ink);
+            g.setColour (juce::Colours::black.withAlpha (0.85f));
             g.setFont (theme::font (juce::jmin (12.5f, titleHeight - 3.0f), true));
             g.drawText (c.getName(), b.withHeight (titleHeight + 2.0f).reduced (7.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
         }
@@ -903,11 +890,11 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
                     hi = juce::jmax (hi, n->getNoteNumber());
                 }
 
-                const auto area = b.withTrimmedTop (titleHeight + 6.0f).reduced (3.0f, 4.0f);
+                const auto area = b.withTrimmedTop (titleHeight + 4.0f).reduced (3.0f, 4.0f);
                 const auto range = (float) juce::jmax (8, hi - lo + 1);
                 const auto rowH = juce::jmax (2.0f, area.getHeight() / range);
                 const auto ppb = (float) pixelsPerBeat_;
-                g.setColour (theme::ink);
+                g.setColour (juce::Colours::black.withAlpha (0.7f));
 
                 for (auto* n : notes)
                 {
@@ -918,6 +905,12 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
                 }
             }
         }
+    }
+
+    if (selected)
+    {
+        g.setColour (juce::Colours::white);
+        g.drawRoundedRectangle (b.reduced (0.75f), corner, 1.5f);
     }
 }
 
@@ -938,10 +931,10 @@ void ArrangeView::paint (juce::Graphics& g)
         if (top > h || top + trackHeight_ < rulerHeight)
             continue;
 
-        g.setColour (allTracks[i] == selTrack ? theme::blush : theme::white);
+        g.setColour (allTracks[i] == selTrack ? theme::laneSelected : theme::background);
         g.fillRect (left, top, w - left, (float) trackHeight_);
-        g.setColour (theme::line);
-        g.fillRect (left, top + (float) trackHeight_ - 2.0f, w - left, 2.0f);
+        g.setColour (theme::separator);
+        g.fillRect (left, top + (float) trackHeight_ - 1.0f, w - left, 1.0f);
     }
 
     // 격자
@@ -958,7 +951,7 @@ void ArrangeView::paint (juce::Graphics& g)
             continue;
 
         g.setColour (isBar ? theme::lineMid : theme::line);
-        g.fillRect (x, rulerHeight, isBar ? 1.5f : 1.0f, h - rulerHeight);
+        g.fillRect (x, rulerHeight, 1.0f, h - rulerHeight);
     }
 
     // 루프 구간 (레인 위로 은은하게)
@@ -966,7 +959,7 @@ void ArrangeView::paint (juce::Graphics& g)
     const auto loopX2 = beatToX (session_.loopEndBeat());
     if (session_.loopEnabled())
     {
-        g.setColour (theme::lime.withAlpha (0.16f));
+        g.setColour (theme::yellow.withAlpha (0.06f));
         g.fillRect (juce::jmax (left, loopX1), rulerHeight, juce::jmax (0.0f, loopX2 - juce::jmax (left, loopX1)), h - rulerHeight);
     }
 
@@ -1018,15 +1011,15 @@ void ArrangeView::paint (juce::Graphics& g)
 
             if (drag_ == Drag::move && (copyMod_ || lastEvent_.mods.isAltDown()))
             {
-                g.setColour (theme::ink);
-                g.setFont (theme::pixel (12.0f, true));
+                g.setColour (theme::text);
+                g.setFont (theme::small (12.0f, true));
                 g.drawText ("+COPY", juce::Rectangle<float> (lastEvent_.pos.x + 12.0f, lastEvent_.pos.y - 24.0f, 60.0f, 16.0f), juce::Justification::centredLeft);
             }
         }
     }
 
     // 눈금자
-    g.setColour (theme::white);
+    g.setColour (theme::surface);
     g.fillRect (0.0f, 0.0f, w, rulerHeight);
 
     {
@@ -1042,22 +1035,20 @@ void ArrangeView::paint (juce::Graphics& g)
             loopB = beatToX (juce::jmax (start + 4.0, std::ceil (juce::jmax (a, b) / 4.0) * 4.0));
         }
 
-        // 루프 구간: 홈페이지 CTA처럼 연두 알약 + 검은 테두리 (꺼져 있으면 회색)
-        const auto loopRect = juce::Rectangle<float> (loopA, 4.0f, loopB - loopA, 9.0f);
-        g.setColour (session_.loopEnabled() || drag_ == Drag::ruler ? theme::lime : theme::line);
-        g.fillRoundedRectangle (loopRect, 4.5f);
-        g.setColour (session_.loopEnabled() || drag_ == Drag::ruler ? theme::ink : theme::lineMid);
-        g.drawRoundedRectangle (loopRect, 4.5f, 1.5f);
+        // 사이클 구간: Logic처럼 눈금자 위쪽의 노란 띠 (꺼져 있으면 회색)
+        const auto loopRect = juce::Rectangle<float> (loopA, 2.0f, loopB - loopA, 10.0f);
+        g.setColour (session_.loopEnabled() || drag_ == Drag::ruler ? theme::yellow : theme::raisedHi);
+        g.fillRoundedRectangle (loopRect, 2.5f);
 
-        g.setFont (theme::pixel (12.0f, true));
+        g.setFont (theme::small (11.0f, true));
         for (int bar = (int) std::floor (scrollBeats_ / 4.0); beatToX (bar * 4.0) < w; ++bar)
         {
             if (bar % barStep != 0)
                 continue;
 
             const auto x = beatToX (bar * 4.0);
-            g.setColour (theme::ink);
-            g.fillRect (x, rulerHeight - 9.0f, 1.5f, 9.0f);
+            g.setColour (theme::textDim);
+            g.fillRect (x, rulerHeight - 8.0f, 1.0f, 8.0f);
             g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, 13.0f, 40.0f, rulerHeight - 15.0f), juce::Justification::centredLeft);
         }
 
@@ -1065,33 +1056,31 @@ void ArrangeView::paint (juce::Graphics& g)
         const auto px = beatToX (session_.positionBeats());
         juce::Path tri;
         tri.addTriangle (px - 7.0f, rulerHeight - 12.0f, px + 7.0f, rulerHeight - 12.0f, px, rulerHeight - 1.0f);
-        g.setColour (theme::pink);
+        g.setColour (theme::playhead);
         g.fillPath (tri);
-        g.setColour (theme::ink);
-        g.strokePath (tri, juce::PathStrokeType (1.5f));
     }
 
-    g.setColour (theme::ink);
-    g.fillRect (0.0f, rulerHeight - 2.0f, w, 2.0f);
+    g.setColour (theme::separator);
+    g.fillRect (0.0f, rulerHeight - 1.0f, w, 1.0f);
 
     const auto px = beatToX (session_.positionBeats());
     if (px >= left)
     {
-        g.setColour (theme::pink);
-        g.fillRect (px - 1.0f, rulerHeight, 2.0f, h - rulerHeight);
+        g.setColour (theme::playhead);
+        g.fillRect (px - 0.5f, rulerHeight, 1.0f, h - rulerHeight);
     }
 
     // 헤더 칸 바탕 (트랙 아래 빈 곳)
     const auto headersBottom = juce::jmax (rulerHeight, trackTop (allTracks.size()));
-    g.setColour (theme::blush);
+    g.setColour (theme::surface);
     g.fillRect (0.0f, headersBottom, left, h - headersBottom);
-    g.setColour (theme::white);
-    g.fillRect (0.0f, 0.0f, left, rulerHeight - 2.0f);
-    g.setColour (theme::ink);
-    g.fillRect (left - 2.0f, 0.0f, 2.0f, h);
+    g.setColour (theme::surface);
+    g.fillRect (0.0f, 0.0f, left, rulerHeight - 1.0f);
+    g.setColour (theme::separator);
+    g.fillRect (left - 1.0f, 0.0f, 1.0f, h);
 
     // 왼쪽 위 칸: 프로젝트 이름
-    g.setColour (theme::ink);
+    g.setColour (theme::text);
     g.setFont (theme::font (13.0f, true));
     g.drawText (session_.projectName(), juce::Rectangle<float> (12.0f, 0.0f, left - 20.0f, rulerHeight), juce::Justification::centredLeft, true);
 }

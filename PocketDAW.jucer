@@ -176,30 +176,27 @@
       </GROUP>
     </GROUP>
     <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000F0}" name="resources">
-      <FILE id="PkF127" name="Galmuri11-Bold-Latin.ttf" compile="0" resource="1" file="resources/fonts/Galmuri11-Bold-Latin.ttf"/>
-      <FILE id="PkF128" name="Galmuri11-Latin.ttf" compile="0" resource="1" file="resources/fonts/Galmuri11-Latin.ttf"/>
-      <FILE id="PkF129" name="Pretendard-Regular.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-Regular.ttf"/>
-      <FILE id="PkF130" name="Pretendard-SemiBold.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-SemiBold.ttf"/>
-      <FILE id="PkF131" name="Unbounded-ExtraBold.ttf" compile="0" resource="1" file="resources/fonts/Unbounded-ExtraBold.ttf"/>
-      <FILE id="PkF132" name="ButtonUnlabeled_50x30.png" compile="0" resource="1" file="third_party/dexed/assets/ui/ButtonUnlabeled_50x30.png"/>
-      <FILE id="PkF133" name="GlobalEditor_1728x288.png" compile="0" resource="1" file="third_party/dexed/assets/ui/GlobalEditor_1728x288.png"/>
-      <FILE id="PkF134" name="HelpButton.png" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.png"/>
-      <FILE id="PkF135" name="HelpButton.svg" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.svg"/>
-      <FILE id="PkF136" name="Knob_68x68.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Knob_68x68.png"/>
-      <FILE id="PkF137" name="LFO_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/LFO_36_26.png"/>
-      <FILE id="PkF138" name="Light_28x28.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Light_28x28.png"/>
-      <FILE id="PkF139" name="Meter_140x8.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Meter_140x8.png"/>
-      <FILE id="PkF140" name="NotoSans-Bold.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Bold.ttf"/>
-      <FILE id="PkF141" name="NotoSans-Regular.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Regular.ttf"/>
-      <FILE id="PkF142" name="OperatorEditor_574x436.png" compile="0" resource="1" file="third_party/dexed/assets/ui/OperatorEditor_574x436.png"/>
-      <FILE id="PkF143" name="Scaling_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Scaling_36_26.png"/>
-      <FILE id="PkF144" name="Slider_52x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Slider_52x52.png"/>
-      <FILE id="PkF145" name="SwitchLighted_48x26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/SwitchLighted_48x26.png"/>
-      <FILE id="PkF146" name="Switch_64x64.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_64x64.png"/>
-      <FILE id="PkF147" name="Switch_96x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_96x52.png"/>
-      <FILE id="PkF148" name="dexed-logo.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexed-logo.png"/>
-      <FILE id="PkF149" name="dexedIcon.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexedIcon.png"/>
-      <FILE id="PkF150" name="builtin_pgm.zip" compile="0" resource="1" file="third_party/dexed/assets/builtin_pgm.zip"/>
+      <FILE id="PkF127" name="Pretendard-Regular.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-Regular.ttf"/>
+      <FILE id="PkF128" name="Pretendard-SemiBold.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-SemiBold.ttf"/>
+      <FILE id="PkF129" name="ButtonUnlabeled_50x30.png" compile="0" resource="1" file="third_party/dexed/assets/ui/ButtonUnlabeled_50x30.png"/>
+      <FILE id="PkF130" name="GlobalEditor_1728x288.png" compile="0" resource="1" file="third_party/dexed/assets/ui/GlobalEditor_1728x288.png"/>
+      <FILE id="PkF131" name="HelpButton.png" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.png"/>
+      <FILE id="PkF132" name="HelpButton.svg" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.svg"/>
+      <FILE id="PkF133" name="Knob_68x68.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Knob_68x68.png"/>
+      <FILE id="PkF134" name="LFO_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/LFO_36_26.png"/>
+      <FILE id="PkF135" name="Light_28x28.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Light_28x28.png"/>
+      <FILE id="PkF136" name="Meter_140x8.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Meter_140x8.png"/>
+      <FILE id="PkF137" name="NotoSans-Bold.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Bold.ttf"/>
+      <FILE id="PkF138" name="NotoSans-Regular.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Regular.ttf"/>
+      <FILE id="PkF139" name="OperatorEditor_574x436.png" compile="0" resource="1" file="third_party/dexed/assets/ui/OperatorEditor_574x436.png"/>
+      <FILE id="PkF140" name="Scaling_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Scaling_36_26.png"/>
+      <FILE id="PkF141" name="Slider_52x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Slider_52x52.png"/>
+      <FILE id="PkF142" name="SwitchLighted_48x26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/SwitchLighted_48x26.png"/>
+      <FILE id="PkF143" name="Switch_64x64.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_64x64.png"/>
+      <FILE id="PkF144" name="Switch_96x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_96x52.png"/>
+      <FILE id="PkF145" name="dexed-logo.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexed-logo.png"/>
+      <FILE id="PkF146" name="dexedIcon.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexedIcon.png"/>
+      <FILE id="PkF147" name="builtin_pgm.zip" compile="0" resource="1" file="third_party/dexed/assets/builtin_pgm.zip"/>
     </GROUP>
   </MAINGROUP>
   <MODULES>

@@ -6,7 +6,7 @@
 namespace pd
 {
 
-/** 편집 모드 버튼 (Logic의 function button). 켜지면 검은 알약 (홈페이지 .chip[aria-pressed]). */
+/** 편집 모드 버튼 (Logic의 function button). 켜지면 밝은 회색. */
 class ModeButton : public juce::TextButton
 {
 public:
@@ -32,8 +32,9 @@ public:
     {
         setTooltip (tip);
         setWantsKeyboardFocus (false);
-        setColour (juce::TextButton::buttonOnColourId, theme::lime);
-        setColour (juce::TextButton::textColourOnId, theme::ink);
+        // Logic처럼 보조 버튼은 켜지면 파란색
+        setColour (juce::TextButton::buttonOnColourId, theme::blue);
+        setColour (juce::TextButton::textColourOnId, juce::Colours::white);
     }
 
     /** 지금까지의 편집 횟수를 돌려주는 함수. 누르고 있는 동안 편집이 있었는지 알아내는 데 쓴다. */
@@ -117,13 +118,13 @@ private:
     int index_;
 };
 
-/** 메뉴 막대 바탕: 흰 바탕 + 아래 2px 검은 선. */
-inline void paintMenuBar (juce::Graphics& g, juce::Rectangle<int> r, juce::Colour fill = theme::white)
+/** 메뉴 막대 바탕: 패널 색 + 아래 경계선. */
+inline void paintMenuBar (juce::Graphics& g, juce::Rectangle<int> r, juce::Colour fill = theme::surface)
 {
     g.setColour (fill);
     g.fillRect (r);
-    g.setColour (theme::ink);
-    g.fillRect (r.removeFromBottom (2));
+    g.setColour (theme::separator);
+    g.fillRect (r.removeFromBottom (1));
 }
 
 } // namespace pd

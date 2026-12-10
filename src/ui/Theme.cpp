@@ -22,24 +22,6 @@ juce::Typeface::Ptr LookAndFeel::semiboldTypeface()
     return t;
 }
 
-juce::Typeface::Ptr LookAndFeel::displayTypeface()
-{
-    static auto t = load (BinaryData::UnboundedExtraBold_ttf, BinaryData::UnboundedExtraBold_ttfSize);
-    return t;
-}
-
-juce::Typeface::Ptr LookAndFeel::pixelTypeface()
-{
-    static auto t = load (BinaryData::Galmuri11Latin_ttf, BinaryData::Galmuri11Latin_ttfSize);
-    return t;
-}
-
-juce::Typeface::Ptr LookAndFeel::pixelBoldTypeface()
-{
-    static auto t = load (BinaryData::Galmuri11BoldLatin_ttf, BinaryData::Galmuri11BoldLatin_ttfSize);
-    return t;
-}
-
 juce::Font font (float height, bool semibold)
 {
     return juce::Font (juce::FontOptions (semibold ? LookAndFeel::semiboldTypeface() : LookAndFeel::regularTypeface())
@@ -48,113 +30,99 @@ juce::Font font (float height, bool semibold)
 
 juce::Font display (float height)
 {
-    return juce::Font (juce::FontOptions (LookAndFeel::displayTypeface()).withHeight (height));
+    return font (height, true).withExtraKerningFactor (0.02f);
 }
 
-juce::Font pixel (float height, bool bold)
+juce::Font small (float height, bool semibold)
 {
-    return juce::Font (juce::FontOptions (bold ? LookAndFeel::pixelBoldTypeface() : LookAndFeel::pixelTypeface())
-                           .withHeight (height));
+    return font (height, semibold);
 }
 
-void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, float cornerRadius,
-               juce::Point<float> shadowOffset, juce::Colour shadowColour)
+void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, float cornerRadius, juce::Colour outline)
 {
-    if (shadowOffset != juce::Point<float>())
-    {
-        g.setColour (shadowColour);
-        g.fillRoundedRectangle (r.translated (shadowOffset.x, shadowOffset.y), cornerRadius);
-    }
-
     g.setColour (fill);
     g.fillRoundedRectangle (r, cornerRadius);
-    g.setColour (ink);
-    g.drawRoundedRectangle (r.reduced (border * 0.5f), cornerRadius - border * 0.5f, border);
+    if (! outline.isTransparent())
+    {
+        g.setColour (outline);
+        g.drawRoundedRectangle (r.reduced (0.5f), cornerRadius, 1.0f);
+    }
 }
 
-void drawPill (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, bool down, bool enabled)
+void drawButtonShape (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, bool down, bool enabled)
 {
-    // 그림자 자리를 비워 두고, 누르면 그 자리로 내려앉는다 (홈페이지 .btn:active).
-    auto body = r.withTrimmedBottom (shadow);
-    const auto corner = juce::jmin (body.getHeight() * 0.5f, 14.0f);
-
+    const auto corner = juce::jmin (r.getHeight() * 0.5f, 8.0f);
+    auto c = down ? fill.brighter (0.12f) : fill;
     if (! enabled)
-    {
-        g.setColour (fill.withAlpha (0.5f));
-        g.fillRoundedRectangle (body, corner);
-        g.setColour (ink.withAlpha (0.3f));
-        g.drawRoundedRectangle (body.reduced (border * 0.5f), corner, border);
-        return;
-    }
-
-    if (down)
-        body = body.translated (0.0f, shadow - 1.0f);
-
-    drawCard (g, body, fill, corner, { 0.0f, down ? 1.0f : shadow });
+        c = c.withMultipliedAlpha (0.5f);
+    g.setColour (c);
+    g.fillRoundedRectangle (r.reduced (1.0f), corner);
 }
 
 //==============================================================================
 LookAndFeel::LookAndFeel()
 {
-    auto scheme = getLightColourScheme();
-    scheme.setUIColour (ColourScheme::windowBackground, white);
-    scheme.setUIColour (ColourScheme::widgetBackground, white);
-    scheme.setUIColour (ColourScheme::menuBackground, white);
-    scheme.setUIColour (ColourScheme::outline, ink);
-    scheme.setUIColour (ColourScheme::defaultText, ink);
-    scheme.setUIColour (ColourScheme::defaultFill, pink);
-    scheme.setUIColour (ColourScheme::highlightedText, ink);
-    scheme.setUIColour (ColourScheme::highlightedFill, lime);
-    scheme.setUIColour (ColourScheme::menuText, ink);
+    auto scheme = getDarkColourScheme();
+    scheme.setUIColour (ColourScheme::windowBackground, background);
+    scheme.setUIColour (ColourScheme::widgetBackground, raised);
+    scheme.setUIColour (ColourScheme::menuBackground, surface);
+    scheme.setUIColour (ColourScheme::outline, lineStrong);
+    scheme.setUIColour (ColourScheme::defaultText, text);
+    scheme.setUIColour (ColourScheme::defaultFill, blue);
+    scheme.setUIColour (ColourScheme::highlightedText, juce::Colours::white);
+    scheme.setUIColour (ColourScheme::highlightedFill, blue);
+    scheme.setUIColour (ColourScheme::menuText, text);
     setColourScheme (scheme);
 
-    setColour (juce::ResizableWindow::backgroundColourId, white);
-    setColour (juce::TextButton::buttonColourId, white);
-    setColour (juce::TextButton::buttonOnColourId, ink);
-    setColour (juce::TextButton::textColourOffId, ink);
-    setColour (juce::TextButton::textColourOnId, white);
-    setColour (juce::Label::textColourId, ink);
-    setColour (juce::Slider::thumbColourId, white);
-    setColour (juce::Slider::trackColourId, pink);
-    setColour (juce::Slider::backgroundColourId, line);
-    setColour (juce::Slider::textBoxTextColourId, ink);
+    setColour (juce::ResizableWindow::backgroundColourId, background);
+    setColour (juce::DocumentWindow::backgroundColourId, background);
+    setColour (juce::TextButton::buttonColourId, raised);
+    setColour (juce::TextButton::buttonOnColourId, selected);
+    setColour (juce::TextButton::textColourOffId, text);
+    setColour (juce::TextButton::textColourOnId, onSelected);
+    setColour (juce::Label::textColourId, text);
+    setColour (juce::Slider::thumbColourId, selected);
+    setColour (juce::Slider::trackColourId, textDim);
+    setColour (juce::Slider::backgroundColourId, raised);
+    setColour (juce::Slider::rotarySliderFillColourId, blue);
+    setColour (juce::Slider::textBoxTextColourId, text);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-    setColour (juce::BubbleComponent::backgroundColourId, white);
-    setColour (juce::BubbleComponent::outlineColourId, ink);
-    setColour (juce::PopupMenu::backgroundColourId, white);
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, lime);
-    setColour (juce::PopupMenu::highlightedTextColourId, ink);
-    setColour (juce::PopupMenu::textColourId, ink);
-    setColour (juce::PopupMenu::headerTextColourId, mute);
-    setColour (juce::TextEditor::backgroundColourId, white);
-    setColour (juce::TextEditor::textColourId, ink);
-    setColour (juce::TextEditor::outlineColourId, ink);
-    setColour (juce::TextEditor::focusedOutlineColourId, pink);
-    setColour (juce::TextEditor::highlightColourId, lime);
-    setColour (juce::TextEditor::highlightedTextColourId, ink);
-    setColour (juce::CaretComponent::caretColourId, pink);
-    setColour (juce::ListBox::backgroundColourId, white);
-    setColour (juce::ScrollBar::thumbColourId, ink);
-    setColour (juce::AlertWindow::backgroundColourId, white);
-    setColour (juce::AlertWindow::textColourId, ink);
-    setColour (juce::AlertWindow::outlineColourId, ink);
-    setColour (juce::TooltipWindow::backgroundColourId, ink);
-    setColour (juce::TooltipWindow::textColourId, white);
-    setColour (juce::ComboBox::backgroundColourId, white);
-    setColour (juce::ComboBox::outlineColourId, ink);
-    setColour (juce::ComboBox::textColourId, ink);
-    setColour (juce::ComboBox::arrowColourId, ink);
-    setColour (juce::ToggleButton::textColourId, ink);
-    setColour (juce::ToggleButton::tickColourId, ink);
-    setColour (juce::ToggleButton::tickDisabledColourId, mute);
-    setColour (juce::GroupComponent::outlineColourId, ink);
-    setColour (juce::GroupComponent::textColourId, ink);
-    setColour (juce::MidiKeyboardComponent::whiteNoteColourId, white);
-    setColour (juce::MidiKeyboardComponent::blackNoteColourId, ink);
-    setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, ink);
-    setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, pink.withAlpha (0.85f));
-    setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, lime.withAlpha (0.6f));
+    setColour (juce::BubbleComponent::backgroundColourId, surface);
+    setColour (juce::BubbleComponent::outlineColourId, lineStrong);
+    setColour (juce::PopupMenu::backgroundColourId, surface);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, blue);
+    setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+    setColour (juce::PopupMenu::textColourId, text);
+    setColour (juce::PopupMenu::headerTextColourId, textDim);
+    setColour (juce::TextEditor::backgroundColourId, raised);
+    setColour (juce::TextEditor::textColourId, text);
+    setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::TextEditor::focusedOutlineColourId, blue);
+    setColour (juce::TextEditor::highlightColourId, blue.withAlpha (0.5f));
+    setColour (juce::TextEditor::highlightedTextColourId, juce::Colours::white);
+    setColour (juce::CaretComponent::caretColourId, blue);
+    setColour (juce::ListBox::backgroundColourId, surface);
+    setColour (juce::ScrollBar::thumbColourId, raisedHi);
+    setColour (juce::AlertWindow::backgroundColourId, surface);
+    setColour (juce::AlertWindow::textColourId, text);
+    setColour (juce::AlertWindow::outlineColourId, lineStrong);
+    setColour (juce::TooltipWindow::backgroundColourId, raised);
+    setColour (juce::TooltipWindow::textColourId, text);
+    setColour (juce::ComboBox::backgroundColourId, raised);
+    setColour (juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::ComboBox::textColourId, text);
+    setColour (juce::ComboBox::arrowColourId, textDim);
+    setColour (juce::ToggleButton::textColourId, text);
+    setColour (juce::ToggleButton::tickColourId, text);
+    setColour (juce::ToggleButton::tickDisabledColourId, textDim);
+    setColour (juce::GroupComponent::outlineColourId, lineStrong);
+    setColour (juce::GroupComponent::textColourId, text);
+    setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffe9e9ec));
+    setColour (juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour (0xff18181a));
+    setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour (0xff8a8a90));
+    setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, blue.withAlpha (0.8f));
+    setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, blue.withAlpha (0.25f));
     setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
 
     setDefaultSansSerifTypeface (regularTypeface());
@@ -172,22 +140,21 @@ void LookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, cons
                                         bool highlighted, bool down)
 {
     auto fill = b.getToggleState() ? b.findColour (juce::TextButton::buttonOnColourId) : bg;
-    if (highlighted && ! b.getToggleState() && b.isEnabled() && fill == white)
-        fill = lime;
+    if (highlighted && ! b.getToggleState() && b.isEnabled() && fill == raised)
+        fill = raisedHi;
 
-    drawPill (g, b.getLocalBounds().toFloat(), fill, down, b.isEnabled());
+    drawButtonShape (g, b.getLocalBounds().toFloat(), fill, down, b.isEnabled());
 }
 
 juce::Font LookAndFeel::getTextButtonFont (juce::TextButton&, int buttonHeight)
 {
-    return font (juce::jlimit (12.0f, 15.0f, (float) buttonHeight * 0.36f), true);
+    return font (juce::jlimit (12.0f, 15.0f, (float) buttonHeight * 0.38f), true);
 }
 
 void LookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool down)
 {
-    auto area = b.getLocalBounds().withTrimmedBottom ((int) shadow);
-    if (down)
-        area = area.translated (0, (int) shadow - 1);
+    juce::ignoreUnused (down);
+    auto area = b.getLocalBounds();
 
     g.setFont (getTextButtonFont (b, b.getHeight()));
     g.setColour (b.findColour (b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
@@ -213,21 +180,28 @@ void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, 
 
     const auto vertical = s.isVertical();
     auto r = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height);
-    const auto thickness = 6.0f;
+    const auto thickness = 4.0f;
 
     auto track = vertical ? r.withSizeKeepingCentre (thickness, r.getHeight())
                           : r.withSizeKeepingCentre (r.getWidth(), thickness);
-    g.setColour (white);
-    g.fillRoundedRectangle (track, 3.0f);
+    g.setColour (s.findColour (juce::Slider::backgroundColourId));
+    g.fillRoundedRectangle (track, 2.0f);
     auto filled = vertical ? track.withTop (sliderPos) : track.withRight (sliderPos);
     g.setColour (s.findColour (juce::Slider::trackColourId));
-    g.fillRoundedRectangle (filled, 3.0f);
-    g.setColour (ink);
-    g.drawRoundedRectangle (track, 3.0f, 1.5f);
+    g.fillRoundedRectangle (filled, 2.0f);
 
-    const auto thumb = vertical ? juce::Rectangle<float> (0, 0, juce::jmin (r.getWidth() - 2.0f, 32.0f), 16.0f).withCentre ({ r.getCentreX(), sliderPos })
-                                : juce::Rectangle<float> (0, 0, 16.0f, juce::jmin (r.getHeight() - 4.0f, 22.0f)).withCentre ({ sliderPos, r.getCentreY() - 1.0f });
-    drawCard (g, thumb, white, 5.0f, { 0.0f, 2.0f });
+    // Logic 페이더처럼 납작한 손잡이
+    const auto thumb = vertical ? juce::Rectangle<float> (0, 0, juce::jmin (r.getWidth() - 2.0f, 30.0f), 12.0f).withCentre ({ r.getCentreX(), sliderPos })
+                                : juce::Rectangle<float> (0, 0, 12.0f, juce::jmin (r.getHeight() - 4.0f, 20.0f)).withCentre ({ sliderPos, r.getCentreY() });
+    g.setColour (juce::Colours::black.withAlpha (0.4f));
+    g.fillRoundedRectangle (thumb.translated (0.0f, 1.0f), 3.0f);
+    g.setColour (s.findColour (juce::Slider::thumbColourId));
+    g.fillRoundedRectangle (thumb, 3.0f);
+    g.setColour (raised);
+    if (vertical)
+        g.fillRect (thumb.withSizeKeepingCentre (thumb.getWidth() - 8.0f, 1.5f));
+    else
+        g.fillRect (thumb.withSizeKeepingCentre (1.5f, thumb.getHeight() - 8.0f));
 }
 
 void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float pos,
@@ -241,27 +215,33 @@ void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, 
     const auto angle = startAngle + pos * (endAngle - startAngle);
     const auto mid = (startAngle + endAngle) * 0.5f;
 
-    g.setColour (ink);
-    g.fillEllipse (r.translated (0.0f, 2.0f));
-    g.setColour (white);
-    g.fillEllipse (r);
+    // 바깥 고리 (값 표시) + 안쪽 손잡이
+    juce::Path ring;
+    ring.addCentredArc (centre.x, centre.y, radius - 2.0f, radius - 2.0f, 0.0f, startAngle, endAngle, true);
+    g.setColour (raised);
+    g.strokePath (ring, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     juce::Path valueArc;
-    valueArc.addCentredArc (centre.x, centre.y, radius - 5.0f, radius - 5.0f, 0.0f,
+    valueArc.addCentredArc (centre.x, centre.y, radius - 2.0f, radius - 2.0f, 0.0f,
                             s.isSymmetricSkew() || s.getMinimum() < 0.0 ? juce::jmin (mid, angle) : startAngle,
                             s.isSymmetricSkew() || s.getMinimum() < 0.0 ? juce::jmax (mid, angle) : angle, true);
-    g.setColour (s.findColour (juce::Slider::trackColourId));
-    g.strokePath (valueArc, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+    g.setColour (s.findColour (juce::Slider::rotarySliderFillColourId));
+    g.strokePath (valueArc, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    g.setColour (ink);
-    g.drawEllipse (r.reduced (1.0f), border);
-    g.drawLine ({ centre, centre.getPointOnCircumference (radius - 4.0f, angle) }, 2.5f);
+    const auto knob = r.reduced (6.0f);
+    g.setColour (juce::Colour (0xff505055));
+    g.fillEllipse (knob);
+    g.setColour (juce::Colour (0xff3a3a3e));
+    g.fillEllipse (knob.reduced (2.0f));
+    g.setColour (text);
+    g.drawLine ({ centre.getPointOnCircumference (knob.getWidth() * 0.12f, angle),
+                  centre.getPointOnCircumference (knob.getWidth() * 0.5f - 3.0f, angle) }, 2.0f);
 }
 
 juce::Label* LookAndFeel::createSliderTextBox (juce::Slider& s)
 {
     auto* l = LookAndFeel_V4::createSliderTextBox (s);
-    l->setFont (pixel (12.0f));
+    l->setFont (small (12.0f));
     l->setColour (juce::Label::textColourId, s.findColour (juce::Slider::textBoxTextColourId));
     l->setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
     l->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
@@ -284,9 +264,9 @@ juce::Font LookAndFeel::getPopupMenuFont()
 
 void LookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
 {
-    g.fillAll (white);
-    g.setColour (ink);
-    g.drawRect (0, 0, width, height, 2);
+    g.fillAll (surface);
+    g.setColour (lineStrong);
+    g.drawRect (0, 0, width, height, 1);
 }
 
 void LookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool isSeparator, bool isActive,
@@ -296,22 +276,21 @@ void LookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<in
 {
     if (isSeparator)
     {
-        g.setColour (line);
-        g.fillRect (area.reduced (10, 0).withSizeKeepingCentre (area.getWidth() - 20, 2));
+        g.setColour (lineStrong);
+        g.fillRect (area.reduced (10, 0).withSizeKeepingCentre (area.getWidth() - 20, 1));
         return;
     }
 
     auto r = area.reduced (4, 2);
     if (isHighlighted && isActive)
     {
-        g.setColour (lime);
-        g.fillRoundedRectangle (r.toFloat(), 8.0f);
-        g.setColour (ink);
-        g.drawRoundedRectangle (r.toFloat().reduced (1.0f), 8.0f, 2.0f);
+        g.setColour (blue);
+        g.fillRoundedRectangle (r.toFloat(), 6.0f);
     }
 
     juce::ignoreUnused (icon);
-    g.setColour (textColour != nullptr ? *textColour : (isActive ? ink : mute.withAlpha (0.6f)));
+    g.setColour (textColour != nullptr ? *textColour
+                                       : (isHighlighted && isActive ? juce::Colours::white : (isActive ? text : textDim.withAlpha (0.6f))));
     g.setFont (getPopupMenuFont());
 
     auto textArea = r.reduced (12, 0);
@@ -333,7 +312,7 @@ void LookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<in
 
     if (shortcutKeyText.isNotEmpty())
     {
-        g.setFont (pixel (12.0f));
+        g.setFont (small (12.0f));
         g.drawText (shortcutKeyText, textArea, juce::Justification::centredRight);
         g.setFont (getPopupMenuFont());
     }
@@ -362,20 +341,23 @@ void LookAndFeel::drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int
 {
     const auto thumb = vertical ? juce::Rectangle<int> (x, thumbStart, width, thumbSize)
                                 : juce::Rectangle<int> (thumbStart, y, thumbSize, height);
-    g.setColour (over || down ? pink : ink);
+    g.setColour (over || down ? textDim : raisedHi);
     g.fillRoundedRectangle (thumb.toFloat().reduced (3.0f), 3.0f);
 }
 
 void LookAndFeel::fillTextEditorBackground (juce::Graphics& g, int width, int height, juce::TextEditor&)
 {
-    g.setColour (white);
-    g.fillRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height), 8.0f);
+    g.setColour (raised);
+    g.fillRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height), 7.0f);
 }
 
 void LookAndFeel::drawTextEditorOutline (juce::Graphics& g, int width, int height, juce::TextEditor& e)
 {
-    g.setColour (e.hasKeyboardFocus (true) ? pink : ink);
-    g.drawRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height).reduced (1.0f), 8.0f, 2.0f);
+    if (e.hasKeyboardFocus (true))
+    {
+        g.setColour (blue);
+        g.drawRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height).reduced (1.0f), 7.0f, 2.0f);
+    }
 }
 
 } // namespace pd::theme

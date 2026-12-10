@@ -87,7 +87,11 @@ public:
         setUsingNativeTitleBar (true);
         setContentOwned (editor, true);
         setResizable (editor->isResizable(), false);
-        centreWithSize (getWidth(), getHeight());
+        // 화면 정보가 아직 없을 수 있어서(가상 화면, Wine 등) 그때는 왼쪽 위에 둔다.
+        if (Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr)
+            centreWithSize (getWidth(), getHeight());
+        else
+            setTopLeftPosition (40, 40);
         setVisible (true);
         toFront (true);
     }

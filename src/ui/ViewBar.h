@@ -43,9 +43,9 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (theme::pink);
-        g.setColour (theme::ink);
-        g.fillRect (0, 0, getWidth(), 2);
+        g.fillAll (theme::surface);
+        g.setColour (theme::separator);
+        g.fillRect (0, 0, getWidth(), 1);
     }
 
     void resized() override

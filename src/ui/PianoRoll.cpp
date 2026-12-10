@@ -881,9 +881,19 @@ void PianoRoll::timerCallback()
 }
 
 //==============================================================================
+/** Logic처럼 노트 색으로 세기를 보여 준다: 약하면 보라·파랑, 중간 초록·노랑, 세면 주황·빨강. */
+static juce::Colour velocityColour (int velocity)
+{
+    static const juce::Colour stops[] = { juce::Colour (0xff7d5cf0), juce::Colour (0xff3a9cff), juce::Colour (0xff3fd068),
+                                          juce::Colour (0xfff4c430), juce::Colour (0xffff8a2a), juce::Colour (0xffff453a) };
+    const auto t = juce::jlimit (0.0f, 1.0f, (float) velocity / 127.0f) * (float) (std::size (stops) - 1);
+    const auto i = juce::jmin ((int) t, (int) std::size (stops) - 2);
+    return stops[i].interpolatedWith (stops[i + 1], t - (float) i);
+}
+
 void PianoRoll::paint (juce::Graphics& g)
 {
-    g.fillAll (theme::white);
+    g.fillAll (theme::background);
 
     const auto w = (float) getWidth();
     const auto h = (float) getHeight();
@@ -891,8 +901,8 @@ void PianoRoll::paint (juce::Graphics& g)
     const auto lowPitch = yToPitch (h);
     const auto highPitch = yToPitch (rulerHeight);
     const auto gridArea = juce::Rectangle<float> (keyWidth, rulerHeight, w - keyWidth, h - rulerHeight);
-    const juce::Colour blackRow { 0xfffbf3f6 };
-    const juce::Colour barLine { 0xff8a7d84 };
+    const juce::Colour whiteRow { 0xff242427 };
+    const juce::Colour blackRow { 0xff1c1c1e };
 
     {
         juce::Graphics::ScopedSaveState state (g);
@@ -901,12 +911,9 @@ void PianoRoll::paint (juce::Graphics& g)
         for (int p = lowPitch; p <= highPitch; ++p)
         {
             const auto y = pitchToY (p);
-            if (isBlackKey (p))
-            {
-                g.setColour (blackRow);
-                g.fillRect (keyWidth, y, w - keyWidth, rowH);
-            }
-            g.setColour (p % 12 == 0 ? theme::lineMid : theme::line);
+            g.setColour (isBlackKey (p) ? blackRow : whiteRow);
+            g.fillRect (keyWidth, y, w - keyWidth, rowH);
+            g.setColour (p % 12 == 0 ? theme::lineStrong : theme::separator);
             g.fillRect (keyWidth, y + rowH - 1.0f, w - keyWidth, 1.0f);
         }
 
@@ -917,24 +924,19 @@ void PianoRoll::paint (juce::Graphics& g)
         {
             const auto isBeat = std::abs (beat - std::round (beat)) < 1.0e-6;
             const auto isBar = isBeat && ((int) std::round (beat)) % 4 == 0;
-            g.setColour (isBar ? barLine : isBeat ? theme::lineMid : theme::line);
-            g.fillRect (beatToX (beat), rulerHeight, isBar ? 1.5f : 1.0f, h);
+            g.setColour (isBar ? theme::lineStrong : isBeat ? theme::lineMid : theme::line);
+            g.fillRect (beatToX (beat), rulerHeight, 1.0f, h);
         }
 
-        // 클립 끝 바깥은 흐리게
+        // 클립 끝 바깥은 어둡게
         const auto endX = beatToX (clipLength());
         if (endX < w)
         {
-            g.setColour (theme::blush.withAlpha (0.85f));
+            g.setColour (juce::Colours::black.withAlpha (0.45f));
             g.fillRect (endX, rulerHeight, w - endX, h);
-            g.setColour (theme::ink);
-            g.fillRect (endX - 1.0f, rulerHeight, 2.0f, h);
+            g.setColour (theme::textDim);
+            g.fillRect (endX - 0.5f, rulerHeight, 1.0f, h);
         }
-
-        auto noteColour = theme::pink;
-        if (auto* clip = session_.selectedClip())
-            if (auto* t = clip->getTrack())
-                noteColour = t->getColour();
 
         for (auto* n : noteArray())
         {
@@ -944,107 +946,94 @@ void PianoRoll::paint (juce::Graphics& g)
 
             const auto selected = selection_.count (n) > 0;
             const auto velocity = (float) n->getVelocity() / 127.0f;
-            auto c = selected ? theme::lime : noteColour;
-            c = c.interpolatedWith (theme::white, 0.5f * (1.0f - velocity)); // 세기는 진하기로
-            if (n == hovered_ && ! selected)
-                c = c.interpolatedWith (theme::lime, 0.35f);
-
-            const auto corner = juce::jmin (4.0f, b.getHeight() * 0.3f);
+            auto c = velocityColour (n->getVelocity());
             if (selected)
-            {
-                g.setColour (theme::ink);
-                g.fillRoundedRectangle (b.translated (2.0f, 2.0f), corner);
-            }
+                c = c.interpolatedWith (juce::Colours::white, 0.55f);
+            else if (n == hovered_)
+                c = c.brighter (0.25f);
+
+            const auto corner = juce::jmin (3.0f, b.getHeight() * 0.3f);
             g.setColour (c);
             g.fillRoundedRectangle (b, corner);
 
             // Velocity 모드: 노트 안에 세기 막대
             if (mode_ == Mode::velocity && b.getWidth() > 6.0f)
             {
-                g.setColour (theme::ink.withAlpha (0.75f));
+                g.setColour (juce::Colours::black.withAlpha (0.7f));
                 g.fillRect (b.getX() + 3.0f, b.getBottom() - 4.0f, (b.getWidth() - 6.0f) * velocity, 2.0f);
             }
 
-            g.setColour (theme::ink);
-            g.drawRoundedRectangle (b, corner, selected ? 2.0f : 1.5f);
+            g.setColour (selected ? juce::Colours::white : juce::Colours::black.withAlpha (0.55f));
+            g.drawRoundedRectangle (b, corner, selected ? 1.5f : 1.0f);
         }
 
         if (drag_ == Drag::velocity && moved_ && dragNote_ != nullptr && exists (dragNote_))
         {
             const auto b = noteBounds (*dragNote_);
             const auto label = juce::Rectangle<float> (b.getX(), b.getY() - 22.0f, 44.0f, 18.0f);
-            theme::drawCard (g, label, theme::ink, 9.0f, {});
-            g.setColour (theme::lime);
-            g.setFont (theme::pixel (11.0f, true));
+            theme::drawCard (g, label, theme::raised, 5.0f);
+            g.setColour (theme::text);
+            g.setFont (theme::small (11.0f, true));
             g.drawText (juce::String (dragNote_->getVelocity()), label, juce::Justification::centred);
         }
 
         if (! marquee_.isEmpty())
         {
-            g.setColour (theme::lime.withAlpha (0.25f));
+            g.setColour (theme::blue.withAlpha (0.18f));
             g.fillRect (marquee_);
-            g.setColour (theme::ink);
-            const float dashes[] = { 5.0f, 4.0f };
-            g.drawDashedLine ({ marquee_.getTopLeft(), marquee_.getTopRight() }, dashes, 2, 1.5f);
-            g.drawDashedLine ({ marquee_.getBottomLeft(), marquee_.getBottomRight() }, dashes, 2, 1.5f);
-            g.drawDashedLine ({ marquee_.getTopLeft(), marquee_.getBottomLeft() }, dashes, 2, 1.5f);
-            g.drawDashedLine ({ marquee_.getTopRight(), marquee_.getBottomRight() }, dashes, 2, 1.5f);
+            g.setColour (theme::blue);
+            g.drawRect (marquee_, 1.0f);
         }
 
-        g.setColour (theme::pink);
-        g.fillRect (beatToX (localPlayhead()) - 1.0f, rulerHeight, 2.0f, h);
+        g.setColour (theme::playhead);
+        g.fillRect (beatToX (localPlayhead()) - 0.5f, rulerHeight, 1.0f, h);
     }
 
-    // 눈금자 (Tracks 화면과 같은 루프 구간·재생 위치)
+    // 눈금자 (Tracks 화면과 같은 사이클 구간·재생 위치)
     {
         juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (juce::Rectangle<float> (keyWidth, 0.0f, w - keyWidth, rulerHeight).toNearestInt());
-        g.setColour (theme::white);
+        g.setColour (theme::surface);
         g.fillRect (keyWidth, 0.0f, w - keyWidth, rulerHeight);
 
         if (session_.loopEnabled())
         {
             const auto a = beatToX (session_.loopStartBeat() - clipStart());
             const auto b = beatToX (session_.loopEndBeat() - clipStart());
-            const auto r = juce::Rectangle<float> (a, 3.0f, b - a, 7.0f);
-            g.setColour (theme::lime);
-            g.fillRoundedRectangle (r, 3.5f);
-            g.setColour (theme::ink);
-            g.drawRoundedRectangle (r, 3.5f, 1.5f);
+            g.setColour (theme::yellow);
+            g.fillRoundedRectangle (juce::Rectangle<float> (a, 2.0f, b - a, 7.0f), 2.0f);
         }
 
-        g.setFont (theme::pixel (11.0f, true));
+        g.setFont (theme::small (11.0f, true));
         for (int bar = (int) std::floor (scrollBeats_ / 4.0); beatToX (bar * 4.0) < w; ++bar)
         {
             if (pixelsPerBeat_ * 4.0 < 36.0 && bar % 2 != 0)
                 continue;
             const auto x = beatToX (bar * 4.0);
             const auto absoluteBar = (int) std::floor ((clipStart() + bar * 4.0) / 4.0) + 1;
-            g.setColour (theme::ink);
-            g.fillRect (x, rulerHeight - 8.0f, 1.5f, 8.0f);
-            g.drawText (juce::String (absoluteBar), juce::Rectangle<float> (x + 4.0f, 10.0f, 40.0f, rulerHeight - 12.0f),
+            g.setColour (theme::textDim);
+            g.fillRect (x, rulerHeight - 7.0f, 1.0f, 7.0f);
+            g.drawText (juce::String (absoluteBar), juce::Rectangle<float> (x + 4.0f, 9.0f, 40.0f, rulerHeight - 11.0f),
                         juce::Justification::centredLeft);
         }
 
         const auto px = beatToX (localPlayhead());
         juce::Path tri;
         tri.addTriangle (px - 6.0f, rulerHeight - 11.0f, px + 6.0f, rulerHeight - 11.0f, px, rulerHeight - 1.0f);
-        g.setColour (theme::pink);
+        g.setColour (theme::playhead);
         g.fillPath (tri);
-        g.setColour (theme::ink);
-        g.strokePath (tri, juce::PathStrokeType (1.5f));
     }
 
-    g.setColour (theme::ink);
-    g.fillRect (0.0f, rulerHeight - 2.0f, w, 2.0f);
+    g.setColour (theme::separator);
+    g.fillRect (0.0f, rulerHeight - 1.0f, w, 1.0f);
 
-    // 왼쪽 건반
-    g.setColour (theme::white);
+    // 왼쪽 건반 (Logic처럼 실제 건반 모양)
+    g.setColour (juce::Colour (0xffdcdce0));
     g.fillRect (0.0f, rulerHeight, keyWidth, h - rulerHeight);
     {
         juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (juce::Rectangle<float> (0.0f, rulerHeight, keyWidth, h - rulerHeight).toNearestInt());
-        g.setFont (theme::pixel (juce::jmin (11.0f, rowH - 2.0f), true));
+        g.setFont (theme::small (juce::jmin (10.5f, rowH - 2.0f), true));
 
         for (int p = lowPitch; p <= highPitch; ++p)
         {
@@ -1052,38 +1041,38 @@ void PianoRoll::paint (juce::Graphics& g)
 
             if (p == previewPitch_)
             {
-                g.setColour (theme::pink);
+                g.setColour (theme::blue);
                 g.fillRect (0.0f, y, keyWidth, rowH);
             }
 
             if (isBlackKey (p))
             {
-                g.setColour (p == previewPitch_ ? theme::pink.darker (0.4f) : theme::ink);
+                g.setColour (p == previewPitch_ ? theme::blue.darker (0.4f) : juce::Colour (0xff1a1a1c));
                 g.fillRoundedRectangle (juce::Rectangle<float> (0.0f, y + 1.0f, keyWidth * 0.6f, rowH - 2.0f), 2.0f);
             }
             else if ((p % 12) == 4 || (p % 12) == 11 || (p % 12) == 0)
             {
-                g.setColour (theme::ink.withAlpha (0.35f));
+                g.setColour (juce::Colour (0xff8a8a90));
                 g.fillRect (0.0f, y + (p % 12 == 0 ? rowH - 1.0f : 0.0f), keyWidth, 1.0f);
             }
 
             if (p % 12 == 0 && rowH >= 10.0f)
             {
-                g.setColour (theme::ink);
+                g.setColour (juce::Colour (0xff3a3a3e));
                 g.drawText (juce::MidiMessage::getMidiNoteName (p, true, true, 3),
                             juce::Rectangle<float> (0.0f, y, keyWidth - 5.0f, rowH), juce::Justification::centredRight);
             }
         }
     }
 
-    g.setColour (theme::white);
-    g.fillRect (0.0f, 0.0f, keyWidth - 2.0f, rulerHeight - 2.0f);
-    g.setColour (theme::ink);
-    g.fillRect (keyWidth - 2.0f, 0.0f, 2.0f, h);
+    g.setColour (theme::surface);
+    g.fillRect (0.0f, 0.0f, keyWidth - 1.0f, rulerHeight - 1.0f);
+    g.setColour (theme::separator);
+    g.fillRect (keyWidth - 1.0f, 0.0f, 1.0f, h);
 
     if (list() == nullptr)
     {
-        g.setColour (theme::mute);
+        g.setColour (theme::textDim);
         g.setFont (theme::font (15.0f));
         g.drawFittedText (u8 ("트랙의 클립을 누르면 여기서 편집할 수 있어요.\n빈 곳을 두 번 누르면 새 클립이 생겨요."),
                           getLocalBounds().withTrimmedLeft ((int) keyWidth).withTrimmedTop ((int) rulerHeight).reduced (20),

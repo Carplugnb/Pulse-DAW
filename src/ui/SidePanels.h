@@ -30,7 +30,7 @@ public:
         addAndMakeVisible (list_);
         list_.setModel (this);
         list_.setRowHeight (52);
-        list_.setColour (juce::ListBox::backgroundColourId, theme::white);
+        list_.setColour (juce::ListBox::backgroundColourId, theme::surface);
         list_.setOutlineThickness (0);
         rebuildRows();
     }
@@ -92,9 +92,10 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (theme::white);
-        g.setColour (theme::ink);
-        g.fillRect (getWidth() - 2, 0, 2, getHeight());
+        g.fillAll (theme::surface);
+        g.setColour (theme::separator);
+        g.fillRect (getWidth() - 1, 0, 1, getHeight());
+        g.setColour (theme::text);
         g.setFont (theme::font (17.0f, true));
         g.drawText (juce::String::fromUTF8 ("브라우저"), getLocalBounds().reduced (14, 0).removeFromTop (42), juce::Justification::centredLeft);
     }
@@ -333,31 +334,38 @@ private:
         const auto& r = rows_[(size_t) index];
         if (r.header)
         {
-            g.setColour (theme::mute);
-            g.setFont (theme::font (12.5f, true));
-            g.drawText (r.title, 4, height - 22, width - 8, 18, juce::Justification::bottomLeft);
+            g.setColour (theme::textDim);
+            g.setFont (theme::font (12.0f, true));
+            g.drawText (r.title.toUpperCase(), 6, height - 22, width - 12, 18, juce::Justification::bottomLeft);
             return;
         }
 
-        auto area = juce::Rectangle<int> (width, height).reduced (2, 3).withTrimmedRight (3).withTrimmedBottom (2);
-        const auto hovered = index == hoverRow_;
-        theme::drawCard (g, area.toFloat(), hovered ? theme::lime : theme::white, 10.0f, { 0.0f, hovered ? 3.0f : 0.0f });
+        // Logic 목록: 평평한 줄 + 아래 구분선, 고른 줄은 밝게
+        auto area = juce::Rectangle<int> (width, height);
+        if (index == hoverRow_)
+        {
+            g.setColour (theme::raised);
+            g.fillRoundedRectangle (area.reduced (2, 1).toFloat(), 6.0f);
+        }
+        g.setColour (theme::separator);
+        g.fillRect (area.removeFromBottom (1).withTrimmedLeft (12));
 
         auto text = area.reduced (12, 6);
         if (r.addTrack != nullptr)
         {
-            const auto plus = text.removeFromRight (30).toFloat().withSizeKeepingCentre (26.0f, 26.0f);
-            theme::drawCard (g, plus, theme::white, 13.0f, {});
-            g.setColour (theme::ink);
-            g.fillRect (plus.withSizeKeepingCentre (12.0f, 2.0f));
-            g.fillRect (plus.withSizeKeepingCentre (2.0f, 12.0f));
+            const auto plus = text.removeFromRight (30).toFloat().withSizeKeepingCentre (24.0f, 24.0f);
+            g.setColour (theme::textDim);
+            g.drawEllipse (plus.reduced (0.75f), 1.5f);
+            g.setColour (theme::text);
+            g.fillRect (plus.withSizeKeepingCentre (10.0f, 1.5f));
+            g.fillRect (plus.withSizeKeepingCentre (1.5f, 10.0f));
         }
 
-        g.setColour (theme::ink);
+        g.setColour (theme::text);
         g.setFont (theme::font (15.0f, true));
         g.drawText (r.title, text.removeFromTop (text.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
-        g.setColour (theme::mute);
-        g.setFont (theme::pixel (10.0f));
+        g.setColour (theme::textDim);
+        g.setFont (theme::small (11.0f));
         g.drawText (r.subtitle, text, juce::Justification::topLeft, true);
     }
 
@@ -455,24 +463,25 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (theme::white);
-        g.setColour (theme::ink);
-        g.fillRect (getWidth() - 2, 0, 2, getHeight());
+        g.fillAll (theme::surface);
+        g.setColour (theme::separator);
+        g.fillRect (getWidth() - 1, 0, 1, getHeight());
 
+        g.setColour (theme::text);
         g.setFont (theme::font (17.0f, true));
         g.drawText (juce::String::fromUTF8 ("인스펙터"), getLocalBounds().reduced (14, 0).removeFromTop (42), juce::Justification::centredLeft);
 
         const auto label = [&] (juce::Rectangle<int> r, const char* text)
         {
-            g.setColour (theme::mute);
-            g.setFont (theme::font (12.5f, true));
-            g.drawText (juce::String::fromUTF8 (text), r, juce::Justification::bottomLeft);
+            g.setColour (theme::textDim);
+            g.setFont (theme::font (12.0f, true));
+            g.drawText (juce::String::fromUTF8 (text).toUpperCase(), r, juce::Justification::bottomLeft);
         };
 
         label (trackLabel_, "트랙");
         label (clipLabel_, "클립");
 
-        g.setColour (theme::ink);
+        g.setColour (theme::text);
         g.setFont (theme::font (13.0f));
         g.drawText (juce::String::fromUTF8 ("볼륨"), volume_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
         g.drawText (juce::String::fromUTF8 ("팬"), pan_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
@@ -483,8 +492,8 @@ public:
         if (clip != nullptr)
         {
             g.drawText (clip->getName(), info.removeFromTop (22), juce::Justification::centredLeft, true);
-            g.setFont (theme::pixel (11.0f));
-            g.setColour (theme::mute);
+            g.setFont (theme::small (11.0f));
+            g.setColour (theme::textDim);
             g.drawText ("BAR " + juce::String (session_.clipStartBeat (*clip) / 4.0 + 1.0, 2) + "  LEN "
                             + juce::String (session_.clipLengthBeats (*clip) / 4.0, 2) + " BAR  NOTES "
                             + juce::String (clip->getSequence().getNumNotes()),
@@ -492,11 +501,11 @@ public:
         }
         else
         {
-            g.setColour (theme::mute);
+            g.setColour (theme::textDim);
             g.setFont (theme::font (13.0f));
             g.drawText (juce::String::fromUTF8 ("클립을 고르면 여기서 바꿀 수 있어요."), clipInfo_, juce::Justification::centredLeft, true);
         }
-        g.setColour (theme::ink);
+        g.setColour (theme::text);
         g.setFont (theme::font (12.5f));
         g.drawText (juce::String::fromUTF8 ("음 옮기기"), transposeLabel_, juce::Justification::centredLeft);
         g.drawText (juce::String::fromUTF8 ("길이"), lengthLabel_, juce::Justification::centredLeft);

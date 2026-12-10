@@ -36,10 +36,9 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (theme::blush);
-        g.setColour (theme::ink);
-        g.drawRect (keyboard_.getBounds().expanded (2), 2);
-        g.setFont (theme::pixel (13.0f, true));
+        g.fillAll (theme::surface);
+        g.setColour (theme::text);
+        g.setFont (theme::small (13.0f, true));
         g.drawText (juce::MidiMessage::getMidiNoteName (lowestKey_, true, true, 3),
                     labelArea_, juce::Justification::centred);
     }

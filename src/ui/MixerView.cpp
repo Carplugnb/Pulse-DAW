@@ -69,9 +69,9 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
         }
 
         mute_.setColour (juce::TextButton::buttonOnColourId, theme::muteOn);
-        mute_.setColour (juce::TextButton::textColourOnId, theme::ink);
+        mute_.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
         solo_.setColour (juce::TextButton::buttonOnColourId, theme::soloOn);
-        solo_.setColour (juce::TextButton::textColourOnId, theme::ink);
+        solo_.setColour (juce::TextButton::textColourOnId, theme::onSelected);
         mute_.onClick = [this] { if (auto* tr = track()) session_.setMute (*tr, ! tr->isMuted (false)); refresh(); };
         solo_.onClick = [this] { if (auto* tr = track()) session_.setSolo (*tr, ! tr->isSolo (false)); refresh(); };
     }
@@ -106,7 +106,7 @@ void ChannelStrip::refresh()
         p = session_.pan (*tr);
         mute_.setToggleState (tr->isMuted (false), juce::dontSendNotification);
         solo_.setToggleState (tr->isSolo (false), juce::dontSendNotification);
-        fader_.setColour (juce::Slider::trackColourId, tr->getColour());
+        fader_.setColour (juce::Slider::trackColourId, theme::textDim);
     }
     else
     {
@@ -134,24 +134,18 @@ void ChannelStrip::paint (juce::Graphics& g)
     auto* tr = track();
     const auto selected = tr != nullptr && session_.selectedTrack() == tr;
 
-    // 홈페이지 카드: 흰 바탕 + 검은 테두리 + 딱딱한 그림자 (선택되면 분홍 그림자)
+    // Logic 채널 스트립: 짙은 회색 띠, 아래에 트랙 색 이름표 (선택되면 밝게)
     auto card = getLocalBounds().toFloat().reduced (4.0f).withTrimmedRight (4.0f).withTrimmedBottom (4.0f);
-    theme::drawCard (g, card, master_ ? theme::blush : theme::white, 12.0f, { 4.0f, 4.0f }, selected ? theme::pink : theme::ink);
+    theme::drawCard (g, card, selected ? theme::raised : theme::surface, 5.0f);
 
-    const auto colour = master_ ? theme::ink : (tr != nullptr ? tr->getColour() : theme::lineMid);
-    {
-        juce::Graphics::ScopedSaveState s (g);
-        g.reduceClipRegion (card.reduced (theme::border).toNearestInt());
-        g.setColour (colour);
-        g.fillRect (card.withHeight (8.0f));
-    }
-    g.setColour (theme::ink);
-    g.fillRect (card.getX(), card.getY() + 8.0f, card.getWidth(), 2.0f);
+    const auto colour = master_ ? theme::textDim : (tr != nullptr ? tr->getColour() : theme::lineMid);
+    const auto nameArea = card.withTop (card.getBottom() - 24.0f).reduced (3.0f, 2.0f);
+    theme::drawCard (g, nameArea, colour, 3.0f);
 
-    g.setColour (theme::ink);
-    g.setFont (theme::font (13.0f, true));
-    const auto name = master_ ? juce::String ("Master") : (tr != nullptr ? tr->getName() : juce::String());
-    g.drawFittedText (name, card.toNearestInt().reduced (6, 0).withTop ((int) card.getBottom() - 26), juce::Justification::centred, 1, 0.7f);
+    g.setColour (juce::Colours::black.withAlpha (0.85f));
+    g.setFont (theme::font (12.5f, true));
+    const auto name = master_ ? juce::String ("Stereo Out") : (tr != nullptr ? tr->getName() : juce::String());
+    g.drawFittedText (name, nameArea.toNearestInt().reduced (4, 0), juce::Justification::centred, 1, 0.7f);
 }
 
 void ChannelStrip::resized()
@@ -245,9 +239,9 @@ void MixerView::timerCallback()
 
 void MixerView::paint (juce::Graphics& g)
 {
-    g.fillAll (theme::blush);
-    g.setColour (theme::ink);
-    g.fillRect (getWidth() - stripWidth - 10, 10, 2, getHeight() - 20);
+    g.fillAll (theme::background);
+    g.setColour (theme::separator);
+    g.fillRect (getWidth() - stripWidth - 9, 6, 1, getHeight() - 12);
 }
 
 void MixerView::resized()

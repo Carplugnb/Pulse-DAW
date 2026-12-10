@@ -83,21 +83,22 @@ public:
         if (param_ == nullptr)
             return;
 
-        g.setColour (theme::ink);
+        g.setColour (theme::text);
         g.setFont (theme::font (11.5f, true));
         auto r = getLocalBounds();
 
         if (horizontal_)
         {
             g.drawFittedText (name_, r.removeFromLeft (getWidth() * 2 / 5).reduced (4, 0), juce::Justification::centredLeft, 1, 0.7f);
-            g.setFont (theme::pixel (11.0f));
+            g.setColour (theme::textDim);
+            g.setFont (theme::small (11.0f));
             g.drawText (param_->getCurrentValueAsString(), r.removeFromRight (70).reduced (4, 0), juce::Justification::centredRight);
         }
         else
         {
             g.drawFittedText (name_, r.removeFromBottom (28).removeFromTop (14), juce::Justification::centred, 1, 0.6f);
-            g.setColour (theme::mute);
-            g.setFont (theme::pixel (10.0f));
+            g.setColour (theme::textDim);
+            g.setFont (theme::small (10.5f));
             g.drawFittedText (param_->getCurrentValueAsString(), getLocalBounds().removeFromBottom (14), juce::Justification::centred, 1, 0.6f);
         }
     }
@@ -130,6 +131,18 @@ private:
     juce::String name_;
     bool horizontal_ = false;
 };
+
+/** 떠 있는 창의 판: 짙은 바탕, 머리줄, 맨 위 색 띠. */
+inline void paintOverlayCard (juce::Graphics& g, juce::Rectangle<int> card, int headerHeight, juce::Colour colour)
+{
+    theme::drawCard (g, card.toFloat(), theme::surface, 10.0f, theme::raisedHi);
+    juce::Graphics::ScopedSaveState s (g);
+    g.reduceClipRegion (card.reduced (1));
+    g.setColour (theme::raised);
+    g.fillRect (card.withHeight (headerHeight));
+    g.setColour (colour);
+    g.fillRect (card.withHeight (3));
+}
 
 /** 화면 전체를 덮는 창 (플러그인 편집 등). 닫을 때 onClose를 부른다. */
 class OverlayBase : public juce::Component
@@ -197,17 +210,10 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colours::black.withAlpha (0.55f));
-        theme::drawCard (g, card_.toFloat(), theme::white, 14.0f, { 10.0f, 10.0f }, theme::pink);
-        {
-            juce::Graphics::ScopedSaveState s (g);
-            g.reduceClipRegion (card_.reduced (2));
-            g.setColour (colour_);
-            g.fillRect (card_.withHeight (headerHeight));
-        }
-        g.setColour (theme::ink);
-        g.fillRect (card_.getX(), card_.getY() + headerHeight, card_.getWidth(), 2);
-        g.setFont (theme::font (18.0f, true));
+        g.fillAll (juce::Colours::black.withAlpha (0.6f));
+        paintOverlayCard (g, card_, headerHeight, colour_);
+        g.setColour (theme::text);
+        g.setFont (theme::font (17.0f, true));
         g.drawText (name_, card_.withHeight (headerHeight).reduced (18, 0).withTrimmedRight (50), juce::Justification::centredLeft);
     }
 
@@ -277,18 +283,10 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colours::black.withAlpha (0.55f));
-        theme::drawCard (g, card_.toFloat(), theme::white, 14.0f, { 10.0f, 10.0f }, theme::pink);
-        auto head = card_.toFloat().withHeight (48.0f).reduced (2.0f, 2.0f);
-        {
-            juce::Graphics::ScopedSaveState s (g);
-            g.reduceClipRegion (card_.reduced (2));
-            g.setColour (colour_);
-            g.fillRect (head);
-        }
-        g.setColour (theme::ink);
-        g.fillRect (card_.getX(), card_.getY() + 48, card_.getWidth(), 2);
-        g.setFont (theme::font (18.0f, true));
+        g.fillAll (juce::Colours::black.withAlpha (0.6f));
+        paintOverlayCard (g, card_, 48, colour_);
+        g.setColour (theme::text);
+        g.setFont (theme::font (17.0f, true));
         g.drawText (name_, card_.withHeight (48).reduced (18, 0), juce::Justification::centredLeft);
     }
 
@@ -398,22 +396,23 @@ public:
         const auto enabled = p != nullptr && p->isEnabled();
         auto card = getLocalBounds().toFloat().reduced (2.0f).withTrimmedRight (5.0f).withTrimmedBottom (5.0f);
 
-        theme::drawCard (g, card, enabled ? theme::white : theme::blush, 12.0f, { 5.0f, 5.0f });
-
+        // Logic 플러그인 타일: 짙은 판 + 머리줄, 맨 위에 가는 색 띠 (악기는 트랙 색, 꺼지면 회색)
+        theme::drawCard (g, card, theme::surface, 6.0f, theme::raised);
         {
             juce::Graphics::ScopedSaveState s (g);
-            g.reduceClipRegion (card.reduced (2.0f).toNearestInt());
-            g.setColour (instrument_ && t != nullptr ? t->getColour() : (enabled ? theme::lime : theme::line));
+            g.reduceClipRegion (card.toNearestInt());
+            g.setColour (theme::raised);
             g.fillRect (card.withHeight (headerHeight));
+            g.setColour (! enabled ? theme::textDim : (instrument_ && t != nullptr ? t->getColour() : theme::blue));
+            g.fillRect (card.withHeight (3.0f));
         }
-        g.setColour (theme::ink);
-        g.fillRect (card.getX(), card.getY() + headerHeight, card.getWidth(), 2.0f);
 
+        g.setColour (enabled ? theme::text : theme::textDim);
         g.setFont (theme::font (14.0f, true));
         g.drawFittedText (name_, card.toNearestInt().withHeight ((int) headerHeight).reduced (10, 0).withTrimmedRight (40),
                           juce::Justification::centredLeft, 1, 0.7f);
-        g.setColour (theme::mute);
-        g.setFont (theme::pixel (10.0f));
+        g.setColour (theme::textDim);
+        g.setFont (theme::small (10.5f));
         g.drawText (instrument_ ? juce::String::fromUTF8 ("INSTRUMENT · ") + source_ : source_.toUpperCase(),
                     card.toNearestInt().withTop ((int) card.getY() + (int) headerHeight + 4).withHeight (14).reduced (10, 0),
                     juce::Justification::centredLeft, true);
@@ -564,10 +563,10 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (theme::blush);
+        g.fillAll (theme::background);
         if (session_.selectedTrack() == nullptr)
         {
-            g.setColour (theme::mute);
+            g.setColour (theme::textDim);
             g.setFont (theme::font (15.0f));
             g.drawText (juce::String::fromUTF8 ("트랙을 고르면 악기와 이펙트가 여기 보여요."), getLocalBounds(), juce::Justification::centred);
         }

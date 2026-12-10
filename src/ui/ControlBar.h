@@ -19,9 +19,9 @@ public:
         bpm_.setRange (40.0, 300.0, 1.0);
         bpm_.setTextValueSuffix (" BPM");
         bpm_.setWantsKeyboardFocus (false);
-        bpm_.setColour (juce::Slider::textBoxTextColourId, theme::white);
-        bpm_.setColour (juce::Slider::backgroundColourId, juce::Colour (0xff2a2530));
-        bpm_.setColour (juce::Slider::trackColourId, theme::pink.withAlpha (0.55f));
+        bpm_.setColour (juce::Slider::textBoxTextColourId, theme::lcdText);
+        bpm_.setColour (juce::Slider::backgroundColourId, juce::Colour (0xff1d1d20));
+        bpm_.setColour (juce::Slider::trackColourId, juce::Colour (0xff2b2b30));
         bpm_.setVelocityBasedMode (false);
         bpm_.setMouseDragSensitivity (400);
         bpm_.onDragStart = [this] { session_.undoManager().beginNewTransaction ("Tempo"); };
@@ -48,19 +48,23 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // 홈페이지 카드처럼: 검은 LCD + 딱딱한 그림자
-        auto r = getLocalBounds().toFloat().withTrimmedBottom (theme::shadow);
-        theme::drawCard (g, r, theme::ink, 12.0f, { 0.0f, theme::shadow });
+        // Logic LCD: 검은 판 위에 흰 숫자, 작은 단위 글자
+        theme::drawCard (g, getLocalBounds().toFloat(), theme::lcd, 7.0f, juce::Colour (0xff2a2a2e));
 
-        auto text = getLocalBounds().withTrimmedBottom ((int) theme::shadow).withTrimmedRight (bpm_.getWidth() + 8);
-        g.setColour (theme::white);
-        g.setFont (theme::display (juce::jmin (20.0f, getHeight() * 0.42f)));
-        g.drawText (position_, text, juce::Justification::centred);
+        auto text = getLocalBounds().withTrimmedRight (bpm_.getWidth() + 8);
+        const auto h = (float) getHeight();
+        auto label = text.removeFromBottom ((int) (h * 0.3f));
+        g.setColour (theme::lcdText);
+        g.setFont (theme::display (juce::jmin (22.0f, h * 0.48f)));
+        g.drawText (position_, text.withTrimmedTop ((int) (h * 0.08f)), juce::Justification::centredBottom);
+        g.setColour (theme::textDim);
+        g.setFont (theme::small (juce::jmin (10.0f, h * 0.22f)));
+        g.drawText ("BAR    BEAT    DIV", label, juce::Justification::centredTop);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().withTrimmedBottom ((int) theme::shadow).reduced (7);
+        auto r = getLocalBounds().reduced (6);
         bpm_.setBounds (r.removeFromRight (juce::jmin (110, getWidth() / 2)));
     }
 
@@ -94,6 +98,7 @@ public:
         settings_.onClick = [this] { if (onSettings) onSettings(); };
 
         play_.setTintOnly (true);
+        cycle_.setOnColours (theme::yellow, theme::onSelected);
         menu_.setTooltip (juce::String::fromUTF8 ("프로젝트 (Ctrl+O)"));
         undo_.setTooltip (juce::String::fromUTF8 ("되돌리기 (Ctrl+Z)"));
         redo_.setTooltip (juce::String::fromUTF8 ("다시 실행 (Ctrl+Shift+Z)"));
@@ -119,10 +124,10 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // 홈페이지 위쪽 메뉴: 분홍 바탕 + 2px 검은 선
-        g.fillAll (theme::pink);
-        g.setColour (theme::ink);
-        g.fillRect (0, getHeight() - 2, getWidth(), 2);
+        // Logic 컨트롤 막대: 짙은 회색 + 아래 경계선
+        g.fillAll (theme::surface);
+        g.setColour (theme::separator);
+        g.fillRect (0, getHeight() - 1, getWidth(), 1);
     }
 
     void resized() override

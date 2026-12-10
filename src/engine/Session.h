@@ -20,11 +20,11 @@ enum class InstrumentPreset
 juce::String presetName (InstrumentPreset);
 constexpr int numPresets = 5;
 
-/** 새 트랙에 차례대로 주는 색 (Semanti 포인트 컬러 #f1055a 부터). */
+/** 새 트랙에 차례대로 주는 색 (Logic의 리전 색 팔레트와 비슷하게, MIDI 기본색 초록부터). */
 inline juce::Colour trackPaletteColour (int index)
 {
-    static const juce::uint32 palette[] = { 0xfff1055a, 0xffff7a45, 0xffffc53d, 0xff36cfc9,
-                                            0xff597ef7, 0xff9254de, 0xffff5cc6, 0xff73d13d };
+    static const juce::uint32 palette[] = { 0xff4fc15a, 0xff3f9de0, 0xffe6b631, 0xff2fc2c0,
+                                            0xffe0743a, 0xff9a6ae0, 0xffe05a8a, 0xff9fc23c };
     return juce::Colour (palette[(size_t) juce::jmax (0, index) % std::size (palette)]);
 }
 

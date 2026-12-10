@@ -155,7 +155,7 @@ void MainComponent::showAudioSettings()
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned (selector);
     options.dialogTitle = juce::String::fromUTF8 ("오디오 설정");
-    options.dialogBackgroundColour = theme::white;
+    options.dialogBackgroundColour = theme::surface;
     options.useNativeTitleBar = true;
     options.resizable = false;
     options.launchAsync();
@@ -269,17 +269,19 @@ void MainComponent::resized()
 
 void MainComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (theme::white);
+    g.fillAll (theme::background);
 
     if (panel_ != Panel::none)
     {
+        // Logic의 크기 조절 손잡이: 얇은 막대 + 가운데 작은 손잡이
         auto handle = handleArea();
-        g.setColour (theme::pink);
+        g.setColour (theme::surface);
         g.fillRect (handle);
-        g.setColour (theme::ink);
-        g.fillRect (handle.removeFromTop (2));
-        g.fillRect (handle.removeFromBottom (2));
-        g.fillRoundedRectangle (handleArea().toFloat().withSizeKeepingCentre (48.0f, 4.0f), 2.0f);
+        g.setColour (theme::separator);
+        g.fillRect (handle.removeFromTop (1));
+        g.fillRect (handle.removeFromBottom (1));
+        g.setColour (theme::textDim);
+        g.fillRoundedRectangle (handleArea().toFloat().withSizeKeepingCentre (40.0f, 4.0f), 2.0f);
     }
 }
 
