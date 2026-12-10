@@ -36,6 +36,9 @@
   - 프리셋이 있는 악기는 타일에서 바로 프로그램을 고르고, '화면'으로 플러그인 자체 화면을 연다
     (화면 크기에 맞게 줄여서 보여 줌, 폰 가로에서도 잘리지 않음)
 - **브라우저**: 악기(4OSC 프리셋 5종 + 오픈소스 신스, 탭 = 지금 트랙에 / + = 새 트랙) · 이펙트 35종(분야별)
+- **VST3 브리지**: 플러그인을 별도 프로세스(PocketDAWBridge)에서 띄우고 공유 메모리로 오디오를 주고받는다.
+  브라우저에서 폴더를 검사하면 찾은 VST3로 트랙·악기·이펙트를 넣을 수 있고, 파라미터·프로그램·상태 저장·
+  플러그인 자체 창이 된다. 플러그인이 죽어도 DAW는 살아 있고 그 트랙만 조용해진다. 아래 "플러그인 브리지" 참고
 - **내장 오픈소스 신스**: **Dexed** (DX7 FM 신스, GPLv3) — 프리셋 32개, 파라미터 184개 전부 엔진에 연결,
   자체 화면 그대로. VST3로 따로 빌드하지 않고 앱 안에 컴파일해서 arm64에서 바로 돈다
 - **인스펙터**: 트랙 이름·색·볼륨·팬, 클립 정보·음 옮기기(±1, ±12)·길이 조절
@@ -79,12 +82,13 @@ cmake --build build
 ## 자동 테스트
 
 ```
-build/PocketDAW_artefacts/Release/PocketDAW --selftest   # 엔진·프로젝트·이펙트·내장 신스 (77개 항목)
-build/PocketDAW_artefacts/Release/PocketDAW --uitest     # 화면 조작 (78개 항목) + 화면 크기별 캡처
+build/PocketDAW_artefacts/Release/PocketDAW --selftest   # 엔진·프로젝트·이펙트·내장 신스·브리지 (94개 항목)
+build/PocketDAW_artefacts/Release/PocketDAW --uitest     # 화면 조작 (82개 항목) + 화면 크기별 캡처
 ```
 
 - `--selftest`: 데모 렌더링(길이·음량·박자마다 소리), 뮤트·솔로, 프리셋, 내장 이펙트 35종 각각 렌더링,
-  이펙트 체인 순서·우회, Dexed(소리·프로그램·자체 화면·악기 바꾸기와 되돌리기), 클립 편집·자르기와 되돌리기, 템포 변경, 저장·불러오기(한글 이름·이펙트 포함),
+  이펙트 체인 순서·우회, Dexed(소리·프로그램·자체 화면·악기 바꾸기와 되돌리기),
+  브리지(폴더 검사·소리·파라미터·프로그램·플러그인 창·저장/불러오기·브리지 프로세스가 죽었을 때), 클립 편집·자르기와 되돌리기, 템포 변경, 저장·불러오기(한글 이름·이펙트 포함),
   종료 시 자동 저장을 확인한다.
 - `--uitest`: 마우스·터치(탭, 길게 누르기, 드래그, 핀치)·키보드 조작을 흉내 내서 결과를 확인하고,
   데스크톱·태블릿·폰 크기의 화면을 `uitest-output/` 에 PNG로 남긴다.
@@ -121,6 +125,7 @@ src/
   input/PointerInput.h      마우스·터치·펜 → 공통 제스처 (길게 누르기, 핀치, 휠)
   engine/PluginCatalog.h    내장 이펙트 목록
   plugins/BuiltIns.*        앱 안에 넣은 오픈소스 플러그인 목록 + 'PocketDAW' 플러그인 형식 (Tracktion에 외부 플러그인처럼 보임)
+  bridge/Bridge.*           플러그인 브리지 DAW 쪽: 런타임, 폴더 검사, 'Bridge' 형식, 브리지 너머의 플러그인
   ui/MainComponent.*        전체 배치 (Logic 배치), 단축키 분배
   ui/ControlBar.h           컨트롤 막대와 LCD
   ui/ViewBar.h              보기 막대
@@ -138,6 +143,8 @@ src/
   tests/                    자동 테스트
 resources/fonts/            Pretendard 글꼴과 라이선스
 third_party/dexed/          Dexed 소스 (바꾼 점은 POCKETDAW_CHANGES.md)
+bridge/                     브리지 규약(Protocol.h)과 호스트 프로그램 PocketDAWBridge
+tests/plugin/               브리지 검사용 VST3 신스 PDTestSynth
 tools/gen_jucer.py          안드로이드용 PocketDAW.jucer 생성기
 ```
 
@@ -155,10 +162,39 @@ tools/gen_jucer.py          안드로이드용 PocketDAW.jucer 생성기
 - 내장 신스 소스는 앱과 같은 JUCE로 함께 컴파일한다 (JUCE가 두 벌 들어가지 않게). 자원 이름이 겹치지 않도록
   Dexed 자원은 `DexedBinaryData`로 따로 묶고, 안드로이드(Projucer)에서는 앱 BinaryData에 넣은 뒤 이름만 잇는다.
 
+## 플러그인 브리지
+
+```
+PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ PocketDAWBridge ──▶ VST3 플러그인
+          ◀──공유 메모리(블록마다 오디오·MIDI·파라미터)──
+```
+
+- 제어는 루프백 TCP 위의 메시지(ValueTree), 오디오는 두 프로세스가 같은 파일을 메모리에 매핑해서 주고받는다.
+  Wine 안의 Windows 프로그램도 리눅스 파일을 `Z:\...` 로 매핑하면 같은 메모리를 본다 (`bridge/Protocol.h`).
+- 블록마다 DAW가 요청 번호를 올리고 호스트가 처리한 뒤 같은 번호로 답한다. 실시간 재생 중에는 블록 길이 안에서만
+  기다리고, 늦으면 그 블록만 비운다 (다른 트랙은 끊기지 않음). 렌더링 때는 끝까지 기다린다.
+- 프로젝트에는 `bridge:<런타임>|<플러그인 경로>`로 저장된다. 다시 열면 새 브리지 프로세스가 상태를 되살린다.
+
+런타임 (어떻게 호스트를 띄우는가):
+
+| 런타임 | 플랫폼 | 호스트 | 상태 |
+|---|---|---|---|
+| `native` | 리눅스·맥·윈도우 | 앱 옆의 `PocketDAWBridge` | 동작 (자동 테스트) |
+| `wine` | 리눅스 | `wine PocketDAWBridge.exe` | Windows VST3용 |
+| `wine` | 안드로이드 | Wine + Box64/FEX 런타임 | 준비 중 (런타임을 앱에 붙이는 작업이 남음) |
+
+- `PocketDAWBridge.exe`는 JUCE 9가 MinGW를 지원하지 않아 Windows(MSVC)에서 빌드한다.
+  GitHub Actions(`.github/workflows/bridge-windows.yml`)가 `bridge/`나 `tests/plugin/`이 바뀔 때마다 빌드해서
+  `pocketdaw-bridge-windows` 아티팩트(브리지 exe + 검사용 PDTestSynth.vst3)로 올린다. 이 exe를 앱 실행 파일 옆에 둔다.
+- 환경 변수: `POCKETDAW_BRIDGE_HOST`(native 호스트 경로), `POCKETDAW_BRIDGE_EXE`(Windows 호스트 경로),
+  `POCKETDAW_WINE`(wine 경로), `POCKETDAW_BRIDGE_LOG`(호스트가 받은 명령·충돌을 적을 파일)
+- 컨테이너처럼 `/run/user/<uid>` 가 없는 환경에서는 Ubuntu의 Wine 9.0이 시작하자마자 죽는다. 그 폴더를 만들어 주면 된다.
+
 ## 플러그인 계획
 
 1. **내장 포팅**: 오픈소스 신스를 앱 안에 직접 컴파일해 넣는다. 에뮬레이션 없음. Dexed 완료, 다음 후보는 OB-Xd·Surge XT.
 2. **호환성 레이어**: Wine + FEX/Box64로 Windows VST3를 별도 프로세스에서 돌리고 공유 메모리로 오디오를 주고받는다 (yabridge 방식).
+   브리지(프로토콜·호스트·DAW 쪽)는 완료. 안드로이드용 Wine 런타임 연결이 남았다.
 3. **PC 브리지**: 위 둘로 안 되는 플러그인은 PC에서 돌리고 네트워크로 연결한다.
 
 ## 로드맵
@@ -169,7 +205,7 @@ tools/gen_jucer.py          안드로이드용 PocketDAW.jucer 생성기
 2. 안드로이드 실기기 빌드와 레이턴시 튜닝
 3. 오디오 트랙·녹음, 오토메이션, 이펙트 (엔진에 이미 있음, UI만 붙이면 됨)
 4. 오픈소스 신스 더 넣기 (OB-Xd, Surge XT)
-5. Wine 브리지
+5. 안드로이드에서 Wine + Box64 런타임으로 브리지 띄우기 (브리지 자체는 v0.5에 있음)
 6. PC 브리지
 
 ## 라이선스
