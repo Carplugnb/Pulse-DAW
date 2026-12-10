@@ -237,9 +237,7 @@ inline int runSelfTest()
         //======================================================================
         // 플러그인 브리지: 별도 프로세스의 VST3 (리눅스용 검사 신스 PDTestSynth)
         {
-            auto vst = juce::File (juce::SystemStats::getEnvironmentVariable ("POCKETDAW_TEST_VST3", {}));
-            if (vst == juce::File())
-                vst = bridge::executableFolder().getChildFile ("../../tests/plugin/PDTestSynth_artefacts/Release/VST3/PDTestSynth.vst3");
+            const auto vst = test::bridgeTestPlugin();
 
             const auto runtimeId = juce::SystemStats::getEnvironmentVariable ("POCKETDAW_TEST_RUNTIME", "native");
             const auto runtime = bridge::findRuntime (runtimeId);

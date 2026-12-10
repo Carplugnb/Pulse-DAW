@@ -4,6 +4,7 @@
 #include "../engine/PluginCatalog.h"
 #include "../engine/Session.h"
 #include "../plugins/BuiltIns.h"
+#include "../bridge/Bridge.h"
 #include "Icons.h"
 #include "Widgets.h"
 
@@ -163,6 +164,9 @@ inline bool hasNativeEditor (te::Plugin& p)
 
     if (auto* wrapped = dynamic_cast<WrappedProcessor*> (instance))
         return wrapped->inner().hasEditor();
+
+    if (auto* bridged = dynamic_cast<bridge::BridgedInstance*> (instance))
+        return bridged->remoteHasEditor();
 
     return instance->hasEditor();
 }
@@ -331,7 +335,8 @@ public:
         else if (auto id = builtInIdOf (p); id.isNotEmpty())
             source_ = findBuiltIn (id)->licence + juce::String::fromUTF8 (" · ") + findBuiltIn (id)->manufacturer;
         else if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&p))
-            source_ = ext->desc.pluginFormatName + juce::String::fromUTF8 (" · ") + ext->desc.manufacturerName;
+            source_ = (ext->desc.pluginFormatName == bridge::formatName ? juce::String::fromUTF8 ("VST3 브리지") : ext->desc.pluginFormatName)
+                      + juce::String::fromUTF8 (" · ") + ext->desc.manufacturerName;
 
         if (! session_.programNames (p).isEmpty())
         {
@@ -654,6 +659,12 @@ public:
 
         if (native)
         {
+            // 브리지 너머의 플러그인은 브리지 프로세스가 자기 창으로 띄운다 (Wine 창 등).
+            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p))
+                if (auto* bridged = dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()))
+                    if (bridged->showRemoteEditor())
+                        return;
+
             // 이미 떠 있는 화면을 먼저 닫아야 새로 만들 수 있다.
             onShowOverlay (nullptr);
             if (auto editor = createNativeEditor (*p))

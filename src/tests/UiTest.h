@@ -351,6 +351,49 @@ inline int runUiTest (const juce::File& outDir)
             }
         }
 
+        // 브리지: 브라우저에서 VST3 폴더 검사 → 트랙 추가 → 플러그인 창은 브리지 프로세스가 띄운다
+        {
+            const auto vst = test::bridgeTestPlugin();
+            const auto runtime = bridge::findRuntime ("native");
+            if (vst.exists() && runtime && runtime->isAvailable())
+            {
+                browser.showInstruments (true);
+                const auto result = browser.scanNow (*runtime, vst.getParentDirectory());
+                int row = -1;
+                for (int i = 0; i < browser.numRows(); ++i)
+                    if (! browser.row (i).header && browser.row (i).title == "PDTestSynth")
+                        row = i;
+                check (result.found.size() == 1 && row >= 0, "a scanned VST3 appears in the browser");
+
+                if (row >= 0)
+                {
+                    browser.row (row).addTrack();
+                    pump (400);
+                    auto* t = session.selectedTrack();
+                    check (t != nullptr && session.instrumentLabel (*t) == "PDTestSynth", "+ on a bridged VST3 adds a track with it");
+                    main->showPanel (MainComponent::Panel::plugins);
+                    pump (400);
+                    auto* tile = plugins.tile (0);
+                    check (tile != nullptr && tile->nativeButton().isVisible() && tile->programButton().isVisible(),
+                           "bridged tile has programs and a plug-in window button");
+                    snapshot ("04d-desktop-bridge");
+                    if (tile != nullptr)
+                    {
+                        tile->nativeButton().onClick();
+                        pump (200);
+                        check (main->overlay() == nullptr, "bridged plug-in window opens outside PocketDAW (no overlay)");
+                    }
+                    if (t != nullptr)
+                        session.deleteTrack (*t);
+                    pump (200);
+                }
+            }
+            else
+            {
+                check.note ("bridge UI test skipped");
+            }
+        }
+
         main->keyPressed (juce::KeyPress ('i'));
         check (main->currentSide() == MainComponent::Side::inspector, "I opens the inspector");
         session.select (tracks[0], dynamic_cast<te::MidiClip*> (tracks[0]->getClips().getFirst()));

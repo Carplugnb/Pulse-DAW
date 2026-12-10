@@ -4,6 +4,7 @@
 #include "../engine/PluginCatalog.h"
 #include "../engine/Session.h"
 #include "../plugins/BuiltIns.h"
+#include "../bridge/Bridge.h"
 #include "Widgets.h"
 
 namespace pd
@@ -34,8 +35,46 @@ public:
         rebuildRows();
     }
 
+    ~BrowserPanel() override
+    {
+        if (scanThread_ != nullptr)
+            scanThread_->stopThread (120000);
+    }
+
     /** 이펙트를 넣었을 때 (Plug-ins 영역을 열 수 있게). */
     std::function<void()> onEffectAdded;
+    /** 플러그인을 열지 못했을 때 보여 줄 말 (기본: 알림 창). */
+    std::function<void (const juce::String&)> onError;
+
+    /** 브리지 런타임으로 폴더를 검사한다. 끝날 때까지 기다린다 (테스트·작은 폴더용). */
+    bridge::ScanResult scanNow (const bridge::Runtime& r, const juce::File& folder)
+    {
+        auto result = bridge::scan (session_.engine(), r, folder);
+        lastScanMessage_ = scanSummary (result);
+        rebuildRows();
+        return result;
+    }
+
+    /** 뒤에서 검사하고 끝나면 목록을 고친다. */
+    void startScan (const bridge::Runtime& r, juce::Array<juce::File> folders)
+    {
+        if (scanThread_ != nullptr && scanThread_->isThreadRunning())
+            return;
+
+        scanThread_ = std::make_unique<ScanThread> (session_.engine(), r, folders,
+            [safe = juce::Component::SafePointer<BrowserPanel> (this)] (bridge::ScanResult result)
+            {
+                if (safe != nullptr)
+                {
+                    safe->lastScanMessage_ = safe->scanSummary (result);
+                    safe->rebuildRows();
+                }
+            });
+        scanThread_->startThread();
+        rebuildRows();
+    }
+
+    bool isScanning() const { return scanThread_ != nullptr && scanThread_->isThreadRunning(); }
 
     struct Row
     {
@@ -109,8 +148,7 @@ private:
                                    [this, id = b.id] { session_.addBuiltInTrack (id); } });
             }
 
-            rows_.push_back ({ true, juce::String::fromUTF8 ("Windows VST3 (브리지)"), {}, {}, {} });
-            rows_.push_back ({ false, juce::String::fromUTF8 ("준비 중"), juce::String::fromUTF8 ("Wine 브리지로 불러올 예정"), {}, {} });
+            addBridgeRows (true);
         }
         else
         {
@@ -133,11 +171,157 @@ private:
                                    },
                                    {} });
             }
+
+            addBridgeRows (false);
         }
 
         list_.updateContent();
         list_.repaint();
     }
+
+    /** 브리지 (다른 OS용 플러그인) 항목: 런타임 상태, 검사 버튼, 찾은 플러그인들. */
+    void addBridgeRows (bool instruments)
+    {
+        const auto runtimes = bridge::findRuntimes();
+        const auto known = bridge::knownBridgedPlugins (session_.engine());
+
+        rows_.push_back ({ true, instruments ? juce::String::fromUTF8 ("VST3 (브리지)") : juce::String::fromUTF8 ("VST3 이펙트 (브리지)"), {}, {}, {} });
+
+        for (const auto& d : known)
+        {
+            if (d.isInstrument != instruments)
+                continue;
+
+            juce::String runtimeId;
+            juce::File file;
+            bridge::parseIdentifier (d.fileOrIdentifier, runtimeId, file);
+            juce::String where = runtimeId;
+            for (const auto& r : runtimes)
+                if (r.id == runtimeId)
+                    where = r.name;
+
+            Row row { false, d.name, d.manufacturerName + juce::String::fromUTF8 (" · ") + where, {}, {} };
+            if (instruments)
+            {
+                row.apply = [this, d]
+                {
+                    if (auto* t = session_.selectedTrack())
+                        if (! session_.setInstrumentPlugin (*t, d))
+                            showError (d.name, session_.lastPluginError());
+                };
+                row.addTrack = [this, d]
+                {
+                    if (session_.addPluginTrack (d) == nullptr)
+                        showError (d.name, session_.lastPluginError());
+                };
+            }
+            else
+            {
+                row.apply = [this, d]
+                {
+                    if (auto* t = session_.selectedTrack())
+                    {
+                        if (session_.addEffectPlugin (*t, d) == nullptr)
+                            showError (d.name, session_.lastPluginError());
+                        else if (onEffectAdded)
+                            onEffectAdded();
+                    }
+                };
+            }
+            rows_.push_back (row);
+        }
+
+        if (! instruments)
+            return;
+
+        // 런타임마다: 쓸 수 있으면 검사 버튼, 아니면 이유
+        for (const auto& r : runtimes)
+        {
+            if (! r.isAvailable())
+            {
+                rows_.push_back ({ false, r.name, r.problem, {}, {} });
+                continue;
+            }
+
+            if (isScanning())
+            {
+                rows_.push_back ({ false, r.name, juce::String::fromUTF8 ("검사 중…"), {}, {} });
+                continue;
+            }
+
+            juce::StringArray folderNames;
+            for (const auto& f : r.pluginFolders)
+                folderNames.add (f.getFullPathName());
+
+            rows_.push_back ({ false, r.name + juce::String::fromUTF8 (" 검사"),
+                               lastScanMessage_.isNotEmpty() ? lastScanMessage_ : folderNames.joinIntoString (", "),
+                               [this, r] { startScan (r, r.pluginFolders); }, {} });
+            rows_.push_back ({ false, r.name + juce::String::fromUTF8 (" 폴더 고르기…"), juce::String::fromUTF8 ("다른 곳에 둔 VST3"),
+                               [this, r] { chooseFolder (r); }, {} });
+        }
+    }
+
+    juce::String scanSummary (const bridge::ScanResult& result) const
+    {
+        auto text = juce::String (result.found.size()) + juce::String::fromUTF8 ("개 찾음");
+        if (! result.failed.isEmpty())
+            text << juce::String::fromUTF8 (" · 실패 ") << result.failed.size();
+        return text;
+    }
+
+    void chooseFolder (const bridge::Runtime& r)
+    {
+        chooser_ = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("VST3 폴더"),
+                                                        r.pluginFolders.isEmpty() ? juce::File() : r.pluginFolders.getFirst());
+        chooser_->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                               [this, r] (const juce::FileChooser& fc)
+                               {
+                                   const auto folder = fc.getResult();
+                                   if (folder.isDirectory() || folder.hasFileExtension ("vst3"))
+                                       startScan (r, { folder });
+                               });
+    }
+
+    void showError (const juce::String& name, const juce::String& error)
+    {
+        const auto text = name + juce::String::fromUTF8 ("을(를) 열지 못했어요.\n") + error;
+        if (onError)
+            onError (text);
+        else
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (juce::String::fromUTF8 ("플러그인"))
+                                              .withMessage (text).withButton ("OK", 1), nullptr);
+    }
+
+    struct ScanThread : public juce::Thread
+    {
+        ScanThread (te::Engine& e, bridge::Runtime r, juce::Array<juce::File> f, std::function<void (bridge::ScanResult)> done)
+            : juce::Thread ("PocketDAW plug-in scan"), engine (e), runtime (std::move (r)), folders (std::move (f)), onDone (std::move (done)) {}
+
+        void run() override
+        {
+            bridge::ScanResult total;
+            for (const auto& folder : folders)
+            {
+                if (threadShouldExit())
+                    break;
+                if (! folder.exists())
+                    continue;
+                auto r = bridge::scan (engine, runtime, folder);
+                total.found.addArray (r.found);
+                total.failed.addArray (r.failed);
+            }
+            juce::MessageManager::callAsync ([done = onDone, total] { done (total); });
+        }
+
+        te::Engine& engine;
+        bridge::Runtime runtime;
+        juce::Array<juce::File> folders;
+        std::function<void (bridge::ScanResult)> onDone;
+    };
+
+    std::unique_ptr<ScanThread> scanThread_;
+    std::unique_ptr<juce::FileChooser> chooser_;
+    juce::String lastScanMessage_;
 
     int getNumRows() override { return (int) rows_.size(); }
 

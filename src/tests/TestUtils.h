@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../bridge/Bridge.h"
+
 #include "../engine/Session.h"
 #include <iostream>
 
@@ -37,6 +39,16 @@ inline juce::File freshFolder (const juce::String& name)
 }
 
 /** 렌더링 결과를 읽어 온다. 실패하면 빈 버퍼. */
+/** 브리지 검사용 VST3 신스 (POCKETDAW_TEST_VST3 또는 빌드 폴더). */
+inline juce::File bridgeTestPlugin()
+{
+    const auto env = juce::SystemStats::getEnvironmentVariable ("POCKETDAW_TEST_VST3", {});
+    if (env.isNotEmpty())
+        return juce::File (env);
+
+    return bridge::executableFolder().getChildFile ("../../tests/plugin/PDTestSynth_artefacts/Release/VST3/PDTestSynth.vst3");
+}
+
 inline juce::AudioBuffer<float> renderToBuffer (Session& session, double& sampleRate, bool loopOnly = false)
 {
     const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pocketdaw-render.wav");
