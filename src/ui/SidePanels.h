@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/PluginCatalog.h"
 #include "../engine/Session.h"
+#include "../plugins/BuiltIns.h"
 #include "Widgets.h"
 
 namespace pd
@@ -91,6 +92,21 @@ private:
                                        }
                                    },
                                    [this, p] { session_.addInstrumentTrack (p); } });
+            }
+
+            rows_.push_back ({ true, juce::String::fromUTF8 ("오픈소스 신스"), {}, {}, {} });
+            for (auto& b : builtInPlugins())
+            {
+                if (! b.isInstrument)
+                    continue;
+
+                rows_.push_back ({ false, b.name, b.description + juce::String::fromUTF8 (" · ") + b.licence,
+                                   [this, id = b.id]
+                                   {
+                                       if (auto* t = session_.selectedTrack())
+                                           session_.setBuiltInInstrument (*t, id);
+                                   },
+                                   [this, id = b.id] { session_.addBuiltInTrack (id); } });
             }
 
             rows_.push_back ({ true, juce::String::fromUTF8 ("Windows VST3 (브리지)"), {}, {}, {} });

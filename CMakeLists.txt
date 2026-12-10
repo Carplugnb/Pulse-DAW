@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PocketDAW VERSION 0.3.0 LANGUAGES C CXX)
+project(PocketDAW VERSION 0.5.0 LANGUAGES C CXX)
 
 # 데스크톱(Windows / macOS / Linux) 개발용 빌드.
 # JUCE의 CMake는 안드로이드를 지원하지 않으므로 안드로이드는 PocketDAW.jucer(Projucer)로 내보낸다.
@@ -42,6 +42,7 @@ juce_add_gui_app(PocketDAW
 target_sources(PocketDAW PRIVATE
     src/Main.cpp
     src/engine/Session.cpp
+    src/plugins/BuiltIns.cpp
     src/ui/ArrangeView.cpp
     src/ui/MainComponent.cpp
     src/ui/MixerView.cpp
@@ -84,3 +85,45 @@ target_compile_options(PocketDAW PRIVATE
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(PocketDAW PRIVATE "-latomic")
 endif()
+
+# ---- 내장 악기: Dexed (DX7 FM 신스, GPLv3) ----
+# 플러그인으로 따로 빌드하지 않고 앱 안에 직접 넣는다 (JUCE가 두 벌 생기지 않도록).
+set(DEXED_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dexed)
+file(GLOB_RECURSE DEXED_SOURCES CONFIGURE_DEPENDS
+    ${DEXED_DIR}/source/*.cpp ${DEXED_DIR}/source/*.cc)
+list(APPEND DEXED_SOURCES
+    ${DEXED_DIR}/libs/MTS-ESP/Client/libMTSClient.cpp
+    ${DEXED_DIR}/libs/surgesynthteam_tuningui/surgesynthteam_tuningui.cpp)
+target_sources(PocketDAW PRIVATE ${DEXED_SOURCES})
+set_source_files_properties(${DEXED_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+target_include_directories(PocketDAW PRIVATE
+    ${DEXED_DIR}/shim/inc
+    ${DEXED_DIR}/source
+    ${DEXED_DIR}/libs/MTS-ESP/Client
+    ${DEXED_DIR}/libs/tuning-library/include
+    ${DEXED_DIR}/libs)
+
+juce_add_binary_data(DexedResources
+    NAMESPACE DexedBinaryData
+    HEADER_NAME DexedBinaryData.h
+    SOURCES
+    ${DEXED_DIR}/assets/ui/ButtonUnlabeled_50x30.png
+    ${DEXED_DIR}/assets/ui/dexedIcon.png
+    ${DEXED_DIR}/assets/ui/dexed-logo.png
+    ${DEXED_DIR}/assets/ui/GlobalEditor_1728x288.png
+    ${DEXED_DIR}/assets/ui/HelpButton.png
+    ${DEXED_DIR}/assets/ui/HelpButton.svg
+    ${DEXED_DIR}/assets/ui/Knob_68x68.png
+    ${DEXED_DIR}/assets/ui/LFO_36_26.png
+    ${DEXED_DIR}/assets/ui/Light_28x28.png
+    ${DEXED_DIR}/assets/ui/Meter_140x8.png
+    ${DEXED_DIR}/assets/ui/NotoSans-Bold.ttf
+    ${DEXED_DIR}/assets/ui/NotoSans-Regular.ttf
+    ${DEXED_DIR}/assets/ui/OperatorEditor_574x436.png
+    ${DEXED_DIR}/assets/ui/Scaling_36_26.png
+    ${DEXED_DIR}/assets/ui/Slider_52x52.png
+    ${DEXED_DIR}/assets/ui/Switch_64x64.png
+    ${DEXED_DIR}/assets/ui/Switch_96x52.png
+    ${DEXED_DIR}/assets/ui/SwitchLighted_48x26.png
+    ${DEXED_DIR}/assets/builtin_pgm.zip)
+target_link_libraries(PocketDAW PRIVATE DexedResources)

@@ -1,0 +1,129 @@
+#pragma once
+
+#include <tracktion_engine/tracktion_engine.h>
+
+namespace pd
+{
+
+namespace te = tracktion;
+
+/** 앱 안에 직접 컴파일해 넣은 오픈소스 악기/이펙트 하나.
+
+    JUCE의 AudioProcessor로 만들어진 플러그인을 VST3로 따로 빌드하지 않고 앱 안에 넣은 것.
+    Tracktion에는 "PocketDAW"라는 플러그인 형식(BuiltInFormat)으로 보이고, 프로젝트 파일에는
+    보통 외부 플러그인처럼 "pocketdaw:<id>"라는 식별자로 저장된다. 나중에 Windows VST 브리지도
+    같은 방식(별도 형식)으로 붙는다. */
+struct BuiltInPlugin
+{
+    juce::String id;          // "dexed"
+    juce::String name;        // "Dexed"
+    juce::String description; // 브라우저에 보이는 한 줄 설명
+    juce::String manufacturer;
+    juce::String licence;     // "GPLv3"
+    bool isInstrument = true;
+    int numOutputs = 2;
+    std::function<std::unique_ptr<juce::AudioProcessor>()> create;
+};
+
+const std::vector<BuiltInPlugin>& builtInPlugins();
+const BuiltInPlugin* findBuiltIn (const juce::String& id);
+
+constexpr const char* builtInFormatName = "PocketDAW";
+juce::String builtInIdentifier (const juce::String& id);  // "pocketdaw:dexed"
+juce::PluginDescription describe (const BuiltInPlugin&);
+
+/** 이 플러그인이 내장 플러그인이면 그 id, 아니면 빈 문자열. */
+juce::String builtInIdOf (te::Plugin&);
+
+/** PluginManager에 형식을 추가하고 내장 플러그인들을 목록에 올린다. Engine을 만든 직후 한 번. */
+void registerBuiltIns (te::Engine&);
+
+/** 플러그인 화면을 지울 때 플러그인에도 알린다 (JUCE 9부터는 호스트가 직접 알려야 한다). */
+struct EditorDeleter
+{
+    void operator() (juce::AudioProcessorEditor* e) const
+    {
+        if (e != nullptr)
+        {
+            e->processor.editorBeingDeleted (e);
+            delete e;
+        }
+    }
+};
+using EditorPtr = std::unique_ptr<juce::AudioProcessorEditor, EditorDeleter>;
+
+//==============================================================================
+/** AudioProcessor 하나를 AudioPluginInstance로 감싼다 (파라미터·버스·상태를 그대로 넘긴다). */
+class WrappedProcessor : public juce::AudioPluginInstance
+{
+public:
+    WrappedProcessor (std::unique_ptr<juce::AudioProcessor>, juce::PluginDescription);
+    ~WrappedProcessor() override;
+
+    juce::AudioProcessor& inner() { return *inner_; }
+
+    /** 플러그인 자체 화면. 호출한 쪽이 소유하고, 지우면 플러그인에도 알려진다. 한 번에 하나만. */
+    EditorPtr createInnerEditor();
+
+    void fillInPluginDescription (juce::PluginDescription& d) const override { d = desc_; }
+
+    const juce::String getName() const override { return desc_.name; }
+    void prepareToPlay (double sampleRate, int blockSize) override;
+    void releaseResources() override { inner_->releaseResources(); }
+    void reset() override { inner_->reset(); }
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    double getTailLengthSeconds() const override { return inner_->getTailLengthSeconds(); }
+    bool acceptsMidi() const override { return inner_->acceptsMidi(); }
+    bool producesMidi() const override { return inner_->producesMidi(); }
+    bool isMidiEffect() const override { return inner_->isMidiEffect(); }
+
+    // 화면은 createInnerEditor()로 따로 연다 (에디터가 감싸진 쪽 프로세서를 가리키므로).
+    bool hasEditor() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+
+    int getNumPrograms() override { return inner_->getNumPrograms(); }
+    int getCurrentProgram() override { return inner_->getCurrentProgram(); }
+    void setCurrentProgram (int i) override { inner_->setCurrentProgram (i); }
+    const juce::String getProgramName (int i) override { return inner_->getProgramName (i); }
+    void changeProgramName (int i, const juce::String& n) override { inner_->changeProgramName (i, n); }
+
+    void getStateInformation (juce::MemoryBlock& b) override { inner_->getStateInformation (b); }
+    void setStateInformation (const void* d, int n) override { inner_->setStateInformation (d, n); }
+    void getCurrentProgramStateInformation (juce::MemoryBlock& b) override { inner_->getCurrentProgramStateInformation (b); }
+    void setCurrentProgramStateInformation (const void* d, int n) override { inner_->setCurrentProgramStateInformation (d, n); }
+
+protected:
+    bool isBusesLayoutSupported (const BusesLayout& l) const override { return inner_->checkBusesLayoutSupported (l); }
+
+private:
+    struct Parameter;
+    static BusesProperties busesOf (juce::AudioProcessor&);
+    std::unique_ptr<juce::AudioProcessor> inner_;
+    juce::PluginDescription desc_;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WrappedProcessor)
+};
+
+//==============================================================================
+class BuiltInFormat : public juce::AudioPluginFormat
+{
+public:
+    juce::String getName() const override { return builtInFormatName; }
+    void findAllTypesForFile (juce::OwnedArray<juce::PluginDescription>&, const juce::String&) override;
+    bool fileMightContainThisPluginType (const juce::String& id) override;
+    juce::String getNameOfPluginFromIdentifier (const juce::String& id) override;
+    bool pluginNeedsRescanning (const juce::PluginDescription&) override { return false; }
+    bool doesPluginStillExist (const juce::PluginDescription&) override;
+    bool canScanForPlugins() const override { return false; }
+    bool isTrivialToScan() const override { return true; }
+    juce::StringArray searchPathsForPlugins (const juce::FileSearchPath&, bool, bool) override;
+    juce::FileSearchPath getDefaultLocationsToSearch() override { return {}; }
+    bool requiresUnblockedMessageThreadDuringCreation (const juce::PluginDescription&) const override { return false; }
+
+protected:
+    void createPluginInstance (const juce::PluginDescription&, double sampleRate, int blockSize,
+                               PluginCreationCallback) override;
+};
+
+} // namespace pd

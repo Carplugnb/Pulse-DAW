@@ -16,33 +16,50 @@ juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats",
 tracktion_modules = ["tracktion_core", "tracktion_engine", "tracktion_graph"]
 defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "TRACKTION_AIR_WINDOWS=1", "JUCE_PLUGINHOST_VST3=0"]
 
+header_paths = ";".join("../../" + p for p in [  # Builds/Android 기준 (Projucer가 app 폴더 기준으로 다시 맞춘다)
+    "third_party/dexed/shim/android", "third_party/dexed/shim/inc", "third_party/dexed/source",
+    "third_party/dexed/libs/MTS-ESP/Client", "third_party/dexed/libs/tuning-library/include", "third_party/dexed/libs"])
+
 counter = [0]
 def fid():
     counter[0] += 1
     return "PkF%03d" % counter[0]
 
-def group(path: pathlib.Path, depth: int, gid: str) -> str:
+def group(path: pathlib.Path, depth: int, gid: str, name: str = "") -> str:
     pad = "  " * depth
-    out = f'{pad}<GROUP id="{{6B0E7C1A-0001-4000-8000-{gid}}}" name="{path.name}">\n'
+    out = f'{pad}<GROUP id="{{6B0E7C1A-0001-4000-8000-{gid}}}" name="{name or path.name}">\n'
     for i, d in enumerate(sorted(p for p in path.iterdir() if p.is_dir())):
         out += group(d, depth + 1, f"{int(gid, 16) * 16 + i + 1:012X}"[-12:])
-    for f in sorted(p for p in path.iterdir() if p.is_file() and p.suffix in (".cpp", ".h")):
-        compile_flag = "1" if f.suffix == ".cpp" else "0"
+    for f in sorted(p for p in path.iterdir() if p.is_file() and p.suffix in (".cpp", ".cc", ".h")):
+        compile_flag = "1" if f.suffix in (".cpp", ".cc") else "0"
         rel = f.relative_to(root).as_posix()
         out += f'{pad}  <FILE id="{fid()}" name="{f.name}" compile="{compile_flag}" resource="0" file="{rel}"/>\n'
     out += f"{pad}</GROUP>\n"
     return out
 
 x = ('<?xml version="1.0" encoding="UTF-8"?>\n\n'
-     '<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.4.0"\n'
+     '<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.5.0"\n'
      '              bundleIdentifier="com.pocketdaw.app" companyName="PocketDAW" cppLanguageStandard="20"\n'
      '              displaySplashScreen="0" jucerFormatVersion="1" binaryDataNamespace="BinaryData"\n'
      f'              defines="{"&#10;".join(defines)}">\n'
      '  <MAINGROUP id="PkMain" name="PocketDAW">\n')
 x += group(src, 2, "000000000001")
+
+# 내장 악기 Dexed (GPLv3): 소스 + 쓰는 라이브러리. 자원은 앱 BinaryData에 함께 넣고
+# shim/android/DexedBinaryData.h가 DexedBinaryData 이름을 BinaryData로 이어 준다.
+dexed = root / "third_party" / "dexed"
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000D0}" name="dexed">\n'
+x += group(dexed / "source", 3, "0000000000D1")
+x += group(dexed / "libs" / "MTS-ESP" / "Client", 3, "0000000000D2", "MTS-ESP")
+x += group(dexed / "libs" / "surgesynthteam_tuningui", 3, "0000000000D3")
+x += '    </GROUP>\n'
+
 x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000F0}" name="resources">\n'
 for f in sorted((root / "resources" / "fonts").glob("*.ttf")):
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="0" resource="1" file="resources/fonts/{f.name}"/>\n'
+for f in sorted((dexed / "assets" / "ui").iterdir()) + [dexed / "assets" / "builtin_pgm.zip"]:
+    rel = f.relative_to(root).as_posix()
+    x += f'      <FILE id="{fid()}" name="{f.name}" compile="0" resource="1" file="{rel}"/>\n'
 x += '    </GROUP>\n  </MAINGROUP>\n  <MODULES>\n'
 for m in juce_modules + tracktion_modules:
     x += f'    <MODULE id="{m}" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>\n'
@@ -51,8 +68,10 @@ x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPO
       '                   androidScreenOrientation="unspecified" androidInternetNeeded="0"\n'
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="0">\n'
       '      <CONFIGURATIONS>\n'
-      '        <CONFIGURATION name="Debug" isDebug="1" optimisation="1" targetName="PocketDAW" androidArchitectures="arm64-v8a x86_64"/>\n'
-      '        <CONFIGURATION name="Release" isDebug="0" optimisation="3" targetName="PocketDAW" androidArchitectures="arm64-v8a"/>\n'
+      '        <CONFIGURATION name="Debug" isDebug="1" optimisation="1" targetName="PocketDAW" androidArchitectures="arm64-v8a x86_64"\n'
+      f'                       headerPath="{header_paths}"/>\n'
+      '        <CONFIGURATION name="Release" isDebug="0" optimisation="3" targetName="PocketDAW" androidArchitectures="arm64-v8a"\n'
+      f'                       headerPath="{header_paths}"/>\n'
       '      </CONFIGURATIONS>\n      <MODULEPATHS>\n')
 for m in juce_modules:
     x += f'        <MODULEPATH id="{m}" path="../tracktion_engine/modules/juce/modules"/>\n'

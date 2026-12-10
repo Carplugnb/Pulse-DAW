@@ -97,6 +97,7 @@ public:
     int numHeaders() const { return headers_.size(); }
     TrackHeader* header (int i) { return headers_[i]; }
     void showAddTrackMenu();
+    void trackAdded();
 
 private:
     enum class Drag { none, done, move, resize, ruler, touchPending, touchPan };

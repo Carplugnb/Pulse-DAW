@@ -90,6 +90,12 @@ public:
     void applyPreset (te::AudioTrack&, InstrumentPreset);
     std::optional<InstrumentPreset> presetOf (const te::AudioTrack&) const;
     te::FourOscPlugin* synthOf (te::AudioTrack&) const;
+    /** 트랙 헤더에 보일 악기 이름 ("Bass", "Dexed" …). */
+    juce::String instrumentLabel (te::AudioTrack&) const;
+    /** 내장 악기(Dexed 등, plugins/BuiltIns.h)로 트랙을 만든다. */
+    te::AudioTrack* addBuiltInTrack (const juce::String& builtInId, const juce::String& name = {});
+    /** 트랙의 악기를 내장 악기로 바꾼다. 실패하면 false (원래 악기는 그대로). */
+    bool setBuiltInInstrument (te::AudioTrack&, const juce::String& builtInId);
     void setTrackName (te::AudioTrack&, const juce::String&);
     void setMute (te::AudioTrack&, bool);
     void setSolo (te::AudioTrack&, bool);
@@ -109,6 +115,11 @@ public:
     /** 이펙트 순서를 앞(-1)이나 뒤(+1)로 옮긴다. */
     void movePlugin (te::Plugin&, int delta);
     void setPluginEnabled (te::Plugin&, bool);
+
+    /** 외부·내장 플러그인의 프로그램(프리셋) 목록. 프로그램이 없으면 비어 있다. */
+    juce::StringArray programNames (te::Plugin&) const;
+    int currentProgram (te::Plugin&) const;
+    void setProgram (te::Plugin&, int index);
 
     //==============================================================================
     // 선택
@@ -174,6 +185,7 @@ private:
     juce::File uniqueProjectFile (const juce::String& baseName) const;
     void notifySelection();
     void newTransaction (const char* name);
+    void removeInstruments (te::AudioTrack&);
     int batchDepth_ = 0;
 
     static std::unique_ptr<te::UIBehaviour> makeUIBehaviour();

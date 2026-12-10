@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../plugins/BuiltIns.h"
+
 #include "TestUtils.h"
 #include "../engine/PluginCatalog.h"
 
@@ -156,6 +158,82 @@ inline int runSelfTest()
         }
 
         //======================================================================
+        // 내장 오픈소스 신스 (Dexed): 트랙 만들기, 소리, 프로그램, 악기 바꾸기 + 되돌리기
+        {
+            auto* t = session.addBuiltInTrack ("dexed");
+            auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
+            if (check (inst != nullptr && builtInIdOf (*inst) == "dexed" && session.instrumentLabel (*t) == "Dexed",
+                       "Dexed track is created with the built-in plug-in"))
+            {
+                const auto programs = session.programNames (*inst);
+                check (programs.size() == 32, "Dexed exposes its 32 cartridge programs (" + juce::String (programs.size()) + ")");
+                check (inst->getAutomatableParameters().size() > 100, "Dexed parameters are visible to the engine ("
+                                                                        + juce::String (inst->getAutomatableParameters().size()) + ")");
+
+                auto* clip = session.createClip (*t, 0.0, 4.0);
+                for (int i = 0; i < 4; ++i)
+                    clip->getSequence().addNote (48 + i * 4, beatPos (i * 1.0), beatLen (0.8), 110, 0, nullptr);
+                session.setSolo (*t, true);
+                session.setLoopRange (0.0, 4.0);
+
+                const auto a = test::renderToBuffer (session, sr, true);
+                const auto peakA = a.getNumSamples() > 0 ? a.getMagnitude (0, a.getNumSamples()) : 0.0f;
+                check (std::isfinite (peakA) && test::rms (a) > 0.002f && peakA < 1.5f,
+                       "Dexed plays notes (rms " + juce::String (test::rms (a), 4) + ", peak " + juce::String (peakA, 3) + ")");
+
+                session.setProgram (*inst, 5);
+                check (session.currentProgram (*inst) == 5, "change Dexed program");
+                const auto b = test::renderToBuffer (session, sr, true);
+                check (test::rms (b) > 0.002f && std::abs (test::rms (a) - test::rms (b)) > 1.0e-4f,
+                       "another program sounds different (" + programs[5].trim() + ")");
+
+                if (auto* wrapped = dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (inst)->getAudioPluginInstance()))
+                {
+                    auto editor = wrapped->createInnerEditor();
+                    check (editor != nullptr && editor->getWidth() > 300 && editor->getHeight() > 200, "Dexed editor opens");
+                    check (wrapped->createInnerEditor() == nullptr, "only one Dexed editor at a time");
+                    editor.reset();
+                    editor = wrapped->createInnerEditor();
+                    check (editor != nullptr, "Dexed editor can be reopened after closing");
+                }
+                else
+                {
+                    check (false, "Dexed is hosted through the built-in wrapper");
+                }
+
+                session.deleteTrack (*t);
+            }
+
+            {
+                const auto before = session.tracks().size();
+                session.addBuiltInTrack ("dexed");
+                session.undoManager().undo();
+                check (session.tracks().size() == before, "undo removes a new Dexed track in one step");
+            }
+
+            auto* keys = session.addInstrumentTrack (InstrumentPreset::keys, "Swap test");
+            check (session.setBuiltInInstrument (*keys, "dexed") && session.synthOf (*keys) == nullptr
+                       && session.instrumentLabel (*keys) == "Dexed" && ! session.presetOf (*keys).has_value(),
+                   "swap a 4OSC track to Dexed");
+            session.undoManager().undo();
+            int synths = 0;
+            for (auto* p : keys->pluginList.getPlugins())
+                synths += p->isSynth() ? 1 : 0;
+            check (session.synthOf (*keys) != nullptr && synths == 1 && session.presetOf (*keys) == InstrumentPreset::keys,
+                   "undo brings the 4OSC preset back");
+            session.undoManager().redo();
+            session.applyPreset (*keys, InstrumentPreset::bass);
+            synths = 0;
+            for (auto* p : keys->pluginList.getPlugins())
+                synths += p->isSynth() ? 1 : 0;
+            check (session.synthOf (*keys) != nullptr && synths == 1, "choosing a 4OSC preset replaces Dexed");
+            check (! session.setBuiltInInstrument (*keys, "nope"), "unknown built-in id is refused");
+            session.deleteTrack (*keys);
+            session.setLoopRange (0.0, 16.0);
+            session.undoManager().clearUndoHistory(); // 아래 '전부 되돌리기' 검사가 데모 상태에서 멈추게
+        }
+
+        //======================================================================
         // 클립 편집 + 되돌리기
         {
             auto& um = session.undoManager();
@@ -219,6 +297,8 @@ inline int runSelfTest()
         session.setTrackName (*session.tracks()[0], juce::String::fromUTF8 ("뽕짝 베이스"));
         session.setBpm (128.0);
         session.setMetronomeEnabled (true);
+        if (session.setBuiltInInstrument (*session.tracks()[1], "dexed"))
+            session.setProgram (*session.instrumentOf (*session.tracks()[1]), 7);
         check (session.save(), "save project");
         const auto saved = session.currentFile();
 
@@ -232,7 +312,7 @@ inline int runSelfTest()
 
         check (session.open (saved), "open saved project");
         const auto reopened = session.tracks();
-        check (reopened.size() == 4, "reopened project has 4 tracks");
+        check (reopened.size() == 4, "reopened project has 4 tracks (" + juce::String (reopened.size()) + ")");
         if (reopened.size() == 4)
         {
             check (reopened[0]->getName() == juce::String::fromUTF8 ("뽕짝 베이스"), "Korean track name survives save/load");
@@ -249,6 +329,9 @@ inline int runSelfTest()
                    "synth settings survive save/load");
             auto* clip = dynamic_cast<te::MidiClip*> (reopened[1]->getClips().getFirst());
             check (clip != nullptr && clip->getSequence().getNumNotes() == 48, "notes survive save/load");
+            auto* keysInst = session.instrumentOf (*reopened[1]);
+            check (keysInst != nullptr && builtInIdOf (*keysInst) == "dexed" && session.currentProgram (*keysInst) == 7,
+                   "Dexed and its program survive save/load");
         }
         check (std::abs (session.bpm() - 128.0) < 0.01, "tempo survives save/load");
         check (session.metronomeEnabled(), "metronome setting survives save/load");

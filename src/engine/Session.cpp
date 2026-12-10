@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "../plugins/BuiltIns.h"
 
 namespace pd
 {
@@ -52,6 +53,9 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
     // Airwindows 이펙트(MIT)는 엔진이 저절로 등록하지 않으므로 직접 등록한다.
     engine_.getPluginManager().initialiseAirWindows();
    #endif
+
+    // 앱 안에 넣은 오픈소스 악기 (Dexed 등)
+    registerBuiltIns (engine_);
 
     // 출력 2채널. 녹음을 붙일 때 입력 채널과 RECORD_AUDIO 권한을 추가한다.
     engine_.getDeviceManager().initialise (0, 2);
@@ -368,6 +372,8 @@ void Session::applyPreset (te::AudioTrack& track, InstrumentPreset preset)
     auto* synth = synthOf (track);
     if (synth == nullptr)
     {
+        removeInstruments (track);
+
         auto created = edit_->getPluginCache().createNewPlugin (te::FourOscPlugin::xmlTypeName, {});
         if (created == nullptr)
             return;
@@ -445,6 +451,108 @@ std::optional<InstrumentPreset> Session::presetOf (const te::AudioTrack& track) 
         return {};
 
     return (InstrumentPreset) v;
+}
+
+void Session::removeInstruments (te::AudioTrack& track)
+{
+    for (auto* p : track.pluginList.getPlugins())
+        if (p->isSynth())
+            p->deleteFromParent();
+}
+
+bool Session::setBuiltInInstrument (te::AudioTrack& track, const juce::String& id)
+{
+    auto* info = findBuiltIn (id);
+    if (info == nullptr || ! info->isInstrument)
+        return false;
+
+    auto created = edit_->getPluginCache().createNewPlugin (te::ExternalPlugin::create (engine_, describe (*info)));
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (created.get());
+    if (ext == nullptr)
+        return false;
+
+    ext->initialiseFully();
+    if (ext->getAudioPluginInstance() == nullptr)
+        return false;
+
+    newTransaction ("Change instrument");
+    removeInstruments (track);
+    track.pluginList.insertPlugin (created, 0, nullptr);
+    track.state.removeProperty (presetProperty, &undoManager());
+    return true;
+}
+
+te::AudioTrack* Session::addBuiltInTrack (const juce::String& id, const juce::String& name)
+{
+    auto* info = findBuiltIn (id);
+    if (info == nullptr)
+        return nullptr;
+
+    newTransaction ("Add track");
+
+    const auto existing = tracks();
+    auto track = edit_->insertNewAudioTrack (te::TrackInsertPoint (nullptr, existing.getLast()), nullptr);
+    if (track == nullptr)
+        return nullptr;
+
+    track->setName (name.isNotEmpty() ? name : info->name);
+    track->setColour (trackPaletteColour (existing.size()));
+
+    {
+        const juce::ScopedValueSetter<int> svs (batchDepth_, batchDepth_ + 1); // 같은 되돌리기 단위로
+        if (! setBuiltInInstrument (*track, id))
+        {
+            edit_->deleteTrack (track.get());
+            return nullptr;
+        }
+    }
+
+    select (track.get(), nullptr);
+    return track.get();
+}
+
+juce::StringArray Session::programNames (te::Plugin& p) const
+{
+    juce::StringArray names;
+    if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&p))
+        for (int i = 0; i < ext->getNumPrograms(); ++i)
+            names.add (ext->getProgramName (i));
+
+    return names;
+}
+
+int Session::currentProgram (te::Plugin& p) const
+{
+    if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&p))
+        return ext->getCurrentProgram();
+
+    return -1;
+}
+
+void Session::setProgram (te::Plugin& p, int index)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
+    if (ext == nullptr || ! juce::isPositiveAndBelow (index, ext->getNumPrograms()))
+        return;
+
+    ext->setCurrentProgram (index, true);
+    edit_->markAsChanged();
+}
+
+juce::String Session::instrumentLabel (te::AudioTrack& track) const
+{
+    if (auto preset = presetOf (track); preset && synthOf (track) != nullptr)
+        return presetName (*preset);
+
+    if (auto* p = instrumentOf (track))
+    {
+        if (auto id = builtInIdOf (*p); id.isNotEmpty())
+            return findBuiltIn (id)->name;
+
+        return dynamic_cast<te::FourOscPlugin*> (p) != nullptr ? juce::String ("4OSC") : p->getName();
+    }
+
+    return "-";
 }
 
 te::FourOscPlugin* Session::synthOf (te::AudioTrack& track) const

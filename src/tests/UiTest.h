@@ -63,6 +63,7 @@ inline int runUiTest (const juce::File& outDir)
                                            &r, &r, juce::Time::getCurrentTime(), {}, juce::Time::getCurrentTime(), 1, false));
     };
 
+    te::EditItemID dexedTrackId;
     main->setSize (1280, 820);
     pump (150);
     snapshot ("01-desktop-editor");
@@ -305,6 +306,51 @@ inline int runUiTest (const juce::File& outDir)
             check (main->backPressed() && main->overlay() == nullptr, "back closes the parameter editor");
         }
 
+        // 내장 오픈소스 신스 (Dexed): 브라우저에서 트랙 추가 → 타일의 프로그램·자체 화면
+        {
+            browser.showInstruments (true);
+            int dexedRow = -1;
+            for (int i = 0; i < browser.numRows(); ++i)
+                if (! browser.row (i).header && browser.row (i).title == "Dexed")
+                    dexedRow = i;
+            check (dexedRow >= 0, "Dexed is listed in the browser");
+
+            const auto before = session.tracks().size();
+            if (dexedRow >= 0)
+                browser.row (dexedRow).addTrack();
+            pump (300);
+            const auto all = session.tracks();
+            check (all.size() == before + 1 && session.instrumentLabel (*all.getLast()) == "Dexed"
+                       && session.selectedTrack() == all.getLast(),
+                   "+ on Dexed adds a selected Dexed track");
+            dexedTrackId = all.getLast()->itemID;
+
+            main->showPanel (MainComponent::Panel::plugins);
+            pump (400);
+            auto* tile = plugins.tile (0);
+            check (tile != nullptr && tile->programButton().isVisible() && tile->nativeButton().isVisible()
+                       && tile->programButton().getButtonText().startsWith ("01"),
+                   "Dexed tile shows its program and a button for its own screen ("
+                       + (tile != nullptr ? tile->programButton().getButtonText() : juce::String()) + ")");
+            snapshot ("04b-desktop-dexed-tile");
+
+            if (tile != nullptr)
+            {
+                tile->nativeButton().onClick();
+                pump (300);
+                auto* native = dynamic_cast<NativePluginEditor*> (main->overlay());
+                check (native != nullptr && main->getLocalBounds().contains (native->editor().getScreenBounds()
+                                                                                .translated (-main->getScreenX(), -main->getScreenY())),
+                       "Dexed's own screen opens and fits the window");
+                snapshot ("04c-desktop-dexed-screen");
+                check (main->backPressed() && main->overlay() == nullptr, "back closes Dexed's screen");
+                tile->nativeButton().onClick();
+                pump (100);
+                check (dynamic_cast<NativePluginEditor*> (main->overlay()) != nullptr, "Dexed's screen opens again");
+                main->showOverlay (nullptr);
+            }
+        }
+
         main->keyPressed (juce::KeyPress ('i'));
         check (main->currentSide() == MainComponent::Side::inspector, "I opens the inspector");
         session.select (tracks[0], dynamic_cast<te::MidiClip*> (tracks[0]->getClips().getFirst()));
@@ -382,6 +428,28 @@ inline int runUiTest (const juce::File& outDir)
                        + ", editor " + juce::String (main->pianoRoll().getHeight()) + ")");
         }
         snapshot (s.name);
+    }
+
+    // 휴대폰 가로 화면에서 Dexed 자체 화면이 잘리지 않고 줄어드는지
+    if (auto* dexed = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), dexedTrackId)))
+    {
+        main->setSize (915, 412);
+        session.select (dexed, nullptr);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::plugins);
+        pump (400);
+        if (auto* tile = main->pluginsArea().tile (0))
+        {
+            tile->nativeButton().onClick();
+            pump (200);
+            auto* native = dynamic_cast<NativePluginEditor*> (main->overlay());
+            const auto shown = native != nullptr ? native->editor().getScreenBounds().translated (-main->getScreenX(), -main->getScreenY())
+                                                 : juce::Rectangle<int>();
+            check (native != nullptr && native->scale() < 1.0f && main->getLocalBounds().contains (shown),
+                   "phone landscape: Dexed's screen is scaled down to fit (x" + juce::String (native != nullptr ? native->scale() : 0.0f, 2) + ")");
+            snapshot ("14-phone-dexed-screen");
+            main->showOverlay (nullptr);
+        }
     }
 
     main.reset();

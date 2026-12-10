@@ -141,7 +141,7 @@ void MainComponent::showOverlay (std::unique_ptr<juce::Component> c)
         overlay_->setBounds (getLocalBounds());
         overlay_->toFront (true);
 
-        if (auto* editor = dynamic_cast<GenericPluginEditor*> (overlay_.get()))
+        if (auto* editor = dynamic_cast<OverlayBase*> (overlay_.get()))
             editor->onClose = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
                                                                         { if (safe) safe->showOverlay (nullptr); }); };
     }

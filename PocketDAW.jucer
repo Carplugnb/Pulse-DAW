@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.4.0"
+<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.5.0"
               bundleIdentifier="com.pocketdaw.app" companyName="PocketDAW" cppLanguageStandard="20"
               displaySplashScreen="0" jucerFormatVersion="1" binaryDataNamespace="BinaryData"
               defines="JUCE_WEB_BROWSER=0&#10;JUCE_USE_CURL=0&#10;TRACKTION_AIR_WINDOWS=1&#10;JUCE_PLUGINHOST_VST3=0">
@@ -15,41 +15,187 @@
         <FILE id="PkF004" name="Actions.h" compile="0" resource="0" file="src/input/Actions.h"/>
         <FILE id="PkF005" name="PointerInput.h" compile="0" resource="0" file="src/input/PointerInput.h"/>
       </GROUP>
-      <GROUP id="{6B0E7C1A-0001-4000-8000-000000000013}" name="tests">
-        <FILE id="PkF006" name="SelfTest.h" compile="0" resource="0" file="src/tests/SelfTest.h"/>
-        <FILE id="PkF007" name="TestUtils.h" compile="0" resource="0" file="src/tests/TestUtils.h"/>
-        <FILE id="PkF008" name="UiTest.h" compile="0" resource="0" file="src/tests/UiTest.h"/>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-000000000013}" name="plugins">
+        <FILE id="PkF006" name="BuiltIns.cpp" compile="1" resource="0" file="src/plugins/BuiltIns.cpp"/>
+        <FILE id="PkF007" name="BuiltIns.h" compile="0" resource="0" file="src/plugins/BuiltIns.h"/>
       </GROUP>
-      <GROUP id="{6B0E7C1A-0001-4000-8000-000000000014}" name="ui">
-        <FILE id="PkF009" name="ArrangeView.cpp" compile="1" resource="0" file="src/ui/ArrangeView.cpp"/>
-        <FILE id="PkF010" name="ArrangeView.h" compile="0" resource="0" file="src/ui/ArrangeView.h"/>
-        <FILE id="PkF011" name="ControlBar.h" compile="0" resource="0" file="src/ui/ControlBar.h"/>
-        <FILE id="PkF012" name="EditorPanel.h" compile="0" resource="0" file="src/ui/EditorPanel.h"/>
-        <FILE id="PkF013" name="Icons.h" compile="0" resource="0" file="src/ui/Icons.h"/>
-        <FILE id="PkF014" name="KeyboardPanel.h" compile="0" resource="0" file="src/ui/KeyboardPanel.h"/>
-        <FILE id="PkF015" name="MainComponent.cpp" compile="1" resource="0" file="src/ui/MainComponent.cpp"/>
-        <FILE id="PkF016" name="MainComponent.h" compile="0" resource="0" file="src/ui/MainComponent.h"/>
-        <FILE id="PkF017" name="MixerView.cpp" compile="1" resource="0" file="src/ui/MixerView.cpp"/>
-        <FILE id="PkF018" name="MixerView.h" compile="0" resource="0" file="src/ui/MixerView.h"/>
-        <FILE id="PkF019" name="PianoRoll.cpp" compile="1" resource="0" file="src/ui/PianoRoll.cpp"/>
-        <FILE id="PkF020" name="PianoRoll.h" compile="0" resource="0" file="src/ui/PianoRoll.h"/>
-        <FILE id="PkF021" name="PluginsArea.h" compile="0" resource="0" file="src/ui/PluginsArea.h"/>
-        <FILE id="PkF022" name="ProjectBrowser.h" compile="0" resource="0" file="src/ui/ProjectBrowser.h"/>
-        <FILE id="PkF023" name="SidePanels.h" compile="0" resource="0" file="src/ui/SidePanels.h"/>
-        <FILE id="PkF024" name="Theme.cpp" compile="1" resource="0" file="src/ui/Theme.cpp"/>
-        <FILE id="PkF025" name="Theme.h" compile="0" resource="0" file="src/ui/Theme.h"/>
-        <FILE id="PkF026" name="TracksArea.h" compile="0" resource="0" file="src/ui/TracksArea.h"/>
-        <FILE id="PkF027" name="ViewBar.h" compile="0" resource="0" file="src/ui/ViewBar.h"/>
-        <FILE id="PkF028" name="Widgets.h" compile="0" resource="0" file="src/ui/Widgets.h"/>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-000000000014}" name="tests">
+        <FILE id="PkF008" name="SelfTest.h" compile="0" resource="0" file="src/tests/SelfTest.h"/>
+        <FILE id="PkF009" name="TestUtils.h" compile="0" resource="0" file="src/tests/TestUtils.h"/>
+        <FILE id="PkF010" name="UiTest.h" compile="0" resource="0" file="src/tests/UiTest.h"/>
       </GROUP>
-      <FILE id="PkF029" name="Main.cpp" compile="1" resource="0" file="src/Main.cpp"/>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-000000000015}" name="ui">
+        <FILE id="PkF011" name="ArrangeView.cpp" compile="1" resource="0" file="src/ui/ArrangeView.cpp"/>
+        <FILE id="PkF012" name="ArrangeView.h" compile="0" resource="0" file="src/ui/ArrangeView.h"/>
+        <FILE id="PkF013" name="ControlBar.h" compile="0" resource="0" file="src/ui/ControlBar.h"/>
+        <FILE id="PkF014" name="EditorPanel.h" compile="0" resource="0" file="src/ui/EditorPanel.h"/>
+        <FILE id="PkF015" name="Icons.h" compile="0" resource="0" file="src/ui/Icons.h"/>
+        <FILE id="PkF016" name="KeyboardPanel.h" compile="0" resource="0" file="src/ui/KeyboardPanel.h"/>
+        <FILE id="PkF017" name="MainComponent.cpp" compile="1" resource="0" file="src/ui/MainComponent.cpp"/>
+        <FILE id="PkF018" name="MainComponent.h" compile="0" resource="0" file="src/ui/MainComponent.h"/>
+        <FILE id="PkF019" name="MixerView.cpp" compile="1" resource="0" file="src/ui/MixerView.cpp"/>
+        <FILE id="PkF020" name="MixerView.h" compile="0" resource="0" file="src/ui/MixerView.h"/>
+        <FILE id="PkF021" name="PianoRoll.cpp" compile="1" resource="0" file="src/ui/PianoRoll.cpp"/>
+        <FILE id="PkF022" name="PianoRoll.h" compile="0" resource="0" file="src/ui/PianoRoll.h"/>
+        <FILE id="PkF023" name="PluginsArea.h" compile="0" resource="0" file="src/ui/PluginsArea.h"/>
+        <FILE id="PkF024" name="ProjectBrowser.h" compile="0" resource="0" file="src/ui/ProjectBrowser.h"/>
+        <FILE id="PkF025" name="SidePanels.h" compile="0" resource="0" file="src/ui/SidePanels.h"/>
+        <FILE id="PkF026" name="Theme.cpp" compile="1" resource="0" file="src/ui/Theme.cpp"/>
+        <FILE id="PkF027" name="Theme.h" compile="0" resource="0" file="src/ui/Theme.h"/>
+        <FILE id="PkF028" name="TracksArea.h" compile="0" resource="0" file="src/ui/TracksArea.h"/>
+        <FILE id="PkF029" name="ViewBar.h" compile="0" resource="0" file="src/ui/ViewBar.h"/>
+        <FILE id="PkF030" name="Widgets.h" compile="0" resource="0" file="src/ui/Widgets.h"/>
+      </GROUP>
+      <FILE id="PkF031" name="Main.cpp" compile="1" resource="0" file="src/Main.cpp"/>
+    </GROUP>
+    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000D0}" name="dexed">
+      <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000D1}" name="source">
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000D11}" name="core">
+          <FILE id="PkF032" name="Cartridge.cpp" compile="1" resource="0" file="third_party/dexed/source/core/Cartridge.cpp"/>
+          <FILE id="PkF033" name="Cartridge.h" compile="0" resource="0" file="third_party/dexed/source/core/Cartridge.h"/>
+          <FILE id="PkF034" name="Program.cpp" compile="1" resource="0" file="third_party/dexed/source/core/Program.cpp"/>
+          <FILE id="PkF035" name="Program.h" compile="0" resource="0" file="third_party/dexed/source/core/Program.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000D12}" name="debugger">
+          <FILE id="PkF036" name="Logger.h" compile="0" resource="0" file="third_party/dexed/source/debugger/Logger.h"/>
+          <FILE id="PkF037" name="MemoryLogger.h" compile="0" resource="0" file="third_party/dexed/source/debugger/MemoryLogger.h"/>
+          <FILE id="PkF038" name="ValueTreeDebugger.cpp" compile="1" resource="0" file="third_party/dexed/source/debugger/ValueTreeDebugger.cpp"/>
+          <FILE id="PkF039" name="ValueTreeDebugger.h" compile="0" resource="0" file="third_party/dexed/source/debugger/ValueTreeDebugger.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000D13}" name="engine">
+          <FILE id="PkF040" name="EngineMkI.cpp" compile="1" resource="0" file="third_party/dexed/source/engine/EngineMkI.cpp"/>
+          <FILE id="PkF041" name="EngineMkI.h" compile="0" resource="0" file="third_party/dexed/source/engine/EngineMkI.h"/>
+          <FILE id="PkF042" name="EngineOpl.cpp" compile="1" resource="0" file="third_party/dexed/source/engine/EngineOpl.cpp"/>
+          <FILE id="PkF043" name="EngineOpl.h" compile="0" resource="0" file="third_party/dexed/source/engine/EngineOpl.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000D14}" name="midi">
+          <FILE id="PkF044" name="MidiCCHandler.h" compile="0" resource="0" file="third_party/dexed/source/midi/MidiCCHandler.h"/>
+          <FILE id="PkF045" name="PluginMidi.cpp" compile="1" resource="0" file="third_party/dexed/source/midi/PluginMidi.cpp"/>
+          <FILE id="PkF046" name="SysexComm.cpp" compile="1" resource="0" file="third_party/dexed/source/midi/SysexComm.cpp"/>
+          <FILE id="PkF047" name="SysexComm.h" compile="0" resource="0" file="third_party/dexed/source/midi/SysexComm.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000D15}" name="msfa">
+          <FILE id="PkF048" name="aligned_buf.h" compile="0" resource="0" file="third_party/dexed/source/msfa/aligned_buf.h"/>
+          <FILE id="PkF049" name="controllers.h" compile="0" resource="0" file="third_party/dexed/source/msfa/controllers.h"/>
+          <FILE id="PkF050" name="dx7note.cc" compile="1" resource="0" file="third_party/dexed/source/msfa/dx7note.cc"/>
+          <FILE id="PkF051" name="dx7note.h" compile="0" resource="0" file="third_party/dexed/source/msfa/dx7note.h"/>
+          <FILE id="PkF052" name="env.cc" compile="1" resource="0" file="third_party/dexed/source/msfa/env.cc"/>
+          <FILE id="PkF053" name="env.h" compile="0" resource="0" file="third_party/dexed/source/msfa/env.h"/>
+          <FILE id="PkF054" name="exp2.cc" compile="1" resource="0" file="third_party/dexed/source/msfa/exp2.cc"/>
+          <FILE id="PkF055" name="exp2.h" compile="0" resource="0" file="third_party/dexed/source/msfa/exp2.h"/>
+          <FILE id="PkF056" name="fm_core.cc" compile="1" resource="0" file="third_party/dexed/source/msfa/fm_core.cc"/>
+          <FILE id="PkF057" name="fm_core.h" compile="0" resource="0" file="third_party/dexed/source/msfa/fm_core.h"/>
+          <FILE id="PkF058" name="fm_op_kernel.cc" compile="1" resource="0" file="third_party/dexed/source/msfa/fm_op_kernel.cc"/>
+          <FILE id="PkF059" name="fm_op_kernel.h" compile="0" resource="0" file="third_party/dexed/source/msfa/fm_op_kernel.h"/>
+          <FILE id="PkF060" name="freqlut.cc" compile="1" resource="0" file="third_party/dexed/source/msfa/freqlut.cc"/>
+          <FILE id="PkF061" name="freqlut.h" compile="0" resource="0" file="third_party/dexed/source/msfa/freqlut.h"/>
+          <FILE id="PkF062" name="lfo.cc" compile="1" resource="0" file="third_party/dexed/source/msfa/lfo.cc"/>
+          <FILE id="PkF063" name="lfo.h" compile="0" resource="0" file="third_party/dexed/source/msfa/lfo.h"/>
+          <FILE id="PkF064" name="module.h" compile="0" resource="0" file="third_party/dexed/source/msfa/module.h"/>
+          <FILE id="PkF065" name="pitchenv.cc" compile="1" resource="0" file="third_party/dexed/source/msfa/pitchenv.cc"/>
+          <FILE id="PkF066" name="pitchenv.h" compile="0" resource="0" file="third_party/dexed/source/msfa/pitchenv.h"/>
+          <FILE id="PkF067" name="porta.cpp" compile="1" resource="0" file="third_party/dexed/source/msfa/porta.cpp"/>
+          <FILE id="PkF068" name="porta.h" compile="0" resource="0" file="third_party/dexed/source/msfa/porta.h"/>
+          <FILE id="PkF069" name="sin.cc" compile="1" resource="0" file="third_party/dexed/source/msfa/sin.cc"/>
+          <FILE id="PkF070" name="sin.h" compile="0" resource="0" file="third_party/dexed/source/msfa/sin.h"/>
+          <FILE id="PkF071" name="synth.h" compile="0" resource="0" file="third_party/dexed/source/msfa/synth.h"/>
+          <FILE id="PkF072" name="tuning.cc" compile="1" resource="0" file="third_party/dexed/source/msfa/tuning.cc"/>
+          <FILE id="PkF073" name="tuning.h" compile="0" resource="0" file="third_party/dexed/source/msfa/tuning.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000D16}" name="parameter">
+          <FILE id="PkF074" name="DexedApvts.cpp" compile="1" resource="0" file="third_party/dexed/source/parameter/DexedApvts.cpp"/>
+          <FILE id="PkF075" name="DexedApvts.h" compile="0" resource="0" file="third_party/dexed/source/parameter/DexedApvts.h"/>
+          <FILE id="PkF076" name="MetaParameter.h" compile="0" resource="0" file="third_party/dexed/source/parameter/MetaParameter.h"/>
+          <FILE id="PkF077" name="Model.h" compile="0" resource="0" file="third_party/dexed/source/parameter/Model.h"/>
+          <FILE id="PkF078" name="ParametersMapper.cpp" compile="1" resource="0" file="third_party/dexed/source/parameter/ParametersMapper.cpp"/>
+          <FILE id="PkF079" name="Preference.cpp" compile="1" resource="0" file="third_party/dexed/source/parameter/Preference.cpp"/>
+          <FILE id="PkF080" name="State.cpp" compile="1" resource="0" file="third_party/dexed/source/parameter/State.cpp"/>
+          <FILE id="PkF081" name="StateLegacy.h" compile="0" resource="0" file="third_party/dexed/source/parameter/StateLegacy.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000D17}" name="ui">
+          <GROUP id="{6B0E7C1A-0001-4000-8000-00000000D171}" name="component">
+            <FILE id="PkF082" name="AlgoDisplay.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/component/AlgoDisplay.cpp"/>
+            <FILE id="PkF083" name="AlgoDisplay.h" compile="0" resource="0" file="third_party/dexed/source/ui/component/AlgoDisplay.h"/>
+            <FILE id="PkF084" name="DXComponents.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/component/DXComponents.cpp"/>
+            <FILE id="PkF085" name="DXComponents.h" compile="0" resource="0" file="third_party/dexed/source/ui/component/DXComponents.h"/>
+            <FILE id="PkF086" name="EnvDisplay.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/component/EnvDisplay.cpp"/>
+            <FILE id="PkF087" name="EnvDisplay.h" compile="0" resource="0" file="third_party/dexed/source/ui/component/EnvDisplay.h"/>
+            <FILE id="PkF088" name="OperatorDisplay.h" compile="0" resource="0" file="third_party/dexed/source/ui/component/OperatorDisplay.h"/>
+            <FILE id="PkF089" name="ParameterObserver.h" compile="0" resource="0" file="third_party/dexed/source/ui/component/ParameterObserver.h"/>
+            <FILE id="PkF090" name="ProgramListBox.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/component/ProgramListBox.cpp"/>
+            <FILE id="PkF091" name="ProgramListBox.h" compile="0" resource="0" file="third_party/dexed/source/ui/component/ProgramListBox.h"/>
+            <FILE id="PkF092" name="VUMeter.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/component/VUMeter.cpp"/>
+            <FILE id="PkF093" name="VUMeter.h" compile="0" resource="0" file="third_party/dexed/source/ui/component/VUMeter.h"/>
+          </GROUP>
+          <GROUP id="{6B0E7C1A-0001-4000-8000-00000000D172}" name="util">
+            <FILE id="PkF094" name="AudioComponentContainer.h" compile="0" resource="0" file="third_party/dexed/source/ui/util/AudioComponentContainer.h"/>
+            <FILE id="PkF095" name="CachedParameter.h" compile="0" resource="0" file="third_party/dexed/source/ui/util/CachedParameter.h"/>
+            <FILE id="PkF096" name="ContextMenuAdapter.h" compile="0" resource="0" file="third_party/dexed/source/ui/util/ContextMenuAdapter.h"/>
+          </GROUP>
+          <GROUP id="{6B0E7C1A-0001-4000-8000-00000000D173}" name="window">
+            <FILE id="PkF097" name="AboutBox.h" compile="0" resource="0" file="third_party/dexed/source/ui/window/AboutBox.h"/>
+            <FILE id="PkF098" name="CartManager.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/window/CartManager.cpp"/>
+            <FILE id="PkF099" name="CartManager.h" compile="0" resource="0" file="third_party/dexed/source/ui/window/CartManager.h"/>
+            <FILE id="PkF100" name="MidiCCListenerStatus.h" compile="0" resource="0" file="third_party/dexed/source/ui/window/MidiCCListenerStatus.h"/>
+            <FILE id="PkF101" name="ParamDialog.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/window/ParamDialog.cpp"/>
+            <FILE id="PkF102" name="ParamDialog.h" compile="0" resource="0" file="third_party/dexed/source/ui/window/ParamDialog.h"/>
+            <FILE id="PkF103" name="TuningShow.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/window/TuningShow.cpp"/>
+            <FILE id="PkF104" name="TuningShow.h" compile="0" resource="0" file="third_party/dexed/source/ui/window/TuningShow.h"/>
+          </GROUP>
+          <FILE id="PkF105" name="DXLookNFeel.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/DXLookNFeel.cpp"/>
+          <FILE id="PkF106" name="DXLookNFeel.h" compile="0" resource="0" file="third_party/dexed/source/ui/DXLookNFeel.h"/>
+          <FILE id="PkF107" name="GlobalEditor.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/GlobalEditor.cpp"/>
+          <FILE id="PkF108" name="GlobalEditor.h" compile="0" resource="0" file="third_party/dexed/source/ui/GlobalEditor.h"/>
+          <FILE id="PkF109" name="OperatorEditor.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/OperatorEditor.cpp"/>
+          <FILE id="PkF110" name="OperatorEditor.h" compile="0" resource="0" file="third_party/dexed/source/ui/OperatorEditor.h"/>
+          <FILE id="PkF111" name="PluginEditor.cpp" compile="1" resource="0" file="third_party/dexed/source/ui/PluginEditor.cpp"/>
+          <FILE id="PkF112" name="PluginEditor.h" compile="0" resource="0" file="third_party/dexed/source/ui/PluginEditor.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000D18}" name="util">
+          <FILE id="PkF113" name="CommandFifo.h" compile="0" resource="0" file="third_party/dexed/source/util/CommandFifo.h"/>
+        </GROUP>
+        <FILE id="PkF114" name="PluginData.cpp" compile="1" resource="0" file="third_party/dexed/source/PluginData.cpp"/>
+        <FILE id="PkF115" name="PluginData.h" compile="0" resource="0" file="third_party/dexed/source/PluginData.h"/>
+        <FILE id="PkF116" name="PluginFx.cpp" compile="1" resource="0" file="third_party/dexed/source/PluginFx.cpp"/>
+        <FILE id="PkF117" name="PluginFx.h" compile="0" resource="0" file="third_party/dexed/source/PluginFx.h"/>
+        <FILE id="PkF118" name="PluginProcessor.cpp" compile="1" resource="0" file="third_party/dexed/source/PluginProcessor.cpp"/>
+        <FILE id="PkF119" name="PluginProcessor.h" compile="0" resource="0" file="third_party/dexed/source/PluginProcessor.h"/>
+        <FILE id="PkF120" name="Tuning.cpp" compile="1" resource="0" file="third_party/dexed/source/Tuning.cpp"/>
+      </GROUP>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000D2}" name="MTS-ESP">
+        <FILE id="PkF121" name="libMTSClient.cpp" compile="1" resource="0" file="third_party/dexed/libs/MTS-ESP/Client/libMTSClient.cpp"/>
+        <FILE id="PkF122" name="libMTSClient.h" compile="0" resource="0" file="third_party/dexed/libs/MTS-ESP/Client/libMTSClient.h"/>
+      </GROUP>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000D3}" name="surgesynthteam_tuningui">
+        <FILE id="PkF123" name="surgesynthteam_tuningui.cpp" compile="1" resource="0" file="third_party/dexed/libs/surgesynthteam_tuningui/surgesynthteam_tuningui.cpp"/>
+        <FILE id="PkF124" name="surgesynthteam_tuningui.h" compile="0" resource="0" file="third_party/dexed/libs/surgesynthteam_tuningui/surgesynthteam_tuningui.h"/>
+      </GROUP>
     </GROUP>
     <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000F0}" name="resources">
-      <FILE id="PkF030" name="Galmuri11-Bold-Latin.ttf" compile="0" resource="1" file="resources/fonts/Galmuri11-Bold-Latin.ttf"/>
-      <FILE id="PkF031" name="Galmuri11-Latin.ttf" compile="0" resource="1" file="resources/fonts/Galmuri11-Latin.ttf"/>
-      <FILE id="PkF032" name="Pretendard-Regular.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-Regular.ttf"/>
-      <FILE id="PkF033" name="Pretendard-SemiBold.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-SemiBold.ttf"/>
-      <FILE id="PkF034" name="Unbounded-ExtraBold.ttf" compile="0" resource="1" file="resources/fonts/Unbounded-ExtraBold.ttf"/>
+      <FILE id="PkF125" name="Galmuri11-Bold-Latin.ttf" compile="0" resource="1" file="resources/fonts/Galmuri11-Bold-Latin.ttf"/>
+      <FILE id="PkF126" name="Galmuri11-Latin.ttf" compile="0" resource="1" file="resources/fonts/Galmuri11-Latin.ttf"/>
+      <FILE id="PkF127" name="Pretendard-Regular.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-Regular.ttf"/>
+      <FILE id="PkF128" name="Pretendard-SemiBold.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-SemiBold.ttf"/>
+      <FILE id="PkF129" name="Unbounded-ExtraBold.ttf" compile="0" resource="1" file="resources/fonts/Unbounded-ExtraBold.ttf"/>
+      <FILE id="PkF130" name="ButtonUnlabeled_50x30.png" compile="0" resource="1" file="third_party/dexed/assets/ui/ButtonUnlabeled_50x30.png"/>
+      <FILE id="PkF131" name="GlobalEditor_1728x288.png" compile="0" resource="1" file="third_party/dexed/assets/ui/GlobalEditor_1728x288.png"/>
+      <FILE id="PkF132" name="HelpButton.png" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.png"/>
+      <FILE id="PkF133" name="HelpButton.svg" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.svg"/>
+      <FILE id="PkF134" name="Knob_68x68.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Knob_68x68.png"/>
+      <FILE id="PkF135" name="LFO_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/LFO_36_26.png"/>
+      <FILE id="PkF136" name="Light_28x28.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Light_28x28.png"/>
+      <FILE id="PkF137" name="Meter_140x8.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Meter_140x8.png"/>
+      <FILE id="PkF138" name="NotoSans-Bold.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Bold.ttf"/>
+      <FILE id="PkF139" name="NotoSans-Regular.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Regular.ttf"/>
+      <FILE id="PkF140" name="OperatorEditor_574x436.png" compile="0" resource="1" file="third_party/dexed/assets/ui/OperatorEditor_574x436.png"/>
+      <FILE id="PkF141" name="Scaling_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Scaling_36_26.png"/>
+      <FILE id="PkF142" name="Slider_52x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Slider_52x52.png"/>
+      <FILE id="PkF143" name="SwitchLighted_48x26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/SwitchLighted_48x26.png"/>
+      <FILE id="PkF144" name="Switch_64x64.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_64x64.png"/>
+      <FILE id="PkF145" name="Switch_96x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_96x52.png"/>
+      <FILE id="PkF146" name="dexed-logo.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexed-logo.png"/>
+      <FILE id="PkF147" name="dexedIcon.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexedIcon.png"/>
+      <FILE id="PkF148" name="builtin_pgm.zip" compile="0" resource="1" file="third_party/dexed/assets/builtin_pgm.zip"/>
     </GROUP>
   </MAINGROUP>
   <MODULES>
@@ -77,8 +223,10 @@
                    androidScreenOrientation="unspecified" androidInternetNeeded="0"
                    androidBluetoothNeeded="1" microphonePermissionNeeded="0">
       <CONFIGURATIONS>
-        <CONFIGURATION name="Debug" isDebug="1" optimisation="1" targetName="PocketDAW" androidArchitectures="arm64-v8a x86_64"/>
-        <CONFIGURATION name="Release" isDebug="0" optimisation="3" targetName="PocketDAW" androidArchitectures="arm64-v8a"/>
+        <CONFIGURATION name="Debug" isDebug="1" optimisation="1" targetName="PocketDAW" androidArchitectures="arm64-v8a x86_64"
+                       headerPath="../../third_party/dexed/shim/android;../../third_party/dexed/shim/inc;../../third_party/dexed/source;../../third_party/dexed/libs/MTS-ESP/Client;../../third_party/dexed/libs/tuning-library/include;../../third_party/dexed/libs"/>
+        <CONFIGURATION name="Release" isDebug="0" optimisation="3" targetName="PocketDAW" androidArchitectures="arm64-v8a"
+                       headerPath="../../third_party/dexed/shim/android;../../third_party/dexed/shim/inc;../../third_party/dexed/source;../../third_party/dexed/libs/MTS-ESP/Client;../../third_party/dexed/libs/tuning-library/include;../../third_party/dexed/libs"/>
       </CONFIGURATIONS>
       <MODULEPATHS>
         <MODULEPATH id="juce_audio_basics" path="../tracktion_engine/modules/juce/modules"/>

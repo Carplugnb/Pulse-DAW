@@ -1,4 +1,5 @@
 #include "ArrangeView.h"
+#include "../plugins/BuiltIns.h"
 
 namespace pd
 {
@@ -125,11 +126,10 @@ void TrackHeader::paint (juce::Graphics& g)
 
     if (! compact_ && getHeight() >= 56)
     {
-        const auto preset = session_.presetOf (*tr);
         g.setColour (theme::mute);
         g.setFont (theme::pixel (11.0f));
-        g.drawText (preset ? presetName (*preset).toUpperCase() : juce::String ("4OSC"), 16, getHeight() - 30, 48, 20,
-                    juce::Justification::centredLeft);
+        g.drawFittedText (session_.instrumentLabel (*tr).toUpperCase(), 16, getHeight() - 30, 48, 20,
+                          juce::Justification::centredLeft, 1, 0.7f);
     }
 }
 
@@ -200,10 +200,28 @@ void TrackHeader::showMenu()
         });
     }
 
+    auto* instrument = session_.instrumentOf (*tr);
+    const auto currentBuiltIn = instrument != nullptr ? builtInIdOf (*instrument) : juce::String();
+    presets.addSeparator();
+    for (auto& b : builtInPlugins())
+    {
+        if (! b.isInstrument)
+            continue;
+
+        presets.addItem (b.name + " - " + b.description, true, currentBuiltIn == b.id, [this, id = b.id]
+        {
+            if (auto* t = track())
+            {
+                session_.setBuiltInInstrument (*t, id);
+                refresh();
+            }
+        });
+    }
+
     juce::PopupMenu m;
     m.addSectionHeader (tr->getName());
     m.addItem (u8 ("이름 바꾸기"), [this] { name_.showEditor(); });
-    m.addSubMenu (u8 ("악기 프리셋"), presets);
+    m.addSubMenu (u8 ("악기"), presets);
     m.addSeparator();
 
     // 삭제하면 이 헤더도 곧 없어지므로 필요한 것만 복사해서 넘긴다.
@@ -741,6 +759,15 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                          .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (1, 1).withPosition (ev.pos.toInt()))));
 }
 
+void ArrangeView::trackAdded()
+{
+    rebuildHeaders();
+    scrollY_ = 1.0e9; // 새 트랙이 보이게 맨 아래로
+    clampView();
+    layoutHeaders();
+    repaint();
+}
+
 void ArrangeView::showAddTrackMenu()
 {
     juce::PopupMenu m;
@@ -751,11 +778,20 @@ void ArrangeView::showAddTrackMenu()
         m.addItem (presetName (p), [this, p]
         {
             session_.addInstrumentTrack (p);
-            rebuildHeaders();
-            scrollY_ = 1.0e9; // 새 트랙이 보이게 맨 아래로
-            clampView();
-            layoutHeaders();
-            repaint();
+            trackAdded();
+        });
+    }
+
+    m.addSectionHeader (u8 ("내장 신스"));
+    for (auto& b : builtInPlugins())
+    {
+        if (! b.isInstrument)
+            continue;
+
+        m.addItem (b.name + " - " + b.description, [this, id = b.id]
+        {
+            session_.addBuiltInTrack (id);
+            trackAdded();
         });
     }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)

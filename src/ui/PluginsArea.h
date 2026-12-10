@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/PluginCatalog.h"
 #include "../engine/Session.h"
+#include "../plugins/BuiltIns.h"
 #include "Icons.h"
 #include "Widgets.h"
 
@@ -33,9 +34,16 @@ inline juce::Array<te::AutomatableParameter*> mainParameters (te::Plugin& p, int
         return result;
     }
 
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
     for (auto* param : p.getAutomatableParameters())
+    {
+        // 외부 플러그인에 엔진이 붙이는 Dry/Wet은 타일에서 뺀다 (전체 편집에는 있음).
+        if (ext != nullptr && (param == ext->dryGain.get() || param == ext->wetGain.get()))
+            continue;
+
         if (result.size() < maxCount)
             result.add (param);
+    }
 
     return result;
 }
@@ -122,8 +130,131 @@ private:
     bool horizontal_ = false;
 };
 
+/** 화면 전체를 덮는 창 (플러그인 편집 등). 닫을 때 onClose를 부른다. */
+class OverlayBase : public juce::Component
+{
+public:
+    std::function<void()> onClose;
+};
+
+/** 플러그인 자체 화면을 만든다 (내장 플러그인 또는 화면이 있는 외부 플러그인). 없으면 nullptr. */
+inline EditorPtr createNativeEditor (te::Plugin& p)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
+    auto* instance = ext != nullptr ? ext->getAudioPluginInstance() : nullptr;
+    if (instance == nullptr)
+        return {};
+
+    if (auto* wrapped = dynamic_cast<WrappedProcessor*> (instance))
+        return wrapped->createInnerEditor();
+
+    if (instance->hasEditor() && instance->getActiveEditor() == nullptr)
+        return EditorPtr (instance->createEditorAndMakeActive());
+
+    return {};
+}
+
+inline bool hasNativeEditor (te::Plugin& p)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
+    auto* instance = ext != nullptr ? ext->getAudioPluginInstance() : nullptr;
+    if (instance == nullptr)
+        return false;
+
+    if (auto* wrapped = dynamic_cast<WrappedProcessor*> (instance))
+        return wrapped->inner().hasEditor();
+
+    return instance->hasEditor();
+}
+
+/** 플러그인 자체 화면을 카드 안에 화면 크기에 맞춰 줄여서 보여 준다. */
+class NativePluginEditor : public OverlayBase, private juce::Timer, private juce::ComponentListener
+{
+public:
+    NativePluginEditor (te::Plugin& plugin, EditorPtr editor, juce::Colour colour)
+        : plugin_ (&plugin), editor_ (std::move (editor)), colour_ (colour), name_ (plugin.getName())
+    {
+        addAndMakeVisible (holder_);
+        holder_.addAndMakeVisible (*editor_);
+        editor_->addComponentListener (this);
+        addAndMakeVisible (close_);
+        close_.onClick = [this] { if (onClose) onClose(); };
+        startTimerHz (4);
+    }
+
+    ~NativePluginEditor() override
+    {
+        editor_->removeComponentListener (this);
+        editor_.reset(); // 플러그인보다 먼저 지운다
+    }
+
+    juce::AudioProcessorEditor& editor() { return *editor_; }
+    float scale() const { return scale_; }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colours::black.withAlpha (0.55f));
+        theme::drawCard (g, card_.toFloat(), theme::white, 14.0f, { 10.0f, 10.0f }, theme::pink);
+        {
+            juce::Graphics::ScopedSaveState s (g);
+            g.reduceClipRegion (card_.reduced (2));
+            g.setColour (colour_);
+            g.fillRect (card_.withHeight (headerHeight));
+        }
+        g.setColour (theme::ink);
+        g.fillRect (card_.getX(), card_.getY() + headerHeight, card_.getWidth(), 2);
+        g.setFont (theme::font (18.0f, true));
+        g.drawText (name_, card_.withHeight (headerHeight).reduced (18, 0).withTrimmedRight (50), juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        const auto w = juce::jmax (1, editor_->getWidth()), h = juce::jmax (1, editor_->getHeight());
+        const auto avail = getLocalBounds().reduced (17).translated (-5, -5);
+        const auto availW = avail.getWidth() - 2 * pad, availH = avail.getHeight() - headerHeight - 2 * pad;
+        scale_ = juce::jlimit (0.2f, 1.5f, juce::jmin ((float) availW / (float) w, (float) availH / (float) h));
+
+        const auto shownW = juce::roundToInt ((float) w * scale_), shownH = juce::roundToInt ((float) h * scale_);
+        card_ = avail.withSizeKeepingCentre (juce::jmax (260, shownW + 2 * pad), shownH + headerHeight + 2 * pad);
+        close_.setBounds (card_.getRight() - 52, card_.getY() + 8, 40, 34);
+        holder_.setBounds (card_.getX() + (card_.getWidth() - shownW) / 2, card_.getY() + headerHeight + pad, shownW, shownH);
+        editor_->setTopLeftPosition (0, 0);
+        editor_->setTransform (juce::AffineTransform::scale (scale_));
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! card_.contains (e.getPosition()) && onClose)
+            onClose();
+    }
+
+private:
+    void componentMovedOrResized (juce::Component&, bool, bool wasResized) override
+    {
+        if (wasResized)
+            resized();
+    }
+
+    void timerCallback() override
+    {
+        // 되돌리기 등으로 플러그인이 트랙에서 빠지면 닫는다.
+        if (plugin_->getOwnerTrack() == nullptr && onClose)
+            onClose();
+    }
+
+    static constexpr int headerHeight = 48, pad = 10;
+    te::Plugin::Ptr plugin_; // 화면이 떠 있는 동안 플러그인이 지워지지 않게
+    EditorPtr editor_;
+    juce::Component holder_;
+    juce::Colour colour_;
+    juce::String name_;
+    juce::Rectangle<int> card_;
+    float scale_ = 1.0f;
+    IconButton close_ { "Close", icons::Kind::close };
+};
+
 /** 모든 파라미터를 세로로 늘어놓는 범용 편집 창 (어떤 플러그인이든 동작). */
-class GenericPluginEditor : public juce::Component
+class GenericPluginEditor : public OverlayBase
 {
 public:
     GenericPluginEditor (te::Plugin& plugin, juce::Colour colour) : colour_ (colour), name_ (plugin.getName())
@@ -139,8 +270,6 @@ public:
         addAndMakeVisible (close_);
         close_.onClick = [this] { if (onClose) onClose(); };
     }
-
-    std::function<void()> onClose;
 
     void paint (juce::Graphics& g) override
     {
@@ -188,7 +317,7 @@ private:
 };
 
 /** 플러그인 타일 하나 (Logic의 Plug-in Tile): 이름 · 켜기/끄기 · 노브 몇 개 · 순서 · 빼기 · 전체 편집. */
-class PluginTile : public juce::Component
+class PluginTile : public juce::Component, private juce::Timer
 {
 public:
     PluginTile (Session& s, te::AudioTrack& track, te::Plugin& p, bool isInstrument)
@@ -199,6 +328,24 @@ public:
             source_ = info->source;
         else if (dynamic_cast<te::FourOscPlugin*> (&p) != nullptr)
             source_ = "Tracktion 4OSC";
+        else if (auto id = builtInIdOf (p); id.isNotEmpty())
+            source_ = findBuiltIn (id)->licence + juce::String::fromUTF8 (" · ") + findBuiltIn (id)->manufacturer;
+        else if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&p))
+            source_ = ext->desc.pluginFormatName + juce::String::fromUTF8 (" · ") + ext->desc.manufacturerName;
+
+        if (! session_.programNames (p).isEmpty())
+        {
+            addAndMakeVisible (program_);
+            program_.onClick = [this] { showProgramMenu(); };
+            updateProgramText();
+            startTimerHz (2);
+        }
+
+        if (hasNativeEditor (p))
+        {
+            addAndMakeVisible (native_);
+            native_.onClick = [this] { if (onOpenNativeEditor) onOpenNativeEditor (pluginId_); };
+        }
 
         for (auto* param : mainParameters (p, instrument_ ? 6 : 4))
             addAndMakeVisible (knobs_.add (new ParamKnob (*param, false)));
@@ -227,7 +374,9 @@ public:
     }
 
     std::function<void()> onChanged;
-    std::function<void (te::EditItemID)> onOpenEditor;
+    std::function<void (te::EditItemID)> onOpenEditor, onOpenNativeEditor;
+    juce::Button& programButton() { return program_; }
+    juce::Button& nativeButton() { return native_; }
     te::EditItemID pluginId() const { return pluginId_; }
 
     te::Plugin* plugin() const
@@ -260,7 +409,7 @@ public:
                           juce::Justification::centredLeft, 1, 0.7f);
         g.setColour (theme::mute);
         g.setFont (theme::pixel (10.0f));
-        g.drawText (instrument_ ? juce::String ("INSTRUMENT · ") + source_ : source_.toUpperCase(),
+        g.drawText (instrument_ ? juce::String::fromUTF8 ("INSTRUMENT · ") + source_ : source_.toUpperCase(),
                     card.toNearestInt().withTop ((int) card.getY() + (int) headerHeight + 4).withHeight (14).reduced (10, 0),
                     juce::Justification::centredLeft, true);
     }
@@ -272,7 +421,18 @@ public:
 
         auto body = card.withTrimmedTop ((int) headerHeight + 20).reduced (8, 4);
         auto footer = body.removeFromBottom (36);
-        edit_.setBounds (footer.removeFromRight (64));
+        edit_.setBounds (footer.removeFromRight (native_.isVisible() ? 52 : 64));
+        if (native_.isVisible())
+        {
+            footer.removeFromRight (4);
+            native_.setBounds (footer.removeFromRight (52));
+        }
+        if (program_.isVisible())
+        {
+            auto row = body.removeFromBottom (34);
+            body.removeFromBottom (4);
+            program_.setBounds (row);
+        }
         if (! instrument_)
         {
             left_.setBounds (footer.removeFromLeft (34));
@@ -296,6 +456,42 @@ public:
     static constexpr float headerHeight = 34.0f;
 
 private:
+    void updateProgramText()
+    {
+        if (auto* p = plugin())
+        {
+            const auto names = session_.programNames (*p);
+            const auto current = session_.currentProgram (*p);
+            const auto text = juce::isPositiveAndBelow (current, names.size())
+                                  ? juce::String (current + 1).paddedLeft ('0', 2) + "  " + names[current].trim()
+                                  : juce::String ("-");
+            if (program_.getButtonText() != text)
+                program_.setButtonText (text);
+        }
+    }
+
+    void timerCallback() override { updateProgramText(); }
+
+    void showProgramMenu()
+    {
+        auto* p = plugin();
+        if (p == nullptr)
+            return;
+
+        const auto names = session_.programNames (*p);
+        const auto current = session_.currentProgram (*p);
+        juce::PopupMenu m;
+        for (int i = 0; i < names.size(); ++i)
+            m.addItem (juce::String (i + 1).paddedLeft ('0', 2) + "  " + names[i].trim(), true, i == current, [this, i]
+            {
+                if (auto* pl = plugin())
+                    session_.setProgram (*pl, i);
+                updateProgramText();
+            });
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&program_).withMaximumNumColumns (2));
+    }
+
     Session& session_;
     const te::EditItemID trackId_, pluginId_;
     const bool instrument_;
@@ -305,6 +501,8 @@ private:
     IconButton left_ { "Move left", icons::Kind::left }, right_ { "Move right", icons::Kind::right },
                remove_ { "Remove", icons::Kind::close };
     juce::TextButton edit_ { juce::String::fromUTF8 ("전체") };
+    juce::TextButton native_ { juce::String::fromUTF8 ("화면") };
+    juce::TextButton program_;
 };
 
 /** Plug-ins 영역: 선택한 트랙의 악기 + 이펙트 타일을 가로로 늘어놓고, 끝에 '이펙트 추가'. */
@@ -429,7 +627,8 @@ private:
                 auto* tile = tiles_.add (new PluginTile (session_, *t, p, instrument));
                 tile->onChanged = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PluginsArea> (this)]
                                                                             { if (safe) safe->rebuild(); }); };
-                tile->onOpenEditor = [this, trackId = t->itemID] (te::EditItemID id) { openEditor (trackId, id); };
+                tile->onOpenEditor = [this, trackId = t->itemID] (te::EditItemID id) { openEditor (trackId, id, false); };
+                tile->onOpenNativeEditor = [this, trackId = t->itemID] (te::EditItemID id) { openEditor (trackId, id, true); };
                 content_.addAndMakeVisible (tile);
             };
 
@@ -444,15 +643,30 @@ private:
         repaint();
     }
 
-    void openEditor (te::EditItemID trackId, te::EditItemID pluginId)
+public:
+    /** 플러그인 편집 창을 연다. native면 플러그인 자체 화면, 없으면 범용 창. */
+    void openEditor (te::EditItemID trackId, te::EditItemID pluginId, bool native)
     {
         auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId));
         auto* p = t != nullptr ? findPlugin (*t, pluginId) : nullptr;
         if (p == nullptr || onShowOverlay == nullptr)
             return;
 
+        if (native)
+        {
+            // 이미 떠 있는 화면을 먼저 닫아야 새로 만들 수 있다.
+            onShowOverlay (nullptr);
+            if (auto editor = createNativeEditor (*p))
+            {
+                onShowOverlay (std::make_unique<NativePluginEditor> (*p, std::move (editor), t->getColour()));
+                return;
+            }
+        }
+
         onShowOverlay (std::make_unique<GenericPluginEditor> (*p, t->getColour()));
     }
+
+private:
 
     Session& session_;
     juce::Viewport viewport_;
