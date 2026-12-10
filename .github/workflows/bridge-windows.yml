@@ -1,0 +1,48 @@
+# Wine에서 돌릴 Windows용 플러그인 브리지(PocketDAWBridge.exe)와 검사용 VST3 신스를 MSVC로 빌드한다.
+# (JUCE 9는 MinGW를 지원하지 않아서 리눅스에서 교차 빌드하지 않는다)
+name: Windows bridge
+
+on:
+  push:
+    paths:
+      - 'bridge/**'
+      - 'tests/plugin/**'
+      - '.github/workflows/bridge-windows.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JUCE (Tracktion Engine이 쓰는 커밋)
+        shell: bash
+        run: |
+          git init juce
+          git -C juce remote add origin https://github.com/juce-framework/JUCE.git
+          git -C juce fetch --depth 1 origin 7ff644f65d7daa1428c34b9738ebb5c449dc9172
+          git -C juce checkout FETCH_HEAD
+
+      - name: PocketDAWBridge.exe
+        run: |
+          cmake -S bridge -B build-bridge -DJUCE_DIR=juce
+          cmake --build build-bridge --config Release --target PocketDAWBridge
+
+      - name: PDTestSynth.vst3
+        run: |
+          cmake -S tests/plugin -B build-synth -DJUCE_DIR=juce
+          cmake --build build-synth --config Release --target PDTestSynth_VST3
+
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir out
+          cp build-bridge/PocketDAWBridge_artefacts/Release/PocketDAWBridge.exe out/
+          cp -r build-synth/PDTestSynth_artefacts/Release/VST3/PDTestSynth.vst3 out/
+          ls -R out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocketdaw-bridge-windows
+          path: out
