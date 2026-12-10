@@ -1,0 +1,104 @@
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "../engine/Session.h"
+#include "Theme.h"
+
+namespace pd
+{
+
+/** 세로 레벨 미터. dB 값을 받아 그린다 (피크는 천천히 떨어진다). */
+class LevelMeter : public juce::Component
+{
+public:
+    void setLevel (float db)
+    {
+        const auto decayed = shown_ - 1.2f; // 프레임당 dB 감소
+        shown_ = juce::jmax (db, decayed, -60.0f);
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.setColour (theme::background);
+        g.fillRoundedRectangle (r, 2.0f);
+
+        const auto norm = juce::jlimit (0.0f, 1.0f, (shown_ + 60.0f) / 66.0f);
+        auto bar = r.withTop (r.getBottom() - r.getHeight() * norm);
+        g.setGradientFill (juce::ColourGradient (theme::meterHigh, r.getX(), r.getY() + r.getHeight() * 0.1f,
+                                                 theme::meterLow, r.getX(), r.getBottom(), false));
+        g.fillRoundedRectangle (bar, 2.0f);
+
+        if (shown_ > -0.1f)
+        {
+            g.setColour (theme::accent);
+            g.fillRect (r.withHeight (3.0f));
+        }
+    }
+
+private:
+    float shown_ = -60.0f;
+};
+
+/** 채널 스트립 하나. track이 없으면 마스터. */
+class ChannelStrip : public juce::Component
+{
+public:
+    ChannelStrip (Session&, te::AudioTrack* track);
+
+    te::AudioTrack* track() const;
+    bool isMaster() const { return master_; }
+    void refresh();
+    void updateMeter();
+
+    juce::Slider& fader() { return fader_; }
+    juce::Slider& panKnob() { return pan_; }
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    Session& session_;
+    const te::EditItemID id_;
+    const bool master_;
+    juce::Slider fader_, pan_;
+    juce::TextButton mute_ { "M" }, solo_ { "S" };
+    LevelMeter meter_;
+    std::shared_ptr<bool> faderFirst_ = std::make_shared<bool> (true);
+    std::shared_ptr<bool> panFirst_ = std::make_shared<bool> (true);
+};
+
+/** 믹서: 트랙마다 스트립 하나 + 오른쪽 끝 마스터. 가로로 스크롤된다. */
+class MixerView : public juce::Component, private Session::Listener, private juce::Timer
+{
+public:
+    explicit MixerView (Session&);
+    ~MixerView() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    int numStrips() const { return strips_.size(); }
+    ChannelStrip* strip (int i) { return strips_[i]; }
+    ChannelStrip& masterStrip() { return *master_; }
+
+private:
+    void editReplaced() override { rebuild(); }
+    void selectionChanged() override { repaint(); for (auto* s : strips_) s->repaint(); }
+    void timerCallback() override;
+    void rebuild();
+
+    Session& session_;
+    juce::Viewport viewport_;
+    juce::Component content_;
+    juce::OwnedArray<ChannelStrip> strips_;
+    std::unique_ptr<ChannelStrip> master_;
+    juce::Array<te::EditItemID> ids_;
+    int tick_ = 0;
+
+    static constexpr int stripWidth = 88;
+};
+
+} // namespace pd

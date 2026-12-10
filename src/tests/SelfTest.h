@@ -1,0 +1,211 @@
+#pragma once
+
+#include "TestUtils.h"
+
+namespace pd
+{
+
+/** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
+inline int runSelfTest()
+{
+    test::Checker check;
+    const auto folder = test::freshFolder ("selftest");
+
+    {
+        Session session (folder, true); // 폴더가 비어 있으므로 데모 프로젝트로 시작
+        auto& edit = session.edit();
+
+        //======================================================================
+        // 데모 프로젝트
+        const auto tracks = session.tracks();
+        check (tracks.size() == 4, "demo has 4 tracks");
+
+        int expectedNotes[] = { 32, 48, 12, 14 };
+        for (int i = 0; i < juce::jmin (4, tracks.size()); ++i)
+        {
+            auto* clip = dynamic_cast<te::MidiClip*> (tracks[i]->getClips().getFirst());
+            check (clip != nullptr && clip->getSequence().getNumNotes() == expectedNotes[i],
+                   tracks[i]->getName() + " clip has " + juce::String (expectedNotes[i]) + " notes");
+            check (session.synthOf (*tracks[i]) != nullptr, tracks[i]->getName() + " has a 4OSC synth");
+        }
+
+        check (session.currentFile().existsAsFile(), "new project is saved immediately");
+        check (! session.hasUnsavedChanges(), "no unsaved changes after creating project");
+        check (session.selectedClip() != nullptr, "a clip is selected at start");
+
+        //======================================================================
+        // 렌더링
+        double sr = 44100.0;
+        auto audio = test::renderToBuffer (session, sr);
+        const auto expectedSeconds = (session.songLengthBeats() + 4.0) * 60.0 / session.bpm();
+        const auto seconds = audio.getNumSamples() / sr;
+        check (std::abs (seconds - expectedSeconds) < 0.05, "song renders with expected length ("
+                                                            + juce::String (seconds, 2) + " s)");
+        const auto peak = audio.getNumSamples() > 0 ? audio.getMagnitude (0, audio.getNumSamples()) : 0.0f;
+        check (peak > 0.05f && peak < 1.0f, "mix is audible and not clipping (peak " + juce::String (peak, 3) + ")");
+
+        const auto beatSamples = (int) (sr * 60.0 / session.bpm());
+        int audible = 0;
+        for (int i = 0; i < 32; ++i)
+            audible += test::rms (audio, i * beatSamples / 2, beatSamples / 4) > 0.003f ? 1 : 0;
+        check (audible == 32, "every eighth note of the 4 bars has sound (" + juce::String (audible) + "/32)");
+
+        //======================================================================
+        // 뮤트 / 솔로
+        for (auto* t : tracks)
+            session.setMute (*t, true);
+        audio = test::renderToBuffer (session, sr);
+        check (audio.getNumSamples() > 0 && audio.getMagnitude (0, audio.getNumSamples()) < 1.0e-4f, "muting all tracks gives silence");
+        for (auto* t : tracks)
+            session.setMute (*t, false);
+
+        session.setSolo (*tracks[1], true);
+        const auto soloKeys = test::renderToBuffer (session, sr);
+        session.setSolo (*tracks[1], false);
+        session.setSolo (*tracks[0], true);
+        const auto soloBass = test::renderToBuffer (session, sr);
+        session.setSolo (*tracks[0], false);
+        check (test::rms (soloKeys) > 0.001f && test::rms (soloBass) > 0.001f, "soloed tracks are audible on their own");
+        check (std::abs (test::rms (soloKeys) - test::rms (soloBass)) > 1.0e-4f, "solo actually changes the mix");
+
+        //======================================================================
+        // 프리셋마다 소리가 다르다
+        {
+            auto* t = session.addInstrumentTrack (InstrumentPreset::bass, "Preset test");
+            auto* clip = session.createClip (*t, 0.0, 4.0);
+            clip->getSequence().addNote (57, beatPos (0.0), beatLen (2.0), 100, 0, nullptr);
+            session.setSolo (*t, true);
+            session.setLoopRange (0.0, 4.0);
+
+            juce::Array<float> levels;
+            bool allAudible = true;
+            for (int p = 0; p < numPresets; ++p)
+            {
+                session.applyPreset (*t, (InstrumentPreset) p);
+                const auto b = test::renderToBuffer (session, sr, true);
+                const auto level = test::rms (b, 0, (int) (sr * 0.8));
+                levels.add (level);
+                allAudible = allAudible && level > 0.001f;
+                check.note (presetName ((InstrumentPreset) p) + " rms " + juce::String (level, 4));
+            }
+            check (allAudible, "every preset makes sound");
+
+            bool allDifferent = true;
+            for (int i = 0; i < levels.size(); ++i)
+                for (int j = i + 1; j < levels.size(); ++j)
+                    allDifferent = allDifferent && std::abs (levels[i] - levels[j]) > 1.0e-4f;
+            check (allDifferent, "presets sound different from each other");
+
+            session.deleteTrack (*t);
+            check (session.tracks().size() == 4, "delete track");
+            session.setLoopRange (0.0, 16.0);
+        }
+
+        //======================================================================
+        // 클립 편집 + 되돌리기
+        {
+            auto& um = session.undoManager();
+            auto* bass = session.tracks()[0];
+            auto* keys = session.tracks()[1];
+            const auto before = bass->getClips().size();
+
+            auto* clip = session.createClip (*bass, 16.0, 4.0);
+            check (clip != nullptr && bass->getClips().size() == before + 1, "create clip at bar 5");
+            check (session.selectedClip() == clip, "new clip becomes selected");
+
+            session.moveClip (*clip, 20.0, keys);
+            clip = session.selectedClip();
+            check (clip != nullptr && clip->getTrack() == keys && std::abs (session.clipStartBeat (*clip) - 20.0) < 1.0e-6,
+                   "move clip to another track and bar 6");
+
+            session.resizeClip (*clip, 8.0);
+            check (std::abs (session.clipLengthBeats (*clip) - 8.0) < 1.0e-6, "resize clip to 2 bars");
+
+            clip->getSequence().addNote (60, beatPos (1.0), beatLen (1.0), 100, 0, &um);
+            auto* copy = session.duplicateClip (*clip);
+            check (copy != nullptr && std::abs (session.clipStartBeat (*copy) - 28.0) < 1.0e-6
+                       && copy->getSequence().getNumNotes() == 1,
+                   "duplicate clip lands right after the original with its notes");
+            check (session.songLengthBeats() == 36.0, "song length follows the last clip (36 beats)");
+
+            session.deleteClip (*copy);
+            check (keys->getClips().size() == 2 && session.selectedClip() == nullptr, "delete clip clears selection");
+
+            um.undo();
+            check (keys->getClips().size() == 3, "undo brings the deleted clip back");
+            um.redo();
+            check (keys->getClips().size() == 2, "redo deletes it again");
+            um.undo();
+
+            while (um.canUndo())
+                um.undo();
+            check (bass->getClips().size() == 1 && keys->getClips().size() == 1, "undo all edits returns to the demo");
+        }
+
+        //======================================================================
+        // 템포 / 루프
+        session.setLoopRange (0.0, 16.0);
+        session.setBpm (70.0);
+        check (std::abs (session.loopEndBeat() - 16.0) < 0.01, "loop keeps 16 beats after tempo change");
+        auto* firstClip = session.tracks()[0]->getClips().getFirst();
+        check (std::abs (firstClip->getEndBeat().inBeats() - 16.0) < 0.01, "clip keeps 16 beats after tempo change");
+        session.setBpm (140.0);
+
+        //======================================================================
+        // 저장 / 불러오기
+        session.setVolumeDb (*session.tracks()[2], -9.0f, true);
+        session.setPan (*session.tracks()[3], -0.5f, true);
+        session.setTrackName (*session.tracks()[0], juce::String::fromUTF8 ("뽕짝 베이스"));
+        session.setBpm (128.0);
+        session.setMetronomeEnabled (true);
+        check (session.save(), "save project");
+        const auto saved = session.currentFile();
+
+        check (session.saveAs ("Copy test") && session.currentFile().getFileName() == "Copy test.tracktionedit", "save as new name");
+        check (! session.saveAs ("Demo"), "save as refuses to overwrite another project");
+        check (! session.deleteProject (session.currentFile()), "cannot delete the open project");
+
+        session.newProject (false);
+        check (session.tracks().size() == 1 && session.tracks()[0]->getClips().size() == 1, "empty project has one track and clip");
+        check (session.listProjects().size() == 3, "three projects listed");
+
+        check (session.open (saved), "open saved project");
+        const auto reopened = session.tracks();
+        check (reopened.size() == 4, "reopened project has 4 tracks");
+        if (reopened.size() == 4)
+        {
+            check (reopened[0]->getName() == juce::String::fromUTF8 ("뽕짝 베이스"), "Korean track name survives save/load");
+            check (std::abs (session.volumeDb (*reopened[2]) + 9.0f) < 0.1f, "track volume survives save/load");
+            check (std::abs (session.pan (*reopened[3]) + 0.5f) < 0.01f, "track pan survives save/load");
+            check (session.presetOf (*reopened[2]) == InstrumentPreset::pad, "instrument preset survives save/load");
+            auto* padSynth = session.synthOf (*reopened[2]);
+            check (padSynth != nullptr && std::abs (padSynth->masterLevelValue.get() + 16.0f) < 0.01f
+                       && std::abs (padSynth->masterLevel->getCurrentValue() + 16.0f) < 0.01f
+                       && padSynth->reverbOnValue.get(),
+                   "synth settings survive save/load");
+            auto* clip = dynamic_cast<te::MidiClip*> (reopened[1]->getClips().getFirst());
+            check (clip != nullptr && clip->getSequence().getNumNotes() == 48, "notes survive save/load");
+        }
+        check (std::abs (session.bpm() - 128.0) < 0.01, "tempo survives save/load");
+        check (session.metronomeEnabled(), "metronome setting survives save/load");
+        check (! session.hasUnsavedChanges(), "opened project is clean");
+
+        audio = test::renderToBuffer (session, sr);
+        check (audio.getNumSamples() > 0 && audio.getMagnitude (0, audio.getNumSamples()) > 0.05f, "reopened project plays");
+
+        // 자동 저장을 기대하는 상황: 바꾸고 소멸자에서 저장되는지
+        session.setBpm (133.0);
+        check (session.hasUnsavedChanges(), "change marks project dirty");
+        juce::ignoreUnused (edit);
+    }
+
+    {
+        Session again (folder, true);
+        check (std::abs (again.bpm() - 133.0) < 0.01, "changes are saved on exit and the last project reopens");
+    }
+
+    folder.deleteRecursively();
+    return check.finish ("SELFTEST");
+}
+
+} // namespace pd

@@ -1,0 +1,72 @@
+#pragma once
+
+#include "../engine/Session.h"
+#include <iostream>
+
+namespace pd::test
+{
+
+/** 실패 개수를 세면서 한 줄씩 결과를 찍는다. */
+struct Checker
+{
+    int failures = 0, passes = 0;
+
+    bool operator() (bool ok, const juce::String& what)
+    {
+        std::cout << (ok ? "[ok]   " : "[FAIL] ") << what << std::endl;
+        (ok ? passes : failures)++;
+        return ok;
+    }
+
+    void note (const juce::String& text) { std::cout << "       " << text << std::endl; }
+
+    int finish (const char* name)
+    {
+        std::cout << name << (failures == 0 ? " PASSED" : " FAILED") << " (" << passes << " ok, " << failures << " failed)" << std::endl;
+        return failures == 0 ? 0 : 1;
+    }
+};
+
+/** 테스트마다 비어 있는 임시 프로젝트 폴더. */
+inline juce::File freshFolder (const juce::String& name)
+{
+    auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pocketdaw-" + name);
+    f.deleteRecursively();
+    f.createDirectory();
+    return f;
+}
+
+/** 렌더링 결과를 읽어 온다. 실패하면 빈 버퍼. */
+inline juce::AudioBuffer<float> renderToBuffer (Session& session, double& sampleRate, bool loopOnly = false)
+{
+    const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pocketdaw-render.wav");
+    juce::AudioBuffer<float> buffer;
+
+    if (! session.exportWav (file, loopOnly))
+        return buffer;
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+
+    if (std::unique_ptr<juce::AudioFormatReader> reader { formats.createReaderFor (file) })
+    {
+        sampleRate = reader->sampleRate;
+        buffer.setSize ((int) reader->numChannels, (int) reader->lengthInSamples);
+        reader->read (&buffer, 0, buffer.getNumSamples(), 0, true, true);
+    }
+
+    file.deleteFile();
+    return buffer;
+}
+
+inline float rms (const juce::AudioBuffer<float>& b, int start = 0, int num = -1)
+{
+    if (num < 0)
+        num = b.getNumSamples() - start;
+    if (num <= 0 || b.getNumChannels() == 0)
+        return 0.0f;
+
+    return b.getRMSLevel (0, start, num);
+}
+
+} // namespace pd::test

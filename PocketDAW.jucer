@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.3.0"
+              bundleIdentifier="com.pocketdaw.app" companyName="PocketDAW"
+              cppLanguageStandard="20" displaySplashScreen="0" jucerFormatVersion="1"
+              binaryDataNamespace="BinaryData" defines="JUCE_WEB_BROWSER=0&#10;JUCE_USE_CURL=0">
+  <MAINGROUP id="PkMain" name="PocketDAW">
+    <GROUP id="{6B0E7C1A-0001-4000-8000-000000000001}" name="src">
+      <FILE id="PkF001" name="Main.cpp" compile="1" resource="0" file="src/Main.cpp"/>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-000000000020}" name="engine">
+        <FILE id="PkF002" name="Session.cpp" compile="1" resource="0" file="src/engine/Session.cpp"/>
+        <FILE id="PkF003" name="Session.h" compile="0" resource="0" file="src/engine/Session.h"/>
+      </GROUP>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-000000000021}" name="input">
+        <FILE id="PkF004" name="Actions.h" compile="0" resource="0" file="src/input/Actions.h"/>
+        <FILE id="PkF005" name="PointerInput.h" compile="0" resource="0" file="src/input/PointerInput.h"/>
+      </GROUP>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-000000000022}" name="ui">
+        <FILE id="PkF006" name="ArrangeView.cpp" compile="1" resource="0" file="src/ui/ArrangeView.cpp"/>
+        <FILE id="PkF007" name="ArrangeView.h" compile="0" resource="0" file="src/ui/ArrangeView.h"/>
+        <FILE id="PkF008" name="ControlBar.h" compile="0" resource="0" file="src/ui/ControlBar.h"/>
+        <FILE id="PkF009" name="Icons.h" compile="0" resource="0" file="src/ui/Icons.h"/>
+        <FILE id="PkF010" name="KeyboardPanel.h" compile="0" resource="0" file="src/ui/KeyboardPanel.h"/>
+        <FILE id="PkF011" name="MainComponent.cpp" compile="1" resource="0"
+              file="src/ui/MainComponent.cpp"/>
+        <FILE id="PkF012" name="MainComponent.h" compile="0" resource="0" file="src/ui/MainComponent.h"/>
+        <FILE id="PkF013" name="MixerView.cpp" compile="1" resource="0" file="src/ui/MixerView.cpp"/>
+        <FILE id="PkF014" name="MixerView.h" compile="0" resource="0" file="src/ui/MixerView.h"/>
+        <FILE id="PkF015" name="PianoRoll.cpp" compile="1" resource="0" file="src/ui/PianoRoll.cpp"/>
+        <FILE id="PkF016" name="PianoRoll.h" compile="0" resource="0" file="src/ui/PianoRoll.h"/>
+        <FILE id="PkF017" name="ProjectBrowser.h" compile="0" resource="0"
+              file="src/ui/ProjectBrowser.h"/>
+        <FILE id="PkF018" name="Theme.cpp" compile="1" resource="0" file="src/ui/Theme.cpp"/>
+        <FILE id="PkF019" name="Theme.h" compile="0" resource="0" file="src/ui/Theme.h"/>
+      </GROUP>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-000000000023}" name="tests">
+        <FILE id="PkF020" name="SelfTest.h" compile="0" resource="0" file="src/tests/SelfTest.h"/>
+        <FILE id="PkF021" name="TestUtils.h" compile="0" resource="0" file="src/tests/TestUtils.h"/>
+        <FILE id="PkF022" name="UiTest.h" compile="0" resource="0" file="src/tests/UiTest.h"/>
+      </GROUP>
+    </GROUP>
+    <GROUP id="{6B0E7C1A-0001-4000-8000-000000000030}" name="resources">
+      <FILE id="PkF023" name="Pretendard-Regular.ttf" compile="0" resource="1"
+            file="resources/fonts/Pretendard-Regular.ttf"/>
+      <FILE id="PkF024" name="Pretendard-SemiBold.ttf" compile="0" resource="1"
+            file="resources/fonts/Pretendard-SemiBold.ttf"/>
+    </GROUP>
+  </MAINGROUP>
+  <MODULES>
+    <MODULE id="juce_audio_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_devices" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_formats" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_processors" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_processors_headless" showAllCode="1" useLocalCopy="0"
+            useGlobalPath="0"/>
+    <MODULE id="juce_audio_utils" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_core" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_data_structures" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_dsp" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_events" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_graphics" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_gui_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_gui_extra" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_osc" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="tracktion_core" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="tracktion_engine" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="tracktion_graph" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+  </MODULES>
+  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>
+  <EXPORTFORMATS>
+    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="35"
+                   androidScreenOrientation="unspecified" androidInternetNeeded="0"
+                   microphonePermissionNeeded="0" androidExtraAssetsFolder="" androidStudioVersion=""
+                   androidBluetoothScanNeeded="1" androidBluetoothAdvertiseNeeded="1"
+                   androidBluetoothConnectNeeded="1">
+      <CONFIGURATIONS>
+        <CONFIGURATION name="Debug" isDebug="1" optimisation="1" targetName="PocketDAW"
+                       androidArchitectures="arm64-v8a x86_64"/>
+        <CONFIGURATION name="Release" isDebug="0" optimisation="3" targetName="PocketDAW"
+                       androidArchitectures="arm64-v8a"/>
+      </CONFIGURATIONS>
+      <MODULEPATHS>
+        <MODULEPATH id="juce_audio_basics" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_audio_devices" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_audio_formats" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_audio_processors" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_audio_processors_headless" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_audio_utils" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_core" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_data_structures" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_dsp" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_events" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_graphics" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_gui_basics" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_gui_extra" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="juce_osc" path="../tracktion_engine/modules/juce/modules"/>
+        <MODULEPATH id="tracktion_core" path="../tracktion_engine/modules"/>
+        <MODULEPATH id="tracktion_engine" path="../tracktion_engine/modules"/>
+        <MODULEPATH id="tracktion_graph" path="../tracktion_engine/modules"/>
+      </MODULEPATHS>
+    </ANDROIDSTUDIO>
+  </EXPORTFORMATS>
+</JUCERPROJECT>

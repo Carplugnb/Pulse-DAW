@@ -1,0 +1,8 @@
+Pretendard (https://github.com/orioncactus/pretendard)
+Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+The full license text is available at https://openfontlicense.org
+
+Files: Pretendard-Regular.ttf, Pretendard-SemiBold.ttf (taken unmodified from the
+"pretendard" npm package v1.3.9, dist/public/static/alternative/).

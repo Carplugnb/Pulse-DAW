@@ -1,0 +1,6 @@
+build*/
+Builds/
+JuceLibraryCode/
+uitest-output/
+*.user
+.DS_Store

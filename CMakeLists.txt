@@ -1,0 +1,82 @@
+cmake_minimum_required(VERSION 3.22)
+project(PocketDAW VERSION 0.3.0 LANGUAGES C CXX)
+
+# 데스크톱(Windows / macOS / Linux) 개발용 빌드.
+# JUCE의 CMake는 안드로이드를 지원하지 않으므로 안드로이드는 PocketDAW.jucer(Projucer)로 내보낸다.
+#
+# 엔진: Tracktion Engine (GPLv3) + 그 엔진이 고정해 둔 버전의 JUCE (AGPLv3)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(TRACKTION_DIR "" CACHE PATH "받아 둔 tracktion_engine 폴더 (modules/juce 포함). 비우면 자동으로 내려받음")
+
+# 검증에 쓴 버전. 올릴 때는 두 값을 같이 올린다 (JUCE 커밋은 tracktion_engine의 서브모듈이 가리키는 값).
+set(PD_TRACKTION_COMMIT a0d03c5d7f2c6c24c7c25f6e8ead39e7cccf2d99)
+set(PD_JUCE_COMMIT      7ff644f65d7daa1428c34b9738ebb5c449dc9172)
+
+if(TRACKTION_DIR)
+    add_subdirectory(${TRACKTION_DIR}/modules/juce juce EXCLUDE_FROM_ALL)
+    add_subdirectory(${TRACKTION_DIR}/modules tracktion EXCLUDE_FROM_ALL)
+else()
+    include(FetchContent)
+    FetchContent_Declare(JUCE
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG ${PD_JUCE_COMMIT})
+    # 서브모듈이 SSH 주소라서 끄고, JUCE는 위에서 따로 받는다.
+    FetchContent_Declare(tracktion_engine
+        GIT_REPOSITORY https://github.com/Tracktion/tracktion_engine.git
+        GIT_TAG ${PD_TRACKTION_COMMIT}
+        GIT_SUBMODULES ""
+        SOURCE_SUBDIR modules)
+    FetchContent_MakeAvailable(JUCE tracktion_engine)
+endif()
+
+juce_add_gui_app(PocketDAW
+    PRODUCT_NAME "PocketDAW"
+    COMPANY_NAME "PocketDAW"
+    BUNDLE_ID "com.pocketdaw.app"
+    NEEDS_CURL FALSE
+    NEEDS_WEB_BROWSER FALSE)
+
+target_sources(PocketDAW PRIVATE
+    src/Main.cpp
+    src/engine/Session.cpp
+    src/ui/ArrangeView.cpp
+    src/ui/MainComponent.cpp
+    src/ui/MixerView.cpp
+    src/ui/PianoRoll.cpp
+    src/ui/Theme.cpp)
+
+# 한글 UI 글꼴 (Pretendard, SIL OFL 1.1)
+juce_add_binary_data(PocketDAWData SOURCES
+    resources/fonts/Pretendard-Regular.ttf
+    resources/fonts/Pretendard-SemiBold.ttf)
+
+target_compile_definitions(PocketDAW PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_MODAL_LOOPS_PERMITTED=1
+    JUCE_STRICT_REFCOUNTEDPOINTER=1
+    JUCE_PLUGINHOST_VST3=1
+    $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:PocketDAW,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:PocketDAW,JUCE_VERSION>")
+
+target_link_libraries(PocketDAW PRIVATE
+    PocketDAWData
+    tracktion::tracktion_core
+    tracktion::tracktion_engine
+    tracktion::tracktion_graph
+    juce::juce_audio_devices
+    juce::juce_audio_processors
+    juce::juce_audio_utils
+    juce::juce_recommended_config_flags)
+
+target_compile_options(PocketDAW PRIVATE
+    $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>>:-Wall -Wextra>)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(PocketDAW PRIVATE "-latomic")
+endif()

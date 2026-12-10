@@ -1,0 +1,884 @@
+#include "Session.h"
+
+namespace pd
+{
+
+static const juce::Identifier presetProperty ("pdPreset");
+
+juce::String presetName (InstrumentPreset p)
+{
+    switch (p)
+    {
+        case InstrumentPreset::bass:  return "Bass";
+        case InstrumentPreset::lead:  return "Lead";
+        case InstrumentPreset::pad:   return "Pad";
+        case InstrumentPreset::keys:  return "Keys";
+        case InstrumentPreset::pluck: return "Pluck";
+    }
+    return {};
+}
+
+//==============================================================================
+/** 렌더링 같은 긴 작업을 그 자리에서 끝까지 돌린다.
+    (기본 구현은 아무것도 하지 않는다. 진행 표시는 나중에 여기서 붙인다) */
+struct PocketUIBehaviour : public te::UIBehaviour
+{
+    void runTaskWithProgressBar (te::ThreadPoolJobWithProgress& job) override
+    {
+        while (job.runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain)
+        {
+        }
+    }
+};
+
+std::unique_ptr<te::UIBehaviour> Session::makeUIBehaviour()
+{
+    return std::make_unique<PocketUIBehaviour>();
+}
+
+bool Session::hasUnsavedChanges()
+{
+    // 변경 표시는 UndoManager 알림으로 비동기로 켜지므로 밀린 알림을 먼저 처리한다.
+    edit_->getUndoManager().dispatchPendingMessages();
+    return edit_->hasChangedSinceSaved();
+}
+
+//==============================================================================
+Session::Session (const juce::File& projectsFolder, bool openLastProject) : folder_ (projectsFolder)
+{
+    folder_.createDirectory();
+
+    // 출력 2채널. 녹음을 붙일 때 입력 채널과 RECORD_AUDIO 권한을 추가한다.
+    engine_.getDeviceManager().initialise (0, 2);
+
+    for (auto& midiIn : engine_.getDeviceManager().getMidiInDevices())
+    {
+        midiIn->setMonitorMode (te::InputDevice::MonitorMode::on);
+        midiIn->setEnabled (true);
+    }
+    lastMidiDeviceCount_ = engine_.getDeviceManager().getNumMidiInDevices();
+
+    bool opened = false;
+    if (openLastProject)
+        if (const auto projects = listProjects(); ! projects.isEmpty())
+            opened = open (projects.getFirst());
+
+    if (! opened)
+        newProject (true);
+
+    startTimer (1000);
+}
+
+Session::~Session()
+{
+    stopTimer();
+    if (hasUnsavedChanges())
+        save();
+
+    clearMeters();
+    edit_->getTransport().stop (false, true);
+    edit_.reset();
+    engine_.getTemporaryFileManager().getTempDirectory().deleteRecursively();
+}
+
+juce::File Session::defaultProjectsFolder()
+{
+    // 안드로이드에서는 앱 전용 저장소(/data/data/.../files)로 잡힌다.
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+               .getChildFile ("PocketDAW").getChildFile ("Projects");
+}
+
+//==============================================================================
+void Session::timerCallback()
+{
+    // 자동 저장: 모바일 앱은 언제든 꺼질 수 있어서 바뀐 게 있으면 조용히 저장한다.
+    static int ticks = 0;
+    if (++ticks % 15 == 0 && hasUnsavedChanges() && ! isPlaying())
+        save();
+
+    // USB/블루투스 MIDI 장치를 꽂거나 뺐을 때
+    const auto count = engine_.getDeviceManager().getNumMidiInDevices();
+    if (count != lastMidiDeviceCount_)
+    {
+        lastMidiDeviceCount_ = count;
+        for (auto& midiIn : engine_.getDeviceManager().getMidiInDevices())
+        {
+            midiIn->setMonitorMode (te::InputDevice::MonitorMode::on);
+            midiIn->setEnabled (true);
+        }
+        juce::Timer::callAfterDelay (300, [this] { routeMidiInputsToSelectedTrack(); });
+    }
+}
+
+void Session::clearMeters()
+{
+    for (auto& [id, m] : meters_)
+        if (m->measurer != nullptr)
+            m->measurer->removeClient (m->client);
+
+    meters_.clear();
+}
+
+void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& file)
+{
+    allPreviewNotesOff();
+    clearMeters();
+
+    if (edit_ != nullptr)
+        edit_->getTransport().stop (false, true);
+
+    edit_ = std::move (newEdit);
+    file_ = file;
+
+    auto& master = edit_->getMasterPluginList();
+    if (master.findFirstPluginOfType<te::LevelMeterPlugin>() == nullptr)
+        if (auto meter = edit_->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {}))
+            master.insertPlugin (meter, -1, nullptr);
+
+    edit_->getTransport().ensureContextAllocated();
+
+    const auto allTracks = tracks();
+    selectedTrackId_ = allTracks.isEmpty() ? te::EditItemID() : allTracks.getFirst()->itemID;
+    selectedClipId_ = {};
+
+    for (auto* t : allTracks)
+    {
+        if (auto* clip = dynamic_cast<te::MidiClip*> (t->getClips().getFirst()))
+        {
+            selectedTrackId_ = t->itemID;
+            selectedClipId_ = clip->itemID;
+            break;
+        }
+    }
+
+    routeMidiInputsToSelectedTrack();
+    listeners_.call ([] (Listener& l) { l.editReplaced(); });
+    notifySelection();
+}
+
+void Session::configureNewEdit()
+{
+    edit_->tempoSequence.getTempo (0)->setBpm (140.0);
+    auto& transport = edit_->getTransport();
+    transport.looping = true;
+    transport.setLoopRange ({ {}, edit_->tempoSequence.toTime (beatPos (16.0)) });
+}
+
+juce::File Session::uniqueProjectFile (const juce::String& baseName) const
+{
+    auto name = juce::File::createLegalFileName (baseName.trim());
+    if (name.isEmpty())
+        name = "Untitled";
+
+    auto f = folder_.getChildFile (name + fileExtension);
+    for (int i = 2; f.exists(); ++i)
+        f = folder_.getChildFile (name + " " + juce::String (i) + fileExtension);
+
+    return f;
+}
+
+void Session::newProject (bool withDemo)
+{
+    if (edit_ != nullptr && hasUnsavedChanges())
+        save();
+
+    const auto file = uniqueProjectFile (withDemo ? "Demo" : "Untitled");
+    auto created = te::createEmptyEdit (engine_, file);
+    for (auto* t : te::getAudioTracks (*created)) // 빈 Edit에 기본으로 들어 있는 트랙은 지우고 우리 트랙으로 채운다
+        created->deleteTrack (t);
+
+    installEdit (std::move (created), file);
+    configureNewEdit();
+
+    if (withDemo)
+    {
+        seedDemo();
+    }
+    else
+    {
+        auto* t = addInstrumentTrack (InstrumentPreset::keys);
+        if (auto* clip = createClip (*t, 0.0, 16.0))
+            select (t, clip);
+    }
+
+    undoManager().clearUndoHistory();
+    save();
+}
+
+bool Session::open (const juce::File& file)
+{
+    if (! file.existsAsFile())
+        return false;
+
+    if (edit_ != nullptr && hasUnsavedChanges())
+        save();
+
+    auto loaded = te::loadEditFromFile (engine_, file);
+    if (loaded == nullptr)
+        return false;
+
+    installEdit (std::move (loaded), file);
+    edit_->resetChangedStatus();
+    return true;
+}
+
+bool Session::save()
+{
+    if (file_ == juce::File())
+        return false;
+
+    const auto ok = te::EditFileOperations (*edit_).writeToFile (file_, false);
+    if (ok)
+        edit_->resetChangedStatus();
+
+    return ok;
+}
+
+bool Session::saveAs (const juce::String& name)
+{
+    const auto legal = juce::File::createLegalFileName (name.trim());
+    if (legal.isEmpty())
+        return false;
+
+    const auto target = folder_.getChildFile (legal + fileExtension);
+    if (target.exists() && target != file_)
+        return false;
+
+    const auto old = file_;
+    file_ = target;
+    edit_->editFileRetriever = [target] { return target; };
+
+    if (! save())
+    {
+        file_ = old;
+        return false;
+    }
+
+    listeners_.call ([] (Listener& l) { l.selectionChanged(); }); // 제목 표시 갱신용
+    return true;
+}
+
+bool Session::deleteProject (const juce::File& f)
+{
+    if (f == file_ || f.getParentDirectory() != folder_)
+        return false;
+
+    return f.deleteFile();
+}
+
+juce::Array<juce::File> Session::listProjects() const
+{
+    auto files = folder_.findChildFiles (juce::File::findFiles, false, juce::String ("*") + fileExtension);
+    std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b)
+    {
+        return a.getLastModificationTime() > b.getLastModificationTime();
+    });
+    return files;
+}
+
+bool Session::exportWav (const juce::File& file, bool loopRangeOnly)
+{
+    const auto wasPlaying = isPlaying();
+    if (wasPlaying)
+        togglePlay();
+
+    const auto start = loopRangeOnly ? loopStartBeat() : 0.0;
+    const auto end = loopRangeOnly ? loopEndBeat() : songLengthBeats() + 4.0; // 리버브 꼬리
+    const te::TimeRange range (te::TimePosition::fromSeconds (beatsToSeconds (start)),
+                               te::TimePosition::fromSeconds (beatsToSeconds (end)));
+
+    // 트랙을 지정하는 renderToFile 은 고른 트랙의 뮤트를 풀어 버리므로(스템용),
+    // 뮤트·솔로를 그대로 지키는 Parameters 방식으로 믹스를 렌더링한다.
+    te::Renderer::Parameters r (*edit_);
+    r.destFile = file;
+    r.audioFormat = engine_.getAudioFileFormatManager().getWavFormat();
+    r.bitDepth = 24;
+    const auto deviceRate = engine_.getDeviceManager().getSampleRate();
+    r.sampleRateForAudio = deviceRate > 7000.0 ? deviceRate : 44100.0;
+    r.blockSizeForAudio = 512;
+    r.time = range;
+    r.usePlugins = true;
+    r.useMasterPlugins = true;
+    r.checkNodesForAudio = false; // 전부 뮤트여도 무음 파일을 만든다
+    r.tracksToDo.setRange (0, te::getAllTracks (*edit_).size(), true);
+
+    file.deleteFile();
+    return te::Renderer::renderToFile ("Export", r).existsAsFile();
+}
+
+//==============================================================================
+/** 자동화 가능한 파라미터는 저장값과 실제 파라미터를 함께 바꾼다.
+    저장값만 바꾸면 소리에 반영되는 게 한 박자 늦어서, 바로 렌더링하면 이전 소리가 나온다. */
+static void setParam (te::AutomatableParameter::Ptr& param, juce::CachedValue<float>& value, float v)
+{
+    value = v;
+    if (param != nullptr)
+        param->setParameter (v, juce::dontSendNotification);
+}
+
+static void setOsc (te::FourOscPlugin& s, int index, int wave, float levelDb, float tune = 0.0f,
+                    int voices = 1, float detune = 0.0f, float spread = 0.0f)
+{
+    auto& o = *s.oscParams[index];
+    o.waveShapeValue = wave; // te::Oscillator::Waves: 0 없음, 1 사인, 2 사각, 3 톱니, 4 삼각, 5 노이즈
+    o.voicesValue = voices;
+    setParam (o.level, o.levelValue, levelDb);
+    setParam (o.tune, o.tuneValue, tune);
+    setParam (o.detune, o.detuneValue, detune);
+    setParam (o.spread, o.spreadValue, spread);
+}
+
+static void setAmp (te::FourOscPlugin& s, float a, float d, float sustainPercent, float r)
+{
+    setParam (s.ampAttack, s.ampAttackValue, a);
+    setParam (s.ampDecay, s.ampDecayValue, d);
+    setParam (s.ampSustain, s.ampSustainValue, sustainPercent);
+    setParam (s.ampRelease, s.ampReleaseValue, r);
+}
+
+static void setFilter (te::FourOscPlugin& s, float freqNote, float resonance, float envAmount,
+                       float decay, float sustainPercent)
+{
+    s.filterTypeValue = 1; // 로우패스
+    setParam (s.filterFreq, s.filterFreqValue, freqNote);
+    setParam (s.filterResonance, s.filterResonanceValue, resonance);
+    setParam (s.filterAmount, s.filterAmountValue, envAmount);
+    setParam (s.filterAttack, s.filterAttackValue, 0.0f);
+    setParam (s.filterDecay, s.filterDecayValue, decay);
+    setParam (s.filterSustain, s.filterSustainValue, sustainPercent);
+    setParam (s.filterRelease, s.filterReleaseValue, 0.1f);
+}
+
+static void setReverb (te::FourOscPlugin& s, float mix, float size)
+{
+    s.reverbOnValue = mix > 0.0f;
+    setParam (s.reverbMix, s.reverbMixValue, mix);
+    setParam (s.reverbSize, s.reverbSizeValue, size);
+    setParam (s.reverbDamping, s.reverbDampingValue, 0.5f);
+    setParam (s.reverbWidth, s.reverbWidthValue, 1.0f);
+}
+
+void Session::applyPreset (te::AudioTrack& track, InstrumentPreset preset)
+{
+    auto* synth = synthOf (track);
+    if (synth == nullptr)
+    {
+        auto created = edit_->getPluginCache().createNewPlugin (te::FourOscPlugin::xmlTypeName, {});
+        if (created == nullptr)
+            return;
+
+        track.pluginList.insertPlugin (created, 0, nullptr);
+        synth = synthOf (track);
+        if (synth == nullptr)
+            return;
+    }
+
+    auto& s = *synth;
+    for (int i = 0; i < 4; ++i)
+        setOsc (s, i, 0, 0.0f);
+
+    setReverb (s, 0.0f, 0.0f);
+    setParam (s.masterLevel, s.masterLevelValue, 0.0f);
+
+    switch (preset)
+    {
+        case InstrumentPreset::bass:
+            setOsc (s, 0, 3, 0.0f);
+            setOsc (s, 1, 2, -8.0f, -12.0f);
+            setFilter (s, 66.0f, 20.0f, 0.35f, 0.25f, 10.0f);
+            setAmp (s, 0.002f, 0.3f, 70.0f, 0.06f);
+            setParam (s.masterLevel, s.masterLevelValue, -11.0f);
+            break;
+
+        case InstrumentPreset::lead:
+            setOsc (s, 0, 3, 0.0f, 0.0f, 3, 0.12f, 50.0f);
+            setOsc (s, 1, 2, -10.0f, 12.0f);
+            setFilter (s, 100.0f, 15.0f, 0.1f, 0.3f, 70.0f);
+            setAmp (s, 0.005f, 0.2f, 80.0f, 0.15f);
+            setReverb (s, 0.15f, 0.5f);
+            setParam (s.masterLevel, s.masterLevelValue, -13.0f);
+            break;
+
+        case InstrumentPreset::pad:
+            setOsc (s, 0, 3, 0.0f, 0.0f, 4, 0.2f, 80.0f);
+            setOsc (s, 1, 3, -12.0f, 12.0f, 2, 0.15f, 60.0f);
+            setFilter (s, 88.0f, 10.0f, 0.0f, 0.5f, 80.0f);
+            setAmp (s, 0.6f, 1.0f, 85.0f, 1.5f);
+            setReverb (s, 0.35f, 0.8f);
+            setParam (s.masterLevel, s.masterLevelValue, -16.0f);
+            break;
+
+        case InstrumentPreset::keys:
+            setOsc (s, 0, 4, 0.0f);
+            setOsc (s, 1, 1, -10.0f, 12.0f);
+            setFilter (s, 105.0f, 5.0f, 0.2f, 0.4f, 40.0f);
+            setAmp (s, 0.003f, 0.9f, 25.0f, 0.25f);
+            setReverb (s, 0.12f, 0.4f);
+            setParam (s.masterLevel, s.masterLevelValue, -15.0f);
+            break;
+
+        case InstrumentPreset::pluck:
+            setOsc (s, 0, 2, 0.0f);
+            setOsc (s, 1, 3, -6.0f, 0.0f, 2, 0.08f, 40.0f);
+            setFilter (s, 60.0f, 25.0f, 0.6f, 0.18f, 0.0f);
+            setAmp (s, 0.001f, 0.35f, 0.0f, 0.2f);
+            setReverb (s, 0.2f, 0.5f);
+            setParam (s.masterLevel, s.masterLevelValue, -11.0f);
+            break;
+    }
+
+    track.state.setProperty (presetProperty, (int) preset, &undoManager());
+}
+
+std::optional<InstrumentPreset> Session::presetOf (const te::AudioTrack& track) const
+{
+    if (! track.state.hasProperty (presetProperty))
+        return {};
+
+    const auto v = (int) track.state[presetProperty];
+    if (v < 0 || v >= numPresets)
+        return {};
+
+    return (InstrumentPreset) v;
+}
+
+te::FourOscPlugin* Session::synthOf (te::AudioTrack& track) const
+{
+    return track.pluginList.findFirstPluginOfType<te::FourOscPlugin>();
+}
+
+te::AudioTrack* Session::addInstrumentTrack (InstrumentPreset preset, const juce::String& name)
+{
+    undoManager().beginNewTransaction ("Add track");
+
+    const auto existing = tracks();
+    auto track = edit_->insertNewAudioTrack (te::TrackInsertPoint (nullptr, existing.getLast()), nullptr);
+    if (track == nullptr)
+        return nullptr;
+
+    track->setName (name.isNotEmpty() ? name : presetName (preset));
+    track->setColour (trackPaletteColour (existing.size()));
+    applyPreset (*track, preset);
+    select (track.get(), nullptr);
+    return track.get();
+}
+
+void Session::deleteTrack (te::AudioTrack& track)
+{
+    undoManager().beginNewTransaction ("Delete track");
+    allPreviewNotesOff();
+
+    const auto wasSelected = track.itemID == selectedTrackId_;
+    edit_->deleteTrack (&track);
+
+    if (wasSelected)
+    {
+        const auto remaining = tracks();
+        selectedTrackId_ = remaining.isEmpty() ? te::EditItemID() : remaining.getFirst()->itemID;
+        selectedClipId_ = {};
+        routeMidiInputsToSelectedTrack();
+        notifySelection();
+    }
+}
+
+void Session::setTrackName (te::AudioTrack& t, const juce::String& name)
+{
+    if (name.trim().isEmpty() || name == t.getName())
+        return;
+
+    undoManager().beginNewTransaction ("Rename track");
+    t.setName (name.trim());
+}
+
+void Session::setMute (te::AudioTrack& t, bool m)
+{
+    undoManager().beginNewTransaction ("Mute");
+    t.setMute (m);
+}
+
+void Session::setSolo (te::AudioTrack& t, bool s)
+{
+    undoManager().beginNewTransaction ("Solo");
+    t.setSolo (s);
+}
+
+void Session::setVolumeDb (te::AudioTrack& t, float db, bool newTransaction)
+{
+    if (newTransaction)
+        undoManager().beginNewTransaction ("Volume");
+
+    if (auto* vp = t.getVolumePlugin())
+        vp->setVolumeDb (db);
+}
+
+void Session::setPan (te::AudioTrack& t, float p, bool newTransaction)
+{
+    if (newTransaction)
+        undoManager().beginNewTransaction ("Pan");
+
+    if (auto* vp = t.getVolumePlugin())
+        vp->setPan (p);
+}
+
+float Session::volumeDb (te::AudioTrack& t) const
+{
+    auto* vp = t.getVolumePlugin();
+    return vp != nullptr ? vp->getVolumeDb() : 0.0f;
+}
+
+float Session::pan (te::AudioTrack& t) const
+{
+    auto* vp = t.getVolumePlugin();
+    return vp != nullptr ? vp->getPan() : 0.0f;
+}
+
+//==============================================================================
+te::AudioTrack* Session::selectedTrack() const
+{
+    if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, selectedTrackId_)))
+        return t;
+
+    return tracks().getFirst();
+}
+
+te::MidiClip* Session::selectedClip() const
+{
+    if (selectedClipId_.isInvalid())
+        return nullptr;
+
+    return dynamic_cast<te::MidiClip*> (te::findClipForID (*edit_, selectedClipId_));
+}
+
+void Session::select (te::AudioTrack* track, te::MidiClip* clip)
+{
+    if (clip != nullptr)
+        if (auto* owner = dynamic_cast<te::AudioTrack*> (clip->getTrack()))
+            track = owner;
+
+    const auto newTrack = track != nullptr ? track->itemID : te::EditItemID();
+    const auto newClip = clip != nullptr ? clip->itemID : te::EditItemID();
+
+    if (newTrack == selectedTrackId_ && newClip == selectedClipId_)
+        return;
+
+    if (newTrack != selectedTrackId_)
+        allPreviewNotesOff();
+
+    const auto trackChanged = newTrack != selectedTrackId_;
+    selectedTrackId_ = newTrack;
+    selectedClipId_ = newClip;
+
+    if (trackChanged)
+        routeMidiInputsToSelectedTrack();
+
+    notifySelection();
+}
+
+void Session::notifySelection()
+{
+    listeners_.call ([] (Listener& l) { l.selectionChanged(); });
+}
+
+void Session::routeMidiInputsToSelectedTrack()
+{
+    auto* track = selectedTrack();
+    if (track == nullptr)
+        return;
+
+    for (auto* instance : edit_->getAllInputDevices())
+        if (instance->getInputDevice().getDeviceType() == te::InputDevice::physicalMidiDevice)
+            [[maybe_unused]] auto result = instance->setTarget (track->itemID, true, nullptr, 0);
+}
+
+//==============================================================================
+te::MidiClip* Session::createClip (te::AudioTrack& track, double startBeat, double lengthBeats)
+{
+    undoManager().beginNewTransaction ("Create clip");
+
+    startBeat = juce::jmax (0.0, startBeat);
+    lengthBeats = juce::jmax (1.0, lengthBeats);
+    const te::TimeRange range (te::TimePosition::fromSeconds (beatsToSeconds (startBeat)),
+                               te::TimePosition::fromSeconds (beatsToSeconds (startBeat + lengthBeats)));
+
+    auto clip = track.insertMIDIClip (track.getName(), range, nullptr);
+    if (clip == nullptr)
+        return nullptr;
+
+    select (&track, clip.get());
+    return clip.get();
+}
+
+double Session::clipStartBeat (const te::Clip& c) const
+{
+    return c.getStartBeat().inBeats();
+}
+
+double Session::clipLengthBeats (const te::Clip& c) const
+{
+    return c.getEndBeat().inBeats() - c.getStartBeat().inBeats();
+}
+
+void Session::moveClip (te::Clip& clip, double startBeat, te::AudioTrack* target)
+{
+    undoManager().beginNewTransaction ("Move clip");
+
+    if (target != nullptr && target != clip.getTrack())
+        clip.moveTo (*target);
+
+    clip.setStart (te::TimePosition::fromSeconds (beatsToSeconds (juce::jmax (0.0, startBeat))), false, true);
+
+    if (auto* midi = dynamic_cast<te::MidiClip*> (&clip); midi != nullptr && midi->itemID == selectedClipId_)
+        select (dynamic_cast<te::AudioTrack*> (clip.getTrack()), midi);
+}
+
+void Session::resizeClip (te::Clip& clip, double lengthBeats)
+{
+    undoManager().beginNewTransaction ("Resize clip");
+
+    const auto start = clipStartBeat (clip);
+    const auto end = start + juce::jmax (1.0, lengthBeats);
+    clip.setLength (te::TimeDuration::fromSeconds (beatsToSeconds (end) - beatsToSeconds (start)), true);
+}
+
+te::MidiClip* Session::duplicateClip (te::MidiClip& clip)
+{
+    undoManager().beginNewTransaction ("Duplicate clip");
+
+    const auto end = clipStartBeat (clip) + clipLengthBeats (clip);
+    auto copy = te::duplicateClip (clip);
+    auto* midiCopy = dynamic_cast<te::MidiClip*> (copy.get());
+    if (midiCopy == nullptr)
+        return nullptr;
+
+    midiCopy->setStart (te::TimePosition::fromSeconds (beatsToSeconds (end)), false, true);
+    select (dynamic_cast<te::AudioTrack*> (midiCopy->getTrack()), midiCopy);
+    return midiCopy;
+}
+
+void Session::deleteClip (te::Clip& clip)
+{
+    undoManager().beginNewTransaction ("Delete clip");
+
+    if (clip.itemID == selectedClipId_)
+    {
+        allPreviewNotesOff();
+        selectedClipId_ = {};
+        notifySelection();
+    }
+
+    clip.removeFromParent();
+}
+
+double Session::songLengthBeats() const
+{
+    double end = 0.0;
+    for (auto* t : tracks())
+        for (auto* c : t->getClips())
+            end = juce::jmax (end, c->getEndBeat().inBeats());
+
+    return juce::jmax (16.0, std::ceil (end / 4.0 - 1.0e-6) * 4.0);
+}
+
+//==============================================================================
+void Session::togglePlay()
+{
+    auto& transport = edit_->getTransport();
+
+    if (transport.isPlaying())
+        transport.stop (false, false);
+    else
+        transport.play (false);
+}
+
+void Session::stopAndRewind()
+{
+    auto& transport = edit_->getTransport();
+    transport.stop (false, false);
+    transport.setPosition (te::TimePosition::fromSeconds (beatsToSeconds (loopEnabled() ? loopStartBeat() : 0.0)));
+}
+
+bool Session::isPlaying() const
+{
+    return edit_->getTransport().isPlaying();
+}
+
+void Session::seek (double beat)
+{
+    edit_->getTransport().setPosition (te::TimePosition::fromSeconds (beatsToSeconds (juce::jmax (0.0, beat))));
+}
+
+double Session::positionBeats() const
+{
+    return edit_->tempoSequence.toBeats (edit_->getTransport().getPosition()).inBeats();
+}
+
+void Session::setBpm (double newBpm)
+{
+    // 루프 구간은 시간으로 저장되므로 템포를 바꾸기 전에 박 단위로 기억해 두었다가 다시 맞춘다.
+    const auto loopStart = loopStartBeat();
+    const auto loopEnd = loopEndBeat();
+    const auto pos = positionBeats();
+
+    edit_->tempoSequence.getTempo (0)->setBpm (juce::jlimit (20.0, 400.0, newBpm));
+
+    edit_->getTransport().setLoopRange ({ te::TimePosition::fromSeconds (beatsToSeconds (loopStart)),
+                                          te::TimePosition::fromSeconds (beatsToSeconds (loopEnd)) });
+    if (! isPlaying())
+        seek (pos);
+}
+
+double Session::bpm() const
+{
+    return edit_->tempoSequence.getTempo (0)->getBpm();
+}
+
+bool Session::loopEnabled() const
+{
+    return edit_->getTransport().looping.get();
+}
+
+void Session::setLoopEnabled (bool shouldLoop)
+{
+    edit_->getTransport().looping = shouldLoop;
+}
+
+void Session::setLoopRange (double startBeat, double endBeat)
+{
+    startBeat = juce::jmax (0.0, startBeat);
+    endBeat = juce::jmax (startBeat + 1.0, endBeat);
+    edit_->getTransport().setLoopRange ({ te::TimePosition::fromSeconds (beatsToSeconds (startBeat)),
+                                          te::TimePosition::fromSeconds (beatsToSeconds (endBeat)) });
+}
+
+double Session::loopStartBeat() const
+{
+    return edit_->tempoSequence.toBeats (edit_->getTransport().getLoopRange().getStart()).inBeats();
+}
+
+double Session::loopEndBeat() const
+{
+    return edit_->tempoSequence.toBeats (edit_->getTransport().getLoopRange().getEnd()).inBeats();
+}
+
+bool Session::metronomeEnabled() const
+{
+    return edit_->clickTrackEnabled.get();
+}
+
+void Session::setMetronomeEnabled (bool on)
+{
+    edit_->clickTrackEnabled = on;
+}
+
+//==============================================================================
+void Session::previewNoteOn (int pitch, int velocity)
+{
+    pitch = juce::jlimit (0, 127, pitch);
+    if (auto* t = selectedTrack())
+    {
+        t->injectLiveMidiMessage (juce::MidiMessage::noteOn (1, pitch, (juce::uint8) juce::jlimit (1, 127, velocity)), previewSource_);
+        heldPreviewNotes_.addIfNotAlreadyThere (pitch);
+    }
+}
+
+void Session::previewNoteOff (int pitch)
+{
+    pitch = juce::jlimit (0, 127, pitch);
+    if (auto* t = selectedTrack())
+        t->injectLiveMidiMessage (juce::MidiMessage::noteOff (1, pitch), previewSource_);
+
+    heldPreviewNotes_.removeFirstMatchingValue (pitch);
+}
+
+void Session::allPreviewNotesOff()
+{
+    if (edit_ == nullptr)
+        return;
+
+    if (auto* t = selectedTrack())
+        for (auto pitch : heldPreviewNotes_)
+            t->injectLiveMidiMessage (juce::MidiMessage::noteOff (1, pitch), previewSource_);
+
+    heldPreviewNotes_.clear();
+}
+
+double Session::outputLatencyMs() const
+{
+    if (auto* device = engine_.getDeviceManager().deviceManager.getCurrentAudioDevice())
+    {
+        const auto sr = device->getCurrentSampleRate();
+        if (sr > 0.0)
+            return 1000.0 * (device->getCurrentBufferSizeSamples() + device->getOutputLatencyInSamples()) / sr;
+    }
+    return 0.0;
+}
+
+float Session::takePeakDb (te::AudioTrack* track)
+{
+    te::LevelMeterPlugin* plugin = track != nullptr ? track->getLevelMeterPlugin()
+                                                    : edit_->getMasterPluginList().findFirstPluginOfType<te::LevelMeterPlugin>();
+    if (plugin == nullptr)
+        return -100.0f;
+
+    const auto key = track != nullptr ? track->itemID : te::EditItemID();
+    auto& m = meters_[key];
+    if (m == nullptr)
+        m = std::make_unique<MeterClient>();
+
+    if (m->measurer != &plugin->measurer)
+    {
+        if (m->measurer != nullptr)
+            m->measurer->removeClient (m->client);
+
+        m->plugin = plugin;
+        m->measurer = &plugin->measurer;
+        m->measurer->addClient (m->client);
+    }
+
+    return juce::jmax (m->client.getAndClearAudioLevel (0).dB, m->client.getAndClearAudioLevel (1).dB);
+}
+
+//==============================================================================
+void Session::seedDemo()
+{
+    // 4마디, Am - Am - F - G. 뽕짝 옥타브 베이스 + 뒷박 건반 + 패드 + 리드.
+    const int roots[] = { 45, 45, 41, 43 };
+    const int chords[4][3] = { { 57, 60, 64 }, { 57, 60, 64 }, { 53, 57, 60 }, { 55, 59, 62 } };
+
+    auto* bass = addInstrumentTrack (InstrumentPreset::bass);
+    auto* keys = addInstrumentTrack (InstrumentPreset::keys);
+    auto* pad = addInstrumentTrack (InstrumentPreset::pad);
+    auto* lead = addInstrumentTrack (InstrumentPreset::lead);
+    setVolumeDb (*pad, -4.0f, false);
+
+    auto* bassClip = createClip (*bass, 0.0, 16.0);
+    auto* keysClip = createClip (*keys, 0.0, 16.0);
+    auto* padClip = createClip (*pad, 0.0, 16.0);
+    auto* leadClip = createClip (*lead, 0.0, 16.0);
+
+    for (int bar = 0; bar < 4; ++bar)
+    {
+        for (int i = 0; i < 8; ++i)
+            bassClip->getSequence().addNote (roots[bar] + (i % 2 == 0 ? 0 : 12), beatPos (bar * 4.0 + i * 0.5), beatLen (0.25),
+                                             i % 2 == 0 ? 112 : 90, 0, nullptr);
+
+        for (int beat = 0; beat < 4; ++beat)
+            for (auto pitch : chords[bar])
+                keysClip->getSequence().addNote (pitch, beatPos (bar * 4.0 + beat + 0.5), beatLen (0.25), 84, 0, nullptr);
+
+        for (auto pitch : chords[bar])
+            padClip->getSequence().addNote (pitch, beatPos (bar * 4.0), beatLen (4.0), 70, 0, nullptr);
+    }
+
+    // A단조 펜타토닉 리드 (박, 길이, 음)
+    const double melody[][3] = { { 0, 1.5, 76 }, { 1.5, 0.5, 74 }, { 2, 1, 72 }, { 3, 1, 69 },
+                                 { 4, 1.5, 72 }, { 5.5, 0.5, 74 }, { 6, 2, 76 },
+                                 { 8, 1, 77 }, { 9, 1, 76 }, { 10, 1, 74 }, { 11, 1, 72 },
+                                 { 12, 1.5, 74 }, { 13.5, 0.5, 72 }, { 14, 2, 71 } };
+    for (const auto& m : melody)
+        leadClip->getSequence().addNote ((int) m[2], beatPos (m[0]), beatLen (m[1]), 100, 0, nullptr);
+
+    select (bass, bassClip);
+}
+
+} // namespace pd
