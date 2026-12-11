@@ -9,7 +9,8 @@ Steinberg VST2 SDK는 쓰지 않는다 (재배포 불가·GPL과 맞지 않음).
 1. `struct _fstEffect` → `struct AEffect`: JUCE가 `namespace Vst2 { struct AEffect; }`로 먼저 선언하므로 같은 이름이어야 한다.
 2. `t_fstSpeakerArrangement::speakers[]` → `speakers[8]`: JUCE가 SDK처럼 8칸을 전제로 할당 크기를 계산한다
    (빈 배열이면 할당한 블록 뒤에 써서 힙이 깨진다 — valgrind로 확인).
-3. `aeffectx.h`에 FST 2020에 없는 다섯 이름을 보탰다 (VstSmpteFrameRate, kVstMaxNameLen, MidiKeyName,
+3. MSVC에서 `FST_DEPRECATE_UNKNOWN`이 정의되지 않던 것을 보탰다 (Windows 브리지 빌드).
+4. `aeffectx.h`에 FST 2020에 없는 다섯 이름을 보탰다 (VstSmpteFrameRate, kVstMaxNameLen, MidiKeyName,
    effGetMidiKeyName, kPlugCategMaxCount). effGetMidiKeyName은 일부러 쓰이지 않는 번호(0x7ff0)로 두어
    플러그인이 0을 돌려주면 JUCE는 "건반 이름 없음"으로 처리한다.
 

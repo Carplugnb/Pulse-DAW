@@ -42,7 +42,9 @@
 #if defined(__GNUC__) || defined(__clang__)
 # define FST_DEPRECATE_UNKNOWN(x) x __attribute__ ((deprecated))
 #elif defined(_MSC_VER)
+/* PocketDAW: 원본은 MSVC에서 FST_DEPRECATE_UNKNOWN을 정의하지 않아 빌드가 깨진다 */
 # define FST_DEPRECATE __declspec(deprecated)
+# define FST_DEPRECATE_UNKNOWN(x) x
 #else
 # define FST_DEPRECATE_UNKNOWN(x) x
 #endif
