@@ -56,6 +56,15 @@ public:
         metronome_.setToggleState (session_.metronomeEnabled(), juce::dontSendNotification);
         metronome_.onClick = [this] { session_.setMetronomeEnabled (metronome_.getToggleState()); };
         addRow (ui::u8 ("메트로놈"), metronome_, 60);
+        const auto side = settings::thumbSide();
+        thumb_.setSelected (side == "right" ? 1 : side == "off" ? 2 : 0);
+        thumb_.onChange = [this] (int i)
+        {
+            settings::setThumbSide (i == 1 ? "right" : i == 2 ? "off" : "left");
+            if (onLayoutChanged)
+                onLayoutChanged();
+        };
+        addRow (ui::u8 ("엄지 버튼"), thumb_, 260, ui::u8 ("쥔 손 엄지로 재생·녹음 (태블릿·가로 화면)"));
 
         addSection (ui::u8 ("화면"));
         style_.setSelected (theme::style() == theme::Style::nothing ? 1 : 0);
@@ -86,6 +95,8 @@ public:
     }
 
     std::function<void()> onRendererChanged;
+    std::function<void()> onLayoutChanged;
+    ui::Segmented& thumbControl() { return thumb_; }
 
     juce::TextButton& audioButton() { return audio_; }
     ui::Segmented& styleControl() { return style_; }
@@ -107,6 +118,7 @@ private:
     juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") };
     ui::Toggle metronome_, gpu_;
     ui::Segmented style_ { juce::StringArray { "Logic", "Nothing" } };
+    ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
     juce::Label version_;
 };
 

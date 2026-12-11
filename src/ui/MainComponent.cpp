@@ -6,7 +6,7 @@ namespace pd
 {
 
 MainComponent::MainComponent (Session& s)
-    : session_ (s), controlBar_ (s, *this), viewBar_ (*this), tracks_ (s), editor_ (s), plugins_ (s), mixer_ (s),
+    : session_ (s), controlBar_ (s, *this), viewBar_ (*this), thumbBar_ (s, *this), tracks_ (s), editor_ (s), plugins_ (s), mixer_ (s),
       keyboard_ (s), browser_ (s), inspector_ (s)
 {
     setOpaque (true);
@@ -14,6 +14,7 @@ MainComponent::MainComponent (Session& s)
 
     addAndMakeVisible (controlBar_);
     addAndMakeVisible (viewBar_);
+    addChildComponent (thumbBar_);
     addAndMakeVisible (tracks_);
     for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_,
                                 (juce::Component*) &keyboard_, (juce::Component*) &browser_, (juce::Component*) &inspector_ })
@@ -210,6 +211,7 @@ void MainComponent::showSettingsMenu()
     auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("설정"), nullptr);
     auto page = std::make_unique<SettingsPage> (session_, *sheet, onRestyle);
     page->onRendererChanged = [this] { updateRenderer(); };
+    page->onLayoutChanged = [this] { resized(); repaint(); };
     sheet->setContent (std::make_unique<ui::Scroller> (std::move (page)));
     showOverlay (std::move (sheet));
 }
@@ -327,10 +329,22 @@ int MainComponent::sideWidth() const
     return getWidth() < 700 ? middleArea().getWidth() : juce::jlimit (260, 320, getWidth() / 4);
 }
 
+int MainComponent::thumbWidth() const
+{
+    // 폰 세로처럼 좁으면 위 막대의 재생 버튼으로 충분하고, 가로 공간이 더 귀하다
+    if (settings::thumbSide() == "off" || getWidth() < 600)
+        return 0;
+    return ThumbBar::widthFor (getHeight());
+}
+
+bool MainComponent::thumbOnRight() const { return settings::thumbSide() == "right"; }
+
 juce::Rectangle<int> MainComponent::middleArea() const
 {
     auto r = getLocalBounds();
     r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight()));
+    if (const auto tw = thumbWidth(); tw > 0)
+        thumbOnRight() ? r.removeFromRight (tw) : r.removeFromLeft (tw);
     if (railMode())
         r.removeFromLeft (ViewBar::railWidth);
     else
@@ -360,6 +374,14 @@ void MainComponent::resized()
 {
     auto r = getLocalBounds();
     controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));
+    // 엄지 막대는 맨 바깥 가장자리에, 위 막대 아래부터 화면 끝까지
+    const auto tw = thumbWidth();
+    thumbBar_.setVisible (tw > 0);
+    if (tw > 0)
+    {
+        thumbBar_.setOnRight (thumbOnRight());
+        thumbBar_.setBounds (thumbOnRight() ? r.removeFromRight (tw) : r.removeFromLeft (tw));
+    }
     viewBar_.setVertical (railMode());
     viewBar_.setBounds (railMode() ? r.removeFromLeft (ViewBar::railWidth) : r.removeFromBottom (ViewBar::heightFor (getHeight())));
     if (overlay_ != nullptr)

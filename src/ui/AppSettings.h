@@ -28,4 +28,8 @@ inline void setGpuRendering (bool on) { file().setValue ("gpuRendering", on); fi
 inline juce::String themeName() { return file().getValue ("theme", "logic"); }
 inline void setThemeName (const juce::String& name) { file().setValue ("theme", name); file().saveIfNeeded(); }
 
+/** 엄지 막대 위치: "left" / "right" / "off". 기본은 왼쪽 (오른손은 화면을 만지고 왼손 엄지로 재생). */
+inline juce::String thumbSide() { return file().getValue ("thumbSide", "left"); }
+inline void setThumbSide (const juce::String& side) { file().setValue ("thumbSide", side); file().saveIfNeeded(); }
+
 } // namespace pd::settings

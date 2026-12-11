@@ -10,6 +10,7 @@
 #include "MixerView.h"
 #include "PluginsArea.h"
 #include "ProjectBrowser.h"
+#include "ThumbBar.h"
 #include "SidePanels.h"
 #include "TracksArea.h"
 #include "ViewBar.h"
@@ -75,6 +76,8 @@ public:
     InspectorPanel& inspector() { return inspector_; }
     ControlBar& controlBar() { return controlBar_; }
     ViewBar& viewBar() { return viewBar_; }
+    ThumbBar& thumbBar() { return thumbBar_; }
+
     /** 프로젝트 시트 (목록·새로·열기·저장·가져오기·내보내기). */
     void showProjects();
     juce::Component* overlay() { return overlay_.get(); }
@@ -90,6 +93,9 @@ private:
     /** 폰 가로처럼 낮고 넓으면 보기 막대를 왼쪽 세로 레일로 (아래 막대 높이만큼 위아래 공간이 는다). */
     bool railMode() const { return getHeight() < 520 && getWidth() >= getHeight() * 1.45; }
     juce::Rectangle<int> middleArea() const;
+    /** 엄지 막대 너비 (꺼졌거나 폰 세로처럼 좁으면 0)와 붙는 쪽. */
+    int thumbWidth() const;
+    bool thumbOnRight() const;
     int sideWidth() const;
 
     /** 겹치는 창이 있으면 붙여 띄운 플러그인 화면을 숨기고 (OpenGL 화면은 위에 그린 것을 뚫고 보인다),
@@ -107,6 +113,7 @@ private:
 
     ControlBar controlBar_;
     ViewBar viewBar_;
+    ThumbBar thumbBar_;
     TracksArea tracks_;
     EditorPanel editor_;
     PluginsArea plugins_;

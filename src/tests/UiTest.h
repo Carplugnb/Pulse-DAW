@@ -873,6 +873,46 @@ inline int runUiTest (const juce::File& outDir)
     }
 
     //==========================================================================
+    // 엄지 막대: 태블릿 가장자리의 큰 재생·녹음 버튼 (스페이스바 대신)
+    {
+        settings::setThumbSide ("left");
+        main->setSize (1180, 820);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        auto& thumb = main->thumbBar();
+        const auto play = thumb.playButton().getBounds() + thumb.getPosition();
+        check (thumb.isVisible() && thumb.getX() == 0 && thumb.getWidth() >= 72 && play.getWidth() >= 60
+                   && play.getCentreY() > main->getHeight() / 2,
+               "thumb bar sits on the left edge with a big play button in the lower half (" + play.toString() + ")");
+        check (main->arrange().getScreenX() - main->getScreenX() >= thumb.getWidth(), "tracks start right of the thumb bar");
+        snapshot ("40-thumb-bar-tablet");
+
+        const auto wasPlaying = session.isPlaying();
+        thumb.playButton().onClick();
+        pump (60);
+        check (session.isPlaying() != wasPlaying, "thumb play button starts/stops playback");
+        if (session.isPlaying())
+            session.togglePlay();
+
+        settings::setThumbSide ("right");
+        main->resized();
+        check (thumb.isVisible() && thumb.getRight() == main->getWidth(), "thumb bar can sit on the right edge");
+        main->setSize (800, 360); // 폰 가로: 막대는 좁게, 보기 막대는 왼쪽 레일
+        pump (80);
+        check (thumb.isVisible() && thumb.getWidth() == ThumbBar::widthFor (360) && thumb.getRight() == main->getWidth(),
+               "phone landscape keeps a narrower thumb bar");
+        snapshot ("41-thumb-bar-phone-landscape");
+        main->setSize (390, 844);
+        pump (50);
+        check (! thumb.isVisible(), "narrow portrait phones hide the thumb bar (top bar has transport)");
+        settings::setThumbSide ("off");
+        main->setSize (1180, 820);
+        check (! thumb.isVisible(), "thumb bar can be turned off");
+        settings::setThumbSide ("left");
+        main->resized();
+    }
+
+    //==========================================================================
     // 시트: 설정·오디오·프로젝트는 모두 같은 틀. 닫는 법 넷(×·바깥 톡·제목줄 끌기·뒤로), 페이지 쌓기
     {
         const auto mouse = [&] (juce::Component& c, juce::Point<int> p, int kind) // 0 down, 1 drag, 2 up

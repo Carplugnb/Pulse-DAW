@@ -226,6 +226,11 @@ public:
         }
     }
 
+    icons::Kind kind() const { return kind_; }
+    juce::Colour onFill() const { return onFill_; }
+    juce::Colour onIcon() const { return onIcon_; }
+    juce::Colour offIcon() const { return offIcon_; }
+
     /** 켜졌을 때 바탕 대신 아이콘만 색을 바꿀지 (재생 버튼 등). */
     void setTintOnly (bool tintOnly) { tintOnly_ = tintOnly; }
     /** 켜졌을 때 바탕·아이콘 색 (사이클은 Logic처럼 노란색). */
