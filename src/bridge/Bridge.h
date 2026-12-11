@@ -27,6 +27,8 @@ struct Runtime
     juce::String name;          // 화면에 보이는 이름
     juce::File hostExecutable;  // PocketDAWBridge(.exe)
     juce::StringArray launcher; // 호스트 앞에 붙는 명령 (예: wine 경로)
+    juce::StringArray env;      // "이름=값" (런타임 묶음이 정하는 환경 변수)
+    juce::File root;            // 설치된 런타임 묶음 폴더 (없으면 비어 있음)
     bool windowsPaths = false;  // 호스트에 Z:\... 형식 경로를 넘긴다
     juce::Array<juce::File> pluginFolders; // 기본으로 찾아볼 VST3 폴더
     juce::String problem;       // 비어 있지 않으면 쓸 수 없는 이유
@@ -39,6 +41,27 @@ struct Runtime
 
 /** 앱 실행 파일이 있는 폴더 (브리지 호스트를 여기서 찾는다). */
 juce::File executableFolder();
+
+/** 앱의 네이티브 라이브러리 폴더 (안드로이드: APK에서 풀린 lib 폴더. Box64가 여기 있다). */
+juce::File nativeLibraryFolder();
+
+/** 설치한 런타임 묶음들이 있는 폴더 (앱 데이터/PocketDAW/Runtimes). */
+juce::File runtimesFolder();
+
+/** runtime.json 하나를 읽는다. {root} {nativeLibs} {appDir} {home} 을 실제 경로로 바꾼다.
+
+    {
+      "id": "wine-box64", "name": "Windows VST3 (Wine + Box64)", "windowsPaths": true,
+      "host": "{root}/PocketDAWBridge.exe",
+      "launcher": ["{nativeLibs}/libbox64.so", "{root}/wine/bin/wine64"],
+      "env": { "WINEPREFIX": "{root}/prefix", "BOX64_LD_LIBRARY_PATH": "{root}/lib" },
+      "pluginFolders": ["{root}/prefix/drive_c/Program Files/Common Files/VST3"],
+      "requires": ["{nativeLibs}/libbox64.so"]
+    } */
+std::optional<Runtime> loadRuntimeManifest (const juce::File& runtimeJson, juce::String& error);
+
+/** 런타임 묶음(.zip, 안에 runtime.json)을 runtimesFolder()에 푼다. 성공하면 그 런타임 id. */
+juce::String installRuntime (juce::InputStream& zipData, const juce::String& folderName, juce::String& error);
 
 /** 이 기기에서 쓸 수 있는(또는 왜 못 쓰는지 알려 줄) 런타임들. */
 std::vector<Runtime> findRuntimes();

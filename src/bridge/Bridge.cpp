@@ -35,7 +35,18 @@ juce::String Runtime::toHostPath (const juce::File& f) const
 
 juce::StringArray Runtime::command (const juce::StringArray& hostArgs) const
 {
-    juce::StringArray c (launcher);
+    juce::StringArray c;
+    if (! env.isEmpty())
+    {
+        // ChildProcess는 환경 변수를 따로 받지 않아서 env 명령으로 넘긴다.
+       #if JUCE_ANDROID
+        c.add ("/system/bin/env");
+       #else
+        c.add ("/usr/bin/env");
+       #endif
+        c.addArray (env);
+    }
+    c.addArray (launcher);
     c.add (hostExecutable.getFullPathName());
     c.addArray (hostArgs);
     return c;
@@ -130,18 +141,190 @@ std::vector<Runtime> findRuntimes()
     }
    #endif
 
+    // 설치한 런타임 묶음 (Wine + Box64 등)
+    bool haveWindowsRuntime = false;
+    for (const auto& dir : runtimesFolder().findChildFiles (juce::File::findDirectories, false))
+    {
+        juce::String error;
+        if (auto r = loadRuntimeManifest (dir.getChildFile ("runtime.json"), error))
+        {
+            haveWindowsRuntime = haveWindowsRuntime || r->windowsPaths;
+            list.push_back (*r);
+        }
+    }
+
    #if JUCE_ANDROID
+    if (! haveWindowsRuntime)
     {
         Runtime r;
         r.id = "wine";
         r.name = u8 ("Windows VST3 (Wine + Box64)");
         r.windowsPaths = true;
-        r.problem = u8 ("안드로이드용 Wine 런타임을 붙이는 중이에요 (준비 중)");
+        r.problem = u8 ("Wine 런타임 묶음(.zip)을 설치해 주세요");
         list.push_back (r);
     }
+   #else
+    juce::ignoreUnused (haveWindowsRuntime);
    #endif
 
     return list;
+}
+
+juce::File nativeLibraryFolder()
+{
+   #if JUCE_ANDROID
+    // 앱의 .so가 매핑된 경로에서 lib 폴더를 찾는다 (/data/app/.../lib/arm64).
+    juce::StringArray maps;
+    juce::File ("/proc/self/maps").readLines (maps);
+    for (const auto& line : maps)
+    {
+        const auto path = line.fromFirstOccurrenceOf ("/", true, false).trim();
+        if (path.startsWith ("/data/app/") && path.endsWith (".so") && path.contains ("/lib/"))
+            return juce::File (path).getParentDirectory();
+    }
+   #endif
+    return executableFolder();
+}
+
+juce::File runtimesFolder()
+{
+    if (auto f = envFile ("POCKETDAW_RUNTIMES"); f != juce::File())
+        return f;
+
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+        .getChildFile ("PocketDAW").getChildFile ("Runtimes");
+}
+
+std::optional<Runtime> loadRuntimeManifest (const juce::File& json, juce::String& error)
+{
+    if (! json.existsAsFile())
+    {
+        error = "runtime.json not found";
+        return {};
+    }
+
+    const auto v = juce::JSON::parse (json);
+    if (! v.isObject())
+    {
+        error = "runtime.json is not valid JSON";
+        return {};
+    }
+
+    const auto root = json.getParentDirectory();
+    const auto expand = [&] (const juce::String& text)
+    {
+        return text.replace ("{root}", root.getFullPathName())
+                   .replace ("{nativeLibs}", nativeLibraryFolder().getFullPathName())
+                   .replace ("{appDir}", executableFolder().getFullPathName())
+                   .replace ("{home}", juce::File::getSpecialLocation (juce::File::userHomeDirectory).getFullPathName());
+    };
+
+    Runtime r;
+    r.root = root;
+    r.id = v["id"].toString();
+    r.name = v["name"].toString();
+    r.windowsPaths = (bool) v["windowsPaths"];
+    r.hostExecutable = juce::File (expand (v["host"].toString()));
+    if (r.id.isEmpty() || r.hostExecutable == juce::File())
+    {
+        error = "runtime.json needs id and host";
+        return {};
+    }
+    if (r.name.isEmpty())
+        r.name = r.id;
+
+    if (auto* arr = v["launcher"].getArray())
+        for (const auto& a : *arr)
+            r.launcher.add (expand (a.toString()));
+
+    if (auto* obj = v["env"].getDynamicObject())
+        for (const auto& p : obj->getProperties())
+            r.env.add (p.name.toString() + "=" + expand (p.value.toString()));
+
+    if (auto* arr = v["pluginFolders"].getArray())
+        for (const auto& a : *arr)
+            r.pluginFolders.add (juce::File (expand (a.toString())));
+
+    // 꼭 있어야 하는 파일 (Box64 등)
+    juce::StringArray required;
+    required.add (r.hostExecutable.getFullPathName());
+    if (auto* arr = v["requires"].getArray())
+        for (const auto& a : *arr)
+            required.add (expand (a.toString()));
+
+    for (const auto& path : required)
+        if (! juce::File (path).exists())
+            r.problem = u8 ("런타임에 필요한 파일이 없어요: ") + juce::File (path).getFileName();
+
+    return r;
+}
+
+juce::String installRuntime (juce::InputStream& zipData, const juce::String& folderName, juce::String& error)
+{
+    juce::ZipFile zip (zipData);
+    if (zip.getNumEntries() == 0)
+    {
+        error = u8 ("zip 파일을 읽지 못했어요");
+        return {};
+    }
+
+    // runtime.json이 있는 위치 (묶음 맨 위 또는 폴더 하나 아래)
+    juce::String prefix;
+    bool found = false;
+    for (int i = 0; i < zip.getNumEntries() && ! found; ++i)
+    {
+        const auto name = zip.getEntry (i)->filename.replaceCharacter ('\\', '/');
+        if (name == "runtime.json" || (name.endsWith ("/runtime.json") && name.dropLastCharacters (13).indexOfChar ('/') < 0))
+        {
+            prefix = name.dropLastCharacters (12);
+            found = true;
+        }
+    }
+    if (! found)
+    {
+        error = u8 ("묶음 안에 runtime.json이 없어요");
+        return {};
+    }
+
+    const auto target = runtimesFolder().getChildFile (juce::File::createLegalFileName (folderName));
+    const auto temp = target.getSiblingFile (target.getFileName() + ".installing");
+    temp.deleteRecursively();
+    if (! temp.createDirectory())
+    {
+        error = u8 ("런타임 폴더를 만들지 못했어요");
+        return {};
+    }
+
+    if (auto r = zip.uncompressTo (temp, true); r.failed())
+    {
+        error = r.getErrorMessage();
+        temp.deleteRecursively();
+        return {};
+    }
+
+    // 실행 권한 (zip은 권한을 잃기 쉽다). 안드로이드에선 어차피 Box64가 읽어서 돌린다.
+    const auto unpacked = prefix.isEmpty() ? temp : temp.getChildFile (prefix.dropLastCharacters (1));
+    for (const auto& f : unpacked.findChildFiles (juce::File::findFiles, true))
+        if (f.getParentDirectory().getFileName() == "bin" || f.hasFileExtension ("exe;so") || f.getFileName().contains (".so."))
+            f.setExecutePermission (true);
+
+    target.deleteRecursively();
+    if (! unpacked.moveFileTo (target))
+    {
+        error = u8 ("런타임을 옮기지 못했어요");
+        temp.deleteRecursively();
+        return {};
+    }
+    temp.deleteRecursively();
+
+    juce::String manifestError;
+    const auto r = loadRuntimeManifest (target.getChildFile ("runtime.json"), manifestError);
+    if (! r)
+    {
+        error = manifestError;
+        return {};
+    }
+    return r->id;
 }
 
 std::optional<Runtime> findRuntime (const juce::String& id)

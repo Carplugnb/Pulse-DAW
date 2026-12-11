@@ -381,6 +381,59 @@ inline int runSelfTest()
 
             session.setLoopRange (0.0, 16.0);
             session.undoManager().clearUndoHistory();
+
+           #if JUCE_LINUX
+            // 런타임 묶음: zip 안의 runtime.json(환경 변수·실행기·호스트)으로 브리지를 띄운다.
+            // (안드로이드의 Wine + Box64 묶음과 같은 방식. 여기선 리눅스용 호스트를 env로 감싸 실행)
+            if (vst.exists())
+            {
+                const auto runtimes = test::freshFolder ("runtimes");
+                ::setenv ("POCKETDAW_RUNTIMES", runtimes.getFullPathName().toRawUTF8(), 1);
+
+                juce::MemoryOutputStream zipData;
+                {
+                    juce::ZipFile::Builder builder;
+                    const auto manifest = runtimes.getSiblingFile ("runtime.json");
+                    manifest.replaceWithText (R"({ "id": "test-manifest", "name": "Manifest test",
+                                                   "host": "{appDir}/PocketDAWBridge",
+                                                   "env": { "POCKETDAW_RUNTIME_TEST": "{root}", "WINEDEBUG": "-all" },
+                                                   "requires": ["{appDir}/PocketDAWBridge"] })");
+                    builder.addFile (manifest, 9, "pack/runtime.json");
+                    builder.writeToStream (zipData, nullptr);
+                    manifest.deleteFile();
+                }
+
+                juce::MemoryInputStream in (zipData.getData(), zipData.getDataSize(), false);
+                juce::String error;
+                const auto id = bridge::installRuntime (in, "Test pack", error);
+                const auto installed = bridge::findRuntime ("test-manifest");
+                check (id == "test-manifest" && installed && installed->isAvailable() && installed->env.size() == 2
+                           && installed->root == runtimes.getChildFile ("Test pack"),
+                       "runtime pack installs from a zip and its runtime.json is read " + error);
+
+                if (installed && installed->isAvailable())
+                {
+                    const auto found = bridge::scan (session.engine(), *installed, vst);
+                    auto* t = found.found.isEmpty() ? nullptr : session.addPluginTrack (found.found[0]);
+                    check (t != nullptr && found.found[0].fileOrIdentifier.startsWith ("bridge:test-manifest|"),
+                           "a plug-in loads through the runtime pack's launcher " + session.lastPluginError());
+                    if (t != nullptr)
+                    {
+                        auto* clip = session.createClip (*t, 0.0, 4.0);
+                        clip->getSequence().addNote (60, beatPos (0.0), beatLen (2.0), 110, 0, nullptr);
+                        session.setSolo (*t, true);
+                        session.setLoopRange (0.0, 4.0);
+                        check (test::rms (test::renderToBuffer (session, sr, true)) > 0.01f, "runtime pack plug-in makes sound");
+                        session.deleteTrack (*t);
+                    }
+                }
+
+                ::unsetenv ("POCKETDAW_RUNTIMES");
+                runtimes.deleteRecursively();
+                session.setLoopRange (0.0, 16.0);
+                session.undoManager().clearUndoHistory();
+            }
+           #endif
         }
 
         //======================================================================

@@ -16,7 +16,12 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      LOG: ${{ github.workspace }}/ci.log
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +44,9 @@ jobs:
           sudo apt-get install -y -q libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxext-dev libxrender-dev libxcomposite-dev libasound2-dev libcurl4-openssl-dev \
             libgl1-mesa-dev xvfb ninja-build
-          cmake -S tracktion_engine/modules/juce -B build-projucer -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUCE_BUILD_EXTRAS=ON
+          exec > >(tee -a "$LOG") 2>&1
+          cmake -S tracktion_engine/modules/juce -B build-projucer -G Ninja -DCMAKE_BUILD_TYPE=Release -DJUCE_BUILD_EXTRAS=ON \
+            "-DCMAKE_CXX_FLAGS=-DJUCE_WEB_BROWSER=0 -DJUCE_USE_CURL=0 -w"
           cmake --build build-projucer --target Projucer
 
       - name: NDK
@@ -48,8 +55,9 @@ jobs:
           echo "NDK=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
 
       - name: Box64 (안드로이드 arm64)
-        shell: bash
         run: |
+          exec > >(tee -a "$LOG") 2>&1
+          set -o pipefail
           git clone --depth 1 https://github.com/ptitSeb/box64.git
           cmake -S box64 -B build-box64 -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
@@ -60,27 +68,28 @@ jobs:
 
       - name: Builds/Android
         run: |
+          exec > >(tee -a "$LOG") 2>&1
           mkdir -p ~/.android
           [ -f ~/.android/debug.keystore ] || keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android \
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           PocketDAW/tools/prepare_android.sh "$PWD/build-projucer/extras/Projucer/Projucer_artefacts/Release/Projucer" "$PWD/build-box64/box64"
 
       - name: APK (Release, arm64-v8a)
-        shell: bash
         run: |
+          exec > >(tee -a "$LOG") 2>&1
+          set -o pipefail
           cd PocketDAW/Builds/Android
           echo "ndk.dir=$NDK" >> local.properties
-          ./gradlew --no-daemon assembleRelease_Release 2>&1 | tee ../../../apk-build.log | tail -40
+          ./gradlew --no-daemon assembleRelease_Release
 
-      - name: 컴파일 오류 요약
+      - name: 오류 요약 (실행 기록의 주석으로)
         if: failure()
         run: |
-          for f in apk-build.log box64-build.log; do
-            [ -f "$f" ] || continue
-            grep -E "error:|Error:|FAILED|fatal error" "$f" | grep -v "^warning" | sort -u | head -40 | while read -r line; do
-              echo "::error title=$f::${line:0:900}"
-            done
+          [ -f "$LOG" ] || exit 0
+          grep -E "error:|Error:|FAILED|fatal error|Could not|not found" "$LOG" | grep -v "warning:" | awk '!seen[$0]++' | head -40 | while IFS= read -r line; do
+            echo "::error title=build::${line:0:900}"
           done
+          tail -25 "$LOG" | while IFS= read -r line; do echo "::warning title=tail::${line:0:900}"; done
 
       - uses: actions/upload-artifact@v4
         if: success()

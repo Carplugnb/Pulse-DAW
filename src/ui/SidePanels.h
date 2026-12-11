@@ -260,6 +260,59 @@ private:
             rows_.push_back ({ false, r.name + juce::String::fromUTF8 (" 폴더 고르기…"), juce::String::fromUTF8 ("다른 곳에 둔 VST3"),
                                [this, r] { chooseFolder (r); }, {} });
         }
+
+        rows_.push_back ({ false, installing_ ? juce::String::fromUTF8 ("런타임 설치 중…") : juce::String::fromUTF8 ("런타임 묶음 설치…"),
+                           installMessage_.isNotEmpty() ? installMessage_ : juce::String::fromUTF8 ("Wine + Box64 묶음(.zip, runtime.json 포함)"),
+                           [this] { chooseRuntimePack(); }, {} });
+    }
+
+    /** Wine + Box64 같은 런타임 묶음(.zip)을 골라 앱 데이터 폴더에 푼다 (뒤에서). */
+    void chooseRuntimePack()
+    {
+        if (installing_)
+            return;
+
+        chooser_ = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("런타임 묶음 (.zip)"), juce::File(), "*.zip");
+        chooser_->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                               [this] (const juce::FileChooser& fc)
+                               {
+                                   const auto url = fc.getURLResult();
+                                   if (url.isEmpty())
+                                       return;
+
+                                   installing_ = true;
+                                   rebuildRows();
+                                   const auto name = url.getFileName().upToLastOccurrenceOf (".", false, false);
+                                   juce::Thread::launch ([url, name, safe = juce::Component::SafePointer<BrowserPanel> (this)]
+                                   {
+                                       juce::String error, id;
+                                       if (auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)))
+                                       {
+                                           // zip은 앞뒤로 읽어야 해서 임시 파일에 먼저 받는다 (content:// 도 됨)
+                                           const auto temp = juce::File::createTempFile (".zip");
+                                           {
+                                               juce::FileOutputStream out (temp);
+                                               out.writeFromInputStream (*in, -1);
+                                           }
+                                           juce::FileInputStream zipIn (temp);
+                                           id = bridge::installRuntime (zipIn, name.isNotEmpty() ? name : juce::String ("runtime"), error);
+                                           temp.deleteFile();
+                                       }
+                                       else
+                                       {
+                                           error = juce::String::fromUTF8 ("파일을 열지 못했어요");
+                                       }
+
+                                       juce::MessageManager::callAsync ([safe, id, error]
+                                       {
+                                           if (safe == nullptr)
+                                               return;
+                                           safe->installing_ = false;
+                                           safe->installMessage_ = id.isNotEmpty() ? juce::String::fromUTF8 ("설치됨: ") + id : error;
+                                           safe->rebuildRows();
+                                       });
+                                   });
+                               });
     }
 
     juce::String scanSummary (const bridge::ScanResult& result) const
@@ -322,7 +375,8 @@ private:
 
     std::unique_ptr<ScanThread> scanThread_;
     std::unique_ptr<juce::FileChooser> chooser_;
-    juce::String lastScanMessage_;
+    juce::String lastScanMessage_, installMessage_;
+    bool installing_ = false;
 
     int getNumRows() override { return (int) rows_.size(); }
 
