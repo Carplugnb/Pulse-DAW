@@ -83,7 +83,8 @@ jobs:
           exec > >(tee -a "$LOG") 2>&1
           set -o pipefail
           cd PocketDAW/Builds/Android
-          echo "ndk.dir=$NDK" >> local.properties
+          printf 'sdk.dir=%s\nndk.dir=%s\n' "$ANDROID_HOME" "$NDK" > local.properties
+          ls "$ANDROID_HOME/platforms" || true
           sed -i "s/^def ndkVersionString = .*/def ndkVersionString = \"$NDK_REV\"/" app/build.gradle
           grep -n ndkVersionString app/build.gradle | head -2
           ./gradlew --no-daemon assembleRelease_Release
