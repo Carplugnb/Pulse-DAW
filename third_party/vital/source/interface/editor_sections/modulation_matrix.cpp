@@ -23,7 +23,7 @@
 #include "lfo_section.h"
 #include "load_save.h"
 #include "modulation_connection_processor.h"
-#include "paths.h"
+#include "vital_paths.h"
 #include "synth_strings.h"
 #include "synth_gui_interface.h"
 #include "synth_module.h"

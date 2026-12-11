@@ -18,7 +18,7 @@
 
 #include "fonts.h"
 #include "operators.h"
-#include "paths.h"
+#include "vital_paths.h"
 #include "synth_strings.h"
 #include "synth_button.h"
 #include "synth_gui_interface.h"

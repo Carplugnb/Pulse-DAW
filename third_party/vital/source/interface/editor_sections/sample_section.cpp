@@ -19,7 +19,7 @@
 #include "load_save.h"
 #include "skin.h"
 #include "fonts.h"
-#include "paths.h"
+#include "vital_paths.h"
 #include "sample_viewer.h"
 #include "synth_button.h"
 #include "synth_gui_interface.h"

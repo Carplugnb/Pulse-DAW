@@ -16,7 +16,7 @@
 
 #include "synth_preset_selector.h"
 
-#include "paths.h"
+#include "vital_paths.h"
 #include "skin.h"
 #include "default_look_and_feel.h"
 #include "fonts.h"

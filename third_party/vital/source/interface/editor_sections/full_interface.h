@@ -23,7 +23,7 @@
 #include "download_section.h"
 #include "header_section.h"
 #include "effects_interface.h"
-#include "memory.h"
+#include "vital_memory.h"
 #include "modulation_matrix.h"
 #include "open_gl_background.h"
 #include "shaders.h"

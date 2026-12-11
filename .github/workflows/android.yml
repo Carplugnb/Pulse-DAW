@@ -95,9 +95,17 @@ jobs:
           # gradle은 첫 오류에서 멈추므로, 같은 빌드 폴더에서 ninja로 끝까지 돌려 오류를 다 모은다.
           dir="$(dirname "$(find PocketDAW/Builds/Android/app/.cxx -name build.ninja | head -1)")"
           [ -d "$dir" ] || exit 0
-          ninja -C "$dir" -k 0 2>&1 | grep -E "error:" | awk '!seen[$0]++' > all-errors.log || true
+          ninja -C "$dir" -k 0 > ninja-full.log 2>&1 || true
+          grep -E "error:" ninja-full.log | awk '!seen[$0]++' > all-errors.log || true
           wc -l all-errors.log
-          head -60 all-errors.log | while IFS= read -r line; do echo "::error title=compile::${line:0:900}"; done
+          # 주석은 단계마다 10개까지만 보이므로, 첫 오류는 포함 경로("In file included from")까지 한 주석에 담는다.
+          first=$(grep -n -m1 "error:" ninja-full.log | cut -d: -f1)
+          if [ -n "$first" ]; then
+            start=$(( first > 30 ? first - 30 : 1 ))
+            ctx=$(sed -n "${start},$((first + 2))p" ninja-full.log | grep -v "^\[" | cut -c1-220 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')
+            echo "::error title=first-error-context::$ctx"
+          fi
+          head -9 all-errors.log | while IFS= read -r line; do echo "::error title=compile::${line:0:900}"; done
 
       - name: 오류 요약 (실행 기록의 주석으로)
         if: failure()

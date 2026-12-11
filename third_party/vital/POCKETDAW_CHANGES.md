@@ -27,3 +27,5 @@
 - 안드로이드: 데이터 폴더를 앱 데이터 폴더 안 `Vial`로 (`LoadSave::getDataDirectory`),
   OpenGL ES 3 셰이더 경로(`OPENGL_ES=1`, 원래 iOS용) 사용,
   모달 루프가 없어 Vital 안의 파일 열기·저장 창은 "쓸 수 없음" 안내로 대신함(`VialModalShim.h`).
+- 안드로이드(Projucer) 빌드는 헤더 경로가 앱 전체에 걸리므로, libc 헤더와 이름이 같은 `memory.h`·`paths.h`를
+  `vital_memory.h`·`vital_paths.h`로 바꿨다 (`<memory.h>`·`<paths.h>`를 찾던 다른 코드가 Vial 헤더를 집어 오던 문제).

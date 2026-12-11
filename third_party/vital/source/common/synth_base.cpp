@@ -19,7 +19,7 @@
 #include "sample_source.h"
 #include "sound_engine.h"
 #include "load_save.h"
-#include "memory.h"
+#include "vital_memory.h"
 #include "modulation_connection_processor.h"
 #include "startup.h"
 #include "synth_gui_interface.h"

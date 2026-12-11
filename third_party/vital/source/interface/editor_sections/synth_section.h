@@ -18,7 +18,7 @@
 
 #include "VitalJuceHeader.h"
 #include "fonts.h"
-#include "paths.h"
+#include "vital_paths.h"
 #include "open_gl_image_component.h"
 #include "open_gl_multi_quad.h"
 #include "shaders.h"

@@ -17,7 +17,7 @@
 #include "wavetable_edit_section.h"
 
 #include "skin.h"
-#include "paths.h"
+#include "vital_paths.h"
 #include "filter_section.h"
 #include "full_interface.h"
 #include "bar_renderer.h"

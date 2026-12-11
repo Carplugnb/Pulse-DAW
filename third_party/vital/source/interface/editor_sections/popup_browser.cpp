@@ -19,7 +19,7 @@
 #include "skin.h"
 #include "fonts.h"
 #include "load_save.h"
-#include "paths.h"
+#include "vital_paths.h"
 #include "open_gl_component.h"
 #include "synth_section.h"
 

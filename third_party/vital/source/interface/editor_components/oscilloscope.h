@@ -17,7 +17,7 @@
 #pragma once
 
 #include "VitalJuceHeader.h"
-#include "memory.h"
+#include "vital_memory.h"
 #include "fourier_transform.h"
 #include "open_gl_line_renderer.h"
 

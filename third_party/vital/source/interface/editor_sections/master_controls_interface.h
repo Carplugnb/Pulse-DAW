@@ -17,7 +17,7 @@
 #pragma once
 
 #include "VitalJuceHeader.h"
-#include "memory.h"
+#include "vital_memory.h"
 #include "oscillator_advanced_section.h"
 #include "synth_constants.h"
 #include "synth_section.h"

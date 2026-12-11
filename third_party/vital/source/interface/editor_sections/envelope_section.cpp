@@ -19,7 +19,7 @@
 #include "skin.h"
 #include "envelope_editor.h"
 #include "fonts.h"
-#include "paths.h"
+#include "vital_paths.h"
 #include "modulation_button.h"
 #include "synth_slider.h"
 

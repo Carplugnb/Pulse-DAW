@@ -19,7 +19,7 @@
 #include "bar_renderer.h"
 #include "curve_look_and_feel.h"
 #include "skin.h"
-#include "paths.h"
+#include "vital_paths.h"
 #include "fonts.h"
 #include "full_interface.h"
 #include "load_save.h"

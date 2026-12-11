@@ -18,7 +18,7 @@
 
 #include "load_save.h"
 #include "skin.h"
-#include "paths.h"
+#include "vital_paths.h"
 #include "lfo_editor.h"
 #include "modulation_button.h"
 #include "synth_strings.h"

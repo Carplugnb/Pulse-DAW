@@ -18,7 +18,7 @@
 
 #include "processor.h"
 
-#include "memory.h"
+#include "vital_memory.h"
 #include "one_pole_filter.h"
 
 namespace vital {

@@ -17,7 +17,7 @@
 #include "default_look_and_feel.h"
 #include "skin.h"
 #include "fonts.h"
-#include "paths.h"
+#include "vital_paths.h"
 #include "synth_slider.h"
 #include "synth_section.h"
 

@@ -17,7 +17,7 @@
 #include "flanger_module.h"
 
 #include "delay.h"
-#include "memory.h"
+#include "vital_memory.h"
 #include "synth_constants.h"
 
 namespace vital {

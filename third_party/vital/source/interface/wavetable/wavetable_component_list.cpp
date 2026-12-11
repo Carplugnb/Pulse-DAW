@@ -16,7 +16,7 @@
 
 #include "wavetable_component_list.h"
 
-#include "paths.h"
+#include "vital_paths.h"
 #include "skin.h"
 #include "text_look_and_feel.h"
 #include "wavetable_component_factory.h"

@@ -18,7 +18,7 @@
 
 #include "skin.h"
 #include "fonts.h"
-#include "paths.h"
+#include "vital_paths.h"
 #include "synth_button.h"
 #include "synth_gui_interface.h"
 #include "synth_strings.h"

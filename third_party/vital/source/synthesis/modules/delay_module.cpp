@@ -17,7 +17,7 @@
 #include "delay_module.h"
 
 #include "delay.h"
-#include "memory.h"
+#include "vital_memory.h"
 
 namespace vital {
 
