@@ -32,4 +32,8 @@ inline void setThemeName (const juce::String& name) { file().setValue ("theme", 
 inline juce::String thumbSide() { return file().getValue ("thumbSide", "left"); }
 inline void setThumbSide (const juce::String& side) { file().setValue ("thumbSide", side); file().saveIfNeeded(); }
 
+/** 터치 진단: 손가락·마우스가 어느 부품에 닿았는지 화면 위에 적는다 (기기에서 문제 찾기용). */
+inline bool touchDiagnostics() { return file().getBoolValue ("touchDiagnostics", false); }
+inline void setTouchDiagnostics (bool on) { file().setValue ("touchDiagnostics", on); file().saveIfNeeded(); }
+
 } // namespace pd::settings

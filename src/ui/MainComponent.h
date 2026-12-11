@@ -114,6 +114,40 @@ private:
     ControlBar controlBar_;
     ViewBar viewBar_;
     ThumbBar thumbBar_;
+
+    /** 터치 진단 (설정에서 켬): 모든 손가락·마우스 이벤트가 어느 부품으로 갔는지 위에 적는다. */
+    struct TouchProbe : public juce::Component
+    {
+        TouchProbe() { setInterceptsMouseClicks (false, false); setAlwaysOnTop (true); }
+        void mouseDown (const juce::MouseEvent& e) override { note ("down", e); }
+        void mouseDrag (const juce::MouseEvent& e) override { if (++drags_ % 8 == 0) note ("drag", e); }
+        void mouseUp (const juce::MouseEvent& e) override { note ("up", e); }
+        void note (const char* what, const juce::MouseEvent& e)
+        {
+            juce::String line;
+            line << what << (e.source.isTouch() ? " touch#" + juce::String (e.source.getIndex()) : juce::String (" mouse")) << "  "
+                 << typeid (*e.eventComponent).name() << " '" << e.eventComponent->getName() << "'  "
+                 << e.getScreenPosition().toString();
+            lines_.add (line);
+            while (lines_.size() > 6)
+                lines_.remove (0);
+            repaint();
+        }
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (juce::Colours::black.withAlpha (0.75f));
+            g.setColour (juce::Colours::white);
+            g.setFont (theme::small (12.0f));
+            g.drawMultiLineText (lines_.joinIntoString ("\n"), 8, 16, getWidth() - 16);
+        }
+        juce::StringArray lines_;
+        int drags_ = 0;
+    };
+    std::unique_ptr<TouchProbe> touchProbe_;
+public:
+    /** 터치 진단 켜고 끄기 (설정 값을 따른다). */
+    void updateTouchDiagnostics();
+private:
     TracksArea tracks_;
     EditorPanel editor_;
     PluginsArea plugins_;

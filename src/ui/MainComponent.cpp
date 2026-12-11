@@ -86,11 +86,14 @@ MainComponent::MainComponent (Session& s)
     session_.addListener (this);
     setSize (1180, 780);
     updateVisibility();
+    updateTouchDiagnostics();
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateRenderer(); });
 }
 
 MainComponent::~MainComponent()
 {
+    if (touchProbe_ != nullptr)
+        juce::Desktop::getInstance().removeGlobalMouseListener (touchProbe_.get());
     plugins_.closeDetail (false);
     gl_.detach();
     session_.removeListener (this);
@@ -224,8 +227,25 @@ void MainComponent::showSettingsMenu()
     auto page = std::make_unique<SettingsPage> (session_, *sheet, onRestyle);
     page->onRendererChanged = [this] { updateRenderer(); };
     page->onLayoutChanged = [this] { resized(); repaint(); };
+    page->onDiagnosticsChanged = [this] { updateTouchDiagnostics(); };
     sheet->setContent (std::make_unique<ui::Scroller> (std::move (page)));
     showOverlay (std::move (sheet));
+}
+
+void MainComponent::updateTouchDiagnostics()
+{
+    if (settings::touchDiagnostics() && touchProbe_ == nullptr)
+    {
+        touchProbe_ = std::make_unique<TouchProbe>();
+        addAndMakeVisible (*touchProbe_);
+        juce::Desktop::getInstance().addGlobalMouseListener (touchProbe_.get());
+        resized();
+    }
+    else if (! settings::touchDiagnostics() && touchProbe_ != nullptr)
+    {
+        juce::Desktop::getInstance().removeGlobalMouseListener (touchProbe_.get());
+        touchProbe_.reset();
+    }
 }
 
 void MainComponent::showProjects()
@@ -400,6 +420,8 @@ void MainComponent::resized()
     viewBar_.setBounds (railMode() ? r.removeFromLeft (ViewBar::railWidth) : r.removeFromBottom (ViewBar::heightFor (getHeight())));
     if (overlay_ != nullptr)
         overlay_->setBounds (getLocalBounds());
+    if (touchProbe_ != nullptr)
+        touchProbe_->setBounds (getLocalBounds().removeFromTop (110).removeFromRight (juce::jmin (560, getWidth())).translated (0, 60));
 
     const auto side = sideWidth();
     if (side > 0)

@@ -83,6 +83,11 @@ public:
         addRow (ui::u8 ("빠른 화면 그리기 (GPU)"), gpu_, 60, ui::u8 ("끄면 소프트웨어로 그려요. 화면이 깨질 때만 끄세요."));
        #endif
 
+        addSection (ui::u8 ("문제 찾기"));
+        diag_.setToggleState (settings::touchDiagnostics(), juce::dontSendNotification);
+        diag_.onClick = [this] { settings::setTouchDiagnostics (diag_.getToggleState()); if (onDiagnosticsChanged) onDiagnosticsChanged(); };
+        addRow (ui::u8 ("터치 진단 표시"), diag_, 60, ui::u8 ("손가락이 어느 부품에 닿았는지 화면 위에 적어요"));
+
         addSection (ui::u8 ("정보"));
         version_.setText (juce::String ("PocketDAW ") + appVersion, juce::dontSendNotification);
         version_.setFont (theme::small (theme::type::label));
@@ -95,7 +100,7 @@ public:
     }
 
     std::function<void()> onRendererChanged;
-    std::function<void()> onLayoutChanged;
+    std::function<void()> onLayoutChanged, onDiagnosticsChanged;
     ui::Segmented& thumbControl() { return thumb_; }
 
     juce::TextButton& audioButton() { return audio_; }
@@ -116,7 +121,7 @@ private:
     ui::Sheet& sheet_;
     std::function<void (theme::Style)> restyle_;
     juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") };
-    ui::Toggle metronome_, gpu_;
+    ui::Toggle metronome_, gpu_, diag_;
     ui::Segmented style_ { juce::StringArray { "Logic", "Nothing" } };
     ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
     juce::Label version_;
