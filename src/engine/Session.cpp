@@ -322,6 +322,64 @@ bool Session::deleteProject (const juce::File& f)
     return f.deleteFile();
 }
 
+bool Session::renameProject (const juce::File& f, const juce::String& newName)
+{
+    const auto legal = juce::File::createLegalFileName (newName.trim());
+    if (legal.isEmpty() || f.getParentDirectory() != folder_)
+        return false;
+
+    const auto target = folder_.getChildFile (legal + fileExtension);
+    if (target == f)
+        return true;
+    if (target.exists())
+        return false;
+
+    if (f == file_)
+    {
+        // 열린 프로젝트: 새 이름으로 저장하고 옛 파일을 지운다 (오디오 폴더는 그대로 두어 참조가 깨지지 않게)
+        if (! saveAs (legal))
+            return false;
+        f.deleteFile();
+        return true;
+    }
+
+    return f.moveFileTo (target);
+}
+
+juce::File Session::duplicateProject (const juce::File& f)
+{
+    if (f.getParentDirectory() != folder_ || ! f.existsAsFile())
+        return {};
+
+    if (f == file_)
+        save();
+
+    auto base = f.getFileNameWithoutExtension() + juce::String::fromUTF8 (" 복사본");
+    auto target = folder_.getChildFile (base + fileExtension);
+    for (int n = 2; target.exists(); ++n)
+        target = folder_.getChildFile (base + " " + juce::String (n) + fileExtension);
+
+    return f.copyFileTo (target) ? target : juce::File();
+}
+
+Session::ProjectInfo Session::readProjectInfo (const juce::File& f)
+{
+    ProjectInfo info;
+    if (auto xml = juce::XmlDocument::parse (f))
+    {
+        for (auto* t : xml->getChildWithTagNameIterator ("TRACK"))
+        {
+            ++info.tracks;
+            if (t->hasAttribute ("colour"))
+                info.colours.add (juce::Colour::fromString (t->getStringAttribute ("colour")));
+        }
+        if (auto* tempoSeq = xml->getChildByName ("TEMPOSEQUENCE"))
+            if (auto* tempo = tempoSeq->getChildByName ("TEMPO"))
+                info.bpm = tempo->getDoubleAttribute ("bpm");
+    }
+    return info;
+}
+
 juce::Array<juce::File> Session::listProjects() const
 {
     auto files = folder_.findChildFiles (juce::File::findFiles, false, juce::String ("*") + fileExtension);

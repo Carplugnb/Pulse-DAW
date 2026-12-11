@@ -465,6 +465,51 @@ inline int runUiTest (const juce::File& outDir)
                        "Vial's own screen opens in the plug-ins area under the tracks");
                 check (d != nullptr && plugins.showsOpenGLEditor(), "Vial is detected as an OpenGL screen (app drops GPU drawing meanwhile)");
                 check (d != nullptr && d->programButton().getButtonText() == "Pluck", "embedded Vial shows its preset");
+               #if JUCE_LINUX
+                // Vial 노브를 끌면 값이 바뀌는지: 실제 창의 입력 경로(피어 → 크기 변환 → Vial)를 그대로 탄다
+                if (auto* holder = d != nullptr ? d->nativeHolder() : nullptr)
+                {
+                    juce::Slider* knob = nullptr;
+                    std::function<void (juce::Component&)> find = [&] (juce::Component& c)
+                    {
+                        for (auto* child : c.getChildren())
+                        {
+                            if (knob != nullptr)
+                                return;
+                            if (auto* sl = dynamic_cast<juce::Slider*> (child); sl != nullptr && sl->isShowing()
+                                && sl->getWidth() > 10 && sl->getHeight() > 10 && sl->isRotary() && sl->getName() == "osc_1_level")
+                                knob = sl;
+                            else
+                                find (*child);
+                        }
+                    };
+                    find (holder->editor());
+                    auto* peer = main->getPeer();
+                    check (knob != nullptr && peer != nullptr, "found a Vial knob to touch");
+                    if (knob != nullptr && peer != nullptr)
+                    {
+                        const auto before = knob->getValue();
+                        const auto centre = peer->globalToLocal (knob->getScreenBounds().getCentre().toFloat());
+                        const auto send = [&] (juce::Point<float> p, bool down)
+                        {
+                            // 리눅스에는 터치 입력 소스가 없어서 마우스로 같은 입력 경로(피어 → 변환 → Vial)를 확인한다
+                            peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, p,
+                                                    down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(), 1.0f,
+                                                    juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+                            pump (30);
+                        };
+                        send (centre, true);
+                        // 아래로 끌어 값 내리기 (최소면 위로)
+                        const auto dir = before > knob->getMinimum() + 1.0e-3 ? 12.0f : -12.0f;
+                        for (int i = 1; i <= 8; ++i)
+                            send (centre.translated (0.0f, dir * (float) i), true);
+                        send (centre.translated (0.0f, dir * 8.0f), false);
+                        check (std::abs (knob->getValue() - before) > 1.0e-6,
+                               "dragging a Vial knob through the window input path changes it (" + knob->getName() + " " + juce::String (before) + " -> "
+                                   + juce::String (knob->getValue()) + ")");
+                    }
+                }
+               #endif
                 if (d != nullptr)
                 {
                     d->maximizeButton().onClick();
@@ -607,6 +652,18 @@ inline int runUiTest (const juce::File& outDir)
                    && dynamic_cast<ProjectBrowser*> (projectsSheet->content()) != nullptr,
                "project browser opens as a sheet");
         snapshot ("07-desktop-projects");
+        if (auto* home = projectsSheet != nullptr ? dynamic_cast<ProjectBrowser*> (projectsSheet->content()) : nullptr)
+        {
+            check (home->numCards() == session.listProjects().size() && home->numCards() > 0, "project home shows a card per project");
+            check (projectsSheet->panelBounds().getWidth() > 640, "project home uses a wide sheet on tablets");
+            home->searchBox().setText ("zzz-no-match", true);
+            pump (50);
+            check (home->numCards() == 0, "search filters project cards");
+            home->searchBox().setText ({}, true);
+            pump (50);
+            home->sortControl().setSelected (1, juce::sendNotification);
+            check (home->numCards() == session.listProjects().size(), "sort by name keeps every card");
+        }
         check (main->backPressed(), "back is handled while the project sheet is open");
         pump (50);
         check (main->overlay() == nullptr, "back closes the project sheet");
@@ -762,6 +819,9 @@ inline int runUiTest (const juce::File& outDir)
                                  { "fold-cover", 344, 882 }, { "fold-inner-portrait", 884, 1104 }, { "fold-inner-landscape", 1104, 884 },
                                  { "tablet-4x3-landscape", 1024, 768 }, { "tablet-4x3-portrait", 768, 1024 },
                                  { "tablet-3x2-landscape", 1200, 800 }, { "tablet-16x10-landscape", 1280, 800 },
+                                 { "tablet-8in-landscape", 962, 601 }, { "tablet-8in-portrait", 601, 962 },
+                                 { "tablet-8.7in-landscape", 893, 535 }, { "tablet-8.7in-portrait", 535, 893 },
+                                 { "tablet-11in-portrait", 800, 1280 },
                                  { "split-half-landscape", 640, 800 }, { "split-top-half", 1280, 400 },
                                  { "window-small", 520, 420 }, { "desktop-16x9", 1920, 1080 }, { "ultrawide-21x9", 2560, 1080 } };
         const MainComponent::Panel panels[] = { MainComponent::Panel::editor, MainComponent::Panel::plugins,

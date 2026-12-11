@@ -77,6 +77,19 @@ public:
     /** 같은 폴더 안에서 이름만 바꿔 저장한다. 같은 이름이 있으면 덮어쓰지 않고 false. */
     bool saveAs (const juce::String& name);
     bool deleteProject (const juce::File&);
+    /** 프로젝트 이름 바꾸기 (열려 있는 프로젝트도 됨). 같은 이름이 있으면 false. */
+    bool renameProject (const juce::File&, const juce::String& newName);
+    /** 프로젝트 복제 ("이름 복사본", 겹치면 번호). 만든 파일을 돌려준다 (실패하면 빈 파일). */
+    juce::File duplicateProject (const juce::File&);
+
+    /** 프로젝트 목록에 보일 요약 (파일을 열지 않고 XML만 읽는다). */
+    struct ProjectInfo
+    {
+        int tracks = 0;
+        double bpm = 0.0;
+        juce::Array<juce::Colour> colours;
+    };
+    static ProjectInfo readProjectInfo (const juce::File&);
     /** 최근에 수정한 것부터. */
     juce::Array<juce::File> listProjects() const;
     /** 노래 전체(또는 루프 구간)를 WAV로 렌더링한다. 메시지 스레드에서 끝날 때까지 기다린다. */

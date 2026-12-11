@@ -220,7 +220,9 @@ void MainComponent::showProjects()
 {
     auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("프로젝트"), nullptr);
     auto browser = std::make_unique<ProjectBrowser> (session_);
+    browser->sheet = sheet.get();
     browser->refresh();
+    sheet->setWide (true);
     browser->onClose = [s = sheet.get()] { s->close(); };
     browser->onAudioSettings = [this, s = sheet.get()] { s->push (ui::u8 ("오디오"), std::make_unique<AudioSettingsPage> (session_)); };
     sheet->setContent (std::move (browser));

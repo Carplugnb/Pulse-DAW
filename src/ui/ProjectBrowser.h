@@ -8,148 +8,306 @@
 namespace pd
 {
 
-/** 화면 위에 덮는 프로젝트 창: 목록, 새로 만들기, 열기, 이름 바꿔 저장, 삭제, 가져오기(MIDI·오디오), 내보내기(WAV·MIDI), 오디오 설정.
-    안드로이드에서도 똑같이 보이도록 별도 창 대신 앱 안의 오버레이로 만든다. */
-class ProjectBrowser : public juce::Component, public ui::SheetContent, private juce::ListBoxModel
+/** 프로젝트 카드 하나: 톡 = 바로 열기, 꾹 누르기·⋯ = 이름 바꾸기·복제·삭제. */
+class ProjectCard : public juce::Component, private juce::Timer
 {
 public:
-    /** 오디오 설정 시트를 띄운다 (MainComponent가 연결). */
-    std::function<void()> onAudioSettings;
-
-    explicit ProjectBrowser (Session& s) : session_ (s)
+    ProjectCard (const juce::File& f, const Session::ProjectInfo& info, bool current)
+        : file_ (f), info_ (info), current_ (current)
     {
-        addAndMakeVisible (list_);
-        list_.setModel (this);
-        list_.setRowHeight (theme::size::row + theme::space::xs);
-        list_.setColour (juce::ListBox::backgroundColourId, theme::surface);
-        list_.setOutlineThickness (0);
-
-        for (auto* b : { &newEmpty_, &newDemo_, &delete_, &saveAs_, &import_, &export_, &audio_ })
-        {
-            addAndMakeVisible (*b);
-            ui::style (*b, ui::Variant::secondary);
-        }
-        addAndMakeVisible (open_);
-        ui::style (open_, ui::Variant::primary); // 이 화면의 주 행동은 하나: 열기
-        ui::style (delete_, ui::Variant::destructive);
-
-        addAndMakeVisible (name_);
-        name_.setFont (theme::font (theme::type::body));
-        name_.setTextToShowWhenEmpty (u8 ("새 이름"), theme::textDim);
-        name_.setIndents (10, 8);
-
-        addAndMakeVisible (status_);
-        status_.setFont (theme::font (theme::type::label));
-        status_.setColour (juce::Label::textColourId, theme::textDim);
-
-        newEmpty_.onClick = [this] { session_.newProject (false); done (u8 ("새 프로젝트를 만들었어요.")); };
-        newDemo_.onClick = [this] { session_.newProject (true); done (u8 ("데모 프로젝트를 만들었어요.")); };
-        open_.onClick = [this] { openSelected(); };
-        delete_.onClick = [this] { deleteSelected(); };
-        saveAs_.onClick = [this] { saveAs(); };
-        import_.onClick = [this] { showImportMenu(); };
-        export_.onClick = [this] { showExportMenu(); };
-        audio_.onClick = [this] { showAudioSettings(); };
-        name_.onReturnKey = [this] { saveAs(); };
+        more_.setButtonText (juce::String::fromUTF8 ("⋯"));
+        ui::style (more_, ui::Variant::ghost);
+        more_.onClick = [this] { if (onMore) onMore (*this); };
+        addAndMakeVisible (more_);
+        setWantsKeyboardFocus (false);
     }
 
+    std::function<void (ProjectCard&)> onOpen, onMore;
+    const juce::File& file() const { return file_; }
+    bool isCurrent() const { return current_; }
+    juce::TextButton& moreButton() { return more_; }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        theme::drawCard (g, r, pressed_ ? theme::raisedHi : theme::raised, theme::corner::card,
+                         current_ ? theme::text.withAlpha (0.7f) : juce::Colours::transparentBlack);
+
+        // 트랙 색 띠: 프로젝트를 한눈에 구별 (리전처럼 색은 음악에서 온다)
+        auto strip = r.removeFromTop (r.getHeight() * 0.38f).reduced ((float) theme::space::m, (float) theme::space::m);
+        const auto n = juce::jmin (8, info_.colours.size());
+        if (n == 0)
+        {
+            g.setColour (theme::lineStrong);
+            g.fillRoundedRectangle (strip.withHeight (4.0f).withY (strip.getBottom() - 4.0f), 2.0f);
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            const auto w = strip.getWidth() / (float) n;
+            const auto h = strip.getHeight() * (0.45f + 0.55f * (float) ((i * 37 + 11) % 10) / 10.0f);
+            g.setColour (info_.colours[i]);
+            g.fillRoundedRectangle (strip.getX() + w * (float) i + 1.0f, strip.getBottom() - h, w - 2.0f, h, 2.0f);
+        }
+
+        auto text = r.reduced ((float) theme::space::m, (float) theme::space::xs).toNearestInt();
+        text.removeFromRight (theme::size::touch - theme::space::s); // ⋯ 자리
+        g.setColour (theme::text);
+        g.setFont (theme::font (theme::type::body, true));
+        g.drawText (file_.getFileNameWithoutExtension(), text.removeFromTop (theme::space::xl), juce::Justification::centredLeft, true);
+
+        g.setColour (theme::textDim);
+        g.setFont (theme::small (theme::type::caption));
+        juce::String meta;
+        if (current_)
+            meta << juce::String::fromUTF8 ("열려 있음  ·  ");
+        meta << whenText (file_.getLastModificationTime());
+        g.drawText (meta, text.removeFromTop (theme::space::l + theme::space::xxs), juce::Justification::centredLeft, true);
+        juce::String detail;
+        detail << juce::String::fromUTF8 ("트랙 ") << info_.tracks;
+        if (info_.bpm > 0.0)
+            detail << "  ·  " << juce::String (info_.bpm, 0) << " BPM";
+        g.drawText (detail, text.removeFromTop (theme::space::l + theme::space::xxs), juce::Justification::centredLeft, true);
+    }
+
+    void resized() override
+    {
+        more_.setBounds (getLocalBounds().removeFromBottom (theme::size::touch).removeFromRight (theme::size::touch));
+    }
+
+    void mouseDown (const juce::MouseEvent&) override
+    {
+        pressed_ = true;
+        longPressed_ = false;
+        repaint();
+        startTimer (500);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (e.getDistanceFromDragStart() > 10) // 스크롤로 보고 취소
+            cancelPress();
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        const auto wasPressed = pressed_;
+        cancelPress();
+        if (wasPressed && ! longPressed_ && getLocalBounds().contains (e.getPosition()) && onOpen)
+            onOpen (*this);
+    }
+
+    static juce::String whenText (juce::Time t)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        const auto days = (int) ((now.toMilliseconds() - t.toMilliseconds()) / (24LL * 3600 * 1000));
+        if (t.getYear() == now.getYear() && t.getDayOfYear() == now.getDayOfYear())
+            return juce::String::fromUTF8 ("오늘 ") + t.formatted ("%H:%M");
+        if (days < 2)
+            return juce::String::fromUTF8 ("어제 ") + t.formatted ("%H:%M");
+        return t.formatted ("%Y-%m-%d");
+    }
+
+private:
+    void timerCallback() override
+    {
+        stopTimer();
+        if (pressed_)
+        {
+            longPressed_ = true;
+            pressed_ = false;
+            repaint();
+            if (onMore)
+                onMore (*this);
+        }
+    }
+
+    void cancelPress()
+    {
+        stopTimer();
+        if (pressed_)
+        {
+            pressed_ = false;
+            repaint();
+        }
+    }
+
+    juce::File file_;
+    Session::ProjectInfo info_;
+    bool current_, pressed_ = false, longPressed_ = false;
+    juce::TextButton more_;
+};
+
+/** 프로젝트 홈 (시트 안). 안드로이드에는 PC 같은 파일 탐색기가 없으니 여기서 다 한다:
+    카드 톡 = 바로 열기, 꾹 = 이름 바꾸기·복제·삭제, 위에서 새로 만들기·찾기·정렬,
+    아래에서 지금 프로젝트 저장·가져오기·내보내기. */
+class ProjectBrowser : public juce::Component, public ui::SheetContent
+{
+public:
+    explicit ProjectBrowser (Session& s) : session_ (s)
+    {
+        search_.setTextToShowWhenEmpty (ui::u8 ("프로젝트 찾기"), theme::textDim);
+        search_.setFont (theme::font (theme::type::body));
+        search_.setIndents (theme::space::m, (theme::size::control - 18) / 2);
+        search_.onTextChange = [this] { rebuild(); };
+        addAndMakeVisible (search_);
+
+        sort_.onChange = [this] (int) { rebuild(); };
+        addAndMakeVisible (sort_);
+
+        ui::style (new_, ui::Variant::primary);
+        new_.onClick = [this] { session_.newProject (false); finish(); };
+        ui::style (demo_, ui::Variant::secondary);
+        demo_.onClick = [this] { session_.newProject (true); finish(); };
+        addAndMakeVisible (new_);
+        addAndMakeVisible (demo_);
+
+        view_.setViewedComponent (&grid_, false);
+        view_.setScrollBarsShown (true, false);
+        view_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
+        view_.setScrollBarThickness (6);
+        addAndMakeVisible (view_);
+
+        for (auto* b : { &save_, &import_, &export_, &audio_ })
+        {
+            ui::style (*b, ui::Variant::secondary);
+            addAndMakeVisible (*b);
+        }
+        save_.onClick = [this] { done (session_.save() ? ui::u8 ("저장했어요.") : ui::u8 ("저장하지 못했어요.")); };
+        import_.onClick = [this] { showImportMenu(); };
+        export_.onClick = [this] { showExportMenu(); };
+        audio_.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
+
+        status_.setFont (theme::font (theme::type::label));
+        status_.setColour (juce::Label::textColourId, theme::textDim);
+        addAndMakeVisible (status_);
+    }
+
+    /** 오디오 설정을 연다 (MainComponent가 시트 안쪽 페이지로 연결). */
+    std::function<void()> onAudioSettings;
+    /** 프로젝트를 열었거나 새로 만들었을 때 (시트를 닫는다). */
     std::function<void()> onClose;
+    /** 이름 바꾸기처럼 안쪽 페이지가 필요할 때 시트에 쌓는다. */
+    ui::Sheet* sheet = nullptr;
+
+    int preferredHeight (int) override { return 2000; } // 넓은 시트: 화면 높이만큼
 
     void refresh()
     {
         files_ = session_.listProjects();
-        list_.updateContent();
-        list_.selectRow (files_.indexOf (session_.currentFile()));
-        name_.setText (session_.projectName(), false);
-        repaint();
+        infos_.clear();
+        for (auto& f : files_)
+            infos_.push_back (Session::readProjectInfo (f));
+        status_.setText (ui::u8 ("지금 프로젝트: ") + session_.projectName(), juce::dontSendNotification);
+        rebuild();
     }
 
-    int preferredHeight (int) override { return 620; }
+    int numCards() const { return cards_.size(); }
+    ProjectCard* card (int i) const { return cards_[i]; }
+    ui::Segmented& sortControl() { return sort_; }
+    juce::TextEditor& searchBox() { return search_; }
+    juce::TextButton& newButton() { return new_; }
 
     void resized() override
     {
         using namespace theme;
         auto r = getLocalBounds().reduced (space::l, space::m);
-        const auto gap = space::s;
+        const auto narrow = r.getWidth() < 520;
 
-        auto row1 = r.removeFromTop (size::control);
-        newEmpty_.setBounds (row1.removeFromLeft (row1.getWidth() / 2 - gap / 2));
-        row1.removeFromLeft (gap);
-        newDemo_.setBounds (row1);
+        auto top = r.removeFromTop (size::control);
+        new_.setBounds (top.removeFromRight (narrow ? 96 : 140));
+        top.removeFromRight (space::s);
+        demo_.setBounds (top.removeFromRight (narrow ? 64 : 96));
+        top.removeFromRight (space::s);
+        if (! narrow)
+        {
+            sort_.setBounds (top.removeFromRight (150));
+            top.removeFromRight (space::s);
+        }
+        search_.setBounds (top);
         r.removeFromTop (space::m);
+        if (narrow)
+        {
+            sort_.setBounds (r.removeFromTop (size::compact));
+            r.removeFromTop (space::s);
+        }
 
         auto bottom = r.removeFromBottom (size::control);
-        const auto third = (bottom.getWidth() - gap * 2) / 3;
-        import_.setBounds (bottom.removeFromLeft (third));
-        bottom.removeFromLeft (gap);
-        export_.setBounds (bottom.removeFromLeft (third));
-        bottom.removeFromLeft (gap);
-        audio_.setBounds (bottom);
+        const auto buttons = narrow ? bottom.getWidth() : juce::jmin (bottom.getWidth(), 460);
+        auto right = bottom.removeFromRight (buttons);
+        const auto w = (right.getWidth() - space::s * 3) / 4;
+        for (auto* b : { &save_, &import_, &export_, &audio_ })
+        {
+            b->setBounds (right.removeFromLeft (w));
+            right.removeFromLeft (space::s);
+        }
+        if (narrow)
+        {
+            r.removeFromBottom (space::xs);
+            status_.setBounds (r.removeFromBottom (space::xl));
+        }
+        else
+            status_.setBounds (bottom.withTrimmedRight (space::s));
         r.removeFromBottom (space::m);
 
-        status_.setBounds (r.removeFromBottom (space::xl));
-        r.removeFromBottom (space::xs);
-
-        auto saveRow = r.removeFromBottom (size::control);
-        saveAs_.setBounds (saveRow.removeFromRight (juce::jmin (150, saveRow.getWidth() / 3)));
-        saveRow.removeFromRight (gap);
-        name_.setBounds (saveRow);
-        r.removeFromBottom (space::m);
-
-        auto openRow = r.removeFromBottom (size::control);
-        delete_.setBounds (openRow.removeFromRight (juce::jmin (96, openRow.getWidth() / 4)));
-        openRow.removeFromRight (gap);
-        open_.setBounds (openRow);
-        r.removeFromBottom (space::m);
-
-        list_.setBounds (r);
+        view_.setBounds (r);
+        layoutGrid();
     }
 
 private:
-    static juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
-
-    int getNumRows() override { return files_.size(); }
-
-    void paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected) override
+    void rebuild()
     {
-        if (! juce::isPositiveAndBelow (row, files_.size()))
-            return;
+        cards_.clear();
+        const auto query = search_.getText().trim();
+        juce::Array<int> order;
+        for (int i = 0; i < files_.size(); ++i)
+            if (query.isEmpty() || files_[i].getFileNameWithoutExtension().containsIgnoreCase (query))
+                order.add (i);
+        if (sort_.selected() == 1)
+            std::sort (order.begin(), order.end(), [this] (int a, int b)
+            {
+                return files_[a].getFileNameWithoutExtension().compareNatural (files_[b].getFileNameWithoutExtension()) < 0;
+            });
 
-        const auto& f = files_.getReference (row);
-        auto r = juce::Rectangle<int> (width, height).reduced (theme::space::xs, theme::space::xxs);
-
-        // 선택 = 한 단계 밝은 판 + 왼쪽 띠 (색은 리전·상태에만 쓴다)
-        if (selected)
+        for (auto i : order)
         {
-            theme::drawCard (g, r.toFloat(), theme::raisedHi, theme::corner::control);
-            g.setColour (theme::text);
-            g.fillRoundedRectangle (r.removeFromLeft (3).toFloat().reduced (0.0f, (float) theme::space::s), 1.5f);
+            auto* c = cards_.add (new ProjectCard (files_[i], infos_[(size_t) i], files_[i] == session_.currentFile()));
+            // 카드의 손가락 처리 도중에 목록을 다시 만들면 그 카드가 지워지므로, 처리가 끝난 다음에 한다.
+            c->onOpen = [this] (ProjectCard& card)
+            {
+                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ProjectBrowser> (this), f = card.file()]
+                                                 { if (safe) safe->open (f); });
+            };
+            c->onMore = [this] (ProjectCard& card) { showCardMenu (card); };
+            grid_.addAndMakeVisible (c);
         }
-        else
-        {
-            g.setColour (theme::separator);
-            g.fillRect (juce::Rectangle<int> (width, height).removeFromBottom (1).withTrimmedLeft (theme::space::l));
-        }
-
-        r = r.reduced (theme::space::m, theme::space::xs);
-        g.setColour (theme::text);
-        g.setFont (theme::font (theme::type::body, true));
-        g.drawText (f.getFileNameWithoutExtension(), r.removeFromTop (r.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
-
-        g.setColour (theme::textDim);
-        g.setFont (theme::small (theme::type::caption));
-        auto meta = f.getLastModificationTime().formatted ("%Y-%m-%d %H:%M");
-        if (f == session_.currentFile())
-            meta = u8 ("열려 있음  ·  ") + meta;
-        g.drawText (meta, r, juce::Justification::topLeft, true);
+        layoutGrid();
     }
 
-    void listBoxItemDoubleClicked (int, const juce::MouseEvent&) override { openSelected(); }
-
-    void selectedRowsChanged (int row) override
+    void layoutGrid()
     {
-        if (juce::isPositiveAndBelow (row, files_.size()))
-            delete_.setEnabled (files_[row] != session_.currentFile());
+        using namespace theme;
+        const auto width = juce::jmax (1, view_.getWidth() - 8);
+        const auto cols = juce::jmax (1, (width + space::m) / (200 + space::m));
+        const auto cardW = (width - space::m * (cols - 1)) / cols;
+        const auto cardH = 140;
+        for (int i = 0; i < cards_.size(); ++i)
+            cards_[i]->setBounds ((i % cols) * (cardW + space::m), (i / cols) * (cardH + space::m), cardW, cardH);
+        const auto rows = (cards_.size() + cols - 1) / cols;
+        grid_.setSize (width, juce::jmax (view_.getHeight(), rows * (cardH + space::m)));
+    }
+
+    void open (const juce::File& f)
+    {
+        if (f == session_.currentFile() || session_.open (f))
+            finish();
+        else
+            done (ui::u8 ("파일을 열지 못했어요."));
+    }
+
+    void finish()
+    {
+        if (onClose)
+            onClose();
     }
 
     void done (const juce::String& message)
@@ -158,93 +316,101 @@ private:
         status_.setText (message, juce::dontSendNotification);
     }
 
-    void openSelected()
+    void showCardMenu (ProjectCard& card)
     {
-        const auto row = list_.getSelectedRow();
-        if (! juce::isPositiveAndBelow (row, files_.size()))
-            return;
-
-        if (files_[row] == session_.currentFile() || session_.open (files_[row]))
+        const auto f = card.file();
+        juce::PopupMenu m;
+        m.addSectionHeader (f.getFileNameWithoutExtension());
+        m.addItem (ui::u8 ("열기"), [this, f] { open (f); });
+        m.addItem (ui::u8 ("이름 바꾸기…"), [this, f] { rename (f); });
+        m.addItem (ui::u8 ("복제"), [this, f]
         {
-            if (onClose)
-                onClose();
-        }
-        else
-        {
-            done (u8 ("파일을 열지 못했어요."));
-        }
+            const auto copy = session_.duplicateProject (f);
+            done (copy.existsAsFile() ? copy.getFileNameWithoutExtension() + ui::u8 (" 을(를) 만들었어요.") : ui::u8 ("복제하지 못했어요."));
+        });
+        m.addSeparator();
+        m.addItem (ui::u8 ("삭제…"), f != session_.currentFile(), false, [this, f] { confirmDelete (f); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&card.moreButton()).withStandardItemHeight (theme::size::row));
     }
 
-    void deleteSelected()
+    void rename (const juce::File& f)
     {
-        const auto row = list_.getSelectedRow();
-        if (! juce::isPositiveAndBelow (row, files_.size()))
+        if (sheet == nullptr)
             return;
+        auto page = std::make_unique<RenamePage> (f.getFileNameWithoutExtension());
+        auto* p = page.get();
+        sheet->push (ui::u8 ("이름 바꾸기"), std::move (page), ui::u8 ("완료"), [this, f, p]
+        {
+            const auto ok = session_.renameProject (f, p->text());
+            sheet->back();
+            done (ok ? ui::u8 ("이름을 바꿨어요.") : ui::u8 ("같은 이름의 프로젝트가 이미 있어요."));
+        });
+    }
 
-        const auto f = files_[row];
+    void confirmDelete (const juce::File& f)
+    {
         juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                           .withIconType (juce::MessageBoxIconType::WarningIcon)
-                                          .withTitle (u8 ("프로젝트 삭제"))
-                                          .withMessage (f.getFileNameWithoutExtension() + u8 (" 을(를) 지울까요? 되돌릴 수 없어요."))
-                                          .withButton (u8 ("삭제"), 1)
-                                          .withButton (u8 ("취소"), 0)
+                                          .withTitle (ui::u8 ("프로젝트 삭제"))
+                                          .withMessage (f.getFileNameWithoutExtension() + ui::u8 (" 을(를) 지울까요? 되돌릴 수 없어요."))
+                                          .withButton (ui::u8 ("삭제"), 1)
+                                          .withButton (ui::u8 ("취소"), 0)
                                           .withAssociatedComponent (this),
                                       [this, f] (int result)
                                       {
                                           if (result == 1)
-                                              done (session_.deleteProject (f) ? u8 ("삭제했어요.") : u8 ("열려 있는 프로젝트는 지울 수 없어요."));
+                                              done (session_.deleteProject (f) ? ui::u8 ("삭제했어요.") : ui::u8 ("열려 있는 프로젝트는 지울 수 없어요."));
                                       });
-    }
-
-    void saveAs()
-    {
-        const auto name = name_.getText().trim();
-        if (name.isEmpty() || name == session_.projectName())
-        {
-            done (session_.save() ? u8 ("저장했어요.") : u8 ("저장하지 못했어요."));
-            return;
-        }
-
-        done (session_.saveAs (name) ? u8 ("새 이름으로 저장했어요.") : u8 ("같은 이름의 프로젝트가 이미 있어요."));
     }
 
     void showImportMenu()
     {
         juce::PopupMenu m;
-        m.addItem (u8 ("MIDI 파일 (.mid)…"), [this] { transfer_.importMidi (0.0, [this] (bool, const juce::String& msg) { closeIfOk (msg); }); });
-        m.addItem (u8 ("오디오 파일 (WAV·AIFF·FLAC·OGG·MP3)…"), [this]
+        m.addItem (ui::u8 ("MIDI 파일 (.mid)…"), [this] { transfer_.importMidi (0.0, [this] (bool, const juce::String& msg) { done (msg); }); });
+        m.addItem (ui::u8 ("오디오 파일 (WAV·AIFF·FLAC·OGG·MP3)…"), [this]
         {
-            transfer_.importAudio (session_.positionBeats(), [this] (bool, const juce::String& msg) { closeIfOk (msg); });
+            transfer_.importAudio (session_.positionBeats(), [this] (bool, const juce::String& msg) { done (msg); });
         });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&import_).withStandardItemHeight (44));
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&import_).withStandardItemHeight (theme::size::row));
     }
 
     void showExportMenu()
     {
         juce::PopupMenu m;
-        m.addItem (u8 ("오디오 (WAV, 곡 전체)…"), [this] { transfer_.exportWav ([this] (bool, const juce::String& msg) { done (msg); }); });
-        m.addItem (u8 ("MIDI 파일 (모든 트랙)…"), [this] { transfer_.exportMidi (nullptr, [this] (bool, const juce::String& msg) { done (msg); }); });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&export_).withStandardItemHeight (44));
+        m.addItem (ui::u8 ("오디오 (WAV, 곡 전체)…"), [this] { transfer_.exportWav ([this] (bool, const juce::String& msg) { done (msg); }); });
+        m.addItem (ui::u8 ("MIDI 파일 (모든 트랙)…"), [this] { transfer_.exportMidi (nullptr, [this] (bool, const juce::String& msg) { done (msg); }); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&export_).withStandardItemHeight (theme::size::row));
     }
 
-    void closeIfOk (const juce::String& message)
+    /** 이름 바꾸기 페이지: 입력칸 하나. */
+    struct RenamePage : public juce::Component, public ui::SheetContent
     {
-        done (message);
-    }
-
-    void showAudioSettings()
-    {
-        if (onAudioSettings)
-            onAudioSettings();
-    }
+        explicit RenamePage (const juce::String& name)
+        {
+            editor.setText (name, false);
+            editor.setFont (theme::font (theme::type::body));
+            editor.setIndents (theme::space::m, (theme::size::control - 18) / 2);
+            editor.setSelectAllWhenFocused (true);
+            addAndMakeVisible (editor);
+        }
+        juce::String text() const { return editor.getText(); }
+        int preferredHeight (int) override { return theme::size::control + theme::space::xxl * 2; }
+        void resized() override { editor.setBounds (getLocalBounds().reduced (theme::space::l, theme::space::xl).withHeight (theme::size::control)); }
+        void visibilityChanged() override { if (isShowing()) editor.grabKeyboardFocus(); }
+        juce::TextEditor editor;
+    };
 
     Session& session_;
-    juce::ListBox list_;
     juce::Array<juce::File> files_;
-    juce::TextButton newEmpty_ { u8 ("새 프로젝트") }, newDemo_ { u8 ("데모로 시작") },
-                     open_ { u8 ("열기") }, delete_ { u8 ("삭제") }, saveAs_ { u8 ("저장") },
-                     import_ { u8 ("가져오기…") }, export_ { u8 ("내보내기…") }, audio_ { u8 ("오디오 설정") };
-    juce::TextEditor name_;
+    std::vector<Session::ProjectInfo> infos_;
+    juce::OwnedArray<ProjectCard> cards_;
+    juce::Component grid_;
+    juce::Viewport view_;
+    juce::TextEditor search_;
+    ui::Segmented sort_ { juce::StringArray { juce::String::fromUTF8 ("최근"), juce::String::fromUTF8 ("이름") } };
+    juce::TextButton new_ { juce::String::fromUTF8 ("+ 새 프로젝트") }, demo_ { juce::String::fromUTF8 ("데모") },
+                     save_ { juce::String::fromUTF8 ("저장") }, import_ { juce::String::fromUTF8 ("가져오기") },
+                     export_ { juce::String::fromUTF8 ("내보내기") }, audio_ { juce::String::fromUTF8 ("오디오") };
     juce::Label status_;
     FileTransfer transfer_ { session_ };
 };

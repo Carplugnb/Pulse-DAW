@@ -846,6 +846,26 @@ inline int runSelfTest()
         check (session.tracks().size() == 1 && session.tracks()[0]->getClips().size() == 1, "empty project has one track and clip");
         check (session.listProjects().size() == 3, "three projects listed");
 
+        // 프로젝트 홈: 요약 읽기·복제·이름 바꾸기
+        {
+            const auto info = Session::readProjectInfo (saved);
+            check (info.tracks == 4 && info.colours.size() == 4 && info.bpm > 0.0,
+                   "project info reads tracks, colours and tempo (" + juce::String (info.tracks) + ", " + juce::String (info.bpm) + ")");
+            const auto dup = session.duplicateProject (saved);
+            check (dup.existsAsFile() && dup != saved && session.listProjects().size() == 4, "duplicate project");
+            check (session.duplicateProject (saved).getFileNameWithoutExtension().endsWith (" 2"), "second duplicate gets a number");
+            check (session.renameProject (dup, "Renamed") && ! dup.exists()
+                       && saved.getSiblingFile ("Renamed.tracktionedit").existsAsFile(), "rename a closed project");
+            check (! session.renameProject (saved.getSiblingFile ("Renamed.tracktionedit"), "Demo"), "rename refuses an existing name");
+            const auto before = session.currentFile();
+            check (session.renameProject (before, "Current renamed") && session.projectName() == "Current renamed" && ! before.exists(),
+                   "rename the open project");
+            for (auto& f : session.listProjects())
+                if (f.getFileNameWithoutExtension() == "Renamed" || f.getFileNameWithoutExtension().contains (juce::String::fromUTF8 ("복사본")))
+                    session.deleteProject (f);
+            check (session.listProjects().size() == 3, "cleanup leaves three projects");
+        }
+
         check (session.open (saved), "open saved project");
         const auto reopened = session.tracks();
         check (reopened.size() == 4, "reopened project has 4 tracks (" + juce::String (reopened.size()) + ")");

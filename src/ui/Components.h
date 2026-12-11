@@ -385,6 +385,9 @@ public:
         startTimerHz (120);
     }
 
+    /** 넓은 시트 (프로젝트 홈처럼 격자를 보여 줄 때). */
+    void setWide (bool w) { wide_ = w; resized(); repaint(); }
+
     int depth() const { return (int) pages_.size(); }
     juce::String title() const { return pages_.empty() ? juce::String() : pages_.back().title; }
     juce::Component* content() const { return pages_.empty() ? nullptr : pages_.back().content.get(); }
@@ -506,7 +509,12 @@ private:
         std::function<void()> action;
     };
 
-    int panelWidth() const { return isCompact() ? getWidth() : juce::jmin (640, getWidth() - theme::space::xxl * 2); }
+    int panelWidth() const
+    {
+        if (isCompact())
+            return getWidth();
+        return juce::jmin (wide_ ? 1100 : 640, getWidth() - theme::space::xxl * 2);
+    }
 
     juce::Rectangle<int> shownPanel() const
     {
@@ -572,7 +580,7 @@ private:
     juce::TextButton action_;
     float progress_ = 1.0f, progressStart_ = 1.0f;
     double startMs_ = 0.0;
-    bool closing_ = false;
+    bool closing_ = false, wide_ = false;
     int dragStartY_ = -1, dragOffset_ = 0;
 };
 
