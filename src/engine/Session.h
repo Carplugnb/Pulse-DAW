@@ -212,6 +212,36 @@ public:
     bool metronomeEnabled() const;
     void setMetronomeEnabled (bool);
 
+    //==============================================================================
+    // 박자표 (프로젝트 하나에 하나). 박(beat)은 언제나 4분음표 하나다.
+    int timeSigNumerator() const;
+    int timeSigDenominator() const;
+    /** 박자표를 바꾼다 (되돌리기 한 번). 분모는 2·4·8·16. */
+    void setTimeSignature (int numerator, int denominator);
+    /** 한 마디의 길이 (4분음표 박 단위): 4/4 → 4, 3/4 → 3, 6/8 → 3, 7/8 → 3.5. */
+    double beatsPerBar() const { return timeSigNumerator() * 4.0 / timeSigDenominator(); }
+    /** 박자표의 한 칸 (4분음표 박 단위): 4/4 → 1, 6/8 → 0.5. */
+    double beatUnit() const { return 4.0 / timeSigDenominator(); }
+    /** 박 위치를 마디 경계로 내림/올림. */
+    double floorToBar (double beat) const { const auto b = beatsPerBar(); return std::floor (beat / b + 1.0e-9) * b; }
+    double ceilToBar (double beat) const { const auto b = beatsPerBar(); return std::ceil (beat / b - 1.0e-9) * b; }
+    /** LCD 표기 "마디.박.분할" (1부터). */
+    juce::String positionText (double beat) const;
+
+    //==============================================================================
+    // 메트로놈·카운트인 (기기 설정. 앱이 시작할 때 설정 파일 값으로 맞춘다)
+    float metronomeVolume() const;
+    void setMetronomeVolume (float gain01);
+    bool metronomeAccent() const;
+    void setMetronomeAccent (bool);
+    bool metronomeRecordingOnly() const;
+    void setMetronomeRecordingOnly (bool);
+    /** 녹음 전에 세는 마디 수 (0·1·2). 재생 중이 아닐 때 녹음을 누르면 그만큼 앞에서 시작하고 그 동안은 녹음하지 않는다. */
+    int countInBars() const { return countInBars_; }
+    void setCountInBars (int bars) { countInBars_ = juce::jlimit (0, 2, bars); }
+    /** 카운트인 중인지 (녹음은 눌렀지만 아직 세는 중). */
+    bool isCountingIn() const;
+
     double beatsToSeconds (double beat) const { return edit_->tempoSequence.toTime (te::BeatPosition::fromBeats (beat)).inSeconds(); }
     double secondsToBeats (double s) const { return edit_->tempoSequence.toBeats (te::TimePosition::fromSeconds (s)).inBeats(); }
 
@@ -291,6 +321,8 @@ private:
     };
     double beatAtTime (double timeMs) const;
     bool recording_ = false, recWrapped_ = false;
+    int countInBars_ = 0, countInGeneration_ = 0;
+    bool countInForcedClick_ = false;
     te::EditItemID recTrackId_;
     double recStartBeat_ = 0, recStartMs_ = 0, recBpm_ = 120, recLoopStart_ = 0, recLoopEnd_ = 0;
     bool recLoop_ = false;

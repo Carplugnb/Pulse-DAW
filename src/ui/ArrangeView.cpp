@@ -1,4 +1,5 @@
 #include "ArrangeView.h"
+#include "Haptics.h"
 #include "../plugins/BuiltIns.h"
 
 namespace pd
@@ -600,8 +601,8 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
 
     if (hit.track != nullptr && ev.clicks >= 2)
     {
-        const auto start = std::floor (xToBeat (ev.pos.x) / 4.0) * 4.0;
-        session_.createClip (*hit.track, start, 4.0);
+        const auto start = session_.floorToBar (xToBeat (ev.pos.x));
+        session_.createClip (*hit.track, start, session_.beatsPerBar());
         extraSelection_.clear();
         ++editCount_;
         drag_ = Drag::done;
@@ -647,6 +648,8 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
                     delta = juce::jmax (delta, -o.start);
                     dTracks = juce::jlimit (-o.track, numTracks - 1 - o.track, dTracks);
                 }
+                if (snapOn_ && (delta != ghostDeltaBeats_ || dTracks != ghostDeltaTracks_))
+                    haptics::tick(); // 칸에 걸릴 때마다 톡
                 ghostDeltaBeats_ = delta;
                 ghostDeltaTracks_ = dTracks;
                 repaint();
@@ -657,7 +660,12 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
             if (moved_)
             {
                 if (auto* c = te::findClipForID (session_.edit(), dragClipId_))
-                    ghostLength_ = juce::jmax (1.0, std::round ((session_.clipLengthBeats (*c) + dxBeats) / grid) * grid);
+                {
+                    const auto length = juce::jmax (1.0, std::round ((session_.clipLengthBeats (*c) + dxBeats) / grid) * grid);
+                    if (snapOn_ && length != ghostLength_)
+                        haptics::tick();
+                    ghostLength_ = length;
+                }
                 repaint();
             }
             break;
@@ -683,8 +691,8 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
             const auto b = xToBeat (ev.pos.x);
             if (moved_)
             {
-                const auto start = std::floor (juce::jmin (a, b) / 4.0) * 4.0;
-                const auto end = juce::jmax (start + 4.0, std::ceil (juce::jmax (a, b) / 4.0) * 4.0);
+                const auto start = session_.floorToBar (juce::jmin (a, b));
+                const auto end = juce::jmax (start + session_.beatsPerBar(), session_.ceilToBar (juce::jmax (a, b)));
                 session_.setLoopRange (start, end);
                 session_.setLoopEnabled (true);
             }
@@ -803,13 +811,13 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
     else if (hit.track != nullptr)
     {
         const auto trackId = hit.track->itemID;
-        const auto start = std::floor (xToBeat (ev.pos.x) / 4.0) * 4.0;
+        const auto start = session_.floorToBar (xToBeat (ev.pos.x));
         session_.select (hit.track, nullptr);
 
         m.addItem (u8 ("여기에 새 클립"), [this, trackId, start]
         {
             if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId)))
-                session_.createClip (*t, start, 4.0);
+                session_.createClip (*t, start, session_.beatsPerBar());
         });
         m.addItem (u8 ("트랙 메뉴…"), [this, index = hit.trackIndex]
         {
@@ -1116,14 +1124,16 @@ void ArrangeView::paint (juce::Graphics& g)
 
     // 격자
     const auto beatsVisible = pixelsPerBeat_ >= 10.0;
-    const auto barStep = pixelsPerBeat_ * 4.0 >= 40.0 ? 1 : (pixelsPerBeat_ * 4.0 >= 20.0 ? 2 : 4);
-    for (auto beat = std::floor (scrollBeats_); beatToX (beat) < w; beat += 1.0)
+    const auto perBar = session_.beatsPerBar(), sigUnit = session_.beatUnit();
+    const auto barStep = pixelsPerBeat_ * perBar >= 40.0 ? 1 : (pixelsPerBeat_ * perBar >= 20.0 ? 2 : 4);
+    for (auto beat = std::floor (scrollBeats_ / sigUnit) * sigUnit; beatToX (beat) < w; beat += sigUnit)
     {
         const auto x = beatToX (beat);
         if (x < left)
             continue;
 
-        const auto isBar = ((int) beat) % 4 == 0;
+        const auto q = beat / perBar;
+        const auto isBar = std::abs (q - std::round (q)) < 1.0e-6;
         if (! isBar && ! beatsVisible)
             continue;
 
@@ -1246,9 +1256,9 @@ void ArrangeView::paint (juce::Graphics& g)
         if (drag_ == Drag::ruler && moved_)
         {
             const auto a = xToBeat (downEvent_.pos.x), b = xToBeat (lastEvent_.pos.x);
-            const auto start = std::floor (juce::jmin (a, b) / 4.0) * 4.0;
+            const auto start = session_.floorToBar (juce::jmin (a, b));
             loopA = beatToX (start);
-            loopB = beatToX (juce::jmax (start + 4.0, std::ceil (juce::jmax (a, b) / 4.0) * 4.0));
+            loopB = beatToX (juce::jmax (start + perBar, session_.ceilToBar (juce::jmax (a, b))));
         }
 
         // 사이클 구간: Logic처럼 눈금자 위쪽의 노란 띠 (꺼져 있으면 회색)
@@ -1257,12 +1267,12 @@ void ArrangeView::paint (juce::Graphics& g)
         g.fillRoundedRectangle (loopRect, 2.5f);
 
         g.setFont (theme::small (11.0f, true));
-        for (int bar = (int) std::floor (scrollBeats_ / 4.0); beatToX (bar * 4.0) < w; ++bar)
+        for (int bar = (int) std::floor (scrollBeats_ / perBar); beatToX (bar * perBar) < w; ++bar)
         {
             if (bar % barStep != 0)
                 continue;
 
-            const auto x = beatToX (bar * 4.0);
+            const auto x = beatToX (bar * perBar);
             g.setColour (theme::textDim);
             g.fillRect (x, rulerHeight - 8.0f, 1.0f, 8.0f);
             g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, 13.0f, 40.0f, rulerHeight - 15.0f), juce::Justification::centredLeft);

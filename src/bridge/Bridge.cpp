@@ -167,6 +167,10 @@ std::vector<Runtime> findRuntimes()
     juce::ignoreUnused (haveWindowsRuntime);
    #endif
 
+    // 플러그인 추가 화면으로 받아 둔 플러그인도 늘 검사한다
+    for (auto& r : list)
+        r.pluginFolders.addIfNotAlreadyThere (userPluginsFolder (r.windowsPaths));
+
     return list;
 }
 
@@ -184,6 +188,12 @@ juce::File nativeLibraryFolder()
     }
    #endif
     return executableFolder();
+}
+
+juce::File userPluginsFolder (bool windows)
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+        .getChildFile ("PocketDAW").getChildFile ("Plugins").getChildFile (windows ? "Windows" : "Native");
 }
 
 juce::File runtimesFolder()

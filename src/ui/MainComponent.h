@@ -11,6 +11,7 @@
 #include "PluginsArea.h"
 #include "ProjectBrowser.h"
 #include "ThumbBar.h"
+#include "Haptics.h"
 #include "SidePanels.h"
 #include "TracksArea.h"
 #include "ViewBar.h"
@@ -27,7 +28,7 @@ namespace pd
       └ 보기 막대 (브라우저 · 인스펙터 | 에디터 · 플러그인 · 믹서 · 건반) ─────────┘
 
     키보드 단축키는 여기서 Action으로 바꿔서, 마지막으로 만진 영역(트랙 또는 에디터)에 보낸다. */
-class MainComponent : public juce::Component, public ActionTarget, private Session::Listener
+class MainComponent : public juce::Component, public ActionTarget, private Session::Listener, private juce::Timer
 {
 public:
     enum class Panel { none, editor, plugins, mixer, keyboard };
@@ -80,6 +81,8 @@ public:
 
     /** 프로젝트 시트 (목록·새로·열기·저장·가져오기·내보내기). */
     void showProjects();
+    /** 플러그인 추가 시트 (파일을 앱 안으로 받기). */
+    void showPluginImport();
     juce::Component* overlay() { return overlay_.get(); }
     bool isMaximized() const { return maximized_; }
     bool isRenderingWithGpu() const { return gl_.isAttached(); }
@@ -154,6 +157,8 @@ private:
     MixerView mixer_;
     KeyboardPanel keyboard_;
     BrowserPanel browser_;
+    haptics::MetronomePulse pulse_; // 메트로놈 진동
+    void timerCallback() override;
     InspectorPanel inspector_;
     std::unique_ptr<juce::Component> overlay_;
     juce::OpenGLContext gl_;

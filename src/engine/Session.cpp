@@ -1067,7 +1067,7 @@ double Session::songLengthBeats() const
         for (auto* c : t->getClips())
             end = juce::jmax (end, c->getEndBeat().inBeats());
 
-    return juce::jmax (16.0, std::ceil (end / 4.0 - 1.0e-6) * 4.0);
+    return juce::jmax (4.0 * beatsPerBar(), ceilToBar (end));
 }
 
 //==============================================================================
@@ -1162,12 +1162,66 @@ double Session::loopEndBeat() const
 
 bool Session::metronomeEnabled() const
 {
-    return edit_->clickTrackEnabled.get();
+    return edit_->clickTrackEnabled.get() && ! countInForcedClick_;
 }
 
 void Session::setMetronomeEnabled (bool on)
 {
     edit_->clickTrackEnabled = on;
+    countInForcedClick_ = false;
+}
+
+float Session::metronomeVolume() const { return edit_->clickTrackGain.get(); }
+void Session::setMetronomeVolume (float g) { edit_->clickTrackGain = juce::jlimit (0.2f, 1.0f, g); }
+bool Session::metronomeAccent() const { return edit_->clickTrackEmphasiseBars.get(); }
+void Session::setMetronomeAccent (bool on) { edit_->clickTrackEmphasiseBars = on; }
+bool Session::metronomeRecordingOnly() const { return edit_->clickTrackRecordingOnly.get(); }
+void Session::setMetronomeRecordingOnly (bool on) { edit_->clickTrackRecordingOnly = on; }
+
+bool Session::isCountingIn() const
+{
+    return recording_ && juce::Time::getMillisecondCounterHiRes() < recStartMs_;
+}
+
+//==============================================================================
+int Session::timeSigNumerator() const
+{
+    return juce::jlimit (1, 32, edit_->tempoSequence.getTimeSig (0)->numerator.get());
+}
+
+int Session::timeSigDenominator() const
+{
+    const auto d = edit_->tempoSequence.getTimeSig (0)->denominator.get();
+    return d == 2 || d == 8 || d == 16 ? d : 4;
+}
+
+void Session::setTimeSignature (int numerator, int denominator)
+{
+    numerator = juce::jlimit (1, 32, numerator);
+    if (denominator != 2 && denominator != 8 && denominator != 16)
+        denominator = 4;
+    if (numerator == timeSigNumerator() && denominator == timeSigDenominator())
+        return;
+
+    const auto loopStart = loopStartBeat(), loopEnd = loopEndBeat();
+    undoManager().beginNewTransaction ("Time Signature");
+    auto* sig = edit_->tempoSequence.getTimeSig (0);
+    sig->numerator = numerator;
+    sig->denominator = denominator;
+    setLoopRange (loopStart, loopEnd);
+    for (auto* l : listeners_.getListeners()) l->selectionChanged(); // 화면이 눈금을 다시 그리도록
+}
+
+juce::String Session::positionText (double beat) const
+{
+    beat = juce::jmax (0.0, beat);
+    const auto perBar = beatsPerBar(), unit = beatUnit();
+    const auto bar = (int) std::floor (beat / perBar + 1.0e-9);
+    const auto inBar = juce::jmax (0.0, beat - bar * perBar);
+    const auto beatIndex = juce::jmin ((int) std::floor (inBar / unit + 1.0e-9), timeSigNumerator() - 1);
+    const auto inBeat = juce::jmax (0.0, inBar - beatIndex * unit);
+    const auto div = juce::jlimit (0, 3, (int) std::floor (inBeat / (unit / 4.0) + 1.0e-9));
+    return juce::String (bar + 1) + "." + juce::String (beatIndex + 1) + "." + juce::String (div + 1);
 }
 
 //==============================================================================
@@ -1201,6 +1255,31 @@ bool Session::startRecording()
         recStartBeat_ = positionBeats();
         recStartMs_ = juce::Time::getMillisecondCounterHiRes();
         recording_ = true;
+
+        // 카운트인: 멈춰 있을 때만. 그만큼 앞(음수 시간도 된다)에서 재생을 시작하고, 시작점에 닿기 전 입력은 버린다.
+        if (countInBars_ > 0 && ! isPlaying())
+        {
+            const auto preroll = countInBars_ * beatsPerBar();
+            const auto startTime = edit_->tempoSequence.toTime (te::BeatPosition::fromBeats (recStartBeat_ - preroll));
+            edit_->getTransport().setPosition (startTime);
+            recStartMs_ += preroll * 60.0 / recBpm_ * 1000.0;
+
+            // 메트로놈이 꺼져 있어도 세는 동안은 울린다
+            if (! metronomeEnabled())
+            {
+                edit_->clickTrackEnabled = true;
+                countInForcedClick_ = true;
+                const auto generation = ++countInGeneration_;
+                juce::Timer::callAfterDelay ((int) (preroll * 60.0 / recBpm_ * 1000.0) + 30, [this, generation]
+                {
+                    if (generation == countInGeneration_ && countInForcedClick_)
+                    {
+                        edit_->clickTrackEnabled = false;
+                        countInForcedClick_ = false;
+                    }
+                });
+            }
+        }
     }
 
     // 외부 MIDI 건반: 장치마다 건반 상태를 듣는다 (녹음하는 동안만, 장치를 붙잡아 둔다)
@@ -1240,6 +1319,29 @@ void Session::recordEventAt (double timeMs, int pitch, int velocity, bool noteOn
     if (! recording_)
         return;
 
+    // 카운트인 중 입력: 시작 직전(1/8박 안)에 누른 건 시작점으로 당기고, 그 앞은 버린다
+    if (timeMs < recStartMs_)
+    {
+        const auto early = (recStartMs_ - timeMs) / 1000.0 * recBpm_ / 60.0;
+        if (noteOn && velocity > 0 && early > 0.125)
+            return;
+        if (noteOn && velocity > 0)
+            timeMs = recStartMs_;
+        else
+        {
+            // 끔인데 켬이 버려졌으면 같이 버린다
+            bool held = false;
+            for (auto it = recEvents_.rbegin(); it != recEvents_.rend(); ++it)
+                if (it->pitch == pitch)
+                {
+                    held = it->on && it->velocity > 0;
+                    break;
+                }
+            if (! held)
+                return;
+            timeMs = recStartMs_;
+        }
+    }
     recEvents_.push_back ({ timeMs, juce::jlimit (0, 127, pitch), velocity, noteOn });
     if (recLoop_ && recStartBeat_ + (timeMs - recStartMs_) / 1000.0 * recBpm_ / 60.0 >= recLoopEnd_)
         recWrapped_ = true;
@@ -1305,6 +1407,11 @@ te::MidiClip* Session::stopRecording()
         recording_ = false;
         recEvents_.clear();
     }
+    if (countInForcedClick_)
+    {
+        edit_->clickTrackEnabled = false;
+        countInForcedClick_ = false;
+    }
     for (auto& d : recDevices_)
         if (d != nullptr)
             d->keyboardState.removeListener (&midiRecordListener_);
@@ -1314,7 +1421,7 @@ te::MidiClip* Session::stopRecording()
     te::MidiClip* clip = nullptr;
     if (track != nullptr && ! notes.empty())
     {
-        constexpr double beatsPerBar = 4.0;
+        const auto beatsPerBar = this->beatsPerBar();
         double from = std::floor (recStartBeat_ / beatsPerBar) * beatsPerBar;
         double to = std::ceil (juce::jmax (endBeat, recStartBeat_ + 0.01) / beatsPerBar) * beatsPerBar;
         for (const auto& n : notes)

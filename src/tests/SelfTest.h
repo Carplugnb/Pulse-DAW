@@ -6,6 +6,8 @@
 #include "TestUtils.h"
 #include "../engine/PluginCatalog.h"
 #include "../engine/DeviceTuning.h"
+#include "../ui/PluginImport.h"
+#include "../ui/Haptics.h"
 
 namespace pd
 {
@@ -29,6 +31,90 @@ inline int runSelfTest()
                     std::cout << "PARAMS " << id << ": " << names.joinIntoString (" | ").toStdString() << "\n";
                 }
         return 0;
+    }
+
+    //==========================================================================
+    // 메트로놈 진동: 박을 넘을 때 한 번, 마디 첫 박은 세게, 출력 지연만큼 늦게
+    {
+        haptics::MetronomePulse pulse;
+        pulse.setManual (true);
+        haptics::MetronomePulse::State st;
+        st.active = true;
+        st.beat = -0.1;
+        st.bpm = 120.0; // 1박 500ms
+        pulse.update (st);
+        const auto t = pulse.anchorMs();
+        pulse.stepAt (t);
+        const auto first = pulse.stepAt (t + 100.0);   // 0.1박 → 첫 박
+        const auto none = pulse.stepAt (t + 300.0);    // 0.5박
+        const auto second = pulse.stepAt (t + 600.0);  // 1.1박
+        check (first == (int) haptics::Kind::heavy && none == -1 && second == (int) haptics::Kind::click,
+               "metronome pulse: strong on the downbeat, light on the others");
+
+        st.beat = -0.1;
+        st.latencyMs = 100.0; // 0.2박 늦게
+        pulse.update (st);
+        const auto t2 = pulse.anchorMs();
+        pulse.stepAt (t2);
+        const auto early = pulse.stepAt (t2 + 120.0);  // 들리는 위치 -0.06박 (지연 없으면 0.14박)
+        const auto onTime = pulse.stepAt (t2 + 260.0); // 0.22박
+        check (early == -1 && onTime == (int) haptics::Kind::heavy, "metronome pulse waits for the output latency");
+
+        st = {};
+        st.active = true;
+        st.beat = 0.4;
+        st.unit = 0.5;   // 6/8
+        st.perBar = 3.0;
+        pulse.update (st);
+        const auto t3 = pulse.anchorMs();
+        pulse.stepAt (t3);
+        const auto eighth = pulse.stepAt (t3 + 60.0);  // 0.52 → 둘째 8분
+        check (eighth == (int) haptics::Kind::click, "metronome pulse follows 6/8 eighths");
+        st.active = false;
+        pulse.update (st);
+        check (pulse.stepAt (t3 + 2000.0) == -1, "no pulse when stopped");
+    }
+
+    //==========================================================================
+    // 플러그인 추가: 파일·묶음·zip을 앱 안 Plugins 폴더로
+    {
+        const auto src = test::freshFolder ("import-src");
+        const auto winBundle = src.getChildFile ("TestWin.vst3");
+        winBundle.getChildFile ("Contents/x86_64-win").createDirectory();
+        winBundle.getChildFile ("Contents/x86_64-win/TestWin.vst3").replaceWithText ("x");
+        const auto linBundle = src.getChildFile ("TestLin.vst3");
+        linBundle.getChildFile ("Contents/x86_64-linux").createDirectory();
+        linBundle.getChildFile ("Contents/x86_64-linux/TestLin.so").replaceWithText ("x");
+        const auto dll = src.getChildFile ("Old.dll");
+        dll.replaceWithText ("x");
+        const auto zipFile = src.getChildFile ("Zipped.zip");
+        {
+            juce::ZipFile::Builder zb;
+            const auto inner = src.getChildFile ("ZipWin.vst3/Contents/x86_64-win/ZipWin.vst3");
+            inner.getParentDirectory().createDirectory();
+            inner.replaceWithText ("x");
+            zb.addFile (inner, 0, "ZipWin.vst3/Contents/x86_64-win/ZipWin.vst3");
+            juce::FileOutputStream out (zipFile);
+            zb.writeToStream (out, nullptr);
+        }
+
+        const auto win = bridge::userPluginsFolder (true), nat = bridge::userPluginsFolder (false);
+        check (plugin_import::importLocal (winBundle).ok && win.getChildFile ("TestWin.vst3/Contents/x86_64-win/TestWin.vst3").existsAsFile(),
+               "import a Windows VST3 bundle into Plugins/Windows");
+        check (plugin_import::importLocal (linBundle).ok && nat.getChildFile ("TestLin.vst3").isDirectory(), "import a native VST3 bundle into Plugins/Native");
+        const auto dllResult = plugin_import::importLocal (dll);
+        check (dllResult.ok && win.getChildFile ("Old.dll").existsAsFile() && dllResult.message.contains ("VST2"), "import a .dll and explain VST2 is not loadable yet");
+        check (plugin_import::importLocal (zipFile).ok && win.getChildFile ("ZipWin.vst3").isDirectory(), "import a zipped Windows VST3");
+        check (! plugin_import::importLocal (src.getChildFile ("readme.txt")).ok, "other files are refused");
+        check (plugin_import::installed().size() >= 4, "installed plugins are listed");
+        bool runtimesScanIt = false;
+        for (auto& r : bridge::findRuntimes())
+            runtimesScanIt = runtimesScanIt || r.pluginFolders.contains (bridge::userPluginsFolder (r.windowsPaths));
+        check (runtimesScanIt, "runtimes scan the imported plugins folder");
+        for (auto* n : { "TestWin.vst3", "Old.dll", "ZipWin.vst3" })
+            win.getChildFile (n).deleteRecursively();
+        nat.getChildFile ("TestLin.vst3").deleteRecursively();
+        src.deleteRecursively();
     }
 
     //==========================================================================
@@ -610,6 +696,39 @@ inline int runSelfTest()
         }
 
         //======================================================================
+        // 박자표
+        {
+            auto& um = session.undoManager();
+            check (session.timeSigNumerator() == 4 && session.timeSigDenominator() == 4 && session.positionText (5.25) == "2.2.2",
+                   "4/4 position text (" + session.positionText (5.25) + ")");
+            session.setTimeSignature (3, 4);
+            check (session.beatsPerBar() == 3.0 && session.positionText (3.0) == "2.1.1" && session.positionText (4.5) == "2.2.3"
+                       && session.floorToBar (7.0) == 6.0 && session.ceilToBar (7.0) == 9.0,
+                   "3/4: three beats a bar (" + session.positionText (4.5) + ")");
+            session.setTimeSignature (6, 8);
+            check (session.beatsPerBar() == 3.0 && session.beatUnit() == 0.5 && session.positionText (1.25) == "1.3.3" && session.positionText (3.5) == "2.2.1",
+                   "6/8: counted in eighths (" + session.positionText (1.25) + ", " + session.positionText (3.5) + ")");
+            session.setTimeSignature (7, 8);
+            check (session.beatsPerBar() == 3.5 && session.positionText (3.5) == "2.1.1", "7/8: bars of three and a half beats");
+            {
+                juce::MemoryOutputStream out;
+                session.exportMidi (out, nullptr);
+                juce::MemoryInputStream in (out.getData(), out.getDataSize(), false);
+                juce::MidiFile f;
+                int n = 0, d = 0;
+                if (f.readFrom (in))
+                    for (auto* e : *f.getTrack (0))
+                        if (e->message.isTimeSignatureMetaEvent())
+                            e->message.getTimeSignatureInfo (n, d);
+                check (n == 7 && d == 8, "MIDI export writes the time signature (" + juce::String (n) + "/" + juce::String (d) + ")");
+            }
+            um.undo();
+            um.undo();
+            um.undo();
+            check (session.timeSigNumerator() == 4 && session.timeSigDenominator() == 4, "undo returns to 4/4");
+        }
+
+        //======================================================================
         // MIDI 녹음 (시각을 직접 넣어서 시계와 상관없이 확인)
         {
             auto& um = session.undoManager();
@@ -685,6 +804,37 @@ inline int runSelfTest()
             // 아무것도 안 치면 클립을 만들지 않는다
             session.startRecording();
             check (session.stopRecording() == nullptr && track->getClips().size() == clipsBefore, "an empty recording leaves nothing");
+
+            // 카운트인 1마디: 4박(2초) 앞에서 재생을 시작하고, 시작점 전 입력은 버린다 (직전 1/8박 안은 시작점으로)
+            session.stopAndRewind();
+            session.setLoopEnabled (false);
+            session.setMetronomeEnabled (false);
+            session.setCountInBars (1);
+            session.seek (4.0);
+            check (session.startRecording() && session.isCountingIn() && session.edit().clickTrackEnabled.get() && ! session.metronomeEnabled(),
+                   "count-in starts with the click even when the metronome is off");
+            check (session.positionBeats() < 0.5, "count-in rolls back one bar before the record point (" + juce::String (session.positionBeats(), 2) + ")");
+            const auto t2 = juce::Time::getMillisecondCounterHiRes();
+            session.recordEventAt (t2 + 500.0, 70, 100, true);   // 세는 중 → 버림
+            session.recordEventAt (t2 + 700.0, 70, 0, false);
+            session.recordEventAt (t2 + 1960.0, 60, 100, true);  // 0.08박 일찍 → 시작점
+            session.recordEventAt (t2 + 2200.0, 60, 0, false);
+            session.recordEventAt (t2 + 2500.0, 64, 100, true);  // 시작점 + 1박
+            session.recordEventAt (t2 + 2750.0, 64, 0, false);
+            auto* countClip = session.stopRecording();
+            session.stopAndRewind();
+            check (! session.edit().clickTrackEnabled.get(), "the click goes back off after recording");
+            if (check (countClip != nullptr, "count-in recording makes a clip"))
+            {
+                auto& seq = countClip->getSequence();
+                bool ok = seq.getNumNotes() == 2 && std::abs (session.clipStartBeat (*countClip) - 4.0) < 1.0e-6;
+                for (auto* n : seq.getNotes())
+                    ok = ok && (n->getNoteNumber() == 60 ? std::abs (n->getStartBeat().inBeats()) < 0.02
+                                                         : n->getNoteNumber() == 64 && std::abs (n->getStartBeat().inBeats() - 1.0) < 0.02);
+                check (ok, "count-in drops early notes and keeps the take aligned to the record point");
+                um.undo();
+            }
+            session.setCountInBars (0);
             session.stopAndRewind();
             session.setLoopEnabled (false);
             session.setLoopRange (0.0, 16.0);

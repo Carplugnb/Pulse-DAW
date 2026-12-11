@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Haptics.h"
+
 #include "../engine/Session.h"
 #include "../input/Actions.h"
 #include "Icons.h"
@@ -23,26 +25,26 @@ public:
 
         play_.setTriggeredOnMouseDown (true);
         record_.setTriggeredOnMouseDown (true);
-        play_.onClick = [this] { target_.perform (Action::togglePlay); refresh(); };
-        record_.onClick = [this] { target_.perform (Action::toggleRecord); refresh(); };
-        undo_.onClick = [this] { target_.perform (Action::undo); };
+        play_.onClick = [this] { haptics::click(); target_.perform (Action::togglePlay); refresh(); };
+        record_.onClick = [this] { haptics::click(); target_.perform (Action::toggleRecord); refresh(); };
+        undo_.onClick = [this] { haptics::tick(); target_.perform (Action::undo); };
 
         for (auto* b : { &back_, &forward_ })
         {
             b->setRepeatSpeed (350, 120); // 누르고 있으면 계속 넘긴다
-            b->onClick = [this, b] { step (b == &forward_ ? 1 : -1); };
+            b->onClick = [this, b] { haptics::tick(); step (b == &forward_ ? 1 : -1); };
         }
 
         magnet_.setClickingTogglesState (true);
         magnet_.setToggleState (true, juce::dontSendNotification);
-        magnet_.onClick = [this] { if (onMagnet) onMagnet (magnet_.getToggleState()); };
+        magnet_.onClick = [this] { haptics::tick(); if (onMagnet) onMagnet (magnet_.getToggleState()); };
 
         record_.setIconColour (theme::red);
         record_.setOnColours (theme::red, juce::Colours::white);
         for (auto* m : { &select_, &copy_ })
             m->setOnColours (theme::blue, juce::Colours::white); // Logic: 보조 버튼은 켜지면 파랑
-        select_.onState = [this] (bool on) { if (onSelectModifier) onSelectModifier (on); };
-        copy_.onState = [this] (bool on) { if (onCopyModifier) onCopyModifier (on); };
+        select_.onState = [this] (bool on) { haptics::tick(); if (onSelectModifier) onSelectModifier (on); };
+        copy_.onState = [this] (bool on) { haptics::tick(); if (onCopyModifier) onCopyModifier (on); };
 
         play_.setTooltip (juce::String::fromUTF8 ("재생 / 정지 (스페이스)"));
         record_.setTooltip (juce::String::fromUTF8 ("녹음 (R)"));
@@ -226,7 +228,10 @@ private:
         const auto pos = session_.positionBeats();
         double target;
         if (magnet_.getToggleState())
-            target = direction > 0 ? std::floor (pos / 4.0 + 1.0e-6) * 4.0 + 4.0 : std::ceil (pos / 4.0 - 1.0e-6) * 4.0 - 4.0;
+        {
+            const auto bar = session_.beatsPerBar();
+            target = direction > 0 ? std::floor (pos / bar + 1.0e-6) * bar + bar : std::ceil (pos / bar - 1.0e-6) * bar - bar;
+        }
         else
             target = pos + direction;
         session_.seek (juce::jmax (0.0, target));

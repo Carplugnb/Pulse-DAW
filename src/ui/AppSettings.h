@@ -36,4 +36,16 @@ inline void setThumbSide (const juce::String& side) { file().setValue ("thumbSid
 inline bool touchDiagnostics() { return file().getBoolValue ("touchDiagnostics", false); }
 inline void setTouchDiagnostics (bool on) { file().setValue ("touchDiagnostics", on); file().saveIfNeeded(); }
 
+/** 단추·스냅·길게 누르기 햅틱. */
+inline bool haptics() { return file().getBoolValue ("haptics", true); }
+inline void setHaptics (bool on) { file().setValue ("haptics", on); file().saveIfNeeded(); }
+
+/** 메트로놈이 울릴 때 진동도 (강박은 세게). */
+inline bool metronomeHaptics() { return file().getBoolValue ("metronomeHaptics", true); }
+inline void setMetronomeHaptics (bool on) { file().setValue ("metronomeHaptics", on); file().saveIfNeeded(); }
+
+/** 녹음 전 카운트인 마디 수 (0·1·2). */
+inline int countInBars() { return juce::jlimit (0, 2, file().getIntValue ("countInBars", 1)); }
+inline void setCountInBars (int bars) { file().setValue ("countInBars", bars); file().saveIfNeeded(); }
+
 } // namespace pd::settings

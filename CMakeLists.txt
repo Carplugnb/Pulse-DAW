@@ -49,6 +49,7 @@ target_sources(PocketDAW PRIVATE
     src/ui/MainComponent.cpp
     src/ui/MixerView.cpp
     src/ui/PianoRoll.cpp
+    src/ui/Haptics.cpp
     src/ui/Theme.cpp)
 
 # 한글 UI 글꼴 (Pretendard, SIL OFL 1.1)

@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <map>
+#include "../ui/Haptics.h"
 
 namespace pd
 {
@@ -196,6 +197,7 @@ private:
         if (touches_.size() == 1 && ! swallowed_)
         {
             swallowed_ = true;
+            haptics::heavy(); // 길게 누르기가 걸렸다는 손끝 신호
             listener_.pointerCancel();
             listener_.contextRequested (pressStart_);
         }

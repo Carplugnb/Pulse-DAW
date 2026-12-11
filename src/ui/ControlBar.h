@@ -4,9 +4,29 @@
 #include "../engine/Session.h"
 #include "../input/Actions.h"
 #include "Icons.h"
+#include "Haptics.h"
 
 namespace pd
 {
+
+/** 박자표 고르기 메뉴 (LCD·설정에서). */
+inline void showTimeSignatureMenu (Session& session, juce::Component& target, std::function<void()> after = {})
+{
+    juce::PopupMenu m;
+    m.addSectionHeader (juce::String::fromUTF8 ("박자표"));
+    const std::pair<int, int> sigs[] = { { 2, 4 }, { 3, 4 }, { 4, 4 }, { 5, 4 }, { 6, 4 }, { 7, 4 }, { 3, 8 }, { 5, 8 }, { 6, 8 }, { 7, 8 }, { 9, 8 }, { 12, 8 } };
+    for (auto [n, d] : sigs)
+    {
+        const auto ticked = n == session.timeSigNumerator() && d == session.timeSigDenominator();
+        m.addItem (juce::String (n) + "/" + juce::String (d), true, ticked, [&session, n, d, after]
+        {
+            session.setTimeSignature (n, d);
+            if (after)
+                after();
+        });
+    }
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target));
+}
 
 /** 가운데 LCD: 마디.박.16분 위치와 템포. 템포는 좌우로 끌거나 두 번 눌러 입력한다. */
 class Lcd : public juce::Component
@@ -26,6 +46,14 @@ public:
         bpm_.setMouseDragSensitivity (400);
         bpm_.onDragStart = [this] { session_.undoManager().beginNewTransaction ("Tempo"); };
         bpm_.onValueChange = [this] { session_.setBpm (bpm_.getValue()); };
+
+        // 박자표: 눌러서 바꾼다 (Logic LCD의 4/4 자리)
+        addAndMakeVisible (sig_);
+        sig_.setColour (juce::TextButton::buttonColourId, theme::lcdField);
+        sig_.setColour (juce::TextButton::textColourOffId, theme::lcdText);
+        sig_.setWantsKeyboardFocus (false);
+        sig_.setTooltip (juce::String::fromUTF8 ("박자표"));
+        sig_.onClick = [this] { showTimeSignatureMenu (session_, sig_, [this] { refresh(); }); };
     }
 
     void refresh()
@@ -33,12 +61,14 @@ public:
         if (! bpm_.isMouseButtonDown())
             bpm_.setValue (session_.bpm(), juce::dontSendNotification);
 
-        const auto beats = juce::jmax (0.0, session_.positionBeats());
-        const auto bar = (int) (beats / 4.0) + 1;
-        const auto wholeBeats = (long long) std::floor (beats);
-        const auto beat = (int) (wholeBeats % 4) + 1;
-        const auto sixteenth = (int) (((long long) std::floor (beats * 4.0)) % 4) + 1;
-        auto text = juce::String (bar) + "." + juce::String (beat) + "." + juce::String (sixteenth);
+        const auto sigText = juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator());
+        if (sig_.getButtonText() != sigText)
+            sig_.setButtonText (sigText);
+
+        // 카운트인 중에는 남은 박을 센다 (-4, -3 ...)
+        auto text = session_.isCountingIn()
+                        ? juce::String ("- ") + juce::String ((int) std::ceil (session_.recordingStartBeat() - session_.positionBeats() - 1.0e-6)) + " -"
+                        : session_.positionText (session_.positionBeats());
 
         if (text != position_)
         {
@@ -52,7 +82,7 @@ public:
         // Logic LCD: 검은 판 위에 흰 숫자, 작은 단위 글자
         theme::drawCard (g, getLocalBounds().toFloat(), theme::lcd, 7.0f, theme::lcdEdge);
 
-        auto text = getLocalBounds().withTrimmedRight (bpm_.getWidth() + 8);
+        auto text = getLocalBounds().withTrimmedRight (bpm_.getWidth() + (sig_.isVisible() ? sig_.getWidth() + 4 : 0) + 8);
         const auto h = (float) getHeight();
         auto label = text.removeFromBottom ((int) (h * 0.3f));
         g.setColour (theme::lcdText);
@@ -68,13 +98,24 @@ public:
     {
         auto r = getLocalBounds().reduced (6);
         bpm_.setBounds (r.removeFromRight (juce::jmin (110, getWidth() / 2)));
+        // 좁으면 박자표는 숨긴다 (설정에서도 바꿀 수 있다)
+        sig_.setVisible (getWidth() >= 230);
+        if (sig_.isVisible())
+        {
+            r.removeFromRight (4);
+            // 손가락이 닿게 LCD 높이를 거의 다 쓴다
+            sig_.setBounds (r.removeFromRight (46).withY (2).withHeight (getHeight() - 4));
+        }
     }
 
     juce::Slider& bpmSlider() { return bpm_; }
+    juce::TextButton& signatureButton() { return sig_; }
+    const juce::String& positionShown() const { return position_; }
 
 private:
     Session& session_;
     juce::Slider bpm_;
+    juce::TextButton sig_ { "4/4" };
     juce::String position_;
 };
 
@@ -216,7 +257,15 @@ private:
 
     void connect (IconButton& b, Action a)
     {
-        b.onClick = [this, a] { target_.perform (a); timerCallback(); }; // 상태(재생 아이콘 등)를 바로 보여 준다
+        b.onClick = [this, a]
+        {
+            if (a == Action::togglePlay || a == Action::toggleRecord || a == Action::stopAndRewind)
+                haptics::click();
+            else
+                haptics::tick();
+            target_.perform (a);
+            timerCallback();
+        }; // 상태(재생 아이콘 등)를 바로 보여 준다
     }
 
     void timerCallback() override

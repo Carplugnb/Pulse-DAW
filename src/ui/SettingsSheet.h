@@ -4,6 +4,8 @@
 #include "AppSettings.h"
 #include "AudioSettingsSheet.h"
 #include "Components.h"
+#include "ControlBar.h"
+#include "Haptics.h"
 
 namespace pd
 {
@@ -56,6 +58,25 @@ public:
         metronome_.setToggleState (session_.metronomeEnabled(), juce::dontSendNotification);
         metronome_.onClick = [this] { session_.setMetronomeEnabled (metronome_.getToggleState()); };
         addRow (ui::u8 ("메트로놈"), metronome_, 60);
+        countIn_.setSelected (session_.countInBars());
+        countIn_.onChange = [this] (int i) { session_.setCountInBars (i); settings::setCountInBars (i); };
+        addRow (ui::u8 ("카운트인"), countIn_, 220, ui::u8 ("멈춘 상태에서 녹음을 누르면 먼저 세고 시작해요"));
+        clickVolume_.setValue (juce::roundToInt (session_.metronomeVolume() * 10.0f));
+        clickVolume_.onChange = [this] (int v) { session_.setMetronomeVolume ((float) v / 10.0f); };
+        addRow (ui::u8 ("메트로놈 음량"), clickVolume_, 160);
+        accent_.setToggleState (session_.metronomeAccent(), juce::dontSendNotification);
+        accent_.onClick = [this] { session_.setMetronomeAccent (accent_.getToggleState()); };
+        addRow (ui::u8 ("첫 박 강조"), accent_, 60);
+        recOnly_.setToggleState (session_.metronomeRecordingOnly(), juce::dontSendNotification);
+        recOnly_.onClick = [this] { session_.setMetronomeRecordingOnly (recOnly_.getToggleState()); };
+        addRow (ui::u8 ("녹음할 때만 울리기"), recOnly_, 60);
+        pulse_.setToggleState (settings::metronomeHaptics(), juce::dontSendNotification);
+        pulse_.onClick = [this] { settings::setMetronomeHaptics (pulse_.getToggleState()); };
+        addRow (ui::u8 ("메트로놈 진동"), pulse_, 60, ui::u8 ("박마다 진동, 마디 첫 박은 세게 (이어폰 없이 박 맞추기)"));
+        ui::style (signature_, ui::Variant::secondary);
+        signature_.setButtonText (signatureText());
+        signature_.onClick = [this] { showTimeSignatureMenu (session_, signature_, [this] { signature_.setButtonText (signatureText()); }); };
+        addRow (ui::u8 ("박자표"), signature_, 80, ui::u8 ("이 프로젝트 전체"));
         const auto side = settings::thumbSide();
         thumb_.setSelected (side == "right" ? 1 : side == "off" ? 2 : 0);
         thumb_.onChange = [this] (int i)
@@ -67,6 +88,14 @@ public:
         addRow (ui::u8 ("엄지 버튼"), thumb_, 260, ui::u8 ("쥔 손 엄지로 재생·녹음 (태블릿·가로 화면)"));
 
         addSection (ui::u8 ("화면"));
+        haptic_.setToggleState (settings::haptics(), juce::dontSendNotification);
+        haptic_.onClick = [this]
+        {
+            settings::setHaptics (haptic_.getToggleState());
+            haptics::setEnabled (haptic_.getToggleState());
+            haptics::click();
+        };
+        addRow (ui::u8 ("햅틱"), haptic_, 60, ui::u8 ("재생·녹음 단추, 칸에 맞춰 끌 때, 길게 누를 때 톡"));
         style_.setSelected (theme::style() == theme::Style::nothing ? 1 : 0);
         style_.onChange = [this] (int i)
         {
@@ -102,6 +131,8 @@ public:
     std::function<void()> onRendererChanged;
     std::function<void()> onLayoutChanged, onDiagnosticsChanged;
     ui::Segmented& thumbControl() { return thumb_; }
+    ui::Segmented& countInControl() { return countIn_; }
+    ui::Stepper& clickVolumeControl() { return clickVolume_; }
 
     juce::TextButton& audioButton() { return audio_; }
     ui::Segmented& styleControl() { return style_; }
@@ -121,7 +152,12 @@ private:
     ui::Sheet& sheet_;
     std::function<void (theme::Style)> restyle_;
     juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") };
-    ui::Toggle metronome_, gpu_, diag_;
+    juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
+
+    ui::Toggle metronome_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_;
+    ui::Segmented countIn_ { juce::StringArray { juce::String::fromUTF8 ("없음"), juce::String::fromUTF8 ("1마디"), juce::String::fromUTF8 ("2마디") } };
+    ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
+    juce::TextButton signature_;
     ui::Segmented style_ { juce::StringArray { "Logic", "Nothing" } };
     ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
     juce::Label version_;

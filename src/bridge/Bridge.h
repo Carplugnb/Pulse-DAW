@@ -47,6 +47,9 @@ juce::File nativeLibraryFolder();
 
 /** 설치한 런타임 묶음들이 있는 폴더 (앱 데이터/PocketDAW/Runtimes). */
 juce::File runtimesFolder();
+/** 앱 안에 받아 둔 플러그인 폴더 (플러그인 추가 화면이 여기로 복사한다).
+    windows = Windows용(.dll·Windows VST3, Wine 런타임이 검사), 아니면 이 기기용. */
+juce::File userPluginsFolder (bool windows);
 
 /** runtime.json 하나를 읽는다. {root} {nativeLibs} {appDir} {home} 을 실제 경로로 바꾼다.
 

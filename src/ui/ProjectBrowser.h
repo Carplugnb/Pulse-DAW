@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../engine/Session.h"
 #include "Components.h"
+#include "Haptics.h"
 #include "FileTransfer.h"
 
 namespace pd
@@ -115,6 +116,7 @@ private:
         {
             longPressed_ = true;
             pressed_ = false;
+            haptics::heavy();
             repaint();
             if (onMore)
                 onMore (*this);

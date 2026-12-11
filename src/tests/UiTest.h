@@ -715,6 +715,7 @@ inline int runUiTest (const juce::File& outDir)
         auto* track = session.tracks()[1];
         session.select (track, nullptr);
         session.setLoopEnabled (false);
+        session.setCountInBars (0); // 카운트인은 셀프테스트에서 따로
         session.seek (16.0);
         const auto clipsBefore = track->getClips().size();
         main->perform (Action::toggleRecord);

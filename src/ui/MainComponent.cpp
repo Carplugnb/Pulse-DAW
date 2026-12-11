@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "SettingsSheet.h"
+#include "PluginImport.h"
 #include "AppSettings.h"
 
 namespace pd
@@ -53,6 +54,10 @@ MainComponent::MainComponent (Session& s)
     };
     plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
     controlBar_.onSettings = [this] { showSettingsMenu(); };
+    browser_.onAddPlugins = [this] { showPluginImport(); };
+    session_.setCountInBars (settings::countInBars());
+    haptics::setEnabled (settings::haptics());
+    startTimerHz (30);
 
     // 엄지 막대: 자석·보조 버튼은 트랙 영역과 피아노롤 둘 다에 걸린다
     thumbBar_.onMagnet = [this] (bool on)
@@ -246,6 +251,35 @@ void MainComponent::updateTouchDiagnostics()
         juce::Desktop::getInstance().removeGlobalMouseListener (touchProbe_.get());
         touchProbe_.reset();
     }
+}
+
+void MainComponent::timerCallback()
+{
+    // 메트로놈 진동: 소리와 같은 조건 (메트로놈 켜짐·카운트인, "녹음할 때만"이면 녹음 중에만)
+    haptics::MetronomePulse::State st;
+    const auto clicking = session_.metronomeEnabled() || session_.isCountingIn();
+    const auto allowed = ! session_.metronomeRecordingOnly() || session_.isRecording();
+    st.active = settings::metronomeHaptics() && session_.isPlaying() && clicking && allowed;
+    if (st.active)
+    {
+        st.beat = session_.positionBeats();
+        st.bpm = session_.bpm();
+        st.unit = session_.beatUnit();
+        st.perBar = session_.beatsPerBar();
+        if (auto* d = session_.deviceManager().getCurrentAudioDevice())
+        {
+            const auto rate = juce::jmax (1.0, d->getCurrentSampleRate());
+            st.latencyMs = 1000.0 * (d->getOutputLatencyInSamples() + d->getCurrentBufferSizeSamples()) / rate;
+        }
+    }
+    pulse_.update (st);
+}
+
+void MainComponent::showPluginImport()
+{
+    auto page = std::make_unique<PluginImportPage>();
+    page->onImported = [this] { browser_.rescanAfterImport(); };
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("플러그인 추가"), std::move (page)));
 }
 
 void MainComponent::showProjects()

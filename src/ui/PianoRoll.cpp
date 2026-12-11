@@ -1,4 +1,5 @@
 #include "PianoRoll.h"
+#include "Haptics.h"
 #include "Theme.h"
 
 namespace pd
@@ -405,6 +406,8 @@ bool PianoRoll::perform (Action action)
 //==============================================================================
 void PianoRoll::pointerDown (const PointerEvent& ev)
 {
+    hapticBeats_ = 0;
+    hapticPitch_ = 0;
     downEvent_ = lastEvent_ = ev;
     moved_ = false;
     drag_ = Drag::none;
@@ -617,6 +620,11 @@ void PianoRoll::pointerDrag (const PointerEvent& ev)
                 db = juce::jmax (db, -o.start);
                 dp = juce::jlimit (-o.pitch, 127 - o.pitch, dp);
             }
+
+            if (snapOn_ && grid_ > 0.0 && (db != hapticBeats_ || dp != hapticPitch_))
+                haptics::tick();
+            hapticBeats_ = db;
+            hapticPitch_ = dp;
 
             beginEdit (copyOnDrag_ ? "Copy notes" : "Move notes");
 
@@ -958,11 +966,14 @@ void PianoRoll::paint (juce::Graphics& g)
 
         const auto unit = grid_ > 0.0 ? grid_ : 0.25;
         const auto showFine = pixelsPerBeat_ * unit >= 10.0;
-        const auto step = showFine ? unit : 1.0;
+        const auto sigUnit = session_.beatUnit(), perBar = session_.beatsPerBar();
+        const auto step = showFine ? unit : sigUnit;
+        const auto onMultiple = [] (double v, double m) { const auto q = v / m; return std::abs (q - std::round (q)) < 1.0e-6; };
         for (auto beat = std::floor (scrollBeats_); beatToX (beat) < w; beat += step)
         {
-            const auto isBeat = std::abs (beat - std::round (beat)) < 1.0e-6;
-            const auto isBar = isBeat && ((int) std::round (beat)) % 4 == 0;
+            const auto absolute = clipStart() + beat;
+            const auto isBeat = onMultiple (absolute, sigUnit);
+            const auto isBar = onMultiple (absolute, perBar);
             theme::gridLine (g, (float) beatToX (beat), (float) rulerHeight, h,
                              isBar ? theme::lineStrong : isBeat ? theme::lineMid : theme::line);
         }
@@ -1044,12 +1055,13 @@ void PianoRoll::paint (juce::Graphics& g)
         }
 
         g.setFont (theme::small (11.0f, true));
-        for (int bar = (int) std::floor (scrollBeats_ / 4.0); beatToX (bar * 4.0) < w; ++bar)
+        const auto perBar = session_.beatsPerBar();
+        for (int bar = (int) std::floor ((clipStart() + scrollBeats_) / perBar); beatToX (bar * perBar - clipStart()) < w; ++bar)
         {
-            if (pixelsPerBeat_ * 4.0 < 36.0 && bar % 2 != 0)
+            if (pixelsPerBeat_ * perBar < 36.0 && bar % 2 != 0)
                 continue;
-            const auto x = beatToX (bar * 4.0);
-            const auto absoluteBar = (int) std::floor ((clipStart() + bar * 4.0) / 4.0) + 1;
+            const auto x = beatToX (bar * perBar - clipStart());
+            const auto absoluteBar = bar + 1;
             g.setColour (theme::textDim);
             g.fillRect (x, rulerHeight - 7.0f, 1.0f, 7.0f);
             g.drawText (juce::String (absoluteBar), juce::Rectangle<float> (x + 4.0f, 9.0f, 40.0f, rulerHeight - 11.0f),

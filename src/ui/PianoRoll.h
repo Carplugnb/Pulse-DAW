@@ -168,6 +168,8 @@ private:
     double lastBrushCell_ = -1.0;
     int editCount_ = 0;
     bool snapOn_ = true;
+    double hapticBeats_ = 0; // 끌 때 칸이 바뀌면 햅틱
+    int hapticPitch_ = 0;
 
     struct Original
     {

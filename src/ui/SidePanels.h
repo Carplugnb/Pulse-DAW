@@ -43,6 +43,19 @@ public:
 
     /** 이펙트를 넣었을 때 (Plug-ins 영역을 열 수 있게). */
     std::function<void()> onEffectAdded;
+    /** '플러그인 추가…' (MainComponent가 시트를 연다). */
+    std::function<void()> onAddPlugins;
+    /** 받아 온 플러그인이 바뀐 뒤: 기본 런타임으로 다시 검사한다. */
+    void rescanAfterImport()
+    {
+        for (auto& r : bridge::findRuntimes())
+            if (r.isAvailable())
+            {
+                startScan (r, r.pluginFolders);
+                break;
+            }
+        rebuildRows();
+    }
     /** 플러그인을 열지 못했을 때 보여 줄 말 (기본: 알림 창). */
     std::function<void (const juce::String&)> onError;
 
@@ -261,6 +274,8 @@ private:
                                [this, r] { chooseFolder (r); }, {} });
         }
 
+        rows_.push_back ({ false, juce::String::fromUTF8 ("플러그인 추가…"), juce::String::fromUTF8 (".vst3 · .zip · .dll 파일을 앱 안으로 받기"),
+                           [this] { if (onAddPlugins) onAddPlugins(); }, {} });
         rows_.push_back ({ false, installing_ ? juce::String::fromUTF8 ("런타임 설치 중…") : juce::String::fromUTF8 ("런타임 묶음 설치…"),
                            installMessage_.isNotEmpty() ? installMessage_ : juce::String::fromUTF8 ("Wine + Box64 묶음(.zip, runtime.json 포함)"),
                            [this] { chooseRuntimePack(); }, {} });
@@ -505,8 +520,8 @@ public:
             addAndMakeVisible (*b);
             b->setWantsKeyboardFocus (false);
         }
-        shorter_.onClick = [this] { resizeClip (-4.0); };
-        longer_.onClick = [this] { resizeClip (4.0); };
+        shorter_.onClick = [this] { resizeClip (-session_.beatsPerBar()); };
+        longer_.onClick = [this] { resizeClip (session_.beatsPerBar()); };
 
         session_.addListener (this);
         refresh();
@@ -548,8 +563,9 @@ public:
             g.drawText (clip->getName(), info.removeFromTop (22), juce::Justification::centredLeft, true);
             g.setFont (theme::small (11.0f));
             g.setColour (theme::textDim);
-            juce::String detail = "BAR " + juce::String (session_.clipStartBeat (*clip) / 4.0 + 1.0, 2) + "  LEN "
-                                  + juce::String (session_.clipLengthBeats (*clip) / 4.0, 2) + " BAR  ";
+            const auto perBar = session_.beatsPerBar();
+            juce::String detail = "BAR " + juce::String (session_.clipStartBeat (*clip) / perBar + 1.0, 2) + "  LEN "
+                                  + juce::String (session_.clipLengthBeats (*clip) / perBar, 2) + " BAR  ";
             if (auto* midi = dynamic_cast<te::MidiClip*> (clip))
                 detail << "NOTES " << midi->getSequence().getNumNotes();
             else if (auto* audio = dynamic_cast<te::AudioClipBase*> (clip))
@@ -648,7 +664,7 @@ private:
     void resizeClip (double delta)
     {
         if (auto* clip = session_.selectedAnyClip())
-            session_.resizeClip (*clip, juce::jmax (4.0, session_.clipLengthBeats (*clip) + delta));
+            session_.resizeClip (*clip, juce::jmax (session_.beatsPerBar(), session_.clipLengthBeats (*clip) + delta));
         repaint();
     }
 

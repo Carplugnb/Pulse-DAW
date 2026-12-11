@@ -155,7 +155,11 @@ private:
     {
         if (! snapOn_)
             return 1.0 / 64.0;
-        return snap_ > 0.0 ? snap_ : (pixelsPerBeat_ >= 16.0 ? 1.0 : 4.0);
+        // "Bar"(4.0)와 자동의 마디 칸은 박자표를 따른다
+        const auto bar = session_.beatsPerBar();
+        if (snap_ >= 4.0)
+            return bar;
+        return snap_ > 0.0 ? snap_ : (pixelsPerBeat_ >= 16.0 ? 1.0 : bar);
     }
     juce::Rectangle<float> clipBounds (const te::Clip&, int trackIndex) const;
     Hit hitTest (juce::Point<float>, PointerKind) const;

@@ -7,10 +7,6 @@ namespace pd
 namespace
 {
     constexpr int ticksPerQuarter = 960;
-    constexpr double beatsPerBar = 4.0;
-
-    double floorBar (double b) { return std::floor (b / beatsPerBar + 1.0e-9) * beatsPerBar; }
-    double ceilBar (double b) { return std::ceil (b / beatsPerBar - 1.0e-9) * beatsPerBar; }
 
     /** 트랙 이름 메타 이벤트(0x03)를 찾는다. */
     juce::String trackNameOf (const juce::MidiMessageSequence& seq)
@@ -73,11 +69,33 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
             break;
         }
 
+    // 첫 박자표 (FF 58)
+    int fileSigNum = 0, fileSigDen = 4;
+    for (int t = 0; t < file.getNumTracks() && fileSigNum == 0; ++t)
+        for (auto* e : *file.getTrack (t))
+            if (e->message.isTimeSignatureMetaEvent())
+            {
+                int n = 4, d = 4;
+                e->message.getTimeSignatureInfo (n, d);
+                if (n >= 1 && n <= 32 && (d == 2 || d == 4 || d == 8 || d == 16))
+                {
+                    fileSigNum = n;
+                    fileSigDen = d;
+                }
+                break;
+            }
+
     int created = 0;
     batch ("Import MIDI", [&]
     {
         if (emptyProject && fileBpm >= 20.0 && fileBpm <= 400.0)
             setBpm (std::round (fileBpm * 100.0) / 100.0);
+        if (emptyProject && fileSigNum > 0)
+        {
+            auto* sig = edit_->tempoSequence.getTimeSig (0);
+            sig->numerator = fileSigNum;
+            sig->denominator = fileSigDen;
+        }
 
         // 타입 0 파일은 채널별로 나눠 트랙을 만든다
         std::vector<std::pair<juce::String, juce::MidiMessageSequence>> parts;
@@ -130,8 +148,8 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
             if (track == nullptr)
                 continue;
 
-            const auto from = atBeat + floorBar (firstBeat);
-            const auto to = atBeat + ceilBar (juce::jmax (lastBeat, firstBeat + 0.25));
+            const auto from = atBeat + floorToBar (firstBeat);
+            const auto to = atBeat + ceilToBar (juce::jmax (lastBeat, firstBeat + 0.25));
             const te::TimeRange range (te::TimePosition::fromSeconds (beatsToSeconds (from)), te::TimePosition::fromSeconds (beatsToSeconds (to)));
             auto clip = track->insertMIDIClip (name, range, nullptr);
             if (clip == nullptr)
@@ -164,7 +182,7 @@ bool Session::exportMidi (juce::OutputStream& out, te::MidiClip* onlyClip)
         auto tempo = juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / bpm()));
         tempo.setTimeStamp (0);
         conductor.addEvent (tempo);
-        auto sig = juce::MidiMessage::timeSignatureMetaEvent (4, 4);
+        auto sig = juce::MidiMessage::timeSignatureMetaEvent (timeSigNumerator(), timeSigDenominator());
         sig.setTimeStamp (0);
         conductor.addEvent (sig);
         file.addTrack (conductor);
