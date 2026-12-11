@@ -221,6 +221,18 @@ void MainComponent::showSettingsMenu()
 {
     juce::PopupMenu m;
     m.addItem (juce::String::fromUTF8 ("오디오 설정…"), [this] { showAudioSettings(); });
+    juce::PopupMenu styles;
+    for (auto st : { theme::Style::logic, theme::Style::nothing })
+        styles.addItem (theme::styleName (st), true, theme::style() == st, [this, st]
+        {
+            if (theme::style() == st)
+                return;
+            settings::setThemeName (st == theme::Style::nothing ? "nothing" : "logic");
+            // 이 메뉴를 띄운 화면 자신을 다시 만들므로, 메뉴 콜백이 끝난 다음에 한다.
+            if (onRestyle)
+                juce::MessageManager::callAsync ([fn = onRestyle, st] { fn (st); });
+        });
+    m.addSubMenu (juce::String::fromUTF8 ("화면 스타일"), styles);
    #if JUCE_ANDROID
     m.addSeparator();
     m.addItem (juce::String::fromUTF8 ("빠른 화면 그리기 (GPU)"), true, settings::gpuRendering(), [this]

@@ -13,6 +13,14 @@ namespace pd
 inline int runPaintBench()
 {
     const auto folder = test::freshFolder ("paintbench");
+    // POCKETDAW_THEME=nothing 이면 Nothing 스타일로 잰다 (글꼴 대체 비용 비교용)
+    if (juce::SystemStats::getEnvironmentVariable ("POCKETDAW_THEME", {}) == "nothing")
+    {
+        theme::apply (theme::Style::nothing);
+        if (auto* lf = dynamic_cast<theme::LookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
+            lf->refresh();
+        std::cout << "style: Nothing\n";
+    }
     Session session (folder, true);
     auto main = std::make_unique<MainComponent> (session);
     main->setVisible (true);

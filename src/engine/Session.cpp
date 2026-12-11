@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "DeviceTuning.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 
@@ -38,11 +39,42 @@ std::unique_ptr<te::UIBehaviour> Session::makeUIBehaviour()
     return std::make_unique<PocketUIBehaviour>();
 }
 
+/** 오디오 그래프를 기기의 큰 코어 수만큼만 나눠 돌린다 (DeviceTuning.h 참고). */
+struct PocketEngineBehaviour : public te::EngineBehaviour
+{
+    int getNumberOfCPUsToUseForAudio() override { return tuning::audioThreadCount(); }
+};
+
+std::unique_ptr<te::EngineBehaviour> Session::makeEngineBehaviour()
+{
+    return std::make_unique<PocketEngineBehaviour>();
+}
+
 bool Session::hasUnsavedChanges()
 {
     // 변경 표시는 UndoManager 알림으로 비동기로 켜지므로 밀린 알림을 먼저 처리한다.
     edit_->getUndoManager().dispatchPendingMessages();
     return edit_->hasChangedSinceSaved();
+}
+
+void Session::applyLowLatencyDefaults()
+{
+    auto& dm = engine_.getDeviceManager().deviceManager;
+    auto* device = dm.getCurrentAudioDevice();
+    if (device == nullptr)
+        return;
+
+    auto setup = dm.getAudioDeviceSetup();
+    setup.sampleRate = tuning::pickSampleRate (device->getAvailableSampleRates(), device->getCurrentSampleRate());
+    setup.bufferSize = tuning::pickBufferSize (device->getAvailableBufferSizes(), setup.sampleRate);
+
+    if (! juce::approximatelyEqual (setup.sampleRate, device->getCurrentSampleRate())
+        || setup.bufferSize != device->getCurrentBufferSizeSamples())
+    {
+        const auto error = dm.setAudioDeviceSetup (setup, true);
+        if (error.isNotEmpty())
+            juce::Logger::writeToLog ("low latency setup failed: " + error);
+    }
 }
 
 //==============================================================================
@@ -61,7 +93,15 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
     bridge::registerFormat (engine_);
 
     // 출력 2채널. 녹음을 붙일 때 입력 채널과 RECORD_AUDIO 권한을 추가한다.
+    // 저장된 장치 설정이 없으면(처음 켤 때) 모바일 저지연 값으로 연다. 사용자가 바꾼 값은 엔진이 저장해 둔다.
+    const auto firstRun = engine_.getPropertyStorage().getXmlProperty (te::SettingID::audio_device_setup) == nullptr;
     engine_.getDeviceManager().initialise (0, 2);
+   #if JUCE_ANDROID
+    if (firstRun)
+        applyLowLatencyDefaults();
+   #else
+    juce::ignoreUnused (firstRun);
+   #endif
 
     for (auto& midiIn : engine_.getDeviceManager().getMidiInDevices())
     {

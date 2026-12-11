@@ -20,8 +20,8 @@ public:
         bpm_.setTextValueSuffix (" BPM");
         bpm_.setWantsKeyboardFocus (false);
         bpm_.setColour (juce::Slider::textBoxTextColourId, theme::lcdText);
-        bpm_.setColour (juce::Slider::backgroundColourId, juce::Colour (0xff1d1d20));
-        bpm_.setColour (juce::Slider::trackColourId, juce::Colour (0xff2b2b30));
+        bpm_.setColour (juce::Slider::backgroundColourId, theme::lcdField);
+        bpm_.setColour (juce::Slider::trackColourId, theme::lcdFieldHi);
         bpm_.setVelocityBasedMode (false);
         bpm_.setMouseDragSensitivity (400);
         bpm_.onDragStart = [this] { session_.undoManager().beginNewTransaction ("Tempo"); };
@@ -50,13 +50,14 @@ public:
     void paint (juce::Graphics& g) override
     {
         // Logic LCD: 검은 판 위에 흰 숫자, 작은 단위 글자
-        theme::drawCard (g, getLocalBounds().toFloat(), theme::lcd, 7.0f, juce::Colour (0xff2a2a2e));
+        theme::drawCard (g, getLocalBounds().toFloat(), theme::lcd, 7.0f, theme::lcdEdge);
 
         auto text = getLocalBounds().withTrimmedRight (bpm_.getWidth() + 8);
         const auto h = (float) getHeight();
         auto label = text.removeFromBottom ((int) (h * 0.3f));
         g.setColour (theme::lcdText);
-        g.setFont (theme::display (juce::jmin (22.0f, h * 0.48f)));
+        g.setFont (theme::style() == theme::Style::nothing ? theme::display (juce::jmin (30.0f, h * 0.6f))
+                                                        : theme::display (juce::jmin (22.0f, h * 0.48f)));
         g.drawText (position_, text.withTrimmedTop ((int) (h * 0.08f)), juce::Justification::centredBottom);
         g.setColour (theme::textDim);
         g.setFont (theme::small (juce::jmin (10.0f, h * 0.22f)));

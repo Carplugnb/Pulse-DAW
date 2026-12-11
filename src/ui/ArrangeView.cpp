@@ -28,7 +28,7 @@ TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.
     }
 
     mute_.setColour (juce::TextButton::buttonOnColourId, theme::muteOn);
-    mute_.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    mute_.setColour (juce::TextButton::textColourOnId, theme::onMute);
     solo_.setColour (juce::TextButton::buttonOnColourId, theme::soloOn);
     solo_.setColour (juce::TextButton::textColourOnId, theme::onSelected);
     mute_.setTooltip ("Mute");
@@ -1123,8 +1123,7 @@ void ArrangeView::paint (juce::Graphics& g)
         if (! isBar && ! beatsVisible)
             continue;
 
-        g.setColour (isBar ? theme::lineMid : theme::line);
-        g.fillRect (x, rulerHeight, 1.0f, h - rulerHeight);
+        theme::gridLine (g, x, (float) rulerHeight, (float) h, isBar ? theme::lineMid : theme::line);
     }
 
     // 루프 구간 (레인 위로 은은하게)

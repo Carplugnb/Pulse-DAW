@@ -26,7 +26,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour (juce::Colour (0xff0e0e10));
+        g.setColour (theme::meterBack);
         g.fillRoundedRectangle (r, 2.0f);
 
         const auto norm = juce::jlimit (0.0f, 1.0f, (shown_ + 60.0f) / 66.0f);

@@ -914,8 +914,8 @@ void PianoRoll::paint (juce::Graphics& g)
     const auto lowPitch = yToPitch (h);
     const auto highPitch = yToPitch (rulerHeight);
     const auto gridArea = juce::Rectangle<float> (keyWidth, rulerHeight, w - keyWidth, h - rulerHeight);
-    const juce::Colour whiteRow { 0xff242427 };
-    const juce::Colour blackRow { 0xff1c1c1e };
+    const auto whiteRow = theme::rollWhite;
+    const auto blackRow = theme::rollBlack;
 
     {
         juce::Graphics::ScopedSaveState state (g);
@@ -937,8 +937,8 @@ void PianoRoll::paint (juce::Graphics& g)
         {
             const auto isBeat = std::abs (beat - std::round (beat)) < 1.0e-6;
             const auto isBar = isBeat && ((int) std::round (beat)) % 4 == 0;
-            g.setColour (isBar ? theme::lineStrong : isBeat ? theme::lineMid : theme::line);
-            g.fillRect (beatToX (beat), rulerHeight, 1.0f, h);
+            theme::gridLine (g, (float) beatToX (beat), (float) rulerHeight, h,
+                             isBar ? theme::lineStrong : isBeat ? theme::lineMid : theme::line);
         }
 
         // 클립 끝 바깥은 어둡게

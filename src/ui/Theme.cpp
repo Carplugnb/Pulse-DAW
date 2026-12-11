@@ -1,6 +1,7 @@
 #include "Theme.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "BinaryData.h"
+#include <map>
 
 namespace pd::theme
 {
@@ -22,20 +23,159 @@ juce::Typeface::Ptr LookAndFeel::semiboldTypeface()
     return t;
 }
 
+// Nothing 스타일 글꼴 (모두 SIL OFL). 한글이 없으므로 한글은 Pretendard로 이어서 그린다.
+static juce::Typeface::Ptr groteskRegular()
+{
+    static auto t = load (BinaryData::SpaceGroteskRegular_ttf, BinaryData::SpaceGroteskRegular_ttfSize);
+    return t;
+}
+
+static juce::Typeface::Ptr groteskSemibold()
+{
+    static auto t = load (BinaryData::SpaceGroteskSemiBold_ttf, BinaryData::SpaceGroteskSemiBold_ttfSize);
+    return t;
+}
+
+static juce::Typeface::Ptr monoRegular()
+{
+    static auto t = load (BinaryData::SpaceMonoRegular_ttf, BinaryData::SpaceMonoRegular_ttfSize);
+    return t;
+}
+
+static juce::Typeface::Ptr monoBold()
+{
+    static auto t = load (BinaryData::SpaceMonoBold_ttf, BinaryData::SpaceMonoBold_ttfSize);
+    return t;
+}
+
+static juce::Typeface::Ptr dotMatrix()
+{
+    static auto t = load (BinaryData::DotoBold_ttf, BinaryData::DotoBold_ttfSize);
+    return t;
+}
+
+static Style currentStyle = Style::logic;
+
+Style style() { return currentStyle; }
+
+juce::String styleName (Style s)
+{
+    return s == Style::nothing ? "Nothing (흑백 도트)" : "Logic (기본)";
+}
+
+/** 한글처럼 이 글꼴에 없는 글자는 Pretendard로 그린다. */
+static juce::Font withHangul (juce::Typeface::Ptr t, float height)
+{
+    // Pretendard가 이름으로 찾히려면 한 번은 등록돼 있어야 한다.
+    (void) LookAndFeel::regularTypeface();
+    (void) LookAndFeel::semiboldTypeface();
+    return juce::Font (juce::FontOptions (t).withHeight (height).withFallbacks ({ "Pretendard" }));
+}
+
 juce::Font font (float height, bool semibold)
 {
+    if (currentStyle == Style::nothing)
+        return withHangul (semibold ? groteskSemibold() : groteskRegular(), height);
+
     return juce::Font (juce::FontOptions (semibold ? LookAndFeel::semiboldTypeface() : LookAndFeel::regularTypeface())
                            .withHeight (height));
 }
 
 juce::Font display (float height)
 {
+    // Nothing은 LCD 숫자를 도트 매트릭스로 쓴다.
+    if (currentStyle == Style::nothing)
+        return withHangul (dotMatrix(), height * 1.08f).withExtraKerningFactor (0.04f);
+
     return font (height, true).withExtraKerningFactor (0.02f);
 }
 
 juce::Font small (float height, bool semibold)
 {
+    // 작은 라벨은 Nothing에서 고정폭 Space Mono (숫자·마디 번호가 기계처럼 정렬된다).
+    if (currentStyle == Style::nothing)
+        return withHangul (semibold ? monoBold() : monoRegular(), height * 0.94f);
+
     return font (height, semibold);
+}
+
+void apply (Style s)
+{
+    currentStyle = s;
+
+    if (s == Style::nothing)
+    {
+        // OLED 검정 바탕, 얇은 밝은 선으로 나누고, 강조는 빨강 하나만.
+        background   = juce::Colour (0xff000000);
+        laneSelected = juce::Colour (0xff0e0e0e);
+        surface      = juce::Colour (0xff0a0a0a);
+        raised       = juce::Colour (0xff1c1c1c);
+        raisedHi     = juce::Colour (0xff2c2c2c);
+        selected     = juce::Colour (0xffffffff);
+        onSelected   = juce::Colour (0xff000000);
+        separator    = juce::Colour (0xff262626);
+        line         = juce::Colour (0xff1e1e1e);
+        lineMid      = juce::Colour (0xff383838);
+        lineStrong   = juce::Colour (0xff4a4a4a);
+        text         = juce::Colour (0xffffffff);
+        textDim      = juce::Colour (0xff8c8c8c);
+        yellow       = juce::Colour (0xffe8e8e8);
+        blue         = juce::Colour (0xffd71921);
+        red          = juce::Colour (0xffd71921);
+        green        = juce::Colour (0xff4fc15a);
+        playhead     = juce::Colour (0xffd71921);
+        lcd          = juce::Colour (0xff000000);
+        lcdText      = juce::Colour (0xffffffff);
+        muteOn       = juce::Colour (0xff4a4a4a);
+        onMute       = juce::Colour (0xffffffff);
+        soloOn       = juce::Colour (0xffffffff);
+        meterLow     = juce::Colour (0xffe8e8e8);
+        meterHigh    = juce::Colour (0xffd71921);
+        lcdEdge      = juce::Colour (0xff333333);
+        lcdField     = juce::Colour (0xff111111);
+        lcdFieldHi   = juce::Colour (0xff262626);
+        rollWhite    = juce::Colour (0xff0b0b0b);
+        rollBlack    = juce::Colour (0xff000000);
+        meterBack    = juce::Colour (0xff141414);
+        editorBack   = juce::Colour (0xff000000);
+    }
+    else
+    {
+        background   = juce::Colour (0xff1c1c1e);
+        laneSelected = juce::Colour (0xff252528);
+        surface      = juce::Colour (0xff2c2c2e);
+        raised       = juce::Colour (0xff3a3a3c);
+        raisedHi     = juce::Colour (0xff4a4a4d);
+        selected     = juce::Colour (0xffe5e5ea);
+        onSelected   = juce::Colour (0xff1c1c1e);
+        separator    = juce::Colour (0xff0c0c0e);
+        line         = juce::Colour (0xff27272a);
+        lineMid      = juce::Colour (0xff313135);
+        lineStrong   = juce::Colour (0xff4a4a50);
+        text         = juce::Colour (0xffececf0);
+        textDim      = juce::Colour (0xff98989f);
+        yellow       = juce::Colour (0xfff4c430);
+        blue         = juce::Colour (0xff3a9cff);
+        red          = juce::Colour (0xffff453a);
+        green        = juce::Colour (0xff4fc15a);
+        playhead     = juce::Colour (0xffffffff);
+        lcd          = juce::Colour (0xff0b0b0c);
+        lcdText      = juce::Colour (0xfff2f2f2);
+        muteOn       = blue;
+        onMute       = juce::Colour (0xffffffff);
+        soloOn       = yellow;
+        meterLow     = juce::Colour (0xff3fd068);
+        meterHigh    = juce::Colour (0xfff4c430);
+        lcdEdge      = juce::Colour (0xff2a2a2e);
+        lcdField     = juce::Colour (0xff1d1d20);
+        lcdFieldHi   = juce::Colour (0xff2b2b30);
+        rollWhite    = juce::Colour (0xff242427);
+        rollBlack    = juce::Colour (0xff1c1c1e);
+        meterBack    = juce::Colour (0xff0e0e10);
+        editorBack   = juce::Colour (0xff121214);
+    }
+
+    accent = green;
 }
 
 void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, float cornerRadius, juce::Colour outline)
@@ -47,6 +187,31 @@ void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, f
         g.setColour (outline);
         g.drawRoundedRectangle (r.reduced (0.5f), cornerRadius, 1.0f);
     }
+}
+
+void gridLine (juce::Graphics& g, float x, float top, float bottom, juce::Colour c)
+{
+    if (currentStyle != Style::nothing)
+    {
+        g.setColour (c);
+        g.fillRect (x, top, 1.0f, bottom - top);
+        return;
+    }
+
+    // 점 1px + 빈칸 4px. 점을 한 목록으로 모아 한 번에 채운다 (점마다 그리기보다 빠르다).
+    constexpr float pitch = 5.0f;
+    const auto px = std::round (x);
+    const auto clip = g.getClipBounds().toFloat();
+    if (px + 1.0f <= clip.getX() || px >= clip.getRight())
+        return; // 다시 그리는 영역 밖 (재생 막대만 다시 그릴 때 등)
+    top = juce::jmax (top, clip.getY() - pitch);
+    bottom = juce::jmin (bottom, clip.getBottom() + pitch);
+    juce::RectangleList<float> dots;
+    dots.ensureStorageAllocated ((int) ((bottom - top) / pitch) + 2);
+    for (auto y = std::ceil (top / pitch) * pitch; y < bottom; y += pitch)
+        dots.addWithoutMerging ({ px, y, 1.0f, 1.0f });
+    g.setColour (c);
+    g.fillRectList (dots);
 }
 
 void drawButtonShape (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, bool down, bool enabled)
@@ -61,6 +226,12 @@ void drawButtonShape (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour 
 
 //==============================================================================
 LookAndFeel::LookAndFeel()
+{
+    refresh();
+    setDefaultSansSerifTypeface (regularTypeface());
+}
+
+void LookAndFeel::refresh()
 {
     auto scheme = getDarkColourScheme();
     scheme.setUIColour (ColourScheme::windowBackground, background);
@@ -125,7 +296,13 @@ LookAndFeel::LookAndFeel()
     setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, blue.withAlpha (0.25f));
     setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
 
-    setDefaultSansSerifTypeface (regularTypeface());
+    if (style() == Style::nothing)
+    {
+        // 빨강 위 흰 글자 / 흰 건반 대신 밝은 회색
+        setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffe6e6e6));
+        setColour (juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour (0xff000000));
+        setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour (0xff5a5a5a));
+    }
 }
 
 juce::Typeface::Ptr LookAndFeel::getTypefaceForFont (const juce::Font& f)

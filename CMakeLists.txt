@@ -54,7 +54,12 @@ target_sources(PocketDAW PRIVATE
 # 한글 UI 글꼴 (Pretendard, SIL OFL 1.1)
 juce_add_binary_data(PocketDAWData SOURCES
     resources/fonts/Pretendard-Regular.ttf
-    resources/fonts/Pretendard-SemiBold.ttf)
+    resources/fonts/Pretendard-SemiBold.ttf
+    resources/fonts/SpaceGrotesk-Regular.ttf
+    resources/fonts/SpaceGrotesk-SemiBold.ttf
+    resources/fonts/SpaceMono-Regular.ttf
+    resources/fonts/SpaceMono-Bold.ttf
+    resources/fonts/Doto-Bold.ttf)
 
 target_compile_definitions(PocketDAW PRIVATE
     JUCE_WEB_BROWSER=0

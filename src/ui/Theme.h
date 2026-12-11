@@ -5,36 +5,55 @@
 namespace pd::theme
 {
 
-// Logic Pro for iPad 원판에 맞춘 어두운 화면.
+// 기본은 Logic Pro for iPad 원판에 맞춘 어두운 화면.
 // 색은 전부 여기서만 정의하고, 화면 코드에서는 역할 이름으로만 쓴다.
-inline const juce::Colour background { 0xff1c1c1e }; // 작업 영역 (트랙 레인, 피아노롤)
-inline const juce::Colour laneSelected { 0xff252528 }; // 선택된 트랙의 레인
-inline const juce::Colour surface    { 0xff2c2c2e }; // 막대·패널·트랙 헤더
-inline const juce::Colour raised     { 0xff3a3a3c }; // 버튼·카드
-inline const juce::Colour raisedHi   { 0xff4a4a4d }; // 눌림·마우스 올림
-inline const juce::Colour selected   { 0xffe5e5ea }; // 켜진 버튼 바탕 (Logic의 밝은 회색)
-inline const juce::Colour onSelected { 0xff1c1c1e }; // 켜진 버튼의 글자·아이콘
-inline const juce::Colour separator  { 0xff0c0c0e }; // 영역 사이 경계선
-inline const juce::Colour line       { 0xff27272a }; // 옅은 격자
-inline const juce::Colour lineMid    { 0xff313135 }; // 박 격자
-inline const juce::Colour lineStrong { 0xff4a4a50 }; // 마디 격자
-inline const juce::Colour text       { 0xffececf0 };
-inline const juce::Colour textDim    { 0xff98989f };
-inline const juce::Colour yellow     { 0xfff4c430 }; // 사이클·솔로
-inline const juce::Colour blue       { 0xff3a9cff }; // 뮤트·선택 강조
-inline const juce::Colour red        { 0xffff453a }; // 녹음
-inline const juce::Colour green      { 0xff4fc15a }; // MIDI 리전 기본색
-inline const juce::Colour playhead   { 0xffffffff };
-inline const juce::Colour lcd        { 0xff0b0b0c }; // LCD 바탕
-inline const juce::Colour lcdText    { 0xfff2f2f2 };
+// 아래 값은 Logic 스타일이고, apply()가 고른 스타일에 맞게 바꿔 넣는다.
+inline juce::Colour background { 0xff1c1c1e }; // 작업 영역 (트랙 레인, 피아노롤)
+inline juce::Colour laneSelected { 0xff252528 }; // 선택된 트랙의 레인
+inline juce::Colour surface    { 0xff2c2c2e }; // 막대·패널·트랙 헤더
+inline juce::Colour raised     { 0xff3a3a3c }; // 버튼·카드
+inline juce::Colour raisedHi   { 0xff4a4a4d }; // 눌림·마우스 올림
+inline juce::Colour selected   { 0xffe5e5ea }; // 켜진 버튼 바탕 (Logic의 밝은 회색)
+inline juce::Colour onSelected { 0xff1c1c1e }; // 켜진 버튼의 글자·아이콘
+inline juce::Colour separator  { 0xff0c0c0e }; // 영역 사이 경계선
+inline juce::Colour line       { 0xff27272a }; // 옅은 격자
+inline juce::Colour lineMid    { 0xff313135 }; // 박 격자
+inline juce::Colour lineStrong { 0xff4a4a50 }; // 마디 격자
+inline juce::Colour text       { 0xffececf0 };
+inline juce::Colour textDim    { 0xff98989f };
+inline juce::Colour yellow     { 0xfff4c430 }; // 사이클·솔로
+inline juce::Colour blue       { 0xff3a9cff }; // 뮤트·선택 강조
+inline juce::Colour red        { 0xffff453a }; // 녹음
+inline juce::Colour green      { 0xff4fc15a }; // MIDI 리전 기본색
+inline juce::Colour playhead   { 0xffffffff };
+inline juce::Colour lcd        { 0xff0b0b0c }; // LCD 바탕
+inline juce::Colour lcdText    { 0xfff2f2f2 };
+inline juce::Colour lcdEdge    { 0xff2a2a2e }; // LCD 테두리
+inline juce::Colour lcdField   { 0xff1d1d20 }; // LCD 안 BPM 칸
+inline juce::Colour lcdFieldHi { 0xff2b2b30 };
+inline juce::Colour rollWhite  { 0xff242427 }; // 피아노롤 흰 건반 줄
+inline juce::Colour rollBlack  { 0xff1c1c1e }; // 피아노롤 검은 건반 줄
+inline juce::Colour meterBack  { 0xff0e0e10 };
+inline juce::Colour editorBack { 0xff121214 }; // 플러그인 자체 화면 뒤
 
-inline const juce::Colour accent      = green;
-inline const juce::Colour muteOn      = blue;
-inline const juce::Colour soloOn      = yellow;
-inline const juce::Colour meterLow    { 0xff3fd068 };
-inline const juce::Colour meterHigh   { 0xfff4c430 };
+inline juce::Colour accent      = green;
+inline juce::Colour muteOn      = blue;
+inline juce::Colour onMute      { 0xffffffff };
+inline juce::Colour soloOn      = yellow;
+inline juce::Colour meterLow    { 0xff3fd068 };
+inline juce::Colour meterHigh   { 0xfff4c430 };
 
 constexpr float radius = 7.0f;
+
+/** 화면 스타일. Logic이 기본이고 Nothing은 설정에서 고르는 흑백 스타일이다. */
+enum class Style { logic, nothing };
+
+/** 지금 쓰는 스타일. */
+Style style();
+/** 색과 글꼴을 이 스타일로 바꾼다. 이미 만들어진 화면은 다시 만들어야 다 반영된다. */
+void apply (Style);
+/** 설정 화면에 보일 이름. */
+juce::String styleName (Style);
 
 /** 손가락으로 누르기 좋은 최소 크기 (Android 권장 48dp에 맞춤). */
 constexpr int touchTarget = 44;
@@ -50,6 +69,9 @@ juce::Font small (float height, bool semibold = false);
 void drawCard (juce::Graphics&, juce::Rectangle<float>, juce::Colour fill, float cornerRadius = radius,
                juce::Colour outline = juce::Colours::transparentBlack);
 
+/** 세로 격자선. Nothing 스타일에서는 도트 매트릭스처럼 점선으로 그린다. */
+void gridLine (juce::Graphics&, float x, float top, float bottom, juce::Colour);
+
 /** 버튼 모양 (둥근 사각형). */
 void drawButtonShape (juce::Graphics&, juce::Rectangle<float>, juce::Colour fill, bool down, bool enabled = true);
 
@@ -57,6 +79,9 @@ class LookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     LookAndFeel();
+
+    /** 테마 색을 다시 읽어 JUCE 기본 위젯 색에 넣는다. (apply() 다음에 부른다) */
+    void refresh();
 
     static juce::Typeface::Ptr regularTypeface();
     static juce::Typeface::Ptr semiboldTypeface();

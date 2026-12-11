@@ -3,6 +3,7 @@
 #include "tests/PaintBench.h"
 #include "tests/SelfTest.h"
 #include "tests/UiTest.h"
+#include "ui/AppSettings.h"
 #include "ui/MainComponent.h"
 #include "ui/Theme.h"
 
@@ -13,10 +14,10 @@ class MainWindow : public juce::DocumentWindow
 {
 public:
     MainWindow (const juce::String& name, Session& session)
-        : DocumentWindow (name, theme::background, DocumentWindow::allButtons)
+        : DocumentWindow (name, theme::background, DocumentWindow::allButtons), session_ (session)
     {
         setUsingNativeTitleBar (true);
-        setContentOwned (new MainComponent (session), true);
+        setContentOwned (makeContent(), true);
 
        #if JUCE_ANDROID || JUCE_IOS
         setFullScreen (true);
@@ -32,7 +33,28 @@ public:
 
     MainComponent& main() { return *static_cast<MainComponent*> (getContentComponent()); }
 
+    /** 스타일을 바꾸고 화면을 처음부터 다시 만든다 (위젯마다 들고 있는 색까지 새로 받도록). */
+    void restyle (theme::Style s)
+    {
+        theme::apply (s);
+        if (auto* lf = dynamic_cast<theme::LookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
+            lf->refresh();
+        setBackgroundColour (theme::background);
+        setContentOwned (makeContent(), false);
+        getContentComponent()->grabKeyboardFocus();
+    }
+
+    MainComponent* makeContent()
+    {
+        auto* c = new MainComponent (session_);
+        c->onRestyle = [this] (theme::Style s) { restyle (s); };
+        return c;
+    }
+
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+
+private:
+    Session& session_;
 };
 
 class App : public juce::JUCEApplication
@@ -69,6 +91,12 @@ public:
             return;
         }
        #endif
+
+        if (settings::themeName() == "nothing")
+        {
+            theme::apply (theme::Style::nothing);
+            lookAndFeel_.refresh();
+        }
 
         session_ = std::make_unique<Session> (Session::defaultProjectsFolder(), true);
         window_ = std::make_unique<MainWindow> (getApplicationName(), *session_);

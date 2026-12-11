@@ -24,4 +24,8 @@ inline juce::PropertiesFile& file()
 inline bool gpuRendering() { return file().getBoolValue ("gpuRendering", true); }
 inline void setGpuRendering (bool on) { file().setValue ("gpuRendering", on); file().saveIfNeeded(); }
 
+/** 화면 스타일 이름 ("logic" / "nothing"). */
+inline juce::String themeName() { return file().getValue ("theme", "logic"); }
+inline void setThemeName (const juce::String& name) { file().setValue ("theme", name); file().saveIfNeeded(); }
+
 } // namespace pd::settings

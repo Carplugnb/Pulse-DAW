@@ -231,7 +231,13 @@ FullInterface::FullInterface(SynthGuiData* synth_data) : SynthSection("full_inte
 
   open_gl_context_.setContinuousRepainting(true);
   open_gl_context_.setOpenGLVersionRequired(OpenGLContext::openGL3_2);
+#if JUCE_ANDROID
+  // PocketDAW: 폰·태블릿에서는 화면 주사율에 맞춰 그린다. 0이면 프레임 제한 없이 GPU·CPU를 태워
+  // 발열로 클럭이 내려가고 오디오까지 끊긴다.
+  open_gl_context_.setSwapInterval(1);
+#else
   open_gl_context_.setSwapInterval(0);
+#endif
   open_gl_context_.setRenderer(this);
   open_gl_context_.setComponentPaintingEnabled(false);
   open_gl_context_.attachTo(*this);
@@ -243,7 +249,13 @@ FullInterface::FullInterface() : SynthSection("EMPTY"), open_gl_(open_gl_context
 
   open_gl_context_.setContinuousRepainting(true);
   open_gl_context_.setOpenGLVersionRequired(OpenGLContext::openGL3_2);
+#if JUCE_ANDROID
+  // PocketDAW: 폰·태블릿에서는 화면 주사율에 맞춰 그린다. 0이면 프레임 제한 없이 GPU·CPU를 태워
+  // 발열로 클럭이 내려가고 오디오까지 끊긴다.
+  open_gl_context_.setSwapInterval(1);
+#else
   open_gl_context_.setSwapInterval(0);
+#endif
   open_gl_context_.setRenderer(this);
   open_gl_context_.setComponentPaintingEnabled(false);
   open_gl_context_.attachTo(*this);

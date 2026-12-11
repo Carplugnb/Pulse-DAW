@@ -253,7 +253,9 @@ private:
     int batchDepth_ = 0;
 
     static std::unique_ptr<te::UIBehaviour> makeUIBehaviour();
-    te::Engine engine_ { "PocketDAW", makeUIBehaviour(), std::make_unique<te::EngineBehaviour>() };
+    static std::unique_ptr<te::EngineBehaviour> makeEngineBehaviour();
+    void applyLowLatencyDefaults();
+    te::Engine engine_ { "PocketDAW", makeUIBehaviour(), makeEngineBehaviour() };
     std::unique_ptr<te::Edit> edit_;
     juce::File folder_, file_;
     te::EditItemID selectedTrackId_, selectedClipId_;

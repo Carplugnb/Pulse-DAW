@@ -10,6 +10,8 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 projucer="${1:?Projucer 경로를 주세요}"
 
 python3 "$here/tools/gen_jucer.py"
+# JUCE에 안드로이드 전용 고침(Oboe ADPF 힌트)을 넣는다. 모듈 경로는 .jucer와 같다.
+python3 "$here/tools/patch_juce_android.py" "$here/../tracktion_engine/modules/juce/modules"
 if [ -n "${DISPLAY:-}" ] || ! command -v xvfb-run > /dev/null; then
     "$projucer" --resave "$here/PocketDAW.jucer"
 else

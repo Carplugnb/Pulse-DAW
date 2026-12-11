@@ -5,6 +5,7 @@
 
 #include "TestUtils.h"
 #include "../engine/PluginCatalog.h"
+#include "../engine/DeviceTuning.h"
 
 namespace pd
 {
@@ -14,6 +15,38 @@ inline int runSelfTest()
 {
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
+
+    //==========================================================================
+    // 모바일 SoC 맞춤 (DeviceTuning.h)
+    {
+        using tuning::Core;
+        // 스냅드래곤 8 Gen 2: X3 1 + A715/A710 4 + A510 3
+        const std::vector<Core> gen2 { { 280, 2016000 }, { 280, 2016000 }, { 280, 2016000 },
+                                       { 870, 2803200 }, { 870, 2803200 }, { 870, 2803200 }, { 870, 2803200 },
+                                       { 1024, 3187200 } };
+        // 스냅드래곤 8 Elite: 큰 코어만 8개 (Oryon 6 + 2)
+        const std::vector<Core> elite { { 870, 3532800 }, { 870, 3532800 }, { 870, 3532800 }, { 870, 3532800 },
+                                        { 870, 3532800 }, { 870, 3532800 }, { 1024, 4320000 }, { 1024, 4320000 } };
+        // 스냅드래곤 6 Gen 1: A78 4 + A55 4. 주파수는 비슷해도 capacity로 가른다
+        const std::vector<Core> six { { 372, 1804800 }, { 372, 1804800 }, { 372, 1804800 }, { 372, 1804800 },
+                                      { 1024, 2208000 }, { 1024, 2208000 }, { 1024, 2208000 }, { 1024, 2208000 } };
+        // capacity가 없는 커널: 주파수 차가 크면 작은 코어를 뺀다 (7+ Gen 2: 1.8 / 2.49 / 2.91 GHz)
+        const std::vector<Core> freqOnly { { 0, 1804800 }, { 0, 1804800 }, { 0, 1804800 }, { 0, 1804800 },
+                                           { 0, 2496000 }, { 0, 2496000 }, { 0, 2496000 }, { 0, 2918400 } };
+        // 정보가 없는 기기 (에뮬레이터 등)
+        const std::vector<Core> unknown (4);
+
+        check (tuning::pickAudioCores (gen2) == 5, "8 Gen 2: little cores are left out (5 audio threads)");
+        check (tuning::pickAudioCores (elite) == 6, "8 Elite: all big cores, capped at 6");
+        check (tuning::pickAudioCores (six) == 4, "6 Gen 1: only the 4 A78 cores");
+        check (tuning::pickAudioCores (freqOnly) == 4, "no capacity info: frequency alone leaves out the 1.8 GHz cores");
+        check (tuning::pickAudioCores (unknown) == 4, "unknown device keeps every core");
+        check (tuning::pickSampleRate ({ 44100.0, 48000.0 }, 44100.0) == 48000.0, "48 kHz (Android native) is preferred");
+        check (tuning::pickSampleRate ({ 44100.0 }, 44100.0) == 44100.0, "keeps current rate when 48 kHz is missing");
+        check (tuning::pickBufferSize ({ 192, 384, 576, 768, 1920 }, 48000.0) == 576, "buffer: smallest burst multiple >= 10 ms");
+        check (tuning::pickBufferSize ({ 960, 1920 }, 48000.0) == 960, "buffer: big bursts still pick the smallest");
+        check (tuning::audioThreadCount() >= 1, "audio thread count is positive");
+    }
 
     {
         Session session (folder, true); // 폴더가 비어 있으므로 데모 프로젝트로 시작

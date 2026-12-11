@@ -5,7 +5,7 @@
 
 - 엔진: [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) (Waveform DAW의 엔진)
 - UI·플랫폼: JUCE 9, C++20
-- 글꼴: Pretendard (SIL OFL 1.1)
+- 글꼴: Pretendard, Nothing 스타일용 Space Grotesk·Space Mono·Doto (모두 SIL OFL 1.1)
 - 라이선스: GPL-3.0-or-later (아래 "라이선스" 참고)
 
 ## 화면 구성 (Logic Pro for iPad와 같은 배치)
@@ -22,7 +22,11 @@
 노란 사이클, 흰 재생선, 파란 뮤트·노란 솔로, 세기에 따라 색이 바뀌는 피아노롤 노트(보라→초록→노랑→빨강),
 켜진 버튼은 밝은 회색. 글꼴은 Pretendard.
 
-## 들어 있는 기능 (v0.8)
+설정(톱니) → **화면 스타일**에서 **Nothing** 스타일을 고를 수 있다: OLED 검정 바탕, 흰 글자, 빨강 하나만 강조,
+도트 매트릭스 LCD(Doto), 고정폭 라벨(Space Mono), 본문 Space Grotesk(한글은 Pretendard로 이어 그림), 점선 격자.
+고르면 화면을 바로 다시 만들고, 다음에 켤 때도 그대로 쓴다.
+
+## 들어 있는 기능 (v0.9)
 
 - **Tracks 영역**: 악기 트랙 추가·삭제·이름·색, 뮤트·솔로·볼륨, 클립 만들기·이동(다른 트랙으로도)·길이·복제·삭제
   - 편집 모드 **Trim**(기본)·**Split**(누른 자리에서 자르기), 보조 버튼 **Select**(여러 개 고르기)·**Copy**(끌면 복사)
@@ -68,6 +72,14 @@
     Drive, Mojo, Spiral 2, DeRez 2, ToTape 5, IronOxide 5, Console 5 Channel/Buss, Focus
 - **프로젝트**: 자동 저장(15초마다·앱이 백그라운드로 갈 때·종료할 때), 목록·열기·새 이름 저장·삭제, WAV 내보내기
 - **외부 MIDI 건반**: USB·블루투스 MIDI 입력이 선택한 트랙으로 자동 연결
+- **스냅드래곤(모바일 SoC) 최적화**
+  - 처음 켤 때 48kHz(안드로이드 기본 경로)로 열어 시스템 리샘플링 없이 저지연 경로를 탄다.
+    버퍼는 기기 버스트의 배수 중 10ms 이상인 가장 작은 값 (JUCE 기본 약 40ms). 오디오 설정에서 바꾸면 그 값이 저장된다
+  - 오디오 그래프는 큰 코어 수만큼만 나눠 돌린다 (작은 코어 A510/A520 등이 블록마다 늦게 끝나 전체를 붙잡지 않게,
+    `cpu_capacity`로 판별, 없으면 최대 주파수로)
+  - Oboe 스트림에 ADPF 성능 힌트 (Android 13+, 부하가 갑자기 늘 때 클럭을 미리 올린다)
+  - Vial 화면은 화면 주사율에 맞춰(vsync) 그린다 (프레임 제한 없이 그리면 발열로 클럭이 내려가 오디오까지 끊긴다)
+  - 안드로이드 빌드는 `-O3`, `-ffp-contract=fast`(NEON FMA), `-fno-math-errno`, 내장 악기는 디노멀 끔
 
 ## 단축키 (Logic Pro 배치)
 
@@ -130,6 +142,7 @@ GitHub Actions(`.github/workflows/android.yml`)가 같은 과정으로 APK(arm64
    ```
 2. `tracktion_engine/modules/juce/extras/Projucer`를 빌드하고 `tools/prepare_android.sh <Projucer>`를 돌린다.
    `.jucer`를 다시 만들고 `Builds/Android`를 만든다.
+   이때 `tools/patch_juce_android.py`가 JUCE의 Oboe 코드에 ADPF 힌트 한 줄을 넣는다 (여러 번 돌려도 한 번만).
 3. Android Studio로 `Builds/Android`를 열고 폰에 설치한다. (최소 Android 8.0, Release는 arm64-v8a, 오디오는 Oboe)
 
 GitHub Actions에서 APK(arm64-v8a) 빌드가 된다 (Actions의 `PocketDAW-android` 결과물). 아직 실기기에서 실행해 보지는 않았다.
@@ -162,7 +175,7 @@ src/
   ui/ProjectBrowser.h       프로젝트 창
   ui/Theme.* / Icons.h      색·글꼴·버튼 모양, 아이콘
   tests/                    자동 테스트
-resources/fonts/            Pretendard 글꼴과 라이선스
+resources/fonts/            Pretendard·Space Grotesk·Space Mono·Doto 글꼴과 라이선스
 third_party/dexed/          Dexed 소스 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/obxf/           OB-Xf 소스와 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/vital/          Vial(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
@@ -256,4 +269,5 @@ surgesynthteam_tuningui는 MIT, MTS-ESP 클라이언트는 ODDSound의 0BSD식 �
 Vial은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들었다. 원작자의 요청에 따라 "Vital" 이름으로
 배포하지 않고, vital.audio 서비스에 접속하지 않는다. Vial이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),
 kissfft(BSD), Lato·Montserrat·Droid Sans Mono 글꼴(OFL/Apache)은 각 라이선스를 따른다.
-글꼴 Pretendard는 SIL Open Font License 1.1이다 (`resources/fonts/OFL-Pretendard.txt`).
+글꼴 Pretendard, Space Grotesk, Space Mono, Doto는 SIL Open Font License 1.1이다 (`resources/fonts/OFL-*.txt`).
+Space Grotesk와 Doto는 가변 글꼴에서 고정 굵기로 뽑은 것이다 (Reserved Font Name 없음).

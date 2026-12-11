@@ -72,7 +72,7 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
         }
 
         mute_.setColour (juce::TextButton::buttonOnColourId, theme::muteOn);
-        mute_.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        mute_.setColour (juce::TextButton::textColourOnId, theme::onMute);
         solo_.setColour (juce::TextButton::buttonOnColourId, theme::soloOn);
         solo_.setColour (juce::TextButton::textColourOnId, theme::onSelected);
         mute_.onClick = [this] { if (auto* tr = track()) session_.setMute (*tr, ! tr->isMuted (false)); refresh(); };

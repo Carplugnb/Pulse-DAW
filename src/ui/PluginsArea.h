@@ -286,7 +286,7 @@ public:
     /** 원래 크기에 견준 보이는 배율. */
     float scale() const { return shownScale_; }
 
-    void paint (juce::Graphics& g) override { g.fillAll (juce::Colour (0xff121214)); }
+    void paint (juce::Graphics& g) override { g.fillAll (theme::editorBack); }
 
     void resized() override
     {
