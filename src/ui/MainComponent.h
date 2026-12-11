@@ -159,9 +159,13 @@ private:
     BrowserPanel browser_;
     haptics::MetronomePulse pulse_; // 메트로놈 진동
     ui::FoldStrip thumbStrip_ { {}, icons::Kind::chevronRight }; // 접힌 엄지 막대 (가장자리 띠)
+    ui::Snackbar snackbar_;
     bool thumbFolded_ = false;
 public:
     void setThumbFolded (bool);
+    /** 아래에 잠깐 알림. */
+    void notify (const juce::String& text) { snackbar_.show (text); }
+    ui::Snackbar& snackbar() { return snackbar_; }
     bool thumbFolded() const { return thumbFolded_; }
     ui::FoldStrip& thumbStrip() { return thumbStrip_; }
 private:

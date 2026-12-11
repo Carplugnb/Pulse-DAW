@@ -60,6 +60,13 @@ public:
     /** 48kHz(있으면)와 10ms 이상인 가장 작은 버퍼로 장치를 다시 연다. 처음 켤 때 저절로 한다. */
     void applyLowLatencyDefaults();
 
+    /** 오디오 장치를 꽂고 뺐는지 본다 (타이머가 2초마다). 바뀌면 장치를 옮기고 onAudioNotice로 알린다. */
+    void checkAudioDevices();
+    /** 화면에 잠깐 띄울 알림 (예: "USB 오디오로 바꿨어요"). */
+    std::function<void (const juce::String&)> onAudioNotice;
+    /** 지금 장치의 왕복 지연 (입력+출력+버퍼, ms). 장치가 없으면 0. */
+    double roundTripLatencyMs() const;
+
     void addListener (Listener* l) { listeners_.add (l); }
     void removeListener (Listener* l) { listeners_.remove (l); }
 
@@ -345,6 +352,8 @@ private:
     double beatAtTime (double timeMs) const;
     bool recording_ = false, recWrapped_ = false;
     int countInBars_ = 0, countInGeneration_ = 0;
+    juce::StringArray lastOutputs_;
+    bool outputsKnown_ = false;
     bool countInForcedClick_ = false;
     te::EditItemID recTrackId_;
     double recStartBeat_ = 0, recStartMs_ = 0, recBpm_ = 120, recLoopStart_ = 0, recLoopEnd_ = 0;

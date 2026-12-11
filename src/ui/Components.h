@@ -409,6 +409,45 @@ private:
 };
 
 //==============================================================================
+/** 잠깐 뜨는 알림 (M3 snackbar: 아래 가운데, 반대색 판, 3.5초). 누르면 바로 닫힌다. */
+class Snackbar : public juce::Component, private juce::Timer
+{
+public:
+    Snackbar() { setInterceptsMouseClicks (true, false); setVisible (false); }
+
+    void show (const juce::String& text)
+    {
+        text_ = text;
+        setVisible (true);
+        toFront (false);
+        if (auto* p = getParentComponent())
+        {
+            const auto w = juce::jmin (560, p->getWidth() - 32);
+            setBounds (p->getLocalBounds().withSizeKeepingCentre (w, 48).withY (p->getHeight() - 48 - 88));
+        }
+        repaint();
+        startTimer (3500);
+    }
+    juce::String text() const { return text_; }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto r = getLocalBounds().toFloat();
+        g.setColour (juce::Colour (0xffe3e3e3)); // inverse surface
+        g.fillRoundedRectangle (r, theme::material() ? 4.0f : theme::corner::card);
+        g.setColour (juce::Colour (0xff303030));
+        g.setFont (theme::font (theme::type::label));
+        g.drawFittedText (text_, getLocalBounds().reduced (16, 4), juce::Justification::centredLeft, 2, 0.9f);
+    }
+
+    void mouseUp (const juce::MouseEvent&) override { setVisible (false); }
+
+private:
+    void timerCallback() override { stopTimer(); setVisible (false); }
+    juce::String text_;
+};
+
+//==============================================================================
 /** 접힌 것 자리에 남는 얇은 띠. 띠 어디를 톡 해도 펼친다 (접기 규칙: ⌃로 접고, 띠를 눌러 편다).
     가로 띠는 위 도구 줄, 세로 띠는 옆 막대에 쓴다. */
 class FoldStrip : public juce::Component

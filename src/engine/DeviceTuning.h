@@ -40,6 +40,45 @@ inline int pickBufferSize (const juce::Array<int>& available, double sampleRate,
     return sizes.getLast();
 }
 
+/** 오디오 장치 목록이 바뀌었을 때 할 일 (USB 오디오 인터페이스를 꽂고 뺄 때).
+    - 새로 나타난 바깥 장치(USB·블루투스·HDMI 아닌 것 중 USB 우선)가 있으면 그리로 바꾼다.
+    - 지금 쓰던 장치가 사라졌으면 목록의 첫 장치(보통 기기 스피커)로 돌아간다.
+    - 아니면 그대로 (빈 문자열). */
+struct DeviceChange
+{
+    juce::String switchTo;   // 바꿀 출력 장치 이름 (없으면 그대로)
+    bool lostCurrent = false; // 쓰던 장치가 빠졌는지
+};
+
+inline bool looksExternal (const juce::String& name)
+{
+    const auto n = name.toLowerCase();
+    return n.contains ("usb") || n.contains ("interface") || n.contains ("audio class") || n.contains ("dock");
+}
+
+inline DeviceChange onDeviceListChanged (const juce::StringArray& before, const juce::StringArray& after, const juce::String& current)
+{
+    DeviceChange c;
+    juce::StringArray added;
+    for (auto& n : after)
+        if (! before.contains (n))
+            added.add (n);
+
+    for (auto& n : added)
+        if (looksExternal (n))
+        {
+            c.switchTo = n;
+            return c;
+        }
+
+    if (current.isNotEmpty() && ! after.contains (current) && ! after.isEmpty())
+    {
+        c.lostCurrent = true;
+        c.switchTo = after[0];
+    }
+    return c;
+}
+
 struct Core
 {
     int capacity = 0;        // /sys/.../cpu_capacity (0~1024). 없으면 0

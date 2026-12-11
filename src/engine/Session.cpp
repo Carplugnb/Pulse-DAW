@@ -77,6 +77,59 @@ void Session::applyLowLatencyDefaults()
     }
 }
 
+void Session::checkAudioDevices()
+{
+    if (recording_ || isPlaying())
+        return; // 재생·녹음 중에는 장치를 건드리지 않는다 (끊김 방지)
+
+    auto& dm = engine_.getDeviceManager().deviceManager;
+    auto* type = dm.getCurrentDeviceTypeObject();
+    if (type == nullptr)
+        return;
+    type->scanForDevices();
+    const auto outputs = type->getDeviceNames (false);
+    if (! outputsKnown_)
+    {
+        lastOutputs_ = outputs;
+        outputsKnown_ = true;
+        return;
+    }
+    if (outputs == lastOutputs_)
+        return;
+
+    auto setup = dm.getAudioDeviceSetup();
+    const auto change = tuning::onDeviceListChanged (lastOutputs_, outputs, setup.outputDeviceName);
+    lastOutputs_ = outputs;
+    if (change.switchTo.isEmpty() || change.switchTo == setup.outputDeviceName)
+        return;
+
+    setup.outputDeviceName = change.switchTo;
+    // 같은 이름의 입력이 있으면 함께 (오디오 인터페이스는 입출력이 한 장치)
+    const auto inputs = type->getDeviceNames (true);
+    if (inputs.contains (change.switchTo))
+        setup.inputDeviceName = change.switchTo;
+    else if (! inputs.contains (setup.inputDeviceName))
+        setup.inputDeviceName = {};
+    setup.useDefaultOutputChannels = true;
+    const auto error = dm.setAudioDeviceSetup (setup, true);
+    if (error.isEmpty())
+        applyLowLatencyDefaults();
+
+    if (onAudioNotice)
+        onAudioNotice (error.isNotEmpty() ? juce::String::fromUTF8 ("오디오 장치를 열지 못했어요: ") + error
+                       : change.lostCurrent ? juce::String::fromUTF8 ("오디오 장치가 빠져서 ") + change.switchTo + juce::String::fromUTF8 ("(으)로 돌아왔어요")
+                                            : change.switchTo + juce::String::fromUTF8 ("(으)로 바꿨어요"));
+}
+
+double Session::roundTripLatencyMs() const
+{
+    auto* d = engine_.getDeviceManager().deviceManager.getCurrentAudioDevice();
+    if (d == nullptr || d->getCurrentSampleRate() <= 0.0)
+        return 0.0;
+    const auto samples = d->getInputLatencyInSamples() + d->getOutputLatencyInSamples() + 2 * d->getCurrentBufferSizeSamples();
+    return 1000.0 * samples / d->getCurrentSampleRate();
+}
+
 //==============================================================================
 Session::Session (const juce::File& projectsFolder, bool openLastProject) : folder_ (projectsFolder)
 {
@@ -149,6 +202,10 @@ void Session::timerCallback()
     static int ticks = 0;
     if (++ticks % 15 == 0 && hasUnsavedChanges() && ! isPlaying())
         save();
+
+    // USB 오디오 인터페이스를 꽂거나 뺐을 때 (2초마다)
+    if (ticks % 2 == 0)
+        checkAudioDevices();
 
     // USB/블루투스 MIDI 장치를 꽂거나 뺐을 때
     const auto count = engine_.getDeviceManager().getNumMidiInDevices();

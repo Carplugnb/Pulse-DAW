@@ -34,6 +34,21 @@ inline int runSelfTest()
     }
 
     //==========================================================================
+    // 오디오 인터페이스 꽂기·빼기
+    {
+        const juce::StringArray builtIn { "Speaker", "Headphones" };
+        auto plugged = builtIn;
+        plugged.add ("USB Audio Device");
+        auto c1 = tuning::onDeviceListChanged (builtIn, plugged, "Speaker");
+        check (c1.switchTo == "USB Audio Device" && ! c1.lostCurrent, "plugging a USB interface switches to it");
+        auto c2 = tuning::onDeviceListChanged (plugged, builtIn, "USB Audio Device");
+        check (c2.lostCurrent && c2.switchTo == "Speaker", "unplugging falls back to the built-in speaker");
+        auto bt = builtIn;
+        bt.add ("Galaxy Buds");
+        check (tuning::onDeviceListChanged (builtIn, bt, "Speaker").switchTo.isEmpty(), "a Bluetooth headset does not steal the output");
+    }
+
+    //==========================================================================
     // 메트로놈 진동: 박을 넘을 때 한 번, 마디 첫 박은 세게, 출력 지연만큼 늦게
     {
         haptics::MetronomePulse pulse;

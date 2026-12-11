@@ -60,6 +60,12 @@ MainComponent::MainComponent (Session& s)
     addChildComponent (thumbStrip_);
     thumbStrip_.onOpen = [this] { setThumbFolded (false); };
     thumbBar_.onFold = [this] { setThumbFolded (true); };
+    addChildComponent (snackbar_);
+    session_.onAudioNotice = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& t)
+    {
+        if (safe != nullptr)
+            safe->notify (t);
+    };
     haptics::setEnabled (settings::haptics());
     startTimerHz (30);
 
@@ -101,6 +107,7 @@ MainComponent::MainComponent (Session& s)
 
 MainComponent::~MainComponent()
 {
+    session_.onAudioNotice = nullptr;
     if (touchProbe_ != nullptr)
         juce::Desktop::getInstance().removeGlobalMouseListener (touchProbe_.get());
     plugins_.closeDetail (false);
