@@ -15,3 +15,4 @@ PocketDAW 앱 안에 내장 악기로 직접 컴파일하려고 아래만 고쳤
 - 라이브러리는 쓰는 부분만: fmt(헤더), simde(헤더), sst-basic-blocks·sst-cpputils(헤더),
   sst-plugininfra(경로·CPU 기능·strnatcmp, 생성 파일은 `gen/`), MTS-ESP 클라이언트는 Dexed와 같은 것을 같이 씀
 - 테마는 앱에 들어 있는 기본 벡터 테마만 (설치용 테마 묶음 35MB는 뺌)
+- `libs/sst-plugininfra/src/misc_linux.cpp`: 안드로이드 33 미만에서는 backtrace를 쓰지 않음

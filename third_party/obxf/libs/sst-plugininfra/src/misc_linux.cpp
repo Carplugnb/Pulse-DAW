@@ -16,7 +16,9 @@
 
 #include <stdio.h>
 #include <cstdlib>
+#if !defined(__ANDROID__) || __ANDROID_API__ >= 33
 #include <execinfo.h>
+#endif
 #include <string>
 #include <sstream>
 #include <iomanip>
@@ -38,6 +40,11 @@ std::string toOSCase(const std::string &text) { return text; }
 
 std::string stackTraceToString(int depth)
 {
+#if defined(__ANDROID__) && __ANDROID_API__ < 33
+    // PocketDAW: 안드로이드 33 미만에는 backtrace()가 없다
+    (void)depth;
+    return "(stack trace not available on this Android version)";
+#else
     void *callstack[128];
     int i, frames = backtrace(callstack, 128);
     char **strs = backtrace_symbols(callstack, frames);
@@ -51,6 +58,7 @@ std::string stackTraceToString(int depth)
     }
     free(strs);
     return oss.str();
+#endif
 }
 
 std::string getLastSystemError() { return std::string(strerror(errno)); }
