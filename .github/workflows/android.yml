@@ -51,8 +51,14 @@ jobs:
 
       - name: NDK
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.1.13356709" > /dev/null
-          echo "NDK=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
+          exec > >(tee -a "$LOG") 2>&1
+          # 러너에 있는 최신 NDK를 쓴다 (gradle의 ndkVersion도 여기에 맞춘다)
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          ls "$ANDROID_HOME/ndk" || true
+          REV="$(grep Pkg.Revision "$NDK/source.properties" | cut -d= -f2 | tr -d ' ')"
+          echo "NDK $NDK ($REV)"
+          echo "NDK=$NDK" >> "$GITHUB_ENV"
+          echo "NDK_REV=$REV" >> "$GITHUB_ENV"
 
       - name: Box64 (안드로이드 arm64)
         run: |
@@ -80,6 +86,8 @@ jobs:
           set -o pipefail
           cd PocketDAW/Builds/Android
           echo "ndk.dir=$NDK" >> local.properties
+          sed -i "s/^def ndkVersionString = .*/def ndkVersionString = \"$NDK_REV\"/" app/build.gradle
+          grep -n ndkVersionString app/build.gradle | head -2
           ./gradlew --no-daemon assembleRelease_Release
 
       - name: 오류 요약 (실행 기록의 주석으로)
