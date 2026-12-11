@@ -198,6 +198,7 @@ PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ Po
   arm64 glibc + Wine(amd64) + x86_64 라이브러리로 만들고, GitHub Actions가 Windows 브리지를 빌드한 뒤 같이 만든다.
   Box64의 안드로이드(bionic) 빌드는 리눅스 프로그램을 돌리지 못해서 glibc 빌드를 쓰고, ELF 인터프리터 경로는
   128자 자리표시로 박아 두었다가 설치할 때 실제 경로로 바꾼다 (`runtime.json`의 `patchRoot`).
+  이 방식은 qemu-aarch64 위에서 확인했다: 자리표시를 바꾼 Box64가 x86_64 리눅스 프로그램을 실행함.
   묶음 안의 Box64·Wine이 서로를 실행해야 해서 앱의 targetSdk는 Termux·Winlator처럼 28이다
   (안드로이드 10+의 '앱 데이터 파일 실행 금지'는 targetSdk 29부터 걸린다. 플레이 스토어에는 올릴 수 없고 직접 설치용).
   안드로이드에는 X 서버가 없어서 아직 플러그인 창(라이선스 인증 화면 포함)은 띄우지 못한다.

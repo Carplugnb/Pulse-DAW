@@ -12,7 +12,7 @@
 #   wine/                x86_64 Wine (Kron4ek/Wine-Builds의 옮겨 쓸 수 있는 빌드)
 #   x86_64-libs/         Wine이 쓰는 x86_64 glibc와 기본 라이브러리 (우분투 패키지 + Box64의 x64lib)
 #   PocketDAWBridge.exe  플러그인을 띄우는 Windows용 브리지
-# Box64의 ELF 인터프리터·RPATH는 128자 자리표시 경로로 박아 두고, 앱이 설치할 때 실제 경로로 바꾼다
+# Box64의 ELF 인터프리터는 128자 자리표시 경로로 박아 두고, 앱이 설치할 때 실제 경로로 바꾼다
 # (runtime.json의 patchRoot). 안드로이드 Box64(bionic) 빌드는 리눅스 프로그램을 못 돌려서 glibc 빌드를 쓴다.
 # 플러그인 창은 아직 띄우지 않는다 (안드로이드에 X 서버가 없어서 Wine 화면 드라이버를 끔).
 set -euo pipefail
@@ -31,13 +31,14 @@ cmake -S "$work/box64-src" -B "$work/box64-build" -G Ninja -DCMAKE_BUILD_TYPE=Re
     -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_ASM_COMPILER=aarch64-linux-gnu-gcc \
     -DARM64=1 -DARM_DYNAREC=ON -DBAD_SIGNAL=ON
 cmake --build "$work/box64-build" --target box64
-cp "$work/box64-build/box64" "$pack/box64/box64"
+# 순서 중요: strip 먼저, 그다음 인터프리터만 바꾼다 (patchelf 뒤 strip이나 --set-rpath는 Box64를 깨뜨린다.
+# 라이브러리 경로는 runtime.json의 LD_LIBRARY_PATH로 준다)
+aarch64-linux-gnu-strip -o "$pack/box64/box64" "$work/box64-build/box64"
 cp -a "$work"/box64-src/x64lib/*.so* "$pack/x86_64-libs/" 2>/dev/null || true
 for lib in ld-linux-aarch64.so.1 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2 libutil.so.1 libgcc_s.so.1; do
     cp -aL "/usr/aarch64-linux-gnu/lib/$lib" "$pack/aarch64-libs/" 2>/dev/null || echo "($lib 없음)"
 done
-patchelf --set-interpreter "$placeholder/aarch64-libs/ld-linux-aarch64.so.1" \
-         --set-rpath "$placeholder/aarch64-libs" "$pack/box64/box64"
+patchelf --set-interpreter "$placeholder/aarch64-libs/ld-linux-aarch64.so.1" "$pack/box64/box64"
 
 # WINE_URL을 주지 않으면 Kron4ek/Wine-Builds 최신 배포의 기본 amd64 빌드를 쓴다.
 if [ -z "${WINE_URL:-}" ]; then
@@ -70,6 +71,7 @@ cat > "$pack/runtime.json" <<'JSON'
   "host": "{root}/PocketDAWBridge.exe",
   "launcher": ["{root}/box64/box64", "{root}/wine/bin/wine"],
   "env": {
+    "LD_LIBRARY_PATH": "{root}/aarch64-libs",
     "BOX64_LD_LIBRARY_PATH": "{root}/x86_64-libs:{root}/wine/lib/wine/x86_64-unix",
     "BOX64_PATH": "{root}/wine/bin",
     "BOX64_NOBANNER": "1",
