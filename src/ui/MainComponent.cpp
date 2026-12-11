@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "AppSettings.h"
 
 namespace pd
 {
@@ -20,11 +21,41 @@ MainComponent::MainComponent (Session& s)
 
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
     browser_.onEffectAdded = [this] { showPanel (Panel::plugins); };
-    plugins_.onShowOverlay = [this] (std::unique_ptr<juce::Component> c) { showOverlay (std::move (c)); };
-    controlBar_.onSettings = [this] { showAudioSettings(); };
+    plugins_.onDetailChanged = [this] (bool opened)
+    {
+        // 플러그인 화면을 열면 아래 영역을 넉넉하게 (Logic처럼 위 트랙은 그대로 보인다)
+        if (opened && ! maximized_ && panelFraction_ < 0.56f)
+        {
+            fractionBeforeDetail_ = panelFraction_;
+            panelFraction_ = 0.58f;
+            resized();
+            repaint();
+        }
+        else if (! opened && fractionBeforeDetail_ > 0.0f)
+        {
+            // 화면을 닫으면, 그동안 손잡이를 건드리지 않았다면 원래 높이로 돌아간다
+            if (juce::approximatelyEqual (panelFraction_, 0.58f))
+                panelFraction_ = fractionBeforeDetail_;
+            fractionBeforeDetail_ = 0.0f;
+            resized();
+            repaint();
+        }
+        updateCovering();
+        // 막 연 화면은 OpenGL을 쓰는지 잠깐 뒤에야 알 수 있어서 한 번 더 본다
+        juce::Timer::callAfterDelay (1000, [safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateCovering(); });
+    };
+    plugins_.onBeforeNativeEditor = [this]
+    {
+        // 두 OpenGL 화면이 겹치지 않게, 자체 화면을 만들기 전에 앱 화면의 GPU 그리기를 내려놓는다
+        if (gl_.isAttached())
+            gl_.detach();
+    };
+    plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
+    controlBar_.onSettings = [this] { showSettingsMenu(); };
     projects_.onClose = [this]
     {
         projects_.setVisible (false);
+        updateCovering();
         grabKeyboardFocus();
     };
 
@@ -35,10 +66,13 @@ MainComponent::MainComponent (Session& s)
     session_.addListener (this);
     setSize (1180, 780);
     updateVisibility();
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateRenderer(); });
 }
 
 MainComponent::~MainComponent()
 {
+    plugins_.closeDetail (false);
+    gl_.detach();
     session_.removeListener (this);
     tracks_.removeMouseListener (this);
     editor_.removeMouseListener (this);
@@ -74,6 +108,7 @@ bool MainComponent::perform (Action action)
             projects_.refresh();
             projects_.setVisible (true);
             projects_.toFront (true);
+            updateCovering();
             return true;
 
         case Action::undo:
@@ -114,6 +149,13 @@ bool MainComponent::backPressed()
     if (projects_.isVisible())
     {
         projects_.setVisible (false);
+        updateCovering();
+        return true;
+    }
+
+    if (auto* d = plugins_.detail(); d != nullptr && panel_ == Panel::plugins)
+    {
+        plugins_.closeDetail();
         return true;
     }
 
@@ -145,6 +187,76 @@ void MainComponent::showOverlay (std::unique_ptr<juce::Component> c)
             editor->onClose = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
                                                                         { if (safe) safe->showOverlay (nullptr); }); };
     }
+    updateCovering();
+}
+
+void MainComponent::showSettingsMenu()
+{
+    juce::PopupMenu m;
+    m.addItem (juce::String::fromUTF8 ("오디오 설정…"), [this] { showAudioSettings(); });
+   #if JUCE_ANDROID
+    m.addSeparator();
+    m.addItem (juce::String::fromUTF8 ("빠른 화면 그리기 (GPU)"), true, settings::gpuRendering(), [this]
+    {
+        settings::setGpuRendering (! settings::gpuRendering());
+        updateRenderer();
+    });
+   #endif
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&controlBar_.settingsButton()).withStandardItemHeight (44));
+}
+
+bool MainComponent::coveredNow() const
+{
+    // 폰처럼 좁으면 옆 칸이 아래 영역을 덮는다
+    const auto sideCovers = side_ != Side::none && getWidth() < 700;
+    return projects_.isVisible() || overlay_ != nullptr || sideCovers;
+}
+
+/** 안드로이드는 기본으로 GPU로 그린다. 데스크톱은 시험할 때만 (환경 변수 POCKETDAW_GPU_UI=1). */
+static bool gpuUiSupported()
+{
+   #if JUCE_ANDROID
+    return true;
+   #else
+    static const bool on = juce::SystemStats::getEnvironmentVariable ("POCKETDAW_GPU_UI", {}) == "1";
+    return on;
+   #endif
+}
+
+bool MainComponent::wantsGpu()
+{
+    if (! gpuUiSupported())
+        return false;
+
+    const auto pluginGLVisible = panel_ == Panel::plugins && plugins_.hasOpenGLEditor() && ! coveredNow();
+    return settings::gpuRendering() && ! pluginGLVisible;
+}
+
+void MainComponent::dropGpuIfNeeded()
+{
+    if (! wantsGpu() && gl_.isAttached())
+        gl_.detach();
+}
+
+void MainComponent::updateCovering()
+{
+    dropGpuIfNeeded();
+    plugins_.setNativeEditorCovered (coveredNow());
+
+    if (wantsGpu() && ! gl_.isAttached())
+    {
+        gl_.setComponentPaintingEnabled (true);
+        gl_.setContinuousRepainting (false);
+        gl_.attachTo (*this);
+    }
+}
+
+void MainComponent::setMaximized (bool m)
+{
+    maximized_ = m;
+    plugins_.setMaximized (m);
+    resized();
+    repaint();
 }
 
 void MainComponent::showAudioSettings()
@@ -179,6 +291,7 @@ void MainComponent::showSide (Side s)
 
 void MainComponent::updateVisibility()
 {
+    dropGpuIfNeeded(); // OpenGL 플러그인 화면이 다시 보이기 전에 내려놓는다
     editor_.setVisible (panel_ == Panel::editor);
     plugins_.setVisible (panel_ == Panel::plugins);
     mixer_.setVisible (panel_ == Panel::mixer);
@@ -188,8 +301,10 @@ void MainComponent::updateVisibility()
 
     viewBar_.setState (side_ == Side::browser, side_ == Side::inspector, panel_ == Panel::editor,
                        panel_ == Panel::plugins, panel_ == Panel::mixer, panel_ == Panel::keyboard);
+    plugins_.setMaximized (maximized_);
     resized();
     repaint();
+    updateCovering();
 }
 
 int MainComponent::sideWidth() const
@@ -281,7 +396,7 @@ void MainComponent::paint (juce::Graphics& g)
         g.fillRect (handle.removeFromTop (1));
         g.fillRect (handle.removeFromBottom (1));
         g.setColour (theme::textDim);
-        g.fillRoundedRectangle (handleArea().toFloat().withSizeKeepingCentre (40.0f, 4.0f), 2.0f);
+        g.fillRoundedRectangle (handleArea().toFloat().withSizeKeepingCentre (52.0f, 5.0f), 2.5f);
     }
 }
 
@@ -319,7 +434,8 @@ void MainComponent::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
-    maximized_ = false;
+    if (maximized_)
+        setMaximized (false);
     panelFraction_ = juce::jlimit (0.2f, 0.86f, f);
     resized();
     repaint();
@@ -329,11 +445,7 @@ void MainComponent::mouseUp (const juce::MouseEvent& e)
 {
     // 손잡이를 톡 = 최대화 ↔ 원래 크기 (Logic과 같음)
     if (e.eventComponent == this && draggingHandle_ && ! e.mouseWasDraggedSinceMouseDown())
-    {
-        maximized_ = ! maximized_;
-        resized();
-        repaint();
-    }
+        setMaximized (! maximized_);
 
     draggingHandle_ = false;
 }

@@ -53,6 +53,7 @@ TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.
     volume_.setSkewFactorFromMidPoint (-12.0);
     volume_.setDoubleClickReturnValue (true, 0.0);
     volume_.setWantsKeyboardFocus (false);
+    volume_.setSliderSnapsToMousePosition (false); // 손가락이 스쳐도 볼륨이 튀지 않게 (끄는 만큼만 바뀐다)
     volume_.setTextValueSuffix (" dB");
     volume_.setPopupDisplayEnabled (true, true, nullptr);
 
@@ -79,17 +80,26 @@ void TrackHeader::refresh()
     if (tr == nullptr)
         return;
 
-    if (! name_.isBeingEdited())
+    if (! name_.isBeingEdited() && name_.getText() != tr->getName())
         name_.setText (tr->getName(), juce::dontSendNotification);
 
     mute_.setToggleState (tr->isMuted (false), juce::dontSendNotification);
     solo_.setToggleState (tr->isSolo (false), juce::dontSendNotification);
-    volume_.setColour (juce::Slider::trackColourId, tr->getColour());
+    if (volume_.findColour (juce::Slider::trackColourId) != tr->getColour())
+        volume_.setColour (juce::Slider::trackColourId, tr->getColour());
 
-    if (! volume_.isMouseButtonDown())
-        volume_.setValue (session_.volumeDb (*tr), juce::dontSendNotification);
+    const auto db = session_.volumeDb (*tr);
+    if (! volume_.isMouseButtonDown() && std::abs (volume_.getValue() - db) > 1.0e-3)
+        volume_.setValue (db, juce::dontSendNotification);
 
-    repaint();
+    // 주기적으로 불리므로, 보이는 것이 바뀐 때만 다시 그린다.
+    const auto state = tr->getColour().toString() + juce::String ((int) (session_.selectedTrack() == tr))
+                       + session_.instrumentLabel (*tr);
+    if (state != lastState_)
+    {
+        lastState_ = state;
+        repaint();
+    }
 }
 
 void TrackHeader::setCompact (bool c)
@@ -129,7 +139,7 @@ void TrackHeader::resized()
 {
     auto r = getLocalBounds().withTrimmedLeft (16).withTrimmedBottom (2).reduced (0, 6).withTrimmedRight (8);
     const auto twoRows = getHeight() >= 56;
-    const auto buttonSize = juce::jlimit (26, 32, getHeight() / 2 - 4);
+    const auto buttonSize = juce::jlimit (26, 36, getHeight() / 2 - 4);
 
     if (twoRows)
     {
@@ -157,10 +167,28 @@ void TrackHeader::resized()
     }
 }
 
+void TrackHeader::pointerDown (const PointerEvent& ev)
+{
+    downPos_ = lastPos_ = ev.pos;
+    scrolled_ = false;
+}
+
+void TrackHeader::pointerDrag (const PointerEvent& ev)
+{
+    // 손가락으로 헤더를 위아래로 밀면 트랙 목록을 스크롤한다 (Logic for iPad와 같음)
+    if (! scrolled_ && std::abs (ev.pos.y - downPos_.y) > 8.0f)
+        scrolled_ = true;
+
+    if (scrolled_ && onScroll != nullptr)
+        onScroll (ev.pos.y - lastPos_.y);
+
+    lastPos_ = ev.pos;
+}
+
 void TrackHeader::pointerUp (const PointerEvent& ev)
 {
     auto* tr = track();
-    if (tr == nullptr)
+    if (tr == nullptr || scrolled_)
         return;
 
     auto* clip = session_.selectedClip();
@@ -257,6 +285,7 @@ void ArrangeView::rebuildHeaders()
     for (auto* t : session_.tracks())
     {
         auto* h = headers_.add (new TrackHeader (session_, *t));
+        h->onScroll = [this] (float dy) { panZoom ({}, { 0.0f, dy }, 1.0f, 1.0f); };
         addAndMakeVisible (h);
         headerIds_.add (t->itemID);
     }
@@ -834,7 +863,9 @@ void ArrangeView::timerCallback()
     const auto pos = session_.positionBeats();
     if (! juce::approximatelyEqual (pos, lastPlayhead_))
     {
+        const auto oldX = beatToX (lastPlayhead_);
         lastPlayhead_ = pos;
+        bool scrolled = false;
 
         // 재생 중에 재생 위치가 화면 밖으로 나가면 한 페이지 넘긴다.
         if (session_.isPlaying() && drag_ == Drag::none)
@@ -844,10 +875,31 @@ void ArrangeView::timerCallback()
             {
                 scrollBeats_ = juce::jmax (0.0, pos - 2.0);
                 clampView();
+                scrolled = true;
             }
         }
 
-        repaint();
+        // 안드로이드는 화면을 소프트웨어로 그리므로, 재생 위치만 움직일 땐 그 줄만 다시 그린다.
+        if (scrolled)
+            repaint();
+        else
+            repaintPlayheadStrip (oldX, beatToX (pos));
+    }
+}
+
+void ArrangeView::repaintPlayheadStrip (float oldX, float newX)
+{
+    const auto strip = [this] (float x)
+    {
+        return juce::Rectangle<float> (x - 9.0f, 0.0f, 18.0f, (float) getHeight()).getSmallestIntegerContainer();
+    };
+    const auto a = strip (oldX), b = strip (newX);
+    if (a.intersects (b) || a.getUnion (b).getWidth() < 80)
+        repaint (a.getUnion (b));
+    else
+    {
+        repaint (a);
+        repaint (b);
     }
 }
 

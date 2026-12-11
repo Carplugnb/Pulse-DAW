@@ -572,12 +572,19 @@ public:
         trackLabel_ = r.removeFromTop (22);
         trackName_.setBounds (r.removeFromTop (40));
         r.removeFromTop (8);
-        auto sw = r.removeFromTop (30);
-        const auto swW = juce::jmin (34, (sw.getWidth() - 7 * 4) / 8);
-        for (auto* b : swatches_)
+        // 색 견본: 손가락으로 누르기 좋게 36px. 한 줄에 안 들어가면 두 줄로.
+        const auto perRow = r.getWidth() >= 8 * 36 + 7 * 4 ? 8 : 4;
+        const auto swW = juce::jmin (44, (r.getWidth() - (perRow - 1) * 4) / perRow);
+        for (int i = 0; i < swatches_.size(); i += perRow)
         {
-            b->setBounds (sw.removeFromLeft (swW));
-            sw.removeFromLeft (4);
+            auto sw = r.removeFromTop (36);
+            for (int j = i; j < juce::jmin (i + perRow, swatches_.size()); ++j)
+            {
+                swatches_[j]->setBounds (sw.removeFromLeft (swW));
+                sw.removeFromLeft (4);
+            }
+            if (i + perRow < swatches_.size())
+                r.removeFromTop (4);
         }
         r.removeFromTop (10);
         volume_.setBounds (r.removeFromTop (34).withTrimmedLeft (44));

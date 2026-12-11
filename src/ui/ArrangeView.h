@@ -31,9 +31,18 @@ public:
     /** 이름 바꾸기 · 악기 변경 · 삭제 메뉴. */
     void showMenu();
 
+    /** 헤더를 위아래로 끌면 트랙 목록이 스크롤된다 (픽셀). */
+    std::function<void (float dy)> onScroll;
+    PointerInput& pointer() { return pointer_; }
+
 private:
+    void pointerDown (const PointerEvent&) override;
+    void pointerDrag (const PointerEvent&) override;
     void pointerUp (const PointerEvent&) override;
     void contextRequested (const PointerEvent&) override { showMenu(); }
+
+    juce::Point<float> downPos_, lastPos_;
+    bool scrolled_ = false;
 
     Session& session_;
     const te::EditItemID id_;
@@ -42,6 +51,7 @@ private:
     juce::TextButton mute_ { "M" }, solo_ { "S" };
     juce::Slider volume_;
     bool compact_ = false;
+    juce::String lastState_;
 };
 
 /** 어레인지(트랙) 화면: 위 눈금자, 왼쪽 트랙 헤더, 오른쪽 클립 레인.
@@ -96,6 +106,7 @@ public:
     double scrollBeats() const { return scrollBeats_; }
     int numHeaders() const { return headers_.size(); }
     TrackHeader* header (int i) { return headers_[i]; }
+    float trackTopForTest (int index) const { return trackTop (index); }
     void showAddTrackMenu();
     void trackAdded();
 
@@ -121,7 +132,7 @@ private:
 
     // Session::Listener
     void editReplaced() override;
-    void selectionChanged() override { repaint(); }
+    void selectionChanged() override { repaint(); for (auto* h : headers_) h->refresh(); }
 
     void timerCallback() override;
     void rebuildHeaders();
@@ -136,6 +147,7 @@ private:
     double snapGrid() const { return snap_ > 0.0 ? snap_ : (pixelsPerBeat_ >= 16.0 ? 1.0 : 4.0); }
     juce::Rectangle<float> clipBounds (const te::Clip&, int trackIndex) const;
     Hit hitTest (juce::Point<float>, PointerKind) const;
+    void repaintPlayheadStrip (float oldX, float newX);
     void drawClip (juce::Graphics&, const te::Clip&, juce::Rectangle<float>, juce::Colour, bool selected) const;
 
     static constexpr float rulerHeight = 30.0f;
@@ -148,7 +160,7 @@ private:
     double pixelsPerBeat_ = 22.0;
     double scrollBeats_ = 0.0;
     double scrollY_ = 0.0;
-    double trackHeight_ = 68.0;
+    double trackHeight_ = 76.0; // 손가락으로 M·S를 누르기 좋은 높이
     int headerWidth_ = 190;
 
     Drag drag_ = Drag::none;

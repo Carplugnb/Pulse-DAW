@@ -1,5 +1,6 @@
 #pragma once
 
+#include <juce_opengl/juce_opengl.h>
 #include "../engine/Session.h"
 #include "../input/Actions.h"
 #include "ControlBar.h"
@@ -68,6 +69,9 @@ public:
     ViewBar& viewBar() { return viewBar_; }
     ProjectBrowser& projectBrowser() { return projects_; }
     juce::Component* overlay() { return overlay_.get(); }
+    bool isMaximized() const { return maximized_; }
+    bool isRenderingWithGpu() const { return gl_.isAttached(); }
+    void toggleMaximized() { setMaximized (! maximized_); }
 
 private:
     void selectionChanged() override {}
@@ -77,6 +81,16 @@ private:
     juce::Rectangle<int> middleArea() const;
     int sideWidth() const;
     void showAudioSettings();
+    void showSettingsMenu();
+    /** 겹치는 창이 있으면 붙여 띄운 플러그인 화면을 숨기고 (OpenGL 화면은 위에 그린 것을 뚫고 보인다),
+        안드로이드에서는 OpenGL 플러그인 화면이 보이지 않을 때만 앱 화면을 GPU로 그린다.
+        두 OpenGL 화면이 겹치지 않도록 항상 '내려놓기 → 보이기 바꾸기 → 붙이기' 순서로 한다. */
+    void updateCovering();
+    void updateRenderer() { updateCovering(); }
+    bool coveredNow() const;
+    bool wantsGpu();
+    void dropGpuIfNeeded();
+    void setMaximized (bool);
 
     Session& session_;
     KeyMap keyMap_ = KeyMap::defaults();
@@ -92,16 +106,18 @@ private:
     InspectorPanel inspector_;
     ProjectBrowser projects_;
     std::unique_ptr<juce::Component> overlay_;
+    juce::OpenGLContext gl_;
 
     Panel panel_ = Panel::editor;
     Side side_ = Side::none;
     float panelFraction_ = 0.46f;
+    float fractionBeforeDetail_ = 0.0f;
     bool maximized_ = false;
     float dragStartFraction_ = 0.0f;
     bool draggingHandle_ = false;
     enum class Area { arrange, editor } lastArea_ = Area::arrange;
 
-    static constexpr int handleHeight = 14;
+    static constexpr int handleHeight = 20; // 손가락으로 잡기 좋게
 };
 
 } // namespace pd

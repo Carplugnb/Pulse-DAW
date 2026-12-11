@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_opengl/juce_opengl.h>
 #include "../engine/PluginCatalog.h"
 #include "../engine/Session.h"
 #include "../plugins/BuiltIns.h"
@@ -35,6 +36,17 @@ inline juce::Array<te::AutomatableParameter*> mainParameters (te::Plugin& p, int
         return result;
     }
 
+    // 내장 신스는 타일에 먼저 보일 파라미터를 고른다 (목록 앞쪽이 늘 쓸 만한 것은 아니므로)
+    if (builtInIdOf (p) == "vial")
+    {
+        for (auto* name : { "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Filter 1 Cutoff", "Volume" })
+            for (auto* param : p.getAutomatableParameters())
+                if (param->getParameterName() == name && result.size() < maxCount)
+                    result.add (param);
+        if (! result.isEmpty())
+            return result;
+    }
+
     auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
     for (auto* param : p.getAutomatableParameters())
     {
@@ -53,7 +65,8 @@ inline juce::Array<te::AutomatableParameter*> mainParameters (te::Plugin& p, int
 class ParamKnob : public juce::Component, private juce::Timer
 {
 public:
-    ParamKnob (te::AutomatableParameter& param, bool horizontal)
+    /** ownTimer가 false면 값 따라가기를 부모가 refresh()로 해 준다 (줄이 수백 개인 목록에서 타이머를 줄인다). */
+    ParamKnob (te::AutomatableParameter& param, bool horizontal, bool ownTimer = true)
         : param_ (&param)
     {
         addAndMakeVisible (slider_);
@@ -62,6 +75,8 @@ public:
         slider_.setRange (0.0, 1.0);
         slider_.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
         slider_.setWantsKeyboardFocus (false);
+        slider_.setViewportIgnoreDragFlag (true); // 노브를 돌릴 때 타일 줄이 같이 밀리지 않게
+        slider_.setSliderSnapsToMousePosition (false);
         slider_.setValue (param.getCurrentNormalisedValue(), juce::dontSendNotification);
         slider_.setDoubleClickReturnValue (true, param.valueRange.convertTo0to1 (param.getDefaultValue().value_or (param.getCurrentValue())));
         slider_.onValueChange = [this]
@@ -73,8 +88,12 @@ public:
 
         name_ = param.getParameterName();
         horizontal_ = horizontal;
-        startTimerHz (10);
+        if (ownTimer)
+            startTimerHz (10);
     }
+
+    /** 파라미터 값이 바뀌었으면 노브를 따라가게 한다. */
+    void refresh() { timerCallback(); }
 
     juce::Slider& slider() { return slider_; }
 
@@ -184,155 +203,403 @@ inline bool hasNativeEditor (te::Plugin& p)
     return instance->hasEditor();
 }
 
-/** 플러그인 자체 화면을 카드 안에 화면 크기에 맞춰 줄여서 보여 준다. */
-class NativePluginEditor : public OverlayBase, private juce::Timer, private juce::ComponentListener
+/** 프로그램(프리셋) 이름 표시: "폴더 / 이름"이면 이름만, 아니면 "번호  이름". */
+inline juce::String programLabel (Session& session, te::Plugin& p)
+{
+    const auto names = session.programNames (p);
+    const auto current = session.currentProgram (p);
+    if (! juce::isPositiveAndBelow (current, names.size()))
+        return "-";
+
+    const auto name = names[current].trim();
+    return name.contains (" / ") ? name.fromFirstOccurrenceOf (" / ", false, false)
+                                 : juce::String (current + 1).paddedLeft ('0', 2) + "  " + name;
+}
+
+/** 프로그램 고르기 메뉴. "폴더 / 이름" 꼴이면 폴더별 하위 메뉴로 묶는다 (OB-Xf 공장 패치처럼 수백 개일 때). */
+inline void showProgramMenu (Session& session, te::Plugin& p, juce::Component& target, std::function<void (int)> choose)
+{
+    const auto names = session.programNames (p);
+    const auto current = session.currentProgram (p);
+
+    juce::PopupMenu m;
+    juce::StringArray folders;
+    std::map<juce::String, juce::PopupMenu> byFolder;
+    for (int i = 0; i < names.size(); ++i)
+    {
+        const auto name = names[i].trim();
+        if (name.contains (" / "))
+        {
+            const auto folder = name.upToFirstOccurrenceOf (" / ", false, false);
+            folders.addIfNotAlreadyThere (folder);
+            byFolder[folder].addItem (name.fromFirstOccurrenceOf (" / ", false, false), true, i == current, [choose, i] { choose (i); });
+        }
+        else
+        {
+            m.addItem (juce::String (i + 1).paddedLeft ('0', 2) + "  " + name, true, i == current, [choose, i] { choose (i); });
+        }
+    }
+    for (const auto& f : folders)
+        m.addSubMenu (f, byFolder[f]);
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target)
+                         .withStandardItemHeight (40)
+                         .withMaximumNumColumns (folders.isEmpty() ? 2 : 1));
+}
+
+/** 컴포넌트 아래 어딘가에 자기 OpenGL 화면을 붙인 것이 있는지 (Vial 등). */
+inline bool usesOwnOpenGL (juce::Component& c)
+{
+    if (juce::OpenGLContext::getContextAttachedTo (c) != nullptr)
+        return true;
+
+    for (auto* child : c.getChildren())
+        if (usesOwnOpenGL (*child))
+            return true;
+
+    return false;
+}
+
+/** 플러그인 자체 화면을 주어진 칸에 맞춰 넣는다.
+    - 크기를 바꿀 수 있는 화면(Vial·OB-Xf 등)은 그 크기로 다시 그리게 하고 (선명하다),
+    - 못 바꾸는 화면(Dexed 등)은 비율을 지켜 늘이거나 줄인다.
+    칸 크기가 바뀌는 동안(손잡이를 끄는 중)은 잠깐 기다렸다가 한 번만 맞춘다. */
+class EmbeddedEditorHolder : public juce::Component, private juce::Timer, private juce::ComponentListener
 {
 public:
-    NativePluginEditor (te::Plugin& plugin, EditorPtr editor, juce::Colour colour)
-        : plugin_ (&plugin), editor_ (std::move (editor)), colour_ (colour), name_ (plugin.getName())
+    explicit EmbeddedEditorHolder (EditorPtr editor) : editor_ (std::move (editor))
     {
-        addAndMakeVisible (holder_);
-        holder_.addAndMakeVisible (*editor_);
+        naturalW_ = juce::jmax (1, editor_->getWidth());
+        naturalH_ = juce::jmax (1, editor_->getHeight());
+        addAndMakeVisible (*editor_);
         editor_->addComponentListener (this);
-        addAndMakeVisible (close_);
-        close_.onClick = [this] { if (onClose) onClose(); };
-        startTimerHz (4);
+        setOpaque (true);
     }
 
-    ~NativePluginEditor() override
+    ~EmbeddedEditorHolder() override
     {
         editor_->removeComponentListener (this);
         editor_.reset(); // 플러그인보다 먼저 지운다
     }
 
     juce::AudioProcessorEditor& editor() { return *editor_; }
-    float scale() const { return scale_; }
+    /** 원래 크기에 견준 보이는 배율. */
+    float scale() const { return shownScale_; }
 
-    void paint (juce::Graphics& g) override
-    {
-        g.fillAll (juce::Colours::black.withAlpha (0.6f));
-        paintOverlayCard (g, card_, headerHeight, colour_);
-        g.setColour (theme::text);
-        g.setFont (theme::font (17.0f, true));
-        g.drawText (name_, card_.withHeight (headerHeight).reduced (18, 0).withTrimmedRight (50), juce::Justification::centredLeft);
-    }
+    void paint (juce::Graphics& g) override { g.fillAll (juce::Colour (0xff121214)); }
 
     void resized() override
     {
-        if (fitting_)
-            return;
-
-        auto w = juce::jmax (1, editor_->getWidth()), h = juce::jmax (1, editor_->getHeight());
-        const auto avail = getLocalBounds().reduced (17).translated (-5, -5);
-        const auto availW = avail.getWidth() - 2 * pad, availH = avail.getHeight() - headerHeight - 2 * pad;
-        const auto fitScale = [&] { return juce::jlimit (0.2f, 1.5f, juce::jmin ((float) availW / (float) w, (float) availH / (float) h)); };
-        scale_ = fitScale();
-
-        // 크기를 바꿀 수 있는 화면은 늘이거나 줄이는 대신 그 크기로 다시 그리게 한다.
-        // (OpenGL로 그리는 화면은 변환을 걸면 글자 이미지와 틀이 어긋난다 — Vial 등)
-        if (editor_->isResizable() && availW > 0 && availH > 0 && std::abs (scale_ - 1.0f) > 0.01f)
-        {
-            const juce::ScopedValueSetter<bool> guard (fitting_, true);
-            editor_->setTransform ({});
-            editor_->setBoundsConstrained ({ 0, 0, juce::roundToInt ((float) w * scale_), juce::roundToInt ((float) h * scale_) });
-            w = juce::jmax (1, editor_->getWidth());
-            h = juce::jmax (1, editor_->getHeight());
-            scale_ = juce::jmin (1.0f, fitScale()); // 최소 크기 때문에 아직 크면 남은 만큼만 줄인다
-        }
-
-        const auto shownW = juce::roundToInt ((float) w * scale_), shownH = juce::roundToInt ((float) h * scale_);
-        card_ = avail.withSizeKeepingCentre (juce::jmax (260, shownW + 2 * pad), shownH + headerHeight + 2 * pad);
-        close_.setBounds (card_.getRight() - 52, card_.getY() + 8, 40, 34);
-        holder_.setBounds (card_.getX() + (card_.getWidth() - shownW) / 2, card_.getY() + headerHeight + pad, shownW, shownH);
-        editor_->setTopLeftPosition (0, 0);
-        editor_->setTransform (juce::AffineTransform::scale (scale_));
+        if (! fittedOnce_)
+            fitNow();
+        else
+            startTimer (140);
     }
 
-    void mouseDown (const juce::MouseEvent& e) override
+    void fitNow()
     {
-        if (! card_.contains (e.getPosition()) && onClose)
-            onClose();
+        stopTimer();
+        if (getWidth() < 20 || getHeight() < 20)
+            return;
+
+        const juce::ScopedValueSetter<bool> guard (fitting_, true);
+        fittedOnce_ = true;
+        const auto availW = (float) getWidth(), availH = (float) getHeight();
+        const auto fit = juce::jlimit (0.1f, 2.5f, juce::jmin (availW / (float) naturalW_, availH / (float) naturalH_));
+
+        float transformScale = fit;
+        if (editor_->isResizable())
+        {
+            editor_->setTransform ({});
+            editor_->setBoundsConstrained ({ 0, 0, juce::roundToInt ((float) naturalW_ * fit), juce::roundToInt ((float) naturalH_ * fit) });
+            // 최소 크기 때문에 아직 크면 남은 만큼만 줄인다
+            transformScale = juce::jmin (1.0f, availW / (float) juce::jmax (1, editor_->getWidth()),
+                                         availH / (float) juce::jmax (1, editor_->getHeight()));
+        }
+
+        const auto shownW = (float) editor_->getWidth() * transformScale, shownH = (float) editor_->getHeight() * transformScale;
+        const auto x = (availW - shownW) * 0.5f, y = (availH - shownH) * 0.5f;
+        editor_->setTopLeftPosition (0, 0);
+        editor_->setTransform (juce::AffineTransform::scale (transformScale).translated (std::round (x), std::round (y)));
+        shownScale_ = shownW / (float) naturalW_;
     }
 
 private:
+    void timerCallback() override { fitNow(); }
+
     void componentMovedOrResized (juce::Component&, bool, bool wasResized) override
     {
-        if (wasResized)
-            resized();
+        // 플러그인이 스스로 크기를 바꾸면 (탭 전환 등) 그 크기를 새 기준으로 삼는다
+        if (wasResized && ! fitting_ && ! editor_->isResizable())
+        {
+            naturalW_ = juce::jmax (1, editor_->getWidth());
+            naturalH_ = juce::jmax (1, editor_->getHeight());
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<EmbeddedEditorHolder> (this)]
+                                             { if (safe) safe->fitNow(); });
+        }
     }
 
-    void timerCallback() override
-    {
-        // 되돌리기 등으로 플러그인이 트랙에서 빠지면 닫는다.
-        if (plugin_->getOwnerTrack() == nullptr && onClose)
-            onClose();
-    }
-
-    static constexpr int headerHeight = 48, pad = 10;
-    te::Plugin::Ptr plugin_; // 화면이 떠 있는 동안 플러그인이 지워지지 않게
     EditorPtr editor_;
-    juce::Component holder_;
-    juce::Colour colour_;
-    juce::String name_;
-    juce::Rectangle<int> card_;
-    float scale_ = 1.0f;
-    bool fitting_ = false;
-    IconButton close_ { "Close", icons::Kind::close };
+    int naturalW_ = 1, naturalH_ = 1;
+    float shownScale_ = 1.0f;
+    bool fitting_ = false, fittedOnce_ = false;
 };
 
-/** 모든 파라미터를 세로로 늘어놓는 범용 편집 창 (어떤 플러그인이든 동작). */
-class GenericPluginEditor : public OverlayBase
+/** 모든 파라미터를 줄로 늘어놓는 범용 화면 (어떤 플러그인이든 동작). 넓으면 두 줄로 나눈다. */
+class GenericParameterView : public juce::Component, private juce::Timer
 {
 public:
-    GenericPluginEditor (te::Plugin& plugin, juce::Colour colour) : colour_ (colour), name_ (plugin.getName())
+    explicit GenericParameterView (te::Plugin& plugin)
     {
         addAndMakeVisible (viewport_);
         viewport_.setViewedComponent (&content_, false);
         viewport_.setScrollBarsShown (true, false);
+        viewport_.setScrollBarThickness (10);
         viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
 
         for (auto* p : plugin.getAutomatableParameters())
-            content_.addAndMakeVisible (knobs_.add (new ParamKnob (*p, true)));
-
-        addAndMakeVisible (close_);
-        close_.onClick = [this] { if (onClose) onClose(); };
+            content_.addAndMakeVisible (rows_.add (new ParamKnob (*p, true, false)));
+        startTimerHz (10);
     }
 
-    void paint (juce::Graphics& g) override
+    int numRows() const { return rows_.size(); }
+
+    void timerCallback() override
     {
-        g.fillAll (juce::Colours::black.withAlpha (0.6f));
-        paintOverlayCard (g, card_, 48, colour_);
-        g.setColour (theme::text);
-        g.setFont (theme::font (17.0f, true));
-        g.drawText (name_, card_.withHeight (48).reduced (18, 0), juce::Justification::centredLeft);
+        // 화면에 보이는 줄만 값을 따라간다 (Vial처럼 파라미터가 수백 개여도 가볍게)
+        const auto visible = viewport_.getViewArea();
+        for (auto* row : rows_)
+            if (row->getBounds().intersects (visible))
+                row->refresh();
     }
 
     void resized() override
     {
-        card_ = getLocalBounds().withSizeKeepingCentre (juce::jmin (620, getWidth() - 34), juce::jmin (640, getHeight() - 34)).translated (-5, -5);
-        close_.setBounds (card_.getRight() - 52, card_.getY() + 8, 40, 34);
-        auto body = card_.reduced (10).withTrimmedTop (44);
-        viewport_.setBounds (body);
-        const auto rowH = 40;
-        content_.setSize (body.getWidth() - viewport_.getScrollBarThickness(), juce::jmax (body.getHeight(), knobs_.size() * rowH));
-        for (int i = 0; i < knobs_.size(); ++i)
-            knobs_[i]->setBounds (0, i * rowH, content_.getWidth(), rowH);
-    }
-
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        if (! card_.contains (e.getPosition()) && onClose)
-            onClose();
+        viewport_.setBounds (getLocalBounds());
+        const auto width = getWidth() - viewport_.getScrollBarThickness() - 4;
+        const auto columns = width >= 820 ? 2 : 1;
+        const auto rowH = 48;
+        const auto perColumn = (rows_.size() + columns - 1) / columns;
+        const auto colW = width / columns;
+        content_.setSize (width, juce::jmax (getHeight(), perColumn * rowH + 8));
+        for (int i = 0; i < rows_.size(); ++i)
+            rows_[i]->setBounds ((i / perColumn) * colW + 6, 4 + (i % perColumn) * rowH, colW - 12, rowH);
     }
 
 private:
-    juce::Colour colour_;
-    juce::String name_;
-    juce::Rectangle<int> card_;
     juce::Viewport viewport_;
     juce::Component content_;
-    juce::OwnedArray<ParamKnob> knobs_;
-    IconButton close_ { "Close", icons::Kind::close };
+    juce::OwnedArray<ParamKnob> rows_;
+};
+
+/** 플러그인 영역 안에 붙여 띄운 플러그인 화면 (Logic for iPad의 Plug-in 보기).
+    머리줄: 뒤로 · 이름 · 프리셋(◀ 이름 ▶) · 켜기/끄기 · 자체 화면/파라미터 · 크게 보기 */
+class PluginDetailView : public juce::Component, private juce::Timer
+{
+public:
+    PluginDetailView (Session& s, te::AudioTrack& track, te::Plugin& plugin, EditorPtr nativeEditor)
+        : session_ (s), plugin_ (&plugin), trackId_ (track.itemID), colour_ (track.getColour()), name_ (plugin.getName())
+    {
+        setOpaque (true);
+        native_ = nativeEditor != nullptr;
+        canShowNative_ = hasNativeEditor (plugin) && dynamic_cast<bridge::BridgedInstance*> (instanceOf (plugin)) == nullptr;
+
+        if (native_)
+            body_ = std::make_unique<EmbeddedEditorHolder> (std::move (nativeEditor));
+        else
+            body_ = std::make_unique<GenericParameterView> (plugin);
+        addAndMakeVisible (*body_);
+
+        addAndMakeVisible (back_);
+        back_.setTooltip (juce::String::fromUTF8 ("플러그인 목록으로"));
+        back_.onClick = [this] { if (onBack) onBack(); };
+
+        addAndMakeVisible (power_);
+        power_.setClickingTogglesState (true);
+        power_.setToggleState (plugin.isEnabled(), juce::dontSendNotification);
+        power_.onClick = [this] { session_.setPluginEnabled (*plugin_, power_.getToggleState()); repaint(); };
+
+        if (! session_.programNames (plugin).isEmpty())
+        {
+            for (auto* b : { (juce::Component*) &program_, (juce::Component*) &prev_, (juce::Component*) &next_ })
+                addAndMakeVisible (b);
+            program_.onClick = [this]
+            {
+                showProgramMenu (session_, *plugin_, program_, [this] (int i) { session_.setProgram (*plugin_, i); updateProgram(); });
+            };
+            prev_.onClick = [this] { stepProgram (-1); };
+            next_.onClick = [this] { stepProgram (1); };
+            updateProgram();
+        }
+
+        if (canShowNative_)
+        {
+            addAndMakeVisible (mode_);
+            mode_.setButtonText (native_ ? juce::String::fromUTF8 ("파라미터") : juce::String::fromUTF8 ("자체 화면"));
+            mode_.setTooltip (juce::String::fromUTF8 ("플러그인 자체 화면과 파라미터 목록 사이를 바꿔요"));
+            mode_.onClick = [this] { if (onSwitchMode) onSwitchMode (! native_); };
+        }
+
+        addAndMakeVisible (maximize_);
+        maximize_.setTooltip (juce::String::fromUTF8 ("크게 보기"));
+        maximize_.onClick = [this] { if (onToggleMaximize) onToggleMaximize(); };
+
+        startTimerHz (4);
+    }
+
+    ~PluginDetailView() override
+    {
+        body_.reset(); // 자체 화면을 플러그인보다 먼저 지운다
+    }
+
+    std::function<void()> onBack, onToggleMaximize;
+    std::function<void (bool native)> onSwitchMode;
+
+    te::EditItemID pluginId() const { return plugin_->itemID; }
+    te::EditItemID trackId() const { return trackId_; }
+    te::Plugin& plugin() { return *plugin_; }
+    bool isNative() const { return native_; }
+    bool pluginStillExists() const { return plugin_->getOwnerTrack() != nullptr; }
+
+    EmbeddedEditorHolder* nativeHolder() { return native_ ? static_cast<EmbeddedEditorHolder*> (body_.get()) : nullptr; }
+
+    /** 자체 화면이 OpenGL로 그리는지. 숨기면 OpenGL 문맥이 떨어지므로 한 번 본 것은 기억하고,
+        막 연 뒤 잠깐(문맥이 붙기 전)은 그렇다고 본다. */
+    bool editorUsesOpenGL()
+    {
+        auto* holder = nativeHolder();
+        if (holder == nullptr)
+            return false;
+        if (! usesGL_ && usesOwnOpenGL (holder->editor()))
+            usesGL_ = true;
+        return usesGL_ || juce::Time::getMillisecondCounter() - createdAt_ < 800;
+    }
+    GenericParameterView* parameterView() { return native_ ? nullptr : static_cast<GenericParameterView*> (body_.get()); }
+    juce::Button& programButton() { return program_; }
+    juce::Button& maximizeButton() { return maximize_; }
+    juce::Button& backButton() { return back_; }
+    juce::Button& modeButton() { return mode_; }
+
+    void setMaximized (bool m)
+    {
+        maximize_.setIcon (m ? icons::Kind::collapse : icons::Kind::expand);
+        maximize_.setTooltip (m ? juce::String::fromUTF8 ("원래 크기") : juce::String::fromUTF8 ("크게 보기"));
+    }
+
+    /** 다른 창이 위를 덮을 때 자체 화면을 숨긴다 (OpenGL 화면은 위에 그린 것을 뚫고 보이므로). */
+    void setBodyHidden (bool hidden)
+    {
+        if (body_ != nullptr)
+            body_->setVisible (! hidden);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::background);
+        auto header = getLocalBounds().removeFromTop (headerHeight);
+        paintMenuBarLike (g, header);
+
+        g.setColour (colour_);
+        g.fillRoundedRectangle (juce::Rectangle<float> ((float) nameArea_.getX(), (float) nameArea_.getCentreY() - 5.0f, 10.0f, 10.0f), 3.0f);
+        g.setColour (plugin_->isEnabled() ? theme::text : theme::textDim);
+        g.setFont (theme::font (16.0f, true));
+        g.drawFittedText (name_, nameArea_.withTrimmedLeft (18), juce::Justification::centredLeft, 1, 0.75f);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto header = r.removeFromTop (headerHeight).reduced (6, 5);
+        const auto button = header.getHeight();
+
+        back_.setBounds (header.removeFromLeft (button + 8));
+        header.removeFromLeft (6);
+        maximize_.setBounds (header.removeFromRight (button + 4));
+        header.removeFromRight (6);
+        power_.setBounds (header.removeFromRight (button + 4));
+        header.removeFromRight (6);
+        if (mode_.isVisible())
+        {
+            mode_.setBounds (header.removeFromRight (getWidth() < 520 ? 84 : 100));
+            header.removeFromRight (8);
+        }
+
+        if (program_.isVisible())
+        {
+            // 좁으면 이름 칸을 줄이고 프리셋을 넓게
+            const auto programWidth = juce::jlimit (150, 380, header.getWidth() - juce::jmin (220, header.getWidth() / 3));
+            auto programArea = header.removeFromRight (programWidth);
+            next_.setBounds (programArea.removeFromRight (button));
+            programArea.removeFromRight (4);
+            prev_.setBounds (programArea.removeFromLeft (button));
+            programArea.removeFromLeft (4);
+            program_.setBounds (programArea);
+            header.removeFromRight (8);
+        }
+
+        nameArea_ = header;
+        body_->setBounds (r);
+    }
+
+    static constexpr int headerHeight = 52;
+
+private:
+    static juce::AudioPluginInstance* instanceOf (te::Plugin& p)
+    {
+        auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
+        return ext != nullptr ? ext->getAudioPluginInstance() : nullptr;
+    }
+
+    static void paintMenuBarLike (juce::Graphics& g, juce::Rectangle<int> r)
+    {
+        g.setColour (theme::surface);
+        g.fillRect (r);
+        g.setColour (theme::separator);
+        g.fillRect (r.removeFromBottom (1));
+    }
+
+    void stepProgram (int delta)
+    {
+        const auto count = session_.programNames (*plugin_).size();
+        if (count <= 0)
+            return;
+        const auto next = (session_.currentProgram (*plugin_) + delta + count) % count;
+        session_.setProgram (*plugin_, next);
+        updateProgram();
+    }
+
+    void updateProgram()
+    {
+        if (! program_.isVisible())
+            return;
+        const auto text = programLabel (session_, *plugin_);
+        if (program_.getButtonText() != text)
+            program_.setButtonText (text);
+    }
+
+    void timerCallback() override
+    {
+        updateProgram();
+        if (power_.getToggleState() != plugin_->isEnabled())
+        {
+            power_.setToggleState (plugin_->isEnabled(), juce::dontSendNotification);
+            repaint();
+        }
+    }
+
+    Session& session_;
+    te::Plugin::Ptr plugin_; // 화면이 떠 있는 동안 플러그인이 지워지지 않게
+    const te::EditItemID trackId_;
+    juce::Colour colour_;
+    juce::String name_;
+    bool native_ = false, canShowNative_ = false, usesGL_ = false;
+    const juce::uint32 createdAt_ = juce::Time::getMillisecondCounter();
+    std::unique_ptr<juce::Component> body_;
+    juce::Rectangle<int> nameArea_;
+    IconButton back_ { "Back", icons::Kind::back }, power_ { "Bypass", icons::Kind::power, true },
+               prev_ { "Previous preset", icons::Kind::left }, next_ { "Next preset", icons::Kind::right },
+               maximize_ { "Maximize", icons::Kind::expand };
+    juce::TextButton program_, mode_;
 };
 
 /** 플러그인 타일 하나 (Logic의 Plug-in Tile): 이름 · 켜기/끄기 · 노브 몇 개 · 순서 · 빼기 · 전체 편집. */
@@ -438,10 +705,10 @@ public:
     void resized() override
     {
         auto card = getLocalBounds().reduced (2).withTrimmedRight (5).withTrimmedBottom (5);
-        power_.setBounds (card.getRight() - 40, card.getY() + 5, 34, (int) headerHeight - 8);
+        power_.setBounds (card.getRight() - 42, card.getY() + 4, 38, (int) headerHeight - 6);
 
         auto body = card.withTrimmedTop ((int) headerHeight + 20).reduced (8, 4);
-        auto footer = body.removeFromBottom (36);
+        auto footer = body.removeFromBottom (40);
         edit_.setBounds (footer.removeFromRight (native_.isVisible() ? 52 : 64));
         if (native_.isVisible())
         {
@@ -450,17 +717,17 @@ public:
         }
         if (program_.isVisible())
         {
-            auto row = body.removeFromBottom (34);
+            auto row = body.removeFromBottom (38);
             body.removeFromBottom (4);
             program_.setBounds (row);
         }
         if (! instrument_)
         {
-            left_.setBounds (footer.removeFromLeft (34));
-            footer.removeFromLeft (4);
-            right_.setBounds (footer.removeFromLeft (34));
-            footer.removeFromLeft (4);
-            remove_.setBounds (footer.removeFromLeft (34));
+            left_.setBounds (footer.removeFromLeft (36));
+            footer.removeFromLeft (3);
+            right_.setBounds (footer.removeFromLeft (36));
+            footer.removeFromLeft (3);
+            remove_.setBounds (footer.removeFromLeft (36));
         }
 
         const auto columns = 2;
@@ -474,20 +741,14 @@ public:
             knobs_[i]->setBounds (body.getX() + (i % columns) * cellW, body.getY() + (i / columns) * cellH, cellW, cellH);
     }
 
-    static constexpr float headerHeight = 34.0f;
+    static constexpr float headerHeight = 42.0f;
 
 private:
     void updateProgramText()
     {
         if (auto* p = plugin())
         {
-            const auto names = session_.programNames (*p);
-            const auto current = session_.currentProgram (*p);
-            const auto name = names[current].trim();
-            const auto text = juce::isPositiveAndBelow (current, names.size())
-                                  ? (name.contains (" / ") ? name.fromFirstOccurrenceOf (" / ", false, false)
-                                                           : juce::String (current + 1).paddedLeft ('0', 2) + "  " + name)
-                                  : juce::String ("-");
+            const auto text = programLabel (session_, *p);
             if (program_.getButtonText() != text)
                 program_.setButtonText (text);
         }
@@ -497,42 +758,25 @@ private:
 
     void showProgramMenu()
     {
-        auto* p = plugin();
-        if (p == nullptr)
-            return;
-
-        const auto names = session_.programNames (*p);
-        const auto current = session_.currentProgram (*p);
-        const auto choose = [this] (int i)
-        {
-            if (auto* pl = plugin())
-                session_.setProgram (*pl, i);
-            updateProgramText();
-        };
-
-        // "폴더 / 이름" 꼴이면 폴더별 하위 메뉴로 묶는다 (OB-Xf 공장 패치처럼 수백 개일 때).
-        juce::PopupMenu m;
-        juce::StringArray folders;
-        std::map<juce::String, juce::PopupMenu> byFolder;
-        for (int i = 0; i < names.size(); ++i)
-        {
-            const auto name = names[i].trim();
-            if (name.contains (" / "))
+        if (auto* p = plugin())
+            pd::showProgramMenu (session_, *p, program_, [this] (int i)
             {
-                const auto folder = name.upToFirstOccurrenceOf (" / ", false, false);
-                folders.addIfNotAlreadyThere (folder);
-                byFolder[folder].addItem (name.fromFirstOccurrenceOf (" / ", false, false), true, i == current, [choose, i] { choose (i); });
-            }
+                if (auto* pl = plugin())
+                    session_.setProgram (*pl, i);
+                updateProgramText();
+            });
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        // 타일 머리(이름)를 톡 누르면 플러그인 화면을 연다 (Logic과 같음)
+        if (e.mouseWasClicked() && e.getPosition().y < (int) headerHeight + 6 && onOpenNativeEditor != nullptr && onOpenEditor != nullptr)
+        {
+            if (native_.isVisible())
+                onOpenNativeEditor (pluginId_);
             else
-            {
-                m.addItem (juce::String (i + 1).paddedLeft ('0', 2) + "  " + name, true, i == current, [choose, i] { choose (i); });
-            }
+                onOpenEditor (pluginId_);
         }
-        for (const auto& f : folders)
-            m.addSubMenu (f, byFolder[f]);
-
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&program_)
-                             .withMaximumNumColumns (folders.isEmpty() ? 2 : 1));
     }
 
     Session& session_;
@@ -543,12 +787,14 @@ private:
     IconButton power_ { "Bypass", icons::Kind::power, true };
     IconButton left_ { "Move left", icons::Kind::left }, right_ { "Move right", icons::Kind::right },
                remove_ { "Remove", icons::Kind::close };
-    juce::TextButton edit_ { juce::String::fromUTF8 ("전체") };
+    juce::TextButton edit_ { juce::String::fromUTF8 ("편집") };
     juce::TextButton native_ { juce::String::fromUTF8 ("화면") };
     juce::TextButton program_;
 };
 
-/** Plug-ins 영역: 선택한 트랙의 악기 + 이펙트 타일을 가로로 늘어놓고, 끝에 '이펙트 추가'. */
+/** Plug-ins 영역: 선택한 트랙의 악기 + 이펙트 타일을 가로로 늘어놓고, 끝에 '이펙트 추가'.
+    타일에서 플러그인을 열면 이 영역 안에 그 플러그인 화면이 붙어서 뜬다 (Logic for iPad처럼).
+    위의 트랙·재생은 그대로 쓸 수 있고, 크게 보기를 누르면 아래 영역이 커진다. */
 class PluginsArea : public juce::Component, private Session::Listener, private juce::Timer
 {
 public:
@@ -566,10 +812,18 @@ public:
         startTimerHz (4);
     }
 
-    ~PluginsArea() override { session_.removeListener (this); }
+    ~PluginsArea() override
+    {
+        closeDetail();
+        session_.removeListener (this);
+    }
 
-    /** 범용 편집 창을 어디에 띄울지 (보통 MainComponent). */
-    std::function<void (std::unique_ptr<juce::Component>)> onShowOverlay;
+    /** 플러그인 화면을 열거나 닫았을 때 (MainComponent가 아래 영역 크기·화면 그리기 방식을 맞춘다). */
+    std::function<void (bool opened)> onDetailChanged;
+    /** 자체 화면을 만들기 직전 (MainComponent가 OpenGL 그리기를 잠깐 내려놓는다). */
+    std::function<void()> onBeforeNativeEditor;
+    /** 크게 보기 단추. */
+    std::function<void()> onToggleMaximize;
 
     void showAddMenu()
     {
@@ -594,16 +848,46 @@ public:
         for (const auto& cat : order)
             menu.addSubMenu (cat, byCategory[cat]);
 
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add_));
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add_).withStandardItemHeight (40));
     }
 
     int numTiles() const { return tiles_.size(); }
     PluginTile* tile (int i) { return tiles_[i]; }
+    PluginDetailView* detail() { return detail_.get(); }
+
+    /** 붙여 띄운 플러그인 자체 화면이 OpenGL로 그리는지 (보이든 안 보이든). */
+    bool hasOpenGLEditor() { return detail_ != nullptr && detail_->editorUsesOpenGL(); }
+
+    /** 그 화면이 지금 보이고 있는지 (덮인 것도 아니고). */
+    bool showsOpenGLEditor()
+    {
+        if (! hasOpenGLEditor() || covered_)
+            return false;
+        for (juce::Component* c = detail_->nativeHolder(); c != nullptr; c = c->getParentComponent())
+            if (! c->isVisible())
+                return false;
+        return true;
+    }
+
+    void setMaximized (bool m)
+    {
+        maximized_ = m;
+        if (detail_ != nullptr)
+            detail_->setMaximized (m);
+    }
+
+    /** 다른 창이 이 영역을 덮을 때 자체 화면을 숨긴다. */
+    void setNativeEditorCovered (bool covered)
+    {
+        covered_ = covered;
+        if (detail_ != nullptr)
+            detail_->setBodyHidden (covered);
+    }
 
     void paint (juce::Graphics& g) override
     {
         g.fillAll (theme::background);
-        if (session_.selectedTrack() == nullptr)
+        if (detail_ == nullptr && session_.selectedTrack() == nullptr)
         {
             g.setColour (theme::textDim);
             g.setFont (theme::font (15.0f));
@@ -615,9 +899,77 @@ public:
     {
         viewport_.setBounds (getLocalBounds().reduced (8, 8));
         layoutTiles();
+        if (detail_ != nullptr)
+            detail_->setBounds (getLocalBounds());
+    }
+
+    /** 플러그인 화면을 이 영역 안에 연다. native면 플러그인 자체 화면, 없거나 false면 파라미터 목록. */
+    void openEditor (te::EditItemID trackId, te::EditItemID pluginId, bool native)
+    {
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId));
+        auto* p = t != nullptr ? findPlugin (*t, pluginId) : nullptr;
+        if (p == nullptr)
+            return;
+
+        if (native)
+        {
+            // 브리지 너머의 플러그인은 브리지 프로세스가 자기 창으로 띄운다 (Wine 창 등).
+            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p))
+                if (auto* bridged = dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()))
+                    if (bridged->showRemoteEditor())
+                        return;
+        }
+
+        // 자체 화면은 하나만 만들 수 있는 플러그인이 있으므로 먼저 닫는다.
+        closeDetail (false);
+
+        EditorPtr editor;
+        if (native && hasNativeEditor (*p))
+        {
+            if (onBeforeNativeEditor != nullptr)
+                onBeforeNativeEditor();
+            editor = createNativeEditor (*p);
+        }
+
+        detail_ = std::make_unique<PluginDetailView> (session_, *t, *p, std::move (editor));
+        detail_->onBack = [this] { closeDetailAsync(); };
+        detail_->onToggleMaximize = [this] { if (onToggleMaximize) onToggleMaximize(); };
+        detail_->onSwitchMode = [this, trackId, pluginId] (bool toNative)
+        {
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PluginsArea> (this), trackId, pluginId, toNative]
+                                             { if (safe) safe->openEditor (trackId, pluginId, toNative); });
+        };
+        detail_->setMaximized (maximized_);
+        addAndMakeVisible (*detail_);
+        detail_->setBounds (getLocalBounds());
+        detail_->setBodyHidden (covered_);
+        viewport_.setVisible (false);
+
+        if (onDetailChanged != nullptr)
+            onDetailChanged (true);
+    }
+
+    void closeDetail (bool notify = true)
+    {
+        if (detail_ == nullptr)
+            return;
+
+        detail_.reset();
+        viewport_.setVisible (true);
+        rebuildIfNeeded();
+        repaint();
+
+        if (notify && onDetailChanged != nullptr)
+            onDetailChanged (false);
     }
 
 private:
+    void closeDetailAsync()
+    {
+        // 단추 콜백 안에서 그 단추를 가진 화면을 지우지 않도록 한 박자 늦춘다
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PluginsArea> (this)] { if (safe) safe->closeDetail(); });
+    }
+
     void layoutTiles()
     {
         const auto h = juce::jmax (150, viewport_.getHeight() - viewport_.getScrollBarThickness());
@@ -628,15 +980,26 @@ private:
             t->setBounds (x, 0, w, h);
             x += w + 6;
         }
-        add_.setBounds (x + 4, 8, 96, juce::jmin (h - 16, 120));
-        content_.setSize (juce::jmax (viewport_.getWidth(), x + 110), h);
+        add_.setBounds (x + 4, 8, 110, juce::jmin (h - 16, 120));
+        content_.setSize (juce::jmax (viewport_.getWidth(), x + 124), h);
     }
 
-    static int tileWidth (int height) { return juce::jlimit (170, 230, height); }
+    static int tileWidth (int height) { return juce::jlimit (190, 250, height); }
 
     void selectionChanged() override { rebuildIfNeeded(); }
-    void editReplaced() override { rebuild(); }
-    void timerCallback() override { rebuildIfNeeded(); }
+    void editReplaced() override { closeDetail(); rebuild(); }
+
+    void timerCallback() override
+    {
+        // 열린 화면의 플러그인이 지워졌거나(되돌리기 등) 다른 트랙을 골랐으면 목록으로 돌아간다
+        if (detail_ != nullptr)
+        {
+            auto* sel = session_.selectedTrack();
+            if (! detail_->pluginStillExists() || sel == nullptr || sel->itemID != detail_->trackId())
+                closeDetail();
+        }
+        rebuildIfNeeded();
+    }
 
     juce::Array<te::EditItemID> currentIds() const
     {
@@ -654,6 +1017,13 @@ private:
 
     void rebuildIfNeeded()
     {
+        if (detail_ != nullptr)
+        {
+            auto* sel = session_.selectedTrack();
+            if (sel == nullptr || sel->itemID != detail_->trackId())
+                closeDetail();
+        }
+
         if (currentIds() != shownIds_)
             rebuild();
     }
@@ -686,43 +1056,14 @@ private:
         repaint();
     }
 
-public:
-    /** 플러그인 편집 창을 연다. native면 플러그인 자체 화면, 없으면 범용 창. */
-    void openEditor (te::EditItemID trackId, te::EditItemID pluginId, bool native)
-    {
-        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId));
-        auto* p = t != nullptr ? findPlugin (*t, pluginId) : nullptr;
-        if (p == nullptr || onShowOverlay == nullptr)
-            return;
-
-        if (native)
-        {
-            // 브리지 너머의 플러그인은 브리지 프로세스가 자기 창으로 띄운다 (Wine 창 등).
-            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p))
-                if (auto* bridged = dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()))
-                    if (bridged->showRemoteEditor())
-                        return;
-
-            // 이미 떠 있는 화면을 먼저 닫아야 새로 만들 수 있다.
-            onShowOverlay (nullptr);
-            if (auto editor = createNativeEditor (*p))
-            {
-                onShowOverlay (std::make_unique<NativePluginEditor> (*p, std::move (editor), t->getColour()));
-                return;
-            }
-        }
-
-        onShowOverlay (std::make_unique<GenericPluginEditor> (*p, t->getColour()));
-    }
-
-private:
-
     Session& session_;
     juce::Viewport viewport_;
     juce::Component content_;
     juce::OwnedArray<PluginTile> tiles_;
     juce::TextButton add_ { juce::String::fromUTF8 ("+ 이펙트") };
     juce::Array<te::EditItemID> shownIds_;
+    std::unique_ptr<PluginDetailView> detail_;
+    bool maximized_ = false, covered_ = false;
 };
 
 } // namespace pd

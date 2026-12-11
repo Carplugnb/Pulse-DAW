@@ -14,8 +14,13 @@ public:
     void setLevel (float db)
     {
         const auto decayed = shown_ - 1.2f; // 프레임당 dB 감소
+        const auto before = shown_;
         shown_ = juce::jmax (db, decayed, -60.0f);
-        repaint();
+
+        // 보이는 막대 높이가 바뀔 때만 다시 그린다 (조용할 땐 그리지 않는다)
+        const auto px = [this] (float v) { return juce::roundToInt (juce::jlimit (0.0f, 1.0f, (v + 60.0f) / 66.0f) * (float) getHeight()); };
+        if (px (before) != px (shown_) || (before > -0.1f) != (shown_ > -0.1f))
+            repaint();
     }
 
     void paint (juce::Graphics& g) override
@@ -60,6 +65,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
 
 private:
+    juce::String lastState_;
     Session& session_;
     const te::EditItemID id_;
     const bool master_;
@@ -98,7 +104,7 @@ private:
     juce::Array<te::EditItemID> ids_;
     int tick_ = 0;
 
-    static constexpr int stripWidth = 92;
+    static constexpr int stripWidth = 100;
 };
 
 } // namespace pd

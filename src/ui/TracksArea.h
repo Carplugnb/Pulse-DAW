@@ -67,7 +67,7 @@ public:
     }
 
     /** 폰 가로처럼 낮으면 메뉴 막대를 얇게. */
-    static int barHeightFor (int areaHeight) { return areaHeight < 260 ? 38 : 46; }
+    static int barHeightFor (int areaHeight) { return areaHeight < 260 ? 40 : 50; }
 
 private:
     ArrangeView arrange_;

@@ -103,7 +103,7 @@ public:
         title_.setVisible (bar.getWidth() > 80);
     }
 
-    static int barHeightFor (int panelHeight) { return panelHeight < 260 ? 40 : 46; }
+    static int barHeightFor (int panelHeight) { return panelHeight < 260 ? 40 : 50; }
 
 private:
     void selectionChanged() override

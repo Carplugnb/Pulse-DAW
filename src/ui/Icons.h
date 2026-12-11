@@ -10,7 +10,7 @@ namespace pd
     좌표는 0~1 사각형 기준이고 그릴 때 버튼 크기에 맞춰 늘린다. */
 namespace icons
 {
-    enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind };
+    enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back };
 
     inline juce::Path make (Kind kind)
     {
@@ -164,6 +164,42 @@ namespace icons
                 p.addRoundedRectangle (0.22f, 0.24f, 0.08f, 0.52f, 0.02f);
                 p.addTriangle (0.74f, 0.24f, 0.74f, 0.76f, 0.34f, 0.5f);
                 break;
+            case Kind::expand:   // 바깥 모서리로 벌어지는 화살표 두 개 (크게 보기)
+            case Kind::collapse: // 안으로 모이는 화살표 두 개 (원래 크기)
+            {
+                juce::Path s;
+                const auto out = kind == Kind::expand;
+                const auto corner = [&] (float cx, float cy, float dx, float dy)
+                {
+                    // 모서리 꺾쇠: (cx,cy)가 꺾이는 점, dx·dy는 팔 방향
+                    s.startNewSubPath (cx + dx * 0.22f, cy);
+                    s.lineTo (cx, cy);
+                    s.lineTo (cx, cy + dy * 0.22f);
+                };
+                if (out)
+                {
+                    corner (0.2f, 0.2f, 1.0f, 1.0f);
+                    corner (0.8f, 0.8f, -1.0f, -1.0f);
+                    s.startNewSubPath (0.22f, 0.22f); s.lineTo (0.42f, 0.42f);
+                    s.startNewSubPath (0.78f, 0.78f); s.lineTo (0.58f, 0.58f);
+                }
+                else
+                {
+                    corner (0.44f, 0.44f, -1.0f, -1.0f);
+                    corner (0.56f, 0.56f, 1.0f, 1.0f);
+                    s.startNewSubPath (0.2f, 0.2f); s.lineTo (0.42f, 0.42f);
+                    s.startNewSubPath (0.8f, 0.8f); s.lineTo (0.58f, 0.58f);
+                }
+                juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                break;
+            }
+            case Kind::back: // < 꺾쇠
+            {
+                juce::Path s;
+                s.startNewSubPath (0.62f, 0.2f); s.lineTo (0.34f, 0.5f); s.lineTo (0.62f, 0.8f);
+                juce::PathStrokeType (0.11f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                break;
+            }
         }
         return p;
     }

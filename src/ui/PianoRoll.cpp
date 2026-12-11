@@ -528,7 +528,8 @@ void PianoRoll::pointerDown (const PointerEvent& ev)
 
         case Mode::trim:
         case Mode::velocity:
-            if (ev.kind != PointerKind::touch && (ev.clicks >= 2 || ev.mods.isCommandDown()))
+            // 빈 곳 더블클릭·두 번 톡 = 음 넣기 (손가락도 같음)
+            if (ev.clicks >= 2 || (ev.kind != PointerKind::touch && ev.mods.isCommandDown()))
             {
                 selection_.clear();
                 addAndStretch();
@@ -875,8 +876,20 @@ void PianoRoll::timerCallback()
     const auto pos = localPlayhead();
     if (! juce::approximatelyEqual (pos, lastPlayhead_))
     {
+        // 재생 위치 줄만 다시 그린다 (전체를 다시 그리면 안드로이드에서 터치가 굼떠진다).
+        const auto strip = [this] (double beat)
+        {
+            return juce::Rectangle<float> (beatToX (beat) - 8.0f, 0.0f, 16.0f, (float) getHeight()).getSmallestIntegerContainer();
+        };
+        const auto a = strip (lastPlayhead_), b = strip (pos);
         lastPlayhead_ = pos;
-        repaint();
+        if (a.intersects (b) || a.getUnion (b).getWidth() < 80)
+            repaint (a.getUnion (b));
+        else
+        {
+            repaint (a);
+            repaint (b);
+        }
     }
 }
 

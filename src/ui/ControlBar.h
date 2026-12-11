@@ -97,6 +97,10 @@ public:
         rewind_.onClick = [this] { session_.seek (0.0); };
         settings_.onClick = [this] { if (onSettings) onSettings(); };
 
+        // 재생·정지는 손가락이 닿는 순간 반응해야 박자를 맞출 수 있다
+        for (auto* b : { &rewind_, &stop_, &play_ })
+            b->setTriggeredOnMouseDown (true);
+
         play_.setTintOnly (true);
         cycle_.setOnColours (theme::yellow, theme::onSelected);
         menu_.setTooltip (juce::String::fromUTF8 ("프로젝트 (Ctrl+O)"));
@@ -107,12 +111,13 @@ public:
         play_.setTooltip (juce::String::fromUTF8 ("재생 (Space)"));
         cycle_.setTooltip (juce::String::fromUTF8 ("루프 (C)"));
         click_.setTooltip (juce::String::fromUTF8 ("메트로놈 (K)"));
-        settings_.setTooltip (juce::String::fromUTF8 ("오디오 설정"));
+        settings_.setTooltip (juce::String::fromUTF8 ("설정"));
 
         startTimerHz (20);
     }
 
     std::function<void()> onSettings;
+    juce::Component& settingsButton() { return settings_; }
 
     /** 폰 세로 화면처럼 좁으면 두 줄, 폰 가로처럼 낮으면 얇게. */
     static int heightFor (int width, int height)
@@ -201,7 +206,7 @@ private:
 
     void connect (IconButton& b, Action a)
     {
-        b.onClick = [this, a] { target_.perform (a); };
+        b.onClick = [this, a] { target_.perform (a); timerCallback(); }; // 상태(재생 아이콘 등)를 바로 보여 준다
     }
 
     void timerCallback() override

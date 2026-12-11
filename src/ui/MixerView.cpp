@@ -15,6 +15,8 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
     fader_.setTextValueSuffix (" dB");
     fader_.setNumDecimalPlacesToDisplay (1);
     fader_.setWantsKeyboardFocus (false);
+    fader_.setViewportIgnoreDragFlag (true);
+    fader_.setSliderSnapsToMousePosition (false); // 페이더를 끌 때 믹서가 옆으로 밀리지 않게
 
     fader_.onDragStart = [f = faderFirst_] { *f = true; };
     fader_.onDragEnd = [f = faderFirst_] { *f = true; };
@@ -36,6 +38,7 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
 
     addAndMakeVisible (pan_);
     pan_.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    pan_.setViewportIgnoreDragFlag (true);
     pan_.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     pan_.setRange (-1.0, 1.0, 0.01);
     pan_.setDoubleClickReturnValue (true, 0.0);
@@ -106,19 +109,28 @@ void ChannelStrip::refresh()
         p = session_.pan (*tr);
         mute_.setToggleState (tr->isMuted (false), juce::dontSendNotification);
         solo_.setToggleState (tr->isSolo (false), juce::dontSendNotification);
-        fader_.setColour (juce::Slider::trackColourId, theme::textDim);
+        if (fader_.findColour (juce::Slider::trackColourId) != theme::textDim)
+            fader_.setColour (juce::Slider::trackColourId, theme::textDim);
     }
     else
     {
         return;
     }
 
-    if (! fader_.isMouseButtonDown())
+    // 값이 바뀐 것만 고친다. 그대로면 아무것도 다시 그리지 않는다 (주기적으로 불리므로).
+    if (! fader_.isMouseButtonDown() && std::abs (fader_.getValue() - db) > 1.0e-3)
         fader_.setValue (db, juce::dontSendNotification);
-    if (! pan_.isMouseButtonDown())
+    if (! pan_.isMouseButtonDown() && std::abs (pan_.getValue() - p) > 1.0e-4)
         pan_.setValue (p, juce::dontSendNotification);
 
-    repaint();
+    auto* t = track();
+    const auto state = juce::String (t != nullptr ? t->getName() : juce::String()) + juce::String ((int) (t != nullptr && session_.selectedTrack() == t))
+                       + (t != nullptr ? t->getColour().toString() : juce::String());
+    if (state != lastState_)
+    {
+        lastState_ = state;
+        repaint();
+    }
 }
 
 void ChannelStrip::updateMeter()
@@ -157,9 +169,9 @@ void ChannelStrip::resized()
 
     if (! master_)
     {
-        auto buttons = r.removeFromTop (28);
-        mute_.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (2, 0));
-        solo_.setBounds (buttons.reduced (2, 0));
+        auto buttons = r.removeFromTop (36);
+        mute_.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1, 0));
+        solo_.setBounds (buttons.reduced (1, 0));
         r.removeFromTop (6);
     }
 

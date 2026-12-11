@@ -33,6 +33,19 @@ inline int runUiTest (const juce::File& outDir)
         check.note ("snapshot " + file.getFileName());
     };
 
+    /** 창이 화면에 올라가 있지 않아도 (시험) 보이는지: 자기와 조상이 모두 보이면 참. */
+    const auto visibleIn = [&] (juce::Component& c)
+    {
+        for (auto* p = &c; p != nullptr; p = p->getParentComponent())
+        {
+            if (! p->isVisible())
+                return false;
+            if (p == main.get())
+                return true;
+        }
+        return false;
+    };
+
     using K = PointerKind;
     const auto ev = [] (juce::Point<float> p, K kind, int clicks = 1, juce::ModifierKeys mods = {})
     {
@@ -162,6 +175,10 @@ inline int runUiTest (const juce::File& outDir)
 
         tap (roll.pointer(), roll.pointFor (2.3, 66), K::mouse, 2);
         check (seq.getNumNotes() == before + 1, "double-click adds a note in Trim mode");
+        tap (roll.pointer(), roll.pointFor (6.3, 50), K::touch, 2);
+        check (seq.getNumNotes() == before + 2, "double-tap with a finger adds a note too");
+        main->perform (Action::undo);
+        check (seq.getNumNotes() == before + 1, "undo removes the double-tapped note");
 
         dragPath (roll.pointer(), roll.pointFor (2.3, 66), roll.pointFor (3.3, 68), K::mouse);
         bool moved = false;
@@ -300,10 +317,15 @@ inline int runUiTest (const juce::File& outDir)
 
         if (auto* t = plugins.tile (0))
         {
-            main->showOverlay (std::make_unique<GenericPluginEditor> (*t->plugin(), tracks[1]->getColour()));
-            check (main->overlay() != nullptr, "full parameter editor opens over the screen");
+            plugins.openEditor (tracks[1]->itemID, t->pluginId(), false);
+            pump (200);
+            auto* d = plugins.detail();
+            check (d != nullptr && d->parameterView() != nullptr && d->parameterView()->numRows() > 3 && visibleIn (*d)
+                       && visibleIn (main->arrange()),
+                   "parameter view opens inside the plug-ins area (tracks stay visible)");
+            check (main->overlay() == nullptr, "no window covers the screen for a plug-in");
             snapshot ("04-desktop-plugin-editor");
-            check (main->backPressed() && main->overlay() == nullptr, "back closes the parameter editor");
+            check (main->backPressed() && plugins.detail() == nullptr, "back returns to the plug-in tiles");
         }
 
         // 내장 오픈소스 신스 (Dexed): 브라우저에서 트랙 추가 → 타일의 프로그램·자체 화면
@@ -337,17 +359,41 @@ inline int runUiTest (const juce::File& outDir)
             if (tile != nullptr)
             {
                 tile->nativeButton().onClick();
-                pump (300);
-                auto* native = dynamic_cast<NativePluginEditor*> (main->overlay());
-                check (native != nullptr && main->getLocalBounds().contains (native->editor().getScreenBounds()
-                                                                                .translated (-main->getScreenX(), -main->getScreenY())),
-                       "Dexed's own screen opens and fits the window");
+                pump (400);
+                auto* d = plugins.detail();
+                auto* holder = d != nullptr ? d->nativeHolder() : nullptr;
+                const auto shown = holder != nullptr ? holder->getLocalArea (&holder->editor(), holder->editor().getLocalBounds()) : juce::Rectangle<int>();
+                check (holder != nullptr && holder->getLocalBounds().expanded (1).contains (shown) && visibleIn (main->arrange())
+                           && main->overlay() == nullptr,
+                       "Dexed's own screen opens inside the plug-ins area and fits it (x" + juce::String (holder != nullptr ? holder->scale() : 0.0f, 2) + ")");
+                check (d != nullptr && d->programButton().getButtonText().startsWith ("01"), "the embedded view shows the preset");
                 snapshot ("04c-desktop-dexed-screen");
-                check (main->backPressed() && main->overlay() == nullptr, "back closes Dexed's screen");
+
+                if (d != nullptr)
+                {
+                    const auto before = holder->scale();
+                    d->maximizeButton().onClick();
+                    pump (400);
+                    check (main->isMaximized() && plugins.detail()->nativeHolder()->scale() > before + 0.05f,
+                           "maximize makes the plug-in screen bigger (x" + juce::String (plugins.detail()->nativeHolder()->scale(), 2) + ")");
+                    snapshot ("04c2-desktop-dexed-maximized");
+                    plugins.detail()->maximizeButton().onClick();
+                    pump (200);
+                    check (! main->isMaximized(), "maximize toggles back");
+                }
+
+                check (main->backPressed() && plugins.detail() == nullptr, "back closes Dexed's screen");
+                tile = plugins.tile (0);
                 tile->nativeButton().onClick();
                 pump (100);
-                check (dynamic_cast<NativePluginEditor*> (main->overlay()) != nullptr, "Dexed's screen opens again");
-                main->showOverlay (nullptr);
+                check (plugins.detail() != nullptr && plugins.detail()->nativeHolder() != nullptr, "Dexed's screen opens again");
+                plugins.detail()->modeButton().onClick();
+                pump (200);
+                check (plugins.detail() != nullptr && plugins.detail()->parameterView() != nullptr, "switch to the parameter list");
+                plugins.detail()->modeButton().onClick();
+                pump (200);
+                check (plugins.detail() != nullptr && plugins.detail()->nativeHolder() != nullptr, "and back to Dexed's own screen");
+                plugins.closeDetail();
             }
         }
 
@@ -363,9 +409,9 @@ inline int runUiTest (const juce::File& outDir)
             {
                 tile->nativeButton().onClick();
                 pump (400);
-                check (dynamic_cast<NativePluginEditor*> (main->overlay()) != nullptr, "OB-Xf's own screen opens");
+                check (plugins.detail() != nullptr && plugins.detail()->nativeHolder() != nullptr, "OB-Xf's own screen opens in the plug-ins area");
                 snapshot ("04e-desktop-obxf-screen");
-                main->showOverlay (nullptr);
+                plugins.closeDetail();
             }
             if (t != nullptr)
                 session.deleteTrack (*t);
@@ -385,14 +431,43 @@ inline int runUiTest (const juce::File& outDir)
             {
                 if (auto* inst = session.instrumentOf (*t))
                     session.setProgram (*inst, 4); // Pluck
+                const auto gpuTest = juce::SystemStats::getEnvironmentVariable ("POCKETDAW_GPU_UI", {}) == "1";
+                const auto grabScreen = [&] (const juce::String& name)
+                {
+                   #if JUCE_LINUX
+                    if (juce::File ("/usr/bin/import").existsAsFile())
+                    {
+                        juce::ChildProcess grab;
+                        if (grab.start (juce::StringArray { "/usr/bin/import", "-window", "root", outDir.getChildFile (name + ".png").getFullPathName() }))
+                            grab.waitForProcessToFinish (20000);
+                    }
+                   #endif
+                };
                #if JUCE_LINUX
                 // OpenGL 화면은 실제 창에서만 그려지므로 잠깐 화면에 올린다
                 main->setTopLeftPosition (0, 0);
                 main->addToDesktop (0);
+                pump (600);
+                if (gpuTest)
+                {
+                    check (main->isRenderingWithGpu(), "GPU drawing is on while no OpenGL plug-in screen is shown");
+                    grabScreen ("04g-gpu-app-before-vial-x11");
+                }
                #endif
                 tile->nativeButton().onClick();
                 pump (1500);
-                check (dynamic_cast<NativePluginEditor*> (main->overlay()) != nullptr, "Vial's own screen opens");
+                if (gpuTest)
+                    check (! main->isRenderingWithGpu(), "GPU drawing is dropped while Vial's OpenGL screen is shown");
+                auto* d = plugins.detail();
+                check (d != nullptr && d->nativeHolder() != nullptr && visibleIn (main->arrange()),
+                       "Vial's own screen opens in the plug-ins area under the tracks");
+                check (d != nullptr && plugins.showsOpenGLEditor(), "Vial is detected as an OpenGL screen (app drops GPU drawing meanwhile)");
+                check (d != nullptr && d->programButton().getButtonText() == "Pluck", "embedded Vial shows its preset");
+                if (d != nullptr)
+                {
+                    d->maximizeButton().onClick();
+                    pump (800);
+                }
                 snapshot ("04f-desktop-vial-screen");
                #if JUCE_LINUX
                 if (juce::File ("/usr/bin/import").existsAsFile())
@@ -402,10 +477,30 @@ inline int runUiTest (const juce::File& outDir)
                                                         outDir.getChildFile ("04f-desktop-vial-screen-x11.png").getFullPathName() }))
                         grab.waitForProcessToFinish (20000);
                 }
+                // 프로젝트 목록 같은 창이 덮으면 OpenGL 화면을 숨긴다
+                main->perform (Action::showProjects);
+                pump (100);
+                check (plugins.detail() != nullptr && ! plugins.detail()->nativeHolder()->isVisible(), "covering window hides the embedded OpenGL screen");
+                main->backPressed();
+                pump (100);
+                check (plugins.detail() != nullptr && plugins.detail()->nativeHolder()->isVisible(), "and shows it again when closed");
                 main->removeFromDesktop();
                #endif
-                main->showOverlay (nullptr);
-                pump (200);
+                if (main->isMaximized())
+                    main->toggleMaximized();
+                plugins.closeDetail();
+                pump (600);
+                if (gpuTest)
+                {
+                   #if JUCE_LINUX
+                    main->setTopLeftPosition (0, 0);
+                    main->addToDesktop (0);
+                    pump (600);
+                    check (main->isRenderingWithGpu(), "GPU drawing comes back after Vial's screen closes");
+                    grabScreen ("04h-gpu-app-after-vial-x11");
+                    main->removeFromDesktop();
+                   #endif
+                }
             }
             if (t != nullptr)
                 session.deleteTrack (*t);
@@ -488,12 +583,35 @@ inline int runUiTest (const juce::File& outDir)
     //==========================================================================
     // 화면 크기별 배치
     struct Size { const char* name; int w, h; MainComponent::Panel panel; MainComponent::Side side; };
-    const Size sizes[] = { { "08-tablet-landscape", 1194, 834, MainComponent::Panel::editor, MainComponent::Side::browser },
-                           { "09-tablet-portrait", 834, 1194, MainComponent::Panel::plugins, MainComponent::Side::none },
+    // 안드로이드 태블릿은 대부분 16:10 (갤럭시 탭 S 시리즈 1280x800dp 안팎, 큰 것 1480x925 등)
+    const Size sizes[] = { { "08-tablet-landscape", 1280, 800, MainComponent::Panel::editor, MainComponent::Side::browser },
+                           { "08b-tablet-landscape-mixer", 1280, 800, MainComponent::Panel::mixer, MainComponent::Side::none },
+                           { "08c-tablet-large-landscape", 1480, 925, MainComponent::Panel::plugins, MainComponent::Side::inspector },
+                           { "09-tablet-portrait", 800, 1280, MainComponent::Panel::editor, MainComponent::Side::none },
+                           { "09b-tablet-portrait-plugins", 800, 1280, MainComponent::Panel::plugins, MainComponent::Side::none },
                            { "10-phone-portrait", 412, 915, MainComponent::Panel::editor, MainComponent::Side::none },
                            { "11-phone-landscape", 915, 412, MainComponent::Panel::editor, MainComponent::Side::none },
                            { "12-phone-browser", 412, 915, MainComponent::Panel::none, MainComponent::Side::browser },
                            { "13-phone-plugins", 412, 915, MainComponent::Panel::plugins, MainComponent::Side::none } };
+
+    // 트랙 헤더를 손가락으로 위아래로 밀면 트랙 목록이 스크롤되고, 그때는 트랙 선택이 바뀌지 않는다
+    {
+        main->setSize (1280, 560);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (120);
+        auto& arr = main->arrange();
+        if (auto* h = arr.header (0))
+        {
+            session.select (session.tracks()[1], nullptr);
+            const auto top0 = arr.trackTopForTest (0);
+            const auto start = juce::Point<float> (40.0f, (float) h->getHeight() - 10.0f);
+            dragPath (h->pointer(), start, start.translated (0.0f, -60.0f), K::touch);
+            pump (50);
+            check (arr.trackTopForTest (0) < top0 - 20.0f && session.selectedTrack() == session.tracks()[1],
+                   "dragging a track header scrolls the tracks (" + juce::String (top0) + " -> " + juce::String (arr.trackTopForTest (0)) + ")");
+            dragPath (h->pointer(), start, start.translated (0.0f, 80.0f), K::touch);
+        }
+    }
 
     const auto fitsWithoutOverlap = [] (juce::Component& parent)
     {
@@ -520,6 +638,27 @@ inline int runUiTest (const juce::File& outDir)
         pump (120);
 
         check (fitsWithoutOverlap (main->controlBar()), juce::String (s.name) + ": control bar buttons fit");
+
+        // 태블릿에서는 손가락으로 누르는 단추가 너무 작지 않아야 한다
+        if (s.w >= 760 && s.h >= 760)
+        {
+            juce::StringArray small;
+            std::function<void (juce::Component&)> scan = [&] (juce::Component& c)
+            {
+                for (auto* child : c.getChildren())
+                {
+                    if (! child->isVisible())
+                        continue;
+                    if (auto* b = dynamic_cast<juce::Button*> (child); b != nullptr && b->getWidth() > 0)
+                        if (juce::jmin (b->getWidth(), b->getHeight()) < 34)
+                            small.add ((b->getName().isNotEmpty() ? b->getName() : b->getButtonText()) + " " + juce::String (b->getWidth()) + "x" + juce::String (b->getHeight()));
+                    scan (*child);
+                }
+            };
+            scan (*main);
+            small.removeDuplicates (false);
+            check (small.isEmpty(), juce::String (s.name) + ": touch targets are at least 34px (" + small.joinIntoString (", ").substring (0, 200) + ")");
+        }
         check (fitsWithoutOverlap (main->viewBar()), juce::String (s.name) + ": view bar buttons fit");
         if (s.panel == MainComponent::Panel::editor)
         {
@@ -545,14 +684,13 @@ inline int runUiTest (const juce::File& outDir)
         if (auto* tile = main->pluginsArea().tile (0))
         {
             tile->nativeButton().onClick();
-            pump (200);
-            auto* native = dynamic_cast<NativePluginEditor*> (main->overlay());
-            const auto shown = native != nullptr ? native->editor().getScreenBounds().translated (-main->getScreenX(), -main->getScreenY())
-                                                 : juce::Rectangle<int>();
-            check (native != nullptr && native->scale() < 1.0f && main->getLocalBounds().contains (shown),
-                   "phone landscape: Dexed's screen is scaled down to fit (x" + juce::String (native != nullptr ? native->scale() : 0.0f, 2) + ")");
+            pump (300);
+            auto* holder = main->pluginsArea().detail() != nullptr ? main->pluginsArea().detail()->nativeHolder() : nullptr;
+            const auto shown = holder != nullptr ? holder->getLocalArea (&holder->editor(), holder->editor().getLocalBounds()) : juce::Rectangle<int>();
+            check (holder != nullptr && holder->scale() < 1.0f && holder->getLocalBounds().expanded (1).contains (shown),
+                   "phone landscape: Dexed's screen is scaled down to fit (x" + juce::String (holder != nullptr ? holder->scale() : 0.0f, 2) + ")");
             snapshot ("14-phone-dexed-screen");
-            main->showOverlay (nullptr);
+            main->pluginsArea().closeDetail();
         }
     }
 

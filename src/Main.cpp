@@ -1,5 +1,6 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "engine/Session.h"
+#include "tests/PaintBench.h"
 #include "tests/SelfTest.h"
 #include "tests/UiTest.h"
 #include "ui/MainComponent.h"
@@ -48,6 +49,13 @@ public:
         if (commandLine.contains ("--selftest"))
         {
             setApplicationReturnValue (runSelfTest());
+            quit();
+            return;
+        }
+
+        if (commandLine.contains ("--paintbench"))
+        {
+            setApplicationReturnValue (runPaintBench());
             quit();
             return;
         }
