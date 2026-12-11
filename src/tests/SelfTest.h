@@ -279,6 +279,67 @@ inline int runSelfTest()
             session.undoManager().clearUndoHistory();
         }
 
+        // 내장 웨이브테이블 신스 Vial: 기본 프리셋, 소리, 프리셋마다 다른 소리, 상태 저장, 자체 화면
+        {
+            auto* t = session.addBuiltInTrack ("vial");
+            auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
+            if (check (inst != nullptr && builtInIdOf (*inst) == "vial" && session.instrumentLabel (*t) == "Vial", "Vial track is created"))
+            {
+                const auto programs = session.programNames (*inst);
+                check (programs.size() >= 6 && programs[0] == "PocketDAW / Init",
+                       "Vial lists its built-in presets (" + juce::String (programs.size()) + ")");
+                check (session.currentProgram (*inst) == 0, "Vial starts on Init");
+                check (inst->getAutomatableParameters().size() > 100,
+                       "Vial parameters are visible to the engine (" + juce::String (inst->getAutomatableParameters().size()) + ")");
+
+                auto* clip = session.createClip (*t, 0.0, 4.0);
+                for (int i = 0; i < 4; ++i)
+                    clip->getSequence().addNote (48 + i * 4, beatPos (i * 1.0), beatLen (0.8), 110, 0, nullptr);
+                session.setSolo (*t, true);
+                session.setLoopRange (0.0, 4.0);
+
+                const auto a = test::renderToBuffer (session, sr, true);
+                const auto peakA = a.getNumSamples() > 0 ? a.getMagnitude (0, a.getNumSamples()) : 0.0f;
+                check (std::isfinite (peakA) && test::rms (a) > 0.002f && peakA < 2.0f,
+                       "Vial plays notes (rms " + juce::String (test::rms (a), 4) + ", peak " + juce::String (peakA, 3) + ")");
+
+                juce::Array<float> levels;
+                for (int p = 1; p < juce::jmin (6, programs.size()); ++p)
+                {
+                    session.setProgram (*inst, p);
+                    const auto b = test::renderToBuffer (session, sr, true);
+                    const auto peakB = b.getNumSamples() > 0 ? b.getMagnitude (0, b.getNumSamples()) : 0.0f;
+                    check (session.currentProgram (*inst) == p && std::isfinite (peakB) && test::rms (b) > 0.001f && peakB < 2.0f
+                               && std::abs (test::rms (a) - test::rms (b)) > 1.0e-4f,
+                           "Vial preset " + programs[p] + " sounds (rms " + juce::String (test::rms (b), 4) + ")");
+                }
+
+                // 상태(프리셋 이름 포함)가 플러그인 상태로 저장되고 되돌아오는지
+                session.setProgram (*inst, 4);
+                if (auto* ext = dynamic_cast<te::ExternalPlugin*> (inst))
+                {
+                    juce::MemoryBlock state;
+                    ext->getAudioPluginInstance()->getStateInformation (state);
+                    session.setProgram (*inst, 0);
+                    ext->getAudioPluginInstance()->setStateInformation (state.getData(), (int) state.getSize());
+                    check (session.currentProgram (*inst) == 4, "Vial state restores its preset (" + juce::String (session.currentProgram (*inst)) + ")");
+                }
+
+                if (auto* wrapped = dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (inst)->getAudioPluginInstance()))
+                {
+                    auto editor = wrapped->createInnerEditor();
+                    check (editor != nullptr && editor->getWidth() > 300 && editor->getHeight() > 200, "Vial editor opens");
+                    editor.reset();
+                    editor = wrapped->createInnerEditor();
+                    check (editor != nullptr, "Vial editor can be reopened");
+                }
+
+                session.deleteTrack (*t);
+            }
+            session.setLoopRange (0.0, 16.0);
+            session.undoManager().clearUndoHistory();
+        }
+
         //======================================================================
         // 플러그인 브리지: 별도 프로세스의 VST3 (리눅스용 검사 신스 PDTestSynth)
         {

@@ -274,6 +274,8 @@ class ObxfAudioProcessor final
     void sendChangeMessageWithUndoSuppressed();
 
     bool isHostAutomatedChange{true};
+    // PocketDAW: 지연 호출이 프로세서가 지워진 뒤에 실행되지 않도록 쓰는 표식
+    std::shared_ptr<int> pocketdawAlive = std::make_shared<int>(0);
     SynthEngine synth;
     MidiMap bindings;
 

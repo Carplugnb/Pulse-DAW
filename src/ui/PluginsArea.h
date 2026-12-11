@@ -219,10 +219,26 @@ public:
 
     void resized() override
     {
-        const auto w = juce::jmax (1, editor_->getWidth()), h = juce::jmax (1, editor_->getHeight());
+        if (fitting_)
+            return;
+
+        auto w = juce::jmax (1, editor_->getWidth()), h = juce::jmax (1, editor_->getHeight());
         const auto avail = getLocalBounds().reduced (17).translated (-5, -5);
         const auto availW = avail.getWidth() - 2 * pad, availH = avail.getHeight() - headerHeight - 2 * pad;
-        scale_ = juce::jlimit (0.2f, 1.5f, juce::jmin ((float) availW / (float) w, (float) availH / (float) h));
+        const auto fitScale = [&] { return juce::jlimit (0.2f, 1.5f, juce::jmin ((float) availW / (float) w, (float) availH / (float) h)); };
+        scale_ = fitScale();
+
+        // 크기를 바꿀 수 있는 화면은 늘이거나 줄이는 대신 그 크기로 다시 그리게 한다.
+        // (OpenGL로 그리는 화면은 변환을 걸면 글자 이미지와 틀이 어긋난다 — Vial 등)
+        if (editor_->isResizable() && availW > 0 && availH > 0 && std::abs (scale_ - 1.0f) > 0.01f)
+        {
+            const juce::ScopedValueSetter<bool> guard (fitting_, true);
+            editor_->setTransform ({});
+            editor_->setBoundsConstrained ({ 0, 0, juce::roundToInt ((float) w * scale_), juce::roundToInt ((float) h * scale_) });
+            w = juce::jmax (1, editor_->getWidth());
+            h = juce::jmax (1, editor_->getHeight());
+            scale_ = juce::jmin (1.0f, fitScale()); // 최소 크기 때문에 아직 크면 남은 만큼만 줄인다
+        }
 
         const auto shownW = juce::roundToInt ((float) w * scale_), shownH = juce::roundToInt ((float) h * scale_);
         card_ = avail.withSizeKeepingCentre (juce::jmax (260, shownW + 2 * pad), shownH + headerHeight + 2 * pad);
@@ -260,6 +276,7 @@ private:
     juce::String name_;
     juce::Rectangle<int> card_;
     float scale_ = 1.0f;
+    bool fitting_ = false;
     IconButton close_ { "Close", icons::Kind::close };
 };
 

@@ -372,6 +372,46 @@ inline int runUiTest (const juce::File& outDir)
             pump (200);
         }
 
+        // Vial: 트랙 추가 → 프리셋 이름 → 자체 화면 (OpenGL로 그려서, 리눅스에서는 X 화면 캡처도 남긴다)
+        {
+            auto* t = session.addBuiltInTrack ("vial");
+            main->showPanel (MainComponent::Panel::plugins);
+            pump (400);
+            auto* tile = plugins.tile (0);
+            check (t != nullptr && tile != nullptr && tile->programButton().isVisible() && tile->nativeButton().isVisible()
+                       && tile->programButton().getButtonText().contains ("Init"),
+                   "Vial tile shows its preset and screen buttons (" + (tile != nullptr ? tile->programButton().getButtonText() : juce::String()) + ")");
+            if (tile != nullptr && t != nullptr)
+            {
+                if (auto* inst = session.instrumentOf (*t))
+                    session.setProgram (*inst, 4); // Pluck
+               #if JUCE_LINUX
+                // OpenGL 화면은 실제 창에서만 그려지므로 잠깐 화면에 올린다
+                main->setTopLeftPosition (0, 0);
+                main->addToDesktop (0);
+               #endif
+                tile->nativeButton().onClick();
+                pump (1500);
+                check (dynamic_cast<NativePluginEditor*> (main->overlay()) != nullptr, "Vial's own screen opens");
+                snapshot ("04f-desktop-vial-screen");
+               #if JUCE_LINUX
+                if (juce::File ("/usr/bin/import").existsAsFile())
+                {
+                    juce::ChildProcess grab;
+                    if (grab.start (juce::StringArray { "/usr/bin/import", "-window", "root",
+                                                        outDir.getChildFile ("04f-desktop-vial-screen-x11.png").getFullPathName() }))
+                        grab.waitForProcessToFinish (20000);
+                }
+                main->removeFromDesktop();
+               #endif
+                main->showOverlay (nullptr);
+                pump (200);
+            }
+            if (t != nullptr)
+                session.deleteTrack (*t);
+            pump (200);
+        }
+
         // 브리지: 브라우저에서 VST3 폴더 검사 → 트랙 추가 → 플러그인 창은 브리지 프로세스가 띄운다
         {
             const auto vst = test::bridgeTestPlugin();

@@ -12,7 +12,7 @@ src = root / "src"
 
 juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats", "juce_audio_processors",
                 "juce_audio_processors_headless", "juce_audio_utils", "juce_core", "juce_data_structures", "juce_dsp",
-                "juce_events", "juce_graphics", "juce_gui_basics", "juce_gui_extra", "juce_osc"]
+                "juce_events", "juce_graphics", "juce_gui_basics", "juce_gui_extra", "juce_opengl", "juce_osc"]
 tracktion_modules = ["tracktion_core", "tracktion_engine", "tracktion_graph"]
 defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "TRACKTION_AIR_WINDOWS=1", "JUCE_PLUGINHOST_VST3=0",
            # OB-Xf가 쓰는 라이브러리 설정 (OB-Xf 자체 설정은 third_party/obxf/pocketdaw/ObxfConfig.h)
@@ -28,7 +28,14 @@ header_paths = ";".join("../../" + p for p in [  # Builds/Android 기준 (Projuc
     "third_party/obxf/source/state", "third_party/obxf/gen", "third_party/obxf/libs/fmt/include",
     "third_party/obxf/libs/simde", "third_party/obxf/libs/sst-basic-blocks/include",
     "third_party/obxf/libs/sst-cpputils/include", "third_party/obxf/libs/sst-plugininfra/include",
-    "third_party/obxf/libs/sst-plugininfra/libs/strnatcmp"])
+    "third_party/obxf/libs/sst-plugininfra/libs/strnatcmp",
+    # Vial (Vital 소스): 묶음 빌드 파일(unity_build)만 컴파일하고 나머지는 이 경로들로 포함된다
+    "third_party/vital/pocketdaw/android", "third_party/vital/pocketdaw", "third_party/vital/third_party"]
+    + ["third_party/vital/source/" + d for d in [
+        "common", "common/wavetable", "interface/editor_components", "interface/editor_sections",
+        "interface/look_and_feel", "interface/wavetable", "interface/wavetable/editors", "interface/wavetable/overlays",
+        "plugin", "synthesis/synth_engine", "synthesis/effects", "synthesis/filters", "synthesis/framework",
+        "synthesis/lookups", "synthesis/modulators", "synthesis/modules", "synthesis/producers", "synthesis/utilities"]])
 
 counter = [0]
 def fid():
@@ -48,7 +55,7 @@ def group(path: pathlib.Path, depth: int, gid: str, name: str = "") -> str:
     return out
 
 x = ('<?xml version="1.0" encoding="UTF-8"?>\n\n'
-     '<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.6.0"\n'
+     '<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.7.0"\n'
      '              bundleIdentifier="com.pocketdaw.app" companyName="PocketDAW" cppLanguageStandard="20"\n'
      '              displaySplashScreen="0" jucerFormatVersion="1" binaryDataNamespace="BinaryData"\n'
      f'              defines="{"&#10;".join(defines)}">\n'
@@ -75,12 +82,22 @@ for f in ["src/cpufeatures.cpp", "src/paths_linux.cpp", "src/misc_linux.cpp", "l
     x += f'        <FILE id="{fid()}" name="{pathlib.Path(f).name}" compile="1" resource="0" file="third_party/obxf/libs/sst-plugininfra/{f}"/>\n'
 x += '      </GROUP>\n    </GROUP>\n'
 
+# 내장 악기 Vial (Vital 소스, GPLv3): 묶음 빌드 파일 + 연결 코드만 컴파일한다.
+vital = root / "third_party" / "vital"
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000C0}" name="vial">\n'
+for f in sorted((vital / "source" / "unity_build").glob("*.cpp")) + [vital / "pocketdaw" / "VialAdapter.cpp"]:
+    x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
+x += '    </GROUP>\n'
+
 x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000F0}" name="resources">\n'
 for f in sorted((root / "resources" / "fonts").glob("*.ttf")):
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="0" resource="1" file="resources/fonts/{f.name}"/>\n'
 obxf_assets = [f for f in sorted((obxf / "assets" / "binary").iterdir()) if f.is_file()]
 obxf_assets += sorted((obxf / "assets" / "binary" / "VectorTheme").iterdir()) + [obxf / "assets" / "Patches.zip"]
-for f in sorted((dexed / "assets" / "ui").iterdir()) + [dexed / "assets" / "builtin_pgm.zip"] + obxf_assets:
+vital_assets = [vital / "assets" / "default.vitalskin"]
+vital_assets += [f for f in sorted((vital / "assets" / "fonts").iterdir()) if f.suffix in (".ttf", ".otf")]
+vital_assets += sorted((vital / "assets" / "icons").glob("*.svg")) + sorted((vital / "assets" / "tunings").glob("*.scl"))
+for f in sorted((dexed / "assets" / "ui").iterdir()) + [dexed / "assets" / "builtin_pgm.zip"] + obxf_assets + vital_assets:
     rel = f.relative_to(root).as_posix()
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="0" resource="1" file="{rel}"/>\n'
 x += '    </GROUP>\n  </MAINGROUP>\n  <MODULES>\n'

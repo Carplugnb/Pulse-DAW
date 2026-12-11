@@ -171,6 +171,40 @@ juce_add_binary_data(ObxfResources
     ${OBXF_DIR}/assets/Patches.zip)
 target_link_libraries(PocketDAW PRIVATE ObxfResources)
 
+# ---- 내장 악기: Vial (Vital 소스, 웨이브테이블 신스, GPLv3, Matt Tytel) ----
+# 'Vital' 이름은 상표라 쓰지 않고, 소스가 원래 만드는 이름 'Vial'을 쓴다.
+set(VITAL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/vital)
+file(GLOB VITAL_SOURCES CONFIGURE_DEPENDS ${VITAL_DIR}/source/unity_build/*.cpp)
+list(APPEND VITAL_SOURCES ${VITAL_DIR}/pocketdaw/VialAdapter.cpp)
+target_sources(PocketDAW PRIVATE ${VITAL_SOURCES})
+set(VITAL_INCLUDES ${VITAL_DIR}/pocketdaw)
+foreach(d common common/wavetable interface/editor_components interface/editor_sections interface/look_and_feel
+          interface/wavetable interface/wavetable/editors interface/wavetable/overlays plugin
+          synthesis/synth_engine synthesis/effects synthesis/filters synthesis/framework synthesis/lookups
+          synthesis/modulators synthesis/modules synthesis/producers synthesis/utilities)
+    list(APPEND VITAL_INCLUDES ${VITAL_DIR}/source/${d})
+endforeach()
+list(APPEND VITAL_INCLUDES ${VITAL_DIR}/third_party)
+set_source_files_properties(${VITAL_SOURCES} PROPERTIES
+    COMPILE_OPTIONS "-w;-ffast-math;-ftree-vectorize;-funroll-loops"
+    INCLUDE_DIRECTORIES "${VITAL_INCLUDES}")
+
+file(GLOB VITAL_ICONS CONFIGURE_DEPENDS ${VITAL_DIR}/assets/icons/*.svg)
+file(GLOB VITAL_TUNINGS CONFIGURE_DEPENDS ${VITAL_DIR}/assets/tunings/*.scl)
+juce_add_binary_data(VitalResources
+    NAMESPACE VitalBinaryData
+    HEADER_NAME VitalBinaryData.h
+    SOURCES
+    ${VITAL_DIR}/assets/fonts/DroidSansMono.ttf
+    ${VITAL_DIR}/assets/fonts/Lato-Light.ttf
+    ${VITAL_DIR}/assets/fonts/Lato-Regular.ttf
+    ${VITAL_DIR}/assets/fonts/Montserrat-Light.otf
+    ${VITAL_DIR}/assets/fonts/Montserrat-Regular.ttf
+    ${VITAL_DIR}/assets/default.vitalskin
+    ${VITAL_ICONS}
+    ${VITAL_TUNINGS})
+target_link_libraries(PocketDAW PRIVATE VitalResources juce::juce_opengl)
+
 # ---- 플러그인 브리지 ----
 # PocketDAWBridge: 플러그인을 대신 띄우는 별도 프로세스. 앱 실행 파일 옆에 둔다.
 add_subdirectory(bridge)

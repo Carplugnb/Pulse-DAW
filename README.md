@@ -43,6 +43,9 @@
 - **내장 오픈소스 신스** (VST3로 따로 빌드하지 않고 앱 안에 컴파일해서 arm64에서 바로 돈다, 자체 화면 그대로)
   - **Dexed** (DX7 FM 신스, GPLv3) — 프리셋 32개, 파라미터 184개 전부 엔진에 연결
   - **OB-Xf** (OB-X 계열 가상 아날로그, Surge Synth Team, GPLv3) — 공장 패치 621개를 폴더별 메뉴로
+  - **Vial** (Vital 소스로 만든 스펙트럼 웨이브테이블 신스, GPLv3) — OpenGL 화면 그대로, PocketDAW 기본 프리셋 6개 +
+    Vial 데이터 폴더의 `.vital` 프리셋. Vital 무료판 공장 프리셋은 재배포가 안 돼서 들어 있지 않다.
+    안드로이드에서는 Vial 화면 안의 파일 열기·저장 창은 아직 쓸 수 없다 (모달 창이 없어서)
 - **인스펙터**: 트랙 이름·색·볼륨·팬, 클립 정보·음 옮기기(±1, ±12)·길이 조절
 - **믹서**: 트랙별 페이더·팬·뮤트·솔로·레벨 미터 + 마스터 / **건반**: 화면 건반(멀티 터치)
 - **내장 이펙트 35종** (전부 앱 안에 컴파일, arm64에서 에뮬레이션 없음)
@@ -149,6 +152,7 @@ src/
 resources/fonts/            Pretendard 글꼴과 라이선스
 third_party/dexed/          Dexed 소스 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/obxf/           OB-Xf 소스와 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
+third_party/vital/          Vial(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
 bridge/                     브리지 규약(Protocol.h)과 호스트 프로그램 PocketDAWBridge
 tests/plugin/               브리지 검사용 VST3 신스 PDTestSynth
 tools/gen_jucer.py          안드로이드용 PocketDAW.jucer 생성기
@@ -209,7 +213,7 @@ PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ Po
 
 ## 플러그인 계획
 
-1. **내장 포팅**: 오픈소스 신스를 앱 안에 직접 컴파일해 넣는다. 에뮬레이션 없음. Dexed·OB-Xf 완료, 다음 후보는 Surge XT.
+1. **내장 포팅**: 오픈소스 신스를 앱 안에 직접 컴파일해 넣는다. 에뮬레이션 없음. Dexed·OB-Xf·Vial 완료, 다음 후보는 Surge XT.
 2. **호환성 레이어**: Wine + FEX/Box64로 Windows VST3를 별도 프로세스에서 돌리고 공유 메모리로 오디오를 주고받는다 (yabridge 방식).
    브리지(프로토콜·호스트·DAW 쪽)는 완료. 안드로이드용 Wine 런타임 연결이 남았다.
 3. **PC 브리지**: 위 둘로 안 되는 플러그인은 PC에서 돌리고 네트워크로 연결한다.
@@ -236,4 +240,7 @@ Dexed는 GPLv3다 (Pascal Gauthier 외, `third_party/dexed/LICENSE`).
 OB-Xf는 GPLv3다 (Surge Synth Team, 원작 OB-Xd는 2DaT·discoDSP, `third_party/obxf/LICENSE`).
 OB-Xf가 쓰는 fmt(MIT), simde(MIT), sst 라이브러리(MIT/GPLv3)는 각 폴더의 라이선스를 따른다. Dexed가 쓰는 tuning-library와
 surgesynthteam_tuningui는 MIT, MTS-ESP 클라이언트는 ODDSound의 0BSD식 허가 라이선스다 (각 폴더의 LICENSE).
+Vial은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들었다. 원작자의 요청에 따라 "Vital" 이름으로
+배포하지 않고, vital.audio 서비스에 접속하지 않는다. Vial이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),
+kissfft(BSD), Lato·Montserrat·Droid Sans Mono 글꼴(OFL/Apache)은 각 라이선스를 따른다.
 글꼴 Pretendard는 SIL Open Font License 1.1이다 (`resources/fonts/OFL-Pretendard.txt`).

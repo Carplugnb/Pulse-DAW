@@ -342,7 +342,10 @@ void ObxfAudioProcessor::applyActiveProgramValuesToJUCEParameters()
     if (!ph.isFIFOClear())
     {
         OBLOG(params, "Deferring applying for update");
-        juce::Timer::callAfterDelay(50, [this]() { applyActiveProgramValuesToJUCEParameters(); });
+        juce::Timer::callAfterDelay(50, [this, alive = std::weak_ptr<int>(pocketdawAlive)]() {
+            if (alive.lock())
+                applyActiveProgramValuesToJUCEParameters();
+        });
         return;
     }
 
@@ -394,9 +397,9 @@ void ObxfAudioProcessor::sendChangeMessageWithUndoSuppressed()
     {
         // We know the message queue is ordered so this should toggle
         // around the send change message.
-        juce::MessageManager::callAsync([&ph]() { ph.setSuppressGestureToUndo(true); });
+        juce::MessageManager::callAsync([&ph, alive = std::weak_ptr<int>(pocketdawAlive)]() { if (alive.lock()) ph.setSuppressGestureToUndo(true); });
         sendChangeMessage();
-        juce::MessageManager::callAsync([&ph]() { ph.setSuppressGestureToUndo(false); });
+        juce::MessageManager::callAsync([&ph, alive = std::weak_ptr<int>(pocketdawAlive)]() { if (alive.lock()) ph.setSuppressGestureToUndo(false); });
     }
 }
 

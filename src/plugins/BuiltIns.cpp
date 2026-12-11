@@ -3,6 +3,14 @@
 // 헤더를 섞지 않으려고 생성·연결 함수만 선언해서 쓴다.
 juce::AudioProcessor* JUCE_CALLTYPE pocketdaw_createDexed(); // third_party/dexed (GPLv3)
 
+namespace pocketdaw_vial // third_party/vital/pocketdaw/VialAdapter.cpp (GPLv3)
+{
+std::unique_ptr<juce::AudioProcessor> create();
+juce::StringArray programNames (juce::AudioProcessor&);
+int currentProgram (juce::AudioProcessor&);
+void loadProgram (juce::AudioProcessor&, int);
+}
+
 namespace pocketdaw_obxf // third_party/obxf/pocketdaw/ObxfAdapter.cpp (GPLv3)
 {
     std::unique_ptr<juce::AudioProcessor> create();
@@ -22,6 +30,9 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         { "obxf", "OB-Xf", juce::String::fromUTF8 ("OB-X 계열 아날로그 신스 · 공장 패치 600여 개"), "Surge Synth Team", "GPLv3", true, 2,
           [] { return pocketdaw_obxf::create(); },
           pocketdaw_obxf::programNames, pocketdaw_obxf::currentProgram, pocketdaw_obxf::loadProgram },
+        { "vial", "Vial", juce::String::fromUTF8 ("스펙트럼 웨이브테이블 신스 · 기본 프리셋 6개"), "Vial", "GPLv3", true, 2,
+          [] { return pocketdaw_vial::create(); },
+          pocketdaw_vial::programNames, pocketdaw_vial::currentProgram, pocketdaw_vial::loadProgram },
     };
     return list;
 }
