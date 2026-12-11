@@ -116,8 +116,9 @@ GitHub Actions(`.github/workflows/android.yml`)가 같은 과정으로 APK(arm64
    `.jucer`를 다시 만들고 `Builds/Android`를 만든다.
 3. Android Studio로 `Builds/Android`를 열고 폰에 설치한다. (최소 Android 8.0, Release는 arm64-v8a, 오디오는 Oboe)
 
-아직 실기기에서 빌드해 보지 않았다. Tracktion Engine은 안드로이드를 지원 플랫폼으로 적어 두었지만
-주력 플랫폼은 아니라서 첫 빌드에서 손볼 곳이 나올 수 있다.
+GitHub Actions에서 APK(arm64-v8a) 빌드가 된다 (Actions의 `PocketDAW-android` 결과물). 아직 실기기에서 실행해 보지는 않았다.
+targetSdk가 28이라 플레이 스토어에는 올릴 수 없고 직접 설치한다 (위 "플러그인 브리지" 참고).
+NDK는 JUCE가 맞춘 28.1을 쓴다 (최신 NDK의 AAudio 헤더는 JUCE에 든 Oboe와 부딪힌다).
 
 ## 폴더 구조
 
