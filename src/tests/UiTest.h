@@ -382,6 +382,25 @@ inline int runUiTest (const juce::File& outDir)
                     check (main->isMaximized() && plugins.detail()->nativeHolder()->scale() > before + 0.05f,
                            "maximize makes the plug-in screen bigger (x" + juce::String (plugins.detail()->nativeHolder()->scale(), 2) + ")");
                     snapshot ("04c2-desktop-dexed-maximized");
+
+                    // 소리 잡기 줄: 크게 본 악기 화면 아래에서 루프 재생 + 건반
+                    if (auto* au = plugins.detail()->auditionBar(); check (au != nullptr && au->isVisible() && au->getHeight() >= 80,
+                                                                          "instrument screen has the loop-and-keys bar"))
+                    {
+                        if (session.isPlaying())
+                            session.togglePlay();
+                        au->loopPlayButton().triggerClick();
+                        pump (100);
+                        check (session.isPlaying() && session.loopEnabled(), "loop play starts the loop from the instrument screen");
+                        au->loopPlayButton().triggerClick();
+                        pump (50);
+                        check (! session.isPlaying(), "loop play stops again");
+                        au->setFolded (true);
+                        pump (30);
+                        check (au->getHeight() <= ui::FoldStrip::thickness + 1 && plugins.detail()->nativeHolder()->getHeight() > 100,
+                               "the bar folds and the plug-in screen gets the space");
+                        au->setFolded (false);
+                    }
                     plugins.detail()->maximizeButton().onClick();
                     pump (200);
                     check (! main->isMaximized(), "maximize toggles back");

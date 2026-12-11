@@ -64,6 +64,15 @@ public:
         }, done, u8 ("WAV로 내보냈어요."));
     }
 
+    /** 다른 DAW용 프로젝트 (DAWproject 또는 Reaper zip). */
+    void exportForDaw (bool reaper, Done done)
+    {
+        const auto name = session_.projectName() + (reaper ? juce::String (" Reaper.zip") : juce::String (".dawproject"));
+        save (reaper ? u8 ("Reaper 프로젝트로 내보내기") : u8 ("DAWproject로 내보내기"), name, reaper ? "*.zip" : "*.dawproject",
+              [this, reaper] (juce::OutputStream& out) { return reaper ? session_.exportReaperProject (out) : session_.exportDawProject (out); },
+              done, reaper ? u8 ("Reaper 프로젝트(zip)로 내보냈어요.") : u8 ("DAWproject로 내보냈어요. Bitwig·Studio One·Cubase에서 열 수 있어요."));
+    }
+
     /** 오디오 내보내기 (형식·범위·노멀라이즈). stems면 트랙마다 한 파일을 .zip 하나로 묶어 저장한다. */
     void exportAudio (const Session::ExportOptions& o, bool stems, Done done)
     {

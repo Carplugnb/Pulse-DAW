@@ -9,6 +9,7 @@
 #include "Icons.h"
 #include "Widgets.h"
 #include "QuickView.h"
+#include "AuditionBar.h"
 #include "Components.h"
 
 namespace pd
@@ -454,6 +455,14 @@ public:
             addAndMakeVisible (*mode_);
         }
 
+        // 악기 자체 화면·파라미터 보기 아래: 루프로 듣고 건반으로 소리 잡기 (간단히 보기에는 건반이 이미 있다)
+        if (isInstrument_ && view_ != View::quick)
+        {
+            audition_ = std::make_unique<AuditionBar> (s);
+            audition_->onHeightChanged = [this] { resized(); };
+            addAndMakeVisible (*audition_);
+        }
+
         addAndMakeVisible (maximize_);
         maximize_.setTooltip (juce::String::fromUTF8 ("크게 보기"));
         maximize_.onClick = [this] { if (onToggleMaximize) onToggleMaximize(); };
@@ -554,8 +563,15 @@ public:
         }
 
         nameArea_ = header;
+        if (audition_ != nullptr)
+        {
+            audition_->setForcedFold (getHeight() < 400);
+            audition_->setBounds (r.removeFromBottom (audition_->preferredHeight()));
+        }
         body_->setBounds (r);
     }
+
+    AuditionBar* auditionBar() { return audition_.get(); }
 
     static constexpr int headerHeight = 52;
 
@@ -612,6 +628,7 @@ private:
     View view_ = View::params;
     juce::Array<View> views_;
     std::unique_ptr<ui::Segmented> mode_;
+    std::unique_ptr<AuditionBar> audition_;
     const juce::uint32 createdAt_ = juce::Time::getMillisecondCounter();
     std::unique_ptr<juce::Component> body_;
     juce::Rectangle<int> nameArea_;

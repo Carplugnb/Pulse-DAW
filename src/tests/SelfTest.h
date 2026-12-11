@@ -235,6 +235,70 @@ inline int runSelfTest()
                     ++audible;
             check (stems.size() == session.tracks().size() && audible >= 3 && stems[0].getFileName().startsWith ("01 "),
                    "stems: one numbered file per track (" + juce::String (stems.size()) + " files, " + juce::String (audible) + " audible)");
+
+            // 다른 DAW로: DAWproject zip (project.xml + metadata.xml) / Reaper zip (.rpp)
+            {
+                const auto dawFile = dir.getChildFile ("song.dawproject");
+                {
+                    juce::FileOutputStream fo (dawFile);
+                    check (fo.openedOk() && session.exportDawProject (fo), "DAWproject export writes a file");
+                }
+                juce::ZipFile zip (dawFile);
+                std::unique_ptr<juce::XmlElement> xml;
+                if (auto* e = zip.getEntry ("project.xml"))
+                    if (std::unique_ptr<juce::InputStream> in { zip.createStreamForEntry (*e) })
+                        xml = juce::parseXML (in->readEntireStreamAsString());
+                int tracksFound = 0, notesFound = 0, expectedNotes = 0;
+                if (xml != nullptr)
+                {
+                    if (auto* st = xml->getChildByName ("Structure"))
+                        for (auto* t : st->getChildWithTagNameIterator ("Track"))
+                            tracksFound += t->getChildByName ("Channel") != nullptr && t->getChildByName ("Channel")->getStringAttribute ("role") == "regular" ? 1 : 0;
+                    std::function<void (juce::XmlElement&)> countNotes = [&] (juce::XmlElement& x)
+                    {
+                        for (auto* c : x.getChildIterator())
+                        {
+                            if (c->hasTagName ("Note"))
+                                ++notesFound;
+                            countNotes (*c);
+                        }
+                    };
+                    countNotes (*xml);
+                }
+                for (auto* t : session.tracks())
+                    for (auto* c : t->getClips())
+                        if (auto* m = dynamic_cast<te::MidiClip*> (c))
+                            for (auto* n : m->getSequence().getNotes())
+                                expectedNotes += n->getStartBeat().inBeats() < session.clipLengthBeats (*m) ? 1 : 0;
+                check (xml != nullptr && xml->hasTagName ("Project") && zip.getEntry ("metadata.xml") != nullptr
+                           && tracksFound == session.tracks().size() && notesFound == expectedNotes
+                           && xml->getChildByName ("Transport")->getChildByName ("TimeSignature")->getIntAttribute ("numerator") == session.timeSigNumerator(),
+                       "DAWproject has every track and note (" + juce::String (tracksFound) + " tracks, " + juce::String (notesFound) + "/" + juce::String (expectedNotes) + " notes)");
+
+                const auto rppFile = dir.getChildFile ("song-reaper.zip");
+                {
+                    juce::FileOutputStream fo (rppFile);
+                    check (fo.openedOk() && session.exportReaperProject (fo), "Reaper export writes a file");
+                }
+                juce::ZipFile rz (rppFile);
+                juce::String rpp;
+                for (int i = 0; i < rz.getNumEntries(); ++i)
+                    if (rz.getEntry (i)->filename.endsWith (".rpp"))
+                        if (std::unique_ptr<juce::InputStream> in { rz.createStreamForEntry (i) })
+                            rpp = in->readEntireStreamAsString();
+                const auto trackCount = juce::StringArray::fromLines (rpp).joinIntoString ("\n").indexOf ("<TRACK") >= 0
+                                            ? rpp.length() - rpp.replace ("<TRACK", "").length() : 0;
+                check (rpp.startsWith ("<REAPER_PROJECT") && trackCount / 6 == session.tracks().size() && rpp.contains ("<SOURCE MIDI")
+                           && rpp.contains ("TEMPO " + juce::String ((int) session.bpm())),
+                       "Reaper project has every track with MIDI items (" + juce::String (trackCount / 6) + ")");
+
+                // 검증용으로 남기기 (xmllint로 Project.xsd 대조)
+                if (auto keep = juce::SystemStats::getEnvironmentVariable ("PD_KEEP_EXCHANGE", {}); keep.isNotEmpty())
+                {
+                    dawFile.copyFileTo (juce::File (keep).getChildFile ("song.dawproject"));
+                    rppFile.copyFileTo (juce::File (keep).getChildFile ("song-reaper.zip"));
+                }
+            }
             dir.deleteRecursively();
         }
 

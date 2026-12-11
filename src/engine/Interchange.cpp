@@ -458,3 +458,301 @@ te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::Stri
 }
 
 } // namespace pd
+
+//==============================================================================
+// 다른 DAW로 공유: DAWproject (https://github.com/bitwig/dawproject, MIT) · Reaper .rpp
+namespace pd
+{
+
+namespace
+{
+    juce::String num (double v) { return juce::String (v, 6).trimCharactersAtEnd ("0").trimCharactersAtEnd ("."); }
+    juce::String hexColour (juce::Colour c) { return "#" + c.toDisplayString (false).toLowerCase(); }
+
+    /** 오디오 클립의 원본 파일과 zip 안 이름 (겹치면 번호). */
+    struct MediaEntry
+    {
+        juce::File file;
+        juce::String path;
+    };
+
+    juce::String mediaPath (std::vector<MediaEntry>& media, const juce::File& f)
+    {
+        for (auto& m : media)
+            if (m.file == f)
+                return m.path;
+        auto name = "audio/" + juce::File::createLegalFileName (f.getFileName());
+        for (int i = 2; std::any_of (media.begin(), media.end(), [&] (const MediaEntry& m) { return m.path == name; }); ++i)
+            name = "audio/" + f.getFileNameWithoutExtension() + "_" + juce::String (i) + f.getFileExtension();
+        media.push_back ({ f, name });
+        return name;
+    }
+
+    bool writeZip (juce::OutputStream& out, const std::vector<std::pair<juce::String, juce::String>>& texts, const std::vector<MediaEntry>& media)
+    {
+        juce::ZipFile::Builder zip;
+        for (auto& [path, text] : texts)
+            zip.addEntry (new juce::MemoryInputStream (text.toRawUTF8(), text.getNumBytesAsUTF8(), true), 9, path, juce::Time::getCurrentTime());
+        for (auto& m : media)
+            if (m.file.existsAsFile())
+                zip.addFile (m.file, 0, m.path);
+        return zip.writeToStream (out, nullptr);
+    }
+}
+
+bool Session::exportDawProject (juce::OutputStream& out)
+{
+    int nextId = 0;
+    const auto id = [&] { return "id" + juce::String (nextId++); };
+    std::vector<MediaEntry> media;
+
+    juce::XmlElement project ("Project");
+    project.setAttribute ("version", "1.0");
+    auto* app = project.createNewChildElement ("Application");
+    app->setAttribute ("name", "PocketDAW");
+   #ifdef JUCE_APPLICATION_VERSION_STRING
+    app->setAttribute ("version", JUCE_APPLICATION_VERSION_STRING);
+   #else
+    app->setAttribute ("version", "1.0");
+   #endif
+
+    auto* transport = project.createNewChildElement ("Transport");
+    auto* tempo = transport->createNewChildElement ("Tempo");
+    tempo->setAttribute ("id", id());
+    tempo->setAttribute ("name", "Tempo");
+    tempo->setAttribute ("unit", "bpm");
+    tempo->setAttribute ("value", num (bpm()));
+    tempo->setAttribute ("min", "20");
+    tempo->setAttribute ("max", "400");
+    auto* sig = transport->createNewChildElement ("TimeSignature");
+    sig->setAttribute ("id", id());
+    sig->setAttribute ("numerator", timeSigNumerator());
+    sig->setAttribute ("denominator", timeSigDenominator());
+
+    auto* structure = project.createNewChildElement ("Structure");
+    const auto masterChannelId = "master";
+
+    // 마스터 먼저 (다른 채널의 destination이 가리킨다)
+    std::vector<std::pair<te::AudioTrack*, juce::String>> trackIds;
+    const auto addParam = [&] (juce::XmlElement& parent, const char* tag, const char* unit, double value, double lo, double hi)
+    {
+        auto* p = parent.createNewChildElement (tag);
+        p->setAttribute ("id", id());
+        p->setAttribute ("name", tag);
+        p->setAttribute ("unit", unit);
+        p->setAttribute ("value", num (value));
+        p->setAttribute ("min", num (lo));
+        p->setAttribute ("max", num (hi));
+    };
+
+    for (auto* t : tracks())
+    {
+        auto* track = structure->createNewChildElement ("Track");
+        const auto tid = id();
+        track->setAttribute ("id", tid);
+        track->setAttribute ("name", t->getName());
+        track->setAttribute ("color", hexColour (t->getColour()));
+        track->setAttribute ("contentType", isAudioTrack (*t) ? "audio" : "notes");
+        track->setAttribute ("loaded", "true");
+        track->setAttribute ("comment", isAudioTrack (*t) ? juce::String ("Audio") : "PocketDAW instrument: " + instrumentLabel (*t));
+        auto* ch = track->createNewChildElement ("Channel");
+        ch->setAttribute ("id", id());
+        ch->setAttribute ("role", "regular");
+        ch->setAttribute ("audioChannels", 2);
+        ch->setAttribute ("destination", masterChannelId);
+        ch->setAttribute ("solo", t->isSolo (false) ? "true" : "false");
+        auto* mute = ch->createNewChildElement ("Mute");
+        mute->setAttribute ("id", id());
+        mute->setAttribute ("name", "Mute");
+        mute->setAttribute ("value", t->isMuted (false) ? "true" : "false");
+        addParam (*ch, "Pan", "normalized", 0.5 + 0.5 * pan (*t), 0.0, 1.0);
+        addParam (*ch, "Volume", "linear", juce::Decibels::decibelsToGain (volumeDb (*t)), 0.0, 2.0);
+        trackIds.push_back ({ t, tid });
+    }
+
+    {
+        auto* master = structure->createNewChildElement ("Track");
+        master->setAttribute ("id", id());
+        master->setAttribute ("name", "Master");
+        master->setAttribute ("contentType", "audio notes");
+        master->setAttribute ("loaded", "true");
+        auto* ch = master->createNewChildElement ("Channel");
+        ch->setAttribute ("id", masterChannelId);
+        ch->setAttribute ("role", "master");
+        ch->setAttribute ("audioChannels", 2);
+        ch->setAttribute ("solo", "false");
+        addParam (*ch, "Volume", "linear", 1.0, 0.0, 2.0);
+    }
+
+    auto* arrangement = project.createNewChildElement ("Arrangement");
+    arrangement->setAttribute ("id", id());
+    auto* lanes = arrangement->createNewChildElement ("Lanes");
+    lanes->setAttribute ("id", id());
+    lanes->setAttribute ("timeUnit", "beats");
+
+    for (auto& [t, tid] : trackIds)
+    {
+        auto* lane = lanes->createNewChildElement ("Lanes");
+        lane->setAttribute ("id", id());
+        lane->setAttribute ("track", tid);
+        auto* clips = lane->createNewChildElement ("Clips");
+        clips->setAttribute ("id", id());
+
+        for (auto* c : t->getClips())
+        {
+            const auto start = clipStartBeat (*c), length = clipLengthBeats (*c);
+            auto* clip = clips->createNewChildElement ("Clip");
+            clip->setAttribute ("name", c->getName());
+            clip->setAttribute ("time", num (start));
+            clip->setAttribute ("duration", num (length));
+            clip->setAttribute ("playStart", "0");
+
+            if (auto* midi = dynamic_cast<te::MidiClip*> (c))
+            {
+                auto* notes = clip->createNewChildElement ("Notes");
+                notes->setAttribute ("id", id());
+                for (auto* n : midi->getSequence().getNotes())
+                {
+                    if (n->getStartBeat().inBeats() >= length - 1.0e-9)
+                        continue;
+                    auto* note = notes->createNewChildElement ("Note");
+                    note->setAttribute ("time", num (n->getStartBeat().inBeats()));
+                    note->setAttribute ("duration", num (juce::jmin (n->getLengthBeats().inBeats(), length - n->getStartBeat().inBeats())));
+                    note->setAttribute ("channel", 0);
+                    note->setAttribute ("key", n->getNoteNumber());
+                    note->setAttribute ("vel", num (juce::jlimit (1, 127, n->getVelocity()) / 127.0));
+                    note->setAttribute ("rel", num (0.5));
+                }
+            }
+            else if (auto* audio = dynamic_cast<te::AudioClipBase*> (c))
+            {
+                const auto f = audio->getOriginalFile();
+                const te::AudioFile af (engine_, f);
+                const auto info = af.getInfo();
+                const auto rate = info.sampleRate > 0 ? info.sampleRate : 44100.0;
+                const auto fileSeconds = info.lengthInSamples > 0 ? (double) info.lengthInSamples / rate : 0.0;
+                const auto offsetSeconds = audio->getPosition().getOffset().inSeconds();
+                const auto lengthSeconds = beatsToSeconds (start + length) - beatsToSeconds (start);
+                clip->setAttribute ("playStart", num (offsetSeconds));
+                clip->setAttribute ("contentTimeUnit", "seconds");
+
+                // 템포를 따라 늘이지 않는 원본 그대로: 박(바깥) ↔ 초(안) 두 점으로 잇는다
+                auto* warps = clip->createNewChildElement ("Warps");
+                warps->setAttribute ("id", id());
+                warps->setAttribute ("timeUnit", "beats");
+                warps->setAttribute ("contentTimeUnit", "seconds");
+                auto* a = warps->createNewChildElement ("Audio");
+                a->setAttribute ("id", id());
+                a->setAttribute ("timeUnit", "seconds");
+                a->setAttribute ("duration", num (fileSeconds));
+                a->setAttribute ("channels", juce::jmax (1, info.numChannels));
+                a->setAttribute ("sampleRate", (int) rate);
+                a->setAttribute ("algorithm", "raw");
+                a->createNewChildElement ("File")->setAttribute ("path", mediaPath (media, f));
+                auto* w0 = warps->createNewChildElement ("Warp");
+                w0->setAttribute ("time", "0");
+                w0->setAttribute ("contentTime", num (offsetSeconds));
+                auto* w1 = warps->createNewChildElement ("Warp");
+                w1->setAttribute ("time", num (length));
+                w1->setAttribute ("contentTime", num (offsetSeconds + lengthSeconds));
+                if (std::abs (audio->getGainDB()) > 0.01f)
+                    clip->setAttribute ("comment", "gain " + juce::String (audio->getGainDB(), 1) + " dB");
+            }
+        }
+    }
+
+    project.createNewChildElement ("Scenes");
+
+    juce::XmlElement meta ("MetaData");
+    meta.createNewChildElement ("Title")->addTextElement (projectName());
+    meta.createNewChildElement ("Comment")->addTextElement ("Exported from PocketDAW");
+
+    juce::XmlElement::TextFormat format;
+    format.customEncoding = "UTF-8";
+    std::vector<std::pair<juce::String, juce::String>> texts { { juce::String ("project.xml"), project.toString (format) },
+                                                               { juce::String ("metadata.xml"), meta.toString (format) } };
+    return writeZip (out, texts, media);
+}
+
+bool Session::exportReaperProject (juce::OutputStream& out)
+{
+    std::vector<MediaEntry> media;
+    juce::String rpp;
+    const auto nl = juce::String ("\n");
+    const auto q = [] (const juce::String& s) { return "\"" + s.replace ("\"", "'") + "\""; };
+
+    rpp << "<REAPER_PROJECT 0.1 \"6.0/PocketDAW\" 0" << nl;
+    rpp << "  TEMPO " << num (bpm()) << " " << timeSigNumerator() << " " << timeSigDenominator() << nl;
+    rpp << "  SAMPLERATE 48000 0 0" << nl;
+
+    for (auto* t : tracks())
+    {
+        const auto c = t->getColour();
+        // Reaper 색: 0x01000000 | (B<<16) | (G<<8) | R
+        const auto peak = 0x01000000 | ((int) c.getBlue() << 16) | ((int) c.getGreen() << 8) | (int) c.getRed();
+        rpp << "  <TRACK" << nl;
+        rpp << "    NAME " << q (t->getName()) << nl;
+        rpp << "    PEAKCOL " << peak << nl;
+        rpp << "    VOLPAN " << num (juce::Decibels::decibelsToGain (volumeDb (*t))) << " " << num (pan (*t)) << " -1 -1 1" << nl;
+        rpp << "    MUTESOLO " << (t->isMuted (false) ? 1 : 0) << " " << (t->isSolo (false) ? 2 : 0) << " 0" << nl;
+
+        for (auto* clip : t->getClips())
+        {
+            const auto start = clipStartBeat (*clip), length = clipLengthBeats (*clip);
+            const auto pos = beatsToSeconds (start), len = beatsToSeconds (start + length) - pos;
+            rpp << "    <ITEM" << nl;
+            rpp << "      POSITION " << num (pos) << nl;
+            rpp << "      LENGTH " << num (len) << nl;
+            rpp << "      NAME " << q (clip->getName()) << nl;
+
+            if (auto* midi = dynamic_cast<te::MidiClip*> (clip))
+            {
+                // MIDI 이벤트: "E 간격틱 상태 데이터1 데이터2" (16진수), 960틱/4분음표
+                constexpr int ppq = 960;
+                std::vector<std::tuple<int, int, int, int>> events; // tick, status, d1, d2
+                for (auto* n : midi->getSequence().getNotes())
+                {
+                    const auto s = n->getStartBeat().inBeats();
+                    if (s >= length - 1.0e-9)
+                        continue;
+                    const auto e = juce::jmin (length, s + n->getLengthBeats().inBeats());
+                    events.push_back ({ juce::roundToInt (s * ppq), 0x90, n->getNoteNumber(), juce::jlimit (1, 127, n->getVelocity()) });
+                    events.push_back ({ juce::roundToInt (e * ppq), 0x80, n->getNoteNumber(), 0 });
+                }
+                std::stable_sort (events.begin(), events.end(), [] (auto& a, auto& b)
+                {
+                    // 같은 시각이면 끔을 먼저
+                    return std::get<0> (a) != std::get<0> (b) ? std::get<0> (a) < std::get<0> (b) : std::get<1> (a) < std::get<1> (b);
+                });
+                rpp << "      <SOURCE MIDI" << nl << "        HASDATA 1 " << ppq << " QN" << nl;
+                int last = 0;
+                const auto hex = [] (int v) { return juce::String::toHexString (v).paddedLeft ('0', 2); };
+                for (auto& [tick, status, d1, d2] : events)
+                {
+                    rpp << "        E " << (tick - last) << " " << hex (status) << " " << hex (d1) << " " << hex (d2) << nl;
+                    last = tick;
+                }
+                rpp << "        E " << juce::jmax (0, juce::roundToInt (length * ppq) - last) << " b0 7b 00" << nl;
+                rpp << "      >" << nl;
+            }
+            else if (auto* audio = dynamic_cast<te::AudioClipBase*> (clip))
+            {
+                const auto f = audio->getOriginalFile();
+                rpp << "      SOFFS " << num (audio->getPosition().getOffset().inSeconds()) << nl;
+                rpp << "      VOLPAN " << num (juce::Decibels::decibelsToGain (audio->getGainDB())) << " 0 1 -1" << nl;
+                rpp << "      <SOURCE " << (f.hasFileExtension ("wav") ? "WAVE" : f.hasFileExtension ("flac") ? "FLAC" : f.hasFileExtension ("ogg") ? "VORBIS" : "WAVE") << nl;
+                rpp << "        FILE " << q (mediaPath (media, f)) << nl;
+                rpp << "      >" << nl;
+            }
+            rpp << "    >" << nl;
+        }
+        rpp << "  >" << nl;
+    }
+    rpp << ">" << nl;
+
+    const auto name = juce::File::createLegalFileName (projectName().isNotEmpty() ? projectName() : juce::String ("PocketDAW")) + ".rpp";
+    std::vector<std::pair<juce::String, juce::String>> texts { { name, rpp } };
+    return writeZip (out, texts, media);
+}
+
+} // namespace pd

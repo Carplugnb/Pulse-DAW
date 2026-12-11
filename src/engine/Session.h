@@ -175,6 +175,12 @@ public:
     int importMidi (juce::InputStream&, const juce::String& fileName, double atBeat = 0.0);
     /** 곡 전체(onlyClip이 있으면 그 클립만)를 표준 MIDI 파일(타입 1, 960 tpq)로 쓴다. */
     bool exportMidi (juce::OutputStream&, te::MidiClip* onlyClip = nullptr);
+
+    /** 다른 DAW에서 열 수 있게 내보낸다 (둘 다 zip 하나).
+        DAWproject: Bitwig·Studio One·Cubase 14 등이 여는 공개 형식 (트랙·MIDI 노트·오디오 리전·템포·박자·볼륨/팬/뮤트).
+        Reaper: .rpp + audio 폴더. 악기 소리는 옮기지 못하므로 트랙 설명(comment)에 악기 이름을 남긴다. */
+    bool exportDawProject (juce::OutputStream&);
+    bool exportReaperProject (juce::OutputStream&);
     /** 오디오 파일을 프로젝트 오디오 폴더로 복사하고 (MP3·OGG·FLAC은 WAV로 풀어서) 새 오디오 트랙(또는 into)에 넣는다. */
     te::WaveAudioClip* importAudio (juce::InputStream&, const juce::String& fileName, double atBeat = 0.0, te::AudioTrack* into = nullptr);
     juce::String lastImportError() const { return lastImportError_; }
