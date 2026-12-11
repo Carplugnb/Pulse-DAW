@@ -6,6 +6,8 @@
 namespace pd
 {
 
+#if JUCE_MODAL_LOOPS_PERMITTED
+
 /** `PocketDAW --paintbench`: 태블릿 크기에서 화면 부분별로 한 번 그리는 데 드는 시간을 잰다.
     안드로이드는 소프트웨어로 실제 화소(보통 배율 2) 크기에 그리므로 같은 조건으로 잰다. */
 inline int runPaintBench()
@@ -81,5 +83,7 @@ inline int runPaintBench()
     main.reset();
     return 0;
 }
+
+#endif // JUCE_MODAL_LOOPS_PERMITTED
 
 } // namespace pd

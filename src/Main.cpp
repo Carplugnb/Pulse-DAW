@@ -53,6 +53,7 @@ public:
             return;
         }
 
+       #if JUCE_MODAL_LOOPS_PERMITTED
         if (commandLine.contains ("--paintbench"))
         {
             setApplicationReturnValue (runPaintBench());
@@ -60,7 +61,6 @@ public:
             return;
         }
 
-       #if JUCE_MODAL_LOOPS_PERMITTED
         if (commandLine.contains ("--uitest"))
         {
             const auto outDir = juce::File::getCurrentWorkingDirectory().getChildFile ("uitest-output");
