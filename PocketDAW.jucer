@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.5.0"
+<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.6.0"
               bundleIdentifier="com.pocketdaw.app" companyName="PocketDAW" cppLanguageStandard="20"
               displaySplashScreen="0" jucerFormatVersion="1" binaryDataNamespace="BinaryData"
-              defines="JUCE_WEB_BROWSER=0&#10;JUCE_USE_CURL=0&#10;TRACKTION_AIR_WINDOWS=1&#10;JUCE_PLUGINHOST_VST3=0">
+              defines="JUCE_WEB_BROWSER=0&#10;JUCE_USE_CURL=0&#10;TRACKTION_AIR_WINDOWS=1&#10;JUCE_PLUGINHOST_VST3=0&#10;FMT_HEADER_ONLY=1&#10;SST_COMMAND_CTRL_SAME_KEY=1&#10;SST_PLUGININFRA_HAS_VERSION_INFORMATION=1&#10;LINUX=1">
   <MAINGROUP id="PkMain" name="PocketDAW">
     <GROUP id="{6B0E7C1A-0001-4000-8000-000000000001}" name="src">
       <GROUP id="{6B0E7C1A-0001-4000-8000-000000000011}" name="bridge">
@@ -175,28 +175,216 @@
         <FILE id="PkF126" name="surgesynthteam_tuningui.h" compile="0" resource="0" file="third_party/dexed/libs/surgesynthteam_tuningui/surgesynthteam_tuningui.h"/>
       </GROUP>
     </GROUP>
+    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000E0}" name="obxf">
+      <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000E1}" name="source">
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E11}" name="components">
+          <FILE id="PkF127" name="MidiLearnOverlay.h" compile="0" resource="0" file="third_party/obxf/source/components/MidiLearnOverlay.h"/>
+          <FILE id="PkF128" name="ScalingImageCache.cpp" compile="1" resource="0" file="third_party/obxf/source/components/ScalingImageCache.cpp"/>
+          <FILE id="PkF129" name="ScalingImageCache.h" compile="0" resource="0" file="third_party/obxf/source/components/ScalingImageCache.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E12}" name="core">
+          <FILE id="PkF130" name="Constants.h" compile="0" resource="0" file="third_party/obxf/source/core/Constants.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E13}" name="editor">
+          <FILE id="PkF131" name="ObxfEditorLayout.cpp" compile="1" resource="0" file="third_party/obxf/source/editor/ObxfEditorLayout.cpp"/>
+          <FILE id="PkF132" name="ObxfEditorLayout.h" compile="0" resource="0" file="third_party/obxf/source/editor/ObxfEditorLayout.h"/>
+          <FILE id="PkF133" name="ObxfEditorMenus.cpp" compile="1" resource="0" file="third_party/obxf/source/editor/ObxfEditorMenus.cpp"/>
+          <FILE id="PkF134" name="ObxfEditorMenus.h" compile="0" resource="0" file="third_party/obxf/source/editor/ObxfEditorMenus.h"/>
+          <FILE id="PkF135" name="ObxfEditorMidiLearn.cpp" compile="1" resource="0" file="third_party/obxf/source/editor/ObxfEditorMidiLearn.cpp"/>
+          <FILE id="PkF136" name="ObxfEditorMidiLearn.h" compile="0" resource="0" file="third_party/obxf/source/editor/ObxfEditorMidiLearn.h"/>
+          <FILE id="PkF137" name="ObxfEditorProgrammer.cpp" compile="1" resource="0" file="third_party/obxf/source/editor/ObxfEditorProgrammer.cpp"/>
+          <FILE id="PkF138" name="ObxfEditorProgrammer.h" compile="0" resource="0" file="third_party/obxf/source/editor/ObxfEditorProgrammer.h"/>
+          <FILE id="PkF139" name="ObxfEditorTheme.cpp" compile="1" resource="0" file="third_party/obxf/source/editor/ObxfEditorTheme.cpp"/>
+          <FILE id="PkF140" name="ObxfEditorTheme.h" compile="0" resource="0" file="third_party/obxf/source/editor/ObxfEditorTheme.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E14}" name="engine">
+          <FILE id="PkF141" name="AdsrEnvelope.h" compile="0" resource="0" file="third_party/obxf/source/engine/AdsrEnvelope.h"/>
+          <FILE id="PkF142" name="AdsrEnvelopeQuad.h" compile="0" resource="0" file="third_party/obxf/source/engine/AdsrEnvelopeQuad.h"/>
+          <FILE id="PkF143" name="AudioUtils.h" compile="0" resource="0" file="third_party/obxf/source/engine/AudioUtils.h"/>
+          <FILE id="PkF144" name="BlepData.h" compile="0" resource="0" file="third_party/obxf/source/engine/BlepData.h"/>
+          <FILE id="PkF145" name="Decimator.h" compile="0" resource="0" file="third_party/obxf/source/engine/Decimator.h"/>
+          <FILE id="PkF146" name="DelayLine.h" compile="0" resource="0" file="third_party/obxf/source/engine/DelayLine.h"/>
+          <FILE id="PkF147" name="Filter.h" compile="0" resource="0" file="third_party/obxf/source/engine/Filter.h"/>
+          <FILE id="PkF148" name="GroupRows.h" compile="0" resource="0" file="third_party/obxf/source/engine/GroupRows.h"/>
+          <FILE id="PkF149" name="Lfo.h" compile="0" resource="0" file="third_party/obxf/source/engine/Lfo.h"/>
+          <FILE id="PkF150" name="MidiMap.h" compile="0" resource="0" file="third_party/obxf/source/engine/MidiMap.h"/>
+          <FILE id="PkF151" name="Motherboard.h" compile="0" resource="0" file="third_party/obxf/source/engine/Motherboard.h"/>
+          <FILE id="PkF152" name="Noise.h" compile="0" resource="0" file="third_party/obxf/source/engine/Noise.h"/>
+          <FILE id="PkF153" name="NoiseQuad.h" compile="0" resource="0" file="third_party/obxf/source/engine/NoiseQuad.h"/>
+          <FILE id="PkF154" name="OscillatorBlock.h" compile="0" resource="0" file="third_party/obxf/source/engine/OscillatorBlock.h"/>
+          <FILE id="PkF155" name="OscillatorQuad.h" compile="0" resource="0" file="third_party/obxf/source/engine/OscillatorQuad.h"/>
+          <FILE id="PkF156" name="ParamScales.h" compile="0" resource="0" file="third_party/obxf/source/engine/ParamScales.h"/>
+          <FILE id="PkF157" name="Program.h" compile="0" resource="0" file="third_party/obxf/source/engine/Program.h"/>
+          <FILE id="PkF158" name="PulseOsc.h" compile="0" resource="0" file="third_party/obxf/source/engine/PulseOsc.h"/>
+          <FILE id="PkF159" name="SawOsc.h" compile="0" resource="0" file="third_party/obxf/source/engine/SawOsc.h"/>
+          <FILE id="PkF160" name="SimdMath.h" compile="0" resource="0" file="third_party/obxf/source/engine/SimdMath.h"/>
+          <FILE id="PkF161" name="Smoother.h" compile="0" resource="0" file="third_party/obxf/source/engine/Smoother.h"/>
+          <FILE id="PkF162" name="SynthEngine.h" compile="0" resource="0" file="third_party/obxf/source/engine/SynthEngine.h"/>
+          <FILE id="PkF163" name="TriangleOsc.h" compile="0" resource="0" file="third_party/obxf/source/engine/TriangleOsc.h"/>
+          <FILE id="PkF164" name="Tuning.h" compile="0" resource="0" file="third_party/obxf/source/engine/Tuning.h"/>
+          <FILE id="PkF165" name="Voice.h" compile="0" resource="0" file="third_party/obxf/source/engine/Voice.h"/>
+          <FILE id="PkF166" name="VoiceControlQuad.h" compile="0" resource="0" file="third_party/obxf/source/engine/VoiceControlQuad.h"/>
+          <FILE id="PkF167" name="VoiceFinishQuad.h" compile="0" resource="0" file="third_party/obxf/source/engine/VoiceFinishQuad.h"/>
+          <FILE id="PkF168" name="VoiceMatrix.h" compile="0" resource="0" file="third_party/obxf/source/engine/VoiceMatrix.h"/>
+          <FILE id="PkF169" name="VoiceQueue.h" compile="0" resource="0" file="third_party/obxf/source/engine/VoiceQueue.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E15}" name="gui">
+          <FILE id="PkF170" name="AboutScreen.h" compile="0" resource="0" file="third_party/obxf/source/gui/AboutScreen.h"/>
+          <FILE id="PkF171" name="ButtonList.h" compile="0" resource="0" file="third_party/obxf/source/gui/ButtonList.h"/>
+          <FILE id="PkF172" name="Display.h" compile="0" resource="0" file="third_party/obxf/source/gui/Display.h"/>
+          <FILE id="PkF173" name="FocusDebugger.h" compile="0" resource="0" file="third_party/obxf/source/gui/FocusDebugger.h"/>
+          <FILE id="PkF174" name="FocusOrder.h" compile="0" resource="0" file="third_party/obxf/source/gui/FocusOrder.h"/>
+          <FILE id="PkF175" name="HasScaleFactor.h" compile="0" resource="0" file="third_party/obxf/source/gui/HasScaleFactor.h"/>
+          <FILE id="PkF176" name="ImageMenu.h" compile="0" resource="0" file="third_party/obxf/source/gui/ImageMenu.h"/>
+          <FILE id="PkF177" name="Knob.h" compile="0" resource="0" file="third_party/obxf/source/gui/Knob.h"/>
+          <FILE id="PkF178" name="Label.h" compile="0" resource="0" file="third_party/obxf/source/gui/Label.h"/>
+          <FILE id="PkF179" name="LookAndFeel.cpp" compile="1" resource="0" file="third_party/obxf/source/gui/LookAndFeel.cpp"/>
+          <FILE id="PkF180" name="LookAndFeel.h" compile="0" resource="0" file="third_party/obxf/source/gui/LookAndFeel.h"/>
+          <FILE id="PkF181" name="MultiStateButton.h" compile="0" resource="0" file="third_party/obxf/source/gui/MultiStateButton.h"/>
+          <FILE id="PkF182" name="MutatorMenu.h" compile="0" resource="0" file="third_party/obxf/source/gui/MutatorMenu.h"/>
+          <FILE id="PkF183" name="SaveDialog.h" compile="0" resource="0" file="third_party/obxf/source/gui/SaveDialog.h"/>
+          <FILE id="PkF184" name="ToggleButton.h" compile="0" resource="0" file="third_party/obxf/source/gui/ToggleButton.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E16}" name="interface">
+          <FILE id="PkF185" name="IParameterState.h" compile="0" resource="0" file="third_party/obxf/source/interface/IParameterState.h"/>
+          <FILE id="PkF186" name="IProgramState.h" compile="0" resource="0" file="third_party/obxf/source/interface/IProgramState.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E17}" name="midi">
+          <FILE id="PkF187" name="MidiHandler.cpp" compile="1" resource="0" file="third_party/obxf/source/midi/MidiHandler.cpp"/>
+          <FILE id="PkF188" name="MidiHandler.h" compile="0" resource="0" file="third_party/obxf/source/midi/MidiHandler.h"/>
+          <FILE id="PkF189" name="MpeLags.h" compile="0" resource="0" file="third_party/obxf/source/midi/MpeLags.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E18}" name="parameter">
+          <FILE id="PkF190" name="FIFO.h" compile="0" resource="0" file="third_party/obxf/source/parameter/FIFO.h"/>
+          <FILE id="PkF191" name="ParameterAlgos.h" compile="0" resource="0" file="third_party/obxf/source/parameter/ParameterAlgos.h"/>
+          <FILE id="PkF192" name="ParameterAttachment.h" compile="0" resource="0" file="third_party/obxf/source/parameter/ParameterAttachment.h"/>
+          <FILE id="PkF193" name="ParameterCoordinator.cpp" compile="1" resource="0" file="third_party/obxf/source/parameter/ParameterCoordinator.cpp"/>
+          <FILE id="PkF194" name="ParameterCoordinator.h" compile="0" resource="0" file="third_party/obxf/source/parameter/ParameterCoordinator.h"/>
+          <FILE id="PkF195" name="ParameterInfo.h" compile="0" resource="0" file="third_party/obxf/source/parameter/ParameterInfo.h"/>
+          <FILE id="PkF196" name="ParameterList.h" compile="0" resource="0" file="third_party/obxf/source/parameter/ParameterList.h"/>
+          <FILE id="PkF197" name="ParameterUpdateHandler.cpp" compile="1" resource="0" file="third_party/obxf/source/parameter/ParameterUpdateHandler.cpp"/>
+          <FILE id="PkF198" name="ParameterUpdateHandler.h" compile="0" resource="0" file="third_party/obxf/source/parameter/ParameterUpdateHandler.h"/>
+          <FILE id="PkF199" name="SynthParam.h" compile="0" resource="0" file="third_party/obxf/source/parameter/SynthParam.h"/>
+          <FILE id="PkF200" name="ValueAttachment.h" compile="0" resource="0" file="third_party/obxf/source/parameter/ValueAttachment.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E19}" name="state">
+          <FILE id="PkF201" name="ObxdImporter.cpp" compile="1" resource="0" file="third_party/obxf/source/state/ObxdImporter.cpp"/>
+          <FILE id="PkF202" name="ObxdImporter.h" compile="0" resource="0" file="third_party/obxf/source/state/ObxdImporter.h"/>
+          <FILE id="PkF203" name="StateManager.cpp" compile="1" resource="0" file="third_party/obxf/source/state/StateManager.cpp"/>
+          <FILE id="PkF204" name="StateManager.h" compile="0" resource="0" file="third_party/obxf/source/state/StateManager.h"/>
+        </GROUP>
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E1A}" name="utilities">
+          <FILE id="PkF205" name="KeyCommandHandler.cpp" compile="1" resource="0" file="third_party/obxf/source/utilities/KeyCommandHandler.cpp"/>
+          <FILE id="PkF206" name="KeyCommandHandler.h" compile="0" resource="0" file="third_party/obxf/source/utilities/KeyCommandHandler.h"/>
+        </GROUP>
+        <FILE id="PkF207" name="ObxfEditor.cpp" compile="1" resource="0" file="third_party/obxf/source/ObxfEditor.cpp"/>
+        <FILE id="PkF208" name="ObxfEditor.h" compile="0" resource="0" file="third_party/obxf/source/ObxfEditor.h"/>
+        <FILE id="PkF209" name="ObxfProcessor.cpp" compile="1" resource="0" file="third_party/obxf/source/ObxfProcessor.cpp"/>
+        <FILE id="PkF210" name="ObxfProcessor.h" compile="0" resource="0" file="third_party/obxf/source/ObxfProcessor.h"/>
+        <FILE id="PkF211" name="Utils.cpp" compile="1" resource="0" file="third_party/obxf/source/Utils.cpp"/>
+        <FILE id="PkF212" name="Utils.h" compile="0" resource="0" file="third_party/obxf/source/Utils.h"/>
+        <FILE id="PkF213" name="configuration.h" compile="0" resource="0" file="third_party/obxf/source/configuration.h"/>
+      </GROUP>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000E2}" name="pocketdaw">
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E21}" name="android">
+          <FILE id="PkF214" name="ObxfBinaryData.h" compile="0" resource="0" file="third_party/obxf/pocketdaw/android/ObxfBinaryData.h"/>
+        </GROUP>
+        <FILE id="PkF215" name="ObxfAdapter.cpp" compile="1" resource="0" file="third_party/obxf/pocketdaw/ObxfAdapter.cpp"/>
+        <FILE id="PkF216" name="ObxfConfig.h" compile="0" resource="0" file="third_party/obxf/pocketdaw/ObxfConfig.h"/>
+      </GROUP>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000E3}" name="gen">
+        <GROUP id="{6B0E7C1A-0001-4000-8000-000000000E31}" name="filesystem">
+          <FILE id="PkF217" name="import.h" compile="0" resource="0" file="third_party/obxf/gen/filesystem/import.h"/>
+        </GROUP>
+        <FILE id="PkF218" name="paths_subst.cpp" compile="1" resource="0" file="third_party/obxf/gen/paths_subst.cpp"/>
+        <FILE id="PkF219" name="version_information.cpp" compile="1" resource="0" file="third_party/obxf/gen/version_information.cpp"/>
+      </GROUP>
+      <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000E4}" name="sst-plugininfra">
+        <FILE id="PkF220" name="cpufeatures.cpp" compile="1" resource="0" file="third_party/obxf/libs/sst-plugininfra/src/cpufeatures.cpp"/>
+        <FILE id="PkF221" name="paths_linux.cpp" compile="1" resource="0" file="third_party/obxf/libs/sst-plugininfra/src/paths_linux.cpp"/>
+        <FILE id="PkF222" name="misc_linux.cpp" compile="1" resource="0" file="third_party/obxf/libs/sst-plugininfra/src/misc_linux.cpp"/>
+        <FILE id="PkF223" name="strnatcmp.cpp" compile="1" resource="0" file="third_party/obxf/libs/sst-plugininfra/libs/strnatcmp/strnatcmp.cpp"/>
+      </GROUP>
+    </GROUP>
     <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000F0}" name="resources">
-      <FILE id="PkF127" name="Pretendard-Regular.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-Regular.ttf"/>
-      <FILE id="PkF128" name="Pretendard-SemiBold.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-SemiBold.ttf"/>
-      <FILE id="PkF129" name="ButtonUnlabeled_50x30.png" compile="0" resource="1" file="third_party/dexed/assets/ui/ButtonUnlabeled_50x30.png"/>
-      <FILE id="PkF130" name="GlobalEditor_1728x288.png" compile="0" resource="1" file="third_party/dexed/assets/ui/GlobalEditor_1728x288.png"/>
-      <FILE id="PkF131" name="HelpButton.png" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.png"/>
-      <FILE id="PkF132" name="HelpButton.svg" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.svg"/>
-      <FILE id="PkF133" name="Knob_68x68.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Knob_68x68.png"/>
-      <FILE id="PkF134" name="LFO_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/LFO_36_26.png"/>
-      <FILE id="PkF135" name="Light_28x28.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Light_28x28.png"/>
-      <FILE id="PkF136" name="Meter_140x8.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Meter_140x8.png"/>
-      <FILE id="PkF137" name="NotoSans-Bold.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Bold.ttf"/>
-      <FILE id="PkF138" name="NotoSans-Regular.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Regular.ttf"/>
-      <FILE id="PkF139" name="OperatorEditor_574x436.png" compile="0" resource="1" file="third_party/dexed/assets/ui/OperatorEditor_574x436.png"/>
-      <FILE id="PkF140" name="Scaling_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Scaling_36_26.png"/>
-      <FILE id="PkF141" name="Slider_52x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Slider_52x52.png"/>
-      <FILE id="PkF142" name="SwitchLighted_48x26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/SwitchLighted_48x26.png"/>
-      <FILE id="PkF143" name="Switch_64x64.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_64x64.png"/>
-      <FILE id="PkF144" name="Switch_96x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_96x52.png"/>
-      <FILE id="PkF145" name="dexed-logo.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexed-logo.png"/>
-      <FILE id="PkF146" name="dexedIcon.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexedIcon.png"/>
-      <FILE id="PkF147" name="builtin_pgm.zip" compile="0" resource="1" file="third_party/dexed/assets/builtin_pgm.zip"/>
+      <FILE id="PkF224" name="Pretendard-Regular.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-Regular.ttf"/>
+      <FILE id="PkF225" name="Pretendard-SemiBold.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-SemiBold.ttf"/>
+      <FILE id="PkF226" name="ButtonUnlabeled_50x30.png" compile="0" resource="1" file="third_party/dexed/assets/ui/ButtonUnlabeled_50x30.png"/>
+      <FILE id="PkF227" name="GlobalEditor_1728x288.png" compile="0" resource="1" file="third_party/dexed/assets/ui/GlobalEditor_1728x288.png"/>
+      <FILE id="PkF228" name="HelpButton.png" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.png"/>
+      <FILE id="PkF229" name="HelpButton.svg" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.svg"/>
+      <FILE id="PkF230" name="Knob_68x68.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Knob_68x68.png"/>
+      <FILE id="PkF231" name="LFO_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/LFO_36_26.png"/>
+      <FILE id="PkF232" name="Light_28x28.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Light_28x28.png"/>
+      <FILE id="PkF233" name="Meter_140x8.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Meter_140x8.png"/>
+      <FILE id="PkF234" name="NotoSans-Bold.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Bold.ttf"/>
+      <FILE id="PkF235" name="NotoSans-Regular.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Regular.ttf"/>
+      <FILE id="PkF236" name="OperatorEditor_574x436.png" compile="0" resource="1" file="third_party/dexed/assets/ui/OperatorEditor_574x436.png"/>
+      <FILE id="PkF237" name="Scaling_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Scaling_36_26.png"/>
+      <FILE id="PkF238" name="Slider_52x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Slider_52x52.png"/>
+      <FILE id="PkF239" name="SwitchLighted_48x26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/SwitchLighted_48x26.png"/>
+      <FILE id="PkF240" name="Switch_64x64.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_64x64.png"/>
+      <FILE id="PkF241" name="Switch_96x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_96x52.png"/>
+      <FILE id="PkF242" name="dexed-logo.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexed-logo.png"/>
+      <FILE id="PkF243" name="dexedIcon.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexedIcon.png"/>
+      <FILE id="PkF244" name="builtin_pgm.zip" compile="0" resource="1" file="third_party/dexed/assets/builtin_pgm.zip"/>
+      <FILE id="PkF245" name="Jersey20.ttf" compile="0" resource="1" file="third_party/obxf/assets/binary/Jersey20.ttf"/>
+      <FILE id="PkF246" name="Trek.ttf" compile="0" resource="1" file="third_party/obxf/assets/binary/Trek.ttf"/>
+      <FILE id="PkF247" name="icon-links.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/icon-links.svg"/>
+      <FILE id="PkF248" name="icon.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/icon.svg"/>
+      <FILE id="PkF249" name="logo.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/logo.svg"/>
+      <FILE id="PkF250" name="background.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/background.svg"/>
+      <FILE id="PkF251" name="button-alt.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-alt.svg"/>
+      <FILE id="PkF252" name="button-bipolar.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-bipolar.svg"/>
+      <FILE id="PkF253" name="button-clear-red.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-clear-red.svg"/>
+      <FILE id="PkF254" name="button-clear-white.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-clear-white.svg"/>
+      <FILE id="PkF255" name="button-clear.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-clear.svg"/>
+      <FILE id="PkF256" name="button-cogwheel.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-cogwheel.svg"/>
+      <FILE id="PkF257" name="button-dual-alt.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-dual-alt.svg"/>
+      <FILE id="PkF258" name="button-dual.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-dual.svg"/>
+      <FILE id="PkF259" name="button-group-patch.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-group-patch.svg"/>
+      <FILE id="PkF260" name="button-keytrack.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-keytrack.svg"/>
+      <FILE id="PkF261" name="button-lock.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-lock.svg"/>
+      <FILE id="PkF262" name="button-reassign.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-reassign.svg"/>
+      <FILE id="PkF263" name="button-slim-alt.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim-alt.svg"/>
+      <FILE id="PkF264" name="button-slim-noise.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim-noise.svg"/>
+      <FILE id="PkF265" name="button-slim-vibrato-wave.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim-vibrato-wave.svg"/>
+      <FILE id="PkF266" name="button-slim.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim.svg"/>
+      <FILE id="PkF267" name="button-tuning.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-tuning.svg"/>
+      <FILE id="PkF268" name="button.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button.svg"/>
+      <FILE id="PkF269" name="knob-layer1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/knob-layer1.svg"/>
+      <FILE id="PkF270" name="knob-layer2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/knob-layer2.svg"/>
+      <FILE id="PkF271" name="label-bg-global.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-bg-global.svg"/>
+      <FILE id="PkF272" name="label-bg-master.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-bg-master.svg"/>
+      <FILE id="PkF273" name="label-bg-save-patch.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-bg-save-patch.svg"/>
+      <FILE id="PkF274" name="label-filter-mode.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-filter-mode.svg"/>
+      <FILE id="PkF275" name="label-filter-options.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-filter-options.svg"/>
+      <FILE id="PkF276" name="label-led1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led1.svg"/>
+      <FILE id="PkF277" name="label-led2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led2.svg"/>
+      <FILE id="PkF278" name="label-led3.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led3.svg"/>
+      <FILE id="PkF279" name="label-led4.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led4.svg"/>
+      <FILE id="PkF280" name="label-lfo-wave2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-lfo-wave2.svg"/>
+      <FILE id="PkF281" name="label-mpe-lines.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-mpe-lines.svg"/>
+      <FILE id="PkF282" name="label-osc-pulse.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-osc-pulse.svg"/>
+      <FILE id="PkF283" name="label-osc-triangle.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-osc-triangle.svg"/>
+      <FILE id="PkF284" name="menu-categories.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-categories.svg"/>
+      <FILE id="PkF285" name="menu-legato.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-legato.svg"/>
+      <FILE id="PkF286" name="menu-mpe-pitch-bend.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-pitch-bend.svg"/>
+      <FILE id="PkF287" name="menu-mpe-targets-lift.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-targets-lift.svg"/>
+      <FILE id="PkF288" name="menu-mpe-targets-strike.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-targets-strike.svg"/>
+      <FILE id="PkF289" name="menu-mpe-targets.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-targets.svg"/>
+      <FILE id="PkF290" name="menu-note-priority.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-note-priority.svg"/>
+      <FILE id="PkF291" name="menu-patch.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-patch.svg"/>
+      <FILE id="PkF292" name="menu-pitch-bend.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-pitch-bend.svg"/>
+      <FILE id="PkF293" name="menu-poly.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-poly.svg"/>
+      <FILE id="PkF294" name="menu-voices.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-voices.svg"/>
+      <FILE id="PkF295" name="menu-xpander.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-xpander.svg"/>
+      <FILE id="PkF296" name="slider-h-layer1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-h-layer1.svg"/>
+      <FILE id="PkF297" name="slider-h-layer2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-h-layer2.svg"/>
+      <FILE id="PkF298" name="slider-v-layer1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-v-layer1.svg"/>
+      <FILE id="PkF299" name="slider-v-layer2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-v-layer2.svg"/>
+      <FILE id="PkF300" name="theme.xml" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/theme.xml"/>
+      <FILE id="PkF301" name="Patches.zip" compile="0" resource="1" file="third_party/obxf/assets/Patches.zip"/>
     </GROUP>
   </MAINGROUP>
   <MODULES>
@@ -221,13 +409,14 @@
   <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>
   <EXPORTFORMATS>
     <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="35"
+                   extraCompilerFlags="-fno-char8_t"
                    androidScreenOrientation="unspecified" androidInternetNeeded="0"
                    androidBluetoothNeeded="1" microphonePermissionNeeded="0">
       <CONFIGURATIONS>
         <CONFIGURATION name="Debug" isDebug="1" optimisation="1" targetName="PocketDAW" androidArchitectures="arm64-v8a x86_64"
-                       headerPath="../../third_party/dexed/shim/android;../../third_party/dexed/shim/inc;../../third_party/dexed/source;../../third_party/dexed/libs/MTS-ESP/Client;../../third_party/dexed/libs/tuning-library/include;../../third_party/dexed/libs"/>
+                       headerPath="../../third_party/dexed/shim/android;../../third_party/dexed/shim/inc;../../third_party/dexed/source;../../third_party/dexed/libs/MTS-ESP/Client;../../third_party/dexed/libs/tuning-library/include;../../third_party/dexed/libs;../../third_party/obxf/pocketdaw/android;../../third_party/obxf/pocketdaw;../../third_party/obxf/source;../../third_party/obxf/source/components;../../third_party/obxf/source/editor;../../third_party/obxf/source/engine;../../third_party/obxf/source/gui;../../third_party/obxf/source/interface;../../third_party/obxf/source/core;../../third_party/obxf/source/midi;../../third_party/obxf/source/utilities;../../third_party/obxf/source/parameter;../../third_party/obxf/source/state;../../third_party/obxf/gen;../../third_party/obxf/libs/fmt/include;../../third_party/obxf/libs/simde;../../third_party/obxf/libs/sst-basic-blocks/include;../../third_party/obxf/libs/sst-cpputils/include;../../third_party/obxf/libs/sst-plugininfra/include;../../third_party/obxf/libs/sst-plugininfra/libs/strnatcmp"/>
         <CONFIGURATION name="Release" isDebug="0" optimisation="3" targetName="PocketDAW" androidArchitectures="arm64-v8a"
-                       headerPath="../../third_party/dexed/shim/android;../../third_party/dexed/shim/inc;../../third_party/dexed/source;../../third_party/dexed/libs/MTS-ESP/Client;../../third_party/dexed/libs/tuning-library/include;../../third_party/dexed/libs"/>
+                       headerPath="../../third_party/dexed/shim/android;../../third_party/dexed/shim/inc;../../third_party/dexed/source;../../third_party/dexed/libs/MTS-ESP/Client;../../third_party/dexed/libs/tuning-library/include;../../third_party/dexed/libs;../../third_party/obxf/pocketdaw/android;../../third_party/obxf/pocketdaw;../../third_party/obxf/source;../../third_party/obxf/source/components;../../third_party/obxf/source/editor;../../third_party/obxf/source/engine;../../third_party/obxf/source/gui;../../third_party/obxf/source/interface;../../third_party/obxf/source/core;../../third_party/obxf/source/midi;../../third_party/obxf/source/utilities;../../third_party/obxf/source/parameter;../../third_party/obxf/source/state;../../third_party/obxf/gen;../../third_party/obxf/libs/fmt/include;../../third_party/obxf/libs/simde;../../third_party/obxf/libs/sst-basic-blocks/include;../../third_party/obxf/libs/sst-cpputils/include;../../third_party/obxf/libs/sst-plugininfra/include;../../third_party/obxf/libs/sst-plugininfra/libs/strnatcmp"/>
       </CONFIGURATIONS>
       <MODULEPATHS>
         <MODULEPATH id="juce_audio_basics" path="../tracktion_engine/modules/juce/modules"/>

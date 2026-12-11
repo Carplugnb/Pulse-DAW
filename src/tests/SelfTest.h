@@ -235,6 +235,51 @@ inline int runSelfTest()
         }
 
         //======================================================================
+        // 내장 오픈소스 신스 OB-Xf: 공장 패치, 소리, 패치 바꾸기, 자체 화면
+        {
+            auto* t = session.addBuiltInTrack ("obxf");
+            auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
+            if (check (inst != nullptr && builtInIdOf (*inst) == "obxf", "OB-Xf track is created"))
+            {
+                const auto programs = session.programNames (*inst);
+                check (programs.size() > 100, "OB-Xf factory patches are listed (" + juce::String (programs.size()) + ")");
+
+                auto* clip = session.createClip (*t, 0.0, 4.0);
+                for (int i = 0; i < 4; ++i)
+                    clip->getSequence().addNote (48 + i * 3, beatPos (i * 1.0), beatLen (0.8), 110, 0, nullptr);
+                session.setSolo (*t, true);
+                session.setLoopRange (0.0, 4.0);
+
+                const auto a = test::renderToBuffer (session, sr, true);
+                const auto peakA = a.getNumSamples() > 0 ? a.getMagnitude (0, a.getNumSamples()) : 0.0f;
+                check (std::isfinite (peakA) && test::rms (a) > 0.002f && peakA < 2.0f,
+                       "OB-Xf plays notes (rms " + juce::String (test::rms (a), 4) + ", peak " + juce::String (peakA, 3) + ")");
+
+                int target = programs.size() > 10 ? 10 : 0;
+                for (int i = 0; i < programs.size(); ++i)
+                    if (programs[i].containsIgnoreCase ("Bass"))
+                    {
+                        target = i;
+                        break;
+                    }
+                session.setProgram (*inst, target);
+                check (session.currentProgram (*inst) == target, "load an OB-Xf patch (" + programs[target] + ")");
+                const auto b = test::renderToBuffer (session, sr, true);
+                check (test::rms (b) > 0.002f && std::abs (test::rms (a) - test::rms (b)) > 1.0e-4f, "another OB-Xf patch sounds different");
+
+                if (auto* wrapped = dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (inst)->getAudioPluginInstance()))
+                {
+                    auto editor = wrapped->createInnerEditor();
+                    check (editor != nullptr && editor->getWidth() > 300, "OB-Xf editor opens");
+                }
+
+                session.deleteTrack (*t);
+            }
+            session.setLoopRange (0.0, 16.0);
+            session.undoManager().clearUndoHistory();
+        }
+
+        //======================================================================
         // 플러그인 브리지: 별도 프로세스의 VST3 (리눅스용 검사 신스 PDTestSynth)
         {
             const auto vst = test::bridgeTestPlugin();

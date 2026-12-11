@@ -23,6 +23,11 @@ struct BuiltInPlugin
     bool isInstrument = true;
     int numOutputs = 2;
     std::function<std::unique_ptr<juce::AudioProcessor>()> create;
+
+    // 플러그인이 자기 프로그램 목록을 DAW에 내놓지 않을 때(패치 파일 브라우저 등) 대신 쓰는 연결
+    std::function<juce::StringArray (juce::AudioProcessor&)> programNames;
+    std::function<int (juce::AudioProcessor&)> currentProgram;
+    std::function<void (juce::AudioProcessor&, int)> loadProgram;
 };
 
 const std::vector<BuiltInPlugin>& builtInPlugins();
@@ -57,7 +62,7 @@ using EditorPtr = std::unique_ptr<juce::AudioProcessorEditor, EditorDeleter>;
 class WrappedProcessor : public juce::AudioPluginInstance
 {
 public:
-    WrappedProcessor (std::unique_ptr<juce::AudioProcessor>, juce::PluginDescription);
+    WrappedProcessor (std::unique_ptr<juce::AudioProcessor>, juce::PluginDescription, const BuiltInPlugin* info = nullptr);
     ~WrappedProcessor() override;
 
     juce::AudioProcessor& inner() { return *inner_; }
@@ -82,10 +87,10 @@ public:
     bool hasEditor() const override { return false; }
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }
 
-    int getNumPrograms() override { return inner_->getNumPrograms(); }
-    int getCurrentProgram() override { return inner_->getCurrentProgram(); }
-    void setCurrentProgram (int i) override { inner_->setCurrentProgram (i); }
-    const juce::String getProgramName (int i) override { return inner_->getProgramName (i); }
+    int getNumPrograms() override;
+    int getCurrentProgram() override;
+    void setCurrentProgram (int i) override;
+    const juce::String getProgramName (int i) override;
     void changeProgramName (int i, const juce::String& n) override { inner_->changeProgramName (i, n); }
 
     void getStateInformation (juce::MemoryBlock& b) override { inner_->getStateInformation (b); }
@@ -101,6 +106,8 @@ private:
     static BusesProperties busesOf (juce::AudioProcessor&);
     std::unique_ptr<juce::AudioProcessor> inner_;
     juce::PluginDescription desc_;
+    const BuiltInPlugin* info_ = nullptr;
+    juce::StringArray programNames_; // info_->programNames가 있을 때 한 번 읽어 둔다
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WrappedProcessor)
 };

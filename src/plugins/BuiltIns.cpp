@@ -1,7 +1,15 @@
 #include "BuiltIns.h"
 
-// Dexed (third_party/dexed, GPLv3). 헤더를 섞지 않으려고 생성 함수만 선언해서 쓴다.
-juce::AudioProcessor* JUCE_CALLTYPE pocketdaw_createDexed();
+// 헤더를 섞지 않으려고 생성·연결 함수만 선언해서 쓴다.
+juce::AudioProcessor* JUCE_CALLTYPE pocketdaw_createDexed(); // third_party/dexed (GPLv3)
+
+namespace pocketdaw_obxf // third_party/obxf/pocketdaw/ObxfAdapter.cpp (GPLv3)
+{
+    std::unique_ptr<juce::AudioProcessor> create();
+    juce::StringArray programNames (juce::AudioProcessor&);
+    int currentProgram (juce::AudioProcessor&);
+    void loadProgram (juce::AudioProcessor&, int);
+}
 
 namespace pd
 {
@@ -11,6 +19,9 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
     static const std::vector<BuiltInPlugin> list {
         { "dexed", "Dexed", juce::String::fromUTF8 ("DX7 FM 신스 · 프리셋 32개"), "Digital Suburban", "GPLv3", true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (pocketdaw_createDexed()); } },
+        { "obxf", "OB-Xf", juce::String::fromUTF8 ("OB-X 계열 아날로그 신스 · 공장 패치 600여 개"), "Surge Synth Team", "GPLv3", true, 2,
+          [] { return pocketdaw_obxf::create(); },
+          pocketdaw_obxf::programNames, pocketdaw_obxf::currentProgram, pocketdaw_obxf::loadProgram },
     };
     return list;
 }
@@ -148,9 +159,12 @@ juce::AudioProcessor::BusesProperties WrappedProcessor::busesOf (juce::AudioProc
     return props;
 }
 
-WrappedProcessor::WrappedProcessor (std::unique_ptr<juce::AudioProcessor> p, juce::PluginDescription d)
-    : juce::AudioPluginInstance (busesOf (*p)), inner_ (std::move (p)), desc_ (std::move (d))
+WrappedProcessor::WrappedProcessor (std::unique_ptr<juce::AudioProcessor> p, juce::PluginDescription d, const BuiltInPlugin* info)
+    : juce::AudioPluginInstance (busesOf (*p)), inner_ (std::move (p)), desc_ (std::move (d)), info_ (info)
 {
+    if (info_ != nullptr && info_->programNames != nullptr)
+        programNames_ = info_->programNames (*inner_);
+
     const auto params = inner_->getParameters();
     for (int i = 0; i < params.size(); ++i)
         addHostedParameter (std::make_unique<Parameter> (*params[i], i));
@@ -172,6 +186,29 @@ EditorPtr WrappedProcessor::createInnerEditor()
         return {};
 
     return EditorPtr (inner_->createEditorAndMakeActive());
+}
+
+int WrappedProcessor::getNumPrograms()
+{
+    return info_ != nullptr && info_->programNames != nullptr ? programNames_.size() : inner_->getNumPrograms();
+}
+
+int WrappedProcessor::getCurrentProgram()
+{
+    return info_ != nullptr && info_->currentProgram != nullptr ? info_->currentProgram (*inner_) : inner_->getCurrentProgram();
+}
+
+void WrappedProcessor::setCurrentProgram (int i)
+{
+    if (info_ != nullptr && info_->loadProgram != nullptr)
+        info_->loadProgram (*inner_, i);
+    else
+        inner_->setCurrentProgram (i);
+}
+
+const juce::String WrappedProcessor::getProgramName (int i)
+{
+    return info_ != nullptr && info_->programNames != nullptr ? programNames_[i] : inner_->getProgramName (i);
 }
 
 void WrappedProcessor::prepareToPlay (double sampleRate, int blockSize)
@@ -247,7 +284,7 @@ void BuiltInFormat::createPluginInstance (const juce::PluginDescription& d, doub
     }
 
     processor->setRateAndBufferSizeDetails (sampleRate, blockSize);
-    callback (std::make_unique<WrappedProcessor> (std::move (processor), describe (*p)), {});
+    callback (std::make_unique<WrappedProcessor> (std::move (processor), describe (*p), p), {});
 }
 
 } // namespace pd

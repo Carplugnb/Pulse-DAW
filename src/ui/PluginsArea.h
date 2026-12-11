@@ -466,8 +466,10 @@ private:
         {
             const auto names = session_.programNames (*p);
             const auto current = session_.currentProgram (*p);
+            const auto name = names[current].trim();
             const auto text = juce::isPositiveAndBelow (current, names.size())
-                                  ? juce::String (current + 1).paddedLeft ('0', 2) + "  " + names[current].trim()
+                                  ? (name.contains (" / ") ? name.fromFirstOccurrenceOf (" / ", false, false)
+                                                           : juce::String (current + 1).paddedLeft ('0', 2) + "  " + name)
                                   : juce::String ("-");
             if (program_.getButtonText() != text)
                 program_.setButtonText (text);
@@ -484,16 +486,36 @@ private:
 
         const auto names = session_.programNames (*p);
         const auto current = session_.currentProgram (*p);
-        juce::PopupMenu m;
-        for (int i = 0; i < names.size(); ++i)
-            m.addItem (juce::String (i + 1).paddedLeft ('0', 2) + "  " + names[i].trim(), true, i == current, [this, i]
-            {
-                if (auto* pl = plugin())
-                    session_.setProgram (*pl, i);
-                updateProgramText();
-            });
+        const auto choose = [this] (int i)
+        {
+            if (auto* pl = plugin())
+                session_.setProgram (*pl, i);
+            updateProgramText();
+        };
 
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&program_).withMaximumNumColumns (2));
+        // "폴더 / 이름" 꼴이면 폴더별 하위 메뉴로 묶는다 (OB-Xf 공장 패치처럼 수백 개일 때).
+        juce::PopupMenu m;
+        juce::StringArray folders;
+        std::map<juce::String, juce::PopupMenu> byFolder;
+        for (int i = 0; i < names.size(); ++i)
+        {
+            const auto name = names[i].trim();
+            if (name.contains (" / "))
+            {
+                const auto folder = name.upToFirstOccurrenceOf (" / ", false, false);
+                folders.addIfNotAlreadyThere (folder);
+                byFolder[folder].addItem (name.fromFirstOccurrenceOf (" / ", false, false), true, i == current, [choose, i] { choose (i); });
+            }
+            else
+            {
+                m.addItem (juce::String (i + 1).paddedLeft ('0', 2) + "  " + name, true, i == current, [choose, i] { choose (i); });
+            }
+        }
+        for (const auto& f : folders)
+            m.addSubMenu (f, byFolder[f]);
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&program_)
+                             .withMaximumNumColumns (folders.isEmpty() ? 2 : 1));
     }
 
     Session& session_;

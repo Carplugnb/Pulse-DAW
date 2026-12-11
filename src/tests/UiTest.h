@@ -351,6 +351,27 @@ inline int runUiTest (const juce::File& outDir)
             }
         }
 
+        // OB-Xf: 트랙 추가 → 패치 이름 → 자체 화면
+        {
+            auto* t = session.addBuiltInTrack ("obxf");
+            main->showPanel (MainComponent::Panel::plugins);
+            pump (400);
+            auto* tile = plugins.tile (0);
+            check (t != nullptr && tile != nullptr && tile->programButton().isVisible() && tile->nativeButton().isVisible(),
+                   "OB-Xf tile shows its patch and screen buttons (" + (tile != nullptr ? tile->programButton().getButtonText() : juce::String()) + ")");
+            if (tile != nullptr)
+            {
+                tile->nativeButton().onClick();
+                pump (400);
+                check (dynamic_cast<NativePluginEditor*> (main->overlay()) != nullptr, "OB-Xf's own screen opens");
+                snapshot ("04e-desktop-obxf-screen");
+                main->showOverlay (nullptr);
+            }
+            if (t != nullptr)
+                session.deleteTrack (*t);
+            pump (200);
+        }
+
         // 브리지: 브라우저에서 VST3 폴더 검사 → 트랙 추가 → 플러그인 창은 브리지 프로세스가 띄운다
         {
             const auto vst = test::bridgeTestPlugin();

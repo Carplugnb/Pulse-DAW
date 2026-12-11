@@ -93,13 +93,10 @@ list(APPEND DEXED_SOURCES
     ${DEXED_DIR}/libs/MTS-ESP/Client/libMTSClient.cpp
     ${DEXED_DIR}/libs/surgesynthteam_tuningui/surgesynthteam_tuningui.cpp)
 target_sources(PocketDAW PRIVATE ${DEXED_SOURCES})
-set_source_files_properties(${DEXED_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
-target_include_directories(PocketDAW PRIVATE
-    ${DEXED_DIR}/shim/inc
-    ${DEXED_DIR}/source
-    ${DEXED_DIR}/libs/MTS-ESP/Client
-    ${DEXED_DIR}/libs/tuning-library/include
-    ${DEXED_DIR}/libs)
+# 다른 신스와 헤더 이름이 섞이지 않도록 포함 경로는 Dexed 파일에만 준다.
+set_source_files_properties(${DEXED_SOURCES} PROPERTIES
+    COMPILE_OPTIONS "-w"
+    INCLUDE_DIRECTORIES "${DEXED_DIR}/shim/inc;${DEXED_DIR}/source;${DEXED_DIR}/libs/MTS-ESP/Client;${DEXED_DIR}/libs/tuning-library/include;${DEXED_DIR}/libs")
 
 juce_add_binary_data(DexedResources
     NAMESPACE DexedBinaryData
@@ -125,6 +122,54 @@ juce_add_binary_data(DexedResources
     ${DEXED_DIR}/assets/ui/SwitchLighted_48x26.png
     ${DEXED_DIR}/assets/builtin_pgm.zip)
 target_link_libraries(PocketDAW PRIVATE DexedResources)
+
+# ---- 내장 악기: OB-Xf (OB-X 계열 아날로그 신스, GPLv3, Surge Synth Team) ----
+set(OBXF_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/obxf)
+file(GLOB_RECURSE OBXF_SOURCES CONFIGURE_DEPENDS ${OBXF_DIR}/source/*.cpp)
+list(APPEND OBXF_SOURCES
+    ${OBXF_DIR}/pocketdaw/ObxfAdapter.cpp
+    ${OBXF_DIR}/gen/version_information.cpp
+    ${OBXF_DIR}/gen/paths_subst.cpp
+    ${OBXF_DIR}/libs/sst-plugininfra/src/cpufeatures.cpp
+    ${OBXF_DIR}/libs/sst-plugininfra/libs/strnatcmp/strnatcmp.cpp)
+if(WIN32)
+    list(APPEND OBXF_SOURCES ${OBXF_DIR}/libs/sst-plugininfra/src/paths_windows.cpp ${OBXF_DIR}/libs/sst-plugininfra/src/misc_windows.cpp)
+    set(OBXF_PLATFORM_DEF WINDOWS=1)
+elseif(APPLE)
+    list(APPEND OBXF_SOURCES ${OBXF_DIR}/libs/sst-plugininfra/src/paths_macos.mm ${OBXF_DIR}/libs/sst-plugininfra/src/misc_macos.mm)
+    set(OBXF_PLATFORM_DEF MAC=1)
+else()
+    list(APPEND OBXF_SOURCES ${OBXF_DIR}/libs/sst-plugininfra/src/paths_linux.cpp ${OBXF_DIR}/libs/sst-plugininfra/src/misc_linux.cpp)
+    set(OBXF_PLATFORM_DEF LINUX=1)
+endif()
+target_sources(PocketDAW PRIVATE ${OBXF_SOURCES})
+
+set(OBXF_INCLUDES
+    ${OBXF_DIR}/pocketdaw ${OBXF_DIR}/source ${OBXF_DIR}/source/components ${OBXF_DIR}/source/editor ${OBXF_DIR}/source/engine
+    ${OBXF_DIR}/source/gui ${OBXF_DIR}/source/interface ${OBXF_DIR}/source/core ${OBXF_DIR}/source/midi
+    ${OBXF_DIR}/source/utilities ${OBXF_DIR}/source/parameter ${OBXF_DIR}/source/state
+    ${OBXF_DIR}/gen ${OBXF_DIR}/libs/fmt/include ${OBXF_DIR}/libs/simde
+    ${OBXF_DIR}/libs/sst-basic-blocks/include ${OBXF_DIR}/libs/sst-cpputils/include
+    ${OBXF_DIR}/libs/sst-plugininfra/include ${OBXF_DIR}/libs/sst-plugininfra/libs/strnatcmp
+    ${DEXED_DIR}/libs/MTS-ESP/Client)
+set_source_files_properties(${OBXF_SOURCES} PROPERTIES
+    COMPILE_OPTIONS "-w;$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-char8_t>"
+    INCLUDE_DIRECTORIES "${OBXF_INCLUDES}"
+    COMPILE_DEFINITIONS "FMT_HEADER_ONLY=1;SST_COMMAND_CTRL_SAME_KEY=1;SST_PLUGININFRA_HAS_VERSION_INFORMATION=1;${OBXF_PLATFORM_DEF}")
+
+file(GLOB OBXF_THEME CONFIGURE_DEPENDS ${OBXF_DIR}/assets/binary/VectorTheme/*)
+juce_add_binary_data(ObxfResources
+    NAMESPACE ObxfBinaryData
+    HEADER_NAME ObxfBinaryData.h
+    SOURCES
+    ${OBXF_DIR}/assets/binary/icon.svg
+    ${OBXF_DIR}/assets/binary/icon-links.svg
+    ${OBXF_DIR}/assets/binary/logo.svg
+    ${OBXF_DIR}/assets/binary/Jersey20.ttf
+    ${OBXF_DIR}/assets/binary/Trek.ttf
+    ${OBXF_THEME}
+    ${OBXF_DIR}/assets/Patches.zip)
+target_link_libraries(PocketDAW PRIVATE ObxfResources)
 
 # ---- 플러그인 브리지 ----
 # PocketDAWBridge: 플러그인을 대신 띄우는 별도 프로세스. 앱 실행 파일 옆에 둔다.
