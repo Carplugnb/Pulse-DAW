@@ -10,17 +10,19 @@
 namespace pd
 {
 
-class MainWindow : public juce::DocumentWindow
+class MainWindow : public juce::DocumentWindow, private juce::Timer
 {
 public:
     MainWindow (const juce::String& name, Session& session)
-        : DocumentWindow (name, theme::background, DocumentWindow::allButtons), session_ (session)
+        : DocumentWindow (name, theme::surface, DocumentWindow::allButtons), session_ (session)
     {
         setUsingNativeTitleBar (true);
         setContentOwned (makeContent(), true);
 
        #if JUCE_ANDROID || JUCE_IOS
         setFullScreen (true);
+        // 상태 막대·내비게이션 막대·카메라 구멍 밑으로 화면이 들어가지 않게 (회전·막대 숨김 때 다시 잰다)
+        startTimer (400);
        #else
         setResizable (true, true);
         setResizeLimits (360, 480, 10000, 10000);
@@ -39,9 +41,43 @@ public:
         theme::apply (s);
         if (auto* lf = dynamic_cast<theme::LookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
             lf->refresh();
-        setBackgroundColour (theme::background);
+        setBackgroundColour (theme::surface);
         setContentOwned (makeContent(), false);
         getContentComponent()->grabKeyboardFocus();
+    }
+
+    /** 시스템 막대(상태·내비게이션)와 화면 구멍이 덮는 만큼 안쪽으로 들인다. */
+    juce::BorderSize<int> getContentComponentBorder() const override
+    {
+        auto border = DocumentWindow::getContentComponentBorder();
+       #if JUCE_ANDROID || JUCE_IOS
+        const auto ins = safeInsets();
+        border = { border.getTop() + ins.getTop(), border.getLeft() + ins.getLeft(),
+                   border.getBottom() + ins.getBottom(), border.getRight() + ins.getRight() };
+       #endif
+        return border;
+    }
+
+    juce::BorderSize<int> safeInsets() const
+    {
+        const auto screen = getScreenBounds();
+        auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (screen);
+        if (display == nullptr || screen.isEmpty())
+            return {};
+
+        const auto safe = display->safeAreaInsets.subtractedFrom (display->totalArea);
+        return { juce::jmax (0, safe.getY() - screen.getY()), juce::jmax (0, safe.getX() - screen.getX()),
+                 juce::jmax (0, screen.getBottom() - safe.getBottom()), juce::jmax (0, screen.getRight() - safe.getRight()) };
+    }
+
+    void timerCallback() override
+    {
+        const auto now = safeInsets();
+        if (now != lastInsets_)
+        {
+            lastInsets_ = now;
+            resized();
+        }
     }
 
     MainComponent* makeContent()
@@ -55,6 +91,7 @@ public:
 
 private:
     Session& session_;
+    juce::BorderSize<int> lastInsets_;
 };
 
 class App : public juce::JUCEApplication

@@ -98,6 +98,10 @@ void TrackHeader::refresh()
     if (state != lastState_)
     {
         lastState_ = state;
+        // 선택된 헤더는 바탕이 버튼 색(raised)과 같아지므로 M·S 버튼을 한 단계 밝게 해 보이게 한다.
+        const auto buttonFill = session_.selectedTrack() == tr ? theme::raisedHi : theme::raised;
+        for (auto* b : { &mute_, &solo_ })
+            b->setColour (juce::TextButton::buttonColourId, buttonFill);
         repaint();
     }
 }

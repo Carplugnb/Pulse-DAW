@@ -2,6 +2,7 @@
 
 #include "TestUtils.h"
 #include "../ui/MainComponent.h"
+#include "../ui/AudioSettingsSheet.h"
 
 namespace pd
 {
@@ -838,6 +839,30 @@ inline int runUiTest (const juce::File& outDir)
             snapshot ("14-phone-dexed-screen");
             main->pluginsArea().closeDetail();
         }
+    }
+
+    //==========================================================================
+    // 오디오 설정은 앱 안 시트로 뜨고, 완료·뒤로 가기로 닫힌다
+    {
+        main->setSize (1180, 820);
+        main->showAudioSettings();
+        pump (150);
+        auto* sheet = dynamic_cast<AudioSettingsSheet*> (main->overlay());
+        check (sheet != nullptr && sheet->cardBounds().getWidth() <= 600 && main->getLocalBounds().contains (sheet->cardBounds()),
+               "audio settings open as an in-app sheet inside the screen");
+        snapshot ("35-audio-settings");
+        main->backPressed();
+        pump (100);
+        check (main->overlay() == nullptr, "back closes the audio settings sheet");
+        main->setSize (360, 800);
+        main->showAudioSettings();
+        pump (150);
+        snapshot ("36-audio-settings-phone");
+        if (auto* s2 = dynamic_cast<AudioSettingsSheet*> (main->overlay()))
+            if (s2->onClose)
+                s2->onClose();
+        pump (100);
+        check (main->overlay() == nullptr, "done closes the audio settings sheet");
     }
 
     //==========================================================================

@@ -57,6 +57,8 @@ public:
     te::Edit& edit() { return *edit_; }
     juce::UndoManager& undoManager() { return edit_->getUndoManager(); }
     juce::AudioDeviceManager& deviceManager() { return engine_.getDeviceManager().deviceManager; }
+    /** 48kHz(있으면)와 10ms 이상인 가장 작은 버퍼로 장치를 다시 연다. 처음 켤 때 저절로 한다. */
+    void applyLowLatencyDefaults();
 
     void addListener (Listener* l) { listeners_.add (l); }
     void removeListener (Listener* l) { listeners_.remove (l); }
@@ -254,7 +256,6 @@ private:
 
     static std::unique_ptr<te::UIBehaviour> makeUIBehaviour();
     static std::unique_ptr<te::EngineBehaviour> makeEngineBehaviour();
-    void applyLowLatencyDefaults();
     te::Engine engine_ { "PocketDAW", makeUIBehaviour(), makeEngineBehaviour() };
     std::unique_ptr<te::Edit> edit_;
     juce::File folder_, file_;

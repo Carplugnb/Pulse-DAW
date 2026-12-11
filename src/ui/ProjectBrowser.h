@@ -13,6 +13,9 @@ namespace pd
 class ProjectBrowser : public juce::Component, private juce::ListBoxModel
 {
 public:
+    /** 오디오 설정 시트를 띄운다 (MainComponent가 연결). */
+    std::function<void()> onAudioSettings;
+
     explicit ProjectBrowser (Session& s) : session_ (s)
     {
         addAndMakeVisible (list_);
@@ -243,17 +246,8 @@ private:
 
     void showAudioSettings()
     {
-        auto* selector = new juce::AudioDeviceSelectorComponent (session_.deviceManager(), 0, 2, 2, 2,
-                                                                 true, false, true, false);
-        selector->setSize (480, 420);
-
-        juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned (selector);
-        options.dialogTitle = u8 ("오디오 설정");
-        options.dialogBackgroundColour = theme::surface;
-        options.useNativeTitleBar = true;
-        options.resizable = false;
-        options.launchAsync();
+        if (onAudioSettings)
+            onAudioSettings();
     }
 
     Session& session_;

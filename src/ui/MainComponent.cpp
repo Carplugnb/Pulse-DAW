@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "AudioSettingsSheet.h"
 #include "AppSettings.h"
 
 namespace pd
@@ -52,6 +53,7 @@ MainComponent::MainComponent (Session& s)
     };
     plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
     controlBar_.onSettings = [this] { showSettingsMenu(); };
+    projects_.onAudioSettings = [this] { showAudioSettings(); };
     tracks_.arrange().onImportAudio = [this]
     {
         transfer_.importAudio (session_.positionBeats(), [this] (bool ok, const juce::String& m) { report (ok, m); });
@@ -300,16 +302,7 @@ void MainComponent::setMaximized (bool m)
 
 void MainComponent::showAudioSettings()
 {
-    auto* selector = new juce::AudioDeviceSelectorComponent (session_.deviceManager(), 0, 2, 2, 2, true, false, true, false);
-    selector->setSize (480, 420);
-
-    juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned (selector);
-    options.dialogTitle = juce::String::fromUTF8 ("오디오 설정");
-    options.dialogBackgroundColour = theme::surface;
-    options.useNativeTitleBar = true;
-    options.resizable = false;
-    options.launchAsync();
+    showOverlay (std::make_unique<AudioSettingsSheet> (session_));
 }
 
 //==============================================================================

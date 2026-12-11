@@ -59,6 +59,8 @@ public:
 
     /** 안드로이드 뒤로 가기. 처리했으면 true. */
     bool backPressed();
+    /** 오디오 설정 시트 (앱 안 오버레이). */
+    void showAudioSettings();
 
     // ---- 테스트용 ----
     TracksArea& tracksArea() { return tracks_; }
@@ -86,7 +88,6 @@ private:
     bool railMode() const { return getHeight() < 520 && getWidth() >= getHeight() * 1.45; }
     juce::Rectangle<int> middleArea() const;
     int sideWidth() const;
-    void showAudioSettings();
     void showSettingsMenu();
     /** 겹치는 창이 있으면 붙여 띄운 플러그인 화면을 숨기고 (OpenGL 화면은 위에 그린 것을 뚫고 보인다),
         안드로이드에서는 OpenGL 플러그인 화면이 보이지 않을 때만 앱 화면을 GPU로 그린다.
