@@ -86,8 +86,10 @@ for f in sorted((dexed / "assets" / "ui").iterdir()) + [dexed / "assets" / "buil
 x += '    </GROUP>\n  </MAINGROUP>\n  <MODULES>\n'
 for m in juce_modules + tracktion_modules:
     x += f'    <MODULE id="{m}" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>\n'
+# targetSdk 28: 안드로이드 10+ 규칙(앱 데이터 폴더의 파일 실행 금지)은 targetSdk 29부터 걸린다.
+# Wine 브리지는 런타임 묶음 안의 Box64·Wine이 서로를 실행해야 해서 Termux·Winlator처럼 28로 둔다.
 x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPORTFORMATS>\n'
-      '    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="35"\n'
+      '    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="28"\n'
       '                   extraCompilerFlags="-fno-char8_t"\n'
       '                   androidScreenOrientation="unspecified" androidInternetNeeded="0"\n'
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="0">\n'

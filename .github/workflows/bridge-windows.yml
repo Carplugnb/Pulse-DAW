@@ -59,7 +59,17 @@ jobs:
           name: pocketdaw-bridge-windows
           path: bridge-win
       - name: pocketdaw-wine-runtime.zip
-        run: tools/make_wine_runtime.sh bridge-win/PocketDAWBridge.exe pocketdaw-wine-runtime.zip
+        shell: bash
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-aarch64-linux-gnu g++-aarch64-linux-gnu patchelf ninja-build zip
+          tools/make_wine_runtime.sh bridge-win/PocketDAWBridge.exe pocketdaw-wine-runtime.zip 2>&1 | tee pack.log
+      - name: 오류 요약
+        if: failure()
+        run: |
+          [ -f pack.log ] || exit 0
+          grep -E "error|Error|fail|No such" pack.log | awk '!seen[$0]++' | head -30 | while IFS= read -r l; do echo "::error title=pack::${l:0:900}"; done
+          tail -20 pack.log | while IFS= read -r l; do echo "::warning title=tail::${l:0:900}"; done
       - uses: actions/upload-artifact@v4
         with:
           name: pocketdaw-wine-runtime

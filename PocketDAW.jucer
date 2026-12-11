@@ -408,7 +408,7 @@
   </MODULES>
   <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>
   <EXPORTFORMATS>
-    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="35"
+    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="28"
                    extraCompilerFlags="-fno-char8_t"
                    androidScreenOrientation="unspecified" androidInternetNeeded="0"
                    androidBluetoothNeeded="1" microphonePermissionNeeded="0">

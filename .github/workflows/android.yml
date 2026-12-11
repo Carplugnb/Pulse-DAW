@@ -1,4 +1,4 @@
-# 안드로이드 APK 빌드 (arm64-v8a). Box64도 NDK로 빌드해서 Wine 브리지용으로 APK에 넣는다.
+# 안드로이드 APK 빌드 (arm64-v8a). Wine 브리지(Box64 포함)는 따로 내려받는 런타임 묶음에 있다.
 # 컴파일 오류는 요약해서 실행 기록의 주석(annotation)으로 남긴다.
 name: Android
 
@@ -60,25 +60,13 @@ jobs:
           echo "NDK=$NDK" >> "$GITHUB_ENV"
           echo "NDK_REV=$REV" >> "$GITHUB_ENV"
 
-      - name: Box64 (안드로이드 arm64)
-        run: |
-          exec > >(tee -a "$LOG") 2>&1
-          set -o pipefail
-          git clone --depth 1 https://github.com/ptitSeb/box64.git
-          cmake -S box64 -B build-box64 -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
-            -DANDROID=1 -DARM_DYNAREC=ON -DBAD_SIGNAL=ON 2>&1 | tail -20
-          cmake --build build-box64 2>&1 | tee box64-build.log | tail -5
-          ls -la build-box64/box64
-
       - name: Builds/Android
         run: |
           exec > >(tee -a "$LOG") 2>&1
           mkdir -p ~/.android
           [ -f ~/.android/debug.keystore ] || keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android \
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          PocketDAW/tools/prepare_android.sh "$PWD/build-projucer/extras/Projucer/Projucer_artefacts/Release/Projucer" "$PWD/build-box64/box64"
+          PocketDAW/tools/prepare_android.sh "$PWD/build-projucer/extras/Projucer/Projucer_artefacts/Release/Projucer"
 
       - name: APK (Release, arm64-v8a)
         run: |

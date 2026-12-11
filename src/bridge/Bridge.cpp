@@ -259,6 +259,47 @@ std::optional<Runtime> loadRuntimeManifest (const juce::File& json, juce::String
     return r;
 }
 
+bool patchRootPlaceholder (const juce::File& file, const juce::File& root, juce::String& error)
+{
+    juce::MemoryBlock data;
+    if (! file.loadFileAsData (data))
+    {
+        error = u8 ("바꿀 파일이 없어요: ") + file.getFileName();
+        return false;
+    }
+
+    const juce::String placeholder (rootPlaceholder);
+    const auto rootPath = root.getFullPathName();
+    if (rootPath.length() > placeholder.length())
+    {
+        error = u8 ("설치 경로가 너무 길어요");
+        return false;
+    }
+
+    const auto replacement = rootPath + juce::String::repeatedString ("/", placeholder.length() - rootPath.length());
+    const auto* p = placeholder.toRawUTF8();
+    const auto n = (size_t) placeholder.getNumBytesAsUTF8();
+    auto* bytes = static_cast<char*> (data.getData());
+    int count = 0;
+    for (size_t i = 0; i + n <= data.getSize(); ++i)
+    {
+        if (std::memcmp (bytes + i, p, n) == 0)
+        {
+            std::memcpy (bytes + i, replacement.toRawUTF8(), n);
+            ++count;
+            i += n - 1;
+        }
+    }
+
+    if (count > 0 && ! file.replaceWithData (data.getData(), data.getSize()))
+    {
+        error = u8 ("파일을 고치지 못했어요: ") + file.getFileName();
+        return false;
+    }
+    file.setExecutePermission (true);
+    return true;
+}
+
 juce::String installRuntime (juce::InputStream& zipData, const juce::String& folderName, juce::String& error)
 {
     juce::ZipFile zip (zipData);
@@ -316,6 +357,21 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
         return {};
     }
     temp.deleteRecursively();
+
+    // 묶음 안 실행 파일에 박아 둔 자리표시 경로(ELF 인터프리터·RPATH)를 실제 설치 경로로 바꾼다.
+    // 같은 길이여야 해서 남는 자리는 '/'로 채운다 (경로에서 '//'는 '/'와 같다).
+    if (auto manifest = juce::JSON::parse (target.getChildFile ("runtime.json")); auto* list = manifest["patchRoot"].getArray())
+    {
+        for (const auto& rel : *list)
+        {
+            juce::String patchError;
+            if (! patchRootPlaceholder (target.getChildFile (rel.toString()), target, patchError))
+            {
+                error = patchError;
+                return {};
+            }
+        }
+    }
 
     juce::String manifestError;
     const auto r = loadRuntimeManifest (target.getChildFile ("runtime.json"), manifestError);

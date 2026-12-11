@@ -60,6 +60,13 @@ juce::File runtimesFolder();
     } */
 std::optional<Runtime> loadRuntimeManifest (const juce::File& runtimeJson, juce::String& error);
 
+/** 묶음을 만들 때 실행 파일에 박아 두는 128자 자리표시 경로. 설치할 때 실제 경로로 바뀐다
+    (runtime.json의 "patchRoot": ["box64/box64", ...]). */
+constexpr const char* rootPlaceholder =
+    "/pocketdaw-runtime-root-placeholder_____________________________________________________________________________________________";
+static_assert (std::char_traits<char>::length (rootPlaceholder) == 128);
+bool patchRootPlaceholder (const juce::File& file, const juce::File& root, juce::String& error);
+
 /** 런타임 묶음(.zip, 안에 runtime.json)을 runtimesFolder()에 푼다. 성공하면 그 런타임 id. */
 juce::String installRuntime (juce::InputStream& zipData, const juce::String& folderName, juce::String& error);
 

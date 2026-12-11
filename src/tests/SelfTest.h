@@ -397,10 +397,16 @@ inline int runSelfTest()
                     manifest.replaceWithText (R"({ "id": "test-manifest", "name": "Manifest test",
                                                    "host": "{appDir}/PocketDAWBridge",
                                                    "env": { "POCKETDAW_RUNTIME_TEST": "{root}", "WINEDEBUG": "-all" },
-                                                   "requires": ["{appDir}/PocketDAWBridge"] })");
+                                                   "requires": ["{appDir}/PocketDAWBridge"],
+                                                   "patchRoot": ["bin/fake-box64"] })");
                     builder.addFile (manifest, 9, "pack/runtime.json");
+                    // 실행 파일 안의 자리표시 경로가 설치 경로로 바뀌는지 (Box64의 ELF 인터프리터 경로처럼)
+                    const auto fake = runtimes.getSiblingFile ("fake-box64");
+                    fake.replaceWithText (juce::String ("ELF...") + bridge::rootPlaceholder + "/aarch64/ld-linux-aarch64.so.1" + juce::String::charToString (0) + "...");
+                    builder.addFile (fake, 9, "pack/bin/fake-box64");
                     builder.writeToStream (zipData, nullptr);
                     manifest.deleteFile();
+                    fake.deleteFile();
                 }
 
                 juce::MemoryInputStream in (zipData.getData(), zipData.getDataSize(), false);
@@ -410,6 +416,13 @@ inline int runSelfTest()
                 check (id == "test-manifest" && installed && installed->isAvailable() && installed->env.size() == 2
                            && installed->root == runtimes.getChildFile ("Test pack"),
                        "runtime pack installs from a zip and its runtime.json is read " + error);
+                {
+                    const auto patched = runtimes.getChildFile ("Test pack/bin/fake-box64").loadFileAsString();
+                    const auto expected = runtimes.getChildFile ("Test pack").getFullPathName();
+                    check (! patched.contains ("placeholder") && patched.contains (expected + "/")
+                               && patched.contains ("/aarch64/ld-linux-aarch64.so.1"),
+                           "placeholder paths inside runtime binaries are patched to the install folder");
+                }
 
                 if (installed && installed->isAvailable())
                 {

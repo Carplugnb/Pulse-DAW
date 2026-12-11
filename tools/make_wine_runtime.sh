@@ -4,12 +4,16 @@
 #   tools/make_wine_runtime.sh <PocketDAWBridge.exe> [출력 zip]
 #
 # 리눅스 x86_64(우분투)에서 돌린다 (GitHub Actions가 Windows 브리지를 빌드한 뒤 돌림).
+# 필요한 패키지: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu patchelf cmake ninja-build zip
 # 묶음 안:
 #   runtime.json         앱이 읽는 실행 방법 (src/bridge/Bridge.h 의 loadRuntimeManifest)
+#   box64/box64          arm64 glibc용 Box64 (x86_64 리눅스 프로그램을 arm64에서 돌림)
+#   aarch64-libs/        Box64가 쓰는 arm64 glibc (교차 컴파일러의 sysroot에서)
 #   wine/                x86_64 Wine (Kron4ek/Wine-Builds의 옮겨 쓸 수 있는 빌드)
-#   x86_64-libs/         Wine이 쓰는 x86_64 glibc와 기본 라이브러리 (우분투 패키지에서)
+#   x86_64-libs/         Wine이 쓰는 x86_64 glibc와 기본 라이브러리 (우분투 패키지 + Box64의 x64lib)
 #   PocketDAWBridge.exe  플러그인을 띄우는 Windows용 브리지
-# 앱 쪽: Box64(안드로이드 arm64)는 APK의 lib 폴더에 libbox64.so로 들어 있다 (tools/prepare_android.sh).
+# Box64의 ELF 인터프리터·RPATH는 128자 자리표시 경로로 박아 두고, 앱이 설치할 때 실제 경로로 바꾼다
+# (runtime.json의 patchRoot). 안드로이드 Box64(bionic) 빌드는 리눅스 프로그램을 못 돌려서 glibc 빌드를 쓴다.
 # 플러그인 창은 아직 띄우지 않는다 (안드로이드에 X 서버가 없어서 Wine 화면 드라이버를 끔).
 set -euo pipefail
 bridge_exe="${1:?PocketDAWBridge.exe 경로를 주세요}"
@@ -17,7 +21,23 @@ out="${2:-pocketdaw-wine-runtime.zip}"
 
 work="$(mktemp -d)"
 pack="$work/pocketdaw-wine-runtime"
-mkdir -p "$pack/x86_64-libs" "$work/debs"
+mkdir -p "$pack/x86_64-libs" "$pack/aarch64-libs" "$pack/box64" "$work/debs"
+placeholder="/pocketdaw-runtime-root-placeholder_____________________________________________________________________________________________"
+
+echo "== Box64 (arm64 glibc) =="
+git clone --depth 1 https://github.com/ptitSeb/box64.git "$work/box64-src"
+cmake -S "$work/box64-src" -B "$work/box64-build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+    -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_ASM_COMPILER=aarch64-linux-gnu-gcc \
+    -DARM64=1 -DARM_DYNAREC=ON -DBAD_SIGNAL=ON
+cmake --build "$work/box64-build" --target box64
+cp "$work/box64-build/box64" "$pack/box64/box64"
+cp -a "$work"/box64-src/x64lib/*.so* "$pack/x86_64-libs/" 2>/dev/null || true
+for lib in ld-linux-aarch64.so.1 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2 libutil.so.1 libgcc_s.so.1; do
+    cp -aL "/usr/aarch64-linux-gnu/lib/$lib" "$pack/aarch64-libs/" 2>/dev/null || echo "($lib 없음)"
+done
+patchelf --set-interpreter "$placeholder/aarch64-libs/ld-linux-aarch64.so.1" \
+         --set-rpath "$placeholder/aarch64-libs" "$pack/box64/box64"
 
 # WINE_URL을 주지 않으면 Kron4ek/Wine-Builds 최신 배포의 기본 amd64 빌드를 쓴다.
 if [ -z "${WINE_URL:-}" ]; then
@@ -31,8 +51,8 @@ tar -xf "$work/wine.tar.xz" -C "$work/wine-unpack"
 mv "$work"/wine-unpack/* "$pack/wine"
 
 echo "== x86_64 라이브러리 =="
-pkgs=(libc6 libgcc-s1 libstdc++6 zlib1g libbz2-1.0 libfreetype6 libpng16-16t64 libbrotli1 libunwind8 liblzma5)
-(cd "$work/debs" && apt-get download "${pkgs[@]}")
+pkgs=(libc6 libgcc-s1 libstdc++6 zlib1g libbz2-1.0 libfreetype6 libpng16-16t64 libbrotli1 liblzma5)
+(cd "$work/debs" && apt-get download "${pkgs[@]}" || { sudo apt-get update -q && apt-get download "${pkgs[@]}"; })
 for d in "$work"/debs/*.deb; do dpkg-deb -x "$d" "$work/root"; done
 cp -a "$work"/root/usr/lib/x86_64-linux-gnu/*.so* "$pack/x86_64-libs/" 2>/dev/null || true
 cp -a "$work"/root/lib/x86_64-linux-gnu/*.so* "$pack/x86_64-libs/" 2>/dev/null || true
@@ -48,7 +68,7 @@ cat > "$pack/runtime.json" <<'JSON'
   "name": "Windows VST3 (Wine + Box64)",
   "windowsPaths": true,
   "host": "{root}/PocketDAWBridge.exe",
-  "launcher": ["{nativeLibs}/libbox64.so", "{root}/wine/bin/wine"],
+  "launcher": ["{root}/box64/box64", "{root}/wine/bin/wine"],
   "env": {
     "BOX64_LD_LIBRARY_PATH": "{root}/x86_64-libs:{root}/wine/lib/wine/x86_64-unix",
     "BOX64_PATH": "{root}/wine/bin",
@@ -61,7 +81,8 @@ cat > "$pack/runtime.json" <<'JSON'
     "TMPDIR": "{root}/home"
   },
   "pluginFolders": ["{root}/prefix/drive_c/Program Files/Common Files/VST3"],
-  "requires": ["{nativeLibs}/libbox64.so", "{root}/wine/bin/wine"]
+  "requires": ["{root}/box64/box64", "{root}/wine/bin/wine"],
+  "patchRoot": ["box64/box64"]
 }
 JSON
 
