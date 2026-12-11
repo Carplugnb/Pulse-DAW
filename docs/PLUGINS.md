@@ -56,3 +56,50 @@ PocketDAW는 **모든 악기에 같은 틀의 '간단히' 화면**(프리셋 + �
 | Drum Synth | 자체 드럼 신스 (단순 합성) | 예정 |
 
 샘플 라이브러리는 라이선스가 깨끗한 것(CC0·CC BY)만 넣고, 앱과 별도로 내려받게 해 APK 크기를 지킨다.
+
+
+## 바이너리 종류별 길 (2026-12 갱신)
+
+플러그인을 받으면 앱이 바이너리 머리(PE·ELF·Mach-O)를 읽어 종류를 알아낸다 (`src/bridge/BinaryArch.h`).
+VST3 묶음에 여러 종류가 들어 있으면 이 기기에 가장 빠른 것(ARM64 → ARM64EC → x64 → x86)을 고른다.
+런타임 묶음의 `runtime.json`에 `"archs": ["windows-x64", "windows-arm64", …]`로 돌릴 수 있는 종류를 적고,
+앱은 종류에 맞는 설치된 런타임을 고른다 (`bridge::runtimeForArch`).
+
+| 바이너리 | 길 | 에뮬레이션 | 상태 |
+|---|---|---|---|
+| Windows ARM64 (.dll/.vst3) | Wine ARM64 빌드에서 그대로 | 없음 | 런타임 묶음 필요 (다음 단계) |
+| Windows ARM64EC / ARM64X | Wine ARM64 + x64 부분만 FEX/Box64 (Hangover 방식) | 일부 | 다음 단계 |
+| Windows x64 | 지금: Wine x64 + Box64 / 목표: Wine ARM64EC + `libarm64ecfex.dll` | 플러그인 코드만 | 지금 길은 동작, 목표 길은 조사 완료 |
+| Windows x86 (32비트) | Wine WoW64 + `wowbox64.dll` 또는 `libwow64fex.dll` | 있음 | 다음 단계 |
+| Linux aarch64 (.so/.vst3) | glibc 실행기(ld-linux-aarch64.so.1 + glibc)로 리눅스용 브리지 호스트 | 없음 | 다음 단계 |
+| Linux x86_64 | Box64 + x86_64 glibc로 리눅스용 브리지 호스트 | 있음 | 다음 단계 |
+| macOS (Mach-O) | 없음 | - | 지원 안 함 (받을 때 알려 줌) |
+
+### VST2
+
+브리지 호스트(PocketDAWBridge)가 VST2도 연다 (`JUCE_PLUGINHOST_VST=1`). Steinberg VST2 SDK는 재배포할 수 없고
+GPL과 맞지 않으므로, 역공학으로 만든 **FST** 헤더(GPL-3, 우리와 같은 라이선스)를 `third_party/fst`에 넣었다.
+JUCE에 맞추려고 바꾼 점은 `third_party/fst/POCKETDAW_CHANGES.md`. `--selftest`가 FST로 만든 시험 신스(PDTestVst2.so)를
+브리지로 검사·로딩·렌더링까지 확인한다 (valgrind 깨끗). Windows용 브리지(.exe)도 같은 설정으로 빌드되므로,
+런타임 묶음을 새로 받으면 Windows VST2 .dll이 Wine 안에서 열린다.
+대안 헤더: Xaymar/vst2sdk(BSD-3, 이름 체계가 달라 JUCE에 바로 맞지 않음), VeSTige(GPL-2+).
+
+### 조사한 오픈소스와 쓸 곳
+
+| 프로젝트 | 라이선스 | 무엇 | PocketDAW에 쓸 곳 |
+|---|---|---|---|
+| Wine 10/11 | LGPL | ARM64EC·x86-64 에뮬레이션 인터페이스 (Wine 코드는 네이티브, 플러그인의 x64 코드만 에뮬레이션) | Windows x64 플러그인을 Box64로 Wine 전체를 돌리는 지금 방식보다 빠르게 |
+| Hangover 11 | LGPL | Wine + FEX/Box64 묶음 (`libarm64ecfex.dll` x64, `wowbox64.dll`·`libwow64fex.dll` x86) | 런타임 묶음의 기반 (안드로이드용은 glibc 층 위에 올려야 함) |
+| FEX-Emu | MIT | x86/x86-64 → arm64 번역 (ARM64EC 모듈) | x64 플러그인 코드 번역 |
+| Box64 | MIT | x86-64 리눅스 → arm64 (지금 런타임) | Linux x64 플러그인, Wine x64 |
+| yabridge | GPL-3 | 리눅스 DAW용 Windows VST2/VST3/CLAP 브리지 | 설계 참고: 플러그인 그룹(한 Wine 프로세스에 여러 플러그인 → 메모리·시작 시간 절약), 공유 메모리 오디오, 편집기 창 처리 |
+| FST | GPL-3 | VST2 호환 헤더 | **넣음** (브리지 호스트 VST2) |
+| Termux glibc / glibc-runner | LGPL(glibc) | 안드로이드에서 glibc 바이너리를 proot 없이 실행 (ld.so 직접 실행·patchelf) | Linux aarch64 플러그인용 런타임, Hangover 층 |
+| Winlator | GPL-3 | 안드로이드용 Wine+Box64 앱 (자체 X 서버) | X 서버·입력 처리 참고 (플러그인 화면) |
+
+### 모바일에서 빠르게
+
+- 브리지 프로세스를 큰 코어에 붙이고(오디오 스레드와 같은 방식), 블록은 공유 메모리로 주고받는다 (지금 구조).
+- 에뮬레이션 플러그인이 여러 개면 한 Wine 프로세스에 묶는다 (yabridge의 플러그인 그룹처럼) — 다음 단계.
+- 무거운 에뮬레이션 신스는 오디오로 굳히기(freeze/bounce)를 권한다.
+- 플러그인 화면이 없어도 파라미터 보기·간단히 보기로 쓸 수 있게 한다 (지금 구조).

@@ -32,12 +32,15 @@ juce_add_gui_app(PocketDAWBridge
     NEEDS_WEB_BROWSER FALSE)
 
 target_sources(PocketDAWBridge PRIVATE host/BridgeHostMain.cpp)
+target_include_directories(PocketDAWBridge PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../third_party/fst)
 
 target_compile_definitions(PocketDAWBridge PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_PLUGINHOST_VST3=1
+    # VST2(.dll/.so): Steinberg SDK 대신 GPL-3 FST 헤더 (third_party/fst, 역공학 헤더)
+    JUCE_PLUGINHOST_VST=1
     JUCE_APPLICATION_NAME_STRING="PocketDAWBridge"
     JUCE_APPLICATION_VERSION_STRING="0.5.0")
 

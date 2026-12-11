@@ -255,6 +255,13 @@ std::optional<Runtime> loadRuntimeManifest (const juce::File& json, juce::String
         for (const auto& a : *arr)
             r.pluginFolders.add (juce::File (expand (a.toString())));
 
+    // 돌릴 수 있는 바이너리 종류. 적지 않은 옛 묶음은 Windows면 x64·x86, 아니면 이 기기와 같은 종류로 본다.
+    if (auto* arr = v["archs"].getArray())
+        for (const auto& a : *arr)
+            r.archs.add (a.toString());
+    if (r.archs.isEmpty())
+        r.archs = r.windowsPaths ? juce::StringArray { "windows-x64", "windows-x86" } : juce::StringArray { "native" };
+
     // 꼭 있어야 하는 파일 (Box64 등)
     juce::StringArray required;
     required.add (r.hostExecutable.getFullPathName());
@@ -393,6 +400,24 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
     return r->id;
 }
 
+std::optional<Runtime> runtimeForArch (const juce::String& archKey)
+{
+    // "native" = 이 앱과 같은 OS·CPU의 플러그인 (데스크톱 리눅스의 .so 등)
+   #if JUCE_ANDROID
+    const juce::String hostKey = "android";
+   #elif JUCE_LINUX && (defined (__aarch64__))
+    const juce::String hostKey = "linux-arm64";
+   #elif JUCE_LINUX
+    const juce::String hostKey = "linux-x64";
+   #else
+    const juce::String hostKey = "other";
+   #endif
+    for (auto& r : findRuntimes())
+        if (r.isAvailable() && (r.archs.contains (archKey) || (archKey == hostKey && r.archs.contains ("native"))))
+            return r;
+    return {};
+}
+
 std::optional<Runtime> findRuntime (const juce::String& id)
 {
     for (auto& r : findRuntimes())
@@ -425,7 +450,8 @@ static juce::PluginDescription toBridged (juce::PluginDescription d, const Runti
 
 static juce::PluginDescription toHost (juce::PluginDescription d, const Runtime& r, const juce::File& file)
 {
-    d.pluginFormatName = "VST3";
+    // 원래 형식: .vst3 → VST3, 그 밖(.dll·.so) → VST2 (호스트 JUCE의 이름은 "VST")
+    d.pluginFormatName = file.hasFileExtension ("vst3") ? "VST3" : "VST";
     d.fileOrIdentifier = r.toHostPath (file);
     return d;
 }
@@ -478,17 +504,22 @@ ScanResult scan (te::Engine& engine, const Runtime& r, const juce::File& target,
         return result;
     }
 
+    // VST3 (.vst3 파일·묶음)와 VST2 (Windows .dll / 이 기기 .so, 브리지 호스트가 FST 헤더로 연다)
+    const auto vst2Ext = r.windowsPaths ? juce::String ("dll") : juce::String ("so");
     juce::Array<juce::File> plugins;
-    if (target.hasFileExtension ("vst3"))
+    if (target.hasFileExtension ("vst3") || target.hasFileExtension (vst2Ext))
         plugins.add (target);
     else
-        for (const auto& entry : juce::RangedDirectoryIterator (target, true, "*.vst3",
+        for (const auto& entry : juce::RangedDirectoryIterator (target, true, "*.vst3;*." + vst2Ext,
                                                                 juce::File::findFilesAndDirectories | juce::File::ignoreHiddenFiles))
         {
-            // 묶음(폴더) 안의 .vst3는 다시 세지 않는다.
+            // 묶음(폴더) 안의 .vst3·.so·.dll은 다시 세지 않는다.
             const auto f = entry.getFile();
-            if (! f.getParentDirectory().getFullPathName().containsIgnoreCase (".vst3"))
-                plugins.add (f);
+            if (f.getFullPathName().containsIgnoreCase (".vst3" + juce::String (juce::File::getSeparatorChar())) || f.getParentDirectory().getFullPathName().containsIgnoreCase (".vst3"))
+                continue;
+            if (f.hasFileExtension (vst2Ext) && f.isDirectory())
+                continue;
+            plugins.add (f);
         }
 
     auto& list = engine.getPluginManager().knownPluginList;

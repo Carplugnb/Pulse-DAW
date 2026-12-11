@@ -42,6 +42,9 @@ AudioPluginFormatManager& formats()
        #if JUCE_PLUGINHOST_VST3
         manager.addFormat (std::make_unique<VST3PluginFormat>());
        #endif
+       #if JUCE_PLUGINHOST_VST
+        manager.addFormat (std::make_unique<VSTPluginFormat>()); // VST2 (.dll · .so), FST 헤더로
+       #endif
         return true;
     }();
     ignoreUnused (initialised);

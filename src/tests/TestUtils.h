@@ -40,6 +40,12 @@ inline juce::File freshFolder (const juce::String& name)
 
 /** 렌더링 결과를 읽어 온다. 실패하면 빈 버퍼. */
 /** 브리지 검사용 VST3 신스 (POCKETDAW_TEST_VST3 또는 빌드 폴더). */
+/** 브리지 VST2 검사용 신스 (.so). */
+inline juce::File bridgeTestVst2()
+{
+    return bridge::executableFolder().getChildFile ("../../tests/vst2/out/PDTestVst2.so");
+}
+
 inline juce::File bridgeTestPlugin()
 {
     const auto env = juce::SystemStats::getEnvironmentVariable ("POCKETDAW_TEST_VST3", {});

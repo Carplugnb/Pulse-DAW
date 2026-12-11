@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../bridge/Bridge.h"
+#include "../bridge/BinaryArch.h"
 #include "Components.h"
 
 namespace pd
@@ -17,6 +18,16 @@ namespace plugin_import
             if (d.getFileName().endsWith ("-win"))
                 return true;
         return false;
+    }
+
+    /** 이 종류를 돌릴 런타임이 설치돼 있는지 한마디. */
+    inline juce::String runtimeNote (bridge::Arch arch)
+    {
+        if (arch == bridge::Arch::macos || arch == bridge::Arch::unknown || arch == bridge::Arch::linuxOther)
+            return {};
+        if (auto r = bridge::runtimeForArch (bridge::archKey (arch)))
+            return juce::String::fromUTF8 (" (런타임: ") + r->name + ")";
+        return juce::String::fromUTF8 (" (이 종류를 돌릴 런타임 묶음이 아직 없어요)");
     }
 
     /** 결과 한 줄. */
@@ -42,7 +53,9 @@ namespace plugin_import
             const auto target = bridge::userPluginsFolder (windows).getChildFile (name);
             target.deleteRecursively();
             target.getParentDirectory().createDirectory();
-            return { source.copyDirectoryTo (target), name + juce::String::fromUTF8 (" 을(를) 받았어요") };
+            const auto arch = bridge::archOfPlugin (source);
+            return { source.copyDirectoryTo (target), name + juce::String::fromUTF8 (" 을(를) 받았어요 · ") + bridge::archLabel (arch)
+                                                          + " → " + bridge::archRoute (arch) + runtimeNote (arch) };
         }
 
         if (ext == ".zip")
@@ -70,9 +83,10 @@ namespace plugin_import
             const auto target = bridge::userPluginsFolder (true).getChildFile (name);
             target.getParentDirectory().createDirectory();
             const auto ok = source.copyFileTo (target);
-            auto msg = name + (ok ? juce::String::fromUTF8 (" 을(를) 받았어요") : juce::String::fromUTF8 (" 을(를) 복사하지 못했어요"));
+            const auto arch = bridge::archOfFile (source);
+            auto msg = name + (ok ? juce::String::fromUTF8 (" 을(를) 받았어요 · ") + bridge::archLabel (arch) : juce::String::fromUTF8 (" 을(를) 복사하지 못했어요"));
             if (ok && ext == ".dll")
-                msg << juce::String::fromUTF8 (" (VST2 .dll은 아직 불러올 수 없어요. VST3 판을 받아 주세요)");
+                msg << juce::String::fromUTF8 (" · VST2는 Windows 런타임 묶음(브리지)으로 열어요") + runtimeNote (arch);
             return { ok, msg };
         }
 
@@ -245,8 +259,7 @@ private:
             g.drawText (f.getFileName(), theme::space::m, 0, w - 120, h, juce::Justification::centredLeft, true);
             g.setColour (theme::textDim);
             g.setFont (theme::small (theme::type::caption));
-            g.drawText (f.getParentDirectory().getFileName() == "Windows" ? "Windows" : juce::String::fromUTF8 ("이 기기"),
-                        w - 210, 0, 100, h, juce::Justification::centredRight);
+            g.drawText (bridge::archLabel (bridge::archOfPlugin (f)), w - 230, 0, 120, h, juce::Justification::centredRight);
             g.setColour (theme::red);
             g.setFont (theme::font (theme::type::label, true));
             g.drawText (juce::String::fromUTF8 ("지우기"), w - 96, 0, 84, h, juce::Justification::centredRight);

@@ -227,4 +227,6 @@ option(POCKETDAW_TEST_PLUGIN "브리지 검사용 VST3 신스(PDTestSynth)도 �
 if(POCKETDAW_TEST_PLUGIN)
     add_subdirectory(tests/plugin)
     add_dependencies(PocketDAW PDTestSynth_VST3)
+    add_subdirectory(tests/vst2)
+    add_dependencies(PocketDAW PDTestVst2)
 endif()

@@ -8,6 +8,7 @@
 #include "../engine/DeviceTuning.h"
 #include "../ui/PluginImport.h"
 #include "../ui/Haptics.h"
+#include "../bridge/BinaryArch.h"
 
 namespace pd
 {
@@ -31,6 +32,64 @@ inline int runSelfTest()
                     std::cout << "PARAMS " << id << ": " << names.joinIntoString (" | ").toStdString() << "\n";
                 }
         return 0;
+    }
+
+    //==========================================================================
+    // 플러그인 바이너리 종류 (PE·ELF·Mach-O 머리)
+    {
+        const auto pe = [] (int machine, size_t peAt)
+        {
+            juce::MemoryBlock m (peAt + 64, true);
+            auto* d = static_cast<juce::uint8*> (m.getData());
+            d[0] = 'M'; d[1] = 'Z';
+            d[0x3c] = (juce::uint8) (peAt & 0xff); d[0x3d] = (juce::uint8) ((peAt >> 8) & 0xff);
+            d[peAt] = 'P'; d[peAt + 1] = 'E';
+            d[peAt + 4] = (juce::uint8) (machine & 0xff); d[peAt + 5] = (juce::uint8) (machine >> 8);
+            return m;
+        };
+        const auto elf = [] (int machine)
+        {
+            juce::MemoryBlock m (64, true);
+            auto* d = static_cast<juce::uint8*> (m.getData());
+            d[0] = 0x7f; d[1] = 'E'; d[2] = 'L'; d[3] = 'F'; d[18] = (juce::uint8) machine;
+            return m;
+        };
+        const auto of = [] (const juce::MemoryBlock& m) { return bridge::archOfBytes (m.getData(), m.getSize()); };
+        check (of (pe (0x8664, 0x80)) == bridge::Arch::windowsX64 && of (pe (0xAA64, 0x80)) == bridge::Arch::windowsArm64
+                   && of (pe (0x014C, 0x80)) == bridge::Arch::windowsX86 && of (elf (0xB7)) == bridge::Arch::linuxArm64
+                   && of (elf (0x3E)) == bridge::Arch::linuxX64,
+               "plugin binaries: Windows x64/ARM64/x86 and Linux ARM64/x64 headers are told apart");
+
+        // PE 머리가 4KB 너머에 있는 큰 DLL
+        const auto far = test::freshFolder ("arch");
+        const auto bigPe = pe (0xAA64, 6000);
+        far.getChildFile ("far.dll").replaceWithData (bigPe.getData(), bigPe.getSize());
+        check (bridge::archOfFile (far.getChildFile ("far.dll")) == bridge::Arch::windowsArm64, "PE header past the first 4 KB is found");
+
+        // VST3 묶음: x64와 ARM64가 같이 들어 있으면 ARM64를 고른다
+        const auto bundle = far.getChildFile ("Fat.vst3");
+        for (auto [dir, m] : { std::pair<const char*, int> { "x86_64-win", 0x8664 }, { "arm64-win", 0xAA64 } })
+        {
+            const auto bin = pe (m, 0x80);
+            bundle.getChildFile ("Contents").getChildFile (dir).createDirectory();
+            bundle.getChildFile ("Contents").getChildFile (dir).getChildFile ("Fat.vst3").replaceWithData (bin.getData(), bin.getSize());
+        }
+        juce::Array<bridge::Arch> found;
+        check (bridge::archOfPlugin (bundle, &found) == bridge::Arch::windowsArm64 && found.size() == 2, "a fat VST3 bundle prefers its ARM64 binary");
+
+        // 실제로 빌드한 시험용 VST3 (이 컴퓨터의 Linux 바이너리)
+        const auto real = bridge::archOfPlugin (test::bridgeTestPlugin());
+       #if JUCE_LINUX && (defined (__x86_64__) || defined (_M_X64))
+        check (real == bridge::Arch::linuxX64, "the test synth bundle reads as Linux x64 (" + bridge::archLabel (real) + ")");
+       #else
+        check.note ("test synth arch: " + bridge::archLabel (real));
+       #endif
+        far.deleteRecursively();
+
+       #if JUCE_LINUX && ! JUCE_ANDROID && (defined (__x86_64__) || defined (_M_X64))
+        if (auto r = bridge::runtimeForArch ("linux-x64"))
+            check (r->archs.contains ("native"), "a Linux x64 plugin goes to the native runtime (" + r->name + ")");
+       #endif
     }
 
     //==========================================================================
@@ -118,7 +177,7 @@ inline int runSelfTest()
                "import a Windows VST3 bundle into Plugins/Windows");
         check (plugin_import::importLocal (linBundle).ok && nat.getChildFile ("TestLin.vst3").isDirectory(), "import a native VST3 bundle into Plugins/Native");
         const auto dllResult = plugin_import::importLocal (dll);
-        check (dllResult.ok && win.getChildFile ("Old.dll").existsAsFile() && dllResult.message.contains ("VST2"), "import a .dll and explain VST2 is not loadable yet");
+        check (dllResult.ok && win.getChildFile ("Old.dll").existsAsFile() && dllResult.message.contains ("VST2"), "import a .dll and say VST2 goes through the bridge");
         check (plugin_import::importLocal (zipFile).ok && win.getChildFile ("ZipWin.vst3").isDirectory(), "import a zipped Windows VST3");
         check (! plugin_import::importLocal (src.getChildFile ("readme.txt")).ok, "other files are refused");
         check (plugin_import::installed().size() >= 4, "installed plugins are listed");
@@ -608,6 +667,36 @@ inline int runSelfTest()
         }
 
         //======================================================================
+        // 플러그인 브리지: VST2 (.so, FST 헤더로 만든 검사 신스 PDTestVst2)
+        {
+            const auto vst2 = test::bridgeTestVst2();
+            const auto runtime = bridge::findRuntime ("native");
+            if (! vst2.existsAsFile() || ! runtime || ! runtime->isAvailable())
+                check.note ("VST2 bridge test skipped (" + vst2.getFullPathName() + ")");
+            else
+            {
+                const auto scanned = bridge::scan (session.engine(), *runtime, vst2);
+                if (check (scanned.found.size() == 1 && scanned.found[0].name == "PDTestVst2" && scanned.found[0].isInstrument,
+                           "VST2 plug-in is found through the bridge (" + scanned.failed.joinIntoString ("; ") + ")"))
+                {
+                    auto* t = session.addPluginTrack (scanned.found[0]);
+                    if (check (t != nullptr && session.instrumentOf (*t) != nullptr, "VST2 synth loads on a track (" + session.lastPluginError() + ")"))
+                    {
+                        auto* clip = session.createClip (*t, 0.0, 4.0);
+                        clip->getSequence().addNote (60, beatPos (0.0), beatLen (3.0), 110, 0, nullptr);
+                        session.setSolo (*t, true);
+                        session.setLoopRange (0.0, 4.0);
+                        double vsr = 44100.0;
+                        const auto audio = test::renderToBuffer (session, vsr, true);
+                        const auto peak = audio.getNumSamples() > 0 ? audio.getMagnitude (0, audio.getNumSamples()) : 0.0f;
+                        check (peak > 0.05f, "VST2 synth renders through the bridge (peak " + juce::String (peak, 3) + ")");
+                        session.setSolo (*t, false);
+                        session.deleteTrack (*t);
+                    }
+                }
+            }
+        }
+
         // 플러그인 브리지: 별도 프로세스의 VST3 (리눅스용 검사 신스 PDTestSynth)
         {
             const auto vst = test::bridgeTestPlugin();

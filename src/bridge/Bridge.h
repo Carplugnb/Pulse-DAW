@@ -31,6 +31,7 @@ struct Runtime
     juce::File root;            // 설치된 런타임 묶음 폴더 (없으면 비어 있음)
     bool windowsPaths = false;  // 호스트에 Z:\... 형식 경로를 넘긴다
     juce::Array<juce::File> pluginFolders; // 기본으로 찾아볼 VST3 폴더
+    juce::StringArray archs;    // 돌릴 수 있는 바이너리 종류 (BinaryArch.h의 archKey: "windows-x64" …)
     juce::String problem;       // 비어 있지 않으면 쓸 수 없는 이유
 
     bool isAvailable() const { return problem.isEmpty(); }
@@ -76,6 +77,8 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
 /** 이 기기에서 쓸 수 있는(또는 왜 못 쓰는지 알려 줄) 런타임들. */
 std::vector<Runtime> findRuntimes();
 std::optional<Runtime> findRuntime (const juce::String& id);
+/** 이 종류(archKey)의 플러그인을 돌릴 수 있는 설치된 런타임 (빠른 길 먼저). 없으면 비어 있음. */
+std::optional<Runtime> runtimeForArch (const juce::String& archKey);
 
 constexpr const char* formatName = "Bridge";
 juce::String makeIdentifier (const juce::String& runtimeId, const juce::File& pluginFile);
