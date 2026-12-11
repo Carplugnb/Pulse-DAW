@@ -64,6 +64,37 @@ public:
         }, done, u8 ("WAV로 내보냈어요."));
     }
 
+    /** 오디오 내보내기 (형식·범위·노멀라이즈). stems면 트랙마다 한 파일을 .zip 하나로 묶어 저장한다. */
+    void exportAudio (const Session::ExportOptions& o, bool stems, Done done)
+    {
+        const auto ext = Session::extensionFor (o.format);
+        const auto name = session_.projectName() + (stems ? juce::String (" Stems.zip") : ext);
+        save (stems ? u8 ("스템 내보내기") : u8 ("오디오 내보내기"), name, stems ? juce::String ("*.zip") : "*" + ext, [this, o, stems, ext] (juce::OutputStream& out)
+        {
+            if (! stems)
+            {
+                const auto temp = juce::File::createTempFile (ext);
+                bool ok = session_.exportAudio (temp, o);
+                if (ok)
+                {
+                    juce::FileInputStream in (temp);
+                    ok = in.openedOk() && out.writeFromInputStream (in, -1) > 0;
+                }
+                temp.deleteFile();
+                return ok;
+            }
+
+            const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pocketdaw-stems", {});
+            const auto files = session_.exportStems (folder, o);
+            juce::ZipFile::Builder zip;
+            for (auto& f : files)
+                zip.addFile (f, 0, f.getFileName()); // 오디오는 이미 압축이 잘 안 되므로 저장만
+            const auto ok = ! files.isEmpty() && zip.writeToStream (out, nullptr);
+            folder.deleteRecursively();
+            return ok;
+        }, done, stems ? u8 ("트랙별 파일을 zip으로 내보냈어요.") : u8 ("오디오로 내보냈어요."));
+    }
+
 private:
     static juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
 

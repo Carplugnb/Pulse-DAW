@@ -687,6 +687,20 @@ inline int runUiTest (const juce::File& outDir)
             pump (50);
             home->sortControl().setSelected (1, juce::sendNotification);
             check (home->numCards() == session.listProjects().size(), "sort by name keeps every card");
+            home->openExportPage();
+            pump (50);
+            auto* exportPage = dynamic_cast<ExportPage*> (projectsSheet->content());
+            if (check (exportPage != nullptr, "export page opens inside the project sheet"))
+            {
+                exportPage->formatControl().setSelected (2, juce::sendNotification);
+                exportPage->whatControl().setSelected (2, juce::sendNotification);
+                const auto o = exportPage->options();
+                check (o.format == Session::ExportOptions::Format::ogg && exportPage->stems(), "export page builds the options");
+                snapshot ("38-export-page");
+                projectsSheet->back();
+                pump (50);
+                check (dynamic_cast<ProjectBrowser*> (projectsSheet->content()) != nullptr, "back returns from the export page to the project home");
+            }
         }
         check (main->backPressed(), "back is handled while the project sheet is open");
         pump (50);

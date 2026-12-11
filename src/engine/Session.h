@@ -95,6 +95,23 @@ public:
     /** 노래 전체(또는 루프 구간)를 WAV로 렌더링한다. 메시지 스레드에서 끝날 때까지 기다린다. */
     bool exportWav (const juce::File&, bool loopRangeOnly = false);
 
+    /** 오디오 내보내기 설정 (Logic의 Share > Song 처럼). */
+    struct ExportOptions
+    {
+        enum class Format { wav, flac, ogg, aiff };
+        Format format = Format::wav;
+        int bitDepth = 24;             // 16·24·32 (FLAC은 24까지, OGG는 무시)
+        double sampleRate = 0;         // 0이면 지금 장치 값
+        bool loopOnly = false;         // 루프 구간만
+        double tailSeconds = -1;       // 끝 뒤 여유 (리버브 꼬리). -1이면 곡은 1마디, 루프는 0
+        bool normalise = false;        // 최고 레벨을 -0.3dB로
+    };
+    static juce::String extensionFor (ExportOptions::Format);
+    /** 믹스 한 파일 (뮤트·솔로 그대로). */
+    bool exportAudio (const juce::File&, const ExportOptions&);
+    /** 트랙마다 한 파일 (스템). 뮤트된 트랙은 건너뛰고, 솔로는 무시한다. 만든 파일 목록. */
+    juce::Array<juce::File> exportStems (const juce::File& folder, const ExportOptions&);
+
     static constexpr const char* fileExtension = ".tracktionedit";
 
     //==============================================================================

@@ -189,6 +189,56 @@ inline int runSelfTest()
         check (audible == 32, "every eighth note of the 4 bars has sound (" + juce::String (audible) + "/32)");
 
         //======================================================================
+        // 내보내기 형식·노멀라이즈·스템
+        {
+            const auto dir = test::freshFolder ("export");
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            const auto readInfo = [&] (const juce::File& f, double& rate, int& bits, float& peak)
+            {
+                std::unique_ptr<juce::AudioFormatReader> reader { formats.createReaderFor (f) };
+                if (reader == nullptr)
+                    return false;
+                rate = reader->sampleRate;
+                bits = (int) reader->bitsPerSample;
+                juce::AudioBuffer<float> b ((int) reader->numChannels, (int) reader->lengthInSamples);
+                reader->read (&b, 0, b.getNumSamples(), 0, true, true);
+                peak = b.getMagnitude (0, b.getNumSamples());
+                return b.getNumSamples() > 0;
+            };
+
+            Session::ExportOptions o;
+            o.format = Session::ExportOptions::Format::flac;
+            o.bitDepth = 16;
+            o.sampleRate = 48000.0;
+            o.loopOnly = false;
+            o.normalise = true;
+            double rate = 0; int bits = 0; float peak = 0;
+            const auto flac = dir.getChildFile ("mix.flac");
+            const auto flacOk = session.exportAudio (flac, o) && readInfo (flac, rate, bits, peak);
+            check (flacOk && rate == 48000.0 && bits == 16
+                       && std::abs (peak - juce::Decibels::decibelsToGain (-0.3f)) < 0.02f,
+                   "FLAC 16-bit 48k export normalised to -0.3 dB (" + juce::String (rate) + " Hz, " + juce::String (bits) + " bit, peak " + juce::String (peak, 3) + ")");
+
+            o.format = Session::ExportOptions::Format::ogg;
+            o.normalise = false;
+            const auto ogg = dir.getChildFile ("mix.ogg");
+            check (session.exportAudio (ogg, o) && readInfo (ogg, rate, bits, peak) && peak > 0.01f, "OGG export plays back");
+
+            o.format = Session::ExportOptions::Format::wav;
+            o.bitDepth = 24;
+            o.sampleRate = 0;
+            const auto stems = session.exportStems (dir.getChildFile ("stems"), o);
+            int audible = 0;
+            for (auto& f : stems)
+                if (readInfo (f, rate, bits, peak) && peak > 0.001f)
+                    ++audible;
+            check (stems.size() == session.tracks().size() && audible >= 3 && stems[0].getFileName().startsWith ("01 "),
+                   "stems: one numbered file per track (" + juce::String (stems.size()) + " files, " + juce::String (audible) + " audible)");
+            dir.deleteRecursively();
+        }
+
+        //======================================================================
         // 뮤트 / 솔로
         for (auto* t : tracks)
             session.setMute (*t, true);

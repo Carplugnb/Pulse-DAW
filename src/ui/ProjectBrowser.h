@@ -142,6 +142,62 @@ private:
 /** 프로젝트 홈 (시트 안). 안드로이드에는 PC 같은 파일 탐색기가 없으니 여기서 다 한다:
     카드 톡 = 바로 열기, 꾹 = 이름 바꾸기·복제·삭제, 위에서 새로 만들기·찾기·정렬,
     아래에서 지금 프로젝트 저장·가져오기·내보내기. */
+/** 오디오 내보내기 설정 페이지 (시트 안). */
+class ExportPage : public ui::FormList
+{
+public:
+    ExportPage()
+    {
+        addSection (ui::u8 ("무엇을"));
+        addRow (ui::u8 ("범위"), what_, 300);
+        addSection (ui::u8 ("파일"));
+        format_.onChange = [this] (int) { updateEnabled(); };
+        addRow (ui::u8 ("형식"), format_, 300, ui::u8 ("WAV·AIFF 무손실 · FLAC 무손실 압축 · OGG 작은 파일"));
+        bits_.setSelected (1);
+        addRow (ui::u8 ("비트"), bits_, 220);
+        addRow (ui::u8 ("샘플레이트"), rate_, 300);
+        addSection (ui::u8 ("소리"));
+        addRow (ui::u8 ("노멀라이즈"), normalise_, 60, ui::u8 ("가장 큰 소리를 -0.3 dB에 맞춰요"));
+        tail_.setValue (2);
+        addRow (ui::u8 ("끝 여유"), tail_, 160, ui::u8 ("리버브·딜레이 꼬리 (초)"));
+        updateEnabled();
+    }
+
+    Session::ExportOptions options() const
+    {
+        Session::ExportOptions o;
+        using F = Session::ExportOptions::Format;
+        const F formats[] = { F::wav, F::flac, F::ogg, F::aiff };
+        o.format = formats[format_.selected()];
+        o.bitDepth = bits_.selected() == 0 ? 16 : bits_.selected() == 1 ? 24 : 32;
+        o.sampleRate = rate_.selected() == 0 ? 0.0 : rate_.selected() == 1 ? 44100.0 : rate_.selected() == 2 ? 48000.0 : 96000.0;
+        o.loopOnly = what_.selected() == 1;
+        o.normalise = normalise_.getToggleState();
+        o.tailSeconds = what_.selected() == 1 ? 0.0 : (double) tail_.value();
+        return o;
+    }
+    bool stems() const { return what_.selected() == 2; }
+
+    ui::Segmented& whatControl() { return what_; }
+    ui::Segmented& formatControl() { return format_; }
+
+private:
+    void updateEnabled()
+    {
+        // OGG는 비트 깊이가 없고, FLAC은 24비트까지
+        bits_.setEnabled (format_.selected() != 2);
+        if (format_.selected() == 1 && bits_.selected() == 2)
+            bits_.setSelected (1);
+    }
+
+    ui::Segmented what_ { juce::StringArray { juce::String::fromUTF8 ("곡 전체"), juce::String::fromUTF8 ("루프 구간"), juce::String::fromUTF8 ("트랙별") } };
+    ui::Segmented format_ { juce::StringArray { "WAV", "FLAC", "OGG", "AIFF" } };
+    ui::Segmented bits_ { juce::StringArray { "16", "24", "32" } };
+    ui::Segmented rate_ { juce::StringArray { juce::String::fromUTF8 ("장치"), "44.1k", "48k", "96k" } };
+    ui::Toggle normalise_;
+    ui::Stepper tail_ { 0, 10, [] (int v) { return juce::String (v) + juce::String::fromUTF8 ("초"); } };
+};
+
 class ProjectBrowser : public juce::Component, public ui::SheetContent
 {
 public:
@@ -335,6 +391,29 @@ private:
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&card.moreButton()).withStandardItemHeight (theme::size::row));
     }
 
+    void showExportPage()
+    {
+        if (sheet == nullptr)
+        {
+            transfer_.exportWav ([this] (bool, const juce::String& msg) { done (msg); });
+            return;
+        }
+        auto page = std::make_unique<ExportPage>();
+        auto* p = page.get();
+        sheet->push (ui::u8 ("오디오 내보내기"), std::move (page), ui::u8 ("내보내기"), [this, p]
+        {
+            const auto o = p->options();
+            const auto stems = p->stems();
+            sheet->back();
+            transfer_.exportAudio (o, stems, [this] (bool, const juce::String& msg) { done (msg); });
+        });
+    }
+
+public:
+    /** 시험용: 내보내기 페이지를 연다. */
+    void openExportPage() { showExportPage(); }
+
+private:
     void rename (const juce::File& f)
     {
         if (sheet == nullptr)
@@ -379,7 +458,7 @@ private:
     void showExportMenu()
     {
         juce::PopupMenu m;
-        m.addItem (ui::u8 ("오디오 (WAV, 곡 전체)…"), [this] { transfer_.exportWav ([this] (bool, const juce::String& msg) { done (msg); }); });
+        m.addItem (ui::u8 ("오디오 (WAV·FLAC·OGG·스템)…"), [this] { showExportPage(); });
         m.addItem (ui::u8 ("MIDI 파일 (모든 트랙)…"), [this] { transfer_.exportMidi (nullptr, [this] (bool, const juce::String& msg) { done (msg); }); });
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&export_).withStandardItemHeight (theme::size::row));
     }
