@@ -485,6 +485,30 @@ inline int runUiTest (const juce::File& outDir)
                 main->backPressed();
                 pump (100);
                 check (plugins.detail() != nullptr && plugins.detail()->nativeHolder()->isVisible(), "and shows it again when closed");
+                // 가려졌다 다시 보이면 OpenGL 컨텍스트가 새로 만들어진다 (안드로이드는 화면이 바뀔 때마다).
+                // 그때 글자 이미지가 다시 올라가는지 실제 창에서 본다.
+                pump (1500);
+                grabScreen ("04f2-desktop-vial-after-cover-x11");
+                {
+                    // 가려지기 전과 뒤에 Vial 화면의 새까만 화소 비율이 같아야 한다 (글자 텍스처가 사라지면 검은 상자가 생긴다)
+                    const auto area = plugins.detail()->nativeHolder()->getScreenBounds();
+                    const auto blackShare = [&] (const juce::String& name)
+                    {
+                        const auto img = juce::ImageFileFormat::loadFrom (outDir.getChildFile (name + ".png"));
+                        if (! img.isValid())
+                            return -1.0;
+                        int black = 0, total = 0;
+                        for (int y = area.getY(); y < area.getBottom(); y += 3)
+                            for (int x = area.getX(); x < area.getRight(); x += 3, ++total)
+                                black += img.getPixelAt (x, y).getBrightness() < 0.02f ? 1 : 0;
+                        return total > 0 ? (double) black / total : -1.0;
+                    };
+                    const auto before = blackShare ("04f-desktop-vial-screen-x11");
+                    const auto after = blackShare ("04f2-desktop-vial-after-cover-x11");
+                    if (before >= 0.0 && after >= 0.0)
+                        check (after <= before + 0.02, "Vial text survives its OpenGL context being recreated (black "
+                                                           + juce::String (before * 100.0, 1) + "% -> " + juce::String (after * 100.0, 1) + "%)");
+                }
                 main->removeFromDesktop();
                #endif
                 if (main->isMaximized())

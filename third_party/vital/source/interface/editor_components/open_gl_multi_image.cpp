@@ -93,6 +93,8 @@ void OpenGlMultiImage::render(OpenGlWrapper& open_gl, bool animate) {
   if (!setViewPort(open_gl))
     return;
 
+  if (image_ == nullptr && last_image_ != nullptr && texture_.getTextureID() == 0)
+    image_ = last_image_;
   if (image_) {
     texture_.loadImage(*image_);
     image_ = nullptr;

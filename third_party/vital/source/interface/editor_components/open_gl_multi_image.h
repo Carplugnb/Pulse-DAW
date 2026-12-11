@@ -55,6 +55,7 @@ class OpenGlMultiImage : public OpenGlComponent {
 
     void setImage(Image* image) {
       image_ = image;
+      last_image_ = image; // PocketDAW: 컨텍스트가 새로 만들어지면 다시 올린다 (open_gl_image.h 참고)
       image_width_ = image->getWidth();
       image_height_ = image->getHeight();
     }
@@ -84,6 +85,7 @@ class OpenGlMultiImage : public OpenGlComponent {
   private:
     std::mutex mutex_;
     Image* image_;
+    Image* last_image_ = nullptr;
     int image_width_;
     int image_height_;
     std::unique_ptr<Image> owned_image_;

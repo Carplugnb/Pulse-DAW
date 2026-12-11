@@ -29,3 +29,7 @@
   모달 루프가 없어 Vital 안의 파일 열기·저장 창은 "쓸 수 없음" 안내로 대신함(`VialModalShim.h`).
 - 안드로이드(Projucer) 빌드는 헤더 경로가 앱 전체에 걸리므로, libc 헤더와 이름이 같은 `memory.h`·`paths.h`를
   `vital_memory.h`·`vital_paths.h`로 바꿨다 (`<memory.h>`·`<paths.h>`를 찾던 다른 코드가 Vial 헤더를 집어 오던 문제).
+- `OpenGlImage`·`OpenGlMultiImage`: OpenGL 컨텍스트가 새로 만들어지면(화면이 가려졌다 다시 보일 때, 안드로이드는
+  화면 상태가 바뀔 때마다) 텍스처가 지워지는데 이미지를 다시 올리지 않아 글자·이름 칸이 검은 상자로 보였다.
+  마지막 이미지를 기억해 두었다가 텍스처가 없으면 다시 올린다.
+- 안드로이드: 화면을 vsync(`setSwapInterval(1)`)로 그린다 (프레임 제한 없이 그리면 발열로 클럭이 내려간다).

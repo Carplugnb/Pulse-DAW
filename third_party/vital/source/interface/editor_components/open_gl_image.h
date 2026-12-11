@@ -43,6 +43,9 @@ class OpenGlImage {
 
     void setImage(Image* image) {
       image_ = image;
+      // PocketDAW: OpenGL 컨텍스트가 새로 만들어지면(화면이 가려졌다 다시 보일 때, 안드로이드는 화면이 바뀔 때마다)
+      // 텍스처가 지워진다. 마지막 이미지를 기억해 두었다가 다시 올린다. 안 그러면 글자 자리가 검은 상자가 된다.
+      last_image_ = image;
       image_width_ = image->getWidth();
       image_height_ = image->getHeight();
     }
@@ -68,6 +71,7 @@ class OpenGlImage {
 
   private:
     std::mutex mutex_;
+    Image* last_image_ = nullptr;
     bool dirty_;
 
     Image* image_;

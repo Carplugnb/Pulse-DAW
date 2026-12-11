@@ -71,6 +71,8 @@ void OpenGlImage::init(OpenGlWrapper& open_gl) {
 
 void OpenGlImage::drawImage(OpenGlWrapper& open_gl) {
   mutex_.lock();
+  if (image_ == nullptr && last_image_ != nullptr && texture_.getTextureID() == 0)
+    image_ = last_image_; // PocketDAW: 컨텍스트가 새로 만들어져 텍스처가 사라졌으면 다시 올린다
   if (image_) {
     texture_.loadImage(*image_);
     image_ = nullptr;
