@@ -308,6 +308,19 @@ void PianoRoll::nudge (double beats, int semitones)
     repaint();
 }
 
+void PianoRoll::octave (int direction)
+{
+    pruneSelection();
+    if (! selection_.empty())
+    {
+        nudge (0.0, 12 * direction);
+        return;
+    }
+    topPitch_ += 12.0 * direction;
+    clampView();
+    repaint();
+}
+
 void PianoRoll::quantizeSelection()
 {
     pruneSelection();
@@ -824,11 +837,24 @@ void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
     juce::PopupMenu m;
     if (hasSelection)
     {
-        m.addItem (u8 ("삭제"), [this] { perform (Action::deleteSelection); });
-        m.addItem (u8 ("복제"), [this] { perform (Action::duplicateSelection); });
-        m.addItem (u8 ("퀀타이즈"), [this] { quantizeSelection(); });
-        m.addItem (u8 ("한 옥타브 위로"), [this] { nudge (0.0, 12); });
-        m.addItem (u8 ("한 옥타브 아래로"), [this] { nudge (0.0, -12); });
+        // 메뉴가 떠 있는 동안 손가락을 떼는 동작이 선택을 바꿀 수 있으므로, 메뉴를 연 순간의 선택으로 실행한다.
+        const auto chosen = selection_;
+        const auto withChosen = [this, chosen] (std::function<void()> fn)
+        {
+            return [this, chosen, fn]
+            {
+                selection_ = chosen;
+                pruneSelection();
+                fn();
+            };
+        };
+        m.addItem (u8 ("삭제"), withChosen ([this] { perform (Action::deleteSelection); }));
+        m.addItem (u8 ("복제"), withChosen ([this] { perform (Action::duplicateSelection); }));
+        m.addItem (u8 ("퀀타이즈"), withChosen ([this] { quantizeSelection(); }));
+        m.addItem (u8 ("한 옥타브 위로"), withChosen ([this] { nudge (0.0, 12); }));
+        m.addItem (u8 ("한 옥타브 아래로"), withChosen ([this] { nudge (0.0, -12); }));
+        m.addItem (u8 ("반음 위로"), withChosen ([this] { nudge (0.0, 1); }));
+        m.addItem (u8 ("반음 아래로"), withChosen ([this] { nudge (0.0, -1); }));
         m.addSeparator();
     }
     else

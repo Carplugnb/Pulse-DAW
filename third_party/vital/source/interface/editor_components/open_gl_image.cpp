@@ -47,6 +47,9 @@ OpenGlImage::OpenGlImage() : dirty_(true), image_(nullptr), image_width_(0), ima
 OpenGlImage::~OpenGlImage() { }
 
 void OpenGlImage::init(OpenGlWrapper& open_gl) {
+  // PocketDAW: 새 컨텍스트에서 다시 초기화될 때(안드로이드는 화면 상태가 바뀔 때마다) 옛 텍스처 번호는
+  // 더 이상 유효하지 않다. 비우고 마지막 이미지를 다시 올리게 한다.
+  texture_.release();
   glGenBuffers(1, &vertex_buffer_);
   glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer_);
 

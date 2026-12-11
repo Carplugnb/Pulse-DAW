@@ -81,6 +81,9 @@ public:
     void setCopyModifier (bool on) { copyMod_ = on; }
     /** 스냅 (박 단위). 0이면 확대 정도에 따라 박/마디 자동. */
     void setSnap (double beats) { snap_ = beats; }
+    /** 자석(박에 맞추기) 켜고 끄기. 끄면 1/64박 단위로 자유롭게. */
+    void setSnapEnabled (bool on) { snapOn_ = on; }
+    bool snapEnabled() const { return snapOn_; }
     int editCount() const { return editCount_; }
 
     /** 선택된 클립들 (Session의 주 선택 + Select로 더 고른 것). */
@@ -148,7 +151,12 @@ private:
     double xToBeat (float x) const { return scrollBeats_ + (x - lanesLeft()) / pixelsPerBeat_; }
     float trackTop (int index) const { return rulerHeight + (float) (index * trackHeight_ - scrollY_); }
     int trackIndexAt (float y) const { return (int) std::floor ((y - rulerHeight + scrollY_) / trackHeight_); }
-    double snapGrid() const { return snap_ > 0.0 ? snap_ : (pixelsPerBeat_ >= 16.0 ? 1.0 : 4.0); }
+    double snapGrid() const
+    {
+        if (! snapOn_)
+            return 1.0 / 64.0;
+        return snap_ > 0.0 ? snap_ : (pixelsPerBeat_ >= 16.0 ? 1.0 : 4.0);
+    }
     juce::Rectangle<float> clipBounds (const te::Clip&, int trackIndex) const;
     Hit hitTest (juce::Point<float>, PointerKind) const;
     void repaintPlayheadStrip (float oldX, float newX);
@@ -194,6 +202,7 @@ private:
     Mode mode_ = Mode::trim;
     bool selectMod_ = false, copyMod_ = false;
     double snap_ = 0.0;
+    bool snapOn_ = true;
     std::set<te::EditItemID> extraSelection_;
     int editCount_ = 0;
 };

@@ -38,6 +38,17 @@ public:
         quantize_.onClick = [this] { roll_.quantizeSelection(); };
         quantize_.setTooltip (juce::String::fromUTF8 ("퀀타이즈 (Q): 고른 노트(없으면 전부)를 스냅 값에 맞춰요"));
 
+        for (auto* b : { &octDown_, &octUp_ })
+        {
+            addAndMakeVisible (*b);
+            b->setWantsKeyboardFocus (false);
+            b->setRepeatSpeed (400, 150);
+        }
+        octUp_.onClick = [this] { roll_.octave (1); };
+        octDown_.onClick = [this] { roll_.octave (-1); };
+        octUp_.setTooltip (juce::String::fromUTF8 ("옥타브 위로: 고른 노트 (없으면 보는 음역) (Shift+↑)"));
+        octDown_.setTooltip (juce::String::fromUTF8 ("옥타브 아래로: 고른 노트 (없으면 보는 음역) (Shift+↓)"));
+
         addAndMakeVisible (title_);
         title_.setFont (theme::font (13.0f, true));
         title_.setJustificationType (juce::Justification::centredRight);
@@ -99,6 +110,15 @@ public:
         if (roomForQ)
             place (quantize_, 40, 8);
 
+        const auto roomForOct = bar.getWidth() >= 2 * theme::size::touch + 4;
+        octDown_.setVisible (roomForOct);
+        octUp_.setVisible (roomForOct);
+        if (roomForOct)
+        {
+            place (octDown_, theme::size::touch);
+            place (octUp_, theme::size::touch, 8);
+        }
+
         title_.setBounds (bar);
         title_.setVisible (bar.getWidth() > 80);
     }
@@ -119,6 +139,7 @@ private:
 
     Session& session_;
     PianoRoll roll_;
+    juce::TextButton octDown_ { juce::String::fromUTF8 ("8▼") }, octUp_ { juce::String::fromUTF8 ("8▲") };
     ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 노트 선택·이동·길이 조절 (꾹 누르면 소리 듣기)"), 2001 },
                pencil_ { "Pencil", juce::String::fromUTF8 ("Pencil: 빈 곳을 눌러 노트 추가, 노트를 눌러 삭제"), 2001 },
                brush_ { "Brush", juce::String::fromUTF8 ("Brush: 문질러서 노트 여러 개 칠하기, 꾹 누르면 삭제"), 2001 },

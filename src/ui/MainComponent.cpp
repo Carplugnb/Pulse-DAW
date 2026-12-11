@@ -53,6 +53,18 @@ MainComponent::MainComponent (Session& s)
     };
     plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
     controlBar_.onSettings = [this] { showSettingsMenu(); };
+
+    // 엄지 막대: 자석·보조 버튼은 트랙 영역과 피아노롤 둘 다에 걸린다
+    thumbBar_.onMagnet = [this] (bool on)
+    {
+        tracks_.arrange().setSnapEnabled (on);
+        editor_.roll().setSnapEnabled (on);
+    };
+    thumbBar_.onSelectModifier = [this] (bool on) { tracks_.selectButton().set (on); editor_.selectButton().set (on); };
+    thumbBar_.onCopyModifier = [this] (bool on) { tracks_.copyButton().set (on); editor_.copyButton().set (on); };
+    thumbBar_.editCounter = [this] { return tracks_.arrange().editCount() + editor_.roll().editCount(); };
+    thumbBar_.selectModifierOn = [this] { return tracks_.selectButton().getToggleState() || editor_.selectButton().getToggleState(); };
+    thumbBar_.copyModifierOn = [this] { return tracks_.copyButton().getToggleState() || editor_.copyButton().getToggleState(); };
     tracks_.arrange().onImportAudio = [this]
     {
         transfer_.importAudio (session_.positionBeats(), [this] (bool ok, const juce::String& m) { report (ok, m); });

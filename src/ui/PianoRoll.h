@@ -47,6 +47,9 @@ public:
 
     /** 편집할 때마다 하나씩 늘어난다 (보조 버튼이 '잠깐 쓰기'였는지 알아내는 데 쓴다). */
     int editCount() const { return editCount_; }
+    /** 자석(박에 맞추기) 켜고 끄기. 퀀타이즈는 따로 그대로 동작한다. */
+    void setSnapEnabled (bool on) { snapOn_ = on; }
+    bool snapEnabled() const { return snapOn_; }
     void quantizeSelection();
 
     /** 이 음역이 세로로 꽉 차게 보이도록 확대·이동한다. */
@@ -73,6 +76,9 @@ public:
     // ---- 테스트용 ----
     PointerInput& pointer() { return pointer_; }
     const std::set<te::MidiNote*>& selectedNotes() const { return selection_; }
+    /** 옥타브 버튼: 고른 노트가 있으면 한 옥타브 옮기고, 없으면 보는 음역을 한 옥타브 옮긴다. */
+    void octave (int direction);
+    double topPitch() const { return topPitch_; }
     double pixelsPerBeat() const { return pixelsPerBeat_; }
     double rowHeight() const { return rowHeight_; }
     juce::Point<float> pointFor (double beat, int pitch) const { return { beatToX (beat), pitchToY (pitch) + (float) rowHeight_ * 0.5f }; }
@@ -104,8 +110,8 @@ private:
     double xToBeat (float x) const { return scrollBeats_ + (x - keyWidth) / pixelsPerBeat_; }
     float pitchToY (int pitch) const { return rulerHeight + (float) ((topPitch_ - pitch) * rowHeight_); }
     int yToPitch (float y) const { return juce::jlimit (0, 127, (int) std::floor (topPitch_ - (y - rulerHeight) / rowHeight_ + 1.0)); }
-    double snap (double beat) const { return grid_ > 0.0 ? std::round (beat / grid_) * grid_ : beat; }
-    double snapDown (double beat) const { return grid_ > 0.0 ? std::floor (beat / grid_) * grid_ : beat; }
+    double snap (double beat) const { return grid_ > 0.0 && snapOn_ ? std::round (beat / grid_) * grid_ : beat; }
+    double snapDown (double beat) const { return grid_ > 0.0 && snapOn_ ? std::floor (beat / grid_) * grid_ : beat; }
     double minLength() const { return grid_ > 0.0 ? grid_ : 1.0 / 32.0; }
 
     te::MidiList* list() const;
@@ -161,6 +167,7 @@ private:
     juce::Rectangle<float> marquee_;
     double lastBrushCell_ = -1.0;
     int editCount_ = 0;
+    bool snapOn_ = true;
 
     struct Original
     {

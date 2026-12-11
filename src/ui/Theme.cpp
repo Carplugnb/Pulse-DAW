@@ -313,6 +313,19 @@ juce::Typeface::Ptr LookAndFeel::getTypefaceForFont (const juce::Font& f)
     return LookAndFeel_V4::getTypefaceForFont (f);
 }
 
+juce::Component* LookAndFeel::getParentComponentForMenuOptions (const juce::PopupMenu::Options& o)
+{
+   #if JUCE_ANDROID || JUCE_IOS
+    // 안드로이드에서 메뉴를 따로 창으로 띄우면 창을 만드는 데 눈에 띄게 걸린다 (메뉴 뒤 동작이 굼떠 보임).
+    // 앱 화면 안의 부품으로 띄워 바로 열리게 한다.
+    if (auto* p = o.getParentComponent())
+        return p;
+    if (auto* t = o.getTargetComponent())
+        return t->getTopLevelComponent();
+   #endif
+    return o.getParentComponent();
+}
+
 void LookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& bg,
                                         bool highlighted, bool down)
 {

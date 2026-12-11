@@ -10,7 +10,7 @@ namespace pd
     좌표는 0~1 사각형 기준이고 그릴 때 버튼 크기에 맞춰 늘린다. */
 namespace icons
 {
-    enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back };
+    enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod };
 
     inline juce::Path make (Kind kind)
     {
@@ -152,6 +152,42 @@ namespace icons
                 x.startNewSubPath (0.28f, 0.28f); x.lineTo (0.72f, 0.72f);
                 x.startNewSubPath (0.72f, 0.28f); x.lineTo (0.28f, 0.72f);
                 juce::PathStrokeType (0.11f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, x);
+                break;
+            }
+            case Kind::magnet:   // 말굽자석 (스냅)
+            {
+                juce::Path u;
+                // 왼쪽 다리 → 아래로 둥글게 → 오른쪽 다리 (JUCE 각도: 0 = 위, 시계 방향)
+                u.startNewSubPath (0.3f, 0.24f);
+                u.lineTo (0.3f, 0.52f);
+                u.addCentredArc (0.5f, 0.52f, 0.2f, 0.2f, 0.0f, 1.5f * juce::MathConstants<float>::pi,
+                                 0.5f * juce::MathConstants<float>::pi, false);
+                u.lineTo (0.7f, 0.24f);
+                juce::PathStrokeType (0.13f).createStrokedPath (p, u);
+                p.addRectangle (0.235f, 0.16f, 0.13f, 0.1f);
+                p.addRectangle (0.635f, 0.16f, 0.13f, 0.1f);
+                break;
+            }
+            case Kind::selectMod: // 점선 사각형 (여러 개 고르기)
+            {
+                juce::Path box;
+                box.addRoundedRectangle (0.22f, 0.22f, 0.56f, 0.56f, 0.06f);
+                juce::Path dashed;
+                const float dashes[] = { 0.1f, 0.07f };
+                juce::PathStrokeType (0.08f).createDashedStroke (dashed, box, dashes, 2);
+                p.addPath (dashed);
+                p.addTriangle (0.5f, 0.5f, 0.5f, 0.86f, 0.76f, 0.72f);
+                break;
+            }
+            case Kind::copyMod:  // 겹친 두 사각형 (끌어서 복사)
+            {
+                juce::Path a, b;
+                a.addRoundedRectangle (0.2f, 0.2f, 0.42f, 0.42f, 0.06f);
+                b.addRoundedRectangle (0.38f, 0.38f, 0.42f, 0.42f, 0.06f);
+                juce::PathStrokeType (0.08f).createStrokedPath (p, a);
+                juce::Path bs;
+                juce::PathStrokeType (0.08f).createStrokedPath (bs, b);
+                p.addPath (bs);
                 break;
             }
             case Kind::left:

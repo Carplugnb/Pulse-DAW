@@ -55,6 +55,7 @@ OpenGlMultiImage::OpenGlMultiImage(int max_quads) : image_(nullptr), image_width
 OpenGlMultiImage::~OpenGlMultiImage() {}
 
 void OpenGlMultiImage::init(OpenGlWrapper& open_gl) {
+  texture_.release(); // PocketDAW: 새 컨텍스트에서는 마지막 이미지를 다시 올린다 (open_gl_image.cpp 참고)
   glGenBuffers(1, &vertex_buffer_);
   glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer_);
 

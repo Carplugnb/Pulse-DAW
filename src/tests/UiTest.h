@@ -933,6 +933,28 @@ inline int runUiTest (const juce::File& outDir)
     }
 
     //==========================================================================
+    // 트랙 추가가 늦지 않은지 (사용자 보고: 트랙 추가에 딜레이)
+    {
+        main->setSize (1180, 820);
+        pump (100);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        auto* added = session.addInstrumentTrack (InstrumentPreset::keys);
+        const auto t1 = juce::Time::getMillisecondCounterHiRes();
+        int frames = 0;
+        while (main->arrange().numHeaders() < (int) session.tracks().size() && frames < 200)
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
+            ++frames;
+        }
+        const auto t2 = juce::Time::getMillisecondCounterHiRes();
+        check.note ("add track: session " + juce::String (t1 - t0, 1) + " ms, until shown " + juce::String (t2 - t0, 1) + " ms");
+        check (added != nullptr && t2 - t0 < 400.0, "adding a track shows it quickly (" + juce::String (t2 - t0, 0) + " ms)");
+        if (added != nullptr)
+            session.deleteTrack (*added);
+        pump (50);
+    }
+
+    //==========================================================================
     // 엄지 막대: 태블릿 가장자리의 큰 재생·녹음 버튼 (스페이스바 대신)
     {
         settings::setThumbSide ("left");
@@ -953,6 +975,47 @@ inline int runUiTest (const juce::File& outDir)
         check (session.isPlaying() != wasPlaying, "thumb play button starts/stops playback");
         if (session.isPlaying())
             session.togglePlay();
+
+        session.seek (4.0);
+        thumb.forwardButton().onClick();
+        check (std::abs (session.positionBeats() - 8.0) < 0.01, "thumb ▶ moves the playhead to the next bar");
+        thumb.backButton().onClick();
+        thumb.backButton().onClick();
+        check (std::abs (session.positionBeats()) < 0.01, "thumb ◀ moves back a bar at a time");
+
+        thumb.magnetButton().setToggleState (false, juce::sendNotification);
+        thumb.magnetButton().onClick();
+        check (! main->arrange().snapEnabled() && ! main->editorPanel().roll().snapEnabled(), "magnet off turns snapping off in tracks and piano roll");
+        session.seek (0.0);
+        thumb.forwardButton().onClick();
+        check (std::abs (session.positionBeats() - 1.0) < 0.01, "with the magnet off ◀ ▶ move one beat");
+        thumb.magnetButton().setToggleState (true, juce::sendNotification);
+        thumb.magnetButton().onClick();
+        check (main->arrange().snapEnabled(), "magnet on again");
+
+        // Select 보조 버튼: 엄지로 톡 = 고정, 트랙 영역과 피아노롤 둘 다
+        {
+            const juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                      &thumb.selectButton(), &thumb.selectButton(), juce::Time::getCurrentTime(), {}, juce::Time::getCurrentTime(), 1, false);
+            static_cast<juce::Component&> (thumb.selectButton()).mouseDown (e);
+            static_cast<juce::Component&> (thumb.selectButton()).mouseUp (e);
+            check (main->tracksArea().selectButton().getToggleState() && main->editorPanel().selectButton().getToggleState(),
+                   "thumb Select tap latches Select in tracks and piano roll");
+            static_cast<juce::Component&> (thumb.selectButton()).mouseDown (e);
+            static_cast<juce::Component&> (thumb.selectButton()).mouseUp (e);
+            check (! main->tracksArea().selectButton().getToggleState(), "second tap releases it");
+        }
+        const auto thumbPlay = thumb.playButton().getBounds();
+        check (thumbPlay.getCentreY() < (int) (thumb.getHeight() * 0.9f), "play button is not at the very bottom");
+
+        // 피아노롤 옥타브 버튼: 고른 노트가 없으면 보는 음역을 한 옥타브 옮긴다
+        {
+            auto& roll = main->editorPanel().roll();
+            const auto top = roll.topPitch();
+            roll.octave (-1);
+            check (std::abs (roll.topPitch() - (top - 12.0)) < 0.01 || roll.topPitch() < top, "piano roll octave button scrolls the view without a selection");
+            roll.octave (1);
+        }
 
         settings::setThumbSide ("right");
         main->resized();

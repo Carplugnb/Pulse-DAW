@@ -121,6 +121,7 @@ public:
     void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight,
                                     int& idealWidth, int& idealHeight) override;
     int getPopupMenuBorderSize() override { return 4; }
+    juce::Component* getParentComponentForMenuOptions (const juce::PopupMenu::Options&) override;
 
     juce::Font getAlertWindowMessageFont() override;
     juce::Font getAlertWindowTitleFont() override;
