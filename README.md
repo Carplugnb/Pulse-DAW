@@ -102,6 +102,8 @@ build/PocketDAW_artefacts/Release/PocketDAW --uitest     # 화면 조작 (84개 
 
 JUCE의 CMake는 안드로이드를 지원하지 않아서 Projucer로 내보낸다.
 
+GitHub Actions(`.github/workflows/android.yml`)가 같은 과정으로 APK(arm64-v8a)를 빌드한다.
+
 1. 이 폴더 **옆에** tracktion_engine을 받는다. JUCE 서브모듈 주소가 SSH라서 https로 바꿔 받는다.
    ```
    git clone https://github.com/Tracktion/tracktion_engine.git
@@ -110,8 +112,8 @@ JUCE의 CMake는 안드로이드를 지원하지 않아서 Projucer로 내보낸
    git config submodule.modules/juce.url https://github.com/juce-framework/JUCE.git
    git submodule update --init modules/juce
    ```
-2. `tracktion_engine/modules/juce/extras/Projucer`를 빌드해서 `PocketDAW.jucer`를 열고 저장한다. `Builds/Android`가 생긴다.
-   (파일을 더하거나 뺐으면 먼저 `python3 tools/gen_jucer.py` 로 `.jucer`를 다시 만든다.)
+2. `tracktion_engine/modules/juce/extras/Projucer`를 빌드하고 `tools/prepare_android.sh <Projucer> [libbox64.so]`를 돌린다.
+   `.jucer`를 다시 만들고, `Builds/Android`를 만들고, Box64를 APK lib 폴더에 넣는다.
 3. Android Studio로 `Builds/Android`를 열고 폰에 설치한다. (최소 Android 8.0, Release는 arm64-v8a, 오디오는 Oboe)
 
 아직 실기기에서 빌드해 보지 않았다. Tracktion Engine은 안드로이드를 지원 플랫폼으로 적어 두었지만
@@ -184,11 +186,18 @@ PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ Po
 |---|---|---|---|
 | `native` | 리눅스·맥·윈도우 | 앱 옆의 `PocketDAWBridge` | 동작 (자동 테스트) |
 | `wine` | 리눅스 | `wine PocketDAWBridge.exe` | Windows VST3용 |
-| `wine` | 안드로이드 | Wine + Box64/FEX 런타임 | 준비 중 (런타임을 앱에 붙이는 작업이 남음) |
+| `wine-box64` | 안드로이드 | APK의 Box64 + 런타임 묶음의 Wine | 실험 단계 (실기기 검증 전) |
+| (묶음) | 어디서나 | zip 안 `runtime.json`이 정한 실행기 | 동작 (자동 테스트) |
 
 - `PocketDAWBridge.exe`는 JUCE 9가 MinGW를 지원하지 않아 Windows(MSVC)에서 빌드한다.
   GitHub Actions(`.github/workflows/bridge-windows.yml`)가 `bridge/`나 `tests/plugin/`이 바뀔 때마다 빌드해서
   `pocketdaw-bridge-windows` 아티팩트(브리지 exe + 검사용 PDTestSynth.vst3)로 올린다. 이 exe를 앱 실행 파일 옆에 둔다.
+- **런타임 묶음**: 브라우저의 '런타임 묶음 설치…'로 zip을 고르면 앱 데이터의 `Runtimes/`에 푼다. 묶음 맨 위의
+  `runtime.json`이 실행기(`launcher`), 환경 변수(`env`), 호스트, VST3 폴더를 정한다 (`{root}` `{nativeLibs}` 치환).
+  안드로이드용 묶음(`pocketdaw-wine-runtime.zip`)은 `tools/make_wine_runtime.sh`가 Windows 브리지 + Wine(amd64) +
+  x86_64 라이브러리로 만들고, GitHub Actions가 Windows 브리지를 빌드한 뒤 같이 만든다.
+  Box64는 안드로이드 10 이상이 앱 데이터의 파일 실행을 막아서 APK 안 `lib/arm64-v8a/libbox64.so`로 넣는다.
+  안드로이드에는 X 서버가 없어서 아직 플러그인 창(라이선스 인증 화면 포함)은 띄우지 못한다.
 - 환경 변수: `POCKETDAW_BRIDGE_HOST`(native 호스트 경로), `POCKETDAW_BRIDGE_EXE`(Windows 호스트 경로),
   `POCKETDAW_WINE`(wine 경로), `POCKETDAW_BRIDGE_LOG`(호스트가 받은 명령·충돌을 적을 파일)
 - 컨테이너처럼 `/run/user/<uid>` 가 없는 환경에서는 Ubuntu의 Wine 9.0이 시작하자마자 죽는다. 그 폴더를 만들어 주면 된다.
