@@ -2,7 +2,6 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Icons.h"
-#include "PluginsArea.h"
 #include "Theme.h"
 
 /** 공통 컴포넌트 (docs/DESIGN.md). 화면마다 따로 만들지 말고 여기 것을 쓴다. */
@@ -10,6 +9,21 @@ namespace pd::ui
 {
 
 inline juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
+
+} // namespace pd::ui
+
+namespace pd
+{
+/** 화면 위에 덮는 것 (시트 등). 닫힐 때 onClose. */
+class OverlayBase : public juce::Component
+{
+public:
+    std::function<void()> onClose;
+};
+} // namespace pd
+
+namespace pd::ui
+{
 
 /** 움직임을 끌지 (자동 시험은 끈다). */
 inline bool& animationsEnabled()

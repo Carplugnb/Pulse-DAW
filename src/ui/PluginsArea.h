@@ -8,6 +8,8 @@
 #include "../bridge/Bridge.h"
 #include "Icons.h"
 #include "Widgets.h"
+#include "QuickView.h"
+#include "Components.h"
 
 namespace pd
 {
@@ -164,11 +166,6 @@ inline void paintOverlayCard (juce::Graphics& g, juce::Rectangle<int> card, int 
 }
 
 /** 화면 전체를 덮는 창 (플러그인 편집 등). 닫을 때 onClose를 부른다. */
-class OverlayBase : public juce::Component
-{
-public:
-    std::function<void()> onClose;
-};
 
 /** 플러그인 자체 화면을 만든다 (내장 플러그인 또는 화면이 있는 외부 플러그인). 없으면 nullptr. */
 inline EditorPtr createNativeEditor (te::Plugin& p)
@@ -397,15 +394,22 @@ private:
 class PluginDetailView : public juce::Component, private juce::Timer
 {
 public:
-    PluginDetailView (Session& s, te::AudioTrack& track, te::Plugin& plugin, EditorPtr nativeEditor)
+    /** 보기: 간단히(악기 핵심 노브·프리셋·건반) / 화면(플러그인 자체 화면) / 파라미터(전체 목록). */
+    enum class View { quick = 0, native = 1, params = 2 };
+
+    PluginDetailView (Session& s, te::AudioTrack& track, te::Plugin& plugin, EditorPtr nativeEditor, bool quick = false)
         : session_ (s), plugin_ (&plugin), trackId_ (track.itemID), colour_ (track.getColour()), name_ (plugin.getName())
     {
         setOpaque (true);
         native_ = nativeEditor != nullptr;
         canShowNative_ = hasNativeEditor (plugin) && dynamic_cast<bridge::BridgedInstance*> (instanceOf (plugin)) == nullptr;
+        isInstrument_ = s.instrumentOf (track) == &plugin;
+        view_ = native_ ? View::native : (quick && isInstrument_ ? View::quick : View::params);
 
         if (native_)
             body_ = std::make_unique<EmbeddedEditorHolder> (std::move (nativeEditor));
+        else if (view_ == View::quick)
+            body_ = std::make_unique<QuickView> (s, plugin);
         else
             body_ = std::make_unique<GenericParameterView> (plugin);
         addAndMakeVisible (*body_);
@@ -432,12 +436,22 @@ public:
             updateProgram();
         }
 
+        // 보기 바꾸기: 있는 것만 칸으로
+        if (isInstrument_)
+            views_.add (View::quick);
         if (canShowNative_)
+            views_.add (View::native);
+        views_.add (View::params);
+        if (views_.size() > 1)
         {
-            addAndMakeVisible (mode_);
-            mode_.setButtonText (native_ ? juce::String::fromUTF8 ("파라미터") : juce::String::fromUTF8 ("자체 화면"));
-            mode_.setTooltip (juce::String::fromUTF8 ("플러그인 자체 화면과 파라미터 목록 사이를 바꿔요"));
-            mode_.onClick = [this] { if (onSwitchMode) onSwitchMode (! native_); };
+            juce::StringArray names;
+            for (auto v : views_)
+                names.add (v == View::quick ? juce::String::fromUTF8 ("간단히") : v == View::native ? juce::String::fromUTF8 ("화면")
+                                                                                                      : juce::String::fromUTF8 ("파라미터"));
+            mode_ = std::make_unique<ui::Segmented> (names);
+            mode_->setSelected (views_.indexOf (view_));
+            mode_->onChange = [this] (int i) { if (onSwitchView) onSwitchView (views_[i]); };
+            addAndMakeVisible (*mode_);
         }
 
         addAndMakeVisible (maximize_);
@@ -453,7 +467,10 @@ public:
     }
 
     std::function<void()> onBack, onToggleMaximize;
-    std::function<void (bool native)> onSwitchMode;
+    std::function<void (View)> onSwitchView;
+    View view() const { return view_; }
+    ui::Segmented* viewControl() { return mode_.get(); }
+    QuickView* quickView() { return view_ == View::quick ? static_cast<QuickView*> (body_.get()) : nullptr; }
 
     te::EditItemID pluginId() const { return plugin_->itemID; }
     te::EditItemID trackId() const { return trackId_; }
@@ -474,11 +491,10 @@ public:
             usesGL_ = true;
         return usesGL_ || juce::Time::getMillisecondCounter() - createdAt_ < 800;
     }
-    GenericParameterView* parameterView() { return native_ ? nullptr : static_cast<GenericParameterView*> (body_.get()); }
+    GenericParameterView* parameterView() { return view_ == View::params ? static_cast<GenericParameterView*> (body_.get()) : nullptr; }
     juce::Button& programButton() { return program_; }
     juce::Button& maximizeButton() { return maximize_; }
     juce::Button& backButton() { return back_; }
-    juce::Button& modeButton() { return mode_; }
 
     void setMaximized (bool m)
     {
@@ -518,9 +534,9 @@ public:
         header.removeFromRight (6);
         power_.setBounds (header.removeFromRight (button + 4));
         header.removeFromRight (6);
-        if (mode_.isVisible())
+        if (mode_ != nullptr)
         {
-            mode_.setBounds (header.removeFromRight (getWidth() < 520 ? 84 : 100));
+            mode_->setBounds (header.removeFromRight ((getWidth() < 620 ? 62 : 80) * views_.size()).reduced (0, 2));
             header.removeFromRight (8);
         }
 
@@ -592,14 +608,17 @@ private:
     const te::EditItemID trackId_;
     juce::Colour colour_;
     juce::String name_;
-    bool native_ = false, canShowNative_ = false, usesGL_ = false;
+    bool native_ = false, canShowNative_ = false, usesGL_ = false, isInstrument_ = false;
+    View view_ = View::params;
+    juce::Array<View> views_;
+    std::unique_ptr<ui::Segmented> mode_;
     const juce::uint32 createdAt_ = juce::Time::getMillisecondCounter();
     std::unique_ptr<juce::Component> body_;
     juce::Rectangle<int> nameArea_;
     IconButton back_ { "Back", icons::Kind::back }, power_ { "Bypass", icons::Kind::power, true },
                prev_ { "Previous preset", icons::Kind::left }, next_ { "Next preset", icons::Kind::right },
                maximize_ { "Maximize", icons::Kind::expand };
-    juce::TextButton program_, mode_;
+    juce::TextButton program_;
 };
 
 /** 플러그인 타일 하나 (Logic의 Plug-in Tile): 이름 · 켜기/끄기 · 노브 몇 개 · 순서 · 빼기 · 전체 편집. */
@@ -906,6 +925,21 @@ public:
     /** 플러그인 화면을 이 영역 안에 연다. native면 플러그인 자체 화면, 없거나 false면 파라미터 목록. */
     void openEditor (te::EditItemID trackId, te::EditItemID pluginId, bool native)
     {
+        openView (trackId, pluginId, native ? PluginDetailView::View::native : PluginDetailView::View::params);
+    }
+
+    /** 악기면 '간단히', 이펙트면 파라미터로 연다 (타일 이름·편집 단추). */
+    void openDefault (te::EditItemID trackId, te::EditItemID pluginId)
+    {
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId));
+        auto* p = t != nullptr ? findPlugin (*t, pluginId) : nullptr;
+        const auto instrument = p != nullptr && session_.instrumentOf (*t) == p;
+        openView (trackId, pluginId, instrument ? PluginDetailView::View::quick : PluginDetailView::View::params);
+    }
+
+    void openView (te::EditItemID trackId, te::EditItemID pluginId, PluginDetailView::View view)
+    {
+        const auto native = view == PluginDetailView::View::native;
         auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId));
         auto* p = t != nullptr ? findPlugin (*t, pluginId) : nullptr;
         if (p == nullptr)
@@ -931,13 +965,13 @@ public:
             editor = createNativeEditor (*p);
         }
 
-        detail_ = std::make_unique<PluginDetailView> (session_, *t, *p, std::move (editor));
+        detail_ = std::make_unique<PluginDetailView> (session_, *t, *p, std::move (editor), view == PluginDetailView::View::quick);
         detail_->onBack = [this] { closeDetailAsync(); };
         detail_->onToggleMaximize = [this] { if (onToggleMaximize) onToggleMaximize(); };
-        detail_->onSwitchMode = [this, trackId, pluginId] (bool toNative)
+        detail_->onSwitchView = [this, trackId, pluginId] (PluginDetailView::View v)
         {
-            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PluginsArea> (this), trackId, pluginId, toNative]
-                                             { if (safe) safe->openEditor (trackId, pluginId, toNative); });
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PluginsArea> (this), trackId, pluginId, v]
+                                             { if (safe) safe->openView (trackId, pluginId, v); });
         };
         detail_->setMaximized (maximized_);
         addAndMakeVisible (*detail_);
@@ -1040,7 +1074,7 @@ private:
                 auto* tile = tiles_.add (new PluginTile (session_, *t, p, instrument));
                 tile->onChanged = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PluginsArea> (this)]
                                                                             { if (safe) safe->rebuild(); }); };
-                tile->onOpenEditor = [this, trackId = t->itemID] (te::EditItemID id) { openEditor (trackId, id, false); };
+                tile->onOpenEditor = [this, trackId = t->itemID] (te::EditItemID id) { openDefault (trackId, id); };
                 tile->onOpenNativeEditor = [this, trackId = t->itemID] (te::EditItemID id) { openEditor (trackId, id, true); };
                 content_.addAndMakeVisible (tile);
             };

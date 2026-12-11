@@ -389,12 +389,36 @@ inline int runUiTest (const juce::File& outDir)
                 tile->nativeButton().onClick();
                 pump (100);
                 check (plugins.detail() != nullptr && plugins.detail()->nativeHolder() != nullptr, "Dexed's screen opens again");
-                plugins.detail()->modeButton().onClick();
-                pump (200);
-                check (plugins.detail() != nullptr && plugins.detail()->parameterView() != nullptr, "switch to the parameter list");
-                plugins.detail()->modeButton().onClick();
-                pump (200);
-                check (plugins.detail() != nullptr && plugins.detail()->nativeHolder() != nullptr, "and back to Dexed's own screen");
+                // 보기 칸: 간단히 | 화면 | 파라미터 (Dexed는 악기라 셋 다)
+                auto* seg = plugins.detail()->viewControl();
+                check (seg != nullptr && seg->numOptions() == 3 && seg->selected() == 1, "instrument view switch has quick, screen and parameters");
+                if (seg != nullptr)
+                {
+                    seg->setSelected (2, juce::sendNotification);
+                    pump (200);
+                    check (plugins.detail() != nullptr && plugins.detail()->parameterView() != nullptr, "switch to the parameter list");
+                    plugins.detail()->viewControl()->setSelected (0, juce::sendNotification);
+                    pump (200);
+                    auto* quick = plugins.detail() != nullptr ? plugins.detail()->quickView() : nullptr;
+                    check (quick != nullptr && quick->numKnobs() == 8 && quick->knob (0)->label() == juce::String::fromUTF8 ("밝기"),
+                           "quick view shows 8 smart knobs with Korean names");
+                    if (quick != nullptr)
+                    {
+                        auto* inst = session.instrumentOf (*dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), plugins.detail()->trackId())));
+                        const auto before = inst != nullptr ? session.currentProgram (*inst) : -1;
+                        quick->presetList().selectRow (3);
+                        quick->presetList().getModel()->listBoxItemClicked (3, juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0, 0, 0, 0, 0,
+                                                                                               quick, quick, juce::Time(), {}, juce::Time(), 1, false));
+                        check (inst != nullptr && session.currentProgram (*inst) == 3 && before != 3, "tapping a preset in the quick view loads it");
+                        const auto v = quick->knob (0)->slider().getValue();
+                        quick->knob (0)->slider().setValue (v > 0.5 ? 0.2 : 0.8, juce::sendNotificationSync);
+                        check (std::abs (quick->knob (0)->slider().getValue() - v) > 0.1, "quick knob changes the parameter");
+                        snapshot ("04h-desktop-dexed-quick");
+                    }
+                    plugins.detail()->viewControl()->setSelected (1, juce::sendNotification);
+                    pump (200);
+                    check (plugins.detail() != nullptr && plugins.detail()->nativeHolder() != nullptr, "and back to Dexed's own screen");
+                }
                 plugins.closeDetail();
             }
         }

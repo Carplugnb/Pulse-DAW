@@ -16,6 +16,21 @@ inline int runSelfTest()
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
 
+    if (juce::SystemStats::getEnvironmentVariable ("PD_DUMP_PARAMS", {}) == "1")
+    {
+        Session dump (test::freshFolder ("dump"), false);
+        for (auto* id : { "dexed", "obxf", "vial" })
+            if (auto* t = dump.addBuiltInTrack (id))
+                if (auto* inst = dump.instrumentOf (*t))
+                {
+                    juce::StringArray names;
+                    for (auto* p : inst->getAutomatableParameters())
+                        names.add (p->getParameterName());
+                    std::cout << "PARAMS " << id << ": " << names.joinIntoString (" | ").toStdString() << "\n";
+                }
+        return 0;
+    }
+
     //==========================================================================
     // 모바일 SoC 맞춤 (DeviceTuning.h)
     {
