@@ -1,0 +1,606 @@
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "Icons.h"
+#include "PluginsArea.h"
+#include "Theme.h"
+
+/** 공통 컴포넌트 (docs/DESIGN.md). 화면마다 따로 만들지 말고 여기 것을 쓴다. */
+namespace pd::ui
+{
+
+inline juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
+
+/** 움직임을 끌지 (자동 시험은 끈다). */
+inline bool& animationsEnabled()
+{
+    static bool on = true;
+    return on;
+}
+
+//==============================================================================
+enum class Variant { primary, secondary, ghost, destructive };
+
+/** 버튼 변형. 한 화면에 primary는 하나만. */
+inline void style (juce::TextButton& b, Variant v)
+{
+    b.getProperties().set ("variant", (int) v);
+    switch (v)
+    {
+        case Variant::primary:
+            b.setColour (juce::TextButton::buttonColourId, theme::selected);
+            b.setColour (juce::TextButton::textColourOffId, theme::onSelected);
+            break;
+        case Variant::secondary:
+            b.setColour (juce::TextButton::buttonColourId, theme::raised);
+            b.setColour (juce::TextButton::textColourOffId, theme::text);
+            break;
+        case Variant::ghost:
+            b.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+            b.setColour (juce::TextButton::textColourOffId, theme::text);
+            break;
+        case Variant::destructive:
+            b.setColour (juce::TextButton::buttonColourId, theme::raised);
+            b.setColour (juce::TextButton::textColourOffId, theme::red);
+            break;
+    }
+    b.setWantsKeyboardFocus (false);
+}
+
+//==============================================================================
+/** 켜고 끄는 스위치. */
+class Toggle : public juce::Button
+{
+public:
+    Toggle() : juce::Button ({}) { setClickingTogglesState (true); setWantsKeyboardFocus (false); }
+
+    void paintButton (juce::Graphics& g, bool, bool down) override
+    {
+        const auto on = getToggleState();
+        auto track = getLocalBounds().toFloat().withSizeKeepingCentre (46.0f, 26.0f);
+        g.setColour (on ? theme::selected : theme::raisedHi);
+        g.fillRoundedRectangle (track, 13.0f);
+        const auto knobX = on ? track.getRight() - 24.0f : track.getX() + 2.0f;
+        auto knob = juce::Rectangle<float> (knobX, track.getY() + 2.0f, 22.0f, 22.0f);
+        g.setColour (on ? theme::onSelected : theme::text);
+        g.fillEllipse (down ? knob.reduced (1.0f) : knob);
+    }
+};
+
+//==============================================================================
+/** 몇 개 중 하나 고르기. */
+class Segmented : public juce::Component
+{
+public:
+    explicit Segmented (juce::StringArray options) : options_ (std::move (options)) {}
+
+    std::function<void (int)> onChange;
+
+    void setSelected (int i, juce::NotificationType n = juce::dontSendNotification)
+    {
+        i = juce::jlimit (0, juce::jmax (0, options_.size() - 1), i);
+        if (i == selected_)
+            return;
+        selected_ = i;
+        repaint();
+        if (n != juce::dontSendNotification && onChange)
+            onChange (i);
+    }
+    int selected() const { return selected_; }
+    int numOptions() const { return options_.size(); }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.setColour (theme::raised);
+        g.fillRoundedRectangle (r, theme::corner::control);
+        const auto w = r.getWidth() / (float) juce::jmax (1, options_.size());
+        g.setFont (theme::font (theme::type::label, true));
+        for (int i = 0; i < options_.size(); ++i)
+        {
+            auto cell = juce::Rectangle<float> (r.getX() + w * (float) i, r.getY(), w, r.getHeight());
+            if (i == selected_)
+            {
+                g.setColour (theme::selected);
+                g.fillRoundedRectangle (cell.reduced (2.0f), theme::corner::control - 1.0f);
+            }
+            g.setColour (i == selected_ ? theme::onSelected : theme::text);
+            g.drawFittedText (options_[i], cell.reduced (4.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.8f);
+        }
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (options_.isEmpty() || ! getLocalBounds().contains (e.getPosition()))
+            return;
+        setSelected ((int) ((float) e.x / ((float) getWidth() / (float) options_.size())), juce::sendNotification);
+    }
+
+private:
+    juce::StringArray options_;
+    int selected_ = 0;
+};
+
+//==============================================================================
+/** − 값 + (정수 값). */
+class Stepper : public juce::Component
+{
+public:
+    Stepper (int minValue, int maxValue, std::function<juce::String (int)> format = {})
+        : min_ (minValue), max_ (maxValue), format_ (std::move (format))
+    {
+        for (auto* b : { &minus_, &plus_ })
+        {
+            style (*b, Variant::secondary);
+            addAndMakeVisible (*b);
+        }
+        minus_.onClick = [this] { setValue (value_ - 1, juce::sendNotification); };
+        plus_.onClick = [this] { setValue (value_ + 1, juce::sendNotification); };
+        minus_.setRepeatSpeed (400, 80);
+        plus_.setRepeatSpeed (400, 80);
+    }
+
+    std::function<void (int)> onChange;
+
+    void setValue (int v, juce::NotificationType n = juce::dontSendNotification)
+    {
+        v = juce::jlimit (min_, max_, v);
+        if (v == value_)
+            return;
+        value_ = v;
+        repaint();
+        if (n != juce::dontSendNotification && onChange)
+            onChange (v);
+    }
+    int value() const { return value_; }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (theme::text);
+        g.setFont (theme::small (theme::type::body, true));
+        g.drawText (format_ ? format_ (value_) : juce::String (value_),
+                    getLocalBounds().reduced (theme::size::control + theme::space::xs, 0), juce::Justification::centred);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        minus_.setBounds (r.removeFromLeft (theme::size::control));
+        plus_.setBounds (r.removeFromRight (theme::size::control));
+    }
+
+private:
+    int min_, max_, value_ = 0;
+    std::function<juce::String (int)> format_;
+    juce::TextButton minus_ { juce::String::fromUTF8 ("−") }, plus_ { "+" };
+};
+
+//==============================================================================
+/** 설정 목록. 섹션 제목과 한 줄(라벨 + 오른쪽 컨트롤)을 쌓는다. 높이는 내용만큼. */
+class FormList : public juce::Component
+{
+public:
+    void addSection (const juce::String& title)
+    {
+        rows_.push_back ({ title, nullptr, true, {} });
+    }
+
+    /** 라벨과 컨트롤 한 줄. controlWidth가 0이면 컨트롤이 남은 너비를 다 쓴다. */
+    void addRow (const juce::String& label, juce::Component& control, int controlWidth = 0, const juce::String& hint = {})
+    {
+        addAndMakeVisible (control);
+        rows_.push_back ({ label, &control, false, hint, controlWidth });
+    }
+
+    /** 라벨 없이 컨트롤만 한 줄 (버튼 등). */
+    void addWide (juce::Component& control)
+    {
+        addAndMakeVisible (control);
+        rows_.push_back ({ {}, &control, false, {}, -1 });
+    }
+
+    int preferredHeight() const
+    {
+        int h = theme::space::s;
+        for (auto& r : rows_)
+            h += rowHeight (r);
+        return h + theme::space::l;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        int y = theme::space::s;
+        for (auto& r : rows_)
+        {
+            const auto h = rowHeight (r);
+            auto area = juce::Rectangle<int> (0, y, getWidth(), h).reduced (theme::space::l, 0);
+            if (r.section)
+            {
+                g.setColour (theme::textDim);
+                g.setFont (theme::font (theme::type::label, true));
+                g.drawText (r.label, area.removeFromBottom (theme::space::xl), juce::Justification::bottomLeft);
+            }
+            else if (r.controlWidth >= 0 && r.label.isNotEmpty())
+            {
+                auto text = area.withWidth (labelWidth());
+                g.setColour (theme::text);
+                g.setFont (theme::font (theme::type::body));
+                if (r.hint.isEmpty())
+                    g.drawText (r.label, text, juce::Justification::centredLeft);
+                else
+                {
+                    g.drawText (r.label, text.removeFromTop (h / 2 + 2).withTrimmedTop (theme::space::xs), juce::Justification::bottomLeft);
+                    g.setColour (theme::textDim);
+                    g.setFont (theme::font (theme::type::caption));
+                    g.drawText (r.hint, text, juce::Justification::topLeft);
+                }
+                g.setColour (theme::separator.withAlpha (0.6f));
+                g.fillRect (area.getX(), y + h - 1, area.getWidth(), 1);
+            }
+            y += h;
+        }
+    }
+
+    void resized() override
+    {
+        int y = theme::space::s;
+        for (auto& r : rows_)
+        {
+            const auto h = rowHeight (r);
+            if (r.control != nullptr)
+            {
+                auto area = juce::Rectangle<int> (0, y, getWidth(), h).reduced (theme::space::l, 0);
+                if (r.controlWidth < 0)
+                    r.control->setBounds (area.withSizeKeepingCentre (area.getWidth(), theme::size::control + theme::space::xs));
+                else
+                {
+                    auto right = area.withTrimmedLeft (labelWidth() + theme::space::s);
+                    if (r.controlWidth > 0)
+                        right = right.removeFromRight (juce::jmin (right.getWidth(), r.controlWidth));
+                    r.control->setBounds (right.withSizeKeepingCentre (right.getWidth(), theme::size::control));
+                }
+            }
+            y += h;
+        }
+    }
+
+private:
+    struct Row
+    {
+        juce::String label;
+        juce::Component* control;
+        bool section;
+        juce::String hint;
+        int controlWidth = 0;
+    };
+
+    int labelWidth() const { return juce::jlimit (110, 220, getWidth() / 3); }
+    static int rowHeight (const Row& r)
+    {
+        if (r.section)
+            return theme::space::xxl + theme::space::s;
+        return r.hint.isNotEmpty() ? theme::size::row + theme::space::m : theme::size::row + theme::space::xs;
+    }
+
+    std::vector<Row> rows_;
+};
+
+//==============================================================================
+/** 시트 안에 들어가는 내용이 원하는 높이를 알려 줄 때 쓴다 (없으면 시트 최대 높이). */
+struct SheetContent
+{
+    virtual ~SheetContent() = default;
+    virtual int preferredHeight (int width) = 0;
+};
+
+/** 모든 겹침 화면의 틀. 태블릿은 가운데 카드, 폰은 아래에서 올라오는 시트.
+    페이지를 쌓을 수 있고, ×·바깥 톡·제목줄 아래로 끌기·뒤로 가기로 닫힌다. */
+class Sheet : public OverlayBase, private juce::Timer
+{
+public:
+    Sheet (const juce::String& title, std::unique_ptr<juce::Component> content)
+    {
+        addAndMakeVisible (close_);
+        addAndMakeVisible (back_);
+        addChildComponent (action_);
+        style (action_, Variant::primary);
+        close_.onClick = [this] { close(); };
+        back_.onClick = [this] { back(); };
+        action_.onClick = [this] { if (! pages_.empty() && pages_.back().action) pages_.back().action(); };
+        push (title, std::move (content));
+        setWantsKeyboardFocus (false);
+        startOpening();
+    }
+
+    ~Sheet() override { stopTimer(); }
+
+    /** 안쪽 페이지를 연다 (설정 → 오디오 같은). */
+    void push (const juce::String& title, std::unique_ptr<juce::Component> content,
+               const juce::String& actionText = {}, std::function<void()> action = {})
+    {
+        if (! pages_.empty() && pages_.back().content != nullptr)
+            pages_.back().content->setVisible (false);
+        pages_.push_back ({ title, std::move (content), actionText, std::move (action) });
+        if (auto* c = pages_.back().content.get())
+            addAndMakeVisible (*c);
+        updateHeader();
+        resized();
+        repaint();
+    }
+
+    /** 지금 페이지의 내용을 바꾼다 (내용이 시트를 알아야 할 때: 빈 시트를 만든 뒤 넣는다). */
+    void setContent (std::unique_ptr<juce::Component> c)
+    {
+        if (pages_.empty())
+            return;
+        if (auto* old = pages_.back().content.get())
+            removeChildComponent (old);
+        pages_.back().content = std::move (c);
+        if (auto* now = pages_.back().content.get())
+            addAndMakeVisible (*now);
+        resized();
+        repaint();
+    }
+
+    /** 오른쪽 위 행동 버튼 (지금 페이지). */
+    void setAction (const juce::String& text, std::function<void()> action)
+    {
+        if (pages_.empty())
+            return;
+        pages_.back().actionText = text;
+        pages_.back().action = std::move (action);
+        updateHeader();
+        resized();
+    }
+
+    /** 한 페이지 뒤로. 첫 페이지면 닫는다. */
+    void back()
+    {
+        if (pages_.size() <= 1)
+        {
+            close();
+            return;
+        }
+        pages_.pop_back();
+        if (auto* c = pages_.back().content.get())
+            c->setVisible (true);
+        updateHeader();
+        resized();
+        repaint();
+    }
+
+    /** 닫는다 (움직임이 끝나면 onClose). */
+    void close()
+    {
+        if (closing_)
+            return;
+        closing_ = true;
+        if (! animationsEnabled())
+        {
+            finishClose();
+            return;
+        }
+        progressStart_ = progress_;
+        startMs_ = juce::Time::getMillisecondCounterHiRes();
+        startTimerHz (120);
+    }
+
+    int depth() const { return (int) pages_.size(); }
+    juce::String title() const { return pages_.empty() ? juce::String() : pages_.back().title; }
+    juce::Component* content() const { return pages_.empty() ? nullptr : pages_.back().content.get(); }
+    bool isCompact() const { return getWidth() < 600; }
+
+    /** 시트 판 (화면 안 좌표, 움직임 반영 전). */
+    juce::Rectangle<int> panelBounds() const
+    {
+        const auto maxH = getHeight() - (isCompact() ? theme::space::xl : theme::space::xxl * 2);
+        auto wanted = maxH;
+        if (auto* sc = dynamic_cast<SheetContent*> (content()))
+            wanted = juce::jmin (maxH, sc->preferredHeight (panelWidth()) + theme::size::header);
+        wanted = juce::jmax (juce::jmin (maxH, 220), wanted);
+
+        if (isCompact())
+            return { 0, getHeight() - wanted, getWidth(), wanted };
+        return getLocalBounds().withSizeKeepingCentre (panelWidth(), wanted);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto shown = theme::motion::ease (progress_);
+        g.fillAll (juce::Colours::black.withAlpha (0.5f * shown));
+
+        auto panel = shownPanel().toFloat();
+        g.setColour (theme::surface);
+        if (isCompact())
+        {
+            juce::Path p;
+            p.addRoundedRectangle (panel.getX(), panel.getY(), panel.getWidth(), panel.getHeight() + theme::corner::sheet,
+                                   theme::corner::sheet, theme::corner::sheet, true, true, false, false);
+            g.fillPath (p);
+            // 끌 수 있다는 손잡이
+            g.setColour (theme::raisedHi);
+            g.fillRoundedRectangle (juce::Rectangle<float> (36.0f, 4.0f).withCentre ({ panel.getCentreX(), panel.getY() + 7.0f }), 2.0f);
+        }
+        else
+        {
+            g.fillRoundedRectangle (panel, theme::corner::sheet);
+            g.setColour (theme::lineStrong.withAlpha (0.6f));
+            g.drawRoundedRectangle (panel.reduced (0.5f), theme::corner::sheet, 1.0f);
+        }
+
+        auto header = panel.removeFromTop ((float) theme::size::header);
+        g.setColour (theme::text);
+        g.setFont (theme::font (theme::type::title, true));
+        g.drawText (title(), header.reduced (theme::size::touch + theme::space::xl, 0.0f).toNearestInt(), juce::Justification::centred);
+        g.setColour (theme::separator.withAlpha (0.8f));
+        g.fillRect (header.getX(), header.getBottom() - 1.0f, header.getWidth(), 1.0f);
+    }
+
+    void resized() override
+    {
+        auto panel = shownPanel();
+        auto header = panel.removeFromTop (theme::size::header);
+        const auto left = header.removeFromLeft (theme::size::touch + theme::space::s).withTrimmedLeft (theme::space::xs);
+        close_.setBounds (left);
+        back_.setBounds (left);
+        if (action_.isVisible())
+            action_.setBounds (header.removeFromRight (juce::jmax (76, action_.getBestWidthForHeight (theme::size::control) + theme::space::l))
+                                   .reduced (theme::space::s, (theme::size::header - theme::size::control) / 2));
+        if (auto* c = content())
+            c->setBounds (panel);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        dragStartY_ = -1;
+        const auto panel = shownPanel();
+        if (! panel.contains (e.getPosition()))
+        {
+            close(); // 바깥 톡
+            return;
+        }
+        if (e.y < panel.getY() + theme::size::header)
+            dragStartY_ = e.y; // 제목줄을 잡으면 아래로 끌어 닫기
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (dragStartY_ < 0)
+            return;
+        dragOffset_ = juce::jmax (0, e.y - dragStartY_);
+        resized();
+        repaint();
+    }
+
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (dragStartY_ < 0)
+            return;
+        dragStartY_ = -1;
+        if (dragOffset_ > juce::jmin (120, panelBounds().getHeight() / 4))
+            close();
+        else
+        {
+            dragOffset_ = 0;
+            resized();
+            repaint();
+        }
+    }
+
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (k == juce::KeyPress::escapeKey)
+        {
+            back();
+            return true;
+        }
+        return false;
+    }
+
+private:
+    struct Page
+    {
+        juce::String title;
+        std::unique_ptr<juce::Component> content;
+        juce::String actionText;
+        std::function<void()> action;
+    };
+
+    int panelWidth() const { return isCompact() ? getWidth() : juce::jmin (640, getWidth() - theme::space::xxl * 2); }
+
+    juce::Rectangle<int> shownPanel() const
+    {
+        auto p = panelBounds();
+        // 열릴 때·닫힐 때 아래에서 올라오고 내려간다 (태블릿은 짧게)
+        const auto travel = isCompact() ? p.getHeight() : theme::space::xxl * 2;
+        const auto offset = (int) ((1.0f - theme::motion::ease (progress_)) * (float) travel) + dragOffset_;
+        return p.translated (0, offset);
+    }
+
+    void updateHeader()
+    {
+        const auto nested = pages_.size() > 1;
+        close_.setVisible (! nested);
+        back_.setVisible (nested);
+        const auto hasAction = ! pages_.empty() && pages_.back().actionText.isNotEmpty();
+        action_.setVisible (hasAction);
+        if (hasAction)
+            action_.setButtonText (pages_.back().actionText);
+    }
+
+    void startOpening()
+    {
+        if (! animationsEnabled())
+        {
+            progress_ = 1.0f;
+            return;
+        }
+        progress_ = 0.0f;
+        progressStart_ = 0.0f;
+        startMs_ = juce::Time::getMillisecondCounterHiRes();
+        startTimerHz (120);
+    }
+
+    void timerCallback() override
+    {
+        const auto t = (float) ((juce::Time::getMillisecondCounterHiRes() - startMs_) / theme::motion::normal);
+        if (closing_)
+            progress_ = juce::jmax (0.0f, progressStart_ * (1.0f - t));
+        else
+            progress_ = juce::jmin (1.0f, t);
+
+        resized();
+        repaint();
+
+        if (closing_ && progress_ <= 0.0f)
+        {
+            stopTimer();
+            finishClose();
+        }
+        else if (! closing_ && progress_ >= 1.0f)
+            stopTimer();
+    }
+
+    void finishClose()
+    {
+        if (onClose)
+            onClose();
+    }
+
+    std::vector<Page> pages_;
+    IconButton close_ { u8 ("닫기"), icons::Kind::close }, back_ { u8 ("뒤로"), icons::Kind::back };
+    juce::TextButton action_;
+    float progress_ = 1.0f, progressStart_ = 1.0f;
+    double startMs_ = 0.0;
+    bool closing_ = false;
+    int dragStartY_ = -1, dragOffset_ = 0;
+};
+
+/** 내용을 위아래로 밀 수 있게 감싼다 (폼이 시트보다 길 때). */
+class Scroller : public juce::Component, public SheetContent
+{
+public:
+    explicit Scroller (std::unique_ptr<FormList> form) : form_ (std::move (form))
+    {
+        view_.setViewedComponent (form_.get(), false);
+        view_.setScrollBarsShown (true, false);
+        view_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
+        view_.setScrollBarThickness (6);
+        addAndMakeVisible (view_);
+    }
+
+    FormList& form() { return *form_; }
+    int preferredHeight (int) override { return form_->preferredHeight(); }
+
+    void resized() override
+    {
+        view_.setBounds (getLocalBounds());
+        form_->setBounds (0, 0, getWidth() - (form_->preferredHeight() > getHeight() ? 6 : 0), form_->preferredHeight());
+    }
+
+private:
+    std::unique_ptr<FormList> form_;
+    juce::Viewport view_;
+};
+
+} // namespace pd::ui

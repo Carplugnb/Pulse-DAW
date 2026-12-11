@@ -1,5 +1,5 @@
 #include "MainComponent.h"
-#include "AudioSettingsSheet.h"
+#include "SettingsSheet.h"
 #include "AppSettings.h"
 
 namespace pd
@@ -7,7 +7,7 @@ namespace pd
 
 MainComponent::MainComponent (Session& s)
     : session_ (s), controlBar_ (s, *this), viewBar_ (*this), tracks_ (s), editor_ (s), plugins_ (s), mixer_ (s),
-      keyboard_ (s), browser_ (s), inspector_ (s), projects_ (s)
+      keyboard_ (s), browser_ (s), inspector_ (s)
 {
     setOpaque (true);
     setWantsKeyboardFocus (true);
@@ -16,8 +16,7 @@ MainComponent::MainComponent (Session& s)
     addAndMakeVisible (viewBar_);
     addAndMakeVisible (tracks_);
     for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_,
-                                (juce::Component*) &keyboard_, (juce::Component*) &browser_, (juce::Component*) &inspector_,
-                                (juce::Component*) &projects_ })
+                                (juce::Component*) &keyboard_, (juce::Component*) &browser_, (juce::Component*) &inspector_ })
         addChildComponent (c);
 
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
@@ -53,7 +52,6 @@ MainComponent::MainComponent (Session& s)
     };
     plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
     controlBar_.onSettings = [this] { showSettingsMenu(); };
-    projects_.onAudioSettings = [this] { showAudioSettings(); };
     tracks_.arrange().onImportAudio = [this]
     {
         transfer_.importAudio (session_.positionBeats(), [this] (bool ok, const juce::String& m) { report (ok, m); });
@@ -66,12 +64,6 @@ MainComponent::MainComponent (Session& s)
     {
         if (auto* clip = session_.selectedClip())
             transfer_.exportMidi (clip, [this] (bool ok, const juce::String& m) { report (ok, m); });
-    };
-    projects_.onClose = [this]
-    {
-        projects_.setVisible (false);
-        updateCovering();
-        grabKeyboardFocus();
     };
 
     // 어느 영역을 마지막으로 만졌는지 알아야 Delete·Ctrl+D 같은 키를 보낼 곳이 정해진다.
@@ -126,10 +118,7 @@ bool MainComponent::perform (Action action)
             return true;
 
         case Action::showProjects:
-            projects_.refresh();
-            projects_.setVisible (true);
-            projects_.toFront (true);
-            updateCovering();
+            showProjects();
             return true;
 
         case Action::undo:
@@ -163,16 +152,13 @@ bool MainComponent::backPressed()
 {
     if (overlay_ != nullptr)
     {
-        showOverlay (nullptr);
+        if (auto* sheet = dynamic_cast<ui::Sheet*> (overlay_.get()))
+            sheet->back(); // 안쪽 페이지면 한 단계, 아니면 닫기
+        else
+            showOverlay (nullptr);
         return true;
     }
 
-    if (projects_.isVisible())
-    {
-        projects_.setVisible (false);
-        updateCovering();
-        return true;
-    }
 
     if (auto* d = plugins_.detail(); d != nullptr && panel_ == Panel::plugins)
     {
@@ -221,36 +207,29 @@ void MainComponent::report (bool ok, const juce::String& message)
 
 void MainComponent::showSettingsMenu()
 {
-    juce::PopupMenu m;
-    m.addItem (juce::String::fromUTF8 ("오디오 설정…"), [this] { showAudioSettings(); });
-    juce::PopupMenu styles;
-    for (auto st : { theme::Style::logic, theme::Style::nothing })
-        styles.addItem (theme::styleName (st), true, theme::style() == st, [this, st]
-        {
-            if (theme::style() == st)
-                return;
-            settings::setThemeName (st == theme::Style::nothing ? "nothing" : "logic");
-            // 이 메뉴를 띄운 화면 자신을 다시 만들므로, 메뉴 콜백이 끝난 다음에 한다.
-            if (onRestyle)
-                juce::MessageManager::callAsync ([fn = onRestyle, st] { fn (st); });
-        });
-    m.addSubMenu (juce::String::fromUTF8 ("화면 스타일"), styles);
-   #if JUCE_ANDROID
-    m.addSeparator();
-    m.addItem (juce::String::fromUTF8 ("빠른 화면 그리기 (GPU)"), true, settings::gpuRendering(), [this]
-    {
-        settings::setGpuRendering (! settings::gpuRendering());
-        updateRenderer();
-    });
-   #endif
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&controlBar_.settingsButton()).withStandardItemHeight (44));
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("설정"), nullptr);
+    auto page = std::make_unique<SettingsPage> (session_, *sheet, onRestyle);
+    page->onRendererChanged = [this] { updateRenderer(); };
+    sheet->setContent (std::make_unique<ui::Scroller> (std::move (page)));
+    showOverlay (std::move (sheet));
+}
+
+void MainComponent::showProjects()
+{
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("프로젝트"), nullptr);
+    auto browser = std::make_unique<ProjectBrowser> (session_);
+    browser->refresh();
+    browser->onClose = [s = sheet.get()] { s->close(); };
+    browser->onAudioSettings = [this, s = sheet.get()] { s->push (ui::u8 ("오디오"), std::make_unique<AudioSettingsPage> (session_)); };
+    sheet->setContent (std::move (browser));
+    showOverlay (std::move (sheet));
 }
 
 bool MainComponent::coveredNow() const
 {
     // 폰처럼 좁으면 옆 칸이 아래 영역을 덮는다
     const auto sideCovers = side_ != Side::none && getWidth() < 700;
-    return projects_.isVisible() || overlay_ != nullptr || sideCovers;
+    return overlay_ != nullptr || sideCovers;
 }
 
 /** 안드로이드는 기본으로 GPU로 그린다. 데스크톱은 시험할 때만 (환경 변수 POCKETDAW_GPU_UI=1). */
@@ -302,7 +281,7 @@ void MainComponent::setMaximized (bool m)
 
 void MainComponent::showAudioSettings()
 {
-    showOverlay (std::make_unique<AudioSettingsSheet> (session_));
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("오디오"), std::make_unique<AudioSettingsPage> (session_)));
 }
 
 //==============================================================================
@@ -383,7 +362,6 @@ void MainComponent::resized()
     controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));
     viewBar_.setVertical (railMode());
     viewBar_.setBounds (railMode() ? r.removeFromLeft (ViewBar::railWidth) : r.removeFromBottom (ViewBar::heightFor (getHeight())));
-    projects_.setBounds (getLocalBounds());
     if (overlay_ != nullptr)
         overlay_->setBounds (getLocalBounds());
 
@@ -413,7 +391,6 @@ void MainComponent::resized()
     // 좁은 화면에서 옆 칸은 맨 위에 덮는다.
     browser_.toFront (false);
     inspector_.toFront (false);
-    projects_.toFront (false);
     if (overlay_ != nullptr)
         overlay_->toFront (false);
 }

@@ -319,6 +319,9 @@ void LookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, cons
     auto fill = b.getToggleState() ? b.findColour (juce::TextButton::buttonOnColourId) : bg;
     if (highlighted && ! b.getToggleState() && b.isEnabled() && fill == raised)
         fill = raisedHi;
+    // 바탕 없는 버튼(ghost)은 누를 때만 판이 보인다
+    if (fill.isTransparent() && (down || highlighted) && b.isEnabled())
+        fill = raised;
 
     drawButtonShape (g, b.getLocalBounds().toFloat(), fill, down, b.isEnabled());
 }

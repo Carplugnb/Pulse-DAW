@@ -2,7 +2,7 @@
 
 #include "TestUtils.h"
 #include "../ui/MainComponent.h"
-#include "../ui/AudioSettingsSheet.h"
+#include "../ui/SettingsSheet.h"
 
 namespace pd
 {
@@ -14,6 +14,7 @@ namespace pd
 inline int runUiTest (const juce::File& outDir)
 {
     test::Checker check;
+    ui::animationsEnabled() = false; // 시트가 바로 열리고 닫히게
     outDir.deleteRecursively();
     outDir.createDirectory();
 
@@ -600,9 +601,15 @@ inline int runUiTest (const juce::File& outDir)
         main->keyPressed (juce::KeyPress ('e'));
 
         main->perform (Action::showProjects);
-        check (main->projectBrowser().isVisible(), "project browser opens");
+        pump (50);
+        auto* projectsSheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        check (projectsSheet != nullptr && projectsSheet->title() == juce::String::fromUTF8 ("프로젝트")
+                   && dynamic_cast<ProjectBrowser*> (projectsSheet->content()) != nullptr,
+               "project browser opens as a sheet");
         snapshot ("07-desktop-projects");
-        check (main->backPressed() && ! main->projectBrowser().isVisible(), "back closes the project browser");
+        check (main->backPressed(), "back is handled while the project sheet is open");
+        pump (50);
+        check (main->overlay() == nullptr, "back closes the project sheet");
     }
 
     //==========================================================================
@@ -866,27 +873,80 @@ inline int runUiTest (const juce::File& outDir)
     }
 
     //==========================================================================
-    // 오디오 설정은 앱 안 시트로 뜨고, 완료·뒤로 가기로 닫힌다
+    // 시트: 설정·오디오·프로젝트는 모두 같은 틀. 닫는 법 넷(×·바깥 톡·제목줄 끌기·뒤로), 페이지 쌓기
     {
+        const auto mouse = [&] (juce::Component& c, juce::Point<int> p, int kind) // 0 down, 1 drag, 2 up
+        {
+            const juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), p.toFloat(), {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                      &c, &c, juce::Time::getCurrentTime(), p.toFloat(), juce::Time::getCurrentTime(), 1, false);
+            if (kind == 0) c.mouseDown (e);
+            else if (kind == 1) c.mouseDrag (e);
+            else c.mouseUp (e);
+        };
+
         main->setSize (1180, 820);
+        main->showSettingsMenu();
+        pump (100);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        check (sheet != nullptr && sheet->title() == juce::String::fromUTF8 ("설정") && main->getLocalBounds().contains (sheet->panelBounds())
+                   && sheet->panelBounds().getWidth() <= 640,
+               "settings open as a centred sheet on tablets");
+        snapshot ("35-settings");
+        auto* settingsPage = sheet != nullptr ? dynamic_cast<ui::Scroller*> (sheet->content()) : nullptr;
+        auto* page = settingsPage != nullptr ? dynamic_cast<SettingsPage*> (&settingsPage->form()) : nullptr;
+        check (page != nullptr, "settings page is a form inside the sheet");
+        if (page != nullptr)
+        {
+            page->audioButton().onClick();
+            pump (100);
+            check (sheet->depth() == 2 && dynamic_cast<AudioSettingsPage*> (sheet->content()) != nullptr, "audio settings open as an inner page");
+            snapshot ("36-settings-audio");
+            main->backPressed();
+            pump (50);
+            check (main->overlay() == sheet && sheet->depth() == 1, "back from an inner page returns to settings");
+        }
+        if (sheet != nullptr)
+        {
+            mouse (*sheet, { 4, 4 }, 0); // 바깥 톡
+            pump (50);
+        }
+        check (main->overlay() == nullptr, "tapping outside closes the sheet");
+
+        // 폰: 아래에서 올라오는 시트, 제목줄을 아래로 끌면 닫힌다
+        main->setSize (390, 844);
+        main->showSettingsMenu();
+        pump (100);
+        sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        check (sheet != nullptr && sheet->isCompact() && sheet->panelBounds().getBottom() == main->getHeight()
+                   && sheet->panelBounds().getWidth() == main->getWidth(),
+               "phones get a bottom sheet");
+        snapshot ("37-settings-phone");
+        if (sheet != nullptr)
+        {
+            const auto top = sheet->panelBounds().getY() + 10;
+            mouse (*sheet, { 200, top }, 0);
+            mouse (*sheet, { 200, top + 60 }, 1);
+            mouse (*sheet, { 200, top + 200 }, 1);
+            mouse (*sheet, { 200, top + 200 }, 2);
+            pump (50);
+        }
+        check (main->overlay() == nullptr, "dragging the sheet header down closes it");
+
+        main->showProjects();
+        pump (100);
+        snapshot ("38-projects-phone");
+        if (auto* s3 = dynamic_cast<ui::Sheet*> (main->overlay()))
+            s3->close(); // × 버튼과 같은 동작
+        pump (50);
+        check (main->overlay() == nullptr, "the close button closes the sheet");
+
         main->showAudioSettings();
-        pump (150);
-        auto* sheet = dynamic_cast<AudioSettingsSheet*> (main->overlay());
-        check (sheet != nullptr && sheet->cardBounds().getWidth() <= 600 && main->getLocalBounds().contains (sheet->cardBounds()),
-               "audio settings open as an in-app sheet inside the screen");
-        snapshot ("35-audio-settings");
+        pump (100);
+        snapshot ("39-audio-settings-phone");
         main->backPressed();
-        pump (100);
-        check (main->overlay() == nullptr, "back closes the audio settings sheet");
-        main->setSize (360, 800);
-        main->showAudioSettings();
-        pump (150);
-        snapshot ("36-audio-settings-phone");
-        if (auto* s2 = dynamic_cast<AudioSettingsSheet*> (main->overlay()))
-            if (s2->onClose)
-                s2->onClose();
-        pump (100);
-        check (main->overlay() == nullptr, "done closes the audio settings sheet");
+        pump (50);
+        check (main->overlay() == nullptr, "back closes the audio sheet");
+        main->setSize (1180, 820);
     }
 
     //==========================================================================

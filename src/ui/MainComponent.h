@@ -61,6 +61,8 @@ public:
     bool backPressed();
     /** 오디오 설정 시트 (앱 안 오버레이). */
     void showAudioSettings();
+    /** 설정 시트 (톱니). */
+    void showSettingsMenu();
 
     // ---- 테스트용 ----
     TracksArea& tracksArea() { return tracks_; }
@@ -73,7 +75,8 @@ public:
     InspectorPanel& inspector() { return inspector_; }
     ControlBar& controlBar() { return controlBar_; }
     ViewBar& viewBar() { return viewBar_; }
-    ProjectBrowser& projectBrowser() { return projects_; }
+    /** 프로젝트 시트 (목록·새로·열기·저장·가져오기·내보내기). */
+    void showProjects();
     juce::Component* overlay() { return overlay_.get(); }
     bool isMaximized() const { return maximized_; }
     bool isRenderingWithGpu() const { return gl_.isAttached(); }
@@ -88,7 +91,7 @@ private:
     bool railMode() const { return getHeight() < 520 && getWidth() >= getHeight() * 1.45; }
     juce::Rectangle<int> middleArea() const;
     int sideWidth() const;
-    void showSettingsMenu();
+
     /** 겹치는 창이 있으면 붙여 띄운 플러그인 화면을 숨기고 (OpenGL 화면은 위에 그린 것을 뚫고 보인다),
         안드로이드에서는 OpenGL 플러그인 화면이 보이지 않을 때만 앱 화면을 GPU로 그린다.
         두 OpenGL 화면이 겹치지 않도록 항상 '내려놓기 → 보이기 바꾸기 → 붙이기' 순서로 한다. */
@@ -111,7 +114,6 @@ private:
     KeyboardPanel keyboard_;
     BrowserPanel browser_;
     InspectorPanel inspector_;
-    ProjectBrowser projects_;
     std::unique_ptr<juce::Component> overlay_;
     juce::OpenGLContext gl_;
     FileTransfer transfer_ { session_ };

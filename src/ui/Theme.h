@@ -45,6 +45,18 @@ inline juce::Colour meterHigh   { 0xfff4c430 };
 
 constexpr float radius = 7.0f;
 
+// 디자인 토큰 (docs/DESIGN.md). 화면 코드는 숫자 대신 이 이름을 쓴다.
+namespace space  { constexpr int xxs = 2, xs = 4, s = 8, m = 12, l = 16, xl = 24, xxl = 32; }
+namespace type   { constexpr float caption = 11.0f, label = 13.0f, body = 15.0f, title = 17.0f, headline = 22.0f; }
+namespace corner { constexpr float control = 6.0f, card = 10.0f, sheet = 14.0f; }
+namespace size   { constexpr int touch = 44, control = 36, compact = 30, row = 48, header = 52; }
+namespace motion
+{
+    constexpr int fast = 120, normal = 180;
+    /** 감속 곡선 (0..1 → 0..1). */
+    inline float ease (float t) { t = juce::jlimit (0.0f, 1.0f, t); const auto u = 1.0f - t; return 1.0f - u * u * u; }
+}
+
 /** 화면 스타일. Logic이 기본이고 Nothing은 설정에서 고르는 흑백 스타일이다. */
 enum class Style { logic, nothing };
 
