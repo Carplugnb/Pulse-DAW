@@ -284,16 +284,28 @@ public:
         if (on)
         {
             fill = tintOnly_ ? juce::Colours::transparentBlack : onFill_;
-            iconColour = tintOnly_ ? theme::green : onIcon_;
+            iconColour = tintOnly_ ? (theme::material() ? theme::primary : theme::green) : onIcon_;
         }
         else if (down || (highlighted && isEnabled()))
         {
-            fill = theme::raised;
+            fill = theme::material() ? juce::Colours::transparentBlack : theme::raised;
         }
 
         auto r = getLocalBounds().toFloat();
         if (! fill.isTransparent())
             theme::drawButtonShape (g, r, fill, down, isEnabled());
+        else if (theme::material() && (down || (highlighted && isEnabled())))
+        {
+            // M3 아이콘 버튼: 바탕 없이 상태 레이어만 (원)
+            g.setColour (iconColour.withAlpha (down ? 0.10f : 0.08f));
+            if (r.getWidth() > r.getHeight() * 1.2f)
+                g.fillRoundedRectangle (r.reduced (1.0f), r.getHeight() * 0.5f - 1.0f);
+            else
+            {
+                const auto d = juce::jmin (r.getWidth(), r.getHeight()) - 2.0f;
+                g.fillEllipse (r.withSizeKeepingCentre (d, d));
+            }
+        }
 
         const auto body = r;
         const auto size = juce::jmin (body.getWidth(), body.getHeight()) * 0.5f;

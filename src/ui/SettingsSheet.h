@@ -10,7 +10,7 @@
 namespace pd
 {
 
-inline constexpr const char* appVersion = "0.10.0";
+inline constexpr const char* appVersion = "0.11.0";
 
 /** 오픈소스 고지 페이지. */
 class LicensesPage : public juce::Component, public ui::SheetContent
@@ -29,7 +29,7 @@ public:
             "Tracktion Engine (GPLv3), JUCE (AGPLv3)\n"
             "Dexed (GPLv3), OB-Xf (GPLv3, Surge Synth Team), Vial — Vital 소스 기반 (GPLv3)\n"
             "Airwindows 이펙트 (MIT, Chris Johnson)\n"
-            "글꼴: Pretendard, Space Grotesk, Space Mono, Doto (SIL OFL 1.1)\n\n"
+            "글꼴: Google Sans Flex, Pretendard, Space Grotesk, Space Mono, Doto (SIL OFL 1.1)\n\n"
             "Vital은 Matt Tytel의 상표이며 Vial은 Vital 소스로 만든 별도 빌드예요. "
             "각 구성 요소의 라이선스 전문은 소스 저장소의 LICENSE 파일에 있어요."));
         addAndMakeVisible (text_);
@@ -96,16 +96,27 @@ public:
             haptics::click();
         };
         addRow (ui::u8 ("햅틱"), haptic_, 60, ui::u8 ("재생·녹음 단추, 칸에 맞춰 끌 때, 길게 누를 때 톡"));
-        style_.setSelected (theme::style() == theme::Style::nothing ? 1 : 0);
+        style_.setSelected (theme::style() == theme::Style::nothing ? 2 : theme::style() == theme::Style::logic ? 1 : 0);
         style_.onChange = [this] (int i)
         {
-            const auto st = i == 1 ? theme::Style::nothing : theme::Style::logic;
-            settings::setThemeName (st == theme::Style::nothing ? "nothing" : "logic");
+            const auto st = i == 2 ? theme::Style::nothing : i == 1 ? theme::Style::logic : theme::Style::material;
+            settings::setThemeName (st == theme::Style::nothing ? "nothing" : st == theme::Style::logic ? "logic" : "material");
             // 이 시트도 다시 만들어지므로 지금 콜백이 끝난 다음에 한다.
             if (restyle_)
                 juce::MessageManager::callAsync ([fn = restyle_, st] { fn (st); });
         };
-        addRow (ui::u8 ("스타일"), style_, 260);
+        addRow (ui::u8 ("스타일"), style_, 330);
+       #if JUCE_ANDROID
+        dynamic_.setToggleState (settings::dynamicColour(), juce::dontSendNotification);
+        dynamic_.onClick = [this]
+        {
+            settings::setDynamicColour (dynamic_.getToggleState());
+            theme::setUseDynamicColour (dynamic_.getToggleState());
+            if (restyle_)
+                juce::MessageManager::callAsync ([fn = restyle_, st = theme::style()] { fn (st); });
+        };
+        addRow (ui::u8 ("배경화면 색 쓰기"), dynamic_, 60, ui::u8 ("Material You: 안드로이드 12 이상, Material 스타일에서"));
+       #endif
        #if JUCE_ANDROID
         gpu_.setToggleState (settings::gpuRendering(), juce::dontSendNotification);
         gpu_.onClick = [this] { settings::setGpuRendering (gpu_.getToggleState()); if (onRendererChanged) onRendererChanged(); };
@@ -154,11 +165,11 @@ private:
     juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") };
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
-    ui::Toggle metronome_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_;
+    ui::Toggle metronome_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_;
     ui::Segmented countIn_ { juce::StringArray { juce::String::fromUTF8 ("없음"), juce::String::fromUTF8 ("1마디"), juce::String::fromUTF8 ("2마디") } };
     ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
     juce::TextButton signature_;
-    ui::Segmented style_ { juce::StringArray { "Logic", "Nothing" } };
+    ui::Segmented style_ { juce::StringArray { "Material", "Logic", "Nothing" } };
     ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
     juce::Label version_;
 };

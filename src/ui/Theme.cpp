@@ -54,13 +54,42 @@ static juce::Typeface::Ptr dotMatrix()
     return t;
 }
 
-static Style currentStyle = Style::logic;
+// Material 스타일 글꼴: Google Sans Flex (SIL OFL). 라틴만 넣었으므로 한글은 Pretendard로 이어서 그린다.
+static juce::Typeface::Ptr sansRegular()
+{
+    static auto t = load (BinaryData::GoogleSansFlexRegular_ttf, BinaryData::GoogleSansFlexRegular_ttfSize);
+    return t;
+}
+
+static juce::Typeface::Ptr sansMedium()
+{
+    static auto t = load (BinaryData::GoogleSansFlexMedium_ttf, BinaryData::GoogleSansFlexMedium_ttfSize);
+    return t;
+}
+
+static juce::Typeface::Ptr sansDisplay()
+{
+    static auto t = load (BinaryData::GoogleSansFlexDisplay_ttf, BinaryData::GoogleSansFlexDisplay_ttfSize);
+    return t;
+}
+
+static Style currentStyle = Style::material;
+static bool useDynamic = true;
 
 Style style() { return currentStyle; }
 
+void setUseDynamicColour (bool on) { useDynamic = on; }
+bool usingDynamicColour() { return useDynamic; }
+
 juce::String styleName (Style s)
 {
-    return s == Style::nothing ? "Nothing (흑백 도트)" : "Logic (기본)";
+    switch (s)
+    {
+        case Style::nothing: return juce::String::fromUTF8 ("Nothing (흑백 도트)");
+        case Style::logic:   return "Logic";
+        case Style::material: break;
+    }
+    return juce::String::fromUTF8 ("Material (기본)");
 }
 
 /** 한글처럼 이 글꼴에 없는 글자는 Pretendard로 그린다. */
@@ -74,6 +103,8 @@ static juce::Font withHangul (juce::Typeface::Ptr t, float height)
 
 juce::Font font (float height, bool semibold)
 {
+    if (currentStyle == Style::material)
+        return withHangul (semibold ? sansMedium() : sansRegular(), height);
     if (currentStyle == Style::nothing)
         return withHangul (semibold ? groteskSemibold() : groteskRegular(), height);
 
@@ -86,6 +117,8 @@ juce::Font display (float height)
     // Nothing은 LCD 숫자를 도트 매트릭스로 쓴다.
     if (currentStyle == Style::nothing)
         return withHangul (dotMatrix(), height * 1.08f).withExtraKerningFactor (0.04f);
+    if (currentStyle == Style::material)
+        return withHangul (sansDisplay(), height * 1.04f);
 
     return font (height, true).withExtraKerningFactor (0.02f);
 }
@@ -99,9 +132,126 @@ juce::Font small (float height, bool semibold)
     return font (height, semibold);
 }
 
+namespace
+{
+    juce::Colour mix (juce::Colour a, juce::Colour b, float t) { return a.interpolatedWith (b, t); }
+
+    /** M3 어두운 색 구성: 배경화면 색(있으면) 또는 구글 앱 기본(파랑). */
+    void applyMaterial()
+    {
+        DynamicPalette p;
+        juce::Colour surfaceTone6, surfaceTone12;
+        juce::Colour onSurface, onSurfaceVariant;
+        if (useDynamic && readDynamicPalette (p))
+        {
+            // 안드로이드 단계 N = M3 톤 (1000-N)/10. 인덱스: 0:0 1:10 2:50 3:100 4:200 … 11:900 12:1000
+            primary              = p.accent1[4];   // 톤 80
+            onPrimary            = p.accent1[10];  // 톤 20
+            primaryContainer     = p.accent1[9];   // 톤 30
+            onPrimaryContainer   = p.accent1[3];   // 톤 90
+            secondaryContainer   = p.accent2[9];
+            onSecondaryContainer = p.accent2[3];
+            tertiaryContainer    = p.accent3[9];
+            onTertiaryContainer  = p.accent3[3];
+            surfaceLowest  = mix (p.neutral1[12], p.neutral1[11], 0.4f); // 톤 4
+            surfaceTone6   = mix (p.neutral1[12], p.neutral1[11], 0.6f);
+            surfaceLow     = p.neutral1[11];                              // 톤 10
+            surfaceTone12  = mix (p.neutral1[11], p.neutral1[10], 0.2f);
+            surfaceHigh    = mix (p.neutral1[11], p.neutral1[10], 0.7f);  // 톤 17
+            surfaceHighest = mix (p.neutral1[10], p.neutral1[9], 0.2f);   // 톤 22
+            onSurface        = p.neutral1[3];
+            onSurfaceVariant = p.neutral2[4];
+            outline          = p.neutral2[6];
+            outlineVariant   = p.neutral2[9];
+        }
+        else
+        {
+            // 구글 앱(Gmail·Drive) 어두운 화면의 기본값
+            primary              = juce::Colour (0xffa8c7fa);
+            onPrimary            = juce::Colour (0xff062e6f);
+            primaryContainer     = juce::Colour (0xff0842a0);
+            onPrimaryContainer   = juce::Colour (0xffd3e3fd);
+            secondaryContainer   = juce::Colour (0xff004a77);
+            onSecondaryContainer = juce::Colour (0xffc2e7ff);
+            tertiaryContainer    = juce::Colour (0xff0f5223);
+            onTertiaryContainer  = juce::Colour (0xffc4eed0);
+            surfaceLowest  = juce::Colour (0xff0e0e0e);
+            surfaceTone6   = juce::Colour (0xff131314);
+            surfaceLow     = juce::Colour (0xff1b1b1b);
+            surfaceTone12  = juce::Colour (0xff1e1f20);
+            surfaceHigh    = juce::Colour (0xff282a2c);
+            surfaceHighest = juce::Colour (0xff333537);
+            onSurface        = juce::Colour (0xffe3e3e3);
+            onSurfaceVariant = juce::Colour (0xffc4c7c5);
+            outline          = juce::Colour (0xff8e918f);
+            outlineVariant   = juce::Colour (0xff444746);
+        }
+
+        background   = surfaceTone6;
+        laneSelected = surfaceLow;
+        surface      = surfaceTone12;
+        raised       = surfaceHighest;
+        raisedHi     = mix (surfaceHighest, onSurface, 0.12f);
+        selected     = secondaryContainer;
+        onSelected   = onSecondaryContainer;
+        separator    = surfaceTone6;
+        line         = mix (surfaceTone6, outlineVariant, 0.35f);
+        lineMid      = mix (surfaceTone6, outlineVariant, 0.6f);
+        lineStrong   = outlineVariant;
+        text         = onSurface;
+        textDim      = onSurfaceVariant.interpolatedWith (outline, 0.35f);
+        yellow       = juce::Colour (0xfffdd663); // Google Yellow 300
+        onYellow     = juce::Colour (0xff3c2f00);
+        blue         = primary;
+        onBlue       = onPrimary;
+        red          = juce::Colour (0xfff28b82); // Google Red 300
+        onRed        = juce::Colour (0xff601410);
+        green        = juce::Colour (0xff81c995); // Google Green 300
+        playhead     = onSurface;
+        lcd          = surfaceHigh;
+        lcdText      = onSurface;
+        lcdEdge      = surfaceHigh;
+        lcdField     = surfaceHighest;
+        lcdFieldHi   = secondaryContainer;
+        rollWhite    = surfaceLow;
+        rollBlack    = surfaceTone6;
+        meterBack    = surfaceLowest;
+        meterLow     = green;
+        meterHigh    = yellow;
+        editorBack   = surfaceLowest;
+        muteOn       = primary;
+        onMute       = onPrimary;
+        soloOn       = yellow;
+
+        corner::control = 100.0f; // 알약 (높이의 절반으로 잘린다)
+        corner::card    = 16.0f;
+        corner::sheet   = 28.0f;
+    }
+
+    /** Logic·Nothing에서도 M3 역할을 비슷한 색으로 채운다. */
+    void fillMaterialRolesFromLegacy()
+    {
+        primary = blue; onPrimary = juce::Colours::white;
+        primaryContainer = blue.darker (0.6f); onPrimaryContainer = text;
+        secondaryContainer = selected; onSecondaryContainer = onSelected;
+        tertiaryContainer = green.darker (0.6f); onTertiaryContainer = text;
+        surfaceLowest = background.darker (0.3f); surfaceLow = background; surfaceHigh = raised; surfaceHighest = raisedHi;
+        outline = textDim; outlineVariant = lineStrong;
+        onBlue = juce::Colours::white; onRed = juce::Colours::white; onYellow = onSelected;
+        corner::control = 6.0f; corner::card = 10.0f; corner::sheet = 14.0f;
+    }
+}
+
 void apply (Style s)
 {
     currentStyle = s;
+
+    if (s == Style::material)
+    {
+        applyMaterial();
+        accent = green;
+        return;
+    }
 
     if (s == Style::nothing)
     {
@@ -176,6 +326,7 @@ void apply (Style s)
     }
 
     accent = green;
+    fillMaterialRolesFromLegacy();
 }
 
 void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, float cornerRadius, juce::Colour outline)
@@ -216,6 +367,16 @@ void gridLine (juce::Graphics& g, float x, float top, float bottom, juce::Colour
 
 void drawButtonShape (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, bool down, bool enabled)
 {
+    if (currentStyle == Style::material)
+    {
+        // M3: 알약 모양, 누르면 글자색 10% 상태 레이어, 꺼지면 12% 불투명도
+        auto c = down ? stateLayer (fill, text, false, true) : fill;
+        if (! enabled)
+            c = text.withAlpha (0.12f);
+        g.setColour (c);
+        g.fillRoundedRectangle (r.reduced (1.0f), r.reduced (1.0f).getHeight() * 0.5f);
+        return;
+    }
     const auto corner = juce::jmin (r.getHeight() * 0.5f, 8.0f);
     auto c = down ? fill.brighter (0.12f) : fill;
     if (! enabled)
@@ -296,6 +457,30 @@ void LookAndFeel::refresh()
     setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, blue.withAlpha (0.25f));
     setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
 
+    if (style() == Style::material)
+    {
+        setColour (juce::PopupMenu::backgroundColourId, surfaceHigh);
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, text.withAlpha (0.10f));
+        setColour (juce::PopupMenu::highlightedTextColourId, text);
+        setColour (juce::TextEditor::backgroundColourId, surfaceHigh);
+        setColour (juce::TextEditor::highlightColourId, primary.withAlpha (0.4f));
+        setColour (juce::TextEditor::highlightedTextColourId, text);
+        setColour (juce::CaretComponent::caretColourId, primary);
+        setColour (juce::TextEditor::focusedOutlineColourId, primary);
+        setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xffe3e3e3)); // M3 plain tooltip: inverse surface
+        setColour (juce::TooltipWindow::textColourId, juce::Colour (0xff303030));
+        setColour (juce::Slider::thumbColourId, primary);
+        setColour (juce::Slider::backgroundColourId, secondaryContainer);
+        setColour (juce::Slider::rotarySliderFillColourId, primary);
+        setColour (juce::AlertWindow::backgroundColourId, surfaceHigh);
+        setColour (juce::ListBox::backgroundColourId, surface);
+        setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffe3e3e3));
+        setColour (juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour (0xff1f1f1f));
+        setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour (0xff8e918f));
+        setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, primary.withAlpha (0.85f));
+        setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, primary.withAlpha (0.25f));
+    }
+
     if (style() == Style::nothing)
     {
         // 빨강 위 흰 글자 / 흰 건반 대신 밝은 회색
@@ -308,7 +493,10 @@ void LookAndFeel::refresh()
 juce::Typeface::Ptr LookAndFeel::getTypefaceForFont (const juce::Font& f)
 {
     if (f.getTypefaceName() == juce::Font::getDefaultSansSerifFontName())
+    {
+        // 기본 글꼴은 한글이 있는 Pretendard (Google Sans Flex는 theme::font()로 한글 대체와 함께 쓴다)
         return f.isBold() ? semiboldTypeface() : regularTypeface();
+    }
 
     return LookAndFeel_V4::getTypefaceForFont (f);
 }
@@ -330,6 +518,24 @@ void LookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, cons
                                         bool highlighted, bool down)
 {
     auto fill = b.getToggleState() ? b.findColour (juce::TextButton::buttonOnColourId) : bg;
+    if (currentStyle == Style::material)
+    {
+        // 글자 버튼(바탕 없음)은 상태 레이어만, 나머지는 바탕 위에 상태 레이어
+        if (fill.isTransparent())
+        {
+            if ((down || highlighted) && b.isEnabled())
+            {
+                g.setColour (text.withAlpha (down ? 0.10f : 0.08f));
+                const auto r = b.getLocalBounds().toFloat().reduced (1.0f);
+                g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+            }
+            return;
+        }
+        if (highlighted && ! down && b.isEnabled())
+            fill = stateLayer (fill, text, true, false);
+        drawButtonShape (g, b.getLocalBounds().toFloat(), fill, down, b.isEnabled());
+        return;
+    }
     if (highlighted && ! b.getToggleState() && b.isEnabled() && fill == raised)
         fill = raisedHi;
     // 바탕 없는 버튼(ghost)은 누를 때만 판이 보인다
@@ -341,6 +547,8 @@ void LookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, cons
 
 juce::Font LookAndFeel::getTextButtonFont (juce::TextButton&, int buttonHeight)
 {
+    if (currentStyle == Style::material)
+        return font (juce::jlimit (12.5f, 15.0f, (float) buttonHeight * 0.38f), true); // M3 Label Large: 14 Medium
     return font (juce::jlimit (12.0f, 15.0f, (float) buttonHeight * 0.38f), true);
 }
 
@@ -351,7 +559,7 @@ void LookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, 
 
     g.setFont (getTextButtonFont (b, b.getHeight()));
     g.setColour (b.findColour (b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
-                     .withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.4f));
+                     .withMultipliedAlpha (b.isEnabled() ? 1.0f : (currentStyle == Style::material ? 0.38f : 0.4f)));
     g.drawFittedText (b.getButtonText(), area.reduced (6, 1), juce::Justification::centred, 1, 0.7f);
 }
 
@@ -364,15 +572,50 @@ void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, 
     if (style == juce::Slider::LinearBar)
     {
         auto r = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height);
+        const auto rad = currentStyle == Style::material ? r.getHeight() * 0.5f : 6.0f;
         g.setColour (s.findColour (juce::Slider::backgroundColourId));
-        g.fillRoundedRectangle (r, 6.0f);
+        g.fillRoundedRectangle (r, rad);
         g.setColour (s.findColour (juce::Slider::trackColourId));
-        g.fillRoundedRectangle (r.withRight (sliderPos), 6.0f);
+        g.fillRoundedRectangle (r.withRight (sliderPos), rad);
         return;
     }
 
     const auto vertical = s.isVertical();
     auto r = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height);
+
+    if (currentStyle == Style::material)
+    {
+        // M3 Expressive 슬라이더: 굵은 둥근 트랙 두 토막 + 세로 막대 손잡이, 손잡이 양옆은 6px 띄운다
+        const auto across = vertical ? r.getWidth() : r.getHeight();
+        const auto thick = juce::jlimit (4.0f, 16.0f, across * 0.4f);
+        const auto gap = 6.0f, handleW = 4.0f;
+        const auto handleLen = juce::jmin (across - 2.0f, thick + 20.0f);
+        auto track = vertical ? r.withSizeKeepingCentre (thick, r.getHeight()) : r.withSizeKeepingCentre (r.getWidth(), thick);
+        const auto rad = thick * 0.5f;
+        const auto activeColour = s.findColour (juce::Slider::trackColourId) == textDim ? primary : s.findColour (juce::Slider::trackColourId);
+        if (vertical)
+        {
+            auto active = track.withTop (juce::jmin (track.getBottom(), sliderPos + gap));
+            auto inactive = track.withBottom (juce::jmax (track.getY(), sliderPos - gap));
+            g.setColour (secondaryContainer);
+            if (inactive.getHeight() > 0.0f) g.fillRoundedRectangle (inactive, juce::jmin (rad, inactive.getHeight() * 0.5f));
+            g.setColour (activeColour);
+            if (active.getHeight() > 0.0f) g.fillRoundedRectangle (active, juce::jmin (rad, active.getHeight() * 0.5f));
+            g.fillRoundedRectangle (juce::Rectangle<float> (handleLen, handleW).withCentre ({ r.getCentreX(), sliderPos }), 2.0f);
+        }
+        else
+        {
+            auto active = track.withRight (juce::jmax (track.getX(), sliderPos - gap));
+            auto inactive = track.withLeft (juce::jmin (track.getRight(), sliderPos + gap));
+            g.setColour (secondaryContainer);
+            if (inactive.getWidth() > 0.0f) g.fillRoundedRectangle (inactive, juce::jmin (rad, inactive.getWidth() * 0.5f));
+            g.setColour (activeColour);
+            if (active.getWidth() > 0.0f) g.fillRoundedRectangle (active, juce::jmin (rad, active.getWidth() * 0.5f));
+            g.fillRoundedRectangle (juce::Rectangle<float> (handleW, handleLen).withCentre ({ sliderPos, r.getCentreY() }), 2.0f);
+        }
+        return;
+    }
+
     const auto thickness = 4.0f;
 
     auto track = vertical ? r.withSizeKeepingCentre (thickness, r.getHeight())
@@ -407,6 +650,29 @@ void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, 
     const auto radius = size * 0.5f;
     const auto angle = startAngle + pos * (endAngle - startAngle);
     const auto mid = (startAngle + endAngle) * 0.5f;
+
+    if (currentStyle == Style::material)
+    {
+        // M3: 굵은 둥근 끝 고리 (트랙 secondaryContainer, 값 primary) + 가운데 판과 점
+        const auto stroke = juce::jlimit (3.0f, 6.0f, size * 0.09f);
+        juce::Path track, value;
+        track.addCentredArc (centre.x, centre.y, radius - stroke, radius - stroke, 0.0f, startAngle, endAngle, true);
+        g.setColour (secondaryContainer);
+        g.strokePath (track, juce::PathStrokeType (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        const auto bipolar = s.isSymmetricSkew() || s.getMinimum() < 0.0;
+        value.addCentredArc (centre.x, centre.y, radius - stroke, radius - stroke, 0.0f,
+                             bipolar ? juce::jmin (mid, angle) : startAngle, bipolar ? juce::jmax (mid, angle) : angle, true);
+        const auto fillColour = s.findColour (juce::Slider::rotarySliderFillColourId);
+        g.setColour (fillColour == blue ? primary : fillColour);
+        g.strokePath (value, juce::PathStrokeType (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        const auto inner = r.reduced (stroke * 2.0f + 2.0f);
+        g.setColour (surfaceHighest);
+        g.fillEllipse (inner);
+        g.setColour (text);
+        const auto dot = centre.getPointOnCircumference (inner.getWidth() * 0.5f - 5.0f, angle);
+        g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (dot));
+        return;
+    }
 
     // 바깥 고리 (값 표시) + 안쪽 손잡이
     juce::Path ring;
@@ -452,11 +718,18 @@ juce::Font LookAndFeel::getLabelFont (juce::Label& l)
 
 juce::Font LookAndFeel::getPopupMenuFont()
 {
-    return font (16.0f);
+    return font (currentStyle == Style::material ? 15.0f : 16.0f);
 }
 
 void LookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
 {
+    if (currentStyle == Style::material)
+    {
+        g.fillAll (surfaceHigh); // M3 메뉴: surface container, 모서리 4
+        g.setColour (outlineVariant.withAlpha (0.5f));
+        g.drawRect (0, 0, width, height, 1);
+        return;
+    }
     g.fillAll (surface);
     g.setColour (lineStrong);
     g.drawRect (0, 0, width, height, 1);
@@ -475,6 +748,54 @@ void LookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<in
     }
 
     auto r = area.reduced (4, 2);
+    if (currentStyle == Style::material)
+    {
+        // M3 메뉴 항목: 누름·올림은 상태 레이어, 고른 항목은 secondaryContainer + 체크
+        if (isTicked)
+        {
+            g.setColour (secondaryContainer);
+            g.fillRoundedRectangle (r.toFloat(), 12.0f);
+        }
+        if (isHighlighted && isActive)
+        {
+            g.setColour (text.withAlpha (0.10f));
+            g.fillRoundedRectangle (r.toFloat(), 12.0f);
+        }
+        g.setColour (textColour != nullptr ? *textColour
+                                           : (! isActive ? text.withAlpha (0.38f) : isTicked ? onSecondaryContainer : text));
+        g.setFont (getPopupMenuFont());
+        auto textArea = r.reduced (12, 0);
+        if (isTicked)
+        {
+            auto box = textArea.removeFromLeft (20).toFloat().withSizeKeepingCentre (14.0f, 14.0f);
+            juce::Path tick;
+            tick.startNewSubPath (box.getX() + 1.0f, box.getCentreY());
+            tick.lineTo (box.getX() + 5.5f, box.getBottom() - 2.0f);
+            tick.lineTo (box.getRight(), box.getY() + 2.0f);
+            g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            textArea.removeFromLeft (6);
+        }
+        if (hasSubMenu)
+        {
+            const auto arrow = textArea.removeFromRight (14).toFloat().withSizeKeepingCentre (6.0f, 10.0f);
+            juce::Path p;
+            p.startNewSubPath (arrow.getX(), arrow.getY());
+            p.lineTo (arrow.getRight(), arrow.getCentreY());
+            p.lineTo (arrow.getX(), arrow.getBottom());
+            g.strokePath (p, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        if (shortcutKeyText.isNotEmpty())
+        {
+            g.setColour (textDim);
+            g.setFont (small (12.0f));
+            g.drawText (shortcutKeyText, textArea, juce::Justification::centredRight);
+            g.setFont (getPopupMenuFont());
+            g.setColour (isTicked ? onSecondaryContainer : text);
+        }
+        juce::ignoreUnused (icon);
+        g.drawFittedText (itemText, textArea, juce::Justification::centredLeft, 1);
+        return;
+    }
     if (isHighlighted && isActive)
     {
         g.setColour (blue);
@@ -519,9 +840,9 @@ void LookAndFeel::getIdealPopupMenuItemSize (const juce::String& itemText, bool 
     LookAndFeel_V4::getIdealPopupMenuItemSize (itemText, isSeparator, standardHeight, idealWidth, idealHeight);
 
     if (isSeparator)
-        idealHeight = 10;
+        idealHeight = currentStyle == Style::material ? 17 : 10;
     else
-        idealHeight = juce::jmax (idealHeight, 42); // 손가락으로 고르기 쉬운 높이
+        idealHeight = juce::jmax (idealHeight, currentStyle == Style::material ? 48 : 42); // 손가락으로 고르기 쉬운 높이 (M3 48dp)
 
     idealWidth += 24;
 }
@@ -534,12 +855,19 @@ void LookAndFeel::drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int
 {
     const auto thumb = vertical ? juce::Rectangle<int> (x, thumbStart, width, thumbSize)
                                 : juce::Rectangle<int> (thumbStart, y, thumbSize, height);
-    g.setColour (over || down ? textDim : raisedHi);
+    g.setColour (currentStyle == Style::material ? (over || down ? outline : outlineVariant) : (over || down ? textDim : raisedHi));
     g.fillRoundedRectangle (thumb.toFloat().reduced (3.0f), 3.0f);
 }
 
 void LookAndFeel::fillTextEditorBackground (juce::Graphics& g, int width, int height, juce::TextEditor&)
 {
+    if (currentStyle == Style::material)
+    {
+        // 구글 앱의 검색 막대처럼 알약 모양 surface container high
+        g.setColour (surfaceHigh);
+        g.fillRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height), (float) height * 0.5f);
+        return;
+    }
     g.setColour (raised);
     g.fillRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height), 7.0f);
 }
@@ -548,8 +876,9 @@ void LookAndFeel::drawTextEditorOutline (juce::Graphics& g, int width, int heigh
 {
     if (e.hasKeyboardFocus (true))
     {
-        g.setColour (blue);
-        g.drawRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height).reduced (1.0f), 7.0f, 2.0f);
+        g.setColour (currentStyle == Style::material ? primary : blue);
+        g.drawRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height).reduced (1.0f),
+                                currentStyle == Style::material ? (float) height * 0.5f - 1.0f : 7.0f, 2.0f);
     }
 }
 

@@ -3,6 +3,23 @@
 PocketDAW 화면은 **악기**처럼 보여야 한다. 장식은 없고, 손에 익으면 보지 않고도 누를 수 있어야 한다.
 코드는 `src/ui/Theme.h`(토큰)와 `src/ui/Components.h`(공통 컴포넌트)에 있다. 화면 코드에는 숫자를 직접 쓰지 않는다.
 
+## 기본 스타일: Material 3
+
+기본 모양은 [Material 3](https://m3.material.io)(구글 기본 앱과 같은 디자인 언어)이다. 기능 배치는 Logic Pro for iPad를 따르되,
+겉모습은 안드로이드 기기에 맞춘다. Logic·Nothing 스타일은 설정에서 고를 수 있다.
+
+- **색**: M3 색 역할(`primary`, `secondaryContainer`, `surfaceLow/High/Highest`, `outline` …)을 쓴다.
+  안드로이드 12 이상에서는 배경화면 색(Material You, `system_accent1_*` 등)으로 팔레트를 만들고,
+  그 밖에는 구글 앱 어두운 화면 기본값(파랑 계열)을 쓴다. 트랙·리전 색은 사용자 내용이므로 그대로 둔다.
+- **모양**: 단추는 알약(높이의 절반), 카드 16, 시트·대화상자 28. 재생·녹음 큰 단추는 FAB(모서리 30%)이고
+  켜지면 원으로 바뀐다 (Expressive 모양 바꿈).
+- **글꼴**: Google Sans Flex(SIL OFL, 라틴), 한글은 Pretendard로 이어서. LCD 숫자는 Google Sans Flex의 둥근(ROND) 표시용 인스턴스.
+- **컴포넌트**: filled·tonal·text 단추, 상태 레이어(올림 8%·누름 10%), M3 스위치(체크 손잡이), 테두리 segmented
+  버튼(고른 칸 체크), Expressive 슬라이더(굵은 트랙 + 막대 손잡이), 아래 시트(손잡이 32×4), 메뉴 항목 48px.
+- **목록**: 구분선 없이 간격으로 나누고, 섹션 제목은 `primary` 색(안드로이드 설정 앱처럼).
+
+아래 원칙은 스타일과 상관없이 지킨다.
+
 ## 원칙
 
 1. **음악이 주인공, 틀은 조용히.** 색은 리전·파형·미터·트랙 색에만 쓴다. 막대·패널·버튼은 회색 단계로만 나눈다.

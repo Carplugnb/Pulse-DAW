@@ -58,6 +58,8 @@ public:
     {
         g.fillAll (theme::surface);
         g.setColour (theme::separator);
+        if (theme::material())
+            return; // M3 막대는 선 없이 색 차이로 나눈다
         if (vertical_)
             g.fillRect (getWidth() - 1, 0, 1, getHeight());
         else
@@ -93,14 +95,16 @@ public:
         r.removeFromLeft (gap);
         inspector_.setBounds (r.removeFromLeft (s));
 
-        const auto groupW = 4 * s + 3 * gap;
+        // Material 내비게이션 막대: 켜진 보기는 넓은 알약 표시 (M3 active indicator 64×32)
+        const auto bw = theme::material() && r.getWidth() > 8 * s ? s * 8 / 5 : s;
+        const auto groupW = 4 * bw + 3 * gap;
         auto centre = r.withSizeKeepingCentre (juce::jmin (groupW, r.getWidth()), s);
         if (centre.getX() < inspector_.getRight() + gap * 2)
             centre = r.removeFromRight (groupW);
 
         for (auto* b : { &editor_, &plugins_, &mixer_, &keys_ })
         {
-            b->setBounds (centre.removeFromLeft (s));
+            b->setBounds (centre.removeFromLeft (bw));
             centre.removeFromLeft (gap);
         }
     }

@@ -34,7 +34,7 @@ public:
         setWantsKeyboardFocus (false);
         // Logic처럼 보조 버튼은 켜지면 파란색
         setColour (juce::TextButton::buttonOnColourId, theme::blue);
-        setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        setColour (juce::TextButton::textColourOnId, theme::onBlue);
     }
 
     /** 지금까지의 편집 횟수를 돌려주는 함수. 누르고 있는 동안 편집이 있었는지 알아내는 데 쓴다. */

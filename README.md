@@ -5,7 +5,7 @@
 
 - 엔진: [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) (Waveform DAW의 엔진)
 - UI·플랫폼: JUCE 9, C++20
-- 글꼴: Pretendard, Nothing 스타일용 Space Grotesk·Space Mono·Doto (모두 SIL OFL 1.1)
+- 글꼴: Google Sans Flex(기본 Material 스타일), Pretendard(한글), Nothing 스타일용 Space Grotesk·Space Mono·Doto (모두 SIL OFL 1.1)
 - 라이선스: GPL-3.0-or-later (아래 "라이선스" 참고)
 
 ## 화면 구성 (Logic Pro for iPad와 같은 배치)
@@ -22,6 +22,7 @@
 노란 사이클, 흰 재생선, 파란 뮤트·노란 솔로, 세기에 따라 색이 바뀌는 피아노롤 노트(보라→초록→노랑→빨강),
 켜진 버튼은 밝은 회색. 글꼴은 Pretendard.
 
+기본 화면은 **Material 3**(구글 기본 앱과 같은 디자인 언어)이고, 안드로이드 12 이상에서는 배경화면 색(Material You)을 따른다.
 설정(톱니) → **화면 스타일**에서 **Nothing** 스타일을 고를 수 있다: OLED 검정 바탕, 흰 글자, 빨강 하나만 강조,
 도트 매트릭스 LCD(Doto), 고정폭 라벨(Space Mono), 본문 Space Grotesk(한글은 Pretendard로 이어 그림), 점선 격자.
 고르면 화면을 바로 다시 만들고, 다음에 켤 때도 그대로 쓴다.

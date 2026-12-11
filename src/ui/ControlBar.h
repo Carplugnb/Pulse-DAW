@@ -41,7 +41,7 @@ public:
         bpm_.setWantsKeyboardFocus (false);
         bpm_.setColour (juce::Slider::textBoxTextColourId, theme::lcdText);
         bpm_.setColour (juce::Slider::backgroundColourId, theme::lcdField);
-        bpm_.setColour (juce::Slider::trackColourId, theme::lcdFieldHi);
+        bpm_.setColour (juce::Slider::trackColourId, theme::material() ? theme::lcdField : theme::lcdFieldHi);
         bpm_.setVelocityBasedMode (false);
         bpm_.setMouseDragSensitivity (400);
         bpm_.onDragStart = [this] { session_.undoManager().beginNewTransaction ("Tempo"); };
@@ -80,7 +80,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         // Logic LCD: 검은 판 위에 흰 숫자, 작은 단위 글자
-        theme::drawCard (g, getLocalBounds().toFloat(), theme::lcd, 7.0f, theme::lcdEdge);
+        theme::drawCard (g, getLocalBounds().toFloat(), theme::lcd, theme::material() ? theme::corner::card : 7.0f, theme::lcdEdge);
 
         auto text = getLocalBounds().withTrimmedRight (bpm_.getWidth() + (sig_.isVisible() ? sig_.getWidth() + 4 : 0) + 8);
         const auto h = (float) getHeight();
@@ -144,11 +144,11 @@ public:
         // 재생·정지는 손가락이 닿는 순간 반응해야 박자를 맞출 수 있다
         for (auto* b : { &rewind_, &stop_, &play_, &record_ })
             b->setTriggeredOnMouseDown (true);
-        record_.setOnColours (theme::red, juce::Colours::white);
+        record_.setOnColours (theme::red, theme::onRed);
         record_.setIconColour (theme::red);
 
         play_.setTintOnly (true);
-        cycle_.setOnColours (theme::yellow, theme::onSelected);
+        cycle_.setOnColours (theme::yellow, theme::onYellow);
         menu_.setTooltip (juce::String::fromUTF8 ("프로젝트 (Ctrl+O)"));
         undo_.setTooltip (juce::String::fromUTF8 ("되돌리기 (Ctrl+Z)"));
         redo_.setTooltip (juce::String::fromUTF8 ("다시 실행 (Ctrl+Shift+Z)"));

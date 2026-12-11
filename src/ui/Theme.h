@@ -43,12 +43,33 @@ inline juce::Colour soloOn      = yellow;
 inline juce::Colour meterLow    { 0xff3fd068 };
 inline juce::Colour meterHigh   { 0xfff4c430 };
 
+// Material 3 색 역할 (https://m3.material.io/styles/color/roles). Material 스타일에서 컴포넌트가 쓴다.
+// 다른 스타일에서는 위의 Logic 색으로 비슷하게 채워 둔다.
+inline juce::Colour primary            { 0xffa8c7fa };
+inline juce::Colour onPrimary          { 0xff062e6f };
+inline juce::Colour primaryContainer   { 0xff0842a0 };
+inline juce::Colour onPrimaryContainer { 0xffd3e3fd };
+inline juce::Colour secondaryContainer   { 0xff004a77 };
+inline juce::Colour onSecondaryContainer { 0xffc2e7ff };
+inline juce::Colour tertiaryContainer    { 0xff0f5223 };
+inline juce::Colour onTertiaryContainer  { 0xffc4eed0 };
+inline juce::Colour surfaceLowest  { 0xff0e0e0e };
+inline juce::Colour surfaceLow     { 0xff1b1b1b };
+inline juce::Colour surfaceHigh    { 0xff282a2c };
+inline juce::Colour surfaceHighest { 0xff333537 };
+inline juce::Colour outline        { 0xff8e918f };
+inline juce::Colour outlineVariant { 0xff444746 };
+inline juce::Colour onBlue   { 0xffffffff }; // blue 위 글자
+inline juce::Colour onYellow { 0xff1c1c1e }; // yellow 위 글자
+inline juce::Colour onRed    { 0xffffffff }; // red 위 글자
+
 constexpr float radius = 7.0f;
 
 // 디자인 토큰 (docs/DESIGN.md). 화면 코드는 숫자 대신 이 이름을 쓴다.
 namespace space  { constexpr int xxs = 2, xs = 4, s = 8, m = 12, l = 16, xl = 24, xxl = 32; }
 namespace type   { constexpr float caption = 11.0f, label = 13.0f, body = 15.0f, title = 17.0f, headline = 22.0f; }
-namespace corner { constexpr float control = 6.0f, card = 10.0f, sheet = 14.0f; }
+// 모서리는 스타일마다 다르다 (Material: 단추는 알약, 카드 16, 시트 28).
+namespace corner { inline float control = 6.0f, card = 10.0f, sheet = 14.0f; }
 namespace size   { constexpr int touch = 44, control = 36, compact = 30, row = 48, header = 52; }
 namespace motion
 {
@@ -57,8 +78,8 @@ namespace motion
     inline float ease (float t) { t = juce::jlimit (0.0f, 1.0f, t); const auto u = 1.0f - t; return 1.0f - u * u * u; }
 }
 
-/** 화면 스타일. Logic이 기본이고 Nothing은 설정에서 고르는 흑백 스타일이다. */
-enum class Style { logic, nothing };
+/** 화면 스타일. Material(구글 앱 같은 Material 3)이 기본, Logic(아이패드 Logic 느낌), Nothing(흑백 도트). */
+enum class Style { material, logic, nothing };
 
 /** 지금 쓰는 스타일. */
 Style style();
@@ -66,6 +87,26 @@ Style style();
 void apply (Style);
 /** 설정 화면에 보일 이름. */
 juce::String styleName (Style);
+/** Material 스타일인지 (컴포넌트가 M3 모양으로 그릴지). */
+inline bool material() { return style() == Style::material; }
+
+/** Material You: 기기 배경화면에서 뽑은 색 (안드로이드 12+). 톤 값으로 받는다 (0=검정 … 1000=흰색 순서가 아니라
+    안드로이드 system_accent1_0..1000 순서: 0이 가장 밝고 1000이 가장 어둡다). 없으면 false. */
+struct DynamicPalette
+{
+    // 각각 [0,10,50,100,200,...,900,1000] 13단계
+    juce::Colour accent1[13], accent2[13], accent3[13], neutral1[13], neutral2[13];
+};
+bool readDynamicPalette (DynamicPalette&);
+/** 배경화면 색을 쓸지 (설정). apply 전에 정한다. */
+void setUseDynamicColour (bool);
+bool usingDynamicColour();
+
+/** M3 상태 레이어: 바탕 위에 글자색을 겹친다 (마우스 올림 8%, 누름 10%). */
+inline juce::Colour stateLayer (juce::Colour base, juce::Colour content, bool hover, bool down)
+{
+    return down ? base.interpolatedWith (content, 0.10f) : hover ? base.interpolatedWith (content, 0.08f) : base;
+}
 
 /** 손가락으로 누르기 좋은 최소 크기 (Android 권장 48dp에 맞춤). */
 constexpr int touchTarget = 44;

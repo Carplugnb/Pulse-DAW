@@ -103,6 +103,10 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        // 기본은 Material 3 (자동 시험도 이 모양으로 찍는다). 시험에서는 배경화면 색을 쓰지 않는다.
+        theme::setUseDynamicColour (false);
+        theme::apply (theme::Style::material);
+        lookAndFeel_.refresh();
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel_);
 
         if (commandLine.contains ("--selftest"))
@@ -129,9 +133,10 @@ public:
         }
        #endif
 
-        if (settings::themeName() == "nothing")
         {
-            theme::apply (theme::Style::nothing);
+            const auto name = settings::themeName();
+            theme::setUseDynamicColour (settings::dynamicColour());
+            theme::apply (name == "nothing" ? theme::Style::nothing : name == "logic" ? theme::Style::logic : theme::Style::material);
             lookAndFeel_.refresh();
         }
 

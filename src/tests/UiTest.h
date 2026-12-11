@@ -1197,7 +1197,7 @@ inline int runUiTest (const juce::File& outDir)
         snapshot ("34-nothing-tablet-inspector");
 
         main.reset();
-        theme::apply (theme::Style::logic);
+        theme::apply (theme::Style::material);
         if (auto* lf = dynamic_cast<theme::LookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
             lf->refresh();
     }
