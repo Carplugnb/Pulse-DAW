@@ -90,7 +90,7 @@ for m in juce_modules + tracktion_modules:
 # Wine 브리지는 런타임 묶음 안의 Box64·Wine이 서로를 실행해야 해서 Termux·Winlator처럼 28로 둔다.
 x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPORTFORMATS>\n'
       '    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="28"\n'
-      '                   extraCompilerFlags="-fno-char8_t"\n'
+      '                   extraCompilerFlags="-fno-char8_t -include AppConfig.h"\n'
       '                   androidScreenOrientation="unspecified" androidInternetNeeded="0"\n'
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="0">\n'
       '      <CONFIGURATIONS>\n'

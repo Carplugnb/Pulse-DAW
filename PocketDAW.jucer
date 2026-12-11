@@ -409,7 +409,7 @@
   <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>
   <EXPORTFORMATS>
     <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="28"
-                   extraCompilerFlags="-fno-char8_t"
+                   extraCompilerFlags="-fno-char8_t -include AppConfig.h"
                    androidScreenOrientation="unspecified" androidInternetNeeded="0"
                    androidBluetoothNeeded="1" microphonePermissionNeeded="0">
       <CONFIGURATIONS>
