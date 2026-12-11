@@ -158,6 +158,13 @@ private:
     KeyboardPanel keyboard_;
     BrowserPanel browser_;
     haptics::MetronomePulse pulse_; // 메트로놈 진동
+    ui::FoldStrip thumbStrip_ { {}, icons::Kind::chevronRight }; // 접힌 엄지 막대 (가장자리 띠)
+    bool thumbFolded_ = false;
+public:
+    void setThumbFolded (bool);
+    bool thumbFolded() const { return thumbFolded_; }
+    ui::FoldStrip& thumbStrip() { return thumbStrip_; }
+private:
     void timerCallback() override;
     InspectorPanel inspector_;
     std::unique_ptr<juce::Component> overlay_;

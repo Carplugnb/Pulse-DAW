@@ -1,5 +1,6 @@
 #include "ArrangeView.h"
 #include "Haptics.h"
+#include "AppSettings.h"
 #include "../plugins/BuiltIns.h"
 
 namespace pd
@@ -107,6 +108,16 @@ void TrackHeader::refresh()
     }
 }
 
+void TrackHeader::setFolded (bool f)
+{
+    if (f != folded_)
+    {
+        folded_ = f;
+        resized();
+        repaint();
+    }
+}
+
 void TrackHeader::setCompact (bool c)
 {
     if (c != compact_)
@@ -131,7 +142,7 @@ void TrackHeader::paint (juce::Graphics& g)
     g.setColour (theme::separator);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
-    if (! compact_ && getHeight() >= 56)
+    if (! compact_ && ! folded_ && getHeight() >= 56)
     {
         g.setColour (theme::textDim);
         g.setFont (theme::small (11.0f));
@@ -142,6 +153,18 @@ void TrackHeader::paint (juce::Graphics& g)
 
 void TrackHeader::resized()
 {
+    if (folded_)
+    {
+        // 접힌 헤더: 이름만 (두 줄까지), 누르면 고르기·길게 누르면 메뉴는 그대로
+        mute_.setVisible (false);
+        solo_.setVisible (false);
+        volume_.setVisible (false);
+        name_.setBounds (getLocalBounds().withTrimmedLeft (8).reduced (2, 4));
+        name_.setMinimumHorizontalScale (0.6f);
+        return;
+    }
+    mute_.setVisible (true);
+    solo_.setVisible (true);
     auto r = getLocalBounds().withTrimmedLeft (16).withTrimmedBottom (2).reduced (0, 6).withTrimmedRight (8);
     const auto twoRows = getHeight() >= 56;
     const auto buttonSize = juce::jlimit (26, 36, getHeight() / 2 - 4);
@@ -279,6 +302,7 @@ void TrackHeader::showMenu()
 ArrangeView::ArrangeView (Session& s) : session_ (s)
 {
     setOpaque (true);
+    headersFolded_ = settings::folded ("trackHeaders");
 
     session_.addListener (this);
     rebuildHeaders();
@@ -318,12 +342,13 @@ void ArrangeView::rebuildHeaders()
 void ArrangeView::layoutHeaders()
 {
     const auto compact = getWidth() < 640;
-    headerWidth_ = compact ? 132 : 190;
+    headerWidth_ = headersFolded_ ? 64 : (compact ? 132 : 190);
 
     for (int i = 0; i < headers_.size(); ++i)
     {
         auto* h = headers_[i];
         h->setCompact (compact);
+        h->setFolded (headersFolded_);
         const auto top = (int) std::round (trackTop (i));
         h->setBounds (0, top, headerWidth_, (int) trackHeight_);
         h->setVisible (top + (int) trackHeight_ > (int) rulerHeight && top < getHeight());
@@ -334,6 +359,17 @@ void ArrangeView::layoutHeaders()
         if (h->getY() < (int) rulerHeight)
             h->setBounds (h->getBounds().withTrimmedTop ((int) rulerHeight - h->getY()));
 
+}
+
+void ArrangeView::setHeadersFolded (bool f)
+{
+    if (f == headersFolded_)
+        return;
+    haptics::tick();
+    headersFolded_ = f;
+    settings::setFolded ("trackHeaders", f);
+    layoutHeaders();
+    repaint();
 }
 
 void ArrangeView::resized()
@@ -519,7 +555,12 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
     originals_.clear();
 
     if (ev.pos.x < lanesLeft())
+    {
+        // 왼쪽 위 칸을 톡 = 트랙 헤더 접기 ↔ 펴기
+        if (cornerArea().contains (ev.pos))
+            setHeadersFolded (! headersFolded_);
         return;
+    }
 
     // 눈금자: 톡 = 이동(뗄 때), 끌기 = 루프 구간, 두 번 톡 = 거기서 재생 / 정지 (Logic)
     if (ev.pos.y < rulerHeight)
@@ -1305,10 +1346,18 @@ void ArrangeView::paint (juce::Graphics& g)
     g.setColour (theme::separator);
     g.fillRect (left - 1.0f, 0.0f, 1.0f, h);
 
-    // 왼쪽 위 칸: 프로젝트 이름
-    g.setColour (theme::text);
-    g.setFont (theme::font (13.0f, true));
-    g.drawText (session_.projectName(), juce::Rectangle<float> (12.0f, 0.0f, left - 20.0f, rulerHeight), juce::Justification::centredLeft, true);
+    // 왼쪽 위 칸: 프로젝트 이름 + 헤더 접기 꺾쇠 (‹ 접기 / › 펴기)
+    auto chevronBox = juce::Rectangle<float> (left - 28.0f, 0.0f, 24.0f, rulerHeight).withSizeKeepingCentre (20.0f, 20.0f);
+    auto chevron = icons::make (headersFolded_ ? icons::Kind::chevronRight : icons::Kind::chevronLeft);
+    chevron.applyTransform (juce::AffineTransform::scale (chevronBox.getWidth(), chevronBox.getHeight()).translated (chevronBox.getX(), chevronBox.getY()));
+    g.setColour (theme::textDim);
+    g.fillPath (chevron);
+    if (! headersFolded_)
+    {
+        g.setColour (theme::text);
+        g.setFont (theme::font (13.0f, true));
+        g.drawText (session_.projectName(), juce::Rectangle<float> (12.0f, 0.0f, left - 44.0f, rulerHeight), juce::Justification::centredLeft, true);
+    }
 }
 
 } // namespace pd

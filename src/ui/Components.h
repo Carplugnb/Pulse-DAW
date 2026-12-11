@@ -409,6 +409,59 @@ private:
 };
 
 //==============================================================================
+/** 접힌 것 자리에 남는 얇은 띠. 띠 어디를 톡 해도 펼친다 (접기 규칙: ⌃로 접고, 띠를 눌러 편다).
+    가로 띠는 위 도구 줄, 세로 띠는 옆 막대에 쓴다. */
+class FoldStrip : public juce::Component
+{
+public:
+    static constexpr int thickness = 18;
+
+    FoldStrip (const juce::String& label, icons::Kind chevron) : label_ (label), chevron_ (chevron)
+    {
+        setRepaintsOnMouseActivity (true);
+        setTitle (label);
+        setDescription (u8 ("눌러서 펼치기"));
+    }
+
+    std::function<void()> onOpen;
+    void setLabel (const juce::String& l) { label_ = l; repaint(); }
+    void setChevron (icons::Kind k) { chevron_ = k; repaint(); }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.fillAll (isMouseOverOrDragging() ? theme::stateLayer (theme::surface, theme::text, true, isMouseButtonDown()) : theme::surface);
+        const auto vertical = getHeight() > getWidth();
+        const auto icon = vertical ? r.withSizeKeepingCentre (r.getWidth(), r.getWidth()).withY (r.getY() + 6.0f)
+                                   : r.withSizeKeepingCentre (r.getHeight(), r.getHeight());
+        auto shownIcon = icon;
+        g.setFont (theme::font (theme::type::caption, true));
+        if (! vertical && label_.isNotEmpty())
+        {
+            // 꺾쇠 + 이름을 가운데에
+            const auto tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label_);
+            shownIcon = icon.withX (r.getCentreX() - (tw + icon.getWidth()) * 0.5f);
+            g.setColour (theme::textDim);
+            g.drawText (label_, juce::Rectangle<float> (shownIcon.getRight(), r.getY(), tw + 4.0f, r.getHeight()), juce::Justification::centredLeft);
+        }
+        auto p = icons::make (chevron_);
+        p.applyTransform (juce::AffineTransform::scale (shownIcon.getWidth(), shownIcon.getHeight()).translated (shownIcon.getX(), shownIcon.getY()));
+        g.setColour (theme::textDim);
+        g.fillPath (p);
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (getLocalBounds().contains (e.getPosition()) && onOpen)
+            onOpen();
+    }
+
+private:
+    juce::String label_;
+    icons::Kind chevron_;
+};
+
+//==============================================================================
 /** 시트 안에 들어가는 내용이 원하는 높이를 알려 줄 때 쓴다 (없으면 시트 최대 높이). */
 struct SheetContent
 {

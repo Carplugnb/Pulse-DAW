@@ -2,6 +2,9 @@
 
 #include "PianoRoll.h"
 #include "Widgets.h"
+#include "Components.h"
+#include "AppSettings.h"
+#include "Haptics.h"
 
 namespace pd
 {
@@ -32,6 +35,14 @@ public:
         copy_.onStateChange = [this] (bool on) { roll_.setCopyModifier (on); };
 
         addAndMakeVisible (snap_);
+
+        // 도구 줄 접기: 오른쪽 끝 ⌃ → 얇은 띠만 남고, 띠를 누르면 다시 편다
+        addAndMakeVisible (fold_);
+        fold_.setTooltip (juce::String::fromUTF8 ("도구 줄 접기"));
+        fold_.onClick = [this] { setToolsFolded (true); };
+        addChildComponent (strip_);
+        strip_.onOpen = [this] { setToolsFolded (false); };
+        toolsFolded_ = settings::folded ("editorTools");
         snap_.onChange = [this] (double beats) { roll_.setGrid (beats); };
 
         addAndMakeVisible (quantize_);
@@ -74,16 +85,46 @@ public:
     ModifierButton& selectButton() { return select_; }
     ModifierButton& copyButton() { return copy_; }
 
+    /** 도구 줄을 접는다 (띠만 남김). 기기에 기억한다. */
+    void setToolsFolded (bool f)
+    {
+        haptics::tick();
+        toolsFolded_ = f;
+        settings::setFolded ("editorTools", f);
+        resized();
+        repaint();
+    }
+    bool toolsFolded() const { return toolsFolded_; }
+    ui::FoldStrip& foldStrip() { return strip_; }
+    IconButton& foldButton() { return fold_; }
+
     void paint (juce::Graphics& g) override
     {
-        paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::surface);
+        if (! toolsFolded_)
+            paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::surface);
     }
 
     void resized() override
     {
         auto r = getLocalBounds();
+        const auto toolButtons = { (juce::Component*) &trim_, (juce::Component*) &pencil_, (juce::Component*) &brush_, (juce::Component*) &velocity_,
+                                   (juce::Component*) &select_, (juce::Component*) &copy_, (juce::Component*) &snap_, (juce::Component*) &quantize_,
+                                   (juce::Component*) &octDown_, (juce::Component*) &octUp_, (juce::Component*) &title_, (juce::Component*) &fold_ };
+        strip_.setVisible (toolsFolded_);
+        if (toolsFolded_)
+        {
+            for (auto* c : toolButtons)
+                c->setVisible (false);
+            strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
+            roll_.setBounds (r);
+            return;
+        }
+        for (auto* c : toolButtons)
+            c->setVisible (true);
         auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 4 : 6).withTrimmedBottom (1);
         roll_.setBounds (r);
+        fold_.setBounds (bar.removeFromRight (bar.getHeight()));
+        bar.removeFromRight (4);
 
         const auto narrow = getWidth() < 640;
         trim_.setButtonText (narrow ? "Trim" : "Trim");
@@ -137,6 +178,9 @@ private:
 
     void editReplaced() override { selectionChanged(); }
 
+    IconButton fold_ { "Fold tools", icons::Kind::chevronUp };
+    ui::FoldStrip strip_ { juce::String::fromUTF8 ("편집 도구"), icons::Kind::chevronDown };
+    bool toolsFolded_ = false;
     Session& session_;
     PianoRoll roll_;
     juce::TextButton octDown_ { juce::String::fromUTF8 ("8▼") }, octUp_ { juce::String::fromUTF8 ("8▲") };

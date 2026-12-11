@@ -112,7 +112,7 @@ x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPO
       '                   extraCompilerFlags="-fno-char8_t -include AppConfig.h -fno-math-errno -ffp-contract=fast"\n'
       '                   androidScreenOrientation="unspecified" androidInternetNeeded="0"\n'
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="0"\n'
-      '                   androidVibratePermission="1">\n'
+      '                   androidVibratePermissionNeeded="1">\n'
       '      <CONFIGURATIONS>\n'
       '        <CONFIGURATION name="Debug" isDebug="1" optimisation="1" targetName="PocketDAW" androidArchitectures="arm64-v8a x86_64"\n'
       f'                       headerPath="{header_paths}"/>\n'

@@ -21,6 +21,8 @@ public:
     te::AudioTrack* track() const;
     void refresh();
     void setCompact (bool);
+    /** 접힌 헤더: 색 띠와 짧은 이름만 (M·S·볼륨 숨김). */
+    void setFolded (bool);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -51,7 +53,7 @@ private:
     juce::Label name_;
     juce::TextButton mute_ { "M" }, solo_ { "S" };
     juce::Slider volume_;
-    bool compact_ = false;
+    bool compact_ = false, folded_ = false;
     juce::String lastState_;
 };
 
@@ -186,6 +188,14 @@ private:
     double scrollY_ = 0.0;
     double trackHeight_ = 76.0; // 손가락으로 M·S를 누르기 좋은 높이
     int headerWidth_ = 190;
+    bool headersFolded_ = false;
+public:
+    /** 트랙 헤더를 좁게 접는다 (왼쪽 위 칸의 ‹ › 로도). 기기에 기억한다. */
+    void setHeadersFolded (bool);
+    bool headersFolded() const { return headersFolded_; }
+    /** 왼쪽 위 칸 (프로젝트 이름 + 접기 꺾쇠). */
+    juce::Rectangle<float> cornerArea() const { return { 0.0f, 0.0f, lanesLeft(), rulerHeight }; }
+private:
 
     Drag drag_ = Drag::none;
     PointerEvent downEvent_, lastEvent_;

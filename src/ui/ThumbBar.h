@@ -35,6 +35,11 @@ public:
             b->onClick = [this, b] { haptics::tick(); step (b == &forward_ ? 1 : -1); };
         }
 
+        // 맨 위 꺾쇠: 막대를 가장자리 띠로 접는다
+        addAndMakeVisible (fold_);
+        fold_.setTooltip (juce::String::fromUTF8 ("엄지 막대 접기"));
+        fold_.onClick = [this] { if (onFold) onFold(); };
+
         magnet_.setClickingTogglesState (true);
         magnet_.setToggleState (true, juce::dontSendNotification);
         magnet_.onClick = [this] { haptics::tick(); if (onMagnet) onMagnet (magnet_.getToggleState()); };
@@ -67,7 +72,15 @@ public:
     /** 다른 곳(편집 막대)의 보조 버튼 상태를 보여 주기 위해. */
     std::function<bool()> selectModifierOn, copyModifierOn;
 
-    void setOnRight (bool r) { onRight_ = r; repaint(); }
+    void setOnRight (bool r)
+    {
+        onRight_ = r;
+        fold_.setIcon (r ? icons::Kind::chevronRight : icons::Kind::chevronLeft);
+        repaint();
+    }
+    /** 접기 꺾쇠를 눌렀을 때. */
+    std::function<void()> onFold;
+    IconButton& foldButton() { return fold_; }
     void setMagnet (bool on) { magnet_.setToggleState (on, juce::dontSendNotification); }
     bool magnetOn() const { return magnet_.getToggleState(); }
 
@@ -101,7 +114,11 @@ public:
         const auto small = juce::jmin (theme::size::touch + theme::space::xs, w - theme::space::l);
         const auto gap = theme::space::s;
         const auto groupGap = theme::space::m;
-        const auto available = getHeight() - theme::space::s * 2;
+        // 맨 위: 접기 꺾쇠 (작게, 가운데 무리와 떨어뜨려 잘못 누르지 않게)
+        const auto foldSize = juce::jmin (theme::size::control, w - theme::space::s);
+        fold_.setBounds ((w - foldSize) / 2, theme::space::s, foldSize, foldSize);
+        const auto top = theme::space::s * 2 + foldSize;
+        const auto available = getHeight() - top - theme::space::s;
 
         // 위에서 아래로: [Select, Copy] [자석, ◀, ▶, 실행 취소] [녹음, 재생]
         // 낮은 화면에서는 덜 쓰는 것부터 뺀다: 실행 취소 → 자석 → Copy → ◀ ▶ → Select
@@ -132,7 +149,7 @@ public:
 
         // 왼손으로 쥐었을 때 엄지가 닿는 곳: 무리의 가운데를 높이의 56% 지점에 (너무 아래라는 의견 반영)
         const auto total = totalFor();
-        auto y = juce::jlimit (theme::space::s, juce::jmax (theme::space::s, getHeight() - total - theme::space::s),
+        auto y = juce::jlimit (top, juce::jmax (top, getHeight() - total - theme::space::s),
                                (int) ((float) getHeight() * 0.56f) - total / 2);
         dividers_.clear();
         const auto place = [&] (juce::Component& c, int size)
@@ -275,6 +292,7 @@ private:
     Session& session_;
     ActionTarget& target_;
     BigButton play_ { "Play", icons::Kind::play }, record_ { "Record", icons::Kind::record };
+    IconButton fold_ { "Fold thumb bar", icons::Kind::chevronLeft };
     IconButton back_ { "Back", icons::Kind::left }, forward_ { "Forward", icons::Kind::right },
                magnet_ { "Snap", icons::Kind::magnet }, undo_ { "Undo", icons::Kind::undo };
     ThumbModifier select_ { "Select", icons::Kind::selectMod, *this }, copy_ { "Copy", icons::Kind::copyMod, *this };

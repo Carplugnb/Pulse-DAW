@@ -10,7 +10,8 @@ namespace pd
     좌표는 0~1 사각형 기준이고 그릴 때 버튼 크기에 맞춰 늘린다. */
 namespace icons
 {
-    enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod };
+    enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod,
+                      chevronUp, chevronDown, chevronLeft, chevronRight };
 
     inline juce::Path make (Kind kind)
     {
@@ -227,6 +228,20 @@ namespace icons
                     s.startNewSubPath (0.8f, 0.8f); s.lineTo (0.58f, 0.58f);
                 }
                 juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                break;
+            }
+            case Kind::chevronUp:
+            case Kind::chevronDown:
+            case Kind::chevronLeft:
+            case Kind::chevronRight:
+            {
+                // 접기·펼치기 꺾쇠 (M3 expand_less / expand_more)
+                juce::Path s;
+                if (kind == Kind::chevronUp)        { s.startNewSubPath (0.22f, 0.62f); s.lineTo (0.5f, 0.34f); s.lineTo (0.78f, 0.62f); }
+                else if (kind == Kind::chevronDown) { s.startNewSubPath (0.22f, 0.38f); s.lineTo (0.5f, 0.66f); s.lineTo (0.78f, 0.38f); }
+                else if (kind == Kind::chevronLeft) { s.startNewSubPath (0.62f, 0.22f); s.lineTo (0.34f, 0.5f); s.lineTo (0.62f, 0.78f); }
+                else                                { s.startNewSubPath (0.38f, 0.22f); s.lineTo (0.66f, 0.5f); s.lineTo (0.38f, 0.78f); }
+                juce::PathStrokeType (0.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
                 break;
             }
             case Kind::back: // < 꺾쇠

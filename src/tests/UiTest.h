@@ -15,6 +15,9 @@ inline int runUiTest (const juce::File& outDir)
 {
     test::Checker check;
     ui::animationsEnabled() = false; // 시트가 바로 열리고 닫히게
+    // 접어 둔 상태는 기기에 남으므로, 시험은 다 펼친 상태에서 시작한다
+    for (auto* key : { "tracksTools", "editorTools", "trackHeaders", "thumb", "inspector.track", "inspector.clip", "mixerNarrow" })
+        settings::setFolded (key, false);
     outDir.deleteRecursively();
     outDir.createDirectory();
 
@@ -705,6 +708,68 @@ inline int runUiTest (const juce::File& outDir)
         check (main->backPressed(), "back is handled while the project sheet is open");
         pump (50);
         check (main->overlay() == nullptr, "back closes the project sheet");
+    }
+
+    //==========================================================================
+    // 접기: ⌃·꺾쇠로 접고, 얇은 띠·같은 자리를 눌러 편다. 접은 만큼 작업 영역이 넓어진다.
+    {
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::inspector);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        auto& ta = main->tracksArea();
+        const auto arrangeTop = main->arrange().getY();
+        ta.foldButton().triggerClick();
+        pump (50);
+        check (ta.toolsFolded() && ta.foldStrip().isVisible() && main->arrange().getY() < arrangeTop - 20,
+               "tracks toolbar folds into a strip and the lanes grow (" + juce::String (arrangeTop) + " -> " + juce::String (main->arrange().getY()) + ")");
+        ta.foldStrip().mouseUp (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { 5.0f, 5.0f }, {}, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                   &ta.foldStrip(), &ta.foldStrip(), juce::Time::getCurrentTime(), { 5.0f, 5.0f }, juce::Time::getCurrentTime(), 1, false));
+        pump (50);
+        check (! ta.toolsFolded() && main->arrange().getY() == arrangeTop, "tapping the strip unfolds the toolbar");
+
+        auto& ep = main->editorPanel();
+        const auto rollTop = main->pianoRoll().getY();
+        ep.foldButton().triggerClick();
+        pump (50);
+        check (ep.toolsFolded() && main->pianoRoll().getY() < rollTop - 20, "editor toolbar folds");
+        snapshot ("40-folded-tools");
+        ep.setToolsFolded (false);
+
+        const auto lanesLeft = main->arrange().cornerArea().getWidth();
+        main->arrange().setHeadersFolded (true);
+        pump (50);
+        check (main->arrange().cornerArea().getWidth() < lanesLeft - 60, "track headers fold to a narrow strip of names");
+        snapshot ("41-folded-headers");
+        main->arrange().setHeadersFolded (false);
+
+        if (main->thumbBar().isVisible())
+        {
+            const auto contentLeft = main->tracksArea().getScreenX();
+            main->thumbBar().foldButton().triggerClick();
+            pump (50);
+            check (main->thumbFolded() && main->thumbStrip().isVisible() && main->tracksArea().getScreenX() < contentLeft - 30,
+                   "thumb bar folds to an edge strip");
+            main->setThumbFolded (false);
+        }
+
+        auto& insp = main->inspector();
+        insp.setFolded (true, true);
+        pump (30);
+        check (insp.sectionFolded (true) && ! insp.trackNameEditor().isVisible(), "inspector track section folds");
+        insp.setFolded (true, false);
+
+        main->showPanel (MainComponent::Panel::mixer);
+        pump (50);
+        const auto w0 = main->mixer().strip (0)->getWidth();
+        main->mixer().narrowButton().triggerClick();
+        pump (50);
+        check (main->mixer().isNarrow() && main->mixer().strip (0)->getWidth() < w0 - 20, "mixer channels go narrow");
+        snapshot ("42-mixer-narrow");
+        main->mixer().setNarrow (false);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (50);
     }
 
     //==========================================================================

@@ -48,6 +48,10 @@ inline void setHaptics (bool on) { file().setValue ("haptics", on); file().saveI
 inline bool metronomeHaptics() { return file().getBoolValue ("metronomeHaptics", true); }
 inline void setMetronomeHaptics (bool on) { file().setValue ("metronomeHaptics", on); file().saveIfNeeded(); }
 
+/** 접어 둔 것 (도구 줄·트랙 헤더·엄지 막대·인스펙터 섹션 …). 기기에 기억한다. */
+inline bool folded (const juce::String& key) { return file().getBoolValue ("fold." + key, false); }
+inline void setFolded (const juce::String& key, bool on) { file().setValue ("fold." + key, on); file().saveIfNeeded(); }
+
 /** 녹음 전 카운트인 마디 수 (0·1·2). */
 inline int countInBars() { return juce::jlimit (0, 2, file().getIntValue ("countInBars", 1)); }
 inline void setCountInBars (int bars) { file().setValue ("countInBars", bars); file().saveIfNeeded(); }

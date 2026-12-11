@@ -2,6 +2,9 @@
 
 #include "ArrangeView.h"
 #include "Widgets.h"
+#include "Components.h"
+#include "AppSettings.h"
+#include "Haptics.h"
 
 namespace pd
 {
@@ -33,6 +36,14 @@ public:
         copy_.onStateChange = [this] (bool on) { arrange_.setCopyModifier (on); };
 
         addAndMakeVisible (snap_);
+
+        // 도구 줄 접기: 오른쪽 끝 ⌃ → 얇은 띠만 남고, 띠를 누르면 다시 편다
+        addAndMakeVisible (fold_);
+        fold_.setTooltip (juce::String::fromUTF8 ("도구 줄 접기"));
+        fold_.onClick = [this] { setToolsFolded (true); };
+        addChildComponent (strip_);
+        strip_.onOpen = [this] { setToolsFolded (false); };
+        toolsFolded_ = settings::folded ("tracksTools");
         snap_.onChange = [this] (double beats) { arrange_.setSnap (beats); };
     }
 
@@ -42,16 +53,45 @@ public:
     ModifierButton& selectButton() { return select_; }
     ModifierButton& copyButton() { return copy_; }
 
+    /** 도구 줄을 접는다 (띠만 남김). 기기에 기억한다. */
+    void setToolsFolded (bool f)
+    {
+        haptics::tick();
+        toolsFolded_ = f;
+        settings::setFolded ("tracksTools", f);
+        resized();
+        repaint();
+    }
+    bool toolsFolded() const { return toolsFolded_; }
+    ui::FoldStrip& foldStrip() { return strip_; }
+    IconButton& foldButton() { return fold_; }
+
     void paint (juce::Graphics& g) override
     {
-        paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::surface);
+        if (! toolsFolded_)
+            paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::surface);
     }
 
     void resized() override
     {
         auto r = getLocalBounds();
+        const auto toolButtons = { (juce::Component*) &add_, (juce::Component*) &trim_, (juce::Component*) &split_,
+                                   (juce::Component*) &select_, (juce::Component*) &copy_, (juce::Component*) &snap_, (juce::Component*) &fold_ };
+        strip_.setVisible (toolsFolded_);
+        if (toolsFolded_)
+        {
+            for (auto* c : toolButtons)
+                c->setVisible (false);
+            strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
+            arrange_.setBounds (r);
+            return;
+        }
+        for (auto* c : toolButtons)
+            c->setVisible (true);
         auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 3 : 6).withTrimmedBottom (1);
         arrange_.setBounds (r);
+        fold_.setBounds (bar.removeFromRight (bar.getHeight()));
+        bar.removeFromRight (4);
 
         const auto narrow = getWidth() < 520;
         const auto place = [&] (juce::Component& c, int w, int gap = 4) { c.setBounds (bar.removeFromLeft (w)); bar.removeFromLeft (gap); };
@@ -71,6 +111,9 @@ public:
 
 private:
     ArrangeView arrange_;
+    IconButton fold_ { "Fold tools", icons::Kind::chevronUp };
+    ui::FoldStrip strip_ { juce::String::fromUTF8 ("트랙 도구"), icons::Kind::chevronDown };
+    bool toolsFolded_ = false;
     IconButton add_ { "Add track", icons::Kind::plus };
     ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 클립 선택·이동·길이 조절"), 3001 },
                split_ { "Split", juce::String::fromUTF8 ("Split: 클립을 누른 자리에서 자르기"), 3001 };

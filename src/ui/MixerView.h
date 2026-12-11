@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/Session.h"
 #include "Theme.h"
+#include "Icons.h"
 
 namespace pd
 {
@@ -89,6 +90,10 @@ public:
     int numStrips() const { return strips_.size(); }
     ChannelStrip* strip (int i) { return strips_[i]; }
     ChannelStrip& masterStrip() { return *master_; }
+    /** 좁은 채널 (M·S를 세로로, 폭 64): 채널이 많을 때 공간 아끼기. 기기에 기억한다. */
+    void setNarrow (bool);
+    bool isNarrow() const { return narrow_; }
+    IconButton& narrowButton() { return narrowButton_; }
 
 private:
     void editReplaced() override { rebuild(); }
@@ -104,7 +109,10 @@ private:
     juce::Array<te::EditItemID> ids_;
     int tick_ = 0;
 
-    static constexpr int stripWidth = 100;
+    static constexpr int stripWidth = 100, narrowWidth = 64, gapWidth = 38;
+    bool narrow_ = false;
+    IconButton narrowButton_ { "Narrow channels", icons::Kind::chevronLeft };
+    int channelWidth() const { return narrow_ ? narrowWidth : stripWidth; }
 };
 
 } // namespace pd

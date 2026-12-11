@@ -56,6 +56,10 @@ MainComponent::MainComponent (Session& s)
     controlBar_.onSettings = [this] { showSettingsMenu(); };
     browser_.onAddPlugins = [this] { showPluginImport(); };
     session_.setCountInBars (settings::countInBars());
+    thumbFolded_ = settings::folded ("thumb");
+    addChildComponent (thumbStrip_);
+    thumbStrip_.onOpen = [this] { setThumbFolded (false); };
+    thumbBar_.onFold = [this] { setThumbFolded (true); };
     haptics::setEnabled (settings::haptics());
     startTimerHz (30);
 
@@ -402,7 +406,18 @@ int MainComponent::thumbWidth() const
     // 폰 세로처럼 좁으면 위 막대의 재생 버튼으로 충분하고, 가로 공간이 더 귀하다
     if (settings::thumbSide() == "off" || getWidth() < 600)
         return 0;
+    if (thumbFolded_)
+        return 22; // 가장자리 띠
     return ThumbBar::widthFor (getHeight());
+}
+
+void MainComponent::setThumbFolded (bool f)
+{
+    haptics::tick();
+    thumbFolded_ = f;
+    settings::setFolded ("thumb", f);
+    resized();
+    repaint();
 }
 
 bool MainComponent::thumbOnRight() const { return settings::thumbSide() == "right"; }
@@ -444,11 +459,17 @@ void MainComponent::resized()
     controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));
     // 엄지 막대는 맨 바깥 가장자리에, 위 막대 아래부터 화면 끝까지
     const auto tw = thumbWidth();
-    thumbBar_.setVisible (tw > 0);
+    thumbBar_.setVisible (tw > 0 && ! thumbFolded_);
+    thumbStrip_.setVisible (tw > 0 && thumbFolded_);
     if (tw > 0)
     {
         thumbBar_.setOnRight (thumbOnRight());
-        thumbBar_.setBounds (thumbOnRight() ? r.removeFromRight (tw) : r.removeFromLeft (tw));
+        const auto area = thumbOnRight() ? r.removeFromRight (tw) : r.removeFromLeft (tw);
+        thumbStrip_.setChevron (thumbOnRight() ? icons::Kind::chevronLeft : icons::Kind::chevronRight);
+        if (thumbFolded_)
+            thumbStrip_.setBounds (area);
+        else
+            thumbBar_.setBounds (area);
     }
     viewBar_.setVertical (railMode());
     viewBar_.setBounds (railMode() ? r.removeFromLeft (ViewBar::railWidth) : r.removeFromBottom (ViewBar::heightFor (getHeight())));

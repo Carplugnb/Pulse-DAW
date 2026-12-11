@@ -1,4 +1,6 @@
 #pragma once
+#include "Haptics.h"
+#include "AppSettings.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/PluginCatalog.h"
@@ -94,7 +96,16 @@ public:
         bool header = false;
         juce::String title, subtitle;
         std::function<void()> apply, addTrack;
+        int hidden = 0;      // 접힌 섹션 머리: 숨긴 항목 수
     };
+
+    /** 섹션 머리를 톡 = 그 섹션 접기 ↔ 펴기 (기기에 기억). */
+    void toggleSection (const juce::String& title)
+    {
+        settings::setFolded ("browser." + title, ! settings::folded ("browser." + title));
+        haptics::tick();
+        rebuildRows();
+    }
 
     int numRows() const { return (int) rows_.size(); }
     const Row& row (int i) const { return rows_[(size_t) i]; }
@@ -188,6 +199,24 @@ private:
 
             addBridgeRows (false);
         }
+
+        // 접힌 섹션의 항목은 빼고, 머리에 숨긴 개수를 적는다
+        std::vector<Row> shown;
+        bool folded = false;
+        for (auto& r : rows_)
+        {
+            if (r.header)
+            {
+                folded = settings::folded ("browser." + r.title);
+                shown.push_back (r);
+                continue;
+            }
+            if (folded)
+                ++shown.back().hidden;
+            else
+                shown.push_back (r);
+        }
+        rows_ = std::move (shown);
 
         list_.updateContent();
         list_.repaint();
@@ -403,9 +432,22 @@ private:
         const auto& r = rows_[(size_t) index];
         if (r.header)
         {
+            // 섹션 머리: 이름 + 오른쪽 꺾쇠 (⌄ 펼침 / › 접힘, 접히면 개수)
+            const auto folded = settings::folded ("browser." + r.title);
+            auto line = juce::Rectangle<int> (6, height - 26, width - 12, 24);
+            auto chevronBox = line.removeFromRight (22).toFloat().withSizeKeepingCentre (18.0f, 18.0f);
+            auto chevron = icons::make (folded ? icons::Kind::chevronRight : icons::Kind::chevronDown);
+            chevron.applyTransform (juce::AffineTransform::scale (chevronBox.getWidth(), chevronBox.getHeight()).translated (chevronBox.getX(), chevronBox.getY()));
             g.setColour (theme::textDim);
+            g.fillPath (chevron);
+            if (folded && r.hidden > 0)
+            {
+                g.setFont (theme::small (12.0f));
+                g.drawText (juce::String (r.hidden), line.removeFromRight (30), juce::Justification::centredRight);
+            }
+            g.setColour (theme::material() ? theme::primary : theme::textDim);
             g.setFont (theme::font (12.0f, true));
-            g.drawText (r.title.toUpperCase(), 6, height - 22, width - 12, 18, juce::Justification::bottomLeft);
+            g.drawText (theme::material() ? r.title : r.title.toUpperCase(), line, juce::Justification::centredLeft);
             return;
         }
 
@@ -440,8 +482,15 @@ private:
 
     void listBoxItemClicked (int index, const juce::MouseEvent& e) override
     {
-        if (! juce::isPositiveAndBelow (index, (int) rows_.size()) || rows_[(size_t) index].header)
+        if (! juce::isPositiveAndBelow (index, (int) rows_.size()))
             return;
+        if (rows_[(size_t) index].header)
+        {
+            const auto title = rows_[(size_t) index].title;
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this), title]
+                                             { if (safe != nullptr) safe->toggleSection (title); });
+            return;
+        }
 
         const auto& r = rows_[(size_t) index];
         const auto onPlus = r.addTrack != nullptr && e.x > list_.getVisibleRowWidth() - 48;
@@ -540,20 +589,31 @@ public:
         g.setFont (theme::font (17.0f, true));
         g.drawText (juce::String::fromUTF8 ("인스펙터"), getLocalBounds().reduced (14, 0).removeFromTop (42), juce::Justification::centredLeft);
 
-        const auto label = [&] (juce::Rectangle<int> r, const char* text)
+        // 섹션 제목: 톡 하면 그 섹션을 접는다 (오른쪽 ⌄ / ›)
+        const auto label = [&] (juce::Rectangle<int> r, const char* text, bool folded)
         {
+            auto chevronBox = r.removeFromRight (22).toFloat().withSizeKeepingCentre (18.0f, 18.0f).translated (0.0f, 2.0f);
+            auto chevron = icons::make (folded ? icons::Kind::chevronRight : icons::Kind::chevronDown);
+            chevron.applyTransform (juce::AffineTransform::scale (chevronBox.getWidth(), chevronBox.getHeight()).translated (chevronBox.getX(), chevronBox.getY()));
             g.setColour (theme::textDim);
+            g.fillPath (chevron);
+            g.setColour (theme::material() ? theme::primary : theme::textDim);
             g.setFont (theme::font (12.0f, true));
-            g.drawText (juce::String::fromUTF8 (text).toUpperCase(), r, juce::Justification::bottomLeft);
+            g.drawText (theme::material() ? juce::String::fromUTF8 (text) : juce::String::fromUTF8 (text).toUpperCase(), r, juce::Justification::bottomLeft);
         };
 
-        label (trackLabel_, "트랙");
-        label (clipLabel_, "클립");
+        label (trackLabel_, "트랙", trackFolded_);
+        label (clipLabel_, "클립", clipFolded_);
+        if (clipFolded_)
+            return;
 
         g.setColour (theme::text);
         g.setFont (theme::font (13.0f));
-        g.drawText (juce::String::fromUTF8 ("볼륨"), volume_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
-        g.drawText (juce::String::fromUTF8 ("팬"), pan_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
+        if (! trackFolded_)
+        {
+            g.drawText (juce::String::fromUTF8 ("볼륨"), volume_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
+            g.drawText (juce::String::fromUTF8 ("팬"), pan_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
+        }
 
         auto* clip = session_.selectedAnyClip();
         auto info = clipInfo_;
@@ -588,7 +648,22 @@ public:
     {
         auto r = getLocalBounds().withTrimmedRight (2).reduced (14, 0);
         r.removeFromTop (42);
-        trackLabel_ = r.removeFromTop (22);
+        trackLabel_ = r.removeFromTop (30);
+        for (juce::Component* c : { (juce::Component*) &trackName_, (juce::Component*) &volume_, (juce::Component*) &pan_ })
+            c->setVisible (! trackFolded_);
+        for (auto* s : swatches_)
+            s->setVisible (! trackFolded_);
+        for (juce::Component* c : { (juce::Component*) &octDown_, (juce::Component*) &semiDown_, (juce::Component*) &semiUp_,
+                                    (juce::Component*) &octUp_, (juce::Component*) &shorter_, (juce::Component*) &longer_ })
+            c->setVisible (! clipFolded_);
+        if (trackFolded_)
+        {
+            r.removeFromTop (6);
+            clipLabel_ = r.removeFromTop (30);
+            if (! clipFolded_)
+                layoutClip (r);
+            return;
+        }
         trackName_.setBounds (r.removeFromTop (40));
         r.removeFromTop (8);
         // 색 견본: 손가락으로 누르기 좋게 36px. 한 줄에 안 들어가면 두 줄로.
@@ -610,7 +685,35 @@ public:
         pan_.setBounds (r.removeFromTop (34).withTrimmedLeft (44));
 
         r.removeFromTop (14);
-        clipLabel_ = r.removeFromTop (22);
+        clipLabel_ = r.removeFromTop (30);
+        if (! clipFolded_)
+            layoutClip (r);
+    }
+
+    /** 섹션 머리 톡 = 접기 ↔ 펴기. */
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (e.mouseWasDraggedSinceMouseDown())
+            return;
+        if (trackLabel_.contains (e.getPosition()))
+            setFolded (true, ! trackFolded_);
+        else if (clipLabel_.contains (e.getPosition()))
+            setFolded (false, ! clipFolded_);
+    }
+
+    void setFolded (bool trackSection, bool folded)
+    {
+        (trackSection ? trackFolded_ : clipFolded_) = folded;
+        settings::setFolded (trackSection ? "inspector.track" : "inspector.clip", folded);
+        haptics::tick();
+        resized();
+        repaint();
+    }
+    bool sectionFolded (bool trackSection) const { return trackSection ? trackFolded_ : clipFolded_; }
+
+private:
+    void layoutClip (juce::Rectangle<int> r)
+    {
         clipInfo_ = r.removeFromTop (44);
         transposeLabel_ = r.removeFromTop (22);
         auto row = r.removeFromTop (40);
@@ -628,6 +731,9 @@ public:
         longer_.setBounds (lrow);
     }
 
+    bool trackFolded_ = settings::folded ("inspector.track"), clipFolded_ = settings::folded ("inspector.clip");
+
+public:
     juce::TextEditor& trackNameEditor() { return trackName_; }
     void transposeClip (int semitones)
     {

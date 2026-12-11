@@ -1,4 +1,6 @@
 #include "MixerView.h"
+#include "AppSettings.h"
+#include "Haptics.h"
 
 namespace pd
 {
@@ -169,9 +171,19 @@ void ChannelStrip::resized()
 
     if (! master_)
     {
-        auto buttons = r.removeFromTop (36);
-        mute_.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1, 0));
-        solo_.setBounds (buttons.reduced (1, 0));
+        if (getWidth() < 80)
+        {
+            // 좁은 채널: M·S를 세로로 쌓는다 (누르기 좋은 크기는 그대로)
+            mute_.setBounds (r.removeFromTop (36).reduced (1, 0));
+            r.removeFromTop (4);
+            solo_.setBounds (r.removeFromTop (36).reduced (1, 0));
+        }
+        else
+        {
+            auto buttons = r.removeFromTop (36);
+            mute_.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1, 0));
+            solo_.setBounds (buttons.reduced (1, 0));
+        }
         r.removeFromTop (6);
     }
 
@@ -198,8 +210,21 @@ MixerView::MixerView (Session& s) : session_ (s)
     viewport_.setScrollBarsShown (false, true, false, true);
     viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
     session_.addListener (this);
+    narrow_ = settings::folded ("mixerNarrow");
+    addAndMakeVisible (narrowButton_);
+    narrowButton_.setTooltip (juce::String::fromUTF8 ("채널 좁게 / 넓게"));
+    narrowButton_.onClick = [this] { setNarrow (! narrow_); };
     rebuild();
     startTimerHz (30);
+}
+
+void MixerView::setNarrow (bool n)
+{
+    haptics::tick();
+    narrow_ = n;
+    settings::setFolded ("mixerNarrow", n);
+    resized();
+    repaint();
 }
 
 MixerView::~MixerView()
@@ -253,7 +278,7 @@ void MixerView::paint (juce::Graphics& g)
 {
     g.fillAll (theme::background);
     g.setColour (theme::separator);
-    g.fillRect (getWidth() - stripWidth - 9, 6, 1, getHeight() - 12);
+    g.fillRect (getWidth() - stripWidth - 4 - gapWidth / 2, narrowButton_.getBottom() + 6, 1, getHeight() - narrowButton_.getBottom() - 12);
 }
 
 void MixerView::resized()
@@ -261,14 +286,18 @@ void MixerView::resized()
     auto r = getLocalBounds().reduced (4);
     if (master_ != nullptr)
         master_->setBounds (r.removeFromRight (stripWidth));
-    r.removeFromRight (10);
+    // 채널과 마스터 사이: 맨 위에 좁게·넓게 꺾쇠
+    auto gap = r.removeFromRight (gapWidth);
+    narrowButton_.setIcon (narrow_ ? icons::Kind::chevronRight : icons::Kind::chevronLeft);
+    narrowButton_.setBounds (gap.removeFromTop (gapWidth).reduced (1));
 
     viewport_.setBounds (r);
     const auto h = juce::jmax (180, r.getHeight() - (viewport_.getScrollBarThickness()));
-    content_.setSize (juce::jmax (r.getWidth(), strips_.size() * stripWidth), h);
+    const auto cw = channelWidth();
+    content_.setSize (juce::jmax (r.getWidth(), strips_.size() * cw), h);
 
     for (int i = 0; i < strips_.size(); ++i)
-        strips_[i]->setBounds (i * stripWidth, 0, stripWidth, h);
+        strips_[i]->setBounds (i * cw, 0, cw, h);
 }
 
 } // namespace pd
