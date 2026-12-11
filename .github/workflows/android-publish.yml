@@ -1,0 +1,48 @@
+# Android 빌드가 성공하면 그 APK를 "android-latest" 릴리스에 올린다.
+# (Actions 결과물은 zip이고 로그인해야 받을 수 있어서, 폰에서 바로 받기 쉽게 릴리스에 APK를 그대로 둔다.)
+name: Android publish
+
+on:
+  workflow_run:
+    workflows: [Android]
+    types: [completed]
+  push:
+    paths:
+      - '.github/workflows/android-publish.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: 성공한 최신 Android 빌드의 APK 받기
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            run_id="${{ github.event.workflow_run.id }}"
+          else
+            run_id=$(gh run list -R "$REPO" --workflow Android --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          fi
+          echo "run: $run_id"
+          gh run download "$run_id" -R "$REPO" -n PocketDAW-android -D apk
+          apk=$(find apk -name '*.apk' | head -1)
+          [ -n "$apk" ] || { echo "::error::APK가 없어요"; exit 1; }
+          sha=$(gh run view "$run_id" -R "$REPO" --json headSha -q .headSha)
+          cp "$apk" PocketDAW-android-arm64.apk
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+          ls -la PocketDAW-android-arm64.apk
+
+      - name: 릴리스 android-latest 바꾸기
+        run: |
+          gh release delete android-latest -R "$REPO" --yes --cleanup-tag || true
+          gh release create android-latest PocketDAW-android-arm64.apk -R "$REPO" \
+            --target "$SHA" --prerelease \
+            --title "PocketDAW 안드로이드 최신 빌드" \
+            --notes "커밋 ${SHA:0:7} 에서 자동으로 빌드한 arm64 APK예요. 빌드마다 서명 키가 달라서, 새 버전을 깔기 전에 이전 버전을 지워야 해요."
