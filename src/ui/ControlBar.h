@@ -35,8 +35,9 @@ public:
 
         const auto beats = juce::jmax (0.0, session_.positionBeats());
         const auto bar = (int) (beats / 4.0) + 1;
-        const auto beat = (int) std::fmod (beats, 4.0) + 1;
-        const auto sixteenth = (int) std::fmod (beats * 4.0, 4.0) + 1;
+        const auto wholeBeats = (long long) std::floor (beats);
+        const auto beat = (int) (wholeBeats % 4) + 1;
+        const auto sixteenth = (int) (((long long) std::floor (beats * 4.0)) % 4) + 1;
         auto text = juce::String (bar) + "." + juce::String (beat) + "." + juce::String (sixteenth);
 
         if (text != position_)
@@ -92,14 +93,17 @@ public:
         connect (redo_, Action::redo);
         connect (stop_, Action::stopAndRewind);
         connect (play_, Action::togglePlay);
+        connect (record_, Action::toggleRecord);
         connect (cycle_, Action::toggleLoop);
         connect (click_, Action::toggleMetronome);
         rewind_.onClick = [this] { session_.seek (0.0); };
         settings_.onClick = [this] { if (onSettings) onSettings(); };
 
         // 재생·정지는 손가락이 닿는 순간 반응해야 박자를 맞출 수 있다
-        for (auto* b : { &rewind_, &stop_, &play_ })
+        for (auto* b : { &rewind_, &stop_, &play_, &record_ })
             b->setTriggeredOnMouseDown (true);
+        record_.setOnColours (theme::red, juce::Colours::white);
+        record_.setIconColour (theme::red);
 
         play_.setTintOnly (true);
         cycle_.setOnColours (theme::yellow, theme::onSelected);
@@ -109,6 +113,7 @@ public:
         rewind_.setTooltip (juce::String::fromUTF8 ("처음으로"));
         stop_.setTooltip (juce::String::fromUTF8 ("정지 (Enter)"));
         play_.setTooltip (juce::String::fromUTF8 ("재생 (Space)"));
+        record_.setTooltip (juce::String::fromUTF8 ("녹음 (R) — 선택한 트랙에 화면 건반·MIDI 건반으로 친 것을 남겨요"));
         cycle_.setTooltip (juce::String::fromUTF8 ("루프 (C)"));
         click_.setTooltip (juce::String::fromUTF8 ("메트로놈 (K)"));
         settings_.setTooltip (juce::String::fromUTF8 ("설정"));
@@ -160,10 +165,13 @@ public:
             place (redo_, row1, true, s);
             lcd_.setBounds (row1);
 
-            const auto s2 = row2.getHeight();
+            // 단추 7개 (처음으로·정지·재생·녹음·루프·메트로놈·설정)가 좁은 폭에도 들어가게
+            const auto s2 = juce::jmin (row2.getHeight(), (row2.getWidth() - 6 * gap) / 7);
+            row2 = row2.withSizeKeepingCentre (row2.getWidth(), s2);
             place (rewind_, row2, true, s2);
             place (stop_, row2, true, s2);
             place (play_, row2, true, s2);
+            place (record_, row2, true, s2);
             place (cycle_, row2, true, s2);
             place (click_, row2, true, s2);
             place (settings_, row2, false, s2);
@@ -185,12 +193,13 @@ public:
         place (settings_, r, false, s);
 
         // 가운데 묶음
-        const auto buttonsW = 5 * (s + gap);
+        const auto buttonsW = 6 * (s + gap);
         const auto lcdWidth = juce::jlimit (150, 300, r.getWidth() - buttonsW - 20);
         auto centre = r.withSizeKeepingCentre (juce::jmin (buttonsW + lcdWidth, r.getWidth()), s);
         place (rewind_, centre, true, s);
         place (stop_, centre, true, s);
         place (play_, centre, true, s);
+        place (record_, centre, true, s);
         place (click_, centre, false, s);
         place (cycle_, centre, false, s);
         lcd_.setBounds (centre);
@@ -201,7 +210,7 @@ public:
 private:
     std::vector<juce::Component*> allButtons()
     {
-        return { &menu_, &undo_, &redo_, &rewind_, &stop_, &play_, &cycle_, &click_, &settings_ };
+        return { &menu_, &undo_, &redo_, &rewind_, &stop_, &play_, &record_, &cycle_, &click_, &settings_ };
     }
 
     void connect (IconButton& b, Action a)
@@ -214,6 +223,7 @@ private:
         play_.setIcon (session_.isPlaying() ? icons::Kind::pause : icons::Kind::play);
         play_.setToggleState (session_.isPlaying(), juce::dontSendNotification);
         cycle_.setToggleState (session_.loopEnabled(), juce::dontSendNotification);
+        record_.setToggleState (session_.isRecording(), juce::dontSendNotification);
         click_.setToggleState (session_.metronomeEnabled(), juce::dontSendNotification);
         undo_.setEnabled (session_.undoManager().canUndo());
         redo_.setEnabled (session_.undoManager().canRedo());
@@ -228,6 +238,7 @@ private:
                rewind_ { "Go to start", icons::Kind::rewind },
                stop_ { "Stop", icons::Kind::stop },
                play_ { "Play", icons::Kind::play },
+               record_ { "Record", icons::Kind::record, true },
                cycle_ { "Cycle", icons::Kind::cycle },
                click_ { "Metronome", icons::Kind::metronome },
                settings_ { "Settings", icons::Kind::settings };

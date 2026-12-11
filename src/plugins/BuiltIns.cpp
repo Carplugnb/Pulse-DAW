@@ -19,6 +19,10 @@ namespace pocketdaw_obxf // third_party/obxf/pocketdaw/ObxfAdapter.cpp (GPLv3)
     void loadProgram (juce::AudioProcessor&, int);
 }
 
+#if JUCE_INTEL
+ #include <immintrin.h>
+#endif
+
 namespace pd
 {
 
@@ -230,17 +234,28 @@ void WrappedProcessor::prepareToPlay (double sampleRate, int blockSize)
     setLatencySamples (inner_->getLatencySamples());
 }
 
+/** x86에서 플러그인 DSP가 MMX 레지스터를 쓰고 EMMS를 빼먹으면 같은 스레드의 x87 계산(fmod 등)이 NaN이 된다
+    (OB-Xf를 돌린 뒤 실제로 그랬다). 내장 악기를 돌린 뒤마다 비워 둔다. ARM(안드로이드)에는 해당 없음. */
+static inline void clearMmxState() noexcept
+{
+   #if JUCE_INTEL && ! JUCE_MSVC
+    _mm_empty();
+   #endif
+}
+
 void WrappedProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     const juce::ScopedNoDenormals noDenormals;
     inner_->setPlayHead (getPlayHead());
     inner_->setNonRealtime (isNonRealtime());
     inner_->processBlock (buffer, midi);
+    clearMmxState();
 }
 
 void WrappedProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     inner_->processBlockBypassed (buffer, midi);
+    clearMmxState();
 }
 
 //==============================================================================

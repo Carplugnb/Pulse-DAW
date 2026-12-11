@@ -42,6 +42,7 @@ juce_add_gui_app(PocketDAW
 target_sources(PocketDAW PRIVATE
     src/Main.cpp
     src/engine/Session.cpp
+    src/engine/Interchange.cpp
     src/plugins/BuiltIns.cpp
     src/bridge/Bridge.cpp
     src/ui/ArrangeView.cpp
@@ -58,6 +59,7 @@ juce_add_binary_data(PocketDAWData SOURCES
 target_compile_definitions(PocketDAW PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
+    JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_MODAL_LOOPS_PERMITTED=1
     JUCE_STRICT_REFCOUNTEDPOINTER=1

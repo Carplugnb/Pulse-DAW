@@ -130,18 +130,48 @@ public:
     //==============================================================================
     // 선택
     te::AudioTrack* selectedTrack() const;
+    /** 선택한 클립이 MIDI 클립이면 (피아노롤용). */
     te::MidiClip* selectedClip() const;
-    void select (te::AudioTrack*, te::MidiClip*);
+    /** 선택한 클립 (MIDI·오디오 무엇이든). */
+    te::Clip* selectedAnyClip() const;
+    void select (te::AudioTrack*, te::Clip*);
+
+    //==============================================================================
+    // 파일 주고받기 (engine/Interchange.cpp)
+    /** MIDI 파일을 가져온다: 노트가 있는 트랙(타입 0이면 채널)마다 새 악기 트랙 + 클립. 비어 있는 프로젝트면 템포도 따른다.
+        만든 트랙 수 (0이면 실패). */
+    int importMidi (juce::InputStream&, const juce::String& fileName, double atBeat = 0.0);
+    /** 곡 전체(onlyClip이 있으면 그 클립만)를 표준 MIDI 파일(타입 1, 960 tpq)로 쓴다. */
+    bool exportMidi (juce::OutputStream&, te::MidiClip* onlyClip = nullptr);
+    /** 오디오 파일을 프로젝트 오디오 폴더로 복사하고 (MP3·OGG·FLAC은 WAV로 풀어서) 새 오디오 트랙(또는 into)에 넣는다. */
+    te::WaveAudioClip* importAudio (juce::InputStream&, const juce::String& fileName, double atBeat = 0.0, te::AudioTrack* into = nullptr);
+    juce::String lastImportError() const { return lastImportError_; }
+    /** 악기 없이 오디오 클립을 담는 트랙인지. */
+    bool isAudioTrack (te::AudioTrack&) const;
+    juce::File audioFolder() const;
 
     //==============================================================================
     // 클립 (위치·길이는 전부 박 단위)
     te::MidiClip* createClip (te::AudioTrack&, double startBeat, double lengthBeats);
     void moveClip (te::Clip&, double startBeat, te::AudioTrack* targetTrack);
     void resizeClip (te::Clip&, double lengthBeats);
-    te::MidiClip* duplicateClip (te::MidiClip&);
+    te::Clip* duplicateClip (te::Clip&);
+    te::MidiClip* duplicateClip (te::MidiClip& c) { return dynamic_cast<te::MidiClip*> (duplicateClip (static_cast<te::Clip&> (c))); }
     void deleteClip (te::Clip&);
     /** 클립을 그 박에서 둘로 나눈다. 뒤쪽 새 클립을 돌려준다. */
     te::Clip* splitClip (te::Clip&, double beat);
+
+    /** 클립 복사: 내용을 앱 안 클립보드에 담는다 (원본을 지워도 붙여넣을 수 있게 상태를 통째로). */
+    void copyClips (const std::vector<te::Clip*>&);
+    bool hasClipboard() const { return ! clipboard_.empty(); }
+    /** 클립보드 클립들을 targetTrack(첫 클립 기준, 나머지는 원래 트랙 간격대로)의 atBeat에 붙인다. 붙인 클립들. */
+    std::vector<te::Clip*> pasteClips (te::AudioTrack& targetTrack, double atBeat);
+    /** 트랙 순서를 위(-1)·아래(+1)로 옮긴다. */
+    void moveTrack (te::AudioTrack&, int delta);
+    /** 클립 이름 바꾸기. */
+    void setClipName (te::Clip&, const juce::String&);
+    /** 트랙을 바로 아래에 복제한다 (악기·이펙트·설정·클립 전부). */
+    te::AudioTrack* duplicateTrack (te::AudioTrack&);
 
     /** 여러 동작을 되돌리기 한 번으로 묶는다. */
     void batch (const char* name, const std::function<void()>& fn);
@@ -171,6 +201,30 @@ public:
     double secondsToBeats (double s) const { return edit_->tempoSequence.toBeats (te::TimePosition::fromSeconds (s)).inBeats(); }
 
     //==============================================================================
+    // MIDI 녹음: 화면 건반과 외부 MIDI 건반으로 친 것을 선택한 트랙에 새 클립으로 남긴다.
+    // 루프가 켜져 있으면 돌 때마다 같은 구간에 겹쳐 쌓는다 (오버더브). 녹음 한 번 = 되돌리기 한 번.
+    struct RecordedNote
+    {
+        double startBeat = 0, lengthBeats = 0;
+        int pitch = 60, velocity = 100;
+    };
+
+    bool isRecording() const { return recording_; }
+    /** 선택한 트랙에 녹음을 시작한다. 재생 중이 아니면 재생도 시작한다. 트랙이 없으면 false. */
+    bool startRecording();
+    /** 녹음을 멈추고 친 노트를 클립으로 만든다 (재생은 그대로). 만든 클립, 친 게 없으면 nullptr. */
+    te::MidiClip* stopRecording();
+    void toggleRecording() { if (recording_) stopRecording(); else startRecording(); }
+    te::AudioTrack* recordingTrack() const;
+    double recordingStartBeat() const { return recStartBeat_; }
+    /** 지금까지 친 노트 (아직 누르고 있는 건 지금 위치까지). 녹음 중 화면 표시용. */
+    std::vector<RecordedNote> recordedSoFar() const;
+    /** 녹음 중인 지금 위치(박, 루프 안으로 접은 값). */
+    double recordingNowBeat() const;
+    /** 시험용: 시간(ms, Time::getMillisecondCounterHiRes 기준)을 직접 주고 이벤트를 넣는다. */
+    void recordEventAt (double timeMs, int pitch, int velocity, bool noteOn);
+
+    //==============================================================================
     // 미리듣기 (선택된 트랙으로 보낸다)
     void previewNoteOn (int pitch, int velocity = 100);
     void previewNoteOff (int pitch);
@@ -193,7 +247,9 @@ private:
     void newTransaction (const char* name);
     void removeInstruments (te::AudioTrack&);
     te::Plugin::Ptr createExternal (const juce::PluginDescription&);
-    juce::String lastPluginError_;
+    juce::String lastPluginError_, lastImportError_;
+    struct ClipboardItem { juce::ValueTree state; double relStart = 0; int trackOffset = 0; };
+    std::vector<ClipboardItem> clipboard_;
     int batchDepth_ = 0;
 
     static std::unique_ptr<te::UIBehaviour> makeUIBehaviour();
@@ -205,6 +261,27 @@ private:
     juce::Array<int> heldPreviewNotes_;
     juce::ListenerList<Listener> listeners_;
     int lastMidiDeviceCount_ = -1;
+
+    // 녹음
+    struct RecEvent { double timeMs; int pitch, velocity; bool on; };
+    struct MidiRecordListener : juce::MidiKeyboardState::Listener
+    {
+        explicit MidiRecordListener (Session& s) : session (s) {}
+        void handleNoteOn (juce::MidiKeyboardState*, int, int note, float vel) override
+        { session.recordEventAt (juce::Time::getMillisecondCounterHiRes(), note, juce::jlimit (1, 127, juce::roundToInt (vel * 127.0f)), true); }
+        void handleNoteOff (juce::MidiKeyboardState*, int, int note, float) override
+        { session.recordEventAt (juce::Time::getMillisecondCounterHiRes(), note, 0, false); }
+        Session& session;
+    };
+    double beatAtTime (double timeMs) const;
+    bool recording_ = false, recWrapped_ = false;
+    te::EditItemID recTrackId_;
+    double recStartBeat_ = 0, recStartMs_ = 0, recBpm_ = 120, recLoopStart_ = 0, recLoopEnd_ = 0;
+    bool recLoop_ = false;
+    std::vector<RecEvent> recEvents_;
+    juce::CriticalSection recLock_;
+    MidiRecordListener midiRecordListener_ { *this };
+    std::vector<std::shared_ptr<te::MidiInputDevice>> recDevices_;
 
     struct MeterClient
     {

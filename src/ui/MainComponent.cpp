@@ -52,6 +52,19 @@ MainComponent::MainComponent (Session& s)
     };
     plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
     controlBar_.onSettings = [this] { showSettingsMenu(); };
+    tracks_.arrange().onImportAudio = [this]
+    {
+        transfer_.importAudio (session_.positionBeats(), [this] (bool ok, const juce::String& m) { report (ok, m); });
+    };
+    tracks_.arrange().onImportMidi = [this]
+    {
+        transfer_.importMidi (0.0, [this] (bool ok, const juce::String& m) { report (ok, m); });
+    };
+    tracks_.arrange().onExportClipMidi = [this]
+    {
+        if (auto* clip = session_.selectedClip())
+            transfer_.exportMidi (clip, [this] (bool ok, const juce::String& m) { report (ok, m); });
+    };
     projects_.onClose = [this]
     {
         projects_.setVisible (false);
@@ -87,6 +100,12 @@ bool MainComponent::perform (Action action)
     {
         case Action::togglePlay:      session_.togglePlay(); return true;
         case Action::stopAndRewind:   session_.stopAndRewind(); return true;
+        case Action::toggleRecord:
+            if (! session_.isRecording() && session_.selectedTrack() == nullptr && ! session_.tracks().isEmpty())
+                session_.select (session_.tracks().getFirst(), nullptr);
+            session_.toggleRecording();
+            tracks_.repaint();
+            return true;
         case Action::toggleLoop:      session_.setLoopEnabled (! session_.loopEnabled()); tracks_.repaint(); return true;
         case Action::toggleMetronome: session_.setMetronomeEnabled (! session_.metronomeEnabled()); return true;
         case Action::save:            session_.save(); return true;
@@ -188,6 +207,14 @@ void MainComponent::showOverlay (std::unique_ptr<juce::Component> c)
                                                                         { if (safe) safe->showOverlay (nullptr); }); };
     }
     updateCovering();
+}
+
+void MainComponent::report (bool ok, const juce::String& message)
+{
+    // 잘 됐으면 결과가 화면에 보이므로 조용히, 안 됐을 때만 알린다
+    tracks_.repaint();
+    if (! ok)
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "PocketDAW", message);
 }
 
 void MainComponent::showSettingsMenu()
@@ -313,14 +340,17 @@ int MainComponent::sideWidth() const
         return 0;
 
     // 폰 세로처럼 좁으면 트랙 위를 덮고, 넓으면 옆에 붙인다.
-    return getWidth() < 700 ? getWidth() : juce::jlimit (260, 320, getWidth() / 4);
+    return getWidth() < 700 ? middleArea().getWidth() : juce::jlimit (260, 320, getWidth() / 4);
 }
 
 juce::Rectangle<int> MainComponent::middleArea() const
 {
     auto r = getLocalBounds();
     r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight()));
-    r.removeFromBottom (ViewBar::heightFor (getHeight()));
+    if (railMode())
+        r.removeFromLeft (ViewBar::railWidth);
+    else
+        r.removeFromBottom (ViewBar::heightFor (getHeight()));
     return r;
 }
 
@@ -346,7 +376,8 @@ void MainComponent::resized()
 {
     auto r = getLocalBounds();
     controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));
-    viewBar_.setBounds (r.removeFromBottom (ViewBar::heightFor (getHeight())));
+    viewBar_.setVertical (railMode());
+    viewBar_.setBounds (railMode() ? r.removeFromLeft (ViewBar::railWidth) : r.removeFromBottom (ViewBar::heightFor (getHeight())));
     projects_.setBounds (getLocalBounds());
     if (overlay_ != nullptr)
         overlay_->setBounds (getLocalBounds());

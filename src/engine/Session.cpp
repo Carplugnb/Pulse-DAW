@@ -84,6 +84,8 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
 Session::~Session()
 {
     stopTimer();
+    if (recording_)
+        stopRecording();
     if (hasUnsavedChanges())
         save();
 
@@ -133,6 +135,8 @@ void Session::clearMeters()
 
 void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& file)
 {
+    if (recording_ && edit_ != nullptr)
+        stopRecording(); // 지금 프로젝트에 남기고 바꾼다
     allPreviewNotesOff();
     clearMeters();
 
@@ -600,6 +604,9 @@ void Session::setProgram (te::Plugin& p, int index)
 
 juce::String Session::instrumentLabel (te::AudioTrack& track) const
 {
+    if (isAudioTrack (track))
+        return "Audio";
+
     if (auto preset = presetOf (track); preset && synthOf (track) != nullptr)
         return presetName (*preset);
 
@@ -796,13 +803,18 @@ te::AudioTrack* Session::selectedTrack() const
 
 te::MidiClip* Session::selectedClip() const
 {
+    return dynamic_cast<te::MidiClip*> (selectedAnyClip());
+}
+
+te::Clip* Session::selectedAnyClip() const
+{
     if (selectedClipId_.isInvalid())
         return nullptr;
 
-    return dynamic_cast<te::MidiClip*> (te::findClipForID (*edit_, selectedClipId_));
+    return te::findClipForID (*edit_, selectedClipId_);
 }
 
-void Session::select (te::AudioTrack* track, te::MidiClip* clip)
+void Session::select (te::AudioTrack* track, te::Clip* clip)
 {
     if (clip != nullptr)
         if (auto* owner = dynamic_cast<te::AudioTrack*> (clip->getTrack()))
@@ -909,8 +921,8 @@ void Session::moveClip (te::Clip& clip, double startBeat, te::AudioTrack* target
 
     clip.setStart (te::TimePosition::fromSeconds (beatsToSeconds (juce::jmax (0.0, startBeat))), false, true);
 
-    if (auto* midi = dynamic_cast<te::MidiClip*> (&clip); midi != nullptr && midi->itemID == selectedClipId_)
-        select (dynamic_cast<te::AudioTrack*> (clip.getTrack()), midi);
+    if (clip.itemID == selectedClipId_)
+        select (dynamic_cast<te::AudioTrack*> (clip.getTrack()), &clip);
 }
 
 void Session::resizeClip (te::Clip& clip, double lengthBeats)
@@ -922,19 +934,18 @@ void Session::resizeClip (te::Clip& clip, double lengthBeats)
     clip.setLength (te::TimeDuration::fromSeconds (beatsToSeconds (end) - beatsToSeconds (start)), true);
 }
 
-te::MidiClip* Session::duplicateClip (te::MidiClip& clip)
+te::Clip* Session::duplicateClip (te::Clip& clip)
 {
     newTransaction ("Duplicate clip");
 
     const auto end = clipStartBeat (clip) + clipLengthBeats (clip);
     auto copy = te::duplicateClip (clip);
-    auto* midiCopy = dynamic_cast<te::MidiClip*> (copy.get());
-    if (midiCopy == nullptr)
+    if (copy == nullptr)
         return nullptr;
 
-    midiCopy->setStart (te::TimePosition::fromSeconds (beatsToSeconds (end)), false, true);
-    select (dynamic_cast<te::AudioTrack*> (midiCopy->getTrack()), midiCopy);
-    return midiCopy;
+    copy->setStart (te::TimePosition::fromSeconds (beatsToSeconds (end)), false, true);
+    select (dynamic_cast<te::AudioTrack*> (copy->getTrack()), copy.get());
+    return copy.get();
 }
 
 void Session::deleteClip (te::Clip& clip)
@@ -967,13 +978,22 @@ void Session::togglePlay()
     auto& transport = edit_->getTransport();
 
     if (transport.isPlaying())
+    {
+        if (recording_)
+            stopRecording();
         transport.stop (false, false);
+    }
     else
+    {
         transport.play (false);
+    }
 }
 
 void Session::stopAndRewind()
 {
+    if (recording_)
+        stopRecording();
+
     auto& transport = edit_->getTransport();
     transport.stop (false, false);
     transport.setPosition (te::TimePosition::fromSeconds (beatsToSeconds (loopEnabled() ? loopStartBeat() : 0.0)));
@@ -1053,9 +1073,191 @@ void Session::setMetronomeEnabled (bool on)
 }
 
 //==============================================================================
+//==============================================================================
+// MIDI 녹음
+//
+// 오디오 장치·MIDI 스레드와 상관없이 같은 시계(Time::getMillisecondCounterHiRes)로 이벤트 시각을 재고,
+// 녹음을 시작한 순간의 (시각, 박)에서 템포로 박을 계산한다. 루프가 켜져 있으면 루프 끝을 넘으면 처음으로 접는다.
+// (템포는 하나뿐이므로 이 계산이 재생 위치와 같다. 오디오 시계와 시스템 시계의 차이는 몇 분 동안 1ms 안쪽.)
+
+bool Session::startRecording()
+{
+    auto* track = selectedTrack();
+    if (track == nullptr || recording_ || isAudioTrack (*track)) // 오디오 트랙에는 MIDI를 녹음하지 않는다
+        return false;
+
+    {
+        const juce::ScopedLock sl (recLock_);
+        recEvents_.clear();
+        recTrackId_ = track->itemID;
+        recBpm_ = bpm();
+        recLoop_ = loopEnabled() && loopEndBeat() - loopStartBeat() > 0.25;
+        recLoopStart_ = loopStartBeat();
+        recLoopEnd_ = loopEndBeat();
+        recWrapped_ = false;
+
+        // 루프 녹음인데 재생 위치가 루프 밖이면 루프 처음부터
+        if (recLoop_ && ! isPlaying() && (positionBeats() < recLoopStart_ || positionBeats() >= recLoopEnd_))
+            seek (recLoopStart_);
+
+        recStartBeat_ = positionBeats();
+        recStartMs_ = juce::Time::getMillisecondCounterHiRes();
+        recording_ = true;
+    }
+
+    // 외부 MIDI 건반: 장치마다 건반 상태를 듣는다 (녹음하는 동안만, 장치를 붙잡아 둔다)
+    recDevices_ = engine_.getDeviceManager().getMidiInDevices();
+    for (auto& d : recDevices_)
+        if (d != nullptr)
+            d->keyboardState.addListener (&midiRecordListener_);
+
+    if (! isPlaying())
+        edit_->getTransport().play (false);
+
+    for (auto* l : listeners_.getListeners()) l->selectionChanged(); // 화면이 녹음 표시를 하도록
+    return true;
+}
+
+double Session::beatAtTime (double timeMs) const
+{
+    auto beat = recStartBeat_ + (timeMs - recStartMs_) / 1000.0 * recBpm_ / 60.0;
+    if (recLoop_ && beat >= recLoopEnd_)
+    {
+        // fmod 대신 floor: x86의 x87 상태에 기대지 않게
+        const auto len = recLoopEnd_ - recLoopStart_;
+        const auto over = beat - recLoopEnd_;
+        beat = recLoopStart_ + (over - len * std::floor (over / len));
+    }
+    return juce::jmax (0.0, beat);
+}
+
+double Session::recordingNowBeat() const
+{
+    return beatAtTime (juce::Time::getMillisecondCounterHiRes());
+}
+
+void Session::recordEventAt (double timeMs, int pitch, int velocity, bool noteOn)
+{
+    const juce::ScopedLock sl (recLock_);
+    if (! recording_)
+        return;
+
+    recEvents_.push_back ({ timeMs, juce::jlimit (0, 127, pitch), velocity, noteOn });
+    if (recLoop_ && recStartBeat_ + (timeMs - recStartMs_) / 1000.0 * recBpm_ / 60.0 >= recLoopEnd_)
+        recWrapped_ = true;
+}
+
+te::AudioTrack* Session::recordingTrack() const
+{
+    return dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, recTrackId_));
+}
+
+std::vector<Session::RecordedNote> Session::recordedSoFar() const
+{
+    std::vector<RecEvent> events;
+    double nowMs = 0;
+    {
+        const juce::ScopedLock sl (recLock_);
+        events = recEvents_;
+        nowMs = juce::Time::getMillisecondCounterHiRes();
+    }
+
+    // 노트 켬·끔을 짝지어 (박 단위) 노트로. 루프를 넘어간 노트는 루프 끝에서 자른다.
+    std::vector<RecordedNote> notes;
+    std::map<int, std::pair<double, int>> held; // pitch -> (시작 시각, 세기)
+    const auto finish = [&] (int pitch, double onMs, int vel, double offMs)
+    {
+        const auto start = beatAtTime (onMs);
+        auto length = (offMs - onMs) / 1000.0 * recBpm_ / 60.0;
+        if (recLoop_ && start + length > recLoopEnd_)
+            length = recLoopEnd_ - start;
+        notes.push_back ({ start, juce::jmax (1.0 / 64.0, length), pitch, vel });
+    };
+
+    for (const auto& e : events)
+    {
+        if (e.on && e.velocity > 0)
+        {
+            if (auto it = held.find (e.pitch); it != held.end())
+                finish (e.pitch, it->second.first, it->second.second, e.timeMs);
+            held[e.pitch] = { e.timeMs, e.velocity };
+        }
+        else if (auto it = held.find (e.pitch); it != held.end())
+        {
+            finish (e.pitch, it->second.first, it->second.second, e.timeMs);
+            held.erase (it);
+        }
+    }
+    for (const auto& [pitch, h] : held)
+        finish (pitch, h.first, h.second, nowMs);
+
+    return notes;
+}
+
+te::MidiClip* Session::stopRecording()
+{
+    if (! recording_)
+        return nullptr;
+
+    const auto notes = recordedSoFar();
+    const auto endBeat = recordingNowBeat();
+    const auto unwrappedEnd = recStartBeat_ + (juce::Time::getMillisecondCounterHiRes() - recStartMs_) / 1000.0 * recBpm_ / 60.0;
+    {
+        const juce::ScopedLock sl (recLock_);
+        recording_ = false;
+        recEvents_.clear();
+    }
+    for (auto& d : recDevices_)
+        if (d != nullptr)
+            d->keyboardState.removeListener (&midiRecordListener_);
+    recDevices_.clear();
+
+    auto* track = recordingTrack();
+    te::MidiClip* clip = nullptr;
+    if (track != nullptr && ! notes.empty())
+    {
+        constexpr double beatsPerBar = 4.0;
+        double from = std::floor (recStartBeat_ / beatsPerBar) * beatsPerBar;
+        double to = std::ceil (juce::jmax (endBeat, recStartBeat_ + 0.01) / beatsPerBar) * beatsPerBar;
+        for (const auto& n : notes)
+        {
+            from = juce::jmin (from, std::floor (n.startBeat / beatsPerBar) * beatsPerBar);
+            to = juce::jmax (to, std::ceil ((n.startBeat + n.lengthBeats) / beatsPerBar) * beatsPerBar);
+        }
+        if (recLoop_ && (recWrapped_ || unwrappedEnd >= recLoopEnd_))
+        {
+            from = juce::jmin (from, recLoopStart_);
+            to = juce::jmax (recLoopEnd_, juce::jmin (to, recLoopEnd_));
+        }
+        to = juce::jmax (to, from + beatsPerBar);
+
+        batch ("Record", [&]
+        {
+            const te::TimeRange range (te::TimePosition::fromSeconds (beatsToSeconds (from)), te::TimePosition::fromSeconds (beatsToSeconds (to)));
+            auto c = track->insertMIDIClip (track->getName(), range, nullptr);
+            if (c == nullptr)
+                return;
+            auto& seq = c->getSequence();
+            for (const auto& n : notes)
+                if (n.startBeat >= from && n.startBeat < to)
+                    seq.addNote (n.pitch, beatPos (n.startBeat - from), beatLen (juce::jmin (n.lengthBeats, to - n.startBeat)),
+                                 n.velocity, 0, &undoManager());
+            clip = c.get();
+        });
+    }
+
+    if (clip != nullptr)
+        select (track, clip);
+    else
+        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+
+    return clip;
+}
+
 void Session::previewNoteOn (int pitch, int velocity)
 {
     pitch = juce::jlimit (0, 127, pitch);
+    recordEventAt (juce::Time::getMillisecondCounterHiRes(), pitch, juce::jlimit (1, 127, velocity), true);
     if (auto* t = selectedTrack())
     {
         t->injectLiveMidiMessage (juce::MidiMessage::noteOn (1, pitch, (juce::uint8) juce::jlimit (1, 127, velocity)), previewSource_);
@@ -1066,6 +1268,7 @@ void Session::previewNoteOn (int pitch, int velocity)
 void Session::previewNoteOff (int pitch)
 {
     pitch = juce::jlimit (0, 127, pitch);
+    recordEventAt (juce::Time::getMillisecondCounterHiRes(), pitch, 0, false);
     if (auto* t = selectedTrack())
         t->injectLiveMidiMessage (juce::MidiMessage::noteOff (1, pitch), previewSource_);
 

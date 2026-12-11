@@ -540,7 +540,7 @@ public:
         g.drawText (juce::String::fromUTF8 ("볼륨"), volume_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
         g.drawText (juce::String::fromUTF8 ("팬"), pan_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
 
-        auto* clip = session_.selectedClip();
+        auto* clip = session_.selectedAnyClip();
         auto info = clipInfo_;
         g.setFont (theme::font (14.0f, true));
         if (clip != nullptr)
@@ -548,10 +548,13 @@ public:
             g.drawText (clip->getName(), info.removeFromTop (22), juce::Justification::centredLeft, true);
             g.setFont (theme::small (11.0f));
             g.setColour (theme::textDim);
-            g.drawText ("BAR " + juce::String (session_.clipStartBeat (*clip) / 4.0 + 1.0, 2) + "  LEN "
-                            + juce::String (session_.clipLengthBeats (*clip) / 4.0, 2) + " BAR  NOTES "
-                            + juce::String (clip->getSequence().getNumNotes()),
-                        info, juce::Justification::centredLeft, true);
+            juce::String detail = "BAR " + juce::String (session_.clipStartBeat (*clip) / 4.0 + 1.0, 2) + "  LEN "
+                                  + juce::String (session_.clipLengthBeats (*clip) / 4.0, 2) + " BAR  ";
+            if (auto* midi = dynamic_cast<te::MidiClip*> (clip))
+                detail << "NOTES " << midi->getSequence().getNumNotes();
+            else if (auto* audio = dynamic_cast<te::AudioClipBase*> (clip))
+                detail << "AUDIO  " << juce::String (audio->getGainDB(), 1) << " dB";
+            g.drawText (detail, info, juce::Justification::centredLeft, true);
         }
         else
         {
@@ -561,7 +564,7 @@ public:
         }
         g.setColour (theme::text);
         g.setFont (theme::font (12.5f));
-        g.drawText (juce::String::fromUTF8 ("음 옮기기"), transposeLabel_, juce::Justification::centredLeft);
+        g.drawText (isAudioClip() ? juce::String::fromUTF8 ("게인 (dB)") : juce::String::fromUTF8 ("음 옮기기"), transposeLabel_, juce::Justification::centredLeft);
         g.drawText (juce::String::fromUTF8 ("길이"), lengthLabel_, juce::Justification::centredLeft);
     }
 
@@ -612,6 +615,16 @@ public:
     juce::TextEditor& trackNameEditor() { return trackName_; }
     void transposeClip (int semitones)
     {
+        // 오디오 클립이면 같은 단추가 게인(-6, -1, +1, +6 dB)
+        if (auto* audio = dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()))
+        {
+            const auto delta = semitones == 12 ? 6.0f : semitones == -12 ? -6.0f : (float) semitones;
+            session_.undoManager().beginNewTransaction ("Clip gain");
+            audio->setGainDB (juce::jlimit (-60.0f, 24.0f, audio->getGainDB() + delta));
+            repaint();
+            return;
+        }
+
         auto* clip = session_.selectedClip();
         if (clip == nullptr)
             return;
@@ -630,9 +643,11 @@ private:
             session_.setTrackName (*t, trackName_.getText());
     }
 
+    bool isAudioClip() const { return dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()) != nullptr; }
+
     void resizeClip (double delta)
     {
-        if (auto* clip = session_.selectedClip())
+        if (auto* clip = session_.selectedAnyClip())
             session_.resizeClip (*clip, juce::jmax (4.0, session_.clipLengthBeats (*clip) + delta));
         repaint();
     }
@@ -649,13 +664,42 @@ private:
                 volume_.setValue (session_.volumeDb (*t), juce::dontSendNotification);
             if (! pan_.isMouseButtonDown())
                 pan_.setValue (session_.pan (*t), juce::dontSendNotification);
-            volume_.setColour (juce::Slider::trackColourId, t->getColour());
+            if (volume_.findColour (juce::Slider::trackColourId) != t->getColour())
+                volume_.setColour (juce::Slider::trackColourId, t->getColour());
         }
 
-        const auto hasClip = session_.selectedClip() != nullptr;
+        auto* clip = session_.selectedAnyClip();
+        const auto hasClip = clip != nullptr;
         for (auto* b : { &octDown_, &semiDown_, &semiUp_, &octUp_, &shorter_, &longer_ })
             b->setEnabled (hasClip);
-        repaint();
+
+        const auto audio = isAudioClip();
+        const char* labels[] = { "-12", "-1", "+1", "+12" };
+        const char* gains[] = { "-6", "-1", "+1", "+6" };
+        int i = 0;
+        for (auto* b : { &octDown_, &semiDown_, &semiUp_, &octUp_ })
+        {
+            const juce::String text (audio ? gains[i] : labels[i]);
+            if (b->getButtonText() != text)
+                b->setButtonText (text);
+            ++i;
+        }
+
+        // 주기적으로 불리므로 보이는 내용이 바뀐 때만 다시 그린다
+        juce::String state;
+        if (clip != nullptr)
+        {
+            state << clip->getName() << session_.clipStartBeat (*clip) << session_.clipLengthBeats (*clip);
+            if (auto* midi = dynamic_cast<te::MidiClip*> (clip))
+                state << midi->getSequence().getNumNotes();
+            else if (auto* a = dynamic_cast<te::AudioClipBase*> (clip))
+                state << a->getGainDB();
+        }
+        if (state != lastState_)
+        {
+            lastState_ = state;
+            repaint();
+        }
     }
 
     void selectionChanged() override { refresh(); }
@@ -670,6 +714,7 @@ private:
     juce::TextButton octDown_ { "-12" }, semiDown_ { "-1" }, semiUp_ { "+1" }, octUp_ { "+12" };
     juce::TextButton shorter_ { juce::String::fromUTF8 ("- 1마디") }, longer_ { juce::String::fromUTF8 ("+ 1마디") };
     juce::Rectangle<int> trackLabel_, clipLabel_, clipInfo_, transposeLabel_, lengthLabel_;
+    juce::String lastState_ = "-";
 };
 
 } // namespace pd

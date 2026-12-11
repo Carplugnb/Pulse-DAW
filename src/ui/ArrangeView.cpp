@@ -191,7 +191,7 @@ void TrackHeader::pointerUp (const PointerEvent& ev)
     if (tr == nullptr || scrolled_)
         return;
 
-    auto* clip = session_.selectedClip();
+    auto* clip = session_.selectedAnyClip();
     session_.select (tr, clip != nullptr && clip->getTrack() == tr ? clip : nullptr);
 
     if (ev.clicks >= 2)
@@ -241,7 +241,24 @@ void TrackHeader::showMenu()
     juce::PopupMenu m;
     m.addSectionHeader (tr->getName());
     m.addItem (u8 ("이름 바꾸기"), [this] { name_.showEditor(); });
-    m.addSubMenu (u8 ("악기"), presets);
+    if (! session_.isAudioTrack (*tr))
+        m.addSubMenu (u8 ("악기"), presets);
+    const auto index = session_.tracks().indexOf (tr);
+    m.addItem (u8 ("위로 옮기기"), index > 0, false, [&session = session_, id = id_]
+    {
+        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+            session.moveTrack (*t, -1);
+    });
+    m.addItem (u8 ("아래로 옮기기"), index < session_.tracks().size() - 1, false, [&session = session_, id = id_]
+    {
+        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+            session.moveTrack (*t, 1);
+    });
+    m.addItem (u8 ("트랙 복제"), [&session = session_, id = id_]
+    {
+        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+            session.duplicateTrack (*t);
+    });
     m.addSeparator();
 
     // 삭제하면 이 헤더도 곧 없어지므로 필요한 것만 복사해서 넘긴다.
@@ -378,7 +395,7 @@ ArrangeView::Hit ArrangeView::hitTest (juce::Point<float> p, PointerKind kind) c
 std::vector<te::Clip*> ArrangeView::selectedClips() const
 {
     std::vector<te::Clip*> result;
-    if (auto* primary = session_.selectedClip())
+    if (auto* primary = session_.selectedAnyClip())
         result.push_back (primary);
 
     for (const auto& id : extraSelection_)
@@ -391,13 +408,13 @@ std::vector<te::Clip*> ArrangeView::selectedClips() const
 
 bool ArrangeView::isSelected (const te::Clip* c) const
 {
-    return c != nullptr && (c == session_.selectedClip() || extraSelection_.count (c->itemID) > 0);
+    return c != nullptr && (c == session_.selectedAnyClip() || extraSelection_.count (c->itemID) > 0);
 }
 
 bool ArrangeView::perform (Action action)
 {
     const auto clips = selectedClips();
-    auto* clip = session_.selectedClip();
+    auto* clip = session_.selectedAnyClip();
     const auto allTracks = session_.tracks();
 
     switch (action)
@@ -424,6 +441,31 @@ bool ArrangeView::perform (Action action)
             extraSelection_.clear();
             ++editCount_;
             return clip != nullptr;
+
+        case Action::copy:
+        case Action::cut:
+            if (clips.empty())
+                return false;
+            session_.copyClips (clips);
+            if (action == Action::cut)
+                perform (Action::deleteSelection);
+            return true;
+
+        case Action::paste:
+        {
+            auto* target = session_.selectedTrack();
+            if (! session_.hasClipboard() || target == nullptr)
+                return false;
+            // Logic처럼 재생 위치(스냅)에 붙인다
+            const auto at = std::round (session_.positionBeats() / snapGrid()) * snapGrid();
+            const auto pasted = session_.pasteClips (*target, at);
+            extraSelection_.clear();
+            for (auto* c : pasted)
+                extraSelection_.insert (c->itemID);
+            ++editCount_;
+            repaint();
+            return ! pasted.empty();
+        }
 
         case Action::selectAll:
             extraSelection_.clear();
@@ -499,18 +541,16 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
 
     if (hit.clip != nullptr)
     {
-        auto* midi = dynamic_cast<te::MidiClip*> (hit.clip);
-
         // Select: 여러 클립 골랐다 풀기
         if (selectMode)
         {
-            if (isSelected (hit.clip) && session_.selectedClip() != hit.clip)
+            if (isSelected (hit.clip) && session_.selectedAnyClip() != hit.clip)
                 extraSelection_.erase (hit.clip->itemID);
             else if (! isSelected (hit.clip))
             {
-                if (auto* primary = session_.selectedClip())
+                if (auto* primary = session_.selectedAnyClip())
                     extraSelection_.insert (primary->itemID);
-                session_.select (hit.track, midi);
+                session_.select (hit.track, hit.clip);
             }
             drag_ = Drag::done;
             repaint();
@@ -530,9 +570,9 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
 
         if (! isSelected (hit.clip))
             extraSelection_.clear();
-        session_.select (hit.track, midi);
+        session_.select (hit.track, hit.clip);
 
-        if (ev.clicks >= 2)
+        if (ev.clicks >= 2 && dynamic_cast<te::MidiClip*> (hit.clip) != nullptr)
         {
             drag_ = Drag::done; // 떼는 순간 선택이 풀리지 않게
             if (onOpenEditor != nullptr)
@@ -664,8 +704,7 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
                             continue;
 
                         if (copy)
-                            if (auto* midi = dynamic_cast<te::MidiClip*> (c))
-                                c = session_.duplicateClip (*midi);
+                            c = session_.duplicateClip (*c);
 
                         if (c != nullptr)
                             session_.moveClip (*c, o.start + ghostDeltaBeats_, allTracks[o.track + ghostDeltaTracks_]);
@@ -735,16 +774,21 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
 
     if (hit.clip != nullptr)
     {
-        auto* midi = dynamic_cast<te::MidiClip*> (hit.clip);
-        session_.select (hit.track, midi);
+        const auto isMidi = dynamic_cast<te::MidiClip*> (hit.clip) != nullptr;
+        session_.select (hit.track, hit.clip);
         const auto id = hit.clip->itemID;
 
-        m.addItem (u8 ("에디터에서 열기"), [this] { if (onOpenEditor) onOpenEditor(); });
+        if (isMidi)
+            m.addItem (u8 ("에디터에서 열기"), [this] { if (onOpenEditor) onOpenEditor(); });
         m.addItem (u8 ("복제"), [this, id]
         {
-            if (auto* c = dynamic_cast<te::MidiClip*> (te::findClipForID (session_.edit(), id)))
+            if (auto* c = te::findClipForID (session_.edit(), id))
                 session_.duplicateClip (*c);
         });
+        m.addItem (u8 ("복사"), [this] { perform (Action::copy); });
+        m.addItem (u8 ("이름 바꾸기…"), [this, id] { renameClip (id); });
+        if (isMidi)
+            m.addItem (u8 ("MIDI 파일로 내보내기…"), [this] { if (onExportClipMidi) onExportClipMidi(); });
         m.addSeparator();
         m.addItem (u8 ("삭제"), [this, id]
         {
@@ -815,7 +859,10 @@ void ArrangeView::showAddTrackMenu()
             trackAdded();
         });
     }
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
+    m.addSectionHeader (u8 ("파일에서"));
+    m.addItem (u8 ("오디오 파일 가져오기…"), [this] { if (onImportAudio) onImportAudio(); });
+    m.addItem (u8 ("MIDI 파일 가져오기…"), [this] { if (onImportMidi) onImportMidi(); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
                          .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (8, 4, 40, 1))));
 }
 
@@ -885,6 +932,23 @@ void ArrangeView::timerCallback()
         else
             repaintPlayheadStrip (oldX, beatToX (pos));
     }
+
+    // 녹음 중이면 녹음하는 트랙 줄만 다시 그린다 (빨간 리전이 자란다)
+    if (session_.isRecording())
+    {
+        if (auto* rt = session_.recordingTrack())
+        {
+            const auto index = session_.tracks().indexOf (rt);
+            if (index >= 0)
+                repaint (juce::Rectangle<float> (lanesLeft(), trackTop (index), (float) getWidth() - lanesLeft(), (float) trackHeight_).toNearestInt());
+        }
+        wasRecording_ = true;
+    }
+    else if (wasRecording_)
+    {
+        wasRecording_ = false;
+        repaint();
+    }
 }
 
 void ArrangeView::repaintPlayheadStrip (float oldX, float newX)
@@ -901,6 +965,42 @@ void ArrangeView::repaintPlayheadStrip (float oldX, float newX)
         repaint (a);
         repaint (b);
     }
+}
+
+void ArrangeView::renameClip (te::EditItemID id)
+{
+    auto* clip = te::findClipForID (session_.edit(), id);
+    if (clip == nullptr)
+        return;
+
+    auto* w = new juce::AlertWindow (u8 ("클립 이름"), {}, juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("name", clip->getName());
+    w->addButton (u8 ("바꾸기"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton (u8 ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, id] (int result)
+    {
+        if (result == 1)
+            if (auto* c = te::findClipForID (session_.edit(), id))
+                session_.setClipName (*c, w->getTextEditorContents ("name"));
+        repaint();
+    }), true);
+}
+
+juce::AudioThumbnail* ArrangeView::thumbnailFor (const juce::File& file) const
+{
+    if (! file.existsAsFile())
+        return nullptr;
+
+    auto& t = thumbs_[file.getFullPathName()];
+    if (t == nullptr)
+    {
+        if (thumbFormats_.getNumKnownFormats() == 0)
+            thumbFormats_.registerBasicFormats();
+        t = std::make_unique<juce::AudioThumbnail> (512, thumbFormats_, thumbCache_);
+        t->addChangeListener (const_cast<ArrangeView*> (this));
+        t->setSource (new juce::FileInputSource (file));
+    }
+    return t.get();
 }
 
 //==============================================================================
@@ -927,6 +1027,27 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
             g.setColour (juce::Colours::black.withAlpha (0.85f));
             g.setFont (theme::font (juce::jmin (12.5f, titleHeight - 3.0f), true));
             g.drawText (c.getName(), b.withHeight (titleHeight + 2.0f).reduced (7.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
+        }
+
+        // 오디오 리전: 파형 (Logic처럼 리전 색 위에 어두운 파형)
+        if (auto* wave = dynamic_cast<const te::WaveAudioClip*> (&c))
+        {
+            const auto file = const_cast<te::WaveAudioClip*> (wave)->getAudioFile().getFile();
+            if (auto* thumb = thumbnailFor (file))
+            {
+                const auto area = b.withTrimmedTop (titleHeight + 2.0f).reduced (1.0f, 2.0f);
+                const auto pos = c.getPosition();
+                const auto offset = pos.getOffset().inSeconds();
+                const auto length = pos.getLength().inSeconds();
+                g.setColour (juce::Colours::black.withAlpha (0.6f));
+                if (thumb->getTotalLength() > 0.0)
+                    thumb->drawChannels (g, area.toNearestInt(), offset, offset + length, 1.0f);
+                else
+                {
+                    g.setFont (theme::small (11.0f));
+                    g.drawText (u8 ("파형 읽는 중…"), area.toNearestInt(), juce::Justification::centred);
+                }
+            }
         }
 
         // 노트 미리보기
@@ -1039,6 +1160,46 @@ void ArrangeView::paint (juce::Graphics& g)
                           isSelected (c) && ! dragging);
             }
         }
+
+        // 녹음 중: 녹음하는 트랙에 빨간 리전과 지금까지 친 노트 (Logic처럼)
+        if (session_.isRecording())
+            if (auto* rt = session_.recordingTrack())
+            {
+                const auto index = allTracks.indexOf (rt);
+                const auto notes = session_.recordedSoFar();
+                const auto start = session_.recordingStartBeat();
+                auto end = session_.recordingNowBeat();
+                auto from = start;
+                if (session_.loopEnabled() && end < start) // 루프를 한 바퀴 돌았으면 루프 전체
+                {
+                    from = juce::jmin (start, session_.loopStartBeat());
+                    end = session_.loopEndBeat();
+                }
+                if (index >= 0)
+                {
+                    const auto top = trackTop (index);
+                    const juce::Rectangle<float> b (beatToX (from), top + 5.0f, juce::jmax (4.0f, (float) ((end - from) * pixelsPerBeat_)),
+                                                    (float) trackHeight_ - 13.0f);
+                    g.setColour (theme::red.withAlpha (0.35f));
+                    g.fillRoundedRectangle (b, 4.0f);
+                    g.setColour (theme::red);
+                    g.drawRoundedRectangle (b.reduced (0.5f), 4.0f, 1.0f);
+
+                    if (! notes.empty())
+                    {
+                        int lo = 127, hi = 0;
+                        for (const auto& n : notes) { lo = juce::jmin (lo, n.pitch); hi = juce::jmax (hi, n.pitch); }
+                        const auto range = (float) juce::jmax (12, hi - lo + 1);
+                        const auto body = b.reduced (2.0f, 6.0f);
+                        g.setColour (juce::Colours::white.withAlpha (0.85f));
+                        for (const auto& n : notes)
+                        {
+                            const auto y = body.getBottom() - ((float) (n.pitch - lo) + 0.5f) / range * body.getHeight();
+                            g.fillRect (beatToX (n.startBeat), y - 1.0f, juce::jmax (2.0f, (float) (n.lengthBeats * pixelsPerBeat_)), 2.0f);
+                        }
+                    }
+                }
+            }
 
         // 끌고 있는 클립들의 새 자리
         if (moved_ && (drag_ == Drag::move || drag_ == Drag::resize))

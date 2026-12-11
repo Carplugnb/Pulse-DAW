@@ -14,7 +14,7 @@ juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats",
                 "juce_audio_processors_headless", "juce_audio_utils", "juce_core", "juce_data_structures", "juce_dsp",
                 "juce_events", "juce_graphics", "juce_gui_basics", "juce_gui_extra", "juce_opengl", "juce_osc"]
 tracktion_modules = ["tracktion_core", "tracktion_engine", "tracktion_graph"]
-defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "TRACKTION_AIR_WINDOWS=1", "JUCE_PLUGINHOST_VST3=0",
+defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "JUCE_USE_MP3AUDIOFORMAT=1", "TRACKTION_AIR_WINDOWS=1", "JUCE_PLUGINHOST_VST3=0",
            # OB-Xf가 쓰는 라이브러리 설정 (OB-Xf 자체 설정은 third_party/obxf/pocketdaw/ObxfConfig.h)
            "FMT_HEADER_ONLY=1", "SST_COMMAND_CTRL_SAME_KEY=1", "SST_PLUGININFRA_HAS_VERSION_INFORMATION=1", "LINUX=1"]
 

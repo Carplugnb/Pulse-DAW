@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_audio_utils/juce_audio_utils.h>
 #include "../engine/Session.h"
 #include "../input/Actions.h"
 #include "../input/PointerInput.h"
@@ -63,7 +64,8 @@ class ArrangeView : public juce::Component,
                     public ActionTarget,
                     private PointerInput::Listener,
                     private Session::Listener,
-                    private juce::Timer
+                    private juce::Timer,
+                    private juce::ChangeListener
 {
 public:
     explicit ArrangeView (Session&);
@@ -87,6 +89,8 @@ public:
 
     /** 클립을 두 번 눌렀을 때 (에디터 열기). */
     std::function<void()> onOpenEditor;
+    /** 클립 메뉴의 'MIDI 파일로 내보내기'. */
+    std::function<void()> onExportClipMidi, onImportAudio, onImportMidi;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -148,6 +152,14 @@ private:
     juce::Rectangle<float> clipBounds (const te::Clip&, int trackIndex) const;
     Hit hitTest (juce::Point<float>, PointerKind) const;
     void repaintPlayheadStrip (float oldX, float newX);
+    void renameClip (te::EditItemID);
+    /** 오디오 리전 파형 (파일마다 하나, 뒤에서 읽는다). */
+    juce::AudioThumbnail* thumbnailFor (const juce::File&) const;
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { repaint(); }
+    mutable juce::AudioFormatManager thumbFormats_;
+    mutable juce::AudioThumbnailCache thumbCache_ { 32 };
+    mutable std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbs_;
+    bool wasRecording_ = false;
     void drawClip (juce::Graphics&, const te::Clip&, juce::Rectangle<float>, juce::Colour, bool selected) const;
 
     static constexpr float rulerHeight = 30.0f;

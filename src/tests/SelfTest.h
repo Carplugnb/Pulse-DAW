@@ -254,6 +254,10 @@ inline int runSelfTest()
                 const auto peakA = a.getNumSamples() > 0 ? a.getMagnitude (0, a.getNumSamples()) : 0.0f;
                 check (std::isfinite (peakA) && test::rms (a) > 0.002f && peakA < 2.0f,
                        "OB-Xf plays notes (rms " + juce::String (test::rms (a), 4) + ", peak " + juce::String (peakA, 3) + ")");
+                {
+                    volatile double x = 1.2, y = 4.0; // x86: OB-Xf가 MMX 상태를 남기면 x87 계산이 NaN이 된다
+                    check (std::abs (std::fmod (x, y) - 1.2) < 1.0e-9, "math on the render thread is still sane after OB-Xf (no MMX leftovers)");
+                }
 
                 int target = programs.size() > 10 ? 10 : 0;
                 for (int i = 0; i < programs.size(); ++i)
@@ -555,6 +559,228 @@ inline int runSelfTest()
             while (um.canUndo())
                 um.undo();
             check (bass->getClips().size() == 1 && keys->getClips().size() == 1, "undo all edits returns to the demo");
+        }
+
+        //======================================================================
+        // MIDI 녹음 (시각을 직접 넣어서 시계와 상관없이 확인)
+        {
+            auto& um = session.undoManager();
+            auto* track = session.tracks()[2];
+            const auto clipsBefore = track->getClips().size();
+            session.setBpm (120.0); // 1박 = 500ms
+            session.setLoopEnabled (false);
+            session.select (track, nullptr);
+            session.seek (5.0); // 2마디 둘째 박
+
+            check (session.startRecording() && session.isRecording() && session.recordingTrack() == track, "recording starts on the selected track");
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            session.recordEventAt (t0 + 0.0, 60, 100, true);
+            session.recordEventAt (t0 + 500.0, 60, 0, false);
+            session.recordEventAt (t0 + 1000.0, 64, 80, true);
+            session.recordEventAt (t0 + 1250.0, 64, 0, false);
+            session.recordEventAt (t0 + 1400.0, 67, 90, true); // 안 뗀 노트 (7.8박)
+            check (session.recordedSoFar().size() == 3, "notes show while recording");
+            auto* clip = session.stopRecording();
+            session.stopAndRewind();
+            check (! session.isRecording() && clip != nullptr && clip->getTrack() == track && track->getClips().size() == clipsBefore + 1,
+                   "stopping creates one clip on the track");
+            if (clip != nullptr)
+            {
+                auto& seq = clip->getSequence();
+                const auto note = [&] (int i) { return seq.getNotes()[i]; };
+                check (std::abs (session.clipStartBeat (*clip) - 4.0) < 1.0e-6 && std::abs (session.clipLengthBeats (*clip) - 4.0) < 1.0e-6,
+                       "recorded clip snaps to whole bars (" + juce::String (session.clipStartBeat (*clip)) + " + " + juce::String (session.clipLengthBeats (*clip)) + ")");
+                check (seq.getNumNotes() == 3
+                           && note (0)->getNoteNumber() == 60 && std::abs (note (0)->getStartBeat().inBeats() - 1.0) < 0.02
+                           && std::abs (note (0)->getLengthBeats().inBeats() - 1.0) < 0.02 && note (0)->getVelocity() == 100
+                           && note (1)->getNoteNumber() == 64 && std::abs (note (1)->getStartBeat().inBeats() - 3.0) < 0.02
+                           && std::abs (note (1)->getLengthBeats().inBeats() - 0.5) < 0.02,
+                       "recorded notes keep their timing, length and velocity");
+                um.undo();
+                check (track->getClips().size() == clipsBefore, "one undo removes the whole recording");
+            }
+
+            // 루프 녹음: 루프 끝을 넘어간 노트는 루프 처음으로 접혀 한 클립에 겹쳐 쌓인다
+            session.setLoopRange (0.0, 4.0);
+            session.setLoopEnabled (true);
+            session.seek (0.0);
+            check (session.startRecording(), "loop recording starts");
+            const auto t1 = juce::Time::getMillisecondCounterHiRes();
+            session.recordEventAt (t1 + 1800.0, 62, 100, true);  // 3.6박
+            session.recordEventAt (t1 + 2400.0, 62, 0, false);   // 4.8박 → 루프 끝에서 자름
+            session.recordEventAt (t1 + 2600.0, 65, 100, true);  // 5.2박 → 1.2박
+            session.recordEventAt (t1 + 2800.0, 65, 0, false);
+            for (const auto& n : session.recordedSoFar())
+                check.note ("recorded " + juce::String (n.pitch) + " @" + juce::String (n.startBeat, 3) + " +" + juce::String (n.lengthBeats, 3));
+            auto* loopClip = session.stopRecording();
+            session.stopAndRewind();
+            if (check (loopClip != nullptr, "loop recording makes a clip"))
+            {
+                auto& seq = loopClip->getSequence();
+                bool ok = seq.getNumNotes() == 2 && std::abs (session.clipStartBeat (*loopClip)) < 1.0e-6
+                          && std::abs (session.clipLengthBeats (*loopClip) - 4.0) < 1.0e-6;
+                for (auto* n : seq.getNotes())
+                {
+                    if (n->getNoteNumber() == 62)
+                        ok = ok && std::abs (n->getStartBeat().inBeats() - 3.6) < 0.02 && std::abs (n->getLengthBeats().inBeats() - 0.4) < 0.02;
+                    if (n->getNoteNumber() == 65)
+                        ok = ok && std::abs (n->getStartBeat().inBeats() - 1.2) < 0.02;
+                }
+                juce::String desc;
+                for (auto* n : seq.getNotes())
+                    desc << n->getNoteNumber() << "@" << juce::String (n->getStartBeat().inBeats(), 2) << "+" << juce::String (n->getLengthBeats().inBeats(), 2) << " ";
+                check (ok, "loop takes fold into the loop range (clip " + juce::String (session.clipStartBeat (*loopClip)) + "+"
+                               + juce::String (session.clipLengthBeats (*loopClip)) + ": " + desc + ")");
+                um.undo();
+            }
+
+            // 아무것도 안 치면 클립을 만들지 않는다
+            session.startRecording();
+            check (session.stopRecording() == nullptr && track->getClips().size() == clipsBefore, "an empty recording leaves nothing");
+            session.stopAndRewind();
+            session.setLoopEnabled (false);
+            session.setLoopRange (0.0, 16.0);
+            session.setBpm (140.0);
+        }
+
+        //======================================================================
+        // 파일 주고받기: MIDI 내보내기 → 가져오기, 오디오 가져오기, 복사·붙여넣기, 트랙 복제
+        {
+            auto& um = session.undoManager();
+            const auto trackCount = session.tracks().size();
+
+            // 곡 전체 MIDI로 내보내고 다시 가져오면 같은 노트가 생긴다
+            int midiTracks = 0, totalNotes = 0;
+            for (auto* t : session.tracks())
+            {
+                int n = 0;
+                for (auto* c : t->getClips())
+                    if (auto* m = dynamic_cast<te::MidiClip*> (c))
+                        n += m->getSequence().getNumNotes();
+                if (n > 0) { ++midiTracks; totalNotes += n; }
+            }
+            juce::MemoryOutputStream midiOut;
+            const auto exported = session.exportMidi (midiOut);
+            check (exported && midiOut.getDataSize() > 100, "export the song as a MIDI file (" + juce::String ((int) midiOut.getDataSize()) + " bytes)");
+            {
+                juce::MemoryInputStream midiIn (midiOut.getData(), midiOut.getDataSize(), false);
+                const auto made = session.importMidi (midiIn, "song.mid", 64.0);
+                int importedNotes = 0;
+                for (int i = trackCount; i < session.tracks().size(); ++i)
+                    for (auto* c : session.tracks()[i]->getClips())
+                        if (auto* m = dynamic_cast<te::MidiClip*> (c))
+                            importedNotes += m->getSequence().getNumNotes();
+                check (made == midiTracks && session.tracks().size() == trackCount + midiTracks && importedNotes == totalNotes,
+                       "import the MIDI file back (" + juce::String (made) + " tracks, " + juce::String (importedNotes) + "/" + juce::String (totalNotes) + " notes)");
+                if (auto* t = session.tracks()[trackCount])
+                    if (auto* c = t->getClips().getFirst())
+                        check (session.clipStartBeat (*c) >= 64.0 - 1.0e-6 && t->getName() == session.tracks()[0]->getName() + " 2",
+                               "imported MIDI lands at the given bar and keeps track names (" + t->getName() + ")");
+                um.undo();
+                check (session.tracks().size() == trackCount, "one undo removes the whole MIDI import");
+            }
+
+            // 클립 하나만 MIDI로
+            if (auto* first = dynamic_cast<te::MidiClip*> (session.tracks()[0]->getClips().getFirst()))
+            {
+                juce::MemoryOutputStream one;
+                session.exportMidi (one, first);
+                juce::MemoryInputStream in (one.getData(), one.getDataSize(), false);
+                juce::MidiFile mf;
+                mf.readFrom (in);
+                int ons = 0;
+                for (int i = 0; i < mf.getNumTracks(); ++i)
+                    for (auto* e : *mf.getTrack (i))
+                        ons += e->message.isNoteOn() ? 1 : 0;
+                check (ons == first->getSequence().getNumNotes() && mf.getTimeFormat() == 960, "export one clip as MIDI (" + juce::String (ons) + " notes)");
+            }
+
+            // 오디오 가져오기: 1초짜리 440Hz WAV
+            {
+                juce::MemoryBlock wavData;
+                {
+                    juce::WavAudioFormat fmt;
+                    // 쓰는 쪽(writer)이 스트림을 가지고 지운다
+                    std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (new juce::MemoryOutputStream (wavData, false), 44100.0, 2, 24, {}, 0));
+                    juce::AudioBuffer<float> b (2, 44100);
+                    for (int i = 0; i < b.getNumSamples(); ++i)
+                    {
+                        b.setSample (0, i, 0.5f * std::sin (juce::MathConstants<float>::twoPi * 440.0f * (float) i / 44100.0f));
+                        b.setSample (1, i, b.getSample (0, i));
+                    }
+                    w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+                }
+                juce::MemoryOutputStream wav;
+                wav.write (wavData.getData(), wavData.getSize());
+                session.setBpm (120.0);
+                juce::MemoryInputStream in (wav.getData(), wav.getDataSize(), false);
+                auto* clip = session.importAudio (in, "tone", 8.0); // 확장자 없는 이름 = 안드로이드 content:// 와 같은 경우
+                auto* audioTrack = clip != nullptr ? dynamic_cast<te::AudioTrack*> (clip->getTrack()) : nullptr;
+                check (clip != nullptr && audioTrack != nullptr && session.isAudioTrack (*audioTrack) && session.instrumentLabel (*audioTrack) == "Audio",
+                       "import audio onto a new audio track" + (clip == nullptr ? " (" + session.lastImportError() + ")" : juce::String()));
+                if (clip != nullptr)
+                {
+                    check (std::abs (session.clipStartBeat (*clip) - 8.0) < 1.0e-6 && std::abs (session.clipLengthBeats (*clip) - 2.0) < 0.02
+                               && clip->getAudioFile().getFile().isAChildOf (session.audioFolder()),
+                           "audio clip is 1 s = 2 beats at 120 BPM and lives in the project audio folder");
+                    check (! session.startRecording(), "MIDI recording refuses an audio track");
+
+                    for (auto* t : session.tracks())
+                        session.setSolo (*t, t == audioTrack);
+                    session.setLoopRange (8.0, 10.0);
+                    const auto out = test::renderToBuffer (session, sr, true);
+                    check (test::rms (out) > 0.05f, "the audio clip plays (rms " + juce::String (test::rms (out), 3) + ")");
+                    for (auto* t : session.tracks())
+                        session.setSolo (*t, false);
+                    session.setLoopRange (0.0, 16.0);
+
+                    // 복사·붙여넣기 (오디오 클립도 같이)
+                    session.copyClips ({ clip });
+                    const auto pasted = session.pasteClips (*audioTrack, 20.0);
+                    check (pasted.size() == 1 && dynamic_cast<te::WaveAudioClip*> (pasted[0]) != nullptr
+                               && std::abs (session.clipStartBeat (*pasted[0]) - 20.0) < 1.0e-6 && audioTrack->getClips().size() == 2,
+                           "copy and paste an audio clip");
+                    um.undo();
+                    check (audioTrack->getClips().size() == 1, "undo the paste");
+                }
+                um.undo();
+                check (session.tracks().size() == trackCount, "undo the audio import");
+                session.setBpm (140.0);
+            }
+
+            // MIDI 클립 복사 → 다른 트랙에 붙이기, 트랙 복제
+            {
+                auto* src = session.tracks()[0];
+                auto* clip = src->getClips().getFirst();
+                session.copyClips ({ clip });
+                const auto pasted = session.pasteClips (*session.tracks()[1], 32.0);
+                auto* midi = pasted.empty() ? nullptr : dynamic_cast<te::MidiClip*> (pasted[0]);
+                check (midi != nullptr && midi->getTrack() == session.tracks()[1]
+                           && midi->getSequence().getNumNotes() == dynamic_cast<te::MidiClip*> (clip)->getSequence().getNumNotes(),
+                       "paste a MIDI clip onto another track with its notes");
+                um.undo();
+
+                auto* copy = session.duplicateTrack (*src);
+                check (copy != nullptr && session.tracks().size() == trackCount + 1 && session.tracks()[1] == copy
+                           && copy->getClips().size() == src->getClips().size() && session.instrumentLabel (*copy) == session.instrumentLabel (*src)
+                           && copy->getName() != src->getName(),
+                       "duplicate a track right below with its instrument and clips (" + (copy != nullptr ? copy->getName() : juce::String()) + ")");
+                um.undo();
+                check (session.tracks().size() == trackCount, "undo the track duplicate");
+
+                // 트랙 순서 바꾸기, 클립 이름
+                auto* second = session.tracks()[1];
+                session.moveTrack (*second, -1);
+                check (session.tracks()[0] == second && session.tracks()[1] == src, "move a track up");
+                session.moveTrack (*second, 1);
+                check (session.tracks()[1] == second, "and back down");
+                um.undo();
+                um.undo();
+                check (session.tracks()[0] == src, "undo track moves");
+                session.setClipName (*clip, "Intro Bass");
+                check (clip->getName() == "Intro Bass", "rename a clip");
+                um.undo();
+            }
         }
 
         //======================================================================

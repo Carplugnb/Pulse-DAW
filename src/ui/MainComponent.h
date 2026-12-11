@@ -2,6 +2,7 @@
 
 #include <juce_opengl/juce_opengl.h>
 #include "../engine/Session.h"
+#include "FileTransfer.h"
 #include "../input/Actions.h"
 #include "ControlBar.h"
 #include "EditorPanel.h"
@@ -78,6 +79,8 @@ private:
     void editReplaced() override { repaint(); }
     void updateVisibility();
     juce::Rectangle<int> handleArea() const;
+    /** 폰 가로처럼 낮고 넓으면 보기 막대를 왼쪽 세로 레일로 (아래 막대 높이만큼 위아래 공간이 는다). */
+    bool railMode() const { return getHeight() < 520 && getWidth() >= getHeight() * 1.45; }
     juce::Rectangle<int> middleArea() const;
     int sideWidth() const;
     void showAudioSettings();
@@ -107,6 +110,8 @@ private:
     ProjectBrowser projects_;
     std::unique_ptr<juce::Component> overlay_;
     juce::OpenGLContext gl_;
+    FileTransfer transfer_ { session_ };
+    void report (bool ok, const juce::String& message);
 
     Panel panel_ = Panel::editor;
     Side side_ = Side::none;

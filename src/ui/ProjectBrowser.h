@@ -3,11 +3,12 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../engine/Session.h"
 #include "Theme.h"
+#include "FileTransfer.h"
 
 namespace pd
 {
 
-/** 화면 위에 덮는 프로젝트 창: 목록, 새로 만들기, 열기, 이름 바꿔 저장, 삭제, WAV 내보내기, 오디오 설정.
+/** 화면 위에 덮는 프로젝트 창: 목록, 새로 만들기, 열기, 이름 바꿔 저장, 삭제, 가져오기(MIDI·오디오), 내보내기(WAV·MIDI), 오디오 설정.
     안드로이드에서도 똑같이 보이도록 별도 창 대신 앱 안의 오버레이로 만든다. */
 class ProjectBrowser : public juce::Component, private juce::ListBoxModel
 {
@@ -20,7 +21,7 @@ public:
         list_.setColour (juce::ListBox::backgroundColourId, theme::surface);
         list_.setOutlineThickness (0);
 
-        for (auto* b : { &close_, &newEmpty_, &newDemo_, &open_, &delete_, &saveAs_, &export_, &audio_ })
+        for (auto* b : { &close_, &newEmpty_, &newDemo_, &open_, &delete_, &saveAs_, &import_, &export_, &audio_ })
         {
             addAndMakeVisible (*b);
             b->setWantsKeyboardFocus (false);
@@ -41,7 +42,8 @@ public:
         open_.onClick = [this] { openSelected(); };
         delete_.onClick = [this] { deleteSelected(); };
         saveAs_.onClick = [this] { saveAs(); };
-        export_.onClick = [this] { exportWav(); };
+        import_.onClick = [this] { showImportMenu(); };
+        export_.onClick = [this] { showExportMenu(); };
         audio_.onClick = [this] { showAudioSettings(); };
         name_.onReturnKey = [this] { saveAs(); };
 
@@ -87,7 +89,10 @@ public:
         r.removeFromTop (10);
 
         auto bottom = r.removeFromBottom (44);
-        export_.setBounds (bottom.removeFromLeft (bottom.getWidth() / 2 - 4));
+        const auto third = (bottom.getWidth() - 16) / 3;
+        import_.setBounds (bottom.removeFromLeft (third));
+        bottom.removeFromLeft (8);
+        export_.setBounds (bottom.removeFromLeft (third));
         bottom.removeFromLeft (8);
         audio_.setBounds (bottom);
         r.removeFromBottom (8);
@@ -212,44 +217,28 @@ private:
         done (session_.saveAs (name) ? u8 ("새 이름으로 저장했어요.") : u8 ("같은 이름의 프로젝트가 이미 있어요."));
     }
 
-    void exportWav()
+    void showImportMenu()
     {
-        const auto suggested = juce::File::getSpecialLocation (juce::File::userMusicDirectory)
-                                   .getChildFile (session_.projectName() + ".wav");
-        chooser_ = std::make_unique<juce::FileChooser> (u8 ("WAV로 내보내기"), suggested, "*.wav");
+        juce::PopupMenu m;
+        m.addItem (u8 ("MIDI 파일 (.mid)…"), [this] { transfer_.importMidi (0.0, [this] (bool, const juce::String& msg) { closeIfOk (msg); }); });
+        m.addItem (u8 ("오디오 파일 (WAV·AIFF·FLAC·OGG·MP3)…"), [this]
+        {
+            transfer_.importAudio (session_.positionBeats(), [this] (bool, const juce::String& msg) { closeIfOk (msg); });
+        });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&import_).withStandardItemHeight (44));
+    }
 
-        chooser_->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
-                                   | juce::FileBrowserComponent::warnAboutOverwriting,
-                               [this] (const juce::FileChooser& fc)
-                               {
-                                   const auto url = fc.getURLResult();
-                                   if (url.isEmpty())
-                                       return;
+    void showExportMenu()
+    {
+        juce::PopupMenu m;
+        m.addItem (u8 ("오디오 (WAV, 곡 전체)…"), [this] { transfer_.exportWav ([this] (bool, const juce::String& msg) { done (msg); }); });
+        m.addItem (u8 ("MIDI 파일 (모든 트랙)…"), [this] { transfer_.exportMidi (nullptr, [this] (bool, const juce::String& msg) { done (msg); }); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&export_).withStandardItemHeight (44));
+    }
 
-                                   // 안드로이드는 content:// 주소를 돌려주므로 임시 파일에 만든 뒤 스트림으로 복사한다.
-                                   const auto temp = juce::File::createTempFile (".wav");
-                                   bool ok = session_.exportWav (temp);
-
-                                   if (ok)
-                                   {
-                                       if (url.isLocalFile())
-                                       {
-                                           ok = temp.copyFileTo (url.getLocalFile());
-                                       }
-                                       else if (auto out = url.createOutputStream())
-                                       {
-                                           juce::FileInputStream in (temp);
-                                           ok = in.openedOk() && out->writeFromInputStream (in, -1) > 0;
-                                       }
-                                       else
-                                       {
-                                           ok = false;
-                                       }
-                                   }
-
-                                   temp.deleteFile();
-                                   done (ok ? u8 ("WAV로 내보냈어요.") : u8 ("내보내지 못했어요."));
-                               });
+    void closeIfOk (const juce::String& message)
+    {
+        done (message);
     }
 
     void showAudioSettings()
@@ -273,10 +262,10 @@ private:
     juce::Rectangle<int> card_;
     juce::TextButton close_ { u8 ("닫기") }, newEmpty_ { u8 ("새 프로젝트") }, newDemo_ { u8 ("데모로 시작") },
                      open_ { u8 ("열기") }, delete_ { u8 ("삭제") }, saveAs_ { u8 ("저장") },
-                     export_ { u8 ("WAV 내보내기") }, audio_ { u8 ("오디오 설정") };
+                     import_ { u8 ("가져오기…") }, export_ { u8 ("내보내기…") }, audio_ { u8 ("오디오 설정") };
     juce::TextEditor name_;
     juce::Label status_;
-    std::unique_ptr<juce::FileChooser> chooser_;
+    FileTransfer transfer_ { session_ };
 };
 
 } // namespace pd

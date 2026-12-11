@@ -13,10 +13,14 @@ enum class Action
 {
     togglePlay,
     stopAndRewind,
+    toggleRecord,
     undo,
     redo,
     deleteSelection,
     duplicateSelection,
+    copy,
+    cut,
+    paste,
     selectAll,
     zoomIn,
     zoomOut,
@@ -79,6 +83,9 @@ public:
         m.bind (K (K::deleteKey), Action::deleteSelection);
         m.bind (K (K::backspaceKey), Action::deleteSelection);
         m.bind (K ('d', cmd, 0), Action::duplicateSelection);
+        m.bind (K ('c', cmd, 0), Action::copy);
+        m.bind (K ('x', cmd, 0), Action::cut);
+        m.bind (K ('v', cmd, 0), Action::paste);
         m.bind (K ('a', cmd, 0), Action::selectAll);
         m.bind (K ('=', cmd, 0), Action::zoomIn);
         m.bind (K ('-', cmd, 0), Action::zoomOut);
@@ -88,6 +95,7 @@ public:
         m.bind (K (K::downKey), Action::nudgeDown);
         m.bind (K (K::upKey, M::shiftModifier, 0), Action::octaveUp);
         m.bind (K (K::downKey, M::shiftModifier, 0), Action::octaveDown);
+        m.bind (K ('r', 0, 0), Action::toggleRecord);     // Logic: Record
         m.bind (K ('c', 0, 0), Action::toggleLoop);       // Logic: Cycle
         m.bind (K ('k', 0, 0), Action::toggleMetronome);  // Logic: Metronome
         m.bind (K ('e', 0, 0), Action::toggleEditor);     // Logic: Editor

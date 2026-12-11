@@ -41,15 +41,50 @@ public:
         keys_.setToggleState (keys, juce::dontSendNotification);
     }
 
+    /** 폰 가로처럼 낮고 넓은 화면에서는 아래 막대 대신 왼쪽 세로 막대(레일)로 둔다. 높이를 아끼려고. */
+    void setVertical (bool v)
+    {
+        if (vertical_ != v)
+        {
+            vertical_ = v;
+            resized();
+            repaint();
+        }
+    }
+    bool isVertical() const { return vertical_; }
+    static constexpr int railWidth = 54;
+
     void paint (juce::Graphics& g) override
     {
         g.fillAll (theme::surface);
         g.setColour (theme::separator);
-        g.fillRect (0, 0, getWidth(), 1);
+        if (vertical_)
+            g.fillRect (getWidth() - 1, 0, 1, getHeight());
+        else
+            g.fillRect (0, 0, getWidth(), 1);
     }
 
     void resized() override
     {
+        if (vertical_)
+        {
+            auto r = getLocalBounds().withTrimmedRight (1).reduced (6, 6);
+            const auto s = juce::jmin (r.getWidth(), 42);
+            const auto gap = juce::jlimit (2, 8, (r.getHeight() - 6 * s - 12) / 5);
+            for (auto* b : { &browser_, &inspector_ })
+            {
+                b->setBounds (r.removeFromTop (s).withSizeKeepingCentre (s, s));
+                r.removeFromTop (gap);
+            }
+            r.removeFromTop (juce::jmin (12, gap * 2));
+            for (auto* b : { &editor_, &plugins_, &mixer_, &keys_ })
+            {
+                b->setBounds (r.removeFromTop (s).withSizeKeepingCentre (s, s));
+                r.removeFromTop (gap);
+            }
+            return;
+        }
+
         auto r = getLocalBounds().withTrimmedTop (2).reduced (8, getHeight() < 50 ? 4 : 5);
         const auto s = r.getHeight();
         const auto gap = 6;
@@ -78,7 +113,7 @@ public:
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (! dragged_ && e.getDistanceFromDragStartY() < -24)
+        if (! vertical_ && ! dragged_ && e.getDistanceFromDragStartY() < -24)
         {
             dragged_ = true;
             target_.perform (Action::toggleKeyboard);
@@ -92,7 +127,7 @@ public:
 
 private:
     ActionTarget& target_;
-    bool dragged_ = false;
+    bool dragged_ = false, vertical_ = false;
     IconButton browser_ { "Browser", icons::Kind::browser, true }, inspector_ { "Inspector", icons::Kind::inspector, true },
                editor_ { "Editor", icons::Kind::piano, true }, plugins_ { "Plug-ins", icons::Kind::plugins, true },
                mixer_ { "Mixer", icons::Kind::mixer, true }, keys_ { "Play Surfaces", icons::Kind::keyboard, true };

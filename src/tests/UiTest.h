@@ -594,6 +594,54 @@ inline int runUiTest (const juce::File& outDir)
                            { "12-phone-browser", 412, 915, MainComponent::Panel::none, MainComponent::Side::browser },
                            { "13-phone-plugins", 412, 915, MainComponent::Panel::plugins, MainComponent::Side::none } };
 
+    // 녹음 단추: 화면 건반으로 친 것이 빨간 리전으로 자라다가 멈추면 클립이 된다
+    {
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::keyboard);
+        auto* track = session.tracks()[1];
+        session.select (track, nullptr);
+        session.setLoopEnabled (false);
+        session.seek (16.0);
+        const auto clipsBefore = track->getClips().size();
+        main->perform (Action::toggleRecord);
+        pump (100);
+        check (session.isRecording(), "R starts recording on the selected track");
+        for (int i = 0; i < 4; ++i)
+        {
+            session.previewNoteOn (60 + i * 2, 100);
+            pump (120);
+            session.previewNoteOff (60 + i * 2);
+            pump (60);
+        }
+        main->arrange().repaint();
+        pump (60);
+        snapshot ("05-recording");
+        main->perform (Action::toggleRecord);
+        pump (100);
+        session.stopAndRewind();
+        auto* recorded = session.selectedClip();
+        check (! session.isRecording() && track->getClips().size() == clipsBefore + 1 && recorded != nullptr
+                   && recorded->getSequence().getNumNotes() == 4,
+               "pressing R again turns the notes into a clip (" + juce::String (recorded != nullptr ? recorded->getSequence().getNumNotes() : -1) + " notes)");
+        main->perform (Action::undo);
+        check (track->getClips().size() == clipsBefore, "undo removes the recording");
+
+        // 복사·붙여넣기 단축키
+        if (auto* c = track->getClips().getFirst())
+        {
+            session.select (track, c);
+            session.seek (48.0);
+            main->perform (Action::copy);
+            main->perform (Action::paste);
+            check (track->getClips().size() == clipsBefore + 1 && session.selectedAnyClip() != nullptr
+                       && std::abs (session.clipStartBeat (*session.selectedAnyClip()) - 48.0) < 1.0e-6,
+                   "Ctrl+C / Ctrl+V pastes the clip at the playhead");
+            main->perform (Action::undo);
+            session.seek (0.0);
+        }
+    }
+
     // 트랙 헤더를 손가락으로 위아래로 밀면 트랙 목록이 스크롤되고, 그때는 트랙 선택이 바뀌지 않는다
     {
         main->setSize (1280, 560);
@@ -671,6 +719,104 @@ inline int runUiTest (const juce::File& outDir)
                        + ", editor " + juce::String (main->pianoRoll().getHeight()) + ")");
         }
         snapshot (s.name);
+    }
+
+    // 여러 화면 비율: 폰(20:9, 좁은 폰, 접는 폰 바깥), 접는 폰 안쪽(거의 정사각형), 4:3·3:2·16:10 태블릿,
+    // 화면 분할(반쪽), 작은 창, 데스크톱 16:9, 울트라와이드 21:9. 모든 아래 영역을 다 띄워 본다.
+    {
+        struct Ratio { const char* name; int w, h; };
+        const Ratio ratios[] = { { "phone-20x9-portrait", 360, 800 }, { "phone-20x9-landscape", 800, 360 },
+                                 { "phone-small-portrait", 320, 640 }, { "phone-small-landscape", 640, 320 },
+                                 { "fold-cover", 344, 882 }, { "fold-inner-portrait", 884, 1104 }, { "fold-inner-landscape", 1104, 884 },
+                                 { "tablet-4x3-landscape", 1024, 768 }, { "tablet-4x3-portrait", 768, 1024 },
+                                 { "tablet-3x2-landscape", 1200, 800 }, { "tablet-16x10-landscape", 1280, 800 },
+                                 { "split-half-landscape", 640, 800 }, { "split-top-half", 1280, 400 },
+                                 { "window-small", 520, 420 }, { "desktop-16x9", 1920, 1080 }, { "ultrawide-21x9", 2560, 1080 } };
+        const MainComponent::Panel panels[] = { MainComponent::Panel::editor, MainComponent::Panel::plugins,
+                                                MainComponent::Panel::mixer, MainComponent::Panel::keyboard };
+        const char* panelNames[] = { "editor", "plugins", "mixer", "keyboard" };
+
+        // 보이는 컴포넌트가 부모 밖으로 삐져나가는지 (스크롤 영역 안쪽과 자체 화면은 뺀다)
+        std::function<void (juce::Component&, juce::StringArray&)> outside = [&] (juce::Component& parent, juce::StringArray& bad)
+        {
+            if (dynamic_cast<juce::Viewport*> (&parent) != nullptr || dynamic_cast<EmbeddedEditorHolder*> (&parent) != nullptr
+                || dynamic_cast<ArrangeView*> (&parent) != nullptr) // 트랙 헤더는 스크롤로 위아래로 나간다
+                return;
+            for (auto* c : parent.getChildren())
+            {
+                if (! c->isVisible() || c->getWidth() <= 0)
+                    continue;
+                if (! parent.getLocalBounds().expanded (1).contains (c->getBounds()))
+                    bad.add (juce::String (typeid (*c).name()).fromLastOccurrenceOf ("pd", false, false).substring (0, 24) + "/"
+                             + (c->getName().isNotEmpty() ? c->getName() : juce::String()) + " " + c->getBounds().toString());
+                outside (*c, bad);
+            }
+        };
+
+        const auto tablet = [] (const Ratio& r) { return juce::jmin (r.w, r.h) >= 740; };
+        for (const auto& r : ratios)
+        {
+            int panelIndex = 0;
+            juce::StringArray problems;
+            for (auto panel : panels)
+            {
+                main->setSize (r.w, r.h);
+                main->showSide (MainComponent::Side::none);
+                main->showPanel (panel);
+                pump (60);
+
+                juce::StringArray bad;
+                outside (*main, bad);
+                bad.removeDuplicates (false);
+                if (! fitsWithoutOverlap (main->controlBar()))
+                    bad.add ("control bar overlaps");
+                if (! fitsWithoutOverlap (main->viewBar()))
+                    bad.add ("view bar overlaps");
+                if (main->arrange().getHeight() < 60)
+                    bad.add ("tracks only " + juce::String (main->arrange().getHeight()) + "px");
+                if (bad.size() > 0)
+                    problems.add (juce::String (panelNames[panelIndex]) + ": " + bad.joinIntoString ("; ").substring (0, 300));
+
+                snapshot (juce::String ("20-") + r.name + "-" + panelNames[panelIndex]);
+                ++panelIndex;
+            }
+
+            // 옆 칸(브라우저)을 열어도 망가지지 않는지
+            main->showPanel (MainComponent::Panel::editor);
+            main->showSide (MainComponent::Side::browser);
+            pump (60);
+            juce::StringArray bad;
+            outside (*main, bad);
+            if (! bad.isEmpty())
+                problems.add ("browser: " + bad.joinIntoString ("; ").substring (0, 300));
+            snapshot (juce::String ("20-") + r.name + "-browser");
+            main->showSide (MainComponent::Side::none);
+
+            check (problems.isEmpty(), juce::String ("ratio ") + r.name + " " + juce::String (r.w) + "x" + juce::String (r.h)
+                                           + ": layout fits" + (problems.isEmpty() ? juce::String() : " — " + problems.joinIntoString (" | ")));
+
+            if (tablet (r))
+            {
+                main->showPanel (MainComponent::Panel::editor);
+                pump (40);
+                juce::StringArray small;
+                std::function<void (juce::Component&)> scan = [&] (juce::Component& c)
+                {
+                    for (auto* child : c.getChildren())
+                    {
+                        if (! child->isVisible())
+                            continue;
+                        if (auto* b = dynamic_cast<juce::Button*> (child); b != nullptr && b->getWidth() > 0)
+                            if (juce::jmin (b->getWidth(), b->getHeight()) < 34)
+                                small.add ((b->getName().isNotEmpty() ? b->getName() : b->getButtonText()) + " " + juce::String (b->getWidth()) + "x" + juce::String (b->getHeight()));
+                        scan (*child);
+                    }
+                };
+                scan (*main);
+                small.removeDuplicates (false);
+                check (small.isEmpty(), juce::String ("ratio ") + r.name + ": touch targets >= 34px " + small.joinIntoString (", ").substring (0, 200));
+            }
+        }
     }
 
     // 휴대폰 가로 화면에서 Dexed 자체 화면이 잘리지 않고 줄어드는지
