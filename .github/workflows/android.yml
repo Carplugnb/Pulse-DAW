@@ -52,9 +52,19 @@ jobs:
       - name: NDK
         run: |
           exec > >(tee -a "$LOG") 2>&1
-          # 러너에 있는 최신 NDK를 쓴다 (gradle의 ndkVersion도 여기에 맞춘다)
-          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          # JUCE가 맞춰 둔 NDK (최신 NDK의 AAudio 헤더는 JUCE에 든 Oboe와 부딪힌다)
+          WANT=28.1.13356709
           ls "$ANDROID_HOME/ndk" || true
+          if [ ! -d "$ANDROID_HOME/ndk/$WANT" ]; then
+            SDKM="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)"
+            echo "sdkmanager: $SDKM"
+            (yes || true) | "$SDKM" --sdk_root="$ANDROID_HOME" "ndk;$WANT" > /tmp/sdkm.log 2>&1 || tail -20 /tmp/sdkm.log
+          fi
+          if [ -d "$ANDROID_HOME/ndk/$WANT" ]; then
+            NDK="$ANDROID_HOME/ndk/$WANT"
+          else
+            NDK="$(ls -d "$ANDROID_HOME"/ndk/2[78].* | sort -V | tail -1)"
+          fi
           REV="$(grep Pkg.Revision "$NDK/source.properties" | cut -d= -f2 | tr -d ' ')"
           echo "NDK $NDK ($REV)"
           echo "NDK=$NDK" >> "$GITHUB_ENV"
