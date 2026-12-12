@@ -12,6 +12,7 @@
 #include "../ui/SampleBrowser.h"
 #include "../ui/Updater.h"
 #include "../ui/Version.h"
+#include "../engine/Presets.h"
 
 namespace pd
 {
@@ -805,6 +806,127 @@ inline int runSelfTest()
                 session.deleteTrack (*t);
             }
             session.setLoopRange (0.0, 16.0);
+            session.undoManager().clearUndoHistory();
+        }
+
+        //======================================================================
+        // 앱 전용 폴더 (한 곳에서 정함) + 플러그인 프리셋 저장·불러오기·가져오기
+        {
+            check (Session::defaultProjectsFolder() == folders::projects() && bridge::userPluginsFolder (true) == folders::plugins (true)
+                       && (bridge::runtimesFolder() == folders::runtimes() || juce::SystemStats::getEnvironmentVariable ("POCKETDAW_RUNTIMES", {}).isNotEmpty()),
+                   "projects, plug-ins and runtimes all use the app folder helpers");
+
+            const auto appRoot = test::freshFolder ("app-root");
+            folders::setRootForTesting (appRoot);
+            check (folders::ensureAll() && folders::presets().isDirectory() && folders::plugins (true).isDirectory()
+                       && folders::content().isDirectory() && folders::exports().isDirectory() && folders::cache().isDirectory(),
+                   "ensureAll makes every app folder under one root");
+
+            const auto oldApk = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PocketDAW-update.apk");
+            oldApk.replaceWithText ("old");
+            const auto first = folders::migrateOnce();
+            const auto second = folders::migrateOnce();
+            check (first >= 1 && ! oldApk.exists() && second == 0 && folders::layoutMarker().existsAsFile(),
+                   "migrateOnce tidies the old spot once and leaves a marker (" + juce::String (first) + ", " + juce::String (second) + ")");
+
+            auto* t = session.addBuiltInTrack ("dexed");
+            auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
+            if (check (inst != nullptr, "a Dexed track for the preset test"))
+            {
+                check (presets::folderFor (*inst) == folders::presets().getChildFile ("Dexed")
+                           && presets::extensionsFor (*inst).contains ("pdpreset") && presets::extensionsFor (*inst).contains ("syx"),
+                       "Dexed presets live in Presets/Dexed and .syx cartridges can be loaded (" + presets::patternsFor (*inst) + ")");
+
+                // 파라미터 하나를 바꿔 저장 → 다르게 바꿈 → 불러오면 저장한 값
+                auto params = inst->getAutomatableParameters();
+                auto* param = params.size() > 10 ? params[10] : nullptr;
+                if (check (param != nullptr, "Dexed has a parameter to change"))
+                {
+                    param->setParameter (0.2f, juce::sendNotificationSync);
+                    juce::String error;
+                    const auto saved = presets::save (*inst, "Bright Bell", error);
+                    param->setParameter (0.9f, juce::sendNotificationSync);
+                    const auto listed = presets::list (*inst);
+                    const auto loaded = saved.existsAsFile() && presets::load (*inst, saved, error);
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (100); // 플러그인 → 엔진 값 알림은 비동기
+                    const auto value = param->getCurrentNormalisedValue();
+                    check (saved.getFileName() == "Bright Bell.pdpreset" && listed.contains (saved) && loaded
+                               && std::abs (value - 0.2f) < 0.02f && presets::loadedName (*inst) == "Bright Bell",
+                           "a saved preset is listed and brings the sound back (" + juce::String (value, 2) + " " + error + ")");
+
+                    session.setProgram (*inst, 3);
+                    check (presets::loadedName (*inst).isEmpty(), "choosing a program forgets the loaded preset name");
+
+                    // 다른 플러그인의 프리셋은 거절
+                    if (auto* fx = session.addEffect (*t, te::ReverbPlugin::xmlTypeName))
+                    {
+                        juce::String fxError;
+                        const auto refused = ! presets::load (*fx, saved, fxError);
+                        check (refused && fxError.contains (juce::String::fromUTF8 ("다른 플러그인")),
+                               "a preset from another plug-in is refused (" + fxError + ")");
+
+                        // 엔진 내장 이펙트도 같은 방식으로 저장·불러오기
+                        auto* room = fx->getAutomatableParameters()[0];
+                        room->setParameter (0.3f, juce::sendNotificationSync);
+                        const auto fxSaved = presets::save (*fx, "Small", fxError);
+                        room->setParameter (0.95f, juce::sendNotificationSync);
+                        const auto fxLoaded = presets::load (*fx, fxSaved, fxError);
+                        const auto roomValue = room->getCurrentNormalisedValue();
+                        check (fxLoaded && std::abs (roomValue - 0.3f) < 0.02f,
+                               "engine effects save and load presets too (" + juce::String (roomValue, 2) + ")");
+                        session.removePlugin (*fx);
+                    }
+                }
+
+                // DX7 카트리지(.syx) 가져오기: 프리셋 폴더에 복사되고 32개 음색이 프로그램이 된다
+                {
+                    juce::MemoryBlock syx;
+                    const juce::uint8 head[] = { 0xF0, 0x43, 0x00, 0x09, 0x20, 0x00 };
+                    syx.append (head, sizeof (head));
+                    juce::MemoryBlock voices (4096, true);
+                    auto* v = static_cast<juce::uint8*> (voices.getData());
+                    for (int i = 0; i < 32; ++i)
+                    {
+                        const auto name = ("PULSE " + juce::String (i + 1).paddedLeft ('0', 2)).paddedRight (' ', 10);
+                        for (int c = 0; c < 10; ++c)
+                            v[i * 128 + 118 + c] = (juce::uint8) name[c];
+                    }
+                    int sum = 0;
+                    for (size_t i = 0; i < voices.getSize(); ++i)
+                        sum += v[i];
+                    syx.append (voices.getData(), voices.getSize());
+                    const juce::uint8 tail[] = { (juce::uint8) ((128 - (sum & 127)) & 127), 0xF7 };
+                    syx.append (tail, sizeof (tail));
+
+                    juce::MemoryInputStream in (syx, false);
+                    juce::String error;
+                    const auto stored = presets::importStream (*inst, in, "Pulse Cart.syx", error);
+                    const auto names = session.programNames (*inst);
+                    check (stored.existsAsFile() && stored.getParentDirectory() == presets::folderFor (*inst)
+                               && names.size() == 32 && names[0].trim() == "PULSE 01" && presets::loadedName (*inst) == "Pulse Cart",
+                           "an imported .syx cartridge is kept in the preset folder and becomes the program list (" + names[0] + " " + error + ")");
+
+                    juce::MemoryInputStream bad ("not a preset", 12, false);
+                    juce::String badError;
+                    check (! presets::importStream (*inst, bad, "notes.txt", badError).exists() && badError.isNotEmpty(),
+                           "a file type the plug-in cannot read is refused with a message");
+                }
+
+                // 내보내기: .pdpreset 내용을 다른 트랙의 같은 플러그인에 그대로 불러올 수 있다
+                {
+                    juce::MemoryBlock out;
+                    const auto ext = presets::write (*inst, out, false);
+                    auto* t2 = session.addBuiltInTrack ("dexed");
+                    auto* inst2 = t2 != nullptr ? session.instrumentOf (*t2) : nullptr;
+                    juce::String error;
+                    check (ext == "pdpreset" && inst2 != nullptr && presets::loadData (*inst2, "Shared.pdpreset", out, {}, error),
+                           "an exported preset loads on another track's copy of the plug-in (" + error + ")");
+                    if (t2 != nullptr)
+                        session.deleteTrack (*t2);
+                }
+                session.deleteTrack (*t);
+            }
+            folders::setRootForTesting ({});
             session.undoManager().clearUndoHistory();
         }
 

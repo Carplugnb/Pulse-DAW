@@ -314,6 +314,24 @@ inline int runUiTest (const juce::File& outDir)
         session.addEffect (*tracks[1], "airwindows_purestdrive");
         pump (400);
         check (plugins.numTiles() == 3, "Airwindows effect appears as a new tile");
+
+        // 프로그램이 없는 이펙트도 프리셋 버튼이 있고, 누르면 저장·가져오기·내보내기 메뉴가 뜬다
+        if (auto* fxTile = plugins.tile (2))
+        {
+            check (fxTile->programButton().isVisible() && fxTile->programButton().getButtonText() == juce::String::fromUTF8 ("프리셋"),
+                   "an effect tile has a preset button (" + fxTile->programButton().getButtonText() + ")");
+            juce::StringArray items;
+            if (auto* fx = session.effectsOf (*tracks[1]).getLast())
+            {
+                auto menu = programMenu (session, *fx, fxTile->programButton(), [] (int) {});
+                for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+                    items.add (it.getItem().text);
+            }
+            check (items.contains (juce::String::fromUTF8 ("현재 소리를 프리셋으로 저장…")) && items.contains (juce::String::fromUTF8 ("파일에서 가져오기…"))
+                       && items.contains (juce::String::fromUTF8 ("Pulse 프리셋 (.pdpreset)")),
+                   "the preset menu offers save, import and export (" + juce::String (items.size()) + " items)");
+            pump (200);
+        }
         auto* drive = session.effectsOf (*tracks[1]).getLast();
         session.movePlugin (*drive, -1);
         check (session.effectsOf (*tracks[1]).getFirst() == drive, "effects can be reordered");

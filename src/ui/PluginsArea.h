@@ -23,13 +23,12 @@ public:
             source_ = (ext->desc.pluginFormatName == bridge::formatName ? juce::String::fromUTF8 ("VST3 브리지") : ext->desc.pluginFormatName)
                       + juce::String::fromUTF8 (" · ") + ext->desc.manufacturerName;
 
-        if (! session_.programNames (p).isEmpty())
-        {
-            addAndMakeVisible (program_);
-            program_.onClick = [this] { showProgramMenu(); };
-            updateProgramText();
-            startTimerHz (2);
-        }
+        // 프리셋 버튼은 늘 둔다 (저장·가져오기·내보내기·자체 프로그램)
+        hasPrograms_ = ! session_.programNames (p).isEmpty();
+        addAndMakeVisible (program_);
+        program_.onClick = [this] { showProgramMenu(); };
+        updateProgramText();
+        startTimerHz (2);
 
         if (hasNativeEditor (p))
         {
@@ -118,12 +117,6 @@ public:
             footer.removeFromRight (4);
             native_.setBounds (footer.removeFromRight (52));
         }
-        if (program_.isVisible())
-        {
-            auto row = body.removeFromBottom (38);
-            body.removeFromBottom (4);
-            program_.setBounds (row);
-        }
         if (! instrument_)
         {
             left_.setBounds (footer.removeFromLeft (36));
@@ -131,6 +124,19 @@ public:
             right_.setBounds (footer.removeFromLeft (36));
             footer.removeFromLeft (3);
             remove_.setBounds (footer.removeFromLeft (36));
+        }
+        // 자체 프로그램이 있으면 이름을 보이는 넓은 줄, 없으면 아래 줄 빈자리에 작은 "프리셋" 버튼 (노브 자리를 줄이지 않게)
+        if (hasPrograms_ || footer.getWidth() < 64)
+        {
+            auto row = body.removeFromBottom (38);
+            body.removeFromBottom (4);
+            program_.setBounds (row);
+        }
+        else
+        {
+            footer.removeFromRight (4);
+            footer.removeFromLeft (4);
+            program_.setBounds (footer.removeFromRight (juce::jmin (96, footer.getWidth())));
         }
 
         const auto columns = 2;
@@ -167,7 +173,7 @@ private:
                 if (auto* pl = plugin())
                     session_.setProgram (*pl, i);
                 updateProgramText();
-            });
+            }, [safe = juce::Component::SafePointer<juce::Component> (this), this] { if (safe != nullptr) updateProgramText(); });
     }
 
     void mouseUp (const juce::MouseEvent& e) override
@@ -193,6 +199,7 @@ private:
     juce::TextButton edit_ { juce::String::fromUTF8 ("편집") };
     juce::TextButton native_ { juce::String::fromUTF8 ("화면") };
     juce::TextButton program_;
+    bool hasPrograms_ = false;
 };
 
 /** Plug-ins 영역: 선택한 트랙의 악기 + 이펙트 타일을 가로로 늘어놓고, 끝에 '이펙트 추가'.

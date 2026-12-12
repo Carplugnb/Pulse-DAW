@@ -101,7 +101,8 @@ file(GLOB_RECURSE DEXED_SOURCES CONFIGURE_DEPENDS
     ${DEXED_DIR}/source/*.cpp ${DEXED_DIR}/source/*.cc)
 list(APPEND DEXED_SOURCES
     ${DEXED_DIR}/libs/MTS-ESP/Client/libMTSClient.cpp
-    ${DEXED_DIR}/libs/surgesynthteam_tuningui/surgesynthteam_tuningui.cpp)
+    ${DEXED_DIR}/libs/surgesynthteam_tuningui/surgesynthteam_tuningui.cpp
+    ${DEXED_DIR}/pocketdaw/DexedAdapter.cpp)
 target_sources(PocketDAW PRIVATE ${DEXED_SOURCES})
 # 다른 신스와 헤더 이름이 섞이지 않도록 포함 경로는 Dexed 파일에만 준다.
 set_source_files_properties(${DEXED_SOURCES} PROPERTIES

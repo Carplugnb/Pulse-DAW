@@ -39,14 +39,18 @@ public:
         power_.setToggleState (plugin.isEnabled(), juce::dontSendNotification);
         power_.onClick = [this] { session_.setPluginEnabled (*plugin_, power_.getToggleState()); repaint(); };
 
+        // 프리셋 버튼은 늘 둔다 (저장·가져오기·내보내기). 플러그인 자체 프로그램이 있으면 ◀ ▶도.
+        addAndMakeVisible (program_);
+        program_.onClick = [this]
+        {
+            showProgramMenu (session_, *plugin_, program_, [this] (int i) { session_.setProgram (*plugin_, i); updateProgram(); },
+                             [safe = juce::Component::SafePointer<PluginDetailView> (this)] { if (safe != nullptr) safe->updateProgram(); });
+        };
+        updateProgram();
         if (! session_.programNames (plugin).isEmpty())
         {
-            for (auto* b : { (juce::Component*) &program_, (juce::Component*) &prev_, (juce::Component*) &next_ })
+            for (auto* b : { (juce::Component*) &prev_, (juce::Component*) &next_ })
                 addAndMakeVisible (b);
-            program_.onClick = [this]
-            {
-                showProgramMenu (session_, *plugin_, program_, [this] (int i) { session_.setProgram (*plugin_, i); updateProgram(); });
-            };
             prev_.onClick = [this] { stepProgram (-1); };
             next_.onClick = [this] { stepProgram (1); };
             updateProgram();
@@ -169,10 +173,13 @@ public:
             // 좁으면 이름 칸을 줄이고 프리셋을 넓게
             const auto programWidth = juce::jlimit (150, 380, header.getWidth() - juce::jmin (220, header.getWidth() / 3));
             auto programArea = header.removeFromRight (programWidth);
-            next_.setBounds (programArea.removeFromRight (button));
-            programArea.removeFromRight (4);
-            prev_.setBounds (programArea.removeFromLeft (button));
-            programArea.removeFromLeft (4);
+            if (next_.isVisible())
+            {
+                next_.setBounds (programArea.removeFromRight (button));
+                programArea.removeFromRight (4);
+                prev_.setBounds (programArea.removeFromLeft (button));
+                programArea.removeFromLeft (4);
+            }
             program_.setBounds (programArea);
             header.removeFromRight (8);
         }

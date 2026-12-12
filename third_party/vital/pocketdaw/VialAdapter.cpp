@@ -204,6 +204,20 @@ void loadProgram (juce::AudioProcessor& p, int index)
     refreshGui (synth);
 }
 
+// 앱 프리셋 폴더(Presets/Vial)나 파일 고르기로 가져온 .vital 파일
+bool loadPresetFile (juce::AudioProcessor& p, const juce::File& file, juce::String& error)
+{
+    auto& synth = synthOf (p);
+    std::string message;
+    if (! synth.loadFromFile (file, message))
+    {
+        error = message.empty() ? juce::String ("not a Vial preset") : juce::String (message);
+        return false;
+    }
+    refreshGui (synth);
+    return true;
+}
+
 std::unique_ptr<juce::AudioProcessor> create()
 {
     std::unique_ptr<juce::AudioProcessor> p (pocketdaw_createVital());

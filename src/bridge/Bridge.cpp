@@ -1,5 +1,6 @@
 #include "Bridge.h"
 #include "../../bridge/NetFrames.h"
+#include "../engine/AppFolders.h"
 
 #include <thread>
 #include <array>
@@ -300,8 +301,7 @@ void forgetPluginLocation (const juce::File& f)
 
 juce::File userPluginsFolder (bool windows)
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-        .getChildFile ("PocketDAW").getChildFile ("Plugins").getChildFile (windows ? "Windows" : "Native");
+    return folders::plugins (windows);
 }
 
 juce::File runtimesFolder()
@@ -309,8 +309,7 @@ juce::File runtimesFolder()
     if (auto f = envFile ("POCKETDAW_RUNTIMES"); f != juce::File())
         return f;
 
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-        .getChildFile ("PocketDAW").getChildFile ("Runtimes");
+    return folders::runtimes();
 }
 
 std::optional<Runtime> loadRuntimeManifest (const juce::File& json, juce::String& error)
@@ -1358,6 +1357,8 @@ BridgedInstance::BridgedInstance (std::unique_ptr<Process> p, const juce::Plugin
     acceptsMidi_ = (bool) info["acceptsMidi"];
     producesMidi_ = (bool) info["producesMidi"];
     remoteHasEditor_ = (bool) info["hasEditor"];
+    presetExts_ = juce::StringArray::fromTokens (info["presetExts"].toString(), ";", {});
+    presetExts_.removeEmptyStrings();
     tail_ = (double) info["tail"];
     currentProgram_ = (int) info["program"];
     setLatencySamples ((int) info["latency"]);
@@ -1499,6 +1500,31 @@ void BridgedInstance::setStateInformation (const void* data, int size)
     const auto r = process_->request (q, 20000);
     if (r.isValid() && (bool) r["ok"])
         currentProgram_ = (int) r["program"];
+}
+
+bool BridgedInstance::loadPresetFile (const juce::String& fileName, const juce::MemoryBlock& data, juce::String& error)
+{
+    juce::ValueTree q (pdbridge::msg::loadPreset);
+    q.setProperty ("name", fileName, nullptr);
+    q.setProperty ("data", juce::var (data), nullptr);
+    const auto r = process_->request (q, 20000);
+    if (! r.isValid() || ! (bool) r["ok"])
+    {
+        error = r.isValid() ? r["error"].toString() : juce::String ("bridge did not answer");
+        return false;
+    }
+    currentProgram_ = (int) r["program"];
+    return true;
+}
+
+juce::String BridgedInstance::savePresetFile (juce::MemoryBlock& out)
+{
+    const auto r = process_->request (juce::ValueTree (pdbridge::msg::savePreset), 10000);
+    if (! r.isValid() || ! (bool) r["ok"])
+        return {};
+    if (auto* data = r["data"].getBinaryData())
+        out = *data;
+    return r["ext"].toString();
 }
 
 void BridgedInstance::prepareToPlay (double sampleRate, int blockSize)

@@ -176,6 +176,12 @@ public:
 
     bool remoteHasEditor() const { return remoteHasEditor_; }
 
+    /** 브리지 너머 플러그인의 형식 고유 프리셋 파일 (VST2 .fxp/.fxb, VST3 .vstpreset). */
+    juce::StringArray presetExtensions() const { return presetExts_; }
+    bool loadPresetFile (const juce::String& fileName, const juce::MemoryBlock& data, juce::String& error);
+    /** 지금 상태를 형식 고유 파일로. 돌려준 확장자가 비면 못 한 것. */
+    juce::String savePresetFile (juce::MemoryBlock& out);
+
 protected:
     bool isBusesLayoutSupported (const BusesLayout&) const override;
 
@@ -197,6 +203,7 @@ private:
     juce::PluginDescription desc_;
     int numInputs_ = 0, numOutputs_ = 2;
     bool acceptsMidi_ = true, producesMidi_ = false, remoteHasEditor_ = false;
+    juce::StringArray presetExts_;
     double tail_ = 0.0, sampleRate_ = 44100.0;
     juce::StringArray programs_;
     std::atomic<int> currentProgram_ { 0 };

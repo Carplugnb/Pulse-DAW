@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 #include <optional>
+#include "../engine/AppFolders.h"
 
 namespace pd
 {
@@ -92,7 +93,7 @@ namespace updater
     /** 받은 APK를 둘 곳 (앱 캐시) */
     inline juce::File downloadFile()
     {
-        return juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PocketDAW-update.apk");
+        return folders::cache().getChildFile ("update.apk");
     }
 
     /** APK를 받는다. progress는 0~1. */

@@ -29,6 +29,7 @@
 
 #include "../Protocol.h"
 #include "../NetFrames.h"
+#include "../PresetFiles.h"
 
 using namespace juce;
 
@@ -311,6 +312,22 @@ private:
                 plugin->setStateInformation (block->getData(), (int) block->getSize());
             reply.setProperty ("program", plugin->getCurrentProgram(), nullptr);
         }
+        else if (v.hasType (msg::loadPreset))
+        {
+            if (auto* block = v["data"].getBinaryData())
+                ok = pdbridge::presetfiles::load (*plugin, v["name"].toString(), *block);
+            if (! ok)
+                error = "this preset file does not fit the plug-in";
+            reply.setProperty ("program", plugin->getCurrentProgram(), nullptr);
+        }
+        else if (v.hasType (msg::savePreset))
+        {
+            MemoryBlock data;
+            const auto ext = pdbridge::presetfiles::save (*plugin, data);
+            ok = ext.isNotEmpty();
+            reply.setProperty ("ext", ext, nullptr);
+            reply.setProperty ("data", var (data), nullptr);
+        }
         else if (v.hasType (msg::setProgram))
         {
             plugin->setCurrentProgram ((int) v["index"]);
@@ -438,6 +455,7 @@ private:
         reply.setProperty ("latency", p.getLatencySamples(), nullptr);
         reply.setProperty ("tail", p.getTailLengthSeconds(), nullptr);
         reply.setProperty ("hasEditor", p.hasEditor(), nullptr);
+        reply.setProperty ("presetExts", pdbridge::presetfiles::extensionsFor (p).joinIntoString (";"), nullptr);
         reply.setProperty ("program", p.getCurrentProgram(), nullptr);
 
         for (int i = 0; i < p.getNumPrograms(); ++i)

@@ -60,4 +60,15 @@ void loadProgram(juce::AudioProcessor &p, int index)
     }
 }
 
+// 앱 프리셋 폴더나 파일 고르기로 가져온 OB-Xf 패치 (.fxp)
+bool loadPresetFile(juce::AudioProcessor &p, const juce::File &file, juce::String &error)
+{
+    if (!utilsOf(p).loadPatch(file))
+    {
+        error = "not an OB-Xf patch";
+        return false;
+    }
+    return true;
+}
+
 } // namespace pocketdaw_obxf
