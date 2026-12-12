@@ -67,7 +67,7 @@ public:
         juce::String detail;
         detail << juce::String::fromUTF8 ("트랙 ") << info_.tracks;
         if (info_.bpm > 0.0)
-            detail << "  ·  " << juce::String (info_.bpm, 0) << " BPM";
+            detail << juce::String::fromUTF8 ("  ·  ") << juce::String (info_.bpm, 0) << " BPM";
         g.drawText (detail, text.removeFromTop (theme::space::l + theme::space::xxs), juce::Justification::centredLeft, true);
     }
 
@@ -173,7 +173,7 @@ public:
             noticeButton_.setButtonText (line.isNotEmpty() ? line + ui::u8 (" · 고지 보기") : ui::u8 ("고지 보기"));
             ui::style (noticeButton_, line.isNotEmpty() ? ui::Variant::secondary : ui::Variant::ghost);
             noticeButton_.onClick = [this] { if (onShowNotices) onShowNotices (used_); };
-            addRow (ui::u8 ("라이선스"), noticeButton_, 320, names.joinIntoString (" · "));
+            addRow (ui::u8 ("라이선스"), noticeButton_, 320, names.joinIntoString (juce::String::fromUTF8 (" · ")));
         }
         updateEnabled();
     }

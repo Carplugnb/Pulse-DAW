@@ -127,15 +127,15 @@ struct Log
     juce::String report() const
     {
         juce::String t;
-        t << "Pulse perf  " << juce::SystemStats::getDeviceDescription() << " · " << juce::SystemStats::getOperatingSystemName()
-          << " · cores " << juce::SystemStats::getNumCpus() << "\n"
-          << "stalls " << stalls << " / ticks " << ticks << " · worst gap " << juce::String (juce::roundToInt (worstGapMs)) << "ms\n\n"
-          << "name · count · avg ms · max ms · slow(>=24ms)\n";
+        t << "Pulse perf  " << juce::SystemStats::getDeviceDescription() << juce::String::fromUTF8 (" · ") << juce::SystemStats::getOperatingSystemName()
+          << juce::String::fromUTF8 (" · cores ") << juce::SystemStats::getNumCpus() << "\n"
+          << "stalls " << stalls << " / ticks " << ticks << juce::String::fromUTF8 (" · worst gap ") << juce::String (juce::roundToInt (worstGapMs)) << "ms\n\n"
+          << juce::String::fromUTF8 ("name · count · avg ms · max ms · slow(>=24ms)\n");
         std::vector<std::pair<juce::String, Stat>> sorted (stats.begin(), stats.end());
         std::sort (sorted.begin(), sorted.end(), [] (const auto& a, const auto& b) { return a.second.totalMs > b.second.totalMs; });
         for (const auto& [name, s] : sorted)
-            t << name << " · " << s.count << " · " << juce::String (s.totalMs / juce::jmax (1, s.count), 1) << " · "
-              << juce::String (juce::roundToInt (s.maxMs)) << " · " << s.slow << "\n";
+            t << name << juce::String::fromUTF8 (" · ") << s.count << juce::String::fromUTF8 (" · ") << juce::String (s.totalMs / juce::jmax (1, s.count), 1) << juce::String::fromUTF8 (" · ")
+              << juce::String (juce::roundToInt (s.maxMs)) << juce::String::fromUTF8 (" · ") << s.slow << "\n";
         t << "\nrecent slow events\n" << events.joinIntoString ("\n");
         return t;
     }

@@ -316,10 +316,10 @@ public:
             const auto info = tuning::deviceInfo();
             const auto chip = systeminfo::deviceAndChip();
             const auto family = systeminfo::chipFamily (chip[2]);
-            device_.setText (chip[1] + (chip[2].isNotEmpty() ? juce::String (" · ") + chip[2] + (family.isNotEmpty() ? " (" + family + ")" : juce::String()) : juce::String())
-                                 + juce::String (" · ") + tuning::className (info.klass) + " · RAM " + juce::String (info.ramMB / 1024.0, 1) + " GB"
-                                 + (info.topFreqKHz > 0 ? juce::String (" · ") + juce::String (info.topFreqKHz / 1.0e6, 2) + " GHz" : juce::String())
-                                 + juce::String (" · ") + juce::String (info.totalCores) + juce::String::fromUTF8 ("코어"),
+            device_.setText (chip[1] + (chip[2].isNotEmpty() ? juce::String (juce::String::fromUTF8 (" · ")) + chip[2] + (family.isNotEmpty() ? " (" + family + ")" : juce::String()) : juce::String())
+                                 + juce::String (juce::String::fromUTF8 (" · ")) + tuning::className (info.klass) + juce::String::fromUTF8 (" · RAM ") + juce::String (info.ramMB / 1024.0, 1) + " GB"
+                                 + (info.topFreqKHz > 0 ? juce::String (juce::String::fromUTF8 (" · ")) + juce::String (info.topFreqKHz / 1.0e6, 2) + " GHz" : juce::String())
+                                 + juce::String (juce::String::fromUTF8 (" · ")) + juce::String (info.totalCores) + juce::String::fromUTF8 ("코어"),
                              juce::dontSendNotification);
             device_.setFont (theme::small (theme::type::label));
             device_.setColour (juce::Label::textColourId, theme::textDim);

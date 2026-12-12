@@ -2435,7 +2435,7 @@ inline int runUiTest (const juce::File& outDir)
             if (target.plugin.isNotEmpty() && synthParam == nullptr)
             {
                 synthParam = target.param;
-                synthName = target.plugin + " · " + target.name;
+                synthName = target.plugin + juce::String::fromUTF8 (" · ") + target.name;
             }
         if (check (synthParam != nullptr && session.automationTargets (t).size() > 2, "the track offers its instrument parameters for automation"))
         {

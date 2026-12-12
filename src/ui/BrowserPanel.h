@@ -839,7 +839,7 @@ private:
         for (auto& f : presets::list (*p))
         {
             const auto name = f.getFileNameWithoutExtension();
-            const auto folder = f.getParentDirectory() == presets::folderFor (*p) ? juce::String() : f.getParentDirectory().getFileName() + " · ";
+            const auto folder = f.getParentDirectory() == presets::folderFor (*p) ? juce::String() : f.getParentDirectory().getFileName() + juce::String::fromUTF8 (" · ");
             rows_.push_back ({ false, name, folder + f.getFileExtension().substring (1),
                                [this, ptr, f]
                                {

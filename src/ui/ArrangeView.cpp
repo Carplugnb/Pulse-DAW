@@ -1269,7 +1269,7 @@ juce::String ArrangeView::automationTargetName (te::AudioTrack& t) const
     auto* p = autoParamFor (t);
     for (auto& target : session_.automationTargets (t))
         if (target.param == p)
-            return target.plugin.isNotEmpty() ? target.plugin + " · " + target.name : target.name;
+            return target.plugin.isNotEmpty() ? target.plugin + juce::String::fromUTF8 (" · ") + target.name : target.name;
     return {};
 }
 
