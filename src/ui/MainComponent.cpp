@@ -138,7 +138,7 @@ MainComponent::MainComponent (Session& s)
             juce::MessageManager::callAsync ([text]
             {
                 juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (juce::String::fromUTF8 ("기기 안내"))
-                                                  .withMessage (text).withButton ("OK"), nullptr);
+                                                  .withMessage (text).withButton ("OK", 1), nullptr);
             });
         }
     }
