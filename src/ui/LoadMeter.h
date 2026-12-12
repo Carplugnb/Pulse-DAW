@@ -129,7 +129,7 @@ private:
                        ! frozen, false, [this, id]
                        {
                            if (auto* tr = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), id)))
-                               session_.setTrackFrozen (*tr, true);
+                               session_.startFreeze (*tr);
                        });
         }
         if (heavy.isEmpty())
