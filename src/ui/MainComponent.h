@@ -235,6 +235,16 @@ private:
     std::unique_ptr<ui::FloatingWindow> spliceWindow_;
     void raiseFloating();
     juce::OpenGLContext gl_;
+    /** GPU로 그리는 스레드의 우선순위를 화면 그리기 수준으로 올린다 (안드로이드).
+        기본 우선순위로 두면 스케줄러가 작은 코어에 올려, 화면 한 장에 수백 ms가 걸리고 그동안
+        메시지 스레드(터치 처리)도 같이 막힌다. */
+    struct RenderPriority final : juce::OpenGLRenderer
+    {
+        void newOpenGLContextCreated() override { raised = false; }
+        void renderOpenGL() override;
+        void openGLContextClosing() override {}
+        bool raised = false;
+    } renderPriority_;
     void renderProbeTick();
     int probePhase_ = 0, probeStep_ = 0;
     bool probeForceSoftware_ = false;

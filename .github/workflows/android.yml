@@ -17,6 +17,10 @@ on:
         description: 'Firebase Test Lab 실기기 테스트도 돌리기'
         type: boolean
         default: true
+      devices:
+        description: '기기 (비우면 변수 FTL_DEVICES 또는 자동). 예: model=tangorpro,version=36'
+        type: string
+        default: ''
 
 jobs:
   apk:
@@ -42,6 +46,8 @@ jobs:
           git -C tracktion_engine/modules/juce remote add origin https://github.com/juce-framework/JUCE.git
           git -C tracktion_engine/modules/juce fetch --depth 1 origin 7ff644f65d7daa1428c34b9738ebb5c449dc9172
           git -C tracktion_engine/modules/juce checkout FETCH_HEAD
+          # 한글 화면을 처음 그릴 때의 멈춤을 없애는 JUCE 글자 패치
+          PocketDAW/tools/patch_juce_caches.sh tracktion_engine/modules/juce/modules
 
       - name: Projucer
         run: |
@@ -153,7 +159,7 @@ jobs:
         shell: bash
     env:
       GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
-      FTL_DEVICES: ${{ vars.FTL_DEVICES }}
+      FTL_DEVICES: ${{ inputs.devices || vars.FTL_DEVICES }}
     steps:
       - name: 비밀값 확인
         id: key

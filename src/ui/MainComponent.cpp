@@ -1,4 +1,9 @@
 #include "../engine/PerfLog.h"
+#if defined (__ANDROID__)
+ #include <sys/resource.h>
+ #include <unistd.h>
+ #include <android/log.h>
+#endif
 #include "MainComponent.h"
 #include "../engine/DeviceTuning.h"
 #include "SystemInfo.h"
@@ -597,6 +602,22 @@ static bool gpuUiSupported()
    #endif
 }
 
+void MainComponent::RenderPriority::renderOpenGL()
+{
+    if (raised)
+        return;
+    raised = true;
+   #if JUCE_ANDROID
+    // android.os.Process.THREAD_PRIORITY_DISPLAY (-4) 와 URGENT_DISPLAY (-8) 사이. 오디오 스레드(-16 이하)보다는 낮게.
+    const auto tid = (id_t) gettid();
+    const auto before = getpriority (PRIO_PROCESS, tid);
+    const auto ok = setpriority (PRIO_PROCESS, tid, -6) == 0;
+    // 그리는 스레드에서 부르므로 기록(메시지 스레드 것)은 건드리지 않고 logcat 에만 남긴다
+    __android_log_print (ANDROID_LOG_WARN, "PulsePerf", "GL render thread nice %d -> %d%s", before,
+                         getpriority (PRIO_PROCESS, tid), ok ? "" : " (failed)");
+   #endif
+}
+
 bool MainComponent::wantsGpu()
 {
     if (! gpuUiSupported())
@@ -619,6 +640,7 @@ void MainComponent::updateCovering()
 
     if (wantsGpu() && ! gl_.isAttached())
     {
+        gl_.setRenderer (&renderPriority_);
         gl_.setComponentPaintingEnabled (true);
         gl_.setContinuousRepainting (false);
         gl_.attachTo (*this);

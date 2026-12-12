@@ -84,6 +84,34 @@ inline int runPaintBench()
                 timePaint (juce::String ("- ") + typeid (*child).name(), *child);
     };
 
+    // 프로파일용: PD_PAINT_LOOP=초 를 주면 트랙을 채운 화면을 그 시간 동안 계속 그린다 (gdb 로 스택을 떠 본다)
+    if (const auto secs = juce::SystemStats::getEnvironmentVariable ("PD_PAINT_LOOP", {}).getIntValue(); secs > 0)
+    {
+        populate();
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::browser);
+        main->showPanel (MainComponent::Panel::editor);
+        if (juce::SystemStats::getEnvironmentVariable ("PD_PAINT_SHEET", {}) == "1")
+            main->showSettingsMenu(); // 글자 많은 시트를 위에 띄운 채로
+        pump (600);
+        juce::Image image (juce::Image::ARGB, 2560, 1600, true, juce::SoftwareImageType());
+        const auto end = juce::Time::getMillisecondCounterHiRes() + secs * 1000.0;
+        int n = 0;
+        const auto cold = juce::SystemStats::getEnvironmentVariable ("PD_PAINT_COLD", {}) == "1";
+        while (juce::Time::getMillisecondCounterHiRes() < end)
+        {
+            if (cold)
+                juce::Typeface::clearTypefaceCache(); // 매번 처음 그리는 것처럼 (글자 캐시를 비운다)
+            juce::Graphics g (image);
+            g.addTransform (juce::AffineTransform::scale (2.0f));
+            main->paintEntireComponent (g, true);
+            ++n;
+        }
+        std::cout << "painted " << n << " frames in " << secs << " s\n";
+        main.reset();
+        return 0;
+    }
+
     for (int pass = 0; pass < 2; ++pass)
     {
         if (pass == 1)
