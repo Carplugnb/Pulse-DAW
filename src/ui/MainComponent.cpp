@@ -70,6 +70,22 @@ MainComponent::MainComponent (Session& s)
     browser_.onAddPlugins = [this] { showPluginImport(); };
     browser_.onNotice = [this] (const juce::String& t) { notify (t); };
     browser_.splicePane().onPopOut = [this] { popOutSplice(); };
+    browser_.splicePane().onWebDrag = [this] (SplicePane::WebDrag phase, juce::Point<int> screen, const juce::String& name)
+    {
+        handleSpliceWebDrag (phase, screen, name);
+    };
+    browser_.splicePane().onDragFileReady = [this] (const juce::File& f)
+    {
+        // 놓은 지 2분 안에 받아진 것만 그 자리에 (받기가 실패했다 나중에 다른 걸 받으면 엉뚱한 데 들어가지 않게)
+        if (pendingSpliceDrop_.track > -2 && juce::Time::getMillisecondCounterHiRes() - pendingSpliceDrop_.atMs < 120000.0)
+        {
+            placeSpliceSample (f, pendingSpliceDrop_);
+            pendingSpliceDrop_ = {};
+        }
+        else
+            spliceDragFile_ = f; // 아직 손가락을 놓지 않았다: 놓을 때 넣는다
+    };
+    addChildComponent (dragPill_);
     browser_.splicePane().onDock = [this] { dockSplice(); };
     browser_.splicePane().onDownloaded = [this] (const juce::File& f)
     {
@@ -690,6 +706,83 @@ void MainComponent::resized()
     raiseFloating();
     if (overlay_ != nullptr)
         overlay_->toFront (false);
+}
+
+void MainComponent::handleSpliceWebDrag (SplicePane::WebDrag phase, juce::Point<int> screen, const juce::String& name)
+{
+    auto& av = arrange();
+    const auto local = av.getLocalPoint (nullptr, screen).toFloat();
+    // 트랙 화면이 보이는지 (isShowing은 창이 데스크톱에 있어야 해서 여기선 부모들이 보이는지만 본다)
+    const auto arrangeVisible = [&]
+    {
+        for (juce::Component* c = &av; c != nullptr && c != this; c = c->getParentComponent())
+            if (! c->isVisible())
+                return false;
+        return true;
+    }();
+    switch (phase)
+    {
+        case SplicePane::WebDrag::start:
+            spliceDragFile_ = juce::File();
+            pendingSpliceDrop_ = {};
+            dragPill_.image = sampledrag::pill (name);
+            dragPill_.setSize (dragPill_.image.getWidth(), dragPill_.image.getHeight());
+            dragPill_.setVisible (true);
+            dragPill_.toFront (false);
+            [[fallthrough]];
+        case SplicePane::WebDrag::move:
+        {
+            const auto p = getLocalPoint (nullptr, screen);
+            dragPill_.setTopLeftPosition (p.x - dragPill_.getWidth() / 2, p.y - dragPill_.getHeight() - 18);
+            av.setDropPreview (arrangeVisible ? av.dropTargetAt (local, name) : ArrangeView::DropTarget {});
+            break;
+        }
+        case SplicePane::WebDrag::drop:
+        {
+            dragPill_.setVisible (false);
+            const auto target = arrangeVisible ? av.dropTargetAt (local, name) : ArrangeView::DropTarget {};
+            av.setDropPreview ({});
+            if (target.track < -1)
+            {
+                notify (ui::u8 ("트랙 화면 위에 놓으면 그 자리에 들어가요"));
+                break;
+            }
+            const PendingDrop drop { target.track, target.beat, juce::Time::getMillisecondCounterHiRes() };
+            if (spliceDragFile_.existsAsFile())
+            {
+                placeSpliceSample (spliceDragFile_, drop);
+                spliceDragFile_ = juce::File();
+            }
+            else
+            {
+                pendingSpliceDrop_ = drop;
+                notify (ui::u8 ("Splice에서 받는 중… 받는 대로 그 자리에 넣을게요"));
+            }
+            break;
+        }
+        case SplicePane::WebDrag::cancel:
+            dragPill_.setVisible (false);
+            av.setDropPreview ({});
+            break;
+    }
+}
+
+void MainComponent::placeSpliceSample (const juce::File& f, const PendingDrop& drop)
+{
+    const auto info = samples::describe (f, f.getParentDirectory());
+    const auto tracks = session_.tracks();
+    auto* into = juce::isPositiveAndBelow (drop.track, tracks.size()) ? tracks[drop.track] : nullptr;
+    if (into == nullptr)
+        session_.select (nullptr, nullptr); // 새 오디오 트랙으로
+    if (session_.addSample (f, drop.beat, info.bpm, true, into) != nullptr)
+    {
+        haptics::click();
+        if (into == nullptr)
+            arrange().trackAdded(); // 새 트랙이 보이게
+        notify (ui::u8 ("Splice 샘플을 넣었어요: ") + info.name);
+    }
+    else
+        notify (session_.lastImportError());
 }
 
 void MainComponent::raiseFloating()

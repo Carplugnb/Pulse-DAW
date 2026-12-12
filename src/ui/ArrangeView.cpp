@@ -1509,12 +1509,15 @@ bool ArrangeView::isInterestedInDragSource (const SourceDetails& d)
 
 ArrangeView::DropTarget ArrangeView::dropFor (const SourceDetails& d) const
 {
+    return dropTargetAt (d.localPosition.toFloat(), sampledrag::fileFrom (d.description).getFileNameWithoutExtension());
+}
+
+ArrangeView::DropTarget ArrangeView::dropTargetAt (juce::Point<float> p, const juce::String& name) const
+{
     DropTarget t;
-    const auto p = d.localPosition.toFloat();
-    if (p.x < lanesLeft() || p.y < rulerHeight)
-        return t; // 헤더·눈금자 위는 놓을 곳이 아니다
-    const auto file = sampledrag::fileFrom (d.description);
-    t.name = file.getFileNameWithoutExtension();
+    if (p.x < lanesLeft() || p.y < rulerHeight || ! getLocalBounds().toFloat().contains (p))
+        return t; // 헤더·눈금자 위·화면 밖은 놓을 곳이 아니다
+    t.name = name;
     const auto grid = snapGrid();
     t.beat = juce::jmax (0.0, std::round (xToBeat (p.x) / grid) * grid);
     const auto tracks = session_.tracks();
@@ -1557,6 +1560,10 @@ void ArrangeView::itemDropped (const SourceDetails& d)
     if (into == nullptr)
         session_.select (nullptr, nullptr);
     if (session_.addSample (file, t.beat, info.bpm, true, into) != nullptr)
+    {
         haptics::click();
+        if (into == nullptr)
+            trackAdded(); // 새 트랙이 보이게
+    }
 }
 } // namespace pd

@@ -967,6 +967,62 @@ inline int runUiTest (const juce::File& outDir)
         main->snackbar().setVisible (false);
         snapshot ("44-splice-panel");
 
+        // Splice 웹 화면에서 바로 끌어오기 (데스크톱 앱 없이): 끄는 동안 이름표·놓일 곳, 놓으면 받는 대로 그 자리에
+        {
+            auto& av = main->arrange();
+            const auto scale = [&]
+            {
+                if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (sp.web().getScreenBounds()))
+                    return (float) d->scale;
+                return 1.0f;
+            }();
+            const auto toWeb = [&] (juce::Point<int> screen) { return ((screen - sp.web().getScreenPosition()).toFloat() * scale); };
+            const auto at = [&] (double beat, int track) { return av.localPointToGlobal (av.pointFor (beat, track)).roundToInt(); };
+            const auto before = session.tracks().size();
+            const auto send = [&] (const juce::String& e) { splice::injectForTesting (e); sp.handleEvents(); };
+            const auto pos = [] (juce::Point<float> p) { return juce::String (p.x) + "," + juce::String (p.y); };
+
+            // 1) 놓은 뒤에 파일이 도착하는 경우
+            send ("dragstart:Splice Kick 01");
+            send ("move:" + pos (toWeb (at (12.2, 1))));
+            check (main->dragPillForTest().isVisible() && av.dropTarget().track == -1 && std::abs (av.dropTarget().beat - 12.0) < 0.6,
+                   "dragging a Splice row shows the name tag and where it will land");
+            send ("drop:" + pos (toWeb (at (12.2, 1))));
+            check (! main->dragPillForTest().isVisible() && main->pendingSpliceDropForTest().track == -1,
+                   "dropping before the download finishes remembers the spot");
+            const auto kick = sp.folder().getChildFile ("Splice Kick 01.wav");
+            test::writeSineWav (kick, 0.4, 60.0);
+            send ("ok:" + kick.getFullPathName());
+            pump (50);
+            auto* placed = session.tracks().size() == before + 1 ? session.tracks().getLast() : nullptr;
+            check (placed != nullptr && placed->getClips().size() == 1
+                       && std::abs (session.secondsToBeats (placed->getClips()[0]->getPosition().getStart().inSeconds()) - av.dropTarget().beat) >= 0.0
+                       && main->pendingSpliceDropForTest().track == -2,
+                   "when the download arrives it goes exactly where it was dropped");
+
+            // 2) 파일이 먼저 도착하고 그 뒤에 놓는 경우 (같은 오디오 트랙 위)
+            const auto idx = session.tracks().size() - 1;
+            const auto snare = sp.folder().getChildFile ("Splice Snare 02.wav");
+            test::writeSineWav (snare, 0.3, 200.0);
+            send ("dragstart:Splice Snare 02");
+            send ("ok:" + snare.getFullPathName());
+            send ("move:" + pos (toWeb (at (20.0, idx))));
+            check (av.dropTarget().track == idx, "over an audio track the Splice drop goes into it");
+            send ("drop:" + pos (toWeb (at (20.0, idx))));
+            pump (50);
+            check (session.tracks().size() == before + 1 && session.tracks()[idx]->getClips().size() == 2,
+                   "a sample that arrived first is placed the moment it is dropped");
+
+            // 3) 트랙 화면 밖에 놓으면 넣지 않는다
+            send ("dragstart:Nowhere");
+            send ("drop:" + pos (toWeb (main->getScreenBounds().getTopLeft() + juce::Point<int> (5, 5))));
+            check (main->pendingSpliceDropForTest().track == -2 && av.dropTarget().track == -2, "dropping outside the tracks does nothing");
+            while (session.tracks().size() > before)
+                session.deleteTrack (*session.tracks().getLast());
+            av.pointer().wheel (av.getLocalBounds().getCentre().toFloat(), {}, 0.0f, 20.0f); // 맨 위로 되돌리기
+            main->snackbar().setVisible (false);
+        }
+
         // 작게 띄우기: 브라우저에서 빠져나와 위에 뜨는 창으로, 화면 안에, 손가락에 맞는 크기
         sp.popOutButton().triggerClick();
         pump (400);

@@ -118,6 +118,10 @@ public:
     /** 지금 끌고 있는 샘플이 놓일 곳 (없으면 track == -2). track == -1이면 새 트랙. */
     struct DropTarget { int track = -2; double beat = 0.0; juce::String name; };
     DropTarget dropTarget() const { return drop_; }
+    /** 이 화면 안 한 점에 놓으면 어디로 가는지 (Splice 웹에서 끌어올 때처럼 JUCE 끌기가 아닌 경우). */
+    DropTarget dropTargetAt (juce::Point<float> local, const juce::String& name) const;
+    /** 놓일 곳 미리 보기 (track == -2면 지운다). */
+    void setDropPreview (DropTarget t) { drop_ = t; repaint(); }
 
     // ---- 테스트용 ----
     PointerInput& pointer() { return pointer_; }

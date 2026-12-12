@@ -60,6 +60,19 @@ public:
     /** 받은 샘플 하나가 들어왔을 때 (트랙에 넣기 단추가 달린 알림용). */
     std::function<void (const juce::File&)> onDownloaded;
     std::function<void (const juce::String&)> onNotice;
+    /** Splice 웹 화면의 샘플 줄을 끌 때 (손가락 위치는 화면 좌표). MainComponent가 트랙 화면에 놓는다. */
+    enum class WebDrag { start, move, drop, cancel };
+    std::function<void (WebDrag, juce::Point<int> screen, const juce::String& name)> onWebDrag;
+    /** 끌기로 시작한 다운로드가 끝났을 때 (보통 받기 알림 대신). */
+    std::function<void (const juce::File&)> onDragFileReady;
+    bool webDragActive() const { return webDragActive_; }
+
+    /** WebView 안 화소 → 화면(논리) 좌표. */
+    static juce::Point<int> webPixelsToScreen (juce::Point<float> px, juce::Rectangle<int> webScreenBounds, float scale)
+    {
+        return webScreenBounds.getPosition() + (px / juce::jmax (0.01f, scale)).roundToInt();
+    }
+
     /** '작게 띄우기' / '다시 붙이기' (MainComponent가 창을 옮긴다). */
     std::function<void()> onPopOut, onDock;
 
@@ -115,10 +128,46 @@ public:
                 break;
             const auto kind = e.upToFirstOccurrenceOf (":", false, false);
             const auto value = e.fromFirstOccurrenceOf (":", false, false);
-            if (kind == "start")
-                notice (ui::u8 ("Splice에서 받는 중: ") + value);
+            if (kind == "move" || kind == "drop")
+            {
+                const auto x = value.upToFirstOccurrenceOf (",", false, false).getFloatValue();
+                const auto y = value.fromFirstOccurrenceOf (",", false, false).getFloatValue();
+                const auto screen = webPixelsToScreen ({ x, y }, web_.getScreenBounds(), webScale());
+                if (kind == "drop")
+                {
+                    webDragActive_ = false;
+                    startTimer (300);
+                }
+                if (onWebDrag)
+                    onWebDrag (kind == "drop" ? WebDrag::drop : WebDrag::move, screen, dragName_);
+            }
+            else if (kind == "dragstart")
+            {
+                webDragActive_ = true;
+                awaitingDragFile_ = true;
+                dragName_ = value;
+                haptics::click();
+                startTimer (16); // 끄는 동안은 손가락을 바로바로 따라가게
+                if (onWebDrag)
+                    onWebDrag (WebDrag::start, juce::Desktop::getInstance().getMainMouseSource().getScreenPosition().roundToInt(), value);
+            }
+            else if (kind == "dragcancel")
+            {
+                webDragActive_ = false;
+                startTimer (300);
+                if (onWebDrag)
+                    onWebDrag (WebDrag::cancel, {}, dragName_);
+            }
+            else if (kind == "start")
+            {
+                if (! awaitingDragFile_)
+                    notice (ui::u8 ("Splice에서 받는 중: ") + value);
+            }
             else if (kind == "err")
+            {
+                awaitingDragFile_ = false;
                 notice (ui::u8 ("Splice에서 받지 못했어요: ") + value);
+            }
             else if (kind == "ok")
                 arrived (juce::File (value));
         }
@@ -260,16 +309,33 @@ public:
             const auto n = samples::importInto (folder(), f);
             audio = folder().getChildFile (juce::File::createLegalFileName (f.getFileNameWithoutExtension()));
             f.deleteFile();
+            awaitingDragFile_ = false;
             notice (juce::String (n) + ui::u8 ("개 샘플을 Splice 팩에서 꺼냈어요"));
         }
         refreshReceived();
-        if (audio.existsAsFile() && onDownloaded)
-            onDownloaded (audio);
+        if (audio.existsAsFile())
+        {
+            if (std::exchange (awaitingDragFile_, false) && onDragFileReady)
+                onDragFileReady (audio);
+            else if (onDownloaded)
+                onDownloaded (audio);
+        }
         return audio;
     }
 
 private:
     void notice (const juce::String& t) { if (onNotice) onNotice (t); }
+
+    float webScale() const
+    {
+        const auto& displays = juce::Desktop::getInstance().getDisplays();
+        if (auto* d = displays.getDisplayForRect (web_.getScreenBounds()))
+            return (float) d->scale;
+        return 1.0f;
+    }
+
+    bool webDragActive_ = false, awaitingDragFile_ = false;
+    juce::String dragName_;
     void timerCallback() override { handleEvents(); }
 
     void updateHint()

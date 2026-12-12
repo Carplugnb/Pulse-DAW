@@ -181,6 +181,23 @@ public:
     void dockSplice();
     ui::FloatingWindow* spliceWindow() { return spliceWindow_.get(); }
     bool sideShown (Side s) const { return side_ == s; }
+
+    /** Splice 웹에서 끌어온 샘플: 놓은 자리 (받기가 끝나면 거기 넣는다), 먼저 받아진 파일. */
+    struct PendingDrop { int track = -2; double beat = 0.0; double atMs = 0.0; };
+    PendingDrop pendingSpliceDrop_;
+    juce::File spliceDragFile_;
+    void handleSpliceWebDrag (SplicePane::WebDrag, juce::Point<int> screen, const juce::String& name);
+    void placeSpliceSample (const juce::File&, const PendingDrop&);
+    /** 손가락을 따라다니는 이름표. */
+    struct DragPill : juce::Component
+    {
+        juce::Image image;
+        DragPill() { setInterceptsMouseClicks (false, false); setAlwaysOnTop (true); }
+        void paint (juce::Graphics& g) override { g.drawImageAt (image, 0, 0); }
+    };
+    DragPill dragPill_;
+    const PendingDrop& pendingSpliceDropForTest() const { return pendingSpliceDrop_; }
+    DragPill& dragPillForTest() { return dragPill_; }
     /** 샘플을 끄는 동안 작은 Splice 창은 반투명해지고 손이 통과한다 (창 아래 트랙에도 놓을 수 있게). */
     void dragOperationStarted (const juce::DragAndDropTarget::SourceDetails&) override
     {
