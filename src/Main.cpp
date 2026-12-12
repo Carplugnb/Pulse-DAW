@@ -134,6 +134,7 @@ public:
        #endif
 
         theme::setUseDynamicColour (settings::dynamicColour());
+        settings::applyDensity();
         theme::apply();
         lookAndFeel_.refresh();
 

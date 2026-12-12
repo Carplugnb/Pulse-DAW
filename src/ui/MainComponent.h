@@ -47,6 +47,7 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
 
     void showPanel (Panel);
@@ -89,12 +90,13 @@ public:
     bool isMaximized() const { return maximized_; }
     bool isRenderingWithGpu() const { return gl_.isAttached(); }
     void toggleMaximized() { setMaximized (! maximized_); }
+    /** 위 트랙과 아래 영역 사이 손잡이 (시험에서도 쓴다). */
+    juce::Rectangle<int> handleArea() const;
 
 private:
     void selectionChanged() override {}
     void editReplaced() override { repaint(); }
     void updateVisibility();
-    juce::Rectangle<int> handleArea() const;
     /** 폰 가로처럼 낮고 넓으면 보기 막대를 왼쪽 세로 레일로 (아래 막대 높이만큼 위아래 공간이 는다). */
     bool railMode() const { return getHeight() < 520 && getWidth() >= getHeight() * 1.45; }
     juce::Rectangle<int> middleArea() const;
@@ -187,7 +189,8 @@ private:
     bool draggingHandle_ = false;
     enum class Area { arrange, editor } lastArea_ = Area::arrange;
 
-    static constexpr int handleHeight = 20; // 손가락으로 잡기 좋게
+    // 손가락으로 잡기 좋게 (큰 화면은 얇게, 잡는 범위는 위아래로 10씩 더 넓다)
+    static int handleHeight() { return theme::density::pick (20, 14); }
 };
 
 } // namespace pd

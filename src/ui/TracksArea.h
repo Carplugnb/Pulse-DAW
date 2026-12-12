@@ -88,7 +88,7 @@ public:
         }
         for (auto* c : toolButtons)
             c->setVisible (true);
-        auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 3 : 6).withTrimmedBottom (1);
+        auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 3 : theme::density::pick (6, 5)).withTrimmedBottom (1);
         arrange_.setBounds (r);
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
@@ -107,7 +107,7 @@ public:
     }
 
     /** 폰 가로처럼 낮으면 메뉴 막대를 얇게. */
-    static int barHeightFor (int areaHeight) { return areaHeight < 260 ? 40 : 50; }
+    static int barHeightFor (int areaHeight) { return areaHeight < 260 ? 40 : theme::density::pick (50, 45); }
 
 private:
     ArrangeView arrange_;

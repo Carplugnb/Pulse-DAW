@@ -109,10 +109,11 @@ private:
     juce::Array<te::EditItemID> ids_;
     int tick_ = 0;
 
-    static constexpr int stripWidth = 100, narrowWidth = 64, gapWidth = 38;
+    static constexpr int narrowWidth = 64, gapWidth = 38;
+    static int stripWidth() { return theme::density::pick (100, 96); } // 큰 화면은 한 화면에 채널을 더 많이
     bool narrow_ = false;
     IconButton narrowButton_ { "Narrow channels", icons::Kind::chevronLeft };
-    int channelWidth() const { return narrow_ ? narrowWidth : stripWidth; }
+    int channelWidth() const { return narrow_ ? narrowWidth : stripWidth(); }
 };
 
 } // namespace pd

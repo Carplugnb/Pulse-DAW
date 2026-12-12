@@ -405,7 +405,8 @@ private:
             t->setBounds (x, 0, w, h);
             x += w + 6;
         }
-        add_.setBounds (x + 4, 8, 110, juce::jmin (h - 16, 120));
+        // 알약 단추 (예전 큰 동그라미는 자리만 차지했다)
+        add_.setBounds (x + 4, 8, 112, theme::density::pick (48, 40));
         content_.setSize (juce::jmax (viewport_.getWidth(), x + 124), h);
     }
 

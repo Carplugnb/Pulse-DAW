@@ -278,14 +278,14 @@ void MixerView::paint (juce::Graphics& g)
 {
     g.fillAll (theme::background);
     g.setColour (theme::separator);
-    g.fillRect (getWidth() - stripWidth - 4 - gapWidth / 2, narrowButton_.getBottom() + 6, 1, getHeight() - narrowButton_.getBottom() - 12);
+    g.fillRect (getWidth() - stripWidth() - 4 - gapWidth / 2, narrowButton_.getBottom() + 6, 1, getHeight() - narrowButton_.getBottom() - 12);
 }
 
 void MixerView::resized()
 {
     auto r = getLocalBounds().reduced (4);
     if (master_ != nullptr)
-        master_->setBounds (r.removeFromRight (stripWidth));
+        master_->setBounds (r.removeFromRight (stripWidth()));
     // 채널과 마스터 사이: 맨 위에 좁게·넓게 꺾쇠
     auto gap = r.removeFromRight (gapWidth);
     narrowButton_.setIcon (narrow_ ? icons::Kind::chevronRight : icons::Kind::chevronLeft);

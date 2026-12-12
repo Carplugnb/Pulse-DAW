@@ -486,11 +486,12 @@ juce::Rectangle<int> MainComponent::handleArea() const
     const auto minPanel = getHeight() < 520 ? 140 : 180;
     const auto panelHeight = juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
                                            (int) (available * fraction));
-    return { r.getX(), r.getBottom() - panelHeight - handleHeight, r.getWidth(), handleHeight };
+    return { r.getX(), r.getBottom() - panelHeight - handleHeight(), r.getWidth(), handleHeight() };
 }
 
 void MainComponent::resized()
 {
+    theme::density::update (getWidth(), getHeight()); // 큰 화면이면 촘촘하게 (아래 크기 계산이 모두 이것을 본다)
     auto r = getLocalBounds();
     controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));
     // 엄지 막대는 맨 바깥 가장자리에, 위 막대 아래부터 화면 끝까지
@@ -578,6 +579,17 @@ void MainComponent::mouseDown (const juce::MouseEvent& e)
 
     if (! hasKeyboardFocus (true))
         grabKeyboardFocus();
+}
+
+void MainComponent::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    // 손잡이를 두 번 누르면 아래 영역을 접는다 (폰에서 트랙을 넓게 보려고). 다시 열기는 아래 막대 버튼으로.
+    if (e.eventComponent == this && handleArea().expanded (0, 10).contains (e.getPosition()))
+    {
+        draggingHandle_ = false;
+        haptics::tick();
+        hidePanel();
+    }
 }
 
 void MainComponent::mouseDrag (const juce::MouseEvent& e)

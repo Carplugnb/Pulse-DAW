@@ -186,7 +186,8 @@ private:
     double pixelsPerBeat_ = 22.0;
     double scrollBeats_ = 0.0;
     double scrollY_ = 0.0;
-    double trackHeight_ = 76.0; // 손가락으로 M·S를 누르기 좋은 높이
+    double trackHeight_ = 76.0; // 손가락으로 M·S를 누르기 좋은 높이 (큰 화면은 60)
+    bool trackHeightChosen_ = false; // 핀치로 직접 바꿨으면 밀도 기본값을 덮어쓰지 않는다
     int headerWidth_ = 190;
     bool headersFolded_ = false;
 public:

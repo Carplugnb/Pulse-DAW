@@ -913,6 +913,30 @@ inline int runUiTest (const juce::File& outDir)
                            { "12-phone-browser", 412, 915, MainComponent::Panel::none, MainComponent::Side::browser },
                            { "13-phone-plugins", 412, 915, MainComponent::Panel::plugins, MainComponent::Side::none } };
 
+    // 화면 밀도: 태블릿은 촘촘하게(접지 않아도 다 보이게), 폰은 손가락 크기 + 손잡이 두 번 눌러 접기
+    {
+        main->setSize (1280, 800);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        const auto tabletDense = theme::density::dense();
+        const auto tabletBar = ViewBar::heightFor (800);
+        main->setSize (412, 915);
+        pump (100);
+        const auto phoneDense = theme::density::dense();
+        check (tabletDense && ! phoneDense && tabletBar < ViewBar::heightFor (915),
+               "tablets get the dense layout, phones keep finger-sized controls (bars " + juce::String (tabletBar) + " vs "
+                   + juce::String (ViewBar::heightFor (915)) + ")");
+
+        const auto handle = main->handleArea().getCentre();
+        main->mouseDoubleClick (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), handle.toFloat(), {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                  main.get(), main.get(), juce::Time::getCurrentTime(), handle.toFloat(), juce::Time::getCurrentTime(), 2, false));
+        pump (50);
+        check (main->currentPanel() == MainComponent::Panel::none, "double-tapping the panel handle folds the lower area away on a phone");
+        main->showPanel (MainComponent::Panel::editor);
+        main->setSize (1280, 800);
+        pump (100);
+    }
+
     // 녹음 단추: 화면 건반으로 친 것이 빨간 리전으로 자라다가 멈추면 클립이 된다
     {
         main->setSize (1280, 800);
@@ -1194,7 +1218,9 @@ inline int runUiTest (const juce::File& outDir)
         pump (100);
         auto& thumb = main->thumbBar();
         const auto play = thumb.playButton().getBounds() + thumb.getPosition();
-        check (thumb.isVisible() && thumb.getX() == 0 && thumb.getWidth() >= 72 && play.getWidth() >= 60
+        // 큰 화면은 촘촘하게 (막대 60, 재생 48) — 그래도 엄지로 누르기 좋은 크기
+        const auto denseNow = theme::density::dense();
+        check (thumb.isVisible() && thumb.getX() == 0 && thumb.getWidth() >= (denseNow ? 56 : 72) && play.getWidth() >= (denseNow ? 44 : 60)
                    && play.getCentreY() > main->getHeight() / 2,
                "thumb bar sits on the left edge with a big play button in the lower half (" + play.toString() + ")");
         check (main->arrange().getScreenX() - main->getScreenX() >= thumb.getWidth(), "tracks start right of the thumb bar");

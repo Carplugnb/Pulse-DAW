@@ -71,6 +71,41 @@ namespace type   { constexpr float caption = 11.0f, label = 13.0f, body = 15.0f,
 // 모서리 (Material 3: 단추는 알약, 카드 16, 시트 28).
 namespace corner { constexpr float control = 100.0f, chip = 8.0f, card = 16.0f, sheet = 28.0f; }
 namespace size   { constexpr int touch = 44, control = 36, compact = 30, row = 48, header = 52; }
+
+/** 화면 밀도. 큰 화면(태블릿·접는 폰 안쪽·데스크톱)은 촘촘하게 해서 접지 않아도 다 보이게,
+    작은 화면(폰)은 손가락 크기를 지키고 대신 접기 쉽게 한다.
+    MainComponent가 창 크기가 바뀔 때마다 update()를 부르고, 화면 코드는 pick (손가락용, 촘촘)으로 크기를 고른다.
+    설정 "화면 밀도"로 자동·촘촘·넉넉을 고를 수 있다. */
+namespace density
+{
+    enum class Mode { automatic, dense, touch };
+
+    inline Mode& mode() { static Mode m = Mode::automatic; return m; }
+    inline bool& largeScreen() { static bool l = false; return l; }
+
+    /** 짧은 변 700 이상, 긴 변 1000 이상이면 큰 화면 (8인치 태블릿 1280×800부터). */
+    inline bool isLargeScreen (int width, int height)
+    {
+        return juce::jmin (width, height) >= 700 && juce::jmax (width, height) >= 1000;
+    }
+
+    /** 창 크기로 다시 정한다. 바뀌었으면 true. */
+    inline bool update (int width, int height)
+    {
+        const auto before = largeScreen();
+        largeScreen() = isLargeScreen (width, height);
+        return before != largeScreen();
+    }
+
+    inline bool dense()
+    {
+        return mode() == Mode::dense || (mode() == Mode::automatic && largeScreen());
+    }
+
+    /** 손가락용 크기와 촘촘한 크기 중 지금 밀도에 맞는 것. */
+    template <typename T>
+    inline T pick (T touchSize, T denseSize) { return dense() ? denseSize : touchSize; }
+}
 namespace motion
 {
     constexpr int fast = 120, normal = 180;

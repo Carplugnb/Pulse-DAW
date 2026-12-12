@@ -150,7 +150,8 @@ public:
     {
         auto r = getLocalBounds().withTrimmedRight (2).reduced (10, 0);
         r.removeFromTop (42);
-        auto tabs = r.removeFromTop (40);
+        auto tabs = r.removeFromTop (theme::density::pick (40, 34));
+        list_.setRowHeight (theme::density::pick (52, 42));
         const auto tw = (tabs.getWidth() - 12) / 3;
         instruments_.setBounds (tabs.removeFromLeft (tw));
         tabs.removeFromLeft (6);
@@ -528,7 +529,7 @@ private:
         g.setColour (theme::separator);
         g.fillRect (area.removeFromBottom (1).withTrimmedLeft (12));
 
-        auto text = area.reduced (12, 6);
+        auto text = area.reduced (12, theme::density::pick (6, 4));
         if (r.addTrack != nullptr)
         {
             const auto plus = text.removeFromRight (30).toFloat().withSizeKeepingCentre (24.0f, 24.0f);
@@ -540,7 +541,7 @@ private:
         }
 
         g.setColour (theme::text);
-        g.setFont (theme::font (15.0f, true));
+        g.setFont (theme::font (theme::density::pick (15.0f, 14.0f), true));
         g.drawText (r.title, text.removeFromTop (text.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
         g.setColour (theme::textDim);
         g.setFont (theme::small (11.0f));

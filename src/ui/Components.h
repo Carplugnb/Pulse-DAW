@@ -343,7 +343,8 @@ private:
     {
         if (r.section)
             return theme::space::xxl + theme::space::s;
-        return r.hint.isNotEmpty() ? theme::size::row + theme::space::m : theme::size::row + theme::space::xs;
+        const auto row = theme::density::pick (theme::size::row, 42);
+        return r.hint.isNotEmpty() ? row + theme::space::m : row + theme::space::xs;
     }
 
     std::vector<Row> rows_;
