@@ -293,6 +293,34 @@ public:
     };
 
     bool isRecording() const { return recording_; }
+
+    //==========================================================================
+    // 트랙 얼리기 (프리즈): 트랙을 오디오 파일로 미리 렌더해 두고 악기·이펙트를 돌리지 않는다.
+    // 얼린 파일은 프로젝트마다 프로젝트 폴더의 .freeze/<프로젝트 ID>/ 에 남아 다시 열어도 그대로다.
+    juce::Result setTrackFrozen (te::AudioTrack&, bool frozen, bool automatic = false);
+    bool isTrackFrozen (te::AudioTrack&) const;
+    /** 자동 프리즈로 얼린 트랙 (고르면 저절로 녹는다). 손으로 얼린 트랙은 손으로 녹인다. */
+    bool isAutoFrozen (te::AudioTrack&) const;
+    /** 재생 중 잰 트랙의 CPU 몫 (0..1, 오디오 블록 시간 대비). 잰 적 없으면 0. */
+    double measuredTrackCpu (te::AudioTrack&) const;
+    juce::File freezeFolder() const;
+
+    struct AutoFreezeRules
+    {
+        double idleSeconds = 15.0;      // 화면을 안 만진 시간
+        double stoppedSeconds = 20.0;   // 재생을 멈춘 뒤
+        double unchangedSeconds = 60.0; // 프로젝트를 고치지 않은 시간
+        double minCpu = 0.05;           // 블록 시간의 5% 넘게 쓰는 트랙만
+        double maxRenderSeconds = 8.0;  // 렌더에 이보다 오래 걸릴 것 같으면 건너뛴다 (멈춘 듯 보이지 않게)
+    };
+    /** 시스템이 여유 있을 때 무거운 트랙 하나를 얼린다. 1초마다 부른다. 얼렸으면 그 트랙. */
+    te::AudioTrack* autoFreezeTick (double userIdleSeconds, const AutoFreezeRules&);
+    te::AudioTrack* autoFreezeTick (double userIdleSeconds) { return autoFreezeTick (userIdleSeconds, AutoFreezeRules()); }
+    void setAutoFreezeEnabled (bool on) { autoFreeze_ = on; }
+    bool autoFreezeEnabled() const { return autoFreeze_; }
+    /** 시험용: 잰 CPU 값을 직접 넣고, 멈춘·고친 시각을 오래전으로 돌린다. */
+    void setMeasuredTrackCpuForTesting (te::AudioTrack&, double cpu);
+    void ageTimersForTesting (double seconds);
     /** 선택한 트랙에 녹음을 시작한다. 재생 중이 아니면 재생도 시작한다. 트랙이 없으면 false. */
     bool startRecording();
     /** 녹음을 멈추고 친 노트를 클립으로 만든다 (재생은 그대로). 만든 클립, 친 게 없으면 nullptr. */
@@ -359,6 +387,14 @@ private:
     };
     double beatAtTime (double timeMs) const;
     bool recording_ = false, recWrapped_ = false;
+    bool autoFreeze_ = true;
+    std::map<te::EditItemID, double> trackCpu_;   // 재생 중 잰 트랙별 CPU (가장 높았던 값, 천천히 내려감)
+    double stoppedSinceMs_ = 0.0, lastEditChangeMs_ = 0.0, lastAutoFreezeMs_ = 0.0;
+    int lastUndoUnits_ = -1;
+    void sampleTrackCpu();
+    void prepareFreezeFolder();
+    void restoreFreezeFiles (const juce::File& editFile, const te::ProjectItemRef&);
+    static te::ProjectItemID stableEditId (const juce::File& editFile);
     int countInBars_ = 0, countInGeneration_ = 0;
     juce::StringArray lastOutputs_;
     bool outputsKnown_ = false;

@@ -169,6 +169,7 @@ public:
     void setThumbFolded (bool);
     /** 아래에 잠깐 알림. */
     void notify (const juce::String& text) { snackbar_.show (text); }
+    int freezeTicks_ = 0;
     ui::Snackbar& snackbar() { return snackbar_; }
     bool thumbFolded() const { return thumbFolded_; }
     ui::FoldStrip& thumbStrip() { return thumbStrip_; }
