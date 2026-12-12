@@ -115,7 +115,7 @@ private:
         if (! updater::installAllowed())
         {
             // 안드로이드 8+: 이 앱이 설치를 요청하도록 한 번 허용해야 한다
-            say (ui::u8 ("설정에서 'PocketDAW 앱 설치 허용'을 켠 뒤 다시 '설치'를 눌러 주세요"));
+            say (ui::u8 ("설정에서 'Pulse 앱 설치 허용'을 켠 뒤 다시 '설치'를 눌러 주세요"));
             updater::openInstallPermissionSettings();
             set (State::ready, ui::u8 ("설치"));
             return;

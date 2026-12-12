@@ -1271,10 +1271,10 @@ te::AutomatableParameter* Session::autoParam (te::AudioTrack& t, AutoParam which
     return nullptr;
 }
 
-std::vector<Session::AutoPoint> Session::automation (te::AudioTrack& t, AutoParam which) const
+std::vector<Session::AutoPoint> Session::automationFor (te::AutomatableParameter* p) const
 {
     std::vector<AutoPoint> out;
-    if (auto* p = autoParam (t, which))
+    if (p != nullptr)
     {
         auto& curve = p->getCurve();
         for (int i = 0; i < curve.getNumPoints(); ++i)
@@ -1284,9 +1284,8 @@ std::vector<Session::AutoPoint> Session::automation (te::AudioTrack& t, AutoPara
     return out;
 }
 
-int Session::addAutomationPoint (te::AudioTrack& t, AutoParam which, double beat, float value01, bool startTransaction)
+int Session::addAutomationPointFor (te::AutomatableParameter* p, double beat, float value01, bool startTransaction)
 {
-    auto* p = autoParam (t, which);
     if (p == nullptr)
         return -1;
 
@@ -1308,9 +1307,8 @@ int Session::addAutomationPoint (te::AudioTrack& t, AutoParam which, double beat
     return index;
 }
 
-int Session::moveAutomationPoint (te::AudioTrack& t, AutoParam which, int index, double beat, float value01, bool startTransaction)
+int Session::moveAutomationPointFor (te::AutomatableParameter* p, int index, double beat, float value01, bool startTransaction)
 {
-    auto* p = autoParam (t, which);
     if (p == nullptr || ! juce::isPositiveAndBelow (index, p->getCurve().getNumPoints()))
         return -1;
 
@@ -1330,9 +1328,8 @@ int Session::moveAutomationPoint (te::AudioTrack& t, AutoParam which, int index,
     return moved;
 }
 
-void Session::removeAutomationPoint (te::AudioTrack& t, AutoParam which, int index)
+void Session::removeAutomationPointFor (te::AutomatableParameter* p, int index)
 {
-    auto* p = autoParam (t, which);
     if (p == nullptr || ! juce::isPositiveAndBelow (index, p->getCurve().getNumPoints()))
         return;
 
@@ -1342,9 +1339,8 @@ void Session::removeAutomationPoint (te::AudioTrack& t, AutoParam which, int ind
     edit_->markAsChanged();
 }
 
-void Session::clearAutomation (te::AudioTrack& t, AutoParam which)
+void Session::clearAutomationFor (te::AutomatableParameter* p)
 {
-    auto* p = autoParam (t, which);
     if (p == nullptr || p->getCurve().getNumPoints() == 0)
         return;
 
@@ -1354,15 +1350,14 @@ void Session::clearAutomation (te::AudioTrack& t, AutoParam which)
     edit_->markAsChanged();
 }
 
-float Session::automationValueAt (te::AudioTrack& t, AutoParam which, double beat) const
+float Session::automationValueAtFor (te::AutomatableParameter* p, double beat) const
 {
-    auto* p = autoParam (t, which);
     if (p == nullptr)
         return 0.0f;
 
     // 점 사이는 직선으로 잇는다. (Tracktion 의 getValueAt 은 곡선의 시간 단위로 바꾸지 않고 숫자를 그대로 써서,
     // 박으로 물으면 틀린 값을 준다. 여기서 박 기준으로 직접 계산한다.)
-    const auto points = automation (t, which);
+    const auto points = automationFor (p);
     if (points.empty())
         return p->valueRange.convertTo0to1 (p->getCurrentValue());
     if (beat <= points.front().beat)
@@ -1377,19 +1372,56 @@ float Session::automationValueAt (te::AudioTrack& t, AutoParam which, double bea
     return points.back().value;
 }
 
-juce::String Session::automationText (te::AudioTrack& t, AutoParam which, float value01) const
+juce::String Session::automationTextFor (te::AutomatableParameter* p, float value01) const
 {
-    auto* p = autoParam (t, which);
     if (p == nullptr)
         return {};
     const auto v = p->valueRange.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, value01));
-    if (which == AutoParam::volume)
+    auto* vp = dynamic_cast<te::VolumeAndPanPlugin*> (p->getPlugin());
+    if (vp == nullptr)
+        return p->valueToString (v) + (p->getLabel().isNotEmpty() ? " " + p->getLabel() : juce::String()); // 플러그인 파라미터는 그 플러그인이 읽어 준다
+    if (p == vp->volParam.get())
     {
         const auto db = te::volumeFaderPositionToDB (v);
         return db <= -99.0f ? juce::String ("-inf dB") : juce::String (db, 1) + " dB";
     }
     const auto pct = juce::roundToInt (v * 100.0f);
     return pct == 0 ? juce::String ("C") : (pct < 0 ? "L" + juce::String (-pct) : "R" + juce::String (pct));
+}
+
+// 음량·팬은 이름으로도 부를 수 있게 (트랙에서 파라미터를 찾아 위 함수로 넘긴다)
+std::vector<Session::AutoPoint> Session::automation (te::AudioTrack& t, AutoParam which) const { return automationFor (autoParam (t, which)); }
+int Session::addAutomationPoint (te::AudioTrack& t, AutoParam which, double beat, float value01, bool startTransaction) { return addAutomationPointFor (autoParam (t, which), beat, value01, startTransaction); }
+int Session::moveAutomationPoint (te::AudioTrack& t, AutoParam which, int index, double beat, float value01, bool startTransaction) { return moveAutomationPointFor (autoParam (t, which), index, beat, value01, startTransaction); }
+void Session::removeAutomationPoint (te::AudioTrack& t, AutoParam which, int index) { removeAutomationPointFor (autoParam (t, which), index); }
+void Session::clearAutomation (te::AudioTrack& t, AutoParam which) { clearAutomationFor (autoParam (t, which)); }
+float Session::automationValueAt (te::AudioTrack& t, AutoParam which, double beat) const { return automationValueAtFor (autoParam (t, which), beat); }
+juce::String Session::automationText (te::AudioTrack& t, AutoParam which, float value01) const { return automationTextFor (autoParam (t, which), value01); }
+
+/** 이 트랙에서 오토메이션할 수 있는 것들: 음량·팬, 그다음 악기와 이펙트의 파라미터. */
+std::vector<Session::AutoTarget> Session::automationTargets (te::AudioTrack& t) const
+{
+    std::vector<AutoTarget> out;
+    if (auto* vp = t.getVolumePlugin())
+    {
+        out.push_back ({ juce::String::fromUTF8 ("음량"), {}, vp->volParam.get() });
+        out.push_back ({ juce::String::fromUTF8 ("팬"), {}, vp->panParam.get() });
+    }
+    for (auto* plugin : t.pluginList.getPlugins())
+    {
+        if (isChannelPlugin (plugin))
+            continue;
+        int count = 0;
+        for (auto* param : plugin->getAutomatableParameters())
+        {
+            if (param == nullptr || param->getParameterName().isEmpty())
+                continue;
+            out.push_back ({ param->getParameterName(), plugin->getName(), param });
+            if (++count >= 64) // 파라미터가 수백 개인 신스도 있다: 메뉴가 감당할 만큼만
+                break;
+        }
+    }
+    return out;
 }
 
 void Session::setPan (te::AudioTrack& t, float p, bool startTransaction)

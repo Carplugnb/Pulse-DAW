@@ -40,16 +40,16 @@ namespace
     {
         using S = vital::PredefinedWaveFrames;
         static const std::vector<Recipe> list {
-            { "PocketDAW", "Init", false, {}, {} },
+            { "Pulse", "Init", false, {}, {} },
 
-            { "PocketDAW", "Supersaw Lead", false,
+            { "Pulse", "Supersaw Lead", false,
               { { "osc_1_unison_voices", 7.0f }, { "osc_1_unison_detune", 3.2f }, { "osc_1_level", 0.6f },
                 { "filter_1_on", 1.0f }, { "filter_1_osc1_input", 1.0f }, { "filter_1_cutoff", 104.0f }, { "filter_1_resonance", 0.25f },
                 { "env_1_attack", secs (0.005) }, { "env_1_release", secs (0.25) },
                 { "delay_on", 1.0f }, { "delay_dry_wet", 0.15f }, { "reverb_on", 1.0f }, { "reverb_dry_wet", 0.15f } },
               {} },
 
-            { "PocketDAW", "Sub Bass", true,
+            { "Pulse", "Sub Bass", true,
               { { "osc_1_wave_frame", shapeFrame (S::kSin) }, { "osc_1_level", 0.8f },
                 { "osc_2_on", 1.0f }, { "osc_2_wave_frame", shapeFrame (S::kSaw) }, { "osc_2_level", 0.25f },
                 { "filter_1_on", 1.0f }, { "filter_1_osc1_input", 1.0f }, { "filter_1_osc2_input", 1.0f },
@@ -58,7 +58,7 @@ namespace
                 { "env_1_attack", secs (0.002) }, { "env_1_release", secs (0.08) } },
               {} },
 
-            { "PocketDAW", "Warm Pad", false,
+            { "Pulse", "Warm Pad", false,
               { { "osc_1_unison_voices", 5.0f }, { "osc_1_unison_detune", 2.0f }, { "osc_1_level", 0.55f },
                 { "filter_1_on", 1.0f }, { "filter_1_osc1_input", 1.0f }, { "filter_1_cutoff", 78.0f }, { "filter_1_resonance", 0.2f },
                 { "env_1_attack", secs (0.6) }, { "env_1_release", secs (1.6) },
@@ -66,7 +66,7 @@ namespace
                 { "reverb_on", 1.0f }, { "reverb_dry_wet", 0.35f }, { "reverb_size", 0.8f } },
               { { "lfo_1", "filter_1_cutoff", 0.08f } } },
 
-            { "PocketDAW", "Pluck", false,
+            { "Pulse", "Pluck", false,
               { { "osc_1_unison_voices", 3.0f }, { "osc_1_unison_detune", 1.5f },
                 { "filter_1_on", 1.0f }, { "filter_1_osc1_input", 1.0f }, { "filter_1_cutoff", 52.0f }, { "filter_1_resonance", 0.3f },
                 { "env_1_attack", secs (0.001) }, { "env_1_decay", secs (0.45) }, { "env_1_sustain", 0.0f }, { "env_1_release", secs (0.3) },
@@ -74,7 +74,7 @@ namespace
                 { "delay_on", 1.0f }, { "delay_dry_wet", 0.2f }, { "reverb_on", 1.0f }, { "reverb_dry_wet", 0.2f } },
               { { "env_2", "filter_1_cutoff", 0.45f } } },
 
-            { "PocketDAW", "Square Keys", true,
+            { "Pulse", "Square Keys", true,
               { { "osc_1_wave_frame", shapeFrame (S::kSquare) }, { "osc_1_level", 0.55f },
                 { "filter_1_on", 1.0f }, { "filter_1_osc1_input", 1.0f }, { "filter_1_cutoff", 92.0f }, { "filter_1_resonance", 0.1f },
                 { "env_1_attack", secs (0.003) }, { "env_1_decay", secs (0.9) }, { "env_1_sustain", 0.35f }, { "env_1_release", secs (0.35) },
@@ -143,7 +143,7 @@ namespace
         settings["modulations"] = modulations;
 
         state["preset_name"] = recipe.name;
-        state["author"] = "PocketDAW";
+        state["author"] = "Pulse";
         const auto text = state.dump();
         synth.setStateInformation (text.data(), (int) text.size());
     }
