@@ -138,7 +138,7 @@ public:
         lookAndFeel_.refresh();
 
         session_ = std::make_unique<Session> (Session::defaultProjectsFolder(), true);
-        window_ = std::make_unique<MainWindow> (getApplicationName(), *session_);
+        window_ = std::make_unique<MainWindow> ("Pulse", *session_); // 보이는 이름 (내부 이름·데이터 폴더는 PocketDAW 그대로)
     }
 
     void shutdown() override

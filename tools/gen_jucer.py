@@ -17,7 +17,8 @@ _v = [int(x) for x in version.split(".")] + [0, 0]
 version_code = _v[0] * 10000 + _v[1] * 100 + _v[2]
 # 자체 업데이트: 설치 결과를 받는 PocketUpdate$Receiver (android/java). 속성 안에 들어가므로 XML 이스케이프.
 from xml.sax.saxutils import quoteattr
-manifest_xml = quoteattr('<manifest><application><receiver android:name="com.pocketdaw.app.PocketUpdate$Receiver" '
+# 화면에 보이는 이름은 Pulse, 아이콘은 android/res의 적응형 아이콘. (패키지 이름·데이터 폴더는 PocketDAW 그대로: 덮어 설치와 기존 프로젝트를 지키려고)
+manifest_xml = quoteattr('<manifest><application android:label="Pulse" android:icon="@mipmap/ic_launcher"><receiver android:name="com.pocketdaw.app.PocketUpdate$Receiver" '
                          'android:exported="false"/></application></manifest>')
 
 juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats", "juce_audio_processors",
@@ -125,6 +126,7 @@ x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPO
       '                   androidVibratePermissionNeeded="1"\n'
       '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES"\n'
       '                   androidAdditionalJavaFolders="android/java"\n'
+      '                   androidAdditionalResourceFolders="android/res"\n'
       f'                   androidVersionCode="{version_code}"\n'
       f'                   androidManifestCustomXmlElements={manifest_xml}>\n'
       '      <CONFIGURATIONS>\n'

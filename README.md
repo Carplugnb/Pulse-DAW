@@ -1,4 +1,8 @@
-# PocketDAW (가칭)
+# Pulse (코드 이름 PocketDAW)
+
+<img src="resources/icon/pulse-512.png" width="96" alt="Pulse 아이콘">
+
+by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지·데이터 폴더 이름은 PocketDAW를 그대로 쓴다.
 
 안드로이드(aarch64)에서 PC DAW 수준의 작곡 환경을 목표로 하는 DAW.
 아이패드 Logic Pro처럼 위에는 트랙, 아래에는 에디터·믹서·건반을 두고, 터치와 키보드·마우스를 같은 수준으로 지원한다.

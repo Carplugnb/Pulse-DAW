@@ -169,7 +169,7 @@ public:
         text_.setFont (theme::font (theme::type::label));
         text_.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
         text_.setText (ui::u8 (
-            "PocketDAW — GPL-3.0-or-later\n\n"
+            "Pulse (PocketDAW) — GPL-3.0-or-later\n\n"
             "Tracktion Engine (GPLv3), JUCE (AGPLv3)\n"
             "Dexed (GPLv3), OB-Xf (GPLv3, Surge Synth Team), Vial — Vital 소스 기반 (GPLv3)\n"
             "Airwindows 이펙트 (MIT, Chris Johnson)\n"
@@ -264,7 +264,7 @@ public:
         addRow (ui::u8 ("터치 진단 표시"), diag_, 60, ui::u8 ("손가락이 어느 부품에 닿았는지 화면 위에 적어요"));
 
         addSection (ui::u8 ("정보"));
-        version_.setText (juce::String ("PocketDAW ") + appVersion, juce::dontSendNotification);
+        version_.setText (juce::String ("Pulse ") + appVersion + juce::String::fromUTF8 (" · Semanti Labs"), juce::dontSendNotification);
         version_.setFont (theme::small (theme::type::label));
         version_.setColour (juce::Label::textColourId, theme::textDim);
         version_.setJustificationType (juce::Justification::centredRight);
