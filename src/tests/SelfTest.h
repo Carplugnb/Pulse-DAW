@@ -654,6 +654,23 @@ inline int runSelfTest()
             const auto returned = test::renderToBuffer (session, sr);
             check (test::rms (returned, tailStart, beat) < wetTail * 0.2f, "pulling the return down removes the reverb");
             session.setReverbReturnDb (0.0f, true);
+
+            // 두 번째 버스: 딜레이. 리버브와 따로 보내고, 꼬리에 반복음이 남는다
+            {
+                using B = Session::Bus;
+                session.setReverbSend (t, 0.0f, true);
+                check (session.bus (B::delay) == nullptr && session.busSend (t, B::delay) == 0.0f, "no delay bus until something is sent to it");
+                session.setBusSend (t, B::delay, 0.7f, true);
+                check (session.bus (B::delay) != nullptr && session.bus (B::delay) != session.reverbBus() && session.busPlugin (B::delay) != nullptr
+                           && session.tracks().size() == visibleBefore,
+                       "the delay send creates its own hidden bus");
+                check (std::abs (session.busSend (t, B::delay) - 0.7f) < 0.02f && session.reverbSend (t) == 0.0f, "the two sends are independent");
+                const auto echoed = test::renderToBuffer (session, sr);
+                check (test::rms (echoed, tailStart, beat) > dryTail * 3.0f + 1.0e-4f, "delay repeats ring on after the notes ("
+                           + juce::String (test::rms (echoed, tailStart, beat), 5) + ")");
+                session.setBusSend (t, B::delay, 0.0f, true);
+                session.setReverbSend (t, 0.8f, true);
+            }
             session.setReverbSend (t, 0.0f, true);
             const auto off = test::renderToBuffer (session, sr);
             check (test::rms (off, tailStart, beat) < wetTail * 0.2f && session.reverbSend (t) == 0.0f, "send back at zero is dry again");
