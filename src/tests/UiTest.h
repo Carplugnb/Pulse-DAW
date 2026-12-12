@@ -2359,15 +2359,42 @@ inline int runUiTest (const juce::File& outDir)
         tap (arr.pointer(), arr.automationPointPosition (0, 2), K::touch, 2);
         check (session.automation (t, AP::volume).size() == 2, "double-tapping a point removes it");
 
-        area.automationParamButton().triggerClick();
+        area.chooseAutomation (AP::pan);
         pump (50);
         check (arr.automationParam() == AP::pan && session.automation (t, AP::pan).empty(), "the chip switches to pan automation");
         tap (arr.pointer(), arr.pointFor (3.0, 0), K::mouse);
         check (session.automation (t, AP::pan).size() == 2 && session.automation (t, AP::volume).size() == 2, "pan points are separate from volume points");
         session.clearAutomation (t, AP::pan);
         session.clearAutomation (t, AP::volume);
-        area.automationParamButton().triggerClick();
+        area.chooseAutomation (AP::volume);
         pump (50);
+
+        // 악기 파라미터도 같은 방식으로: 고른 트랙만 그 파라미터를 그린다
+        te::AutomatableParameter* synthParam = nullptr;
+        juce::String synthName;
+        for (auto& target : session.automationTargets (t))
+            if (target.plugin.isNotEmpty() && synthParam == nullptr)
+            {
+                synthParam = target.param;
+                synthName = target.plugin + " · " + target.name;
+            }
+        if (check (synthParam != nullptr && session.automationTargets (t).size() > 2, "the track offers its instrument parameters for automation"))
+        {
+            session.select (&t, nullptr);
+            arr.setAutomationTarget (t, synthParam);
+            area.refreshAutomationChip();
+            check (arr.autoParamFor (t) == synthParam && arr.automationTargetName (t) == synthName && area.automationParamButton().getButtonText() == synthName,
+                   "choosing a plug-in parameter shows its name on the chip (" + synthName + ")");
+            check (arr.autoParamFor (*all[1]) == session.volumeOrPanParam (*all[1], AP::volume), "other tracks keep showing volume");
+            tap (arr.pointer(), arr.pointFor (2.0, 0), K::touch);
+            check (session.automationFor (synthParam).size() == 2 && session.automation (t, AP::volume).empty() && synthParam->getCurve().getNumPoints() == 2,
+                   "tapping the lane now adds points to that parameter, not to volume");
+            check (session.automationTextFor (synthParam, 0.5f).isNotEmpty(), "the plug-in reads out the value (" + session.automationTextFor (synthParam, 0.5f) + ")");
+            snapshot ("automation-plugin-param");
+            session.clearAutomationFor (synthParam);
+            area.chooseAutomation (AP::volume);
+            check (arr.autoParamFor (t) == session.volumeOrPanParam (t, AP::volume), "choosing volume goes back to the fader for that track too");
+        }
         area.trimButton().setToggleState (true, juce::sendNotificationSync);
         check (arr.mode() == ArrangeView::Mode::trim && ! area.automationParamButton().isVisible(), "back to trim hides the automation chip");
     }

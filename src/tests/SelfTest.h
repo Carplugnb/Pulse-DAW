@@ -1521,7 +1521,7 @@ inline int runSelfTest()
             if (check (inst != nullptr && builtInIdOf (*inst) == "vial" && session.instrumentLabel (*t) == "VitaRM", "VitaRM (Vial) track is created"))
             {
                 const auto programs = session.programNames (*inst);
-                check (programs.size() >= 6 && programs[0] == "PocketDAW / Init",
+                check (programs.size() >= 6 && programs[0] == "Pulse / Init",
                        "Vial lists its built-in presets (" + juce::String (programs.size()) + ")");
                 check (session.currentProgram (*inst) == 0, "Vial starts on Init");
                 check (inst->getAutomatableParameters().size() > 100,

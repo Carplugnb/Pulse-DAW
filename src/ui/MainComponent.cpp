@@ -411,7 +411,7 @@ void MainComponent::report (bool ok, const juce::String& message)
     // 잘 됐으면 결과가 화면에 보이므로 조용히, 안 됐을 때만 알린다
     tracks_.repaint();
     if (! ok)
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "PocketDAW", message);
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Pulse", message);
 }
 
 void MainComponent::showSettingsMenu()

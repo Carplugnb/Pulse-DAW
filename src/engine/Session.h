@@ -200,6 +200,18 @@ public:
     /** 값 0..1 을 사람이 읽는 글자로 ("-6.0 dB", "L30"). */
     juce::String automationText (te::AudioTrack&, AutoParam, float value01) const;
 
+    /** 같은 일을 아무 파라미터에나 (악기·이펙트의 손잡이도 곡을 따라 움직이게). */
+    struct AutoTarget { juce::String name, plugin; te::AutomatableParameter* param = nullptr; };
+    std::vector<AutoTarget> automationTargets (te::AudioTrack&) const;
+    te::AutomatableParameter* volumeOrPanParam (te::AudioTrack& t, AutoParam which) const { return autoParam (t, which); }
+    std::vector<AutoPoint> automationFor (te::AutomatableParameter*) const;
+    int addAutomationPointFor (te::AutomatableParameter*, double beat, float value01, bool startTransaction = true);
+    int moveAutomationPointFor (te::AutomatableParameter*, int index, double beat, float value01, bool startTransaction);
+    void removeAutomationPointFor (te::AutomatableParameter*, int index);
+    void clearAutomationFor (te::AutomatableParameter*);
+    float automationValueAtFor (te::AutomatableParameter*, double beat) const;
+    juce::String automationTextFor (te::AutomatableParameter*, float value01) const;
+
     //==============================================================================
     // 플러그인 (트랙 신호 순서: 악기 → 이펙트들 → 볼륨·팬 → 미터)
     te::Plugin* instrumentOf (te::AudioTrack&) const;

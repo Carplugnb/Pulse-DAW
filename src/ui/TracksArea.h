@@ -33,12 +33,7 @@ public:
         // 오토메이션일 때만 보이는 칩: 무엇을 그릴지 (음량 ↔ 팬)
         addChildComponent (autoParam_);
         autoParam_.setTooltip (juce::String::fromUTF8 ("오토메이션 대상: 누르면 음량 ↔ 팬"));
-        autoParam_.onClick = [this]
-        {
-            const auto pan = arrange_.automationParam() == Session::AutoParam::volume;
-            arrange_.setAutomationParam (pan ? Session::AutoParam::pan : Session::AutoParam::volume);
-            autoParam_.setButtonText (juce::String::fromUTF8 (pan ? "팬" : "음량"));
-        };
+        autoParam_.onClick = [this] { showAutomationTargets(); };
         trim_.setToggleState (true, juce::dontSendNotification);
         trim_.onClick = [this] { if (trim_.getToggleState()) arrange_.setMode (ArrangeView::Mode::trim); resized(); };
         split_.onClick = [this] { if (split_.getToggleState()) arrange_.setMode (ArrangeView::Mode::split); resized(); };
@@ -67,6 +62,66 @@ public:
     ModeButton& trimButton() { return trim_; }
     ModeButton& splitButton() { return split_; }
     ModeButton& automationButton() { return auto_; }
+
+    /** 칩의 글자를 지금 상태에 맞춘다 (고른 트랙의 대상, 없으면 음량/팬). */
+    void refreshAutomationChip()
+    {
+        auto* t = arrange_.session().selectedTrack();
+        auto label = juce::String::fromUTF8 (arrange_.automationParam() == Session::AutoParam::pan ? "팬" : "음량");
+        if (t != nullptr)
+            if (const auto name = arrange_.automationTargetName (*t); name.isNotEmpty())
+                label = name;
+        autoParam_.setButtonText (label);
+    }
+
+    /** 무엇을 그릴지: 음량·팬(모든 트랙), 그리고 고른 트랙의 악기·이펙트 파라미터. */
+    void chooseAutomation (Session::AutoParam which)
+    {
+        if (auto* t = arrange_.session().selectedTrack())
+            arrange_.setAutomationTarget (*t, nullptr);
+        arrange_.setAutomationParam (which);
+        refreshAutomationChip();
+    }
+
+    void showAutomationTargets()
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader (juce::String::fromUTF8 ("모든 트랙"));
+        auto* t = arrange_.session().selectedTrack();
+        auto* current = t != nullptr ? arrange_.autoParamFor (*t) : nullptr;
+        const auto custom = t != nullptr && current != arrange_.session().volumeOrPanParam (*t, arrange_.automationParam());
+        m.addItem (juce::String::fromUTF8 ("음량"), true, ! custom && arrange_.automationParam() == Session::AutoParam::volume,
+                   [this] { chooseAutomation (Session::AutoParam::volume); });
+        m.addItem (juce::String::fromUTF8 ("팬"), true, ! custom && arrange_.automationParam() == Session::AutoParam::pan,
+                   [this] { chooseAutomation (Session::AutoParam::pan); });
+
+        if (t != nullptr)
+        {
+            // 플러그인마다 하위 메뉴로 (파라미터가 많다)
+            std::map<juce::String, juce::PopupMenu> byPlugin;
+            juce::StringArray order;
+            const auto id = t->itemID;
+            for (auto& target : arrange_.session().automationTargets (*t))
+            {
+                if (target.plugin.isEmpty())
+                    continue;
+                order.addIfNotAlreadyThere (target.plugin);
+                const auto marked = target.param->getCurve().getNumPoints() > 0 ? juce::String::fromUTF8 (" •") : juce::String();
+                byPlugin[target.plugin].addItem (target.name + marked, true, target.param == current,
+                                                 [this, id, param = te::AutomatableParameter::Ptr (target.param)]
+                {
+                    if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (arrange_.session().edit(), id)))
+                        arrange_.setAutomationTarget (*track, param.get());
+                    refreshAutomationChip();
+                });
+            }
+            if (! order.isEmpty())
+                m.addSectionHeader (t->getName() + juce::String::fromUTF8 (" 트랙만"));
+            for (auto& name : order)
+                m.addSubMenu (name, byPlugin[name]);
+        }
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (autoParam_).withStandardItemHeight (40));
+    }
     juce::TextButton& automationParamButton() { return autoParam_; }
     ModifierButton& selectButton() { return select_; }
     ModifierButton& copyButton() { return copy_; }
@@ -123,9 +178,11 @@ public:
         place (select_, toolW);
         place (copy_, toolW, 12);
         const auto inAuto = arrange_.mode() == ArrangeView::Mode::automation;
+        if (inAuto)
+            refreshAutomationChip();
         autoParam_.setVisible (inAuto && bar.getWidth() >= 150);
         if (autoParam_.isVisible())
-            place (autoParam_, 64, 12);
+            place (autoParam_, juce::jlimit (64, 220, juce::GlyphArrangement::getStringWidthInt (theme::font (14.0f), autoParam_.getButtonText()) + 30), 12);
         snap_.setVisible (bar.getWidth() >= 76);
         if (snap_.isVisible())
             snap_.setBounds (bar.removeFromRight (juce::jmin (96, bar.getWidth())));

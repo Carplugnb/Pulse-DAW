@@ -79,7 +79,12 @@ public:
     /** 편집 모드 (Logic Tracks 영역의 기능 버튼). Trim: 선택·이동·길이, Split: 톡 누른 자리에서 자르기 */
     /** trim·split 은 리전을 고치고, automation 은 리전 위에 음량·팬 곡선을 그려 점을 찍고 끈다 (Logic 의 오토메이션 보기). */
     enum class Mode { trim, split, automation };
+    Session& session() { return session_; }
     void setAutomationParam (Session::AutoParam p) { autoParam_ = p; repaint(); }
+    /** 트랙마다 다른 것을 그릴 수 있다 (악기·이펙트 파라미터). nullptr 이면 칩의 음량/팬으로 돌아간다. */
+    void setAutomationTarget (te::AudioTrack&, te::AutomatableParameter*);
+    te::AutomatableParameter* autoParamFor (te::AudioTrack&) const;
+    juce::String automationTargetName (te::AudioTrack&) const;
     Session::AutoParam automationParam() const { return autoParam_; }
     /** 오토메이션 점의 화면 자리 (시험용). */
     juce::Point<float> automationPointPosition (int trackIndex, int pointIndex) const;
@@ -203,6 +208,7 @@ private:
 
     // ---- 오토메이션 ----
     Session::AutoParam autoParam_ = Session::AutoParam::volume;
+    std::map<te::EditItemID, te::AutomatableParameter::Ptr> autoTargets_;
     te::EditItemID autoTrackId_;
     int autoIndex_ = -1;
     bool autoMovedOnce_ = false;
