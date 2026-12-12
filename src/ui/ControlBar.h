@@ -1,4 +1,5 @@
 #pragma once
+#include "LoadMeter.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/Session.h"
@@ -123,8 +124,9 @@ private:
 class ControlBar : public juce::Component, private juce::Timer
 {
 public:
-    ControlBar (Session& s, ActionTarget& target) : session_ (s), target_ (target), lcd_ (s)
+    ControlBar (Session& s, ActionTarget& target) : session_ (s), target_ (target), lcd_ (s), load_ (s)
     {
+        addAndMakeVisible (load_);
         for (auto* b : allButtons())
             addAndMakeVisible (b);
         addAndMakeVisible (lcd_);
@@ -211,6 +213,7 @@ public:
             place (undo_, row1, true, s);
             place (redo_, row1, true, s);
             place (settings_, row1, false, s);
+            place (load_, row1, false, 28);
             lcd_.setBounds (row1);
             bottomRow_.resized();
             return;
@@ -240,10 +243,12 @@ public:
         place (record_, centre, true, s);
         place (click_, centre, false, s);
         place (cycle_, centre, false, s);
+        place (load_, centre, false, 30);
         lcd_.setBounds (centre);
     }
 
     Lcd& lcd() { return lcd_; }
+    LoadMeter& loadMeter() { return load_; }
 
 private:
     /** 폰 세로의 아래 재생 줄: 단추를 고르게 나눠 놓는다 (재생·녹음이 가운데, 엄지가 닿는 곳). */
@@ -316,6 +321,7 @@ private:
                click_ { "Metronome", icons::Kind::metronome },
                settings_ { "Settings", icons::Kind::settings };
     Lcd lcd_;
+    LoadMeter load_;
     BottomRow bottomRow_ { *this };
 };
 

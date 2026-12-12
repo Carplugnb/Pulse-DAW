@@ -1,0 +1,78 @@
+package com.pocketdaw.app;
+
+import android.app.ActivityManager;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
+
+/** 기기 상태와 시스템 설정 (네이티브 src/ui/SystemInfo.cpp가 JNI로 부른다).
+    - 배터리 최적화 제외 요청 (백그라운드에서 내보내기·렌더가 끊기지 않게)
+    - 발열 상태, 남은 메모리, 칩 이름 (기기 부하 표시) */
+public final class PocketSystem
+{
+    public static boolean isIgnoringBatteryOptimizations (Context context)
+    {
+        if (Build.VERSION.SDK_INT < 23)
+            return true;
+        PowerManager pm = (PowerManager) context.getSystemService (Context.POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations (context.getPackageName());
+    }
+
+    /** 시스템의 "배터리 사용량 최적화 중지" 확인 창을 띄운다. */
+    public static void requestIgnoreBatteryOptimizations (Context context)
+    {
+        try
+        {
+            Intent intent = new Intent (Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse ("package:" + context.getPackageName()));
+            intent.addFlags (Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity (intent);
+        }
+        catch (Exception e)
+        {
+            openAppSettings (context);
+        }
+    }
+
+    /** 앱 정보 화면 (삼성: 배터리 → 제한 없음, '절전 앱'에서 빼기). */
+    public static void openAppSettings (Context context)
+    {
+        Intent intent = new Intent (Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse ("package:" + context.getPackageName()));
+        intent.addFlags (Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity (intent);
+    }
+
+    /** 0 없음 · 1 가벼움 · 2 보통 · 3 심함 · 4 매우 심함 · 5 비상 · 6 꺼짐 직전 (안드로이드 10 미만은 -1). */
+    public static int thermalStatus (Context context)
+    {
+        if (Build.VERSION.SDK_INT < 29)
+            return -1;
+        PowerManager pm = (PowerManager) context.getSystemService (Context.POWER_SERVICE);
+        return pm != null ? pm.getCurrentThermalStatus() : -1;
+    }
+
+    /** 쓸 수 있는 메모리 (MB). 시스템이 메모리가 모자라다고 보면 음수. */
+    public static long availableMemoryMB (Context context)
+    {
+        ActivityManager am = (ActivityManager) context.getSystemService (Context.ACTIVITY_SERVICE);
+        if (am == null)
+            return 0;
+        ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+        am.getMemoryInfo (info);
+        long mb = info.availMem / (1024 * 1024);
+        return info.lowMemory ? -mb : mb;
+    }
+
+    /** "MediaTek MT6989" · "Qualcomm SM8750" 처럼 (안드로이드 12+), 아니면 하드웨어 이름. 제조사도 붙인다. */
+    public static String chipName()
+    {
+        String soc = "";
+        if (Build.VERSION.SDK_INT >= 31)
+            soc = (Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL).trim();
+        if (soc.isEmpty() || soc.equalsIgnoreCase ("unknown unknown"))
+            soc = Build.HARDWARE;
+        return Build.MANUFACTURER + "|" + Build.MODEL + "|" + soc;
+    }
+}

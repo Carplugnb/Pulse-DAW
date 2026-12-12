@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "../engine/DeviceTuning.h"
+#include "SystemInfo.h"
 #include "SettingsSheet.h"
 #include "PluginImport.h"
 #include "PcBridgePage.h"
@@ -86,6 +87,25 @@ MainComponent::MainComponent (Session& s)
     thumbStrip_.onOpen = [this] { setThumbFolded (false); };
     thumbBar_.onFold = [this] { setThumbFolded (true); };
     addChildComponent (snackbar_);
+    // 기기 부하가 한계에 가까우면 미리 알리고, 가장 무거운 트랙을 바로 얼릴 수 있게
+    controlBar_.loadMeter().onWarning = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& text, te::AudioTrack* heaviest)
+    {
+        if (safe == nullptr)
+            return;
+        if (heaviest == nullptr)
+        {
+            safe->notify (text);
+            return;
+        }
+        const auto id = heaviest->itemID;
+        safe->snackbar_.show (text, ui::u8 ("얼리기"), [safe, id]
+        {
+            if (safe != nullptr)
+                if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (safe->session_.edit(), id)))
+                    safe->session_.setTrackFrozen (*t, true);
+        });
+    };
+
     // 지우기는 잘못 눌렀을 때 바로 되돌릴 수 있게 알림에 "되돌리기"를 단다
     session_.onRemoved = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& t)
     {
@@ -98,6 +118,11 @@ MainComponent::MainComponent (Session& s)
             safe->notify (t);
     };
     haptics::setEnabled (settings::haptics());
+
+    // 앱이 죽었었거나 깨진 파일을 백업으로 되살렸으면 알린다
+    if (const auto recovered = session_.takeRecoveryMessage(); recovered.isNotEmpty())
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this), recovered]
+                                         { if (safe != nullptr) safe->notify (recovered); });
 
    #if JUCE_ANDROID
     // 기기 갈래가 많아서: 권장(스냅드래곤 8 Elite급)보다 낮으면 처음 한 번 안내한다
@@ -197,6 +222,18 @@ bool MainComponent::perform (Action action)
         case Action::togglePlay:      session_.togglePlay(); return true;
         case Action::stopAndRewind:   session_.stopAndRewind(); return true;
         case Action::toggleRecord:
+           #if JUCE_ANDROID
+            // 처음 녹음할 때 한 번: 백그라운드 제한 때문에 녹음·내보내기가 끊기지 않게 풀어 달라고 묻는다
+            if (! session_.isRecording() && ! settings::flag ("askedBattery") && ! systeminfo::batteryUnrestricted())
+            {
+                settings::setFlag ("askedBattery", true);
+                juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (ui::u8 ("백그라운드 제한"))
+                                                  .withMessage (ui::u8 ("다른 앱을 잠깐 볼 때 녹음·내보내기가 끊기지 않게, 이 앱을 배터리 최적화에서 빼 주세요.\n"
+                                                                        "삼성 기기는 앱 정보 → 배터리 → '제한 없음'도 골라 주세요 (절전 앱 목록에서 빠져요)."))
+                                                  .withButton (ui::u8 ("풀기")).withButton (ui::u8 ("나중에")),
+                                              [] (int result) { if (result == 1) systeminfo::requestBatteryUnrestricted(); });
+            }
+           #endif
             if (! session_.isRecording() && session_.selectedTrack() == nullptr && ! session_.tracks().isEmpty())
                 session_.select (session_.tracks().getFirst(), nullptr);
             session_.toggleRecording();

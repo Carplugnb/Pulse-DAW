@@ -13,6 +13,7 @@
 #include "../ui/Updater.h"
 #include "../ui/Version.h"
 #include "../engine/Presets.h"
+#include "../ui/SystemInfo.h"
 
 namespace pd
 {
@@ -345,8 +346,20 @@ inline int runSelfTest()
                    && tuning::classify (0, 0, 0) == DeviceClass::recommended       // 모르면 막지 않는다 (데스크톱)
                    && tuning::adviceFor (DeviceClass::low).size() > tuning::adviceFor (DeviceClass::capable).size()
                    && tuning::adviceFor (DeviceClass::recommended).isEmpty()
-                   && tuning::bufferTargetMs (DeviceClass::low) > tuning::bufferTargetMs (DeviceClass::recommended),
+                   && tuning::bufferTargetMs (DeviceClass::low) > tuning::bufferTargetMs (DeviceClass::recommended)
+                   // 삼성 태블릿: 갤럭시 탭 S10 (디멘시티 9300+, 큰 코어만 8개) · S9 FE (엑시노스 1380)
+                   && tuning::classify (12000, 3400000, 8) == DeviceClass::recommended
+                   && tuning::classify (8000, 2400000, 4) == DeviceClass::capable,
                "device classes: Snapdragon 8 Elite class is recommended, budget phones get bigger buffers and advice");
+        {
+            std::vector<tuning::Core> dimensity9300;
+            for (auto cap : { 1024, 930, 930, 930, 600, 600, 600, 600 })
+                dimensity9300.push_back ({ cap, 0 });
+            check (tuning::pickAudioCores (dimensity9300) == 6
+                       && systeminfo::chipFamily ("MediaTek MT6989") == "Dimensity" && systeminfo::chipFamily ("Qualcomm SM8750") == "Snapdragon"
+                       && systeminfo::chipFamily ("Samsung s5e9945") == "Exynos",
+                   "all-big-core Dimensity chips use six audio threads; chip families are recognised");
+        }
         check (tuning::audioThreadCount() >= 1, "audio thread count is positive");
     }
 
@@ -1068,6 +1081,37 @@ inline int runSelfTest()
             }
             session.setLoopRange (0.0, 16.0);
             session.undoManager().clearUndoHistory();
+        }
+
+        //======================================================================
+        // 앱이 죽어도: 저장은 바꿔치기로(반쯤 쓴 파일 없음), 백업은 최근 10개, 깨진 프로젝트는 백업으로 되살림
+        {
+            session.save();
+            const auto project = session.currentFile();
+            check (! project.getSiblingFile (project.getFileName() + ".saving").exists() && project.getSize() > 0,
+                   "saving writes beside the project and swaps it in (no half-written file left)");
+
+            for (int i = 0; i < Session::maxBackups + 3; ++i)
+            {
+                // 이름(시각)이 겹치지 않게 1초 단위가 아니라 직접 만든다
+                const auto dir = session.backupFolder (project);
+                dir.createDirectory();
+                project.copyFileTo (dir.getChildFile ("20000101-0000" + juce::String (i).paddedLeft ('0', 2) + Session::fileExtension));
+            }
+            session.backupIfDue (true);
+            const auto backups = session.backupsOf (project);
+            check (backups.size() == Session::maxBackups && ! backups[0].getFileName().startsWith ("2000"),
+                   "backups keep the newest " + juce::String (Session::maxBackups) + " copies (" + juce::String (backups.size()) + ")");
+
+            // 프로젝트 파일을 망가뜨리고 다시 열면 백업으로
+            const auto tracksBefore = session.tracks().size();
+            project.replaceWithText ("<EDIT broken");
+            const auto reopened = session.open (project);
+            const auto message = session.takeRecoveryMessage();
+            check (reopened && session.tracks().size() == tracksBefore && message.isNotEmpty()
+                       && project.getSiblingFile (project.getFileName() + ".broken").existsAsFile(),
+                   "a broken project file opens from its newest backup and says so (" + message + ")");
+            project.getSiblingFile (project.getFileName() + ".broken").deleteFile();
         }
 
         // 내장 웨이브테이블 신스 Vial: 기본 프리셋, 소리, 프리셋마다 다른 소리, 상태 저장, 자체 화면

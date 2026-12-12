@@ -84,6 +84,16 @@ public:
     void newProject (bool withDemo);
     bool open (const juce::File&);
     bool save();
+
+    // ---- 백업·복구 (앱이 죽어도 작업을 잃지 않게) ----
+    static constexpr int maxBackups = 10;
+    juce::File backupFolder (const juce::File& project) const;
+    /** 이 프로젝트의 백업 (최근 것이 앞). */
+    juce::Array<juce::File> backupsOf (const juce::File& project) const;
+    /** 5분마다 프로젝트 사본을 남긴다 (force면 지금). save()가 부른다. */
+    void backupIfDue (bool force = false);
+    /** 켤 때 알릴 말 (앱이 죽었었다, 깨진 파일을 백업으로 되살렸다). 한 번 읽으면 비운다. */
+    juce::String takeRecoveryMessage() { return std::exchange (recoveryMessage_, {}); }
     /** 같은 폴더 안에서 이름만 바꿔 저장한다. 같은 이름이 있으면 덮어쓰지 않고 false. */
     bool saveAs (const juce::String& name);
     bool deleteProject (const juce::File&);
@@ -396,6 +406,9 @@ private:
     void sampleTrackCpu();
     void prepareFreezeFolder();
     void restoreFreezeFiles (const juce::File& editFile, const te::ProjectItemRef&);
+    std::unique_ptr<te::Edit> loadEditOrBackup (const juce::File&);
+    double lastSaveMs_ = 0.0, lastBackupMs_ = 0.0;
+    juce::String recoveryMessage_;
     static te::ProjectItemID stableEditId (const juce::File& editFile);
     int countInBars_ = 0, countInGeneration_ = 0;
     juce::StringArray lastOutputs_;

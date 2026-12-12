@@ -1030,6 +1030,23 @@ inline int runUiTest (const juce::File& outDir)
         pump (100);
     }
 
+    // 기기 부하: CPU가 한계에 가까우면 미리 알리고 가장 무거운 트랙을 얼릴 수 있게
+    {
+        auto& load = main->controlBar().loadMeter();
+        check (load.isVisible() && load.getWidth() >= 24, "the top bar shows the device load meter");
+        if (auto* t = session.tracks().getFirst())
+        {
+            session.setMeasuredTrackCpuForTesting (*t, 0.4);
+            load.feedForTesting (0.95f, 0);
+            pump (50);
+            auto& bar = main->snackbar();
+            check (bar.isVisible() && bar.actionLabel() == juce::String::fromUTF8 ("얼리기"),
+                   "near the CPU limit a notice offers to freeze the heaviest track (" + bar.text() + ")");
+            bar.setVisible (false);
+            session.setMeasuredTrackCpuForTesting (*t, 0.0);
+        }
+    }
+
     // 도구 단추는 기호로 그리고, 꾹 누르면 이름·설명 말풍선
     {
         main->showPanel (MainComponent::Panel::editor);
