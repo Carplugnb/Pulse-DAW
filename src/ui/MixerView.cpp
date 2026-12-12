@@ -143,10 +143,37 @@ void ChannelStrip::updateMeter()
         meter_.setLevel (session_.takePeakDb (tr));
 }
 
+void ChannelStrip::setHorizontal (bool h)
+{
+    if (horizontal_ == h)
+        return;
+    horizontal_ = h;
+    fader_.setSliderStyle (h ? juce::Slider::LinearHorizontal : juce::Slider::LinearVertical);
+    fader_.setTextBoxStyle (h ? juce::Slider::TextBoxRight : juce::Slider::TextBoxBelow, false, h ? 64 : 70, 20);
+    meter_.setHorizontal (h);
+    resized();
+    repaint();
+}
+
 void ChannelStrip::paint (juce::Graphics& g)
 {
     auto* tr = track();
     const auto selected = tr != nullptr && session_.selectedTrack() == tr;
+
+    if (horizontal_)
+    {
+        // 가로 줄: 왼쪽에 트랙 색 이름표
+        auto card = getLocalBounds().toFloat().reduced (4.0f, 3.0f);
+        theme::drawCard (g, card, selected ? theme::raised : theme::surface, 5.0f);
+        const auto colour = master_ ? theme::textDim : (tr != nullptr ? tr->getColour() : theme::lineMid);
+        const auto nameArea = nameArea_.toFloat();
+        theme::drawCard (g, nameArea, colour, 3.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.85f));
+        g.setFont (theme::font (12.5f, true));
+        const auto name = master_ ? juce::String ("Stereo Out") : (tr != nullptr ? tr->getName() : juce::String());
+        g.drawFittedText (name, nameArea.toNearestInt().reduced (8, 0), juce::Justification::centredLeft, 1, 0.7f);
+        return;
+    }
 
     // Logic 채널 스트립: 짙은 회색 띠, 아래에 트랙 색 이름표 (선택되면 밝게)
     auto card = getLocalBounds().toFloat().reduced (4.0f).withTrimmedRight (4.0f).withTrimmedBottom (4.0f);
@@ -164,6 +191,28 @@ void ChannelStrip::paint (juce::Graphics& g)
 
 void ChannelStrip::resized()
 {
+    if (horizontal_)
+    {
+        // 두 줄: [이름표 ……… M S 팬] / [가로 페이더 (폭 전체) 값] + 얇은 미터
+        auto r = getLocalBounds().reduced (4, 3).reduced (6, 5);
+        auto top = r.removeFromTop (36);
+        const auto s = 36;
+        pan_.setBounds (top.removeFromRight (s).withSizeKeepingCentre (s, s));
+        top.removeFromRight (8);
+        if (! master_)
+        {
+            solo_.setBounds (top.removeFromRight (s));
+            top.removeFromRight (8);
+            mute_.setBounds (top.removeFromRight (s));
+            top.removeFromRight (8);
+        }
+        nameArea_ = top;
+        r.removeFromTop (2);
+        meter_.setBounds (r.removeFromBottom (4).withTrimmedRight (64));
+        fader_.setBounds (r);
+        return;
+    }
+
     auto r = getLocalBounds().reduced (4).withTrimmedRight (4).withTrimmedBottom (4).reduced (6).withTrimmedTop (10).withTrimmedBottom (24);
 
     pan_.setBounds (r.removeFromTop (44).withSizeKeepingCentre (44, 44));
@@ -277,6 +326,8 @@ void MixerView::timerCallback()
 void MixerView::paint (juce::Graphics& g)
 {
     g.fillAll (theme::background);
+    if (rows_)
+        return;
     g.setColour (theme::separator);
     g.fillRect (getWidth() - stripWidth() - 4 - gapWidth / 2, narrowButton_.getBottom() + 6, 1, getHeight() - narrowButton_.getBottom() - 12);
 }
@@ -284,6 +335,28 @@ void MixerView::paint (juce::Graphics& g)
 void MixerView::resized()
 {
     auto r = getLocalBounds().reduced (4);
+
+    // 폰 세로처럼 좁으면: 채널을 가로 줄로 위에서 아래로, 마스터는 맨 아래에 고정
+    rows_ = getWidth() < 600;
+    for (auto* s : strips_)
+        s->setHorizontal (rows_);
+    if (master_ != nullptr)
+        master_->setHorizontal (rows_);
+    narrowButton_.setVisible (! rows_);
+    if (rows_)
+    {
+        viewport_.setScrollBarsShown (true, false, true, false);
+        const auto rh = ChannelStrip::rowHeight();
+        if (master_ != nullptr)
+            master_->setBounds (r.removeFromBottom (rh));
+        viewport_.setBounds (r);
+        content_.setSize (r.getWidth() - (strips_.size() * rh > r.getHeight() ? viewport_.getScrollBarThickness() : 0),
+                          juce::jmax (r.getHeight(), strips_.size() * rh));
+        for (int i = 0; i < strips_.size(); ++i)
+            strips_[i]->setBounds (0, i * rh, content_.getWidth(), rh);
+        return;
+    }
+    viewport_.setScrollBarsShown (false, true, false, true);
     if (master_ != nullptr)
         master_->setBounds (r.removeFromRight (stripWidth()));
     // 채널과 마스터 사이: 맨 위에 좁게·넓게 꺾쇠

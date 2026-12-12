@@ -82,6 +82,10 @@ inline int runUiTest (const juce::File& outDir)
     };
 
     te::EditItemID dexedTrackId;
+    // 시험은 마우스 이벤트로 흉내 내므로, 입력 방식 맞추기는 그 시험에서만 켠다
+    settings::setAdaptToInput (false);
+    main->inputMode().setEnabled (false);
+    main->inputMode().finishAnimationForTesting();
     main->setSize (1280, 820);
     pump (150);
     snapshot ("01-desktop-editor");
@@ -935,6 +939,77 @@ inline int runUiTest (const juce::File& outDir)
         main->showPanel (MainComponent::Panel::editor);
         main->setSize (1280, 800);
         pump (100);
+    }
+
+    // 입력 방식에 맞추기: 키보드 단축키 → 퀵바 접기, 손가락 → 다시 펼치기 / 마우스만 오래 → 촘촘하게, 손가락 → 다시 넉넉하게
+    {
+        settings::setAdaptToInput (true);
+        settings::setThumbSide ("left");
+        auto& im = main->inputMode();
+        im.setEnabled (true);
+        main->setSize (1180, 820);
+        pump (100);
+        const auto thumbBefore = main->thumbBar().isVisible();
+        main->keyPressed (juce::KeyPress ('k')); // 메트로놈 단축키
+        main->keyPressed (juce::KeyPress ('k'));
+        im.finishAnimationForTesting();
+        const auto hidden = ! main->thumbBar().isVisible();
+        im.simulateTouch();
+        im.finishAnimationForTesting();
+        check (thumbBefore && hidden && main->thumbBar().isVisible(),
+               "keyboard shortcuts fold the thumb bar away and a touch brings it back (" + juce::String ((int) thumbBefore)
+                   + juce::String ((int) hidden) + juce::String ((int) main->thumbBar().isVisible()) + ")");
+
+        main->setSize (412, 915);
+        pump (100);
+        const auto touchBar = ViewBar::heightFor (915);
+        im.simulateMouse();
+        im.forgetTouchForTesting();
+        im.tick();
+        im.finishAnimationForTesting();
+        const auto mouseBar = ViewBar::heightFor (915);
+        const auto mouseDense = theme::density::dense();
+        im.simulateTouch();
+        im.finishAnimationForTesting();
+        check (mouseDense && mouseBar < touchBar && ! theme::density::dense() && ViewBar::heightFor (915) == touchBar,
+               "using only a mouse makes a phone layout dense; touching makes it finger-sized again ("
+                   + juce::String (touchBar) + " → " + juce::String (mouseBar) + ")");
+        settings::setAdaptToInput (false);
+        im.setEnabled (false);
+        im.finishAnimationForTesting();
+        main->setSize (1280, 800);
+        pump (100);
+    }
+
+    // 도구 단추는 기호로 그리고, 꾹 누르면 이름·설명 말풍선
+    {
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        auto& pen = editor.modeButton (PianoRoll::Mode::pencil);
+        const auto hint = pen.holdHint().showNow();
+        pump (50);
+        check (pen.iconShown() && hint.startsWith ("Pencil") && pen.getWidth() < 64,
+               "tool buttons show symbols and a long press explains them (" + hint + ", " + juce::String (pen.getWidth()) + " px)");
+    }
+
+    // 폰 세로 믹서: 채널을 가로 줄로 쌓아 긴 세로를 쓴다 (페이더는 폭 거의 전체)
+    {
+        main->setSize (412, 915);
+        main->showPanel (MainComponent::Panel::mixer);
+        pump (150);
+        auto& mixer = main->mixer();
+        auto* first = mixer.numStrips() > 0 ? mixer.strip (0) : nullptr;
+        check (mixer.isRows() && first != nullptr && first->isHorizontal()
+                   && first->fader().getSliderStyle() == juce::Slider::LinearHorizontal
+                   && first->fader().getWidth() > mixer.getWidth() * 2 / 3
+                   && mixer.masterStrip().getBottom() <= mixer.getHeight(),
+               "a portrait phone mixer stacks channels as rows with wide horizontal faders ("
+                   + (first != nullptr ? juce::String (first->fader().getWidth()) : juce::String()) + " px)");
+        snapshot ("21-phone-mixer-rows");
+        main->setSize (1280, 800);
+        pump (150);
+        check (! mixer.isRows() && (first == nullptr || ! first->isHorizontal()), "tablets keep vertical channel strips");
+        main->showPanel (MainComponent::Panel::editor);
     }
 
     // 인체공학: 폰 세로는 재생 단추가 엄지 쪽(아래)에, 지우기는 "되돌리기" 알림으로 바로 살린다

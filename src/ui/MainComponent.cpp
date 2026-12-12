@@ -16,6 +16,8 @@ MainComponent::MainComponent (Session& s)
 
     addAndMakeVisible (controlBar_);
     addChildComponent (controlBar_.bottomRow()); // 폰 세로: 재생 단추 줄을 엄지 쪽 아래에
+    inputMode_.setEnabled (settings::adaptToInput());
+    inputMode_.onLayoutChange = [this] { resized(); repaint(); };
     addAndMakeVisible (viewBar_);
     addChildComponent (thumbBar_);
     addAndMakeVisible (tracks_);
@@ -204,7 +206,12 @@ bool MainComponent::perform (Action action)
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
     if (const auto action = keyMap_.lookup (key))
-        return perform (*action);
+    {
+        const auto handled = perform (*action);
+        if (handled)
+            inputMode_.noteKeyboardShortcut(); // 실제 키보드로 쓰는 중 → 퀵바를 접는다
+        return handled;
+    }
 
     return false;
 }
@@ -298,6 +305,8 @@ void MainComponent::timerCallback()
     // 자동 프리즈 (1초마다): 재생을 멈추고 화면을 한동안 안 만졌을 때 무거운 트랙 하나를 얼린다
     if (++freezeTicks_ % 30 == 0)
     {
+        inputMode_.setEnabled (settings::adaptToInput());
+        inputMode_.tick();
         session_.setAutoFreezeEnabled (settings::autoFreeze());
         const auto lastTouch = juce::Desktop::getInstance().getMainMouseSource().getLastMouseDownTime();
         const auto idle = (juce::Time::getCurrentTime() - lastTouch).inSeconds();
@@ -462,9 +471,16 @@ int MainComponent::thumbWidth() const
     // 폰 세로처럼 좁으면 위 막대의 재생 버튼으로 충분하고, 가로 공간이 더 귀하다
     if (settings::thumbSide() == "off" || getWidth() < 600)
         return 0;
-    if (thumbFolded_)
-        return 22; // 가장자리 띠
-    return ThumbBar::widthFor (getHeight());
+    // 키보드로 쓰는 중이면 퀵바를 접는다 (슬쩍 밀려 들어가게, 손가락으로 만지면 다시 나온다)
+    const auto full = thumbFolded_ ? 22 : ThumbBar::widthFor (getHeight()); // 접혔으면 가장자리 띠
+    return juce::roundToInt ((float) full * (1.0f - inputMode_.quickBarHide()));
+}
+
+int MainComponent::bottomRowHeight() const
+{
+    if (railMode())
+        return 0;
+    return juce::roundToInt ((float) ControlBar::bottomRowHeightFor (getWidth()) * (1.0f - inputMode_.quickBarHide()));
 }
 
 void MainComponent::setThumbFolded (bool f)
@@ -487,7 +503,7 @@ juce::Rectangle<int> MainComponent::middleArea() const
     if (railMode())
         r.removeFromLeft (ViewBar::railWidth);
     else
-        r.removeFromBottom (ViewBar::heightFor (getHeight()) + ControlBar::bottomRowHeightFor (getWidth()));
+        r.removeFromBottom (ViewBar::heightFor (getHeight()) + bottomRowHeight());
     return r;
 }
 
@@ -521,7 +537,10 @@ void MainComponent::resized()
     if (tw > 0)
     {
         thumbBar_.setOnRight (thumbOnRight());
-        const auto area = thumbOnRight() ? r.removeFromRight (tw) : r.removeFromLeft (tw);
+        auto area = thumbOnRight() ? r.removeFromRight (tw) : r.removeFromLeft (tw);
+        // 접히는 동안에도 단추 배치는 그대로, 가장자리 밖으로 미끄러져 들어간다
+        const auto full = thumbFolded_ ? 22 : ThumbBar::widthFor (getHeight());
+        area = thumbOnRight() ? area.withWidth (full) : area.withLeft (area.getRight() - full);
         thumbStrip_.setChevron (thumbOnRight() ? icons::Kind::chevronLeft : icons::Kind::chevronRight);
         if (thumbFolded_)
             thumbStrip_.setBounds (area);
@@ -530,10 +549,12 @@ void MainComponent::resized()
     }
     viewBar_.setVertical (railMode());
     viewBar_.setBounds (railMode() ? r.removeFromLeft (ViewBar::railWidth) : r.removeFromBottom (ViewBar::heightFor (getHeight())));
-    if (const auto bh = ControlBar::bottomRowHeightFor (getWidth()); bh > 0 && ! railMode())
+    if (const auto bh = bottomRowHeight(); bh > 0)
     {
+        // 접히는 동안: 높이는 그대로 두고 아래 보기 막대 뒤로 미끄러져 들어간다
         controlBar_.bottomRow().setVisible (true);
-        controlBar_.bottomRow().setBounds (r.removeFromBottom (bh));
+        controlBar_.bottomRow().setBounds (r.removeFromBottom (bh).withHeight (ControlBar::bottomRowHeightFor (getWidth())));
+        viewBar_.toFront (false);
     }
     else
     {

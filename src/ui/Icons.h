@@ -11,6 +11,7 @@ namespace pd
 namespace icons
 {
     enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod,
+                      trimTool, pencilTool, brushTool, velocityTool, splitTool,
                       chevronUp, chevronDown, chevronLeft, chevronRight };
 
     inline juce::Path make (Kind kind)
@@ -167,6 +168,56 @@ namespace icons
                 juce::PathStrokeType (0.13f).createStrokedPath (p, u);
                 p.addRectangle (0.235f, 0.16f, 0.13f, 0.1f);
                 p.addRectangle (0.635f, 0.16f, 0.13f, 0.1f);
+                break;
+            }
+            case Kind::trimTool: // 화살표 (고르기·옮기기·길이)
+                p.startNewSubPath (0.3f, 0.16f);
+                p.lineTo (0.3f, 0.78f);
+                p.lineTo (0.45f, 0.64f);
+                p.lineTo (0.56f, 0.86f);
+                p.lineTo (0.66f, 0.81f);
+                p.lineTo (0.55f, 0.6f);
+                p.lineTo (0.74f, 0.6f);
+                p.closeSubPath();
+                break;
+            case Kind::pencilTool: // 연필 (빗금 막대 + 뾰족한 끝)
+            {
+                juce::Path body;
+                body.addRectangle (0.0f, -0.07f, 0.5f, 0.14f);
+                body.addTriangle (0.5f, -0.07f, 0.5f, 0.07f, 0.64f, 0.0f);
+                body.applyTransform (juce::AffineTransform::rotation (juce::MathConstants<float>::pi * 0.75f).translated (0.72f, 0.28f));
+                p.addPath (body);
+                break;
+            }
+            case Kind::brushTool: // 붓 (손잡이 + 둥근 털)
+            {
+                juce::Path b;
+                b.addRectangle (0.0f, -0.05f, 0.38f, 0.1f);
+                b.addEllipse (0.36f, -0.11f, 0.3f, 0.22f);
+                b.applyTransform (juce::AffineTransform::rotation (juce::MathConstants<float>::pi * 0.75f).translated (0.74f, 0.26f));
+                p.addPath (b);
+                p.addEllipse (0.16f, 0.7f, 0.14f, 0.1f);
+                break;
+            }
+            case Kind::velocityTool: // 높이가 다른 막대 (세기)
+                p.addRectangle (0.2f, 0.6f, 0.12f, 0.22f);
+                p.addRectangle (0.44f, 0.4f, 0.12f, 0.42f);
+                p.addRectangle (0.68f, 0.2f, 0.12f, 0.62f);
+                break;
+            case Kind::splitTool: // 가위
+            {
+                juce::Path blades;
+                blades.startNewSubPath (0.3f, 0.18f);
+                blades.lineTo (0.62f, 0.62f);
+                blades.startNewSubPath (0.7f, 0.18f);
+                blades.lineTo (0.38f, 0.62f);
+                juce::PathStrokeType (0.08f).createStrokedPath (p, blades);
+                juce::Path rings;
+                rings.addEllipse (0.2f, 0.62f, 0.2f, 0.2f);
+                rings.addEllipse (0.6f, 0.62f, 0.2f, 0.2f);
+                juce::Path rs;
+                juce::PathStrokeType (0.07f).createStrokedPath (rs, rings);
+                p.addPath (rs);
                 break;
             }
             case Kind::selectMod: // 점선 사각형 (여러 개 고르기)
