@@ -126,11 +126,82 @@ inline int runUiTest (const juce::File& outDir)
         main->perform (Action::undo);
         check (tracks[2]->getClips().size() == clipsOnPad, "undo removes the copy in one step");
 
-        dragPath (arrange.pointer(), arrange.rulerPointFor (5.0), arrange.rulerPointFor (11.0), K::mouse);
+        session.seek (0.0);
+        dragPath (arrange.pointer(), arrange.loopRowPointFor (5.0), arrange.loopRowPointFor (11.0), K::mouse);
         check (std::abs (session.loopStartBeat() - 4.0) < 1.0e-6 && std::abs (session.loopEndBeat() - 12.0) < 1.0e-6 && session.loopEnabled(),
-               "dragging on the ruler sets the loop to whole bars");
+               "dragging on the ruler's top (cycle) row sets the loop to whole bars");
 
-        tap (arrange.pointer(), arrange.rulerPointFor (9.3), K::mouse);
+        // 재생헤드: 손가락으로 헤드를 조금 비껴 잡아도 잡히고, 튀지 않고 따라오고, 끄는 중엔 사이클이 안 바뀐다
+        {
+            const auto loopStart = session.loopStartBeat(), loopEnd = session.loopEndBeat();
+            session.seek (8.0);
+            check (arrange.rulerHeightForTest() >= 30.0f, "the ruler is tall enough to grab (" + juce::String (arrange.rulerHeightForTest()) + ")");
+            const auto grabbed = arrange.playheadRowPointFor (8.0).translated (14.0f, 0.0f); // 손가락이 헤드 오른쪽 14px을 눌렀다
+            arrange.pointer().down (0, ev (grabbed, K::touch));
+            check (arrange.scrubbing() && std::abs (session.positionBeats() - 8.0) < 0.01, "touching near the playhead grabs it without jumping");
+            arrange.pointer().drag (0, ev (grabbed.translated ((float) arrange.pixelsPerBeat() * 6.0f, 0.0f), K::touch));
+            check (std::abs (session.positionBeats() - 14.0) < 0.05, "the grabbed playhead follows the finger (" + juce::String (session.positionBeats(), 2) + ")");
+            snapshot ("48-playhead-scrub");
+            arrange.pointer().up (0, ev (grabbed.translated ((float) arrange.pixelsPerBeat() * 6.0f, 0.0f), K::touch));
+            check (! arrange.scrubbing() && std::abs (session.positionBeats() - 14.0) < 0.05
+                       && session.loopStartBeat() == loopStart && session.loopEndBeat() == loopEnd,
+                   "letting go leaves the playhead there and the cycle untouched");
+
+            // 눈금자 아래쪽 어디서나 끌면 재생헤드가 손가락을 따라간다 (헤드까지 찾아가지 않아도)
+            dragPath (arrange.pointer(), arrange.playheadRowPointFor (2.0), arrange.playheadRowPointFor (6.0), K::touch);
+            check (std::abs (session.positionBeats() - 6.0) < 0.1 && session.loopStartBeat() == loopStart,
+                   "sliding along the ruler scrubs the playhead (" + juce::String (session.positionBeats(), 2) + ")");
+
+            // 빈 레인의 재생헤드 선을 잡아도 끈다
+            session.seek (20.0);
+            const auto onLine = arrange.pointFor (20.0, 4).translated (6.0f, 0.0f);
+            const auto clipUnder = session.tracks().size() > 4 ? session.tracks()[4]->getClips().size() : 0;
+            dragPath (arrange.pointer(), onLine, onLine.translated ((float) arrange.pixelsPerBeat() * 4.0f, 0.0f), K::touch);
+            check (std::abs (session.positionBeats() - 24.0) < 0.1 && (session.tracks().size() <= 4 || session.tracks()[4]->getClips().size() == clipUnder),
+                   "grabbing the playhead line in an empty lane drags it (" + juce::String (session.positionBeats(), 2) + ")");
+        }
+
+        // 터치가 씹히지 않게: 떼는 신호를 잃은 손가락은 다음 터치 전에 지운다 (아니면 다음 탭이 핀치로 세어져 사라진다)
+        {
+            arrange.pointer().forgetToReleaseForTesting (5, arrange.pointFor (30.0, 1));
+            check (arrange.pointer().touchCount() == 1, "a lost finger is remembered before the fix kicks in");
+            arrange.pointer().pruneStaleTouchesForTesting (0);
+            check (arrange.pointer().touchCount() == 0, "fingers that are not really down are forgotten before the next touch");
+            session.select (nullptr, nullptr);
+            tap (arrange.pointer(), arrange.pointFor (1.0, 0), K::touch);
+            check (session.selectedClip() == session.tracks()[0]->getClips().getFirst(), "the next tap lands normally");
+
+            // 길게 누른 뒤 끌면 메뉴 없이 옮겨지고, 길게 누르고 그대로 떼면 메뉴
+            auto* first = session.tracks()[0]->getClips().getFirst();
+            const auto start = session.clipStartBeat (*first);
+            const auto from = arrange.pointFor (start + 0.5, 0);
+            arrange.pointer().down (0, ev (from, K::touch));
+            pump (PointerInput::longPressMs + 150);
+            const auto menusBefore = arrange.menusRequestedForTest();
+            check (arrange.pointer().longPressArmed() && arrange.menusRequestedForTest() == menusBefore,
+                   "a long press is felt (haptic) but no menu covers the finger yet");
+            for (int i = 1; i <= 8; ++i)
+                arrange.pointer().drag (0, ev (from + juce::Point<float> ((float) arrange.pixelsPerBeat() * 4.0f * (float) i / 8.0f, 0.0f), K::touch));
+            arrange.pointer().up (0, ev (from + juce::Point<float> ((float) arrange.pixelsPerBeat() * 4.0f, 0.0f), K::touch));
+            pump (50);
+            check (std::abs (session.clipStartBeat (*first) - (start + 4.0)) < 0.01 && arrange.menusRequestedForTest() == menusBefore,
+                   "hold then drag moves the clip instead of opening the menu (" + juce::String (session.clipStartBeat (*first), 2) + ")");
+            main->perform (Action::undo);
+
+            arrange.pointer().down (0, ev (from, K::touch));
+            pump (PointerInput::longPressMs + 150);
+            arrange.pointer().up (0, ev (from, K::touch));
+            pump (100);
+            check (arrange.menusRequestedForTest() == menusBefore + 1, "hold and lift opens the clip menu");
+            pump (200);
+            const auto dismissed = juce::PopupMenu::dismissAllActiveMenus();
+            pump (300);
+            juce::ignoreUnused (dismissed);
+            check (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0,
+                   "the clip menu closes again (" + juce::String (juce::ModalComponentManager::getInstance()->getNumModalComponents()) + " modal)");
+        }
+
+        tap (arrange.pointer(), arrange.playheadRowPointFor (9.3), K::mouse);
         check (std::abs (session.positionBeats() - 9.0) < 0.01, "tapping the ruler moves the playhead");
 
         tap (arrange.pointer(), arrange.rulerPointFor (4.2), K::mouse, 2);
@@ -282,9 +353,10 @@ inline int runUiTest (const juce::File& outDir)
     //==========================================================================
     // 보기 막대 · 플러그인 · 브라우저 · 인스펙터
     {
+        const auto wasPlaying = session.isPlaying();
         main->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
         pump (300);
-        check (session.isPlaying(), "space starts playback");
+        check (session.isPlaying(), "space starts playback" + juce::String (wasPlaying ? " (was playing)" : ""));
         main->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
         check (! session.isPlaying(), "space stops playback");
 
@@ -894,6 +966,62 @@ inline int runUiTest (const juce::File& outDir)
         check (main->snackbar().isVisible(), "a failed Splice download is reported");
         main->snackbar().setVisible (false);
         snapshot ("44-splice-panel");
+
+        // Splice 웹 화면에서 바로 끌어오기 (데스크톱 앱 없이): 끄는 동안 이름표·놓일 곳, 놓으면 받는 대로 그 자리에
+        {
+            auto& av = main->arrange();
+            const auto scale = [&]
+            {
+                if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (sp.web().getScreenBounds()))
+                    return (float) d->scale;
+                return 1.0f;
+            }();
+            const auto toWeb = [&] (juce::Point<int> screen) { return ((screen - sp.web().getScreenPosition()).toFloat() * scale); };
+            const auto at = [&] (double beat, int track) { return av.localPointToGlobal (av.pointFor (beat, track)).roundToInt(); };
+            const auto before = session.tracks().size();
+            const auto send = [&] (const juce::String& e) { splice::injectForTesting (e); sp.handleEvents(); };
+            const auto pos = [] (juce::Point<float> p) { return juce::String (p.x) + "," + juce::String (p.y); };
+
+            // 1) 놓은 뒤에 파일이 도착하는 경우
+            send ("dragstart:Splice Kick 01");
+            send ("move:" + pos (toWeb (at (12.2, 1))));
+            check (main->dragPillForTest().isVisible() && av.dropTarget().track == -1 && std::abs (av.dropTarget().beat - 12.0) < 0.6,
+                   "dragging a Splice row shows the name tag and where it will land");
+            send ("drop:" + pos (toWeb (at (12.2, 1))));
+            check (! main->dragPillForTest().isVisible() && main->pendingSpliceDropForTest().track == -1,
+                   "dropping before the download finishes remembers the spot");
+            const auto kick = sp.folder().getChildFile ("Splice Kick 01.wav");
+            test::writeSineWav (kick, 0.4, 60.0);
+            send ("ok:" + kick.getFullPathName());
+            pump (50);
+            auto* placed = session.tracks().size() == before + 1 ? session.tracks().getLast() : nullptr;
+            check (placed != nullptr && placed->getClips().size() == 1
+                       && std::abs (session.secondsToBeats (placed->getClips()[0]->getPosition().getStart().inSeconds()) - av.dropTarget().beat) >= 0.0
+                       && main->pendingSpliceDropForTest().track == -2,
+                   "when the download arrives it goes exactly where it was dropped");
+
+            // 2) 파일이 먼저 도착하고 그 뒤에 놓는 경우 (같은 오디오 트랙 위)
+            const auto idx = session.tracks().size() - 1;
+            const auto snare = sp.folder().getChildFile ("Splice Snare 02.wav");
+            test::writeSineWav (snare, 0.3, 200.0);
+            send ("dragstart:Splice Snare 02");
+            send ("ok:" + snare.getFullPathName());
+            send ("move:" + pos (toWeb (at (20.0, idx))));
+            check (av.dropTarget().track == idx, "over an audio track the Splice drop goes into it");
+            send ("drop:" + pos (toWeb (at (20.0, idx))));
+            pump (50);
+            check (session.tracks().size() == before + 1 && session.tracks()[idx]->getClips().size() == 2,
+                   "a sample that arrived first is placed the moment it is dropped");
+
+            // 3) 트랙 화면 밖에 놓으면 넣지 않는다
+            send ("dragstart:Nowhere");
+            send ("drop:" + pos (toWeb (main->getScreenBounds().getTopLeft() + juce::Point<int> (5, 5))));
+            check (main->pendingSpliceDropForTest().track == -2 && av.dropTarget().track == -2, "dropping outside the tracks does nothing");
+            while (session.tracks().size() > before)
+                session.deleteTrack (*session.tracks().getLast());
+            av.pointer().wheel (av.getLocalBounds().getCentre().toFloat(), {}, 0.0f, 20.0f); // 맨 위로 되돌리기
+            main->snackbar().setVisible (false);
+        }
 
         // 작게 띄우기: 브라우저에서 빠져나와 위에 뜨는 창으로, 화면 안에, 손가락에 맞는 크기
         sp.popOutButton().triggerClick();

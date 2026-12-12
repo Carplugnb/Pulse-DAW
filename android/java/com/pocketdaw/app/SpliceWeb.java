@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.util.Base64;
+import android.view.MotionEvent;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
@@ -36,7 +37,11 @@ public final class SpliceWeb
 
     private SpliceWeb() {}
 
-    /** 다음 소식: "start:이름", "ok:경로", "err:메시지", 없으면 null. */
+    /** 끌기 중인지 (JS가 샘플 줄에서 끌기를 시작했다). 이때는 손가락 움직임을 네이티브로 보낸다. */
+    private static volatile boolean dragging = false;
+
+    /** 다음 소식: "start:이름", "ok:경로", "err:메시지",
+        끌기: "dragstart:이름", "move:x,y", "drop:x,y", "dragcancel" (x·y는 WebView 안 화소). 없으면 null. */
     public static String poll() { return events.poll(); }
 
     // 링크의 download 이름을 기억해 둔다 (blob: 주소로 받으면 이름이 사라지므로)
@@ -45,7 +50,27 @@ public final class SpliceWeb
       + "var c=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){"
       + "try{if(this.download&&this.href)window.__pulseNames[this.href]=this.download;}catch(e){}return c.apply(this,arguments);};"
       + "document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[download]'):null;"
-      + "if(a&&a.href)window.__pulseNames[a.href]=a.download;},true);})();";
+      + "if(a&&a.href)window.__pulseNames[a.href]=a.download;},true);"
+      // 샘플 줄을 옆으로 밀거나 잠깐 누른 뒤 움직이면 끌기: 그 줄의 다운로드 단추를 대신 누르고 네이티브에 알린다
+      + "var DL=/download|다운로드/i;"
+      + "function dlButton(el){var bs=el.querySelectorAll('button,a,[role=button]');for(var i=0;i<bs.length;i++){var b=bs[i];"
+      + "var t=(b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')+' '+(b.getAttribute('data-qa')||'')+' '+(b.getAttribute('data-testid')||'');"
+      + "if(DL.test(t))return b;}return null;}"
+      + "function rowOf(t){for(var el=t,i=0;el&&el!==document.body&&i<10;el=el.parentElement,i++){var r=el.getBoundingClientRect();"
+      + "if(r.height>160)break;var b=dlButton(el);if(b)return {row:el,btn:b};}return null;}"
+      + "function nameOf(row){var s=(row.innerText||'').split('\\n');for(var i=0;i<s.length;i++){var v=s[i].trim();if(v.length>2&&!/^[0-9:.\\s]+$/.test(v))return v;}return 'Splice sample';}"
+      + "var st=null;"
+      + "document.addEventListener('touchstart',function(e){if(e.touches.length!==1){st=null;return;}var h=rowOf(e.target);"
+      + "st=h?{h:h,x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now(),on:false}:null;},{capture:true,passive:true});"
+      + "document.addEventListener('touchmove',function(e){if(!st)return;var p=e.touches[0],dx=p.clientX-st.x,dy=p.clientY-st.y;"
+      + "if(!st.on){var held=Date.now()-st.t>350;var side=Math.abs(dx)>12&&Math.abs(dx)>1.5*Math.abs(dy);"
+      + "if(!(side||(held&&Math.hypot(dx,dy)>6))){if(Math.abs(dy)>12)st=null;return;}"
+      + "st.on=true;var d=window.devicePixelRatio||1;PulseSplice.dragStart(nameOf(st.h.row),p.clientX*d,p.clientY*d);"
+      + "try{st.h.btn.click();}catch(x){}}"
+      + "e.preventDefault();},{capture:true,passive:false});"
+      + "document.addEventListener('touchend',function(){st=null;},true);"
+      + "document.addEventListener('touchcancel',function(){st=null;},true);"
+      + "})();";
 
     @SuppressLint({ "SetJavaScriptEnabled", "AddJavascriptInterface" })
     public static WebView create (Context context, String downloadFolder, boolean compact)
@@ -116,7 +141,36 @@ public final class SpliceWeb
 
             @JavascriptInterface
             public void fail (String message) { events.add ("err:" + message); }
+
+            @JavascriptInterface
+            public void dragStart (String name, float x, float y)
+            {
+                dragging = true;
+                events.add ("dragstart:" + name);
+                events.add ("move:" + x + "," + y);
+            }
         }, "PulseSplice");
+
+        // 끌기가 시작되면 손가락이 WebView 밖(타임라인)으로 나가도 이 뷰가 움직임을 받는다: 그대로 네이티브로 보낸다
+        view.setOnTouchListener ((v, e) ->
+        {
+            if (! dragging)
+                return false;
+            final int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_MOVE)
+                events.add ("move:" + e.getX() + "," + e.getY());
+            else if (action == MotionEvent.ACTION_UP)
+            {
+                dragging = false;
+                events.add ("drop:" + e.getX() + "," + e.getY());
+            }
+            else if (action == MotionEvent.ACTION_CANCEL)
+            {
+                dragging = false;
+                events.add ("dragcancel");
+            }
+            return true; // 끄는 동안 웹 페이지가 스크롤되지 않게
+        });
 
         view.setDownloadListener ((url, userAgent, contentDisposition, mimeType, length) ->
         {

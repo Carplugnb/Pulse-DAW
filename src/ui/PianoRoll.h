@@ -84,7 +84,10 @@ public:
     juce::Point<float> pointFor (double beat, int pitch) const { return { beatToX (beat), pitchToY (pitch) + (float) rowHeight_ * 0.5f }; }
     juce::Point<float> rulerPointFor (double beat) const { return { beatToX (beat), rulerHeight * 0.5f }; }
 
-    static constexpr float rulerHeight = 24.0f;
+    // 눈금자: 손가락으로 재생헤드를 잡기 좋게 (36, 촘촘하면 28)
+    float rulerHeight = 24.0f;
+    bool rulerGrabbedHead_ = false;
+    float rulerOffset_ = 0.0f;
     static constexpr float keyWidth = 56.0f;
 
 private:
@@ -98,6 +101,7 @@ private:
     void pointerCancel() override;
     void pointerHover (const PointerEvent&) override;
     void pointerFinished() override { stopPreview(); }
+    void longPressHeld (const PointerEvent&) override;
     void contextRequested (const PointerEvent&) override;
     void panZoom (juce::Point<float>, juce::Point<float>, float, float) override;
 

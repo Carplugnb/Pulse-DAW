@@ -399,6 +399,7 @@ void ArrangeView::resized()
     // 사용자가 핀치로 바꾸기 전에는 화면 밀도에 맞춘 기본 높이 (큰 화면은 트랙이 더 많이 보이게)
     if (! trackHeightChosen_)
         trackHeight_ = theme::density::pick (76.0, 64.0);
+    rulerHeight = theme::density::pick (44.0f, 36.0f);
     clampView();
     layoutHeaders();
 }
@@ -587,9 +588,12 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
         return;
     }
 
-    // 눈금자: 톡 = 이동(뗄 때), 끌기 = 루프 구간, 두 번 톡 = 거기서 재생 / 정지 (Logic)
+    // 눈금자 (Logic iPad처럼): 아래쪽 줄·재생헤드 근처 = 재생헤드 잡고 끌기, 위쪽 노란 띠 줄 = 사이클 구간 끌기,
+    //   톡 = 거기로 이동(뗄 때), 두 번 톡 = 거기서 재생 / 정지
     if (ev.pos.y < rulerHeight)
     {
+        const auto headX = beatToX (session_.positionBeats());
+        const auto nearHead = std::abs (ev.pos.x - headX) <= playheadGrab (ev.kind);
         if (ev.clicks >= 2)
         {
             if (session_.isPlaying())
@@ -600,6 +604,19 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
                 session_.togglePlay();
             }
             drag_ = Drag::done;
+            return;
+        }
+
+        const auto loopRow = ev.pos.y < rulerHeight * 0.42f;
+        if (nearHead || ! loopRow)
+        {
+            drag_ = Drag::playhead;
+            scrubGrabbedHead_ = nearHead;
+            scrubOffset_ = nearHead ? headX - ev.pos.x : 0.0f;
+            scrubLastBar_ = (int) std::floor (session_.positionBeats() / session_.beatsPerBar());
+            if (nearHead)
+                haptics::tick(); // 잡혔다는 느낌
+            repaint();
             return;
         }
 
@@ -675,8 +692,45 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
         return;
     }
 
+    // 빈 레인에서 재생헤드 선을 잡으면 끌기 (손가락으로 헤드까지 올라가지 않아도 되게)
+    if (hit.clip == nullptr && ev.pos.x >= lanesLeft())
+    {
+        const auto headX = beatToX (session_.positionBeats());
+        if (std::abs (ev.pos.x - headX) <= playheadGrab (ev.kind) * 0.6f)
+        {
+            drag_ = Drag::playhead;
+            scrubGrabbedHead_ = true;
+            scrubOffset_ = headX - ev.pos.x;
+            scrubLastBar_ = (int) std::floor (session_.positionBeats() / session_.beatsPerBar());
+            haptics::tick();
+            repaint();
+            return;
+        }
+    }
+
     if (ev.kind == PointerKind::touch)
         drag_ = Drag::touchPending;
+}
+
+void ArrangeView::scrubTo (float x)
+{
+    // 가장자리로 끌면 화면이 따라간다
+    const auto edge = 32.0f;
+    if (x > (float) getWidth() - edge)
+        scrollBeats_ += (x - ((float) getWidth() - edge)) / pixelsPerBeat_ * 0.5;
+    else if (x < lanesLeft() + edge && scrollBeats_ > 0.0)
+        scrollBeats_ = juce::jmax (0.0, scrollBeats_ - (lanesLeft() + edge - x) / pixelsPerBeat_ * 0.5);
+    clampView();
+
+    const auto beat = juce::jmax (0.0, xToBeat (x + scrubOffset_));
+    session_.seek (beat);
+    const auto bar = (int) std::floor (beat / session_.beatsPerBar());
+    if (bar != scrubLastBar_)
+    {
+        scrubLastBar_ = bar;
+        haptics::tick(); // 마디를 지날 때마다 톡
+    }
+    repaint();
 }
 
 void ArrangeView::pointerDrag (const PointerEvent& ev)
@@ -691,6 +745,12 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
     {
         case Drag::ruler:
             repaint();
+            break;
+
+        case Drag::playhead:
+            // 헤드를 잡았으면 바로 따라오고, 다른 곳에서 시작했으면 조금 움직인 뒤부터 (톡과 구분)
+            if (scrubGrabbedHead_ || moved_)
+                scrubTo (ev.pos.x);
             break;
 
         case Drag::touchPending:
@@ -768,6 +828,11 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
             }
             break;
         }
+
+        case Drag::playhead:
+            if (! moved_ && ! scrubGrabbedHead_)
+                session_.seek (juce::jmax (0.0, std::round (xToBeat (ev.pos.x)))); // 톡 = 가까운 박으로
+            break;
 
         case Drag::move:
             if (moved_ && (ghostDeltaBeats_ != 0.0 || ghostDeltaTracks_ != 0))
@@ -849,6 +914,7 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
 {
     const auto hit = hitTest (ev.pos, ev.kind);
     juce::PopupMenu m;
+    ++menusRequested_;
 
     if (hit.clip != nullptr)
     {
@@ -1345,12 +1411,18 @@ void ArrangeView::paint (juce::Graphics& g)
             g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, 13.0f, 40.0f, rulerHeight - 15.0f), juce::Justification::centredLeft);
         }
 
-        // 재생 위치
+        // 재생 위치: 손가락 화면은 머리를 크게 (잡는 범위는 더 넓다)
         const auto px = beatToX (session_.positionBeats());
-        juce::Path tri;
-        tri.addTriangle (px - 7.0f, rulerHeight - 12.0f, px + 7.0f, rulerHeight - 12.0f, px, rulerHeight - 1.0f);
-        g.setColour (theme::playhead);
-        g.fillPath (tri);
+        const auto headW = theme::density::pick (20.0f, 14.0f), headH = theme::density::pick (16.0f, 11.0f);
+        juce::Path head;
+        head.startNewSubPath (px - headW * 0.5f, rulerHeight - headH - 1.0f);
+        head.lineTo (px + headW * 0.5f, rulerHeight - headH - 1.0f);
+        head.lineTo (px + headW * 0.5f, rulerHeight - headH * 0.55f);
+        head.lineTo (px, rulerHeight - 1.0f);
+        head.lineTo (px - headW * 0.5f, rulerHeight - headH * 0.55f);
+        head.closeSubPath();
+        g.setColour (drag_ == Drag::playhead ? theme::primary : theme::playhead);
+        g.fillPath (head);
     }
 
     g.setColour (theme::separator);
@@ -1359,8 +1431,26 @@ void ArrangeView::paint (juce::Graphics& g)
     const auto px = beatToX (session_.positionBeats());
     if (px >= left)
     {
-        g.setColour (theme::playhead);
-        g.fillRect (px - 0.5f, rulerHeight, 1.0f, h - rulerHeight);
+        const auto scrub = drag_ == Drag::playhead;
+        g.setColour (scrub ? theme::primary : theme::playhead);
+        g.fillRect (px - (scrub ? 1.0f : 0.5f), rulerHeight, scrub ? 2.0f : 1.0f, h - rulerHeight);
+        if (scrub)
+        {
+            // 끄는 동안 위치 (마디.박) 이름표: 손가락에 가리지 않게 헤드 옆 레인 위쪽에
+            const auto beat = session_.positionBeats();
+            const auto perBarNow = session_.beatsPerBar();
+            const auto label = juce::String ((int) std::floor (beat / perBarNow) + 1) + "." + juce::String ((int) std::floor (std::fmod (beat, perBarNow)) + 1);
+            const auto font = theme::font (theme::type::label, true);
+            const auto tw = juce::GlyphArrangement::getStringWidth (font, label) + 20.0f;
+            auto tag = juce::Rectangle<float> (px + 8.0f, rulerHeight + 6.0f, tw, 26.0f);
+            if (tag.getRight() > w - 4.0f)
+                tag.setX (px - 8.0f - tw);
+            g.setColour (theme::primary);
+            g.fillRoundedRectangle (tag, 13.0f);
+            g.setColour (theme::onPrimary);
+            g.setFont (font);
+            g.drawText (label, tag, juce::Justification::centred);
+        }
     }
 
     // 헤더 칸 바탕 (트랙 아래 빈 곳)
@@ -1419,12 +1509,15 @@ bool ArrangeView::isInterestedInDragSource (const SourceDetails& d)
 
 ArrangeView::DropTarget ArrangeView::dropFor (const SourceDetails& d) const
 {
+    return dropTargetAt (d.localPosition.toFloat(), sampledrag::fileFrom (d.description).getFileNameWithoutExtension());
+}
+
+ArrangeView::DropTarget ArrangeView::dropTargetAt (juce::Point<float> p, const juce::String& name) const
+{
     DropTarget t;
-    const auto p = d.localPosition.toFloat();
-    if (p.x < lanesLeft() || p.y < rulerHeight)
-        return t; // 헤더·눈금자 위는 놓을 곳이 아니다
-    const auto file = sampledrag::fileFrom (d.description);
-    t.name = file.getFileNameWithoutExtension();
+    if (p.x < lanesLeft() || p.y < rulerHeight || ! getLocalBounds().toFloat().contains (p))
+        return t; // 헤더·눈금자 위·화면 밖은 놓을 곳이 아니다
+    t.name = name;
     const auto grid = snapGrid();
     t.beat = juce::jmax (0.0, std::round (xToBeat (p.x) / grid) * grid);
     const auto tracks = session_.tracks();
@@ -1467,6 +1560,10 @@ void ArrangeView::itemDropped (const SourceDetails& d)
     if (into == nullptr)
         session_.select (nullptr, nullptr);
     if (session_.addSample (file, t.beat, info.bpm, true, into) != nullptr)
+    {
         haptics::click();
+        if (into == nullptr)
+            trackAdded(); // 새 트랙이 보이게
+    }
 }
 } // namespace pd

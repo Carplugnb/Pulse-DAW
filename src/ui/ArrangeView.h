@@ -118,11 +118,21 @@ public:
     /** 지금 끌고 있는 샘플이 놓일 곳 (없으면 track == -2). track == -1이면 새 트랙. */
     struct DropTarget { int track = -2; double beat = 0.0; juce::String name; };
     DropTarget dropTarget() const { return drop_; }
+    /** 이 화면 안 한 점에 놓으면 어디로 가는지 (Splice 웹에서 끌어올 때처럼 JUCE 끌기가 아닌 경우). */
+    DropTarget dropTargetAt (juce::Point<float> local, const juce::String& name) const;
+    /** 놓일 곳 미리 보기 (track == -2면 지운다). */
+    void setDropPreview (DropTarget t) { drop_ = t; repaint(); }
 
     // ---- 테스트용 ----
     PointerInput& pointer() { return pointer_; }
     juce::Point<float> pointFor (double beat, int trackIndex) const;
     juce::Point<float> rulerPointFor (double beat) const { return { beatToX (beat), rulerHeight * 0.5f }; }
+    /** 눈금자 아래쪽(재생헤드 줄) 점 · 위쪽(사이클 띠) 점. */
+    juce::Point<float> playheadRowPointFor (double beat) const { return { beatToX (beat), rulerHeight * 0.75f }; }
+    juce::Point<float> loopRowPointFor (double beat) const { return { beatToX (beat), rulerHeight * 0.2f }; }
+    float rulerHeightForTest() const { return rulerHeight; }
+    bool scrubbing() const { return drag_ == Drag::playhead; }
+    int menusRequestedForTest() const { return menusRequested_; }
     double pixelsPerBeat() const { return pixelsPerBeat_; }
     double scrollBeats() const { return scrollBeats_; }
     int numHeaders() const { return headers_.size(); }
@@ -132,7 +142,7 @@ public:
     void trackAdded();
 
 private:
-    enum class Drag { none, done, move, resize, ruler, touchPending, touchPan };
+    enum class Drag { none, done, move, resize, ruler, playhead, touchPending, touchPan };
 
     struct Hit
     {
@@ -188,7 +198,15 @@ private:
     bool wasRecording_ = false;
     void drawClip (juce::Graphics&, const te::Clip&, juce::Rectangle<float>, juce::Colour, bool selected) const;
 
-    static constexpr float rulerHeight = 30.0f;
+    // 눈금자 높이: 손가락은 44, 촘촘한 화면도 36 (태블릿은 큰 화면이라 촘촘해도 손가락으로 재생헤드를 잡는다)
+    float rulerHeight = 30.0f;
+    /** 재생헤드를 잡을 수 있는 거리 (손가락은 넓게). */
+    static float playheadGrab (PointerKind k) { return k == PointerKind::touch ? 28.0f : 10.0f; }
+    /** 재생헤드 끌기: 잡은 자리와 헤드 사이 거리 (헤드를 잡으면 튀지 않게), 지나간 마디 (진동). */
+    float scrubOffset_ = 0.0f;
+    bool scrubGrabbedHead_ = false;
+    int scrubLastBar_ = -1;
+    void scrubTo (float x);
 
     Session& session_;
     PointerInput pointer_ { *this };
@@ -233,6 +251,7 @@ private:
     std::set<te::EditItemID> extraSelection_;
     int editCount_ = 0;
     DropTarget drop_;
+    int menusRequested_ = 0;
     DropTarget dropFor (const SourceDetails&) const;
 };
 
