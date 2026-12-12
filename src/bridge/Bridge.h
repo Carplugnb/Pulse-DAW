@@ -38,6 +38,10 @@ struct Runtime
     /** 이 런타임의 호스트가 보는 경로로 바꾼다. */
     juce::String toHostPath (const juce::File&) const;
     juce::StringArray command (const juce::StringArray& hostArgs) const;
+    /** 호스트 대신 다른 프로그램을 이 런타임으로 돌리는 명령 (설치 프로그램 등). 첫 칸이 프로그램. */
+    juce::StringArray programCommand (const juce::StringArray& programAndArgs) const;
+    /** Wine 런타임의 WINEPREFIX 폴더 (env에 없으면 환경 변수, 그것도 없으면 ~/.wine). */
+    juce::File winePrefix() const;
 };
 
 /** 앱 실행 파일이 있는 폴더 (브리지 호스트를 여기서 찾는다). */
@@ -79,6 +83,13 @@ std::vector<Runtime> findRuntimes();
 std::optional<Runtime> findRuntime (const juce::String& id);
 /** 이 종류(archKey)의 플러그인을 돌릴 수 있는 설치된 런타임 (빠른 길 먼저). 없으면 비어 있음. */
 std::optional<Runtime> runtimeForArch (const juce::String& archKey);
+/** Windows 프로그램(설치 프로그램)을 돌릴 수 있는 런타임. 호스트가 없어도 Wine만 있으면 된다. */
+std::optional<Runtime> windowsProgramRunner();
+
+/** 설치 프로그램으로 설치한 플러그인 자리를 기억한다 (Windows 런타임이 늘 검사한다). */
+void rememberPluginLocations (const juce::Array<juce::File>&);
+juce::Array<juce::File> rememberedPluginLocations();
+void forgetPluginLocation (const juce::File&);
 
 constexpr const char* formatName = "Bridge";
 juce::String makeIdentifier (const juce::String& runtimeId, const juce::File& pluginFile);

@@ -2,6 +2,7 @@
 
 #include "../bridge/Bridge.h"
 #include "../bridge/BinaryArch.h"
+#include "../bridge/Installer.h"
 #include "Components.h"
 
 namespace pd
@@ -30,12 +31,36 @@ namespace plugin_import
         return juce::String::fromUTF8 (" (이 종류를 돌릴 런타임 묶음이 아직 없어요)");
     }
 
-    /** 결과 한 줄. */
+    /** 결과 한 줄. installers가 있으면 그것들은 런타임 안에서 설치해야 한다 (오래 걸려 뒤에서). */
     struct Result
     {
         bool ok = false;
         juce::String message;
+        juce::Array<juce::File> installers;
     };
+
+    /** 설치 프로그램으로 다룰 파일인지 (.exe·.msi) */
+    inline bool isInstallerFile (const juce::File& f)
+    {
+        return f.hasFileExtension ("exe") || f.hasFileExtension ("msi");
+    }
+
+    /** 설치 프로그램에서 꺼낸 것들을 둘 곳 (받아 둔 Windows 플러그인 폴더 안이라 늘 검사된다) */
+    inline juce::File installerExtractFolder() { return bridge::userPluginsFolder (true).getChildFile ("Installers"); }
+
+    /** 설치 프로그램 하나를 처리하고, 앱 폴더 밖(Wine C: 드라이브)에 설치된 플러그인 자리를 기억한다. */
+    inline installer::Result runInstaller (const juce::File& file, std::function<bool()> shouldStop = {})
+    {
+        const auto runner = bridge::windowsProgramRunner();
+        auto r = installer::run (file, installerExtractFolder(), runner ? &*runner : nullptr, std::move (shouldStop));
+        juce::Array<juce::File> outside;
+        for (const auto& p : r.plugins)
+            if (! p.isAChildOf (bridge::userPluginsFolder (true)))
+                outside.add (p);
+        if (! outside.isEmpty())
+            bridge::rememberPluginLocations (outside);
+        return r;
+    }
 
     /** 이미 기기에 있는 파일·폴더를 받아 온다 (.vst3 파일·묶음, .zip, .dll). */
     inline Result importLocal (const juce::File& source)
@@ -58,11 +83,50 @@ namespace plugin_import
                                                           + " → " + bridge::archRoute (arch) + runtimeNote (arch) };
         }
 
+        if (isInstallerFile (source))
+        {
+            const auto kind = installer::detect (source);
+            if (kind == installer::Kind::notInstaller)
+                return { false, name + juce::String::fromUTF8 (": 설치 프로그램으로 읽을 수 없어요") };
+            Result r;
+            r.ok = true;
+            r.message = name + " (" + installer::kindName (kind) + juce::String::fromUTF8 (") 설치를 시작해요");
+            r.installers.add (source);
+            return r;
+        }
+
         if (ext == ".zip")
         {
             juce::ZipFile zip (source);
             if (zip.getNumEntries() == 0)
                 return { false, juce::String::fromUTF8 ("zip을 열 수 없어요") };
+            // 플러그인 대신 설치 프로그램만 든 zip (흔함): 풀어서 설치 프로그램을 돌린다
+            bool hasPlugin = false;
+            juce::StringArray setups;
+            for (int i = 0; i < zip.getNumEntries(); ++i)
+                if (auto* e = zip.getEntry (i))
+                {
+                    const auto n = e->filename.toLowerCase();
+                    hasPlugin = hasPlugin || n.contains (".vst3") || n.endsWith (".dll");
+                    if ((n.endsWith (".exe") || n.endsWith (".msi")) && ! n.contains ("__macosx"))
+                        setups.add (e->filename);
+                }
+            if (! hasPlugin && ! setups.isEmpty())
+            {
+                const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PocketDAW-setup")
+                                      .getChildFile (source.getFileNameWithoutExtension());
+                temp.deleteRecursively();
+                temp.createDirectory();
+                if (const auto ur = zip.uncompressTo (temp, true); ur.failed())
+                    return { false, ur.getErrorMessage() };
+                Result r;
+                r.ok = true;
+                for (const auto& s : setups)
+                    if (const auto f = temp.getChildFile (s); f.existsAsFile() && installer::detect (f) != installer::Kind::notInstaller)
+                        r.installers.add (f);
+                r.message = name + juce::String::fromUTF8 (" 안의 설치 프로그램 ") + juce::String (r.installers.size()) + juce::String::fromUTF8 ("개를 설치해요");
+                return r;
+            }
             // 압축 안의 .vst3가 Windows용인지 이름으로 본다
             bool windows = false;
             for (int i = 0; i < zip.getNumEntries(); ++i)
@@ -90,18 +154,28 @@ namespace plugin_import
             return { ok, msg };
         }
 
-        return { false, name + juce::String::fromUTF8 (": .vst3 · .zip · .dll 파일만 받을 수 있어요") };
+        return { false, name + juce::String::fromUTF8 (": .vst3 · .dll · .zip · 설치 프로그램(.exe · .msi)만 받을 수 있어요") };
     }
 
-    /** 받아 둔 플러그인 목록 (Windows, 이 기기). */
+    /** 받아 둔 플러그인 목록 (Windows, 이 기기, 설치 프로그램으로 설치해 기억해 둔 자리). */
     inline juce::Array<juce::File> installed()
     {
         juce::Array<juce::File> all;
         for (auto windows : { true, false })
             for (auto& f : bridge::userPluginsFolder (windows).findChildFiles (juce::File::findFilesAndDirectories, false))
-                if (! f.getFileName().startsWithChar ('.'))
+                if (! f.getFileName().startsWithChar ('.') && f != installerExtractFolder())
                     all.add (f);
+        // 설치 프로그램에서 꺼낸 것은 묶음별로
+        for (auto& f : installerExtractFolder().findChildFiles (juce::File::findDirectories, false))
+            all.add (f);
+        all.addArray (bridge::rememberedPluginLocations());
         return all;
+    }
+
+    /** 이 항목이 앱이 관리하는 사본인지 (아니면 Wine 안에 설치된 것: 지우지 않고 목록에서만 뺀다) */
+    inline bool isAppCopy (const juce::File& f)
+    {
+        return f.isAChildOf (bridge::userPluginsFolder (true)) || f.isAChildOf (bridge::userPluginsFolder (false));
     }
 } // namespace plugin_import
 
@@ -112,9 +186,9 @@ public:
     PluginImportPage()
     {
         info_.setText (juce::String::fromUTF8 (
-                           "Windows용 VST3 플러그인(.vst3 파일이나 묶음을 압축한 .zip)을 골라 앱 안으로 받아요. "
-                           "받은 뒤 브라우저의 VST3 항목에서 '검사'를 누르면 나타나요. "
-                           "Windows 플러그인을 돌리려면 Wine 런타임 묶음이 설치돼 있어야 해요."),
+                           "Windows 플러그인을 앱 안으로 받아요: .vst3 · VST2 .dll · .zip, 그리고 설치 프로그램(.exe · .msi). "
+                           "설치 프로그램은 풀 수 있으면 풀고, 아니면 Wine 런타임 안에서 창 없이 설치한 뒤 새로 생긴 플러그인을 찾아요. "
+                           "받은 뒤 브라우저가 검사해요. 계정 로그인이 필요한 설치 프로그램은 안 될 수 있어요."),
                        juce::dontSendNotification);
         info_.setFont (theme::font (theme::type::label));
         info_.setColour (juce::Label::textColourId, theme::textDim);
@@ -158,10 +232,47 @@ public:
     int numInstalled() const { return files_.size(); }
     juce::String status() const { return status_.getText(); }
 
+    ~PluginImportPage() override
+    {
+        if (installThread_ != nullptr)
+            installThread_->stopThread (5000);
+    }
+
+    /** 설치 프로그램을 돌리는 중인지 */
+    bool isInstalling() const { return installThread_ != nullptr && installThread_->isThreadRunning(); }
+
+    /** 설치 프로그램들을 뒤에서 차례로 처리한다. 끝나면 목록을 고치고 브라우저가 다시 검사하게 한다. */
+    void runInstallers (juce::Array<juce::File> files, juce::StringArray messagesSoFar = {})
+    {
+        if (files.isEmpty() || isInstalling())
+            return;
+        messagesSoFar.add (juce::String::fromUTF8 ("설치하는 중… (창 없이, 몇 분 걸릴 수 있어요)"));
+        status_.setText (messagesSoFar.joinIntoString ("\n"), juce::dontSendNotification);
+        messagesSoFar.removeRange (messagesSoFar.size() - 1, 1);
+        installThread_ = std::make_unique<InstallThread> (std::move (files),
+            [safe = juce::Component::SafePointer<PluginImportPage> (this), messagesSoFar] (juce::StringArray results) mutable
+            {
+                if (safe == nullptr)
+                    return;
+                messagesSoFar.addArray (results);
+                safe->status_.setText (messagesSoFar.joinIntoString ("\n"), juce::dontSendNotification);
+                safe->refresh();
+                if (safe->onImported)
+                    safe->onImported();
+                if (safe->onInstallersDone)
+                    safe->onInstallersDone();
+            });
+        installThread_->startThread();
+    }
+
+    /** 설치 프로그램 처리가 끝났을 때 (테스트용) */
+    std::function<void()> onInstallersDone;
+
     /** 고른 파일들을 받는다 (안드로이드는 content:// 주소라 먼저 임시 파일로 복사). */
     void importUrls (const juce::Array<juce::URL>& urls)
     {
         juce::StringArray messages;
+        juce::Array<juce::File> installers;
         for (auto& url : urls)
         {
             auto local = url.isLocalFile() ? url.getLocalFile() : juce::File();
@@ -180,6 +291,19 @@ public:
             }
             const auto r = plugin_import::importLocal (local);
             messages.add (r.message);
+            for (const auto& f : r.installers)
+            {
+                // 뒤에서 돌리는 동안 지워지지 않게 따로 둔다
+                if (f == local && ! url.isLocalFile())
+                {
+                    const auto keep = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PocketDAW-setup").getChildFile (f.getFileName());
+                    keep.getParentDirectory().createDirectory();
+                    f.copyFileTo (keep);
+                    installers.add (keep);
+                }
+                else
+                    installers.add (f);
+            }
             if (! url.isLocalFile())
                 local.deleteFile();
         }
@@ -187,6 +311,7 @@ public:
         refresh();
         if (onImported)
             onImported();
+        runInstallers (installers, messages);
     }
 
     void paint (juce::Graphics& g) override
@@ -226,7 +351,7 @@ private:
 
     void pickFiles()
     {
-        chooser_ = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("플러그인 파일"), juce::File(), "*.vst3;*.zip;*.dll");
+        chooser_ = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("플러그인 파일"), juce::File(), "*.vst3;*.zip;*.dll;*.exe;*.msi");
         chooser_->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                    | juce::FileBrowserComponent::canSelectMultipleItems,
                                [safe = juce::Component::SafePointer<PluginImportPage> (this)] (const juce::FileChooser& fc)
@@ -262,7 +387,9 @@ private:
             g.drawText (bridge::archLabel (bridge::archOfPlugin (f)), w - 230, 0, 120, h, juce::Justification::centredRight);
             g.setColour (theme::red);
             g.setFont (theme::font (theme::type::label, true));
-            g.drawText (juce::String::fromUTF8 ("지우기"), w - 96, 0, 84, h, juce::Justification::centredRight);
+            // Wine 안에 설치된 것은 지우지 않고 목록에서만 뺀다
+            g.drawText (plugin_import::isAppCopy (f) ? juce::String::fromUTF8 ("지우기") : juce::String::fromUTF8 ("빼기"),
+                        w - 96, 0, 84, h, juce::Justification::centredRight);
             g.setColour (theme::separator);
             g.fillRect (theme::space::m, h - 1, w - theme::space::m * 2, 1);
         }
@@ -271,16 +398,52 @@ private:
             if (e.x < owner->list_.getWidth() - 110)
                 return;
             const auto f = owner->files_[row];
-            f.isDirectory() ? f.deleteRecursively() : f.deleteFile();
-            owner->status_.setText (f.getFileName() + juce::String::fromUTF8 (" 을(를) 지웠어요"), juce::dontSendNotification);
+            if (plugin_import::isAppCopy (f))
+            {
+                f.isDirectory() ? f.deleteRecursively() : f.deleteFile();
+                owner->status_.setText (f.getFileName() + juce::String::fromUTF8 (" 을(를) 지웠어요"), juce::dontSendNotification);
+            }
+            else
+            {
+                bridge::forgetPluginLocation (f);
+                owner->status_.setText (f.getFileName() + juce::String::fromUTF8 (" 을(를) 목록에서 뺐어요 (설치된 파일은 그대로)"), juce::dontSendNotification);
+            }
             owner->refresh();
             if (owner->onImported)
                 owner->onImported();
         }
     };
 
+    struct InstallThread : public juce::Thread
+    {
+        InstallThread (juce::Array<juce::File> f, std::function<void (juce::StringArray)> done)
+            : juce::Thread ("PocketDAW installer"), files (std::move (f)), onDone (std::move (done)) {}
+
+        void run() override
+        {
+            juce::StringArray results;
+            for (const auto& f : files)
+            {
+                if (threadShouldExit())
+                    break;
+                const auto r = plugin_import::runInstaller (f, [this] { return threadShouldExit(); });
+                results.add (r.message);
+                if (! r.ok)
+                    for (const auto& line : r.log)
+                        DBG (line);
+                if (f.isAChildOf (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PocketDAW-setup")))
+                    f.deleteFile();
+            }
+            juce::MessageManager::callAsync ([done = onDone, results] { done (results); });
+        }
+
+        juce::Array<juce::File> files;
+        std::function<void (juce::StringArray)> onDone;
+    };
+
     juce::Label info_, status_;
-    juce::TextButton pick_ { juce::String::fromUTF8 ("파일 고르기 (.vst3 · .zip · .dll)") }, pickFolder_ { juce::String::fromUTF8 ("VST3 폴더 고르기") };
+    std::unique_ptr<InstallThread> installThread_;
+    juce::TextButton pick_ { juce::String::fromUTF8 ("파일 고르기 (.vst3 · .dll · .zip · .exe · .msi)") }, pickFolder_ { juce::String::fromUTF8 ("VST3 폴더 고르기") };
     juce::ListBox list_;
     juce::Rectangle<int> listTitle_;
     juce::Array<juce::File> files_;

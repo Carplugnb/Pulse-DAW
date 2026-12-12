@@ -75,6 +75,33 @@ VST3 묶음에 여러 종류가 들어 있으면 이 기기에 가장 빠른 것
 | Linux x86_64 | Box64 + x86_64 glibc로 리눅스용 브리지 호스트 | 있음 | 다음 단계 |
 | macOS (Mach-O) | 없음 | - | 지원 안 함 (받을 때 알려 줌) |
 
+### 설치 프로그램(.exe · .msi)으로 나오는 플러그인
+
+대부분의 Windows 플러그인은 .vst3·.dll이 아니라 설치 프로그램으로 나온다. 플러그인 추가 화면에서 .exe·.msi
+(또는 설치 프로그램만 든 .zip)를 고르면 (`src/bridge/Installer.h`):
+
+1. 머리를 읽어 종류를 알아낸다: Inno Setup, NSIS, MSI, InstallShield, WiX Burn, 7-Zip SFX, zip SFX.
+2. zip SFX처럼 **실행하지 않고 풀 수 있는 것은 푼다** (앱 안 `Plugins/Windows/Installers`).
+3. 나머지는 **Windows 런타임(Wine) 안에서 창 없이 설치한다**. 종류별 조용한 설치 인자:
+   Inno `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`, NSIS `/S`, MSI `msiexec /i … /qn`, InstallShield `/s /v/qn`,
+   WiX Burn `/quiet /norestart`. 모르는 것은 `/S` → `/VERYSILENT` → `/quiet` 차례로.
+4. 설치 앞뒤로 Wine의 C: 드라이브를 비교해 새로 생기거나 바뀐 플러그인(.vst3, .lv2, `VSTPluginMain`을 내보내는 .dll)만 고른다
+   (플러그인이 아닌 .dll은 빠진다). 설치 프로그램이 자기를 다시 띄우고 먼저 끝나도(Inno의 setup.tmp) C: 드라이브가
+   조용해질 때까지 기다린다.
+5. 플러그인은 **설치된 자리에서 그대로 연다** (옆의 자료 파일·레지스트리를 쓰게). 자리는 `installed-locations.txt`에
+   기억하고 Windows 런타임이 늘 검사한다. 목록에서 '빼기'는 기억만 지운다.
+
+32비트 설치 프로그램(Inno·NSIS의 기본)은 Wine의 WoW64가 필요하다 (런타임 묶음의 x86 길). 계정 로그인·온라인 인증이
+필요한 설치 관리자(iLok, Native Access 등)는 끝까지 갈 수 없다.
+`--selftest`가 `tests/installers`의 NSIS·MSI·zip SFX 시험 파일(`tools/make_installer_fixtures.sh`로 만듦)로
+판별·풀기·Wine에서 실제 설치·찾기·기억까지 확인한다.
+
+### LV2
+
+브리지 호스트가 LV2 묶음(.lv2)도 연다 (`JUCE_PLUGINHOST_LV2=1`, JUCE에 든 lilv). 앱은 묶음 경로를 넘기고 호스트가
+묶음을 읽은 뒤 이름으로 고른다. 리눅스 기본 폴더(`~/.lv2`, `/usr/lib/lv2`)와 Wine의 `Common Files/LV2`를 검사한다.
+CLAP은 JUCE에 호스팅이 없어 아직 못 연다.
+
 ### VST2
 
 브리지 호스트(PocketDAWBridge)가 VST2도 연다 (`JUCE_PLUGINHOST_VST=1`). Steinberg VST2 SDK는 재배포할 수 없고
