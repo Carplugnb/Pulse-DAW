@@ -32,6 +32,10 @@ inline void setDynamicColour (bool on) { file().setValue ("dynamicColour", on); 
 /** 엄지 막대 위치: "left" / "right" / "off". 기본은 왼쪽 (오른손은 화면을 만지고 왼손 엄지로 재생). */
 inline juce::String thumbSide() { return file().getValue ("thumbSide", "left"); }
 
+/** 자동 프리즈: 쉬는 동안 무거운 트랙을 오디오로 미리 렌더해 둔다 (CPU·배터리 아끼기). */
+inline bool autoFreeze() { return file().getBoolValue ("autoFreeze", true); }
+inline void setAutoFreeze (bool on) { file().setValue ("autoFreeze", on); file().saveIfNeeded(); }
+
 /** 화면 밀도: "auto"(큰 화면은 촘촘·폰은 넉넉), "dense", "touch". */
 inline juce::String density() { return file().getValue ("density", "auto"); }
 inline void setDensity (const juce::String& d) { file().setValue ("density", d); file().saveIfNeeded(); }

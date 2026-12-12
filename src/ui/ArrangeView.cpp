@@ -142,12 +142,19 @@ void TrackHeader::paint (juce::Graphics& g)
     g.setColour (theme::separator);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
+    const auto frozen = session_.isTrackFrozen (*tr);
     if (! compact_ && ! folded_ && getHeight() >= 56)
     {
-        g.setColour (theme::textDim);
-        g.setFont (theme::small (11.0f));
-        g.drawFittedText (session_.instrumentLabel (*tr).toUpperCase(), 16, getHeight() - 30, 48, 20,
-                          juce::Justification::centredLeft, 1, 0.7f);
+        g.setColour (frozen ? theme::primary : theme::textDim);
+        g.setFont (theme::small (11.0f, frozen));
+        const auto label = frozen ? (session_.isAutoFrozen (*tr) ? u8 ("자동 얼림") : u8 ("얼림")) : session_.instrumentLabel (*tr).toUpperCase();
+        g.drawFittedText (label, 16, getHeight() - 30, 48, 20, juce::Justification::centredLeft, 1, 0.7f);
+    }
+    if (frozen)
+    {
+        // 얼린 트랙: 왼쪽 띠 위에 눈송이 대신 얇은 서리 띠 (악기·이펙트가 쉬고 있다는 표시)
+        g.setColour (theme::primary.withAlpha (0.5f));
+        g.fillRect (4, 0, 2, getHeight());
     }
 }
 
@@ -288,6 +295,17 @@ void TrackHeader::showMenu()
     {
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
             session.duplicateTrack (*t);
+    });
+    // 얼리기: 미리 오디오로 렌더해 두고 악기·이펙트를 쉬게 한다 (폰에서 CPU·배터리 아끼기)
+    const auto frozen = session_.isTrackFrozen (*tr);
+    m.addItem (frozen ? u8 ("녹이기 (다시 실시간으로)") : u8 ("얼리기 (오디오로 미리 렌더)"), [&session = session_, id = id_, frozen]
+    {
+        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+        {
+            const auto r = session.setTrackFrozen (*t, ! frozen);
+            if (r.failed() && session.onAudioNotice)
+                session.onAudioNotice (r.getErrorMessage());
+        }
     });
     m.addSeparator();
 

@@ -202,6 +202,8 @@ void Session::timerCallback()
     if (++ticks % 15 == 0 && hasUnsavedChanges() && ! isPlaying())
         save();
 
+    sampleTrackCpu();
+
     // USB 오디오 인터페이스를 꽂거나 뺐을 때 (2초마다)
     if (ticks % 2 == 0)
         checkAudioDevices();
@@ -247,6 +249,9 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
         if (auto meter = edit_->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {}))
             master.insertPlugin (meter, -1, nullptr);
 
+    prepareFreezeFolder();
+    trackCpu_.clear();
+    lastUndoUnits_ = -1;
     edit_->getTransport().ensureContextAllocated();
 
     const auto allTracks = tracks();
@@ -325,7 +330,15 @@ bool Session::open (const juce::File& file)
     if (edit_ != nullptr && hasUnsavedChanges())
         save();
 
-    auto loaded = te::loadEditFromFile (engine_, file);
+    // 엔진은 불러올 때마다 새 ID를 붙이고 그 ID 이름의 임시 폴더에서 얼린 파일을 찾는다.
+    // 같은 프로젝트는 같은 ID로 열어, 그 자리에 얼린 파일을 먼저 되돌려 둔다 (다시 렌더하지 않게).
+    const auto id = stableEditId (file);
+    auto state = te::loadEditFromFile (engine_, file, te::ProjectItemRef (id));
+    if (! state.isValid())
+        return false;
+    restoreFreezeFiles (file, te::ProjectItemRef (id));
+    auto loaded = te::Edit::createEdit (te::Edit::Options { engine_, state, te::ProjectItemRef (id), te::Edit::forEditing, nullptr,
+                                                            te::Edit::getDefaultNumUndoLevels(), [file] { return file; } });
     if (loaded == nullptr)
         return false;
 
@@ -375,6 +388,7 @@ bool Session::deleteProject (const juce::File& f)
     if (f == file_ || f.getParentDirectory() != folder_)
         return false;
 
+    folder_.getChildFile (".freeze").getChildFile (f.getFileNameWithoutExtension()).deleteRecursively();
     return f.deleteFile();
 }
 
@@ -393,12 +407,19 @@ bool Session::renameProject (const juce::File& f, const juce::String& newName)
     if (f == file_)
     {
         // 열린 프로젝트: 새 이름으로 저장하고 옛 파일을 지운다 (오디오 폴더는 그대로 두어 참조가 깨지지 않게)
+        const auto oldFreeze = freezeFolder();
         if (! saveAs (legal))
             return false;
         f.deleteFile();
+        // 얼린 파일 폴더도 새 이름으로 옮긴다
+        if (oldFreeze.isDirectory())
+            oldFreeze.moveFileTo (freezeFolder());
         return true;
     }
 
+    const auto oldFreeze = folder_.getChildFile (".freeze").getChildFile (f.getFileNameWithoutExtension());
+    if (oldFreeze.isDirectory())
+        oldFreeze.moveFileTo (oldFreeze.getSiblingFile (legal));
     return f.moveFileTo (target);
 }
 
@@ -964,7 +985,168 @@ te::Plugin* Session::instrumentOf (te::AudioTrack& t) const
 
 static bool isChannelPlugin (te::Plugin* p)
 {
-    return dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (p) != nullptr;
+    // 얼리기 지점(FreezePointPlugin)도 사용자에게 보이는 이펙트가 아니다
+    return dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (p) != nullptr
+        || dynamic_cast<te::FreezePointPlugin*> (p) != nullptr;
+}
+
+//==============================================================================
+static const juce::Identifier autoFrozenId { "pdAutoFrozen" };
+
+juce::File Session::freezeFolder() const
+{
+    // 프로젝트 파일 이름으로 (이름을 바꾸면 같이 옮기고, 지우면 같이 지운다)
+    return folder_.getChildFile (".freeze").getChildFile (file_.getFileNameWithoutExtension());
+}
+
+/** 엔진은 얼린 파일을 자기 임시 폴더(앱을 닫으면 지움)에서 찾고, 불러오는 순간 없으면 녹여 버린다.
+    그래서 프로젝트 쪽(.freeze/<이름>)에 사본을 두고, 프로젝트를 열기 전에 엔진이 찾을 자리로 되돌려 둔다. */
+te::ProjectItemID Session::stableEditId (const juce::File& editFile)
+{
+    const auto hash = (juce::uint32) editFile.getFullPathName().hashCode();
+    return te::ProjectItemID ("0/" + juce::String::toHexString ((int) (hash & 0x7fffffff)));
+}
+
+void Session::restoreFreezeFiles (const juce::File& editFile, const te::ProjectItemRef& ref)
+{
+    const auto store = folder_.getChildFile (".freeze").getChildFile (editFile.getFileNameWithoutExtension());
+    if (! store.isDirectory())
+        return;
+
+    const auto target = engine_.getTemporaryFileManager().getTempDirectory().getChildFile ("edit_" + ref.toIDForFilename());
+    target.createDirectory();
+    for (auto& f : store.findChildFiles (juce::File::findFiles, false, "*.freeze"))
+        if (const auto dest = target.getChildFile (f.getFileName()); ! dest.existsAsFile())
+            f.copyFileTo (dest);
+}
+
+void Session::prepareFreezeFolder()
+{
+    for (auto* t : tracks())
+        if (t->isFrozen (te::Track::individualFreeze) && ! te::TemporaryFileManager::getFreezeFileForTrack (*t).existsAsFile())
+        {
+            t->unfreeze (te::Track::individualFreeze); // 파일을 잃었으면 녹인다 (소리가 비지 않게)
+            t->state.removeProperty (autoFrozenId, nullptr);
+        }
+}
+
+bool Session::isTrackFrozen (te::AudioTrack& t) const { return t.isFrozen (te::Track::individualFreeze); }
+bool Session::isAutoFrozen (te::AudioTrack& t) const { return isTrackFrozen (t) && (bool) t.state.getProperty (autoFrozenId, false); }
+
+juce::Result Session::setTrackFrozen (te::AudioTrack& t, bool frozen, bool automatic)
+{
+    if (frozen == isTrackFrozen (t))
+        return juce::Result::ok();
+
+    if (frozen)
+    {
+        if (isPlaying() || recording_)
+            edit_->getTransport().stop (false, true);
+        allPreviewNotesOff();
+        freezeFolder().createDirectory();
+        const auto r = t.setFrozen (true, te::Track::individualFreeze);
+        if (r.failed())
+            return r;
+        // 프로젝트 쪽에 사본 (다음에 열 때 다시 렌더하지 않게)
+        const auto rendered = te::TemporaryFileManager::getFreezeFileForTrack (t);
+        rendered.copyFileTo (freezeFolder().getChildFile (rendered.getFileName()));
+        if (automatic)
+            t.state.setProperty (autoFrozenId, true, nullptr);
+    }
+    else
+    {
+        t.unfreeze (te::Track::individualFreeze);
+        const auto rendered = te::TemporaryFileManager::getFreezeFileForTrack (t);
+        freezeFolder().getChildFile (rendered.getFileName()).deleteFile();
+        rendered.deleteFile();
+        t.state.removeProperty (autoFrozenId, nullptr);
+    }
+
+    edit_->getTransport().ensureContextAllocated();
+    return juce::Result::ok();
+}
+
+double Session::measuredTrackCpu (te::AudioTrack& t) const
+{
+    const auto it = trackCpu_.find (t.itemID);
+    return it != trackCpu_.end() ? it->second : 0.0;
+}
+
+void Session::setMeasuredTrackCpuForTesting (te::AudioTrack& t, double cpu) { trackCpu_[t.itemID] = cpu; }
+
+void Session::ageTimersForTesting (double seconds)
+{
+    const auto past = juce::Time::getMillisecondCounterHiRes() - seconds * 1000.0;
+    stoppedSinceMs_ = lastEditChangeMs_ = past;
+    lastAutoFreezeMs_ = 0.0;
+}
+
+void Session::sampleTrackCpu()
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+
+    // 되돌리기 기록이 늘면 프로젝트를 고친 것
+    const auto units = edit_->getUndoManager().getNumberOfUnitsTakenUpByStoredCommands();
+    if (units != lastUndoUnits_)
+    {
+        lastUndoUnits_ = units;
+        lastEditChangeMs_ = now;
+    }
+
+    if (! isPlaying())
+    {
+        if (stoppedSinceMs_ <= 0.0)
+            stoppedSinceMs_ = now;
+        return;
+    }
+    stoppedSinceMs_ = 0.0;
+
+    for (auto* t : tracks())
+    {
+        if (isTrackFrozen (*t))
+            continue;
+        double cpu = 0.0;
+        for (auto* p : t->pluginList.getPlugins())
+            cpu += p->getCpuUsage();
+        auto& slot = trackCpu_[t->itemID];
+        slot = juce::jmax (cpu, slot * 0.98); // 가장 높았던 값을 기억하되 천천히 잊는다
+    }
+}
+
+te::AudioTrack* Session::autoFreezeTick (double userIdleSeconds, const AutoFreezeRules& rules)
+{
+    if (! autoFreeze_ || isPlaying() || recording_ || edit_ == nullptr)
+        return nullptr;
+
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto secondsSince = [now] (double ms) { return ms <= 0.0 ? 0.0 : (now - ms) / 1000.0; };
+    if (userIdleSeconds < rules.idleSeconds || secondsSince (stoppedSinceMs_) < rules.stoppedSeconds
+        || secondsSince (lastEditChangeMs_) < rules.unchangedSeconds
+        || (lastAutoFreezeMs_ > 0.0 && secondsSince (lastAutoFreezeMs_) < 10.0))
+        return nullptr;
+
+    // 가장 무거운 트랙 하나 (고른 트랙·이미 얼린 트랙·렌더가 오래 걸릴 트랙은 빼고)
+    te::AudioTrack* best = nullptr;
+    double bestCpu = 0.0;
+    for (auto* t : tracks())
+    {
+        if (t->itemID == selectedTrackId_ || isTrackFrozen (*t) || t->getClips().isEmpty())
+            continue;
+        const auto cpu = measuredTrackCpu (*t);
+        const auto length = t->getLengthIncludingInputTracks().inSeconds();
+        const auto estimate = length * juce::jmax (cpu, 0.02) * 1.5 + 0.5;
+        if (cpu >= rules.minCpu && estimate <= rules.maxRenderSeconds && cpu > bestCpu)
+        {
+            best = t;
+            bestCpu = cpu;
+        }
+    }
+
+    if (best == nullptr)
+        return nullptr;
+
+    lastAutoFreezeMs_ = now;
+    return setTrackFrozen (*best, true, true).wasOk() ? best : nullptr;
 }
 
 juce::Array<te::Plugin*> Session::effectsOf (te::AudioTrack& t) const
@@ -1073,6 +1255,10 @@ void Session::select (te::AudioTrack* track, te::Clip* clip)
     const auto trackChanged = newTrack != selectedTrackId_;
     selectedTrackId_ = newTrack;
     selectedClipId_ = newClip;
+
+    // 자동으로 얼린 트랙은 고르면 녹인다 (고치려는 것이므로)
+    if (trackChanged && track != nullptr && isAutoFrozen (*track))
+        setTrackFrozen (*track, false);
 
     if (trackChanged)
         routeMidiInputsToSelectedTrack();

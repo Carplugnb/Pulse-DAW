@@ -997,6 +997,70 @@ inline int runSelfTest()
             session.undoManager().clearUndoHistory();
         }
 
+        //======================================================================
+        // 트랙 얼리기 (프리즈): 같은 소리, 프로젝트 쪽 파일, 자동 프리즈와 고르면 녹기, 다시 열어도 그대로
+        {
+            auto* t = session.addBuiltInTrack ("mda-jx10");
+            auto* other = session.addBuiltInTrack ("mda-epiano");
+            if (check (t != nullptr && other != nullptr, "two tracks for the freeze test"))
+            {
+                auto* clip = session.createClip (*t, 0.0, 4.0);
+                for (int i = 0; i < 4; ++i)
+                    clip->getSequence().addNote (48 + i * 5, beatPos (i * 1.0), beatLen (0.9), 110, 0, nullptr);
+                session.createClip (*other, 0.0, 4.0)->getSequence().addNote (60, beatPos (0.0), beatLen (2.0), 100, 0, nullptr);
+                session.setSolo (*t, true);
+                session.setLoopRange (0.0, 4.0);
+                const auto live = test::rms (test::renderToBuffer (session, sr, true));
+
+                const auto r = session.setTrackFrozen (*t, true);
+                const auto file = te::TemporaryFileManager::getFreezeFileForTrack (*t);
+                const auto frozenRms = test::rms (test::renderToBuffer (session, sr, true));
+                check (r.wasOk() && session.isTrackFrozen (*t) && file.existsAsFile() && session.freezeFolder().getChildFile (file.getFileName()).existsAsFile()
+                           && session.effectsOf (*t).isEmpty(),
+                       "freezing renders the track into the project's .freeze folder (" + r.getErrorMessage() + ")");
+                check (live > 0.001f && std::abs (frozenRms - live) < live * 0.15f,
+                       "a frozen track sounds the same (live " + juce::String (live, 4) + ", frozen " + juce::String (frozenRms, 4) + ")");
+
+                session.setTrackFrozen (*t, false);
+                check (! session.isTrackFrozen (*t) && ! file.existsAsFile() && ! session.freezeFolder().getChildFile (file.getFileName()).existsAsFile(),
+                       "thawing removes the freeze files");
+
+                // 자동 프리즈: 쉬고 있을 때만, 무거운 트랙 하나, 고른 트랙은 빼고
+                session.setSolo (*t, false);
+                session.select (other, nullptr);
+                session.setMeasuredTrackCpuForTesting (*t, 0.3);
+                session.setMeasuredTrackCpuForTesting (*other, 0.01);
+                session.ageTimersForTesting (300.0);
+                check (session.autoFreezeTick (1.0) == nullptr, "auto-freeze waits while the user is touching the screen");
+                auto* picked = session.autoFreezeTick (120.0);
+                check (picked == t && session.isAutoFrozen (*t) && ! session.isTrackFrozen (*other),
+                       "auto-freeze picks the heavy track when the system is idle");
+                session.select (t, nullptr);
+                check (! session.isTrackFrozen (*t), "selecting an auto-frozen track thaws it for editing");
+
+                // 손으로 얼린 트랙은 저장·다시 열기 뒤에도 얼린 채로
+                session.setTrackFrozen (*t, true);
+                const auto id = t->itemID, otherId = other->itemID;
+                session.save();
+                const auto projectFile = session.currentFile();
+                session.engine().getTemporaryFileManager().getTempDirectory().deleteRecursively(); // 앱을 껐다 켠 것처럼 엔진 임시 폴더를 비운다
+                session.open (projectFile);
+                auto* reopened = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id));
+                check (reopened != nullptr && session.isTrackFrozen (*reopened)
+                           && te::TemporaryFileManager::getFreezeFileForTrack (*reopened).existsAsFile(),
+                       "a frozen track stays frozen after saving and reopening the project (no re-render)");
+                if (reopened != nullptr)
+                {
+                    session.setTrackFrozen (*reopened, false);
+                    if (auto* o = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), otherId)))
+                        session.deleteTrack (*o);
+                    session.deleteTrack (*reopened);
+                }
+            }
+            session.setLoopRange (0.0, 16.0);
+            session.undoManager().clearUndoHistory();
+        }
+
         // 내장 웨이브테이블 신스 Vial: 기본 프리셋, 소리, 프리셋마다 다른 소리, 상태 저장, 자체 화면
         {
             auto* t = session.addBuiltInTrack ("vial");

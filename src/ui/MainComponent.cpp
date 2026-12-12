@@ -288,6 +288,19 @@ void MainComponent::updateTouchDiagnostics()
 
 void MainComponent::timerCallback()
 {
+    // 자동 프리즈 (1초마다): 재생을 멈추고 화면을 한동안 안 만졌을 때 무거운 트랙 하나를 얼린다
+    if (++freezeTicks_ % 30 == 0)
+    {
+        session_.setAutoFreezeEnabled (settings::autoFreeze());
+        const auto lastTouch = juce::Desktop::getInstance().getMainMouseSource().getLastMouseDownTime();
+        const auto idle = (juce::Time::getCurrentTime() - lastTouch).inSeconds();
+        if (auto* frozen = session_.autoFreezeTick (idle))
+        {
+            notify (frozen->getName() + ui::u8 (" 트랙을 얼려 CPU를 아꼈어요 · 고르면 다시 녹아요"));
+            tracks_.repaint();
+        }
+    }
+
     // 메트로놈 진동: 소리와 같은 조건 (메트로놈 켜짐·카운트인, "녹음할 때만"이면 녹음 중에만)
     haptics::MetronomePulse::State st;
     const auto clicking = session_.metronomeEnabled() || session_.isCountingIn();

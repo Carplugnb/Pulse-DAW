@@ -231,6 +231,12 @@ public:
         };
         addRow (ui::u8 ("엄지 버튼"), thumb_, 260, ui::u8 ("쥔 손 엄지로 재생·녹음 (태블릿·가로 화면)"));
 
+        addSection (ui::u8 ("성능"));
+        autoFreeze_.setToggleState (settings::autoFreeze(), juce::dontSendNotification);
+        autoFreeze_.onClick = [this] { settings::setAutoFreeze (autoFreeze_.getToggleState()); };
+        addRow (ui::u8 ("자동 프리즈"), autoFreeze_, 60,
+                ui::u8 ("재생을 멈추고 쉬는 동안 무거운 트랙을 오디오로 미리 렌더해 CPU를 아껴요. 트랙을 고르면 다시 녹아요"));
+
         addSection (ui::u8 ("화면"));
         {
             const auto d = settings::density();
@@ -319,7 +325,7 @@ private:
     juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") };
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
-    ui::Toggle metronome_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_;
+    ui::Toggle metronome_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_;
     ui::Segmented countIn_ { juce::StringArray { juce::String::fromUTF8 ("없음"), juce::String::fromUTF8 ("1마디"), juce::String::fromUTF8 ("2마디") } };
     ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
     juce::TextButton signature_;
