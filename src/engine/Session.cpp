@@ -1,5 +1,6 @@
 #include "Session.h"
 #include "DeviceTuning.h"
+#include "Articulations.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 
@@ -171,6 +172,7 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
     if (! opened)
         newProject (true);
 
+    articulationSync_ = std::make_unique<articulations::Sync> (*this);
     startTimer (1000);
 }
 
@@ -183,6 +185,7 @@ Session::~Session()
         save();
 
     clearMeters();
+    articulationSync_.reset();
     edit_->getTransport().stop (false, true);
     edit_.reset();
     engine_.getTemporaryFileManager().getTempDirectory().deleteRecursively();

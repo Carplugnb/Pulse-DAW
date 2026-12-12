@@ -52,10 +52,21 @@ PocketDAW는 **모든 악기에 같은 틀의 '간단히' 화면**(프리셋 + �
 | Vintage B3 Organ | setBfree (GPLv2+) | 예정 |
 | Sampler / Quick Sampler | 자체 샘플러 (#31), SFZ는 Sfizz | 예정 |
 | Drum Machine Designer / Drum Kit Designer | 자체 드럼 머신 (#32) + CC0 킷 | 예정 |
-| Studio Strings / Horns / Bass | Sfizz + 무료 라이선스 오케스트라 샘플(VSCO 2 CE: CC0) | 예정 |
+| Studio Strings / Horns / Bass | **Pulse Orchestra**: Sfizz(BSD-2) + VSCO 2 CE(CC0, 앱이 GitHub에서 받음) · VPO(가져오기). 노트마다 주법(피아노롤 '주법' 단추) | 있음 |
 | Drum Synth | 자체 드럼 신스 (단순 합성) | 예정 |
 
 샘플 라이브러리는 라이선스가 깨끗한 것(CC0·CC BY)만 넣고, 앱과 별도로 내려받게 해 APK 크기를 지킨다.
+
+### 오케스트라 라이브러리 (Pulse Orchestra)
+
+| 라이브러리 | 라이선스 | 들어오는 길 |
+|---|---|---|
+| VSCO 2 Community Edition | CC0 1.0 | 앱의 '받기' (GitHub 1.1.0 zip) 또는 zip 가져오기 |
+| Virtual Playing Orchestra 3 | 무료·재배포는 무료로만 + 원본 샘플별 CC 라이선스 (Philharmonia 샘플은 그대로 재배포 금지) | 사용자가 virtualplaying.com에서 받은 zip 가져오기 (앱이 대신 받거나 넣어 배포하지 않음) |
+| No Budget Orchestra 등 다른 SFZ | 라이브러리마다 다름 | '가져온 SFZ'로 zip 가져오기 |
+
+No Budget Orchestra의 LV2 플러그인(GPLv3, X11 화면, 리눅스 전용)은 포팅하지 않는다. 그 샘플은 이미 VPO에 들어 있고,
+SFZ판은 같은 sfizz 엔진으로 그대로 열린다. 라이선스 고지는 `docs/INSTRUMENT_NOTICES.md`.
 
 
 ## 바이너리 종류별 길 (2026-12 갱신)

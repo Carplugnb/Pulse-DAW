@@ -12,6 +12,10 @@
 #include "../ui/SampleBrowser.h"
 #include "../ui/Updater.h"
 #include "../ui/Version.h"
+#include "../engine/Articulations.h"
+#include "../plugins/orchestra/OrchestraProcessor.h"
+#include "../plugins/orchestra/OrchestraEditor.h"
+#include "../plugins/orchestra/OrchestraInstaller.h"
 
 namespace pd
 {
@@ -727,6 +731,143 @@ inline int runSelfTest()
                 }
 
                 session.deleteTrack (*t);
+            }
+
+            //==================================================================
+            // Pulse Orchestra (sfizz) + 노트마다 주법
+            {
+                namespace orc = orchestra;
+                const auto pump = []
+                {
+                   #if JUCE_MODAL_LOOPS_PERMITTED
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+                   #endif
+                };
+                // 파일 이름 읽기: VSCO 2 CE · VPO · NBO
+                const auto parsed = [] (const char* n) { auto r = orc::parseSfzName (n); return r.skip ? juce::String ("skip") : r.stem + "|" + r.artId; };
+                check (parsed ("ViolinEnsSusVib") == "ViolinEns|sustain-vib" && parsed ("ViolinEnsSusVib-Quiet") == "ViolinEns|sustain-vib+quiet"
+                           && parsed ("CelloEnsPizz") == "CelloEns|pizzicato" && parsed ("TrumpetHarmonMuteSus") == "Trumpet|harmon-mute"
+                           && parsed ("ViolinEns-KS") == "skip" && parsed ("Harp") == "Harp|default" && parsed ("TimpaniRolls") == "Timpani|roll",
+                       "VSCO 2 CE file names give instrument + articulation (" + parsed ("ViolinEnsSusVib-Quiet") + ")");
+                check (parsed ("1st-violins-SEC-staccato") == "1st-violins-SEC|staccato" && parsed ("oboe-SOLO-PERF") == "oboe-SOLO|perf"
+                           && parsed ("trumpet-SEC-sustain-DXF") == "trumpet-SEC|sustain-dxf" && parsed ("1st-violins-SEC-KS-C2") == "skip"
+                           && parsed ("cellos_pizzi") == "cellos|pizzicato" && parsed ("cellos_legsus") == "cellos|legato-sustain",
+                       "VPO / NBO file names give instrument + articulation (" + parsed ("trumpet-SEC-sustain-DXF") + ")");
+                check (orc::instrumentName ("ViolinEns") == juce::String::fromUTF8 ("바이올린 섹션") && orc::instrumentName ("SViolin") == juce::String::fromUTF8 ("바이올린 솔로")
+                           && orc::instrumentName ("FHorn") == juce::String::fromUTF8 ("호른") && orc::instrumentName ("1st-violins-SEC") == juce::String::fromUTF8 ("1st 바이올린 섹션"),
+                       "instrument names read in Korean (" + orc::instrumentName ("1st-violins-SEC") + ")");
+                bool noticesOk = orc::knownPacks().size() >= 3 && orc::engineNotice().contains ("BSD");
+                for (auto& pack : orc::knownPacks())
+                    noticesOk = noticesOk && pack.notice.isNotEmpty() && pack.licence.isNotEmpty();
+                check (noticesOk && orc::findPack ("vpo")->notice.contains ("Philharmonia") && orc::findPack ("vsco2ce")->notice.contains ("CC0")
+                           && orc::findPack ("vpo")->downloadUrl.isEmpty(),
+                       "every library has a licence notice, VPO is import-only");
+
+                // 시험용 라이브러리: 같은 소리, 서스테인은 -24 dB · 피치카토는 0 dB → 주법이 바뀌면 크기가 달라진다
+                const auto lib = test::freshFolder ("orchestra-lib");
+                test::writeSineWav (lib.getChildFile ("tone.wav"), 1.5, 262.0);
+                const auto sfz = [&] (const char* name, int volume)
+                {
+                    lib.getChildFile (name).replaceWithText ("<region> sample=tone.wav lokey=0 hikey=127 pitch_keycenter=60 ampeg_release=0.02 volume="
+                                                             + juce::String (volume) + "\n");
+                };
+                sfz ("TestStrSus.sfz", -24);
+                sfz ("TestStrPizz.sfz", 0);
+                sfz ("TestStr-KS.sfz", 0);
+                const auto scanned = orc::Library::scanFolder (lib, "user");
+                const auto okScan = scanned.size() == 1 && scanned[0].articulations.size() == 2 && scanned[0].articulations[0].id == "sustain"
+                                    && scanned[0].articulations[1].id == "pizzicato";
+                check (okScan, "a folder of per-articulation SFZ files becomes one instrument (sustain, pizzicato; -KS skipped)");
+
+                // 압축 풀기: 폴더 밖으로 나가는 이름은 건너뛴다
+                {
+                    const auto zipDir = test::freshFolder ("orchestra-zip");
+                    juce::ZipFile::Builder b;
+                    b.addEntry (new juce::MemoryInputStream (juce::String ("<region> sample=a.wav").toRawUTF8(), 20, true), 0, "Pack/A-sustain.sfz", {});
+                    b.addEntry (new juce::MemoryInputStream (juce::String ("evil").toRawUTF8(), 4, true), 0, "../evil.txt", {});
+                    {
+                        juce::FileOutputStream out (zipDir.getChildFile ("p.zip"));
+                        b.writeToStream (out, nullptr);
+                    }
+                    juce::String err;
+                    const auto ok = orc::Installer::extract (zipDir.getChildFile ("p.zip"), zipDir.getChildFile ("out"), nullptr, err);
+                    check (ok && zipDir.getChildFile ("out/Pack/A-sustain.sfz").existsAsFile() && ! zipDir.getChildFile ("evil.txt").exists(),
+                           "library zips are extracted inside the pack folder only");
+                }
+
+                auto* t = session.addBuiltInTrack ("orchestra");
+                auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
+                auto* wrapped = inst != nullptr ? dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (inst)->getAudioPluginInstance()) : nullptr;
+                auto* orch = wrapped != nullptr ? dynamic_cast<orc::OrchestraProcessor*> (&wrapped->inner()) : nullptr;
+                if (check (orch != nullptr && okScan && articulations::sourceFor (session, *t) == orch, "Pulse Orchestra track exposes articulations")
+                    && orch != nullptr && okScan)
+                {
+                    orch->loadInstrumentDirect (scanned[0]);
+                    check (orch->waitUntilLoaded (20000) && orch->articulationNames().size() == 2 && orch->lastError().isEmpty(),
+                           "the test instrument loads both articulations (" + orch->articulationNames().joinIntoString (", ") + ")");
+
+                    auto* clip = session.createClip (*t, 0.0, 4.0);
+                    auto& seq = clip->getSequence();
+                    auto* quiet = seq.addNote (60, beatPos (0.0), beatLen (1.0), 100, 0, nullptr);
+                    auto* loud = seq.addNote (60, beatPos (2.0), beatLen (1.0), 100, 0, nullptr);
+                    articulations::set (*quiet, 1, nullptr); // 서스테인
+                    articulations::set (*loud, 2, nullptr);  // 피치카토
+                    pump();
+
+                    const auto generated = [&]
+                    {
+                        juce::Array<double> beats;
+                        for (auto* c : seq.getControllerEvents())
+                            if (c->getType() == te::MidiControllerEvent::aftertouchType && (bool) c->state.getProperty (articulations::generatedProperty, false))
+                                beats.add (c->getBeatPosition().inBeats());
+                        return beats;
+                    };
+                    const auto g1 = generated();
+                    check (g1.size() == 2 && g1.contains (0.0) && g1.contains (2.0), "each note with an articulation gets a hidden poly aftertouch at its start");
+
+                    session.setSolo (*t, true);
+                    session.setLoopRange (0.0, 4.0);
+                    double osr = 44100.0;
+                    const auto a = test::renderToBuffer (session, osr, true);
+                    const auto beat = (int) (osr * 0.5); // 120 BPM
+                    const auto first = test::rms (a, beat / 8, beat / 2), third = test::rms (a, 2 * beat + beat / 8, beat / 2);
+                    check (first > 0.0005f && third > first * 6.0f,
+                           "notes play their own articulation (sustain " + juce::String (first, 4) + " vs pizzicato " + juce::String (third, 4) + ")");
+
+                    // 노트를 옮기면 숨은 이벤트도 따라간다
+                    loud->setStartAndLength (beatPos (3.0), beatLen (0.5), nullptr);
+                    pump();
+                    const auto g2 = generated();
+                    check (g2.size() == 2 && g2.contains (3.0) && ! g2.contains (2.0), "moving a note moves its articulation event");
+
+                    // 번호 없는 노트는 악기의 현재 주법을 쓴다
+                    articulations::set (*quiet, 0, nullptr);
+                    orch->setCurrentArticulation (1);
+                    pump();
+                    const auto b = test::renderToBuffer (session, osr, true);
+                    check (test::rms (b, beat / 8, beat / 2) > first * 6.0f && generated().size() == 1,
+                           "a note without an articulation follows the current articulation");
+
+                    // 상태 저장: 악기 열쇠와 현재 주법
+                    juce::MemoryBlock state;
+                    orch->getStateInformation (state);
+                    const auto saved = juce::ValueTree::readFromData (state.getData(), state.getSize());
+                    check (saved.getProperty ("instrument").toString() == scanned[0].key && (int) saved.getProperty ("articulation") == 1,
+                           "Pulse Orchestra saves its instrument and current articulation");
+
+                    {
+                        auto editor = wrapped->createInnerEditor();
+                        auto* oe = dynamic_cast<orc::OrchestraEditor*> (editor.get());
+                        if (check (oe != nullptr && oe->getWidth() >= 360, "Pulse Orchestra editor opens"))
+                        {
+                            oe->showNotice ("vpo");
+                            check (oe->isShowingNotice(), "the editor shows a library's licence notice");
+                        }
+                    }
+                }
+                if (t != nullptr)
+                    session.deleteTrack (*t);
+                session.setLoopRange (0.0, 16.0);
             }
 
             {

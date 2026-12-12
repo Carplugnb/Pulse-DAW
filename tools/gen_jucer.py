@@ -42,6 +42,13 @@ header_paths = ";".join("../../" + p for p in [  # Builds/Android 기준 (Projuc
     "third_party/obxf/libs/sst-plugininfra/libs/strnatcmp",
     # Vial (Vital 소스): 묶음 빌드 파일(unity_build)만 컴파일하고 나머지는 이 경로들로 포함된다
     "third_party/vital/pocketdaw/android", "third_party/vital/pocketdaw", "third_party/vital/third_party"]
+    # sfizz (Pulse Orchestra의 SFZ 엔진, BSD-2): 이름이 겹치는 헤더(Voice.h·Tuning.h·Tunings.h)가 있어서 다른 악기 경로보다 뒤에 둔다.
+    # Tunings.h는 Dexed의 헤더 전용 판을 같이 쓰고, simde는 OB-Xf의 것을 같이 쓴다.
+    + ["third_party/sfizz/" + d for d in [
+        "pocketdaw", "src", "src/sfizz", "src/sfizz/utility/spin_mutex", "src/sfizz/utility/bit_array",
+        "external/st_audiofile/src", "external/st_audiofile/thirdparty/stb_vorbis", "libs/dr_libs", "libs/libaiff",
+        "libs/pugixml", "libs/abseil", "external/spline", "external/kiss_fft", "external/cpuid/src", "external/cpuid/platform/src",
+        "external/atomic_queue/include", "external/hiir", "external/jsl/include", "external/threadpool"]]
     + ["third_party/vital/source/" + d for d in [
         "common", "common/wavetable", "interface/editor_components", "interface/editor_sections",
         "interface/look_and_feel", "interface/wavetable", "interface/wavetable/editors", "interface/wavetable/overlays",
@@ -98,6 +105,16 @@ vital = root / "third_party" / "vital"
 x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000C0}" name="vial">\n'
 for f in sorted((vital / "source" / "unity_build").glob("*.cpp")) + [vital / "pocketdaw" / "VialAdapter.cpp"]:
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
+x += '    </GROUP>\n'
+
+# sfizz (BSD-2): 컴파일할 파일은 third_party/sfizz/pocketdaw/sources.txt 하나에 적는다 (CMakeLists.txt와 같은 목록)
+sfizz = root / "third_party" / "sfizz"
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000B0}" name="sfizz">\n'
+for line in (sfizz / "pocketdaw" / "sources.txt").read_text(encoding="utf-8").splitlines():
+    line = line.strip()
+    if line and not line.startswith("#"):
+        f = sfizz / line
+        x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
 x += '    </GROUP>\n'
 
 x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000F0}" name="resources">\n'

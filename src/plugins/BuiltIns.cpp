@@ -1,4 +1,5 @@
 #include "BuiltIns.h"
+#include "orchestra/OrchestraProcessor.h"
 
 // 헤더를 섞지 않으려고 생성·연결 함수만 선언해서 쓴다.
 juce::AudioProcessor* JUCE_CALLTYPE pocketdaw_createDexed(); // third_party/dexed (GPLv3)
@@ -37,6 +38,10 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         { "vial", "Vial", juce::String::fromUTF8 ("스펙트럼 웨이브테이블 신스 · 기본 프리셋 6개"), "Vial", "GPLv3", true, 2,
           [] { return pocketdaw_vial::create(); },
           pocketdaw_vial::programNames, pocketdaw_vial::currentProgram, pocketdaw_vial::loadProgram },
+        // SFZ 오케스트라 라이브러리(VSCO 2 CE · VPO)를 sfizz(BSD-2)로 연주. 라이브러리는 앱에 넣지 않고 받거나 가져온다.
+        { "orchestra", "Pulse Orchestra", juce::String::fromUTF8 ("현악·관악 오케스트라 (VSCO 2 CE · VPO) · 노트마다 주법"), "Semanti Labs",
+          "GPLv3 (sfizz BSD-2)", true, 2,
+          [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<orchestra::OrchestraProcessor>()); }, {}, {}, {} },
     };
     return list;
 }
