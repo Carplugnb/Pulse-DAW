@@ -13,14 +13,34 @@ struct Source
     juce::String terms;   // 쓰는 조건 한 줄 (만든 이가 밝힌 것)
 };
 
+/** 앱이 원래 배포처에서 바로 받아 넣는 묶음 (만든 이가 공개 배포로 밝힌 것만). 받은 zip은 그 악기 프리셋 폴더로 풀린다. */
+struct Download
+{
+    juce::String name, url, packName, terms;
+    std::function<bool (const juce::String&)> skip; // 넣지 않을 파일
+};
+
+inline std::vector<Download> downloadsFor (const juce::String& builtInId)
+{
+    if (builtInId == "dexed")
+        return { { juce::String::fromUTF8 ("DX7 공개 패치 모음 받기 (약 7,000개)"),
+                   "https://homepages.abdn.ac.uk/d.j.benson/pages/dx7/dx7patch.zip",
+                   "DX7 Public Domain (Dave Benson)",
+                   juce::String::fromUTF8 ("Dave Benson 페이지의 퍼블릭 도메인 패치 모음 · 야마하 공장 ROM(rom1a~rom4b)은 빼고 넣어요"),
+                   [] (const juce::String& entry)
+                   {
+                       // 야마하 공장 ROM 카트리지는 넣지 않는다
+                       return entry.fromLastOccurrenceOf ("/", false, false).toLowerCase().startsWith ("rom");
+                   } } };
+    return {};
+}
+
 /** 플러그인 키(presets::keyOf와 같은 "builtin:dexed" 꼴 또는 내장 id)로 찾는다. */
 inline std::vector<Source> sourcesFor (const juce::String& builtInId)
 {
     const auto u8 = [] (const char* t) { return juce::String::fromUTF8 (t); };
     if (builtInId == "dexed")
         return {
-            { u8 ("Dave Benson DX7 패치 모음 (SYX)"), "https://homepages.abdn.ac.uk/d.j.benson/pages/html/dx7.html",
-              u8 ("페이지에 '퍼블릭 도메인 패치'로 소개된 모음 · 야마하 공장 ROM 포함") },
             { u8 ("Dexed Cart 1.0 (BlackWinny 정리판)"), "https://www.audiobombs.com/items/1038/dexed-cart-1.0",
               u8 ("인터넷에 공개된 6-OP 패치를 중복 없이 모은 것") },
             { u8 ("Bobby Blues DX7 모음"), "http://bobbyblues.recup.ch/yamaha_dx7/dx7_patches.html", u8 ("공개 DX7 패치 대형 모음") },

@@ -1102,16 +1102,19 @@ inline int runSelfTest()
                             juce::ZipFile::Builder b;
                             b.addEntry (new juce::MemoryInputStream (syx, true), 0, "Banks/Brass/brass1.syx", juce::Time::getCurrentTime());
                             b.addEntry (new juce::MemoryInputStream ("readme", 6, true), 0, "README.txt", juce::Time::getCurrentTime());
+                            b.addEntry (new juce::MemoryInputStream (syx, true), 0, "Banks/rom1a.syx", juce::Time::getCurrentTime());
                             b.addEntry (new juce::MemoryInputStream (syx, true), 0, "__MACOSX/Banks/._brass1.syx", juce::Time::getCurrentTime());
                             zipFile.deleteFile();
                             juce::FileOutputStream out (zipFile);
                             b.writeToStream (out, nullptr);
                         }
                         juce::String packError;
-                        const auto n = presets::importPack (*inst, zipFile, packError);
+                        const auto skipRoms = presetcatalog::downloadsFor ("dexed").front().skip;
+                        const auto n = presets::importPack (*inst, zipFile, packError, skipRoms);
                         const auto unpacked = presets::folderFor (*inst).getChildFile ("Free DX7 Pack/Banks/Brass/brass1.syx");
                         check (n == 1 && unpacked.existsAsFile() && presets::list (*inst).contains (unpacked),
-                               "a free preset pack (zip) unpacks only the files the plug-in reads (" + juce::String (n) + " " + packError + ")");
+                               "a free preset pack (zip) unpacks only the files the plug-in reads, without Yamaha's factory ROM banks ("
+                                   + juce::String (n) + " " + packError + ")");
                         check (! presetcatalog::sourcesFor ("dexed").empty() && ! presetcatalog::sourcesFor ("vial").empty(),
                                "Dexed and VitaRM list where to get free presets");
                         presets::folderFor (*inst).getChildFile ("Free DX7 Pack").deleteRecursively();

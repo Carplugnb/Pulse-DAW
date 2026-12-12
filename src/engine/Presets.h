@@ -255,11 +255,12 @@ inline juce::File importStream (te::Plugin& p, juce::InputStream& in, const juce
 
 /** 프리셋 묶음 zip을 풀어 넣는다: 이 플러그인이 읽는 파일만 프리셋 폴더/<묶음 이름>/ 아래로 (폴더 구조 유지).
     넣은 파일 수. (인터넷에서 받은 무료 프리셋 팩을 한 번에 넣을 때) */
-inline int importPack (te::Plugin& p, const juce::File& zipFile, juce::String& error)
+inline int importPack (te::Plugin& p, const juce::File& zipFile, juce::String& error,
+                       std::function<bool (const juce::String& entryName)> skip = {}, const juce::String& packName = {})
 {
     juce::ZipFile zip (zipFile);
     const auto exts = extensionsFor (p);
-    const auto pack = folderFor (p).getChildFile (juce::File::createLegalFileName (zipFile.getFileNameWithoutExtension()));
+    const auto pack = folderFor (p).getChildFile (juce::File::createLegalFileName (packName.isNotEmpty() ? packName : zipFile.getFileNameWithoutExtension()));
     int n = 0;
     for (int i = 0; i < zip.getNumEntries(); ++i)
     {
@@ -268,7 +269,7 @@ inline int importPack (te::Plugin& p, const juce::File& zipFile, juce::String& e
             || e->filename.contains ("..") || juce::File::isAbsolutePath (e->filename))
             continue;
         const auto ext = e->filename.fromLastOccurrenceOf (".", false, false).toLowerCase();
-        if (! exts.contains (ext))
+        if (! exts.contains (ext) || (skip != nullptr && skip (e->filename)))
             continue;
         const auto dest = pack.getChildFile (e->filename);
         dest.getParentDirectory().createDirectory();
