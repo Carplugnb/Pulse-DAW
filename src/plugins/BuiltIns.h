@@ -28,6 +28,10 @@ struct BuiltInPlugin
     std::function<juce::StringArray (juce::AudioProcessor&)> programNames;
     std::function<int (juce::AudioProcessor&)> currentProgram;
     std::function<void (juce::AudioProcessor&, int)> loadProgram;
+
+    // 플러그인 고유의 프리셋 파일 (예: Vial .vital, Dexed .syx, OB-Xf .fxp). 확장자는 점 없이.
+    juce::StringArray presetExtensions = {};
+    std::function<bool (juce::AudioProcessor&, const juce::File&, juce::String& error)> loadPresetFile = {};
 };
 
 const std::vector<BuiltInPlugin>& builtInPlugins();
@@ -66,6 +70,7 @@ public:
     ~WrappedProcessor() override;
 
     juce::AudioProcessor& inner() { return *inner_; }
+    const BuiltInPlugin* info() const { return info_; }
 
     /** 플러그인 자체 화면. 호출한 쪽이 소유하고, 지우면 플러그인에도 알려진다. 한 번에 하나만. */
     EditorPtr createInnerEditor();

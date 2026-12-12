@@ -1,6 +1,7 @@
 #pragma once
 
 #include <tracktion_engine/tracktion_engine.h>
+#include "AppFolders.h"
 
 namespace pd
 {
@@ -196,7 +197,8 @@ public:
     juce::File audioFolder() const;
 
     /** 샘플 라이브러리 폴더 (프로젝트 폴더 옆 Samples). */
-    juce::File samplesFolder() const { return folder_.getSiblingFile ("Samples"); }
+    // 앱 기본 프로젝트 폴더면 앱의 샘플 폴더, 시험처럼 다른 곳에 만든 Session이면 그 옆 (앱 폴더를 건드리지 않게)
+    juce::File samplesFolder() const { return folder_ == folders::projects() ? folders::samples() : folder_.getSiblingFile ("Samples"); }
     /** 샘플을 트랙에 넣는다: into가 없으면 고른 오디오 트랙, 그것도 없으면 새 오디오 트랙.
         matchTempo이고 샘플 BPM을 알면 곡 템포에 맞춰 늘이고 줄인다 (음높이는 그대로). */
     te::WaveAudioClip* addSample (const juce::File& sample, double atBeat, double sampleBpm, bool matchTempo, te::AudioTrack* into = nullptr);

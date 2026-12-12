@@ -133,7 +133,12 @@ private:
     void save (const juce::String& title, const juce::String& suggestedName, const juce::String& pattern,
                std::function<bool (juce::OutputStream&)> write, Done done, const juce::String& okMessage)
     {
-        const auto suggested = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile (juce::File::createLegalFileName (suggestedName));
+       #if JUCE_ANDROID || JUCE_IOS
+        const auto folder = folders::exports();
+       #else
+        const auto folder = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+       #endif
+        const auto suggested = folder.getChildFile (juce::File::createLegalFileName (suggestedName));
         chooser_ = std::make_unique<juce::FileChooser> (title, suggested, pattern);
         chooser_->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                    | juce::FileBrowserComponent::warnAboutOverwriting,

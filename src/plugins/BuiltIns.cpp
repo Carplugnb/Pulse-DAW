@@ -9,10 +9,17 @@ std::unique_ptr<juce::AudioProcessor> create();
 juce::StringArray programNames (juce::AudioProcessor&);
 int currentProgram (juce::AudioProcessor&);
 void loadProgram (juce::AudioProcessor&, int);
+bool loadPresetFile (juce::AudioProcessor&, const juce::File&, juce::String&);
+}
+
+namespace pocketdaw_dexed // third_party/dexed/pocketdaw/DexedAdapter.cpp (GPLv3)
+{
+bool loadPresetFile (juce::AudioProcessor&, const juce::File&, juce::String&);
 }
 
 namespace pocketdaw_obxf // third_party/obxf/pocketdaw/ObxfAdapter.cpp (GPLv3)
 {
+    bool loadPresetFile (juce::AudioProcessor&, const juce::File&, juce::String&);
     std::unique_ptr<juce::AudioProcessor> create();
     juce::StringArray programNames (juce::AudioProcessor&);
     int currentProgram (juce::AudioProcessor&);
@@ -30,13 +37,16 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
 {
     static const std::vector<BuiltInPlugin> list {
         { "dexed", "Dexed", juce::String::fromUTF8 ("DX7 FM 신스 · 프리셋 32개"), "Digital Suburban", "GPLv3", true, 2,
-          [] { return std::unique_ptr<juce::AudioProcessor> (pocketdaw_createDexed()); }, {}, {}, {} },
+          [] { return std::unique_ptr<juce::AudioProcessor> (pocketdaw_createDexed()); }, {}, {}, {},
+          { "syx" }, pocketdaw_dexed::loadPresetFile },
         { "obxf", "OB-Xf", juce::String::fromUTF8 ("OB-X 계열 아날로그 신스 · 공장 패치 600여 개"), "Surge Synth Team", "GPLv3", true, 2,
           [] { return pocketdaw_obxf::create(); },
-          pocketdaw_obxf::programNames, pocketdaw_obxf::currentProgram, pocketdaw_obxf::loadProgram },
+          pocketdaw_obxf::programNames, pocketdaw_obxf::currentProgram, pocketdaw_obxf::loadProgram,
+          { "fxp" }, pocketdaw_obxf::loadPresetFile },
         { "vial", "Vial", juce::String::fromUTF8 ("스펙트럼 웨이브테이블 신스 · 기본 프리셋 6개"), "Vial", "GPLv3", true, 2,
           [] { return pocketdaw_vial::create(); },
-          pocketdaw_vial::programNames, pocketdaw_vial::currentProgram, pocketdaw_vial::loadProgram },
+          pocketdaw_vial::programNames, pocketdaw_vial::currentProgram, pocketdaw_vial::loadProgram,
+          { "vital" }, pocketdaw_vial::loadPresetFile },
     };
     return list;
 }

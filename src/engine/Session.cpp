@@ -191,8 +191,7 @@ Session::~Session()
 juce::File Session::defaultProjectsFolder()
 {
     // 안드로이드에서는 앱 전용 저장소(/data/data/.../files)로 잡힌다.
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-               .getChildFile ("PocketDAW").getChildFile ("Projects");
+    return folders::projects();
 }
 
 //==============================================================================
@@ -840,6 +839,7 @@ void Session::setProgram (te::Plugin& p, int index)
         return;
 
     ext->setCurrentProgram (index, true);
+    p.state.removeProperty ("pdPresetName", nullptr); // 불러왔던 프리셋 파일 이름 (presets::loadedName) 대신 프로그램을 보인다
     edit_->markAsChanged();
 }
 

@@ -80,6 +80,7 @@ x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000D0}" name="dexed">\n'
 x += group(dexed / "source", 3, "0000000000D1")
 x += group(dexed / "libs" / "MTS-ESP" / "Client", 3, "0000000000D2", "MTS-ESP")
 x += group(dexed / "libs" / "surgesynthteam_tuningui", 3, "0000000000D3")
+x += group(dexed / "pocketdaw", 3, "0000000000D4")
 x += '    </GROUP>\n'
 
 # 내장 악기 OB-Xf (GPLv3)
