@@ -2438,6 +2438,52 @@ inline int runUiTest (const juce::File& outDir)
         check (arr.mode() == ArrangeView::Mode::trim && ! area.automationParamButton().isVisible(), "back to trim hides the automation chip");
     }
 
+    // 낮은 화면 (폴드 커버 968x414, 가로 전용): 새 화면들이 들어가고 손가락이 닿는 크기를 지키는지
+    {
+        main->setSize (968, 414);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::keyboard);
+        pump (150);
+        auto& kp = main->keyboardPanel();
+        kp.setSurface (KeyboardPanel::Surface::pads);
+        pump (80);
+        check (kp.pads().padBounds (0).getHeight() >= 20.0f && kp.modeButton().getBottom() <= kp.getHeight() && kp.modeButton().getHeight() >= 28,
+               "drum pads and the mode button fit the fold cover screen (pad height " + juce::String (kp.pads().padBounds (0).getHeight(), 0) + ")");
+        snapshot ("cover-drum-pads");
+        kp.setSurface (KeyboardPanel::Surface::chords);
+        pump (80);
+        check (kp.chords().zoneBounds (0, 0).getHeight() >= 20.0f && kp.chords().zoneBounds (0, 1).getHeight() >= 24.0f,
+               "chord strips keep touchable zones on the cover screen (" + juce::String (kp.chords().zoneBounds (0, 1).getHeight(), 0) + ")");
+        snapshot ("cover-chord-strips");
+        kp.setSurface (KeyboardPanel::Surface::keys);
+
+        auto* dt = session.addBuiltInTrack ("drums");
+        auto* clip = dt != nullptr ? session.createClip (*dt, 0.0, 4.0) : nullptr;
+        if (clip != nullptr)
+        {
+            session.select (dt, clip);
+            main->showPanel (MainComponent::Panel::editor);
+            auto& ep = main->editorPanel();
+            ep.setStepMode (true);
+            pump (150);
+            auto& grid = ep.stepGrid();
+            check (grid.cellBounds (0, 0).getHeight() >= 24.0f && grid.visibleRows() >= 4 && grid.cellBounds (0, 15).getRight() <= (float) grid.getWidth() + 1.0f,
+                   "the step grid keeps finger-sized rows on the cover screen (" + juce::String (grid.visibleRows()) + " rows of "
+                       + juce::String (grid.cellBounds (0, 0).getHeight(), 0) + ")");
+            grid.setStep (0, 0, true);
+            grid.setStep (2, 4, true);
+            snapshot ("cover-step-sequencer");
+            ep.setStepMode (false);
+        }
+        if (dt != nullptr)
+            session.deleteTrack (*dt);
+        if (auto* first = session.tracks().getFirst())
+            session.select (first, nullptr);
+        main->setSize (1280, 820);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (150);
+    }
+
     // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다
     {
         auto& arr = main->arrange();

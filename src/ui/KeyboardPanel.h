@@ -372,7 +372,7 @@ public:
         r.removeFromLeft (8);
 
         // 패드는 정사각형에 가깝게, 가운데에 (너무 넓게 퍼지면 손이 멀다)
-        pads_.setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth(), juce::roundToInt ((float) r.getHeight() * 2.2f)), r.getHeight()));
+        pads_.setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth(), juce::roundToInt ((float) r.getHeight() * (r.getHeight() < 220 ? 4.5f : 2.2f))), r.getHeight())); // 낮은 화면에서는 옆으로 넓게
         chords_.setBounds (r);
         key_.setBounds (labelArea_.expanded (0, 4));
 
