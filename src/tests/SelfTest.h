@@ -630,6 +630,7 @@ inline int runSelfTest()
             session.setLoopRange (0.0, 4.0);
 
             juce::Array<float> levels;
+            std::vector<juce::AudioBuffer<float>> renders;
             bool allAudible = true;
             for (int p = 0; p < numPresets; ++p)
             {
@@ -637,15 +638,28 @@ inline int runSelfTest()
                 const auto b = test::renderToBuffer (session, sr, true);
                 const auto level = test::rms (b, 0, (int) (sr * 0.8));
                 levels.add (level);
+                renders.push_back (b);
                 allAudible = allAudible && level > 0.001f;
                 check.note (presetName ((InstrumentPreset) p) + " rms " + juce::String (level, 4));
             }
             check (allAudible, "every preset makes sound");
 
+            // 음량만 비교하면 우연히 비슷할 수 있어(CI에서 가끔 실패), 파형 차이로 본다
+            const auto differ = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+            {
+                const auto n = juce::jmin (a.getNumSamples(), b.getNumSamples());
+                double sum = 0.0;
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto d = a.getSample (0, i) - b.getSample (0, i);
+                    sum += d * d;
+                }
+                return n > 0 && std::sqrt (sum / n) > 1.0e-3;
+            };
             bool allDifferent = true;
-            for (int i = 0; i < levels.size(); ++i)
-                for (int j = i + 1; j < levels.size(); ++j)
-                    allDifferent = allDifferent && std::abs (levels[i] - levels[j]) > 1.0e-4f;
+            for (size_t i = 0; i < renders.size(); ++i)
+                for (size_t j = i + 1; j < renders.size(); ++j)
+                    allDifferent = allDifferent && differ (renders[i], renders[j]);
             check (allDifferent, "presets sound different from each other");
 
             session.deleteTrack (*t);
