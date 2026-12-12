@@ -1,4 +1,5 @@
 #pragma once
+#include "../engine/PerfLog.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../engine/Session.h"
@@ -36,6 +37,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        PD_PERF ("keys.paint");
         g.fillAll (theme::surface);
         g.setColour (theme::text);
         g.setFont (theme::small (13.0f, true));

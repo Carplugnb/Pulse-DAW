@@ -1,4 +1,5 @@
 #pragma once
+#include "../engine/PerfLog.h"
 #include "LoadMeter.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -188,6 +189,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        PD_PERF ("bar.paint");
         // Logic 컨트롤 막대: 짙은 회색 + 아래 경계선
         g.fillAll (theme::surface);
         g.setColour (theme::separator);

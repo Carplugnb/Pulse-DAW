@@ -1,4 +1,5 @@
 #pragma once
+#include "../engine/PerfLog.h"
 
 #include "../input/Actions.h"
 #include "Icons.h"
@@ -56,6 +57,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        PD_PERF ("viewbar.paint");
         g.fillAll (theme::surface); // M3 막대는 선 없이 색 차이로 나눈다
     }
 

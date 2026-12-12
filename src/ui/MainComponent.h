@@ -235,6 +235,11 @@ private:
     std::unique_ptr<ui::FloatingWindow> spliceWindow_;
     void raiseFloating();
     juce::OpenGLContext gl_;
+    void renderProbeTick();
+    int probePhase_ = 0, probeStep_ = 0;
+    bool probeForceSoftware_ = false;
+    double probeSum_[2] {}, probeMax_[2] {}, probeFrame_[2] {};
+    double hapticLatencyMs_ = -1.0;
     FileTransfer transfer_ { session_ };
     void report (bool ok, const juce::String& message);
 

@@ -238,6 +238,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        PD_PERF ("browser.paint");
         g.fillAll (theme::surface);
         g.setColour (theme::separator);
         g.fillRect (getWidth() - 1, 0, 1, getHeight());

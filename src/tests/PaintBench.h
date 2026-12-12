@@ -35,7 +35,7 @@ inline int runPaintBench()
         const auto area = clip.isEmpty() ? c.getLocalBounds() : clip;
         juce::Image image (juce::Image::ARGB, juce::roundToInt ((float) area.getWidth() * scale),
                            juce::roundToInt ((float) area.getHeight() * scale), true, juce::SoftwareImageType());
-        double best = 1.0e9, total = 0.0;
+        double best = 1.0e9, total = 0.0, first = 0.0;
         const int runs = 8;
         for (int i = 0; i < runs; ++i)
         {
@@ -45,11 +45,12 @@ inline int runPaintBench()
             const auto t0 = juce::Time::getMillisecondCounterHiRes();
             c.paintEntireComponent (g, true);
             const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            if (i == 0) first = ms;
             best = juce::jmin (best, ms);
             total += ms;
         }
         std::cout << "  " << name << " " << area.getWidth() << "x" << area.getHeight()
-                  << ": best " << juce::String (best, 2) << " ms, avg " << juce::String (total / runs, 2) << " ms\n";
+                  << ": first " << juce::String (first, 2) << ", best " << juce::String (best, 2) << " ms, avg " << juce::String (total / runs, 2) << " ms\n";
     };
 
     // 실제 쓰는 모습: 트랙 8개에 리전·노트가 있고, 옆 패널(브라우저·인스펙터)이 열려 있을 때.

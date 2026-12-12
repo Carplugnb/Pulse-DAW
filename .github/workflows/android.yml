@@ -229,7 +229,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           find ftl-results -name 'logcat*' | while read -r f; do
             echo "== $f =="
-            grep -E "FATAL|AndroidRuntime|Fatal signal|backtrace|Abort message|PulsePerf|ANR in|com.pocketdaw" "$f" | head -120 || true
+            grep -E "PulsePerf|FATAL EXCEPTION|Fatal signal|Abort message|ANR in com.pocketdaw|JUCE Assertion|ERROR: Audio" "$f" | cut -c1-600 | head -400 || true
           done
           find ftl-results -name '*.json' -path '*perf*' -o -name '*metrics*' | head -20
 

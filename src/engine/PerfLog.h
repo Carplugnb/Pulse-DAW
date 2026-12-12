@@ -17,6 +17,9 @@ struct Log
     juce::StringArray events;      // 느렸던 일 (최근 60개)
     double lastTickMs = 0.0, worstGapMs = 0.0, lastSummaryMs = 0.0, frameStartMs = 0.0;
     int stalls = 0, ticks = 0;
+    juce::String frameTrail;
+    int trailCount = 0, frames = 0;
+    double lastFrameMs = 0.0, lastGapMs = 0.0;
     juce::String lastScope, frameContext; // frameContext: 느린 화면이 어떤 화면이었는지 (크기·패널)
 
     static Log& get() { static Log l; return l; }
@@ -28,6 +31,12 @@ struct Log
         s.totalMs += ms;
         s.maxMs = juce::jmax (s.maxMs, ms);
         lastScope = name;
+        if (frameStartMs > 0.0 && trailCount < 28)
+        {
+            // 화면 한 장 안에서 각 부분이 끝난 시각 (느린 화면이면 기록에 붙인다: 사이가 벌어진 곳이 느린 곳)
+            ++trailCount;
+            frameTrail << " " << name << "@" << juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - frameStartMs);
+        }
         if (ms >= 24.0)
         {
             ++s.slow;
@@ -46,6 +55,9 @@ struct Log
        #endif
     }
 
+    /** 기록에 남기고 안드로이드에서는 logcat 에도 (note 와 같다, 이름만 뜻을 밝힘) */
+    void log (const juce::String& text) { note (text); }
+
     /** 30Hz 타이머에서 부른다: 간격이 크게 벌어졌으면 메시지 스레드가 그동안 막혀 있었다. */
     void tick()
     {
@@ -53,6 +65,7 @@ struct Log
         if (lastTickMs > 0.0)
         {
             const auto gap = now - lastTickMs;
+            lastGapMs = gap;
             ++ticks;
             if (gap > 150.0)
             {
@@ -92,12 +105,23 @@ struct Log
     }
 
     /** 화면 한 장 그리기: 맨 위 부품의 paint 에서 시작, paintOverChildren 에서 끝 */
-    void frameBegin() { frameStartMs = juce::Time::getMillisecondCounterHiRes(); }
+    void frameBegin()
+    {
+        frameStartMs = juce::Time::getMillisecondCounterHiRes();
+        frameTrail.clear();
+        trailCount = 0;
+    }
     void frameEnd()
     {
         if (frameStartMs > 0.0)
-            add ("main.frame", juce::Time::getMillisecondCounterHiRes() - frameStartMs, &frameContext);
-        frameStartMs = 0.0;
+        {
+            const auto ms = juce::Time::getMillisecondCounterHiRes() - frameStartMs;
+            frameStartMs = 0.0; // 먼저 꺼서 main.frame 자신은 흔적에 안 남게
+            const auto ctx = frameContext + " |" + frameTrail;
+            add ("main.frame", ms, &ctx);
+            lastFrameMs = ms;
+            ++frames;
+        }
     }
 
     juce::String report() const
@@ -125,4 +149,6 @@ struct Scope
     double start;
 };
 }
-#define PD_PERF(name) const pd::perf::Scope pdPerfScope_ { name }
+#define PD_PERF_CAT2(a, b) a##b
+#define PD_PERF_CAT(a, b) PD_PERF_CAT2 (a, b)
+#define PD_PERF(name) const pd::perf::Scope PD_PERF_CAT (pdPerfScope_, __LINE__) { name }
