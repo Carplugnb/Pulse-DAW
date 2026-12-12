@@ -120,7 +120,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override { dragged_ = false; }
 
     /** 폰 가로처럼 낮은 화면에서는 얇게. */
-    static int heightFor (int screenHeight) { return screenHeight < 520 ? 46 : 58; }
+    static int heightFor (int screenHeight) { return screenHeight < 520 ? 46 : theme::density::pick (58, 46); }
 
 private:
     ActionTarget& target_;

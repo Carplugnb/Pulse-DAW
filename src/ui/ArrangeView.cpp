@@ -165,9 +165,11 @@ void TrackHeader::resized()
     }
     mute_.setVisible (true);
     solo_.setVisible (true);
-    auto r = getLocalBounds().withTrimmedLeft (16).withTrimmedBottom (2).reduced (0, 6).withTrimmedRight (8);
+    const auto dense = theme::density::dense();
+    auto r = getLocalBounds().withTrimmedLeft (16).withTrimmedBottom (2).reduced (0, dense ? 4 : 6).withTrimmedRight (8);
     const auto twoRows = getHeight() >= 56;
-    const auto buttonSize = juce::jlimit (26, 36, getHeight() / 2 - 4);
+    // 촘촘한 화면: 줄은 낮추되 M·S는 손가락으로 누를 수 있는 34px을 지킨다
+    const auto buttonSize = dense ? juce::jlimit (26, 34, getHeight() - 30) : juce::jlimit (26, 36, getHeight() / 2 - 4);
 
     if (twoRows)
     {
@@ -342,7 +344,7 @@ void ArrangeView::rebuildHeaders()
 void ArrangeView::layoutHeaders()
 {
     const auto compact = getWidth() < 640;
-    headerWidth_ = headersFolded_ ? 64 : (compact ? 132 : 190);
+    headerWidth_ = headersFolded_ ? 64 : (compact ? 132 : theme::density::pick (190, 168));
 
     for (int i = 0; i < headers_.size(); ++i)
     {
@@ -374,6 +376,9 @@ void ArrangeView::setHeadersFolded (bool f)
 
 void ArrangeView::resized()
 {
+    // 사용자가 핀치로 바꾸기 전에는 화면 밀도에 맞춘 기본 높이 (큰 화면은 트랙이 더 많이 보이게)
+    if (! trackHeightChosen_)
+        trackHeight_ = theme::density::pick (76.0, 64.0);
     clampView();
     layoutHeaders();
 }
@@ -932,6 +937,7 @@ void ArrangeView::panZoom (juce::Point<float> centre, juce::Point<float> deltaPx
     {
         const auto anchor = (centre.y - rulerHeight + scrollY_) / trackHeight_;
         trackHeight_ = juce::jlimit (40.0, 160.0, trackHeight_ * scaleY);
+        trackHeightChosen_ = true;
         scrollY_ = anchor * trackHeight_ - (centre.y - rulerHeight);
     }
 

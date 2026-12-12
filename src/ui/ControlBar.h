@@ -170,7 +170,7 @@ public:
     {
         if (width < 560)
             return 104;
-        return height < 520 ? 50 : 60;
+        return height < 520 ? 50 : theme::density::pick (60, 50);
     }
 
     void paint (juce::Graphics& g) override

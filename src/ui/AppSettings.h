@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_data_structures/juce_data_structures.h>
+#include "Theme.h"
 
 namespace pd::settings
 {
@@ -30,6 +31,16 @@ inline void setDynamicColour (bool on) { file().setValue ("dynamicColour", on); 
 
 /** 엄지 막대 위치: "left" / "right" / "off". 기본은 왼쪽 (오른손은 화면을 만지고 왼손 엄지로 재생). */
 inline juce::String thumbSide() { return file().getValue ("thumbSide", "left"); }
+
+/** 화면 밀도: "auto"(큰 화면은 촘촘·폰은 넉넉), "dense", "touch". */
+inline juce::String density() { return file().getValue ("density", "auto"); }
+inline void setDensity (const juce::String& d) { file().setValue ("density", d); file().saveIfNeeded(); }
+inline void applyDensity()
+{
+    const auto d = density();
+    theme::density::mode() = d == "dense" ? theme::density::Mode::dense
+                            : d == "touch" ? theme::density::Mode::touch : theme::density::Mode::automatic;
+}
 inline void setThumbSide (const juce::String& side) { file().setValue ("thumbSide", side); file().saveIfNeeded(); }
 
 /** 터치 진단: 손가락·마우스가 어느 부품에 닿았는지 화면 위에 적는다 (기기에서 문제 찾기용). */

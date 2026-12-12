@@ -84,7 +84,7 @@ public:
     void setMagnet (bool on) { magnet_.setToggleState (on, juce::dontSendNotification); }
     bool magnetOn() const { return magnet_.getToggleState(); }
 
-    static int widthFor (int screenHeight) { return screenHeight < 520 ? 64 : 80; }
+    static int widthFor (int screenHeight) { return screenHeight < 520 ? 64 : theme::density::pick (80, 60); }
 
     juce::Button& playButton() { return play_; }
     juce::Button& recordButton() { return record_; }

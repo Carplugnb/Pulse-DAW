@@ -232,6 +232,18 @@ public:
         addRow (ui::u8 ("엄지 버튼"), thumb_, 260, ui::u8 ("쥔 손 엄지로 재생·녹음 (태블릿·가로 화면)"));
 
         addSection (ui::u8 ("화면"));
+        {
+            const auto d = settings::density();
+            density_.setSelected (d == "dense" ? 1 : d == "touch" ? 2 : 0);
+        }
+        density_.onChange = [this] (int i)
+        {
+            settings::setDensity (i == 1 ? "dense" : i == 2 ? "touch" : "auto");
+            settings::applyDensity();
+            if (onLayoutChanged)
+                onLayoutChanged();
+        };
+        addRow (ui::u8 ("화면 밀도"), density_, 260, ui::u8 ("자동: 태블릿은 촘촘하게(접지 않아도 다 보이게), 폰은 손가락 크기로"));
         haptic_.setToggleState (settings::haptics(), juce::dontSendNotification);
         haptic_.onClick = [this]
         {
@@ -311,6 +323,7 @@ private:
     ui::Segmented countIn_ { juce::StringArray { juce::String::fromUTF8 ("없음"), juce::String::fromUTF8 ("1마디"), juce::String::fromUTF8 ("2마디") } };
     ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
     juce::TextButton signature_;
+    ui::Segmented density_ { juce::StringArray { juce::String::fromUTF8 ("자동"), juce::String::fromUTF8 ("촘촘"), juce::String::fromUTF8 ("넉넉") } };
     ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
     juce::Label version_, updateMessage_;
     UpdateButton update_;

@@ -121,7 +121,7 @@ public:
         }
         for (auto* c : toolButtons)
             c->setVisible (true);
-        auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 4 : 6).withTrimmedBottom (1);
+        auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 4 : theme::density::pick (6, 5)).withTrimmedBottom (1);
         roll_.setBounds (r);
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
@@ -164,7 +164,7 @@ public:
         title_.setVisible (bar.getWidth() > 80);
     }
 
-    static int barHeightFor (int panelHeight) { return panelHeight < 260 ? 40 : 50; }
+    static int barHeightFor (int panelHeight) { return panelHeight < 260 ? 40 : theme::density::pick (50, 45); }
 
 private:
     void selectionChanged() override
