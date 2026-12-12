@@ -27,8 +27,15 @@ MainComponent::MainComponent (Session& s)
 
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
     browser_.onEffectAdded = [this] { showPanel (Panel::plugins); };
+    plugins_.onBrowseEffects = [this]
+    {
+        showSide (Side::browser);
+        browser_.showInstruments (false);
+        browser_.searchBox().grabKeyboardFocus();
+    };
     plugins_.onDetailChanged = [this] (bool opened)
     {
+        browser_.focusChanged();
         // 플러그인 화면을 열면 아래 영역을 넉넉하게 (Logic처럼 위 트랙은 그대로 보인다)
         if (opened && ! maximized_ && panelFraction_ < 0.56f)
         {
@@ -61,6 +68,17 @@ MainComponent::MainComponent (Session& s)
     browser_.onAddPlugins = [this] { showPluginImport(); };
     browser_.onNotice = [this] (const juce::String& t) { notify (t); };
     browser_.onPcBridge = [this] { showPcBridge(); };
+    // 프리셋 탭: 열린 플러그인 화면이 있으면 그 플러그인, 없으면 고른 트랙의 악기
+    browser_.focusedPlugin = [this]() -> te::Plugin*
+    {
+        if (auto* d = plugins_.detail(); d != nullptr && d->pluginStillExists())
+            return &d->plugin();
+        if (auto* t = session_.selectedTrack())
+            return session_.instrumentOf (*t);
+        return nullptr;
+    };
+    browser_.onSavePreset = [this] (te::Plugin& p) { preset_ui::saveAs (session_, p, this, [this] { browser_.focusChanged(); }); };
+    browser_.onImportPreset = [this] (te::Plugin& p) { preset_ui::importFile (session_, p, [this] { browser_.focusChanged(); }); };
     session_.setCountInBars (settings::countInBars());
     thumbFolded_ = settings::folded ("thumb");
     addChildComponent (thumbStrip_);
@@ -435,6 +453,9 @@ void MainComponent::showPanel (Panel p)
 
 void MainComponent::showSide (Side s)
 {
+    // 플러그인 화면을 보는 중에 브라우저를 열면 그 플러그인의 프리셋부터 (Logic처럼)
+    if (s == Side::browser && side_ != Side::browser && panel_ == Panel::plugins && plugins_.detail() != nullptr)
+        browser_.showPresets();
     side_ = s;
     updateVisibility();
 }
