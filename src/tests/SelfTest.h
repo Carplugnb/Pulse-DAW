@@ -848,7 +848,9 @@ inline int runSelfTest()
                     param->setParameter (0.9f, juce::sendNotificationSync);
                     const auto listed = presets::list (*inst);
                     const auto loaded = saved.existsAsFile() && presets::load (*inst, saved, error);
+                   #if JUCE_MODAL_LOOPS_PERMITTED
                     juce::MessageManager::getInstance()->runDispatchLoopUntil (100); // 플러그인 → 엔진 값 알림은 비동기
+                   #endif
                     const auto value = param->getCurrentNormalisedValue();
                     check (saved.getFileName() == "Bright Bell.pdpreset" && listed.contains (saved) && loaded
                                && std::abs (value - 0.2f) < 0.02f && presets::loadedName (*inst) == "Bright Bell",
