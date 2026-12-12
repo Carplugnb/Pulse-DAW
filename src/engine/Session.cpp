@@ -539,6 +539,8 @@ Session::ProjectInfo Session::readProjectInfo (const juce::File& f)
     {
         for (auto* t : xml->getChildWithTagNameIterator ("TRACK"))
         {
+            if (t->hasAttribute ("pdBus"))
+                continue; // 리버브 버스 같은 내부 트랙은 세지 않는다
             ++info.tracks;
             if (t->hasAttribute ("colour"))
                 info.colours.add (juce::Colour::fromString (t->getStringAttribute ("colour")));
@@ -1050,6 +1052,142 @@ void Session::setVolumeDb (te::AudioTrack& t, float db, bool startTransaction)
 }
 
 //==============================================================================
+static const juce::Identifier busId { "pdBus" };
+static constexpr int reverbBusNumber = 0;
+
+juce::Array<te::AudioTrack*> Session::tracks() const
+{
+    auto all = te::getAudioTracks (*edit_);
+    for (int i = all.size(); --i >= 0;)
+        if (all[i]->state.hasProperty (busId))
+            all.remove (i);
+    return all;
+}
+
+te::AudioTrack* Session::reverbBus() const
+{
+    for (auto* t : te::getAudioTracks (*edit_))
+        if (t->state[busId].toString() == "reverb")
+            return t;
+    return nullptr;
+}
+
+te::Plugin* Session::reverbBusPlugin() const
+{
+    if (auto* bus = reverbBus())
+        for (auto* p : bus->pluginList.getPlugins())
+            if (dynamic_cast<te::ExternalPlugin*> (p) != nullptr)
+                return p;
+    return nullptr;
+}
+
+te::AudioTrack* Session::ensureReverbBus()
+{
+    if (auto* bus = reverbBus())
+        return bus;
+
+    auto track = edit_->insertNewAudioTrack (te::TrackInsertPoint (nullptr, te::getAudioTracks (*edit_).getLast()), nullptr);
+    if (track == nullptr)
+        return nullptr;
+
+    track->state.setProperty (busId, "reverb", nullptr);
+    track->setName ("Reverb");
+    track->setColour (juce::Colour (0xff8fa3b8)); // 버스는 차분한 회청색 (트랙 색 팔레트와 구분)
+    track->setSoloIsolate (true); // 다른 트랙을 솔로해도 잔향은 같이 들린다
+
+    if (auto ret = edit_->getPluginCache().createNewPlugin (te::AuxReturnPlugin::xmlTypeName, {}))
+    {
+        if (auto* r = dynamic_cast<te::AuxReturnPlugin*> (ret.get()))
+            r->busNumber = reverbBusNumber;
+        track->pluginList.insertPlugin (ret, 0, nullptr);
+    }
+
+    // 잔향만 내는 홀 리버브 (원음은 각 트랙에서 이미 나간다)
+    if (auto* info = findBuiltIn ("dragonfly-hall"))
+        if (auto reverb = createExternal (describe (*info)))
+        {
+            track->pluginList.insertPlugin (reverb, 1, nullptr);
+            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (reverb.get()))
+                if (auto* instance = ext->getAudioPluginInstance())
+                    for (auto* param : instance->getParameters())
+                        if (param->getName (64) == "Dry Level")
+                            param->setValueNotifyingHost (0.0f);
+        }
+    return track.get();
+}
+
+te::AuxSendPlugin* Session::reverbSendPlugin (te::AudioTrack& t) const
+{
+    for (auto* p : t.pluginList.getPlugins())
+        if (auto* send = dynamic_cast<te::AuxSendPlugin*> (p); send != nullptr && send->getBusNumber() == reverbBusNumber)
+            return send;
+    return nullptr;
+}
+
+float Session::reverbSend (te::AudioTrack& t) const
+{
+    if (auto* send = reverbSendPlugin (t))
+    {
+        const auto db = send->getGainDb();
+        return db <= -60.0f ? 0.0f : juce::jlimit (0.0f, 1.0f, juce::Decibels::decibelsToGain (db));
+    }
+    return 0.0f;
+}
+
+void Session::setReverbSend (te::AudioTrack& t, float amount01, bool startTransaction)
+{
+    const auto amount = juce::jlimit (0.0f, 1.0f, amount01);
+    auto* send = reverbSendPlugin (t);
+    if (send == nullptr && amount <= 0.001f)
+        return; // 안 보내던 트랙을 0으로: 할 일 없음
+
+    if (startTransaction)
+        newTransaction ("Reverb send");
+
+    if (send == nullptr)
+    {
+        if (ensureReverbBus() == nullptr)
+            return;
+        auto created = edit_->getPluginCache().createNewPlugin (te::AuxSendPlugin::xmlTypeName, {});
+        send = dynamic_cast<te::AuxSendPlugin*> (created.get());
+        if (send == nullptr)
+            return;
+        send->busNumber = reverbBusNumber;
+
+        // 페이더 뒤에 둔다 (페이더를 내리면 보내는 양도 같이 줄고, 트랙을 얼려도 센드는 살아 있다)
+        const auto plugins = t.pluginList.getPlugins();
+        int index = plugins.size();
+        for (int i = 0; i < plugins.size(); ++i)
+            if (dynamic_cast<te::VolumeAndPanPlugin*> (plugins[i].get()) != nullptr)
+                index = i + 1;
+        t.pluginList.insertPlugin (created, index, nullptr);
+    }
+
+    send->setGainDb (amount <= 0.001f ? -100.0f : juce::Decibels::gainToDecibels (amount));
+    edit_->markAsChanged();
+}
+
+float Session::reverbReturnDb() const
+{
+    if (auto* bus = reverbBus())
+        if (auto* vp = bus->getVolumePlugin())
+            return vp->getVolumeDb();
+    return 0.0f;
+}
+
+void Session::setReverbReturnDb (float db, bool startTransaction)
+{
+    if (auto* bus = reverbBus())
+        if (auto* vp = bus->getVolumePlugin())
+        {
+            if (startTransaction)
+                newTransaction ("Reverb return");
+            vp->setVolumeDb (juce::jlimit (-60.0f, 6.0f, db));
+            edit_->markAsChanged();
+        }
+}
+
+//==============================================================================
 te::AutomatableParameter* Session::autoParam (te::AudioTrack& t, AutoParam which) const
 {
     if (auto* vp = t.getVolumePlugin())
@@ -1213,7 +1351,8 @@ static bool isChannelPlugin (te::Plugin* p)
 {
     // 얼리기 지점(FreezePointPlugin)도 사용자에게 보이는 이펙트가 아니다
     return dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (p) != nullptr
-        || dynamic_cast<te::FreezePointPlugin*> (p) != nullptr;
+        || dynamic_cast<te::FreezePointPlugin*> (p) != nullptr
+        || dynamic_cast<te::AuxSendPlugin*> (p) != nullptr || dynamic_cast<te::AuxReturnPlugin*> (p) != nullptr; // 센드·리턴은 믹서가 다룬다
 }
 
 //==============================================================================

@@ -510,7 +510,9 @@ void MainComponent::renderProbeTick()
     constexpr int startTick = 150, warm = 4, shots = 8; // 켜고 5초 뒤
     if (probePhase_ == 0)
     {
-        if (freezeTicks_ < startTick || ! settings::gpuRendering())
+        // 두 기기(Pixel Tablet · Galaxy Tab S10+)에서 GPU 와 소프트웨어가 비슷하게 나와 기본은 끔.
+        // 다른 기기를 볼 때만 설정 파일의 renderProbe 를 켠다 (재는 동안 화면이 1초쯤 깜빡인다).
+        if (! settings::flag ("renderProbe") || freezeTicks_ < startTick || ! settings::gpuRendering())
             return;
         if (overlay_ != nullptr || session_.isPlaying())
             return; // 조용할 때만

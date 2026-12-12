@@ -137,7 +137,8 @@ public:
 
     //==============================================================================
     // 트랙
-    juce::Array<te::AudioTrack*> tracks() const { return te::getAudioTracks (*edit_); }
+    /** 사용자가 보는 트랙 (리버브 버스 같은 내부 버스 트랙은 뺀다). */
+    juce::Array<te::AudioTrack*> tracks() const;
     te::AudioTrack* addInstrumentTrack (InstrumentPreset, const juce::String& name = {});
     void deleteTrack (te::AudioTrack&);
     void applyPreset (te::AudioTrack&, InstrumentPreset);
@@ -162,6 +163,18 @@ public:
     void setPan (te::AudioTrack&, float pan, bool startTransaction);
     float volumeDb (te::AudioTrack&) const;
     float pan (te::AudioTrack&) const;
+
+    // ---- 센드: 트랙 소리를 리버브 버스로 나눠 보낸다 (Logic 의 Send → Bus, 리버브 하나를 여러 트랙이 같이 쓴다) ----
+    /** 0 = 안 보냄 … 1 = 원음과 같은 크기로 보냄. */
+    float reverbSend (te::AudioTrack&) const;
+    /** 처음 보낼 때 리버브 버스(숨은 트랙 + Dragonfly Hall, 잔향만)를 만든다. */
+    void setReverbSend (te::AudioTrack&, float amount01, bool startTransaction);
+    te::AudioTrack* reverbBus() const;
+    /** 버스의 리버브 플러그인 (없으면 nullptr). */
+    te::Plugin* reverbBusPlugin() const;
+    /** 버스에서 돌아오는 잔향의 크기 (dB). */
+    float reverbReturnDb() const;
+    void setReverbReturnDb (float db, bool startTransaction);
 
     // ---- 오토메이션 (트랙 음량·팬이 곡을 따라 움직이게) ----
     enum class AutoParam { volume, pan };
@@ -399,6 +412,8 @@ private:
     void notifySelection();
     void newTransaction (const char* name);
     te::AutomatableParameter* autoParam (te::AudioTrack&, AutoParam) const;
+    te::AuxSendPlugin* reverbSendPlugin (te::AudioTrack&) const;
+    te::AudioTrack* ensureReverbBus();
     void removeInstruments (te::AudioTrack&);
     te::Plugin::Ptr createExternal (const juce::PluginDescription&);
     juce::String lastPluginError_, lastImportError_;

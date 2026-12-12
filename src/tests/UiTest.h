@@ -2069,6 +2069,55 @@ inline int runUiTest (const juce::File& outDir)
                "Hangul falls back to Pretendard (" + (hangul.getTypefacePtr() != nullptr ? hangul.getTypefacePtr()->getName() : juce::String ("none")) + ")");
     }
 
+    // 리버브 센드: 인스펙터의 리버브 슬라이더로 보내고, 버스 트랙은 트랙 목록에 안 보인다
+    {
+        main->setSize (1280, 820);
+        main->showSide (MainComponent::Side::inspector);
+        auto all = session.tracks();
+        session.select (all[0], nullptr);
+        pump (300);
+        auto& slider = main->inspector().reverbSlider();
+        const auto headers = main->arrange().numHeaders();
+        check (visibleIn (slider) && slider.getValue() == 0.0, "the inspector shows a reverb send at zero");
+        slider.setValue (40.0, juce::sendNotificationSync);
+        pump (300);
+        check (std::abs (session.reverbSend (*all[0]) - 0.4f) < 0.02f && session.reverbBus() != nullptr, "moving the slider sends the track to the reverb bus");
+        check (main->arrange().numHeaders() == headers && session.tracks().size() == all.size(), "the reverb bus does not appear as a track");
+        session.select (all[1], nullptr);
+        pump (300);
+        check (slider.getValue() == 0.0, "another track shows its own send amount");
+        session.select (all[0], nullptr);
+        pump (300);
+        check (std::abs (slider.getValue() - 40.0) < 1.01, "and the first track still shows 40%");
+        snapshot ("inspector-reverb-send");
+
+        // 믹서: 마스터 옆에 버스 스트립이 생기고, 누르면 플러그인 화면에 버스의 리버브가 보인다
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::mixer);
+        pump (300);
+        auto* bus = main->mixer().busStrip();
+        if (check (bus != nullptr && visibleIn (*bus) && main->mixer().numStrips() == all.size(), "the mixer shows a reverb bus strip next to the master"))
+        {
+            check (bus->getRight() <= main->mixer().masterStrip().getX() + 1, "the bus strip sits left of the master");
+            bus->fader().setValue (-6.0, juce::sendNotificationSync);
+            check (std::abs (session.reverbReturnDb() + 6.0f) < 0.2f, "the bus fader sets the reverb return level");
+            bus->fader().setValue (0.0, juce::sendNotificationSync);
+            bus->mouseUp (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                            bus, bus, juce::Time::getCurrentTime(), {}, juce::Time::getCurrentTime(), 1, false));
+            pump (100);
+            check (session.selectedTrack() == session.reverbBus() && session.effectsOf (*session.reverbBus()).size() == 1,
+                   "tapping the bus strip selects the bus so its reverb can be opened and swapped");
+            snapshot ("mixer-reverb-bus");
+        }
+        session.select (all[0], nullptr);
+        main->showPanel (MainComponent::Panel::editor);
+        main->showSide (MainComponent::Side::inspector);
+        pump (300);
+        slider.setValue (0.0, juce::sendNotificationSync);
+        main->showSide (MainComponent::Side::none);
+        pump (100);
+    }
+
     // 드럼 패드: 건반 패널에서 패드로 바꾸면 4×4 패드가 뜨고, 여러 손가락으로 동시에 칠 수 있다
     {
         main->setSize (1280, 820);

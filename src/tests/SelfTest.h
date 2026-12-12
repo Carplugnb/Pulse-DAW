@@ -625,6 +625,41 @@ inline int runSelfTest()
         check (test::rms (soloKeys) > 0.001f && test::rms (soloBass) > 0.001f, "soloed tracks are audible on their own");
         check (std::abs (test::rms (soloKeys) - test::rms (soloBass)) > 1.0e-4f, "solo actually changes the mix");
 
+        // 리버브 센드: 처음 보낼 때 숨은 버스 트랙(리턴 + 홀 리버브, 잔향만)이 생기고, 보낸 만큼 잔향이 더해진다
+        {
+            auto& t = *tracks[0];
+            const auto visibleBefore = session.tracks().size();
+            session.setSolo (t, true);
+            const auto dry = test::renderToBuffer (session, sr);
+            check (session.reverbBus() == nullptr && session.reverbSend (t) == 0.0f, "no reverb bus until something is sent");
+            session.setReverbSend (t, 0.0f, true);
+            check (session.reverbBus() == nullptr, "setting a send to zero does not create the bus");
+
+            session.setReverbSend (t, 0.8f, true);
+            check (session.reverbBus() != nullptr && session.reverbBusPlugin() != nullptr, "the first send creates the reverb bus with a reverb on it");
+            check (session.tracks().size() == visibleBefore && ! session.tracks().contains (session.reverbBus()), "the bus is not listed as a user track");
+            check (std::abs (session.reverbSend (t) - 0.8f) < 0.02f, "send amount reads back (" + juce::String (session.reverbSend (t), 3) + ")");
+            check (session.effectsOf (t).isEmpty() || ! session.effectsOf (t).contains (session.reverbBusPlugin()), "the send does not show up as an effect on the track");
+
+            const auto wet = test::renderToBuffer (session, sr);
+            // 마지막 노트가 끝난 뒤의 꼬리: 원음은 조용하고, 센드를 올리면 잔향이 남는다 (솔로 중에도 버스는 들린다)
+            const auto beat = (int) (sr * 60.0 / session.bpm());
+            const auto tailStart = juce::jmin (wet.getNumSamples() - beat, juce::roundToInt (session.clipStartBeat (*t.getClips().getLast()) * beat
+                                                                                              + session.clipLengthBeats (*t.getClips().getLast()) * beat + beat / 2));
+            const auto dryTail = test::rms (dry, tailStart, beat), wetTail = test::rms (wet, tailStart, beat);
+            check (wetTail > dryTail * 3.0f + 1.0e-4f, "the reverb tail rings on after the notes while the track is soloed ("
+                       + juce::String (dryTail, 5) + " dry vs " + juce::String (wetTail, 5) + " with send)");
+
+            session.setReverbReturnDb (-60.0f, true);
+            const auto returned = test::renderToBuffer (session, sr);
+            check (test::rms (returned, tailStart, beat) < wetTail * 0.2f, "pulling the return down removes the reverb");
+            session.setReverbReturnDb (0.0f, true);
+            session.setReverbSend (t, 0.0f, true);
+            const auto off = test::renderToBuffer (session, sr);
+            check (test::rms (off, tailStart, beat) < wetTail * 0.2f && session.reverbSend (t) == 0.0f, "send back at zero is dry again");
+            session.setSolo (t, false);
+        }
+
         // Pulse Drums: 샘플 없이 합성하는 드럼 킷. 패드 음(C1~)마다 서로 다른 소리가 난다.
         {
             auto* dt = session.addBuiltInTrack ("drums");
