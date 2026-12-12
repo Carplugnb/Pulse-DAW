@@ -2090,6 +2090,29 @@ inline int runUiTest (const juce::File& outDir)
         pump (300);
         check (std::abs (slider.getValue() - 40.0) < 1.01, "and the first track still shows 40%");
         snapshot ("inspector-reverb-send");
+
+        // 믹서: 마스터 옆에 버스 스트립이 생기고, 누르면 플러그인 화면에 버스의 리버브가 보인다
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::mixer);
+        pump (300);
+        auto* bus = main->mixer().busStrip();
+        if (check (bus != nullptr && visibleIn (*bus) && main->mixer().numStrips() == all.size(), "the mixer shows a reverb bus strip next to the master"))
+        {
+            check (bus->getRight() <= main->mixer().masterStrip().getX() + 1, "the bus strip sits left of the master");
+            bus->fader().setValue (-6.0, juce::sendNotificationSync);
+            check (std::abs (session.reverbReturnDb() + 6.0f) < 0.2f, "the bus fader sets the reverb return level");
+            bus->fader().setValue (0.0, juce::sendNotificationSync);
+            bus->mouseUp (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                            bus, bus, juce::Time::getCurrentTime(), {}, juce::Time::getCurrentTime(), 1, false));
+            pump (100);
+            check (session.selectedTrack() == session.reverbBus() && session.effectsOf (*session.reverbBus()).size() == 1,
+                   "tapping the bus strip selects the bus so its reverb can be opened and swapped");
+            snapshot ("mixer-reverb-bus");
+        }
+        session.select (all[0], nullptr);
+        main->showPanel (MainComponent::Panel::editor);
+        main->showSide (MainComponent::Side::inspector);
+        pump (300);
         slider.setValue (0.0, juce::sendNotificationSync);
         main->showSide (MainComponent::Side::none);
         pump (100);

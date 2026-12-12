@@ -111,6 +111,8 @@ public:
     int numStrips() const { return strips_.size(); }
     ChannelStrip* strip (int i) { return strips_[i]; }
     ChannelStrip& masterStrip() { return *master_; }
+    /** 리버브 버스 스트립 (센드를 한 번이라도 쓰면 마스터 옆에 생긴다). 없으면 nullptr. */
+    ChannelStrip* busStrip() { return bus_.get(); }
     /** 좁은 채널 (M·S를 세로로, 폭 64): 채널이 많을 때 공간 아끼기. 기기에 기억한다. */
     void setNarrow (bool);
     bool isNarrow() const { return narrow_; }
@@ -128,7 +130,8 @@ private:
     juce::Viewport viewport_;
     juce::Component content_;
     juce::OwnedArray<ChannelStrip> strips_;
-    std::unique_ptr<ChannelStrip> master_;
+    std::unique_ptr<ChannelStrip> master_, bus_;
+    te::EditItemID busId_;
     juce::Array<te::EditItemID> ids_;
     int tick_ = 0;
 

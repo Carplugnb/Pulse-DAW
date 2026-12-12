@@ -1092,6 +1092,7 @@ te::AudioTrack* Session::ensureReverbBus()
 
     track->state.setProperty (busId, "reverb", nullptr);
     track->setName ("Reverb");
+    track->setColour (juce::Colour (0xff8fa3b8)); // 버스는 차분한 회청색 (트랙 색 팔레트와 구분)
     track->setSoloIsolate (true); // 다른 트랙을 솔로해도 잔향은 같이 들린다
 
     if (auto ret = edit_->getPluginCache().createNewPlugin (te::AuxReturnPlugin::xmlTypeName, {}))
