@@ -25,6 +25,7 @@ public:
         samples_ = 0;
         peak_ = 0.0f;
         firstBlockMs_ = 0.0;
+        gateOpen_ = true;
         error_.clear();
     }
 
@@ -40,6 +41,9 @@ public:
         return samples_.load();
     }
 
+    /** 닫아 두면 들어오는 입력을 버린다 (카운트인 동안). 열리는 순간부터 받아 적는다. */
+    void setGate (bool open) { gateOpen_ = open; }
+    bool gateOpen() const { return gateOpen_.load(); }
     bool isOpen() const { return writer_ != nullptr; }
     juce::File file() const { return file_; }
     double sampleRate() const { return sampleRate_; }
@@ -72,7 +76,7 @@ public:
                 juce::FloatVectorOperations::clear (output[c], numSamples);
 
         const juce::SpinLock::ScopedTryLockType sl (lock_);
-        if (! sl.isLocked() || writer_ == nullptr || numInputs <= 0 || input[0] == nullptr)
+        if (! sl.isLocked() || writer_ == nullptr || numInputs <= 0 || input[0] == nullptr || ! gateOpen_.load())
             return;
 
         if (firstBlockMs_.load() <= 0.0)
@@ -132,6 +136,7 @@ private:
     std::atomic<juce::int64> samples_ { 0 };
     std::atomic<float> peak_ { 0.0f };
     std::atomic<double> firstBlockMs_ { 0.0 };
+    std::atomic<bool> gateOpen_ { true };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioRecorder)
 };

@@ -2375,6 +2375,44 @@ inline int runSelfTest()
                 um.undo();
                 check (session.tracks().size() == trackCount, "undo the track duplicate");
 
+            // 오디오 녹음 카운트인: 세는 한 마디 동안 들어온 소리는 버리고, 녹음은 시작한 자리에 놓인다
+            // (메시지 루프를 돌리므로 되돌리기 횟수를 세는 시험들 뒤에 둔다)
+            {
+                session.setBpm (120.0);
+                session.setRecordTestInput (true);
+                auto* recTrack = session.addAudioTrack();
+                if (check (recTrack != nullptr, "audio track for the count-in test"))
+                {
+                    juce::AudioBuffer<float> block (1, 512);
+                    const auto feed = [&] (int samplesToFeed)
+                    {
+                        for (int done = 0; done < samplesToFeed; done += block.getNumSamples())
+                        {
+                            for (int i = 0; i < block.getNumSamples(); ++i)
+                                block.setSample (0, i, 0.4f * std::sin (juce::MathConstants<float>::twoPi * 330.0f * (float) (done + i) / 44100.0f));
+                            session.feedRecordTestInput (block);
+                        }
+                    };
+                    session.setCountInBars (1);
+                    session.seek (4.0);
+                    check (session.startRecording() && session.positionBeats() < 4.0 - 3.0, "audio count-in rolls back a bar before recording");
+                    feed (22050); // 세는 동안 친 것
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (2150); // 120 BPM 한 마디 = 2초
+                    feed (44100);
+                    session.stopRecording();
+                    if (session.isPlaying())
+                        session.togglePlay();
+                    auto* take = dynamic_cast<te::WaveAudioClip*> (session.selectedAnyClip());
+                    check (take != nullptr && std::abs (session.clipLengthBeats (*take) - 2.0) < 0.1 && std::abs (session.clipStartBeat (*take) - 4.0) < 0.5,
+                           "what was played during the count-in is dropped and the take starts at the record point ("
+                               + (take != nullptr ? juce::String (session.clipStartBeat (*take), 2) + ", " + juce::String (session.clipLengthBeats (*take), 2) : juce::String ("no take")) + ")");
+                    check (! session.metronomeEnabled(), "the count-in click goes back off");
+                    session.setCountInBars (0);
+                    session.seek (0.0);
+                    session.deleteTrack (*recTrack);
+                }
+            }
+
                 // 트랙 순서 바꾸기, 클립 이름
                 auto* second = session.tracks()[1];
                 session.moveTrack (*second, -1);

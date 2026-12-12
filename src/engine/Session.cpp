@@ -2581,6 +2581,34 @@ bool Session::startAudioRecording (te::AudioTrack& track)
         recStartMs_ = juce::Time::getMillisecondCounterHiRes();
         recording_ = true;
         recAudio_ = true;
+
+        // 카운트인 (MIDI 녹음과 같다): 멈춰 있을 때만, 그만큼 앞에서 재생을 시작하고 세는 동안의 입력은 버린다
+        if (countInBars_ > 0 && ! isPlaying())
+        {
+            const auto preroll = countInBars_ * beatsPerBar();
+            const auto prerollMs = preroll * 60.0 / recBpm_ * 1000.0;
+            edit_->getTransport().setPosition (edit_->tempoSequence.toTime (te::BeatPosition::fromBeats (recStartBeat_ - preroll)));
+            recStartMs_ += prerollMs;
+            recorder_->setGate (false);
+            const auto generation = ++countInGeneration_;
+            if (! metronomeEnabled())
+            {
+                edit_->clickTrackEnabled.setValue (true, nullptr); // 되돌리기 기록에는 남기지 않는다
+                countInForcedClick_ = true;
+            }
+            juce::Timer::callAfterDelay ((int) prerollMs, [this, generation]
+            {
+                if (generation != countInGeneration_)
+                    return;
+                if (recAudio_ && recorder_ != nullptr)
+                    recorder_->setGate (true);
+                if (countInForcedClick_)
+                {
+                    edit_->clickTrackEnabled.setValue (false, nullptr);
+                    countInForcedClick_ = false;
+                }
+            });
+        }
     }
 
     if (! isPlaying())
@@ -2631,6 +2659,12 @@ te::WaveAudioClip* Session::stopAudioRecording()
         recAudio_ = false;
     }
 
+    ++countInGeneration_; // 세는 중에 멈췄으면 예약해 둔 일을 무른다
+    if (countInForcedClick_)
+    {
+        edit_->clickTrackEnabled.setValue (false, nullptr);
+        countInForcedClick_ = false;
+    }
     const auto file = recorder_->file();
     const auto rate = recorder_->sampleRate();
     const auto firstMs = recorder_->firstBlockMs();
