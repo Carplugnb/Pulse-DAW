@@ -2069,6 +2069,83 @@ inline int runUiTest (const juce::File& outDir)
                "Hangul falls back to Pretendard (" + (hangul.getTypefacePtr() != nullptr ? hangul.getTypefacePtr()->getName() : juce::String ("none")) + ")");
     }
 
+    // 스텝 시퀀서: 드럼 킷 리전을 칸으로 찍는다 (같은 노트를 피아노 롤에서도 본다)
+    {
+        main->setSize (1280, 820);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        const auto tracksBefore = session.tracks().size();
+        auto* dt = session.addBuiltInTrack ("drums");
+        auto* clip = dt != nullptr ? session.createClip (*dt, 0.0, 8.0) : nullptr;
+        if (check (clip != nullptr, "drum clip for the step sequencer test"))
+        {
+            session.select (dt, clip);
+            pump (150);
+            auto& ep = main->editorPanel();
+            auto& grid = ep.stepGrid();
+            check (! ep.stepMode() && ! grid.isVisible(), "the editor starts as a piano roll");
+            ep.stepModeButton().triggerClick();
+            pump (100);
+            check (ep.stepMode() && visibleIn (grid) && ! ep.roll().isVisible(), "the step button switches to the step sequencer");
+            check (grid.basePitch() == 36 && grid.rowName (0) == "Kick" && grid.rowName (6) == "HH" && grid.totalSteps() == 32,
+                   "a drum kit shows drum names from the kick up, 16 steps per bar");
+
+            // 톡 = 켜기, 다시 톡 = 끄기
+            grid.pressAt (grid.cellBounds (0, 0).getCentre());
+            grid.release();
+            check (grid.isOn (0, 0) && clip->getSequence().getNumNotes() == 1, "tapping a step adds a note");
+            auto* n = clip->getSequence().getNotes().getFirst();
+            check (n != nullptr && n->getNoteNumber() == 36 && std::abs (n->getStartBeat().inBeats()) < 1.0e-6
+                       && std::abs (n->getLengthBeats().inBeats() - 0.25) < 1.0e-6, "it is a sixteenth-note kick at the start");
+            grid.pressAt (grid.cellBounds (0, 0).getCentre());
+            grid.release();
+            check (! grid.isOn (0, 0) && clip->getSequence().getNumNotes() == 0, "tapping it again removes the note");
+
+            // 끌기 = 죽 칠하기 (하이햇 8칸)
+            grid.pressAt (grid.cellBounds (6, 0).getCentre());
+            for (int sIdx = 1; sIdx < 8; ++sIdx)
+                grid.dragTo (grid.cellBounds (6, sIdx).getCentre());
+            grid.release();
+            check (clip->getSequence().getNumNotes() == 8 && grid.isOn (6, 7) && ! grid.isOn (6, 8), "dragging paints a run of steps");
+            session.undoManager().undo();
+            check (clip->getSequence().getNumNotes() == 0, "one undo takes back the whole stroke");
+            session.undoManager().redo();
+
+            // 켜진 칸에서 끌면 지우며 간다
+            grid.pressAt (grid.cellBounds (6, 0).getCentre());
+            grid.dragTo (grid.cellBounds (6, 1).getCentre());
+            grid.dragTo (grid.cellBounds (6, 2).getCentre());
+            grid.release();
+            check (clip->getSequence().getNumNotes() == 5 && ! grid.isOn (6, 0) && ! grid.isOn (6, 2) && grid.isOn (6, 3), "dragging from a lit step erases");
+
+            // 길게 누르면 세기
+            grid.longPress (6, 3);
+            check (grid.noteAt (6, 3) != nullptr && grid.noteAt (6, 3)->getVelocity() == 127 && grid.isOn (6, 3), "holding a lit step makes it an accent");
+
+            // 킥·스네어를 찍고, 피아노 롤로 돌아가도 같은 노트
+            for (int sIdx : { 0, 8, 16, 24 })
+                grid.setStep (0, sIdx, true);
+            for (int sIdx : { 4, 12, 20, 28 })
+                grid.setStep (2, sIdx, true);
+            pump (120);
+            snapshot ("step-sequencer");
+            check (grid.cellBounds (0, 16).getX() > grid.cellBounds (0, 15).getX() || grid.numPages() == 2, "the second bar is on the grid or on a second page");
+            const auto notes = clip->getSequence().getNumNotes();
+            ep.stepModeButton().triggerClick();
+            pump (100);
+            check (! ep.stepMode() && ep.roll().isVisible() && clip->getSequence().getNumNotes() == notes && notes == 13,
+                   "back in the piano roll the same notes are there");
+        }
+        if (dt != nullptr)
+            session.deleteTrack (*dt);
+        pump (150);
+        check (session.tracks().size() == tracksBefore, "step sequencer test track removed");
+        if (auto* first = session.tracks().getFirst())
+            session.select (first, nullptr);
+        main->arrange().pointer().wheel (main->arrange().getLocalBounds().getCentre().toFloat(), {}, 20.0f, 20.0f);
+        pump (50);
+    }
+
     // 페이드: 고른 오디오 리전의 위쪽 모서리 손잡이를 안쪽으로 끌면 페이드 인·아웃이 생긴다
     {
         main->setSize (1280, 820);
