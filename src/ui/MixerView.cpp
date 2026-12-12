@@ -282,6 +282,15 @@ MixerView::~MixerView()
     session_.removeListener (this);
 }
 
+juce::Array<te::EditItemID> MixerView::currentBusIds() const
+{
+    juce::Array<te::EditItemID> ids;
+    for (int i = 0; i < Session::numBuses; ++i)
+        if (auto* b = session_.bus ((Session::Bus) i))
+            ids.add (b->itemID);
+    return ids;
+}
+
 void MixerView::rebuild()
 {
     strips_.clear();
@@ -296,14 +305,11 @@ void MixerView::rebuild()
     }
 
     // 리버브 버스: 리턴 음량을 여기서 만지고, 누르면 플러그인 화면에 버스의 리버브가 뜬다
-    bus_.reset();
-    busId_ = {};
-    if (auto* b = session_.reverbBus())
-    {
-        bus_ = std::make_unique<ChannelStrip> (session_, b);
-        addAndMakeVisible (*bus_);
-        busId_ = b->itemID;
-    }
+    buses_.clear();
+    busIds_ = currentBusIds();
+    for (auto id : busIds_)
+        if (auto* b = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), id)))
+            addAndMakeVisible (buses_.add (new ChannelStrip (session_, b)));
 
     master_ = std::make_unique<ChannelStrip> (session_, nullptr);
     addAndMakeVisible (*master_);
@@ -316,8 +322,7 @@ void MixerView::timerCallback()
     for (auto* t : session_.tracks())
         ids.add (t->itemID);
 
-    auto* busNow = session_.reverbBus();
-    if (ids != ids_ || (busNow != nullptr ? busNow->itemID : te::EditItemID()) != busId_)
+    if (ids != ids_ || currentBusIds() != busIds_)
         rebuild();
 
     if (! isShowing())
@@ -328,15 +333,15 @@ void MixerView::timerCallback()
         for (auto* s : strips_)
             s->refresh();
         master_->refresh();
-        if (bus_ != nullptr)
-            bus_->refresh();
+        for (auto* b : buses_)
+            b->refresh();
     }
 
     for (auto* s : strips_)
         s->updateMeter();
     master_->updateMeter();
-    if (bus_ != nullptr)
-        bus_->updateMeter();
+    for (auto* b : buses_)
+        b->updateMeter();
 }
 
 void MixerView::paint (juce::Graphics& g)
@@ -359,8 +364,8 @@ void MixerView::resized()
         s->setHorizontal (rows_);
     if (master_ != nullptr)
         master_->setHorizontal (rows_);
-    if (bus_ != nullptr)
-        bus_->setHorizontal (rows_);
+    for (auto* b : buses_)
+        b->setHorizontal (rows_);
     narrowButton_.setVisible (! rows_);
     if (rows_)
     {
@@ -368,8 +373,8 @@ void MixerView::resized()
         const auto rh = ChannelStrip::rowHeight();
         if (master_ != nullptr)
             master_->setBounds (r.removeFromBottom (rh));
-        if (bus_ != nullptr)
-            bus_->setBounds (r.removeFromBottom (rh));
+        for (int i = buses_.size(); --i >= 0;)
+            buses_[i]->setBounds (r.removeFromBottom (rh));
         viewport_.setBounds (r);
         content_.setSize (r.getWidth() - (strips_.size() * rh > r.getHeight() ? viewport_.getScrollBarThickness() : 0),
                           juce::jmax (r.getHeight(), strips_.size() * rh));
@@ -380,8 +385,8 @@ void MixerView::resized()
     viewport_.setScrollBarsShown (false, true, false, true);
     if (master_ != nullptr)
         master_->setBounds (r.removeFromRight (stripWidth()));
-    if (bus_ != nullptr)
-        bus_->setBounds (r.removeFromRight (stripWidth()));
+    for (int i = buses_.size(); --i >= 0;)
+        buses_[i]->setBounds (r.removeFromRight (stripWidth()));
     // 채널과 마스터 사이: 맨 위에 좁게·넓게 꺾쇠
     auto gap = r.removeFromRight (gapWidth);
     narrowButton_.setIcon (narrow_ ? icons::Kind::chevronRight : icons::Kind::chevronLeft);

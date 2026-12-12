@@ -1276,7 +1276,6 @@ void Session::setClipFades (te::Clip& c, double fadeInBeats, double fadeOutBeats
 
 //==============================================================================
 static const juce::Identifier busId { "pdBus" };
-static constexpr int reverbBusNumber = 0;
 
 juce::Array<te::AudioTrack*> Session::tracks() const
 {
@@ -1287,69 +1286,79 @@ juce::Array<te::AudioTrack*> Session::tracks() const
     return all;
 }
 
-te::AudioTrack* Session::reverbBus() const
+struct BusSpec { const char* key; const char* name; const char* plugin; const char* wetParam; float wetValue; juce::uint32 colour; };
+static const BusSpec& busSpec (Session::Bus b)
+{
+    // 리버브: 홀 리버브에서 원음을 0으로. 딜레이: 스테레오 딜레이를 효과음만(FX Mix 100%)으로.
+    static const BusSpec specs[] = { { "reverb", "Reverb", "dragonfly-hall", "Dry Level", 0.0f, 0xff8fa3b8 },
+                                     { "delay", "Delay", "mda-delay", "FX Mix", 1.0f, 0xffb89f8f } };
+    return specs[(int) b];
+}
+
+te::AudioTrack* Session::bus (Bus which) const
 {
     for (auto* t : te::getAudioTracks (*edit_))
-        if (t->state[busId].toString() == "reverb")
+        if (t->state[busId].toString() == busSpec (which).key)
             return t;
     return nullptr;
 }
 
-te::Plugin* Session::reverbBusPlugin() const
+te::Plugin* Session::busPlugin (Bus which) const
 {
-    if (auto* bus = reverbBus())
-        for (auto* p : bus->pluginList.getPlugins())
+    if (auto* track = bus (which))
+        for (auto* p : track->pluginList.getPlugins())
             if (dynamic_cast<te::ExternalPlugin*> (p) != nullptr)
                 return p;
     return nullptr;
 }
 
-te::AudioTrack* Session::ensureReverbBus()
+te::AudioTrack* Session::ensureBus (Bus which)
 {
-    if (auto* bus = reverbBus())
-        return bus;
+    if (auto* existing = bus (which))
+        return existing;
 
+    const auto& spec = busSpec (which);
     auto track = edit_->insertNewAudioTrack (te::TrackInsertPoint (nullptr, te::getAudioTracks (*edit_).getLast()), nullptr);
     if (track == nullptr)
         return nullptr;
 
-    track->state.setProperty (busId, "reverb", nullptr);
-    track->setName ("Reverb");
-    track->setColour (juce::Colour (0xff8fa3b8)); // 버스는 차분한 회청색 (트랙 색 팔레트와 구분)
-    track->setSoloIsolate (true); // 다른 트랙을 솔로해도 잔향은 같이 들린다
+    track->state.setProperty (busId, spec.key, nullptr);
+    track->setName (spec.name);
+    track->setColour (juce::Colour (spec.colour)); // 버스는 차분한 색 (트랙 색 팔레트와 구분)
+    track->setSoloIsolate (true); // 다른 트랙을 솔로해도 버스는 같이 들린다
 
     if (auto ret = edit_->getPluginCache().createNewPlugin (te::AuxReturnPlugin::xmlTypeName, {}))
     {
         if (auto* r = dynamic_cast<te::AuxReturnPlugin*> (ret.get()))
-            r->busNumber = reverbBusNumber;
+            r->busNumber = (int) which;
         track->pluginList.insertPlugin (ret, 0, nullptr);
     }
 
-    // 잔향만 내는 홀 리버브 (원음은 각 트랙에서 이미 나간다)
-    if (auto* info = findBuiltIn ("dragonfly-hall"))
-        if (auto reverb = createExternal (describe (*info)))
+    // 효과음만 내게 한다 (원음은 각 트랙에서 이미 나간다)
+    if (auto* info = findBuiltIn (spec.plugin))
+        if (auto effect = createExternal (describe (*info)))
         {
-            track->pluginList.insertPlugin (reverb, 1, nullptr);
-            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (reverb.get()))
+            track->pluginList.insertPlugin (effect, 1, nullptr);
+            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (effect.get()))
                 if (auto* instance = ext->getAudioPluginInstance())
                     for (auto* param : instance->getParameters())
-                        if (param->getName (64) == "Dry Level")
-                            param->setValueNotifyingHost (0.0f);
+                        if (param->getName (64) == spec.wetParam)
+                            param->setValueNotifyingHost (spec.wetValue);
         }
     return track.get();
 }
 
-te::AuxSendPlugin* Session::reverbSendPlugin (te::AudioTrack& t) const
+te::AuxSendPlugin* Session::busSendPlugin (te::AudioTrack& t, Bus which) const
 {
     for (auto* p : t.pluginList.getPlugins())
-        if (auto* send = dynamic_cast<te::AuxSendPlugin*> (p); send != nullptr && send->getBusNumber() == reverbBusNumber)
+        if (auto* send = dynamic_cast<te::AuxSendPlugin*> (p); send != nullptr && send->getBusNumber() == (int) which)
             return send;
     return nullptr;
 }
 
-float Session::reverbSend (te::AudioTrack& t) const
+float Session::busSend (te::AudioTrack& t, Bus which) const
 {
-    if (auto* send = reverbSendPlugin (t))
+    if (auto* send = busSendPlugin (t, which))
     {
         const auto db = send->getGainDb();
         return db <= -60.0f ? 0.0f : juce::jlimit (0.0f, 1.0f, juce::Decibels::decibelsToGain (db));
@@ -1357,25 +1366,25 @@ float Session::reverbSend (te::AudioTrack& t) const
     return 0.0f;
 }
 
-void Session::setReverbSend (te::AudioTrack& t, float amount01, bool startTransaction)
+void Session::setBusSend (te::AudioTrack& t, Bus which, float amount01, bool startTransaction)
 {
     const auto amount = juce::jlimit (0.0f, 1.0f, amount01);
-    auto* send = reverbSendPlugin (t);
+    auto* send = busSendPlugin (t, which);
     if (send == nullptr && amount <= 0.001f)
         return; // 안 보내던 트랙을 0으로: 할 일 없음
 
     if (startTransaction)
-        newTransaction ("Reverb send");
+        newTransaction ("Send");
 
     if (send == nullptr)
     {
-        if (ensureReverbBus() == nullptr)
+        if (ensureBus (which) == nullptr)
             return;
         auto created = edit_->getPluginCache().createNewPlugin (te::AuxSendPlugin::xmlTypeName, {});
         send = dynamic_cast<te::AuxSendPlugin*> (created.get());
         if (send == nullptr)
             return;
-        send->busNumber = reverbBusNumber;
+        send->busNumber = (int) which;
 
         // 페이더 뒤에 둔다 (페이더를 내리면 보내는 양도 같이 줄고, 트랙을 얼려도 센드는 살아 있다)
         const auto plugins = t.pluginList.getPlugins();
@@ -1390,25 +1399,33 @@ void Session::setReverbSend (te::AudioTrack& t, float amount01, bool startTransa
     edit_->markAsChanged();
 }
 
-float Session::reverbReturnDb() const
+float Session::busReturnDb (Bus which) const
 {
-    if (auto* bus = reverbBus())
-        if (auto* vp = bus->getVolumePlugin())
+    if (auto* track = bus (which))
+        if (auto* vp = track->getVolumePlugin())
             return vp->getVolumeDb();
     return 0.0f;
 }
 
-void Session::setReverbReturnDb (float db, bool startTransaction)
+void Session::setBusReturnDb (Bus which, float db, bool startTransaction)
 {
-    if (auto* bus = reverbBus())
-        if (auto* vp = bus->getVolumePlugin())
+    if (auto* track = bus (which))
+        if (auto* vp = track->getVolumePlugin())
         {
             if (startTransaction)
-                newTransaction ("Reverb return");
+                newTransaction ("Bus return");
             vp->setVolumeDb (juce::jlimit (-60.0f, 6.0f, db));
             edit_->markAsChanged();
         }
 }
+
+// 리버브는 이름으로도 (먼저 만든 API)
+te::AudioTrack* Session::reverbBus() const { return bus (Bus::reverb); }
+te::Plugin* Session::reverbBusPlugin() const { return busPlugin (Bus::reverb); }
+float Session::reverbSend (te::AudioTrack& t) const { return busSend (t, Bus::reverb); }
+void Session::setReverbSend (te::AudioTrack& t, float amount01, bool startTransaction) { setBusSend (t, Bus::reverb, amount01, startTransaction); }
+float Session::reverbReturnDb() const { return busReturnDb (Bus::reverb); }
+void Session::setReverbReturnDb (float db, bool startTransaction) { setBusReturnDb (Bus::reverb, db, startTransaction); }
 
 //==============================================================================
 te::AutomatableParameter* Session::autoParam (te::AudioTrack& t, AutoParam which) const

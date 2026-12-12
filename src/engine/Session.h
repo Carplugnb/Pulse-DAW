@@ -188,6 +188,15 @@ public:
     void setClipFades (te::Clip&, double fadeInBeats, double fadeOutBeats, bool startTransaction);
 
     // ---- 센드: 트랙 소리를 리버브 버스로 나눠 보낸다 (Logic 의 Send → Bus, 리버브 하나를 여러 트랙이 같이 쓴다) ----
+    enum class Bus { reverb, delay };
+    static constexpr int numBuses = 2;
+    te::AudioTrack* bus (Bus) const;
+    te::Plugin* busPlugin (Bus) const;
+    float busSend (te::AudioTrack&, Bus) const;
+    void setBusSend (te::AudioTrack&, Bus, float amount01, bool startTransaction);
+    float busReturnDb (Bus) const;
+    void setBusReturnDb (Bus, float db, bool startTransaction);
+
     /** 0 = 안 보냄 … 1 = 원음과 같은 크기로 보냄. */
     float reverbSend (te::AudioTrack&) const;
     /** 처음 보낼 때 리버브 버스(숨은 트랙 + Dragonfly Hall, 잔향만)를 만든다. */
@@ -461,8 +470,8 @@ private:
     void notifySelection();
     void newTransaction (const char* name);
     te::AutomatableParameter* autoParam (te::AudioTrack&, AutoParam) const;
-    te::AuxSendPlugin* reverbSendPlugin (te::AudioTrack&) const;
-    te::AudioTrack* ensureReverbBus();
+    te::AuxSendPlugin* busSendPlugin (te::AudioTrack&, Bus) const;
+    te::AudioTrack* ensureBus (Bus);
     void removeInstruments (te::AudioTrack&);
     te::Plugin::Ptr createExternal (const juce::PluginDescription&);
     juce::String lastPluginError_, lastImportError_;
