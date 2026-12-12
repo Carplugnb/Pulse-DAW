@@ -436,6 +436,7 @@
       <FILE id="PkF340" name="utils.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/utils.cpp"/>
       <FILE id="PkF341" name="zrev.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/zrev.cpp"/>
       <FILE id="PkF342" name="zrev2.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/zrev2.cpp"/>
+    </GROUP>
     <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000B1}" name="sfizz">
       <FILE id="PkF343" name="GitBuildId.c" compile="1" resource="0" file="third_party/sfizz/pocketdaw/GitBuildId.c"/>
       <FILE id="PkF344" name="ADSREnvelope.cpp" compile="1" resource="0" file="third_party/sfizz/src/sfizz/ADSREnvelope.cpp"/>
