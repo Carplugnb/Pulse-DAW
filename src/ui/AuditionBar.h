@@ -92,7 +92,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.fillAll (theme::surface);
-        g.setColour (theme::material() ? theme::outlineVariant.withAlpha (0.5f) : theme::separator);
+        g.setColour (theme::outlineVariant.withAlpha (0.5f));
         g.fillRect (0, 0, getWidth(), 1);
     }
 

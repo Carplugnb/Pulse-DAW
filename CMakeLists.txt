@@ -57,11 +57,6 @@ target_sources(PocketDAW PRIVATE
 juce_add_binary_data(PocketDAWData SOURCES
     resources/fonts/Pretendard-Regular.ttf
     resources/fonts/Pretendard-SemiBold.ttf
-    resources/fonts/SpaceGrotesk-Regular.ttf
-    resources/fonts/SpaceGrotesk-SemiBold.ttf
-    resources/fonts/SpaceMono-Regular.ttf
-    resources/fonts/SpaceMono-Bold.ttf
-    resources/fonts/Doto-Bold.ttf
     resources/fonts/GoogleSansFlex-Regular.ttf
     resources/fonts/GoogleSansFlex-Medium.ttf
     resources/fonts/GoogleSansFlex-Display.ttf)

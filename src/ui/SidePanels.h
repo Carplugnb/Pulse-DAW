@@ -445,9 +445,9 @@ private:
                 g.setFont (theme::small (12.0f));
                 g.drawText (juce::String (r.hidden), line.removeFromRight (30), juce::Justification::centredRight);
             }
-            g.setColour (theme::material() ? theme::primary : theme::textDim);
+            g.setColour (theme::primary);
             g.setFont (theme::font (12.0f, true));
-            g.drawText (theme::material() ? r.title : r.title.toUpperCase(), line, juce::Justification::centredLeft);
+            g.drawText (r.title, line, juce::Justification::centredLeft);
             return;
         }
 
@@ -597,9 +597,9 @@ public:
             chevron.applyTransform (juce::AffineTransform::scale (chevronBox.getWidth(), chevronBox.getHeight()).translated (chevronBox.getX(), chevronBox.getY()));
             g.setColour (theme::textDim);
             g.fillPath (chevron);
-            g.setColour (theme::material() ? theme::primary : theme::textDim);
+            g.setColour (theme::primary);
             g.setFont (theme::font (12.0f, true));
-            g.drawText (theme::material() ? juce::String::fromUTF8 (text) : juce::String::fromUTF8 (text).toUpperCase(), r, juce::Justification::bottomLeft);
+            g.drawText (juce::String::fromUTF8 (text), r, juce::Justification::bottomLeft);
         };
 
         label (trackLabel_, "트랙", trackFolded_);

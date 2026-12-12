@@ -43,8 +43,8 @@ inline juce::Colour soloOn      = yellow;
 inline juce::Colour meterLow    { 0xff3fd068 };
 inline juce::Colour meterHigh   { 0xfff4c430 };
 
-// Material 3 색 역할 (https://m3.material.io/styles/color/roles). Material 스타일에서 컴포넌트가 쓴다.
-// 다른 스타일에서는 위의 Logic 색으로 비슷하게 채워 둔다.
+// Material 3 색 역할 (https://m3.material.io/styles/color/roles). apply()가 채운다.
+// 위의 옛 이름(surface·raised·selected …)은 화면 코드가 쓰는 별명이고, 같은 apply()가 M3 역할로 채운다.
 inline juce::Colour primary            { 0xffa8c7fa };
 inline juce::Colour onPrimary          { 0xff062e6f };
 inline juce::Colour primaryContainer   { 0xff0842a0 };
@@ -68,8 +68,8 @@ constexpr float radius = 7.0f;
 // 디자인 토큰 (docs/DESIGN.md). 화면 코드는 숫자 대신 이 이름을 쓴다.
 namespace space  { constexpr int xxs = 2, xs = 4, s = 8, m = 12, l = 16, xl = 24, xxl = 32; }
 namespace type   { constexpr float caption = 11.0f, label = 13.0f, body = 15.0f, title = 17.0f, headline = 22.0f; }
-// 모서리는 스타일마다 다르다 (Material: 단추는 알약, 카드 16, 시트 28).
-namespace corner { inline float control = 6.0f, card = 10.0f, sheet = 14.0f; }
+// 모서리 (Material 3: 단추는 알약, 카드 16, 시트 28).
+namespace corner { constexpr float control = 100.0f, card = 16.0f, sheet = 28.0f; }
 namespace size   { constexpr int touch = 44, control = 36, compact = 30, row = 48, header = 52; }
 namespace motion
 {
@@ -78,17 +78,8 @@ namespace motion
     inline float ease (float t) { t = juce::jlimit (0.0f, 1.0f, t); const auto u = 1.0f - t; return 1.0f - u * u * u; }
 }
 
-/** 화면 스타일. Material(구글 앱 같은 Material 3)이 기본, Logic(아이패드 Logic 느낌), Nothing(흑백 도트). */
-enum class Style { material, logic, nothing };
-
-/** 지금 쓰는 스타일. */
-Style style();
-/** 색과 글꼴을 이 스타일로 바꾼다. 이미 만들어진 화면은 다시 만들어야 다 반영된다. */
-void apply (Style);
-/** 설정 화면에 보일 이름. */
-juce::String styleName (Style);
-/** Material 스타일인지 (컴포넌트가 M3 모양으로 그릴지). */
-inline bool material() { return style() == Style::material; }
+/** 색과 모서리를 Material 3 값으로 채운다 (배경화면 색을 쓰면 그 팔레트로). 이미 만들어진 화면은 다시 만들어야 다 반영된다. */
+void apply();
 
 /** Material You: 기기 배경화면에서 뽑은 색 (안드로이드 12+). 톤 값으로 받는다 (0=검정 … 1000=흰색 순서가 아니라
     안드로이드 system_accent1_0..1000 순서: 0이 가장 밝고 1000이 가장 어둡다). 없으면 false. */
@@ -122,7 +113,7 @@ juce::Font small (float height, bool semibold = false);
 void drawCard (juce::Graphics&, juce::Rectangle<float>, juce::Colour fill, float cornerRadius = radius,
                juce::Colour outline = juce::Colours::transparentBlack);
 
-/** 세로 격자선. Nothing 스타일에서는 도트 매트릭스처럼 점선으로 그린다. */
+/** 세로 격자선 (1px). */
 void gridLine (juce::Graphics&, float x, float top, float bottom, juce::Colour);
 
 /** 버튼 모양 (둥근 사각형). */

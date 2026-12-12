@@ -291,7 +291,7 @@ public:
 
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
-        // Logic 막대 버튼: 평소엔 바탕 없이 아이콘만, 켜지면 밝은 회색 바탕에 어두운 아이콘.
+        // M3 아이콘 버튼: 평소엔 바탕 없이 아이콘만, 켜지면 tonal 바탕, 누르면 상태 레이어.
         const auto on = getToggleState();
         auto fill = juce::Colours::transparentBlack;
         auto iconColour = offIcon_;
@@ -299,17 +299,13 @@ public:
         if (on)
         {
             fill = tintOnly_ ? juce::Colours::transparentBlack : onFill_;
-            iconColour = tintOnly_ ? (theme::material() ? theme::primary : theme::green) : onIcon_;
-        }
-        else if (down || (highlighted && isEnabled()))
-        {
-            fill = theme::material() ? juce::Colours::transparentBlack : theme::raised;
+            iconColour = tintOnly_ ? theme::primary : onIcon_;
         }
 
         auto r = getLocalBounds().toFloat();
         if (! fill.isTransparent())
             theme::drawButtonShape (g, r, fill, down, isEnabled());
-        else if (theme::material() && (down || (highlighted && isEnabled())))
+        else if (down || (highlighted && isEnabled()))
         {
             // M3 아이콘 버튼: 바탕 없이 상태 레이어만 (원)
             g.setColour (iconColour.withAlpha (down ? 0.10f : 0.08f));

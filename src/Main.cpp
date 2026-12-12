@@ -35,10 +35,10 @@ public:
 
     MainComponent& main() { return *static_cast<MainComponent*> (getContentComponent()); }
 
-    /** 스타일을 바꾸고 화면을 처음부터 다시 만든다 (위젯마다 들고 있는 색까지 새로 받도록). */
-    void restyle (theme::Style s)
+    /** 색을 다시 정하고 화면을 처음부터 다시 만든다 (배경화면 색을 켜고 끌 때. 위젯마다 들고 있는 색까지 새로 받도록). */
+    void restyle()
     {
-        theme::apply (s);
+        theme::apply();
         if (auto* lf = dynamic_cast<theme::LookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
             lf->refresh();
         setBackgroundColour (theme::surface);
@@ -83,7 +83,7 @@ public:
     MainComponent* makeContent()
     {
         auto* c = new MainComponent (session_);
-        c->onRestyle = [this] (theme::Style s) { restyle (s); };
+        c->onRestyle = [this] { restyle(); };
         return c;
     }
 
@@ -105,7 +105,7 @@ public:
     {
         // 기본은 Material 3 (자동 시험도 이 모양으로 찍는다). 시험에서는 배경화면 색을 쓰지 않는다.
         theme::setUseDynamicColour (false);
-        theme::apply (theme::Style::material);
+        theme::apply();
         lookAndFeel_.refresh();
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel_);
 
@@ -133,12 +133,9 @@ public:
         }
        #endif
 
-        {
-            const auto name = settings::themeName();
-            theme::setUseDynamicColour (settings::dynamicColour());
-            theme::apply (name == "nothing" ? theme::Style::nothing : name == "logic" ? theme::Style::logic : theme::Style::material);
-            lookAndFeel_.refresh();
-        }
+        theme::setUseDynamicColour (settings::dynamicColour());
+        theme::apply();
+        lookAndFeel_.refresh();
 
         session_ = std::make_unique<Session> (Session::defaultProjectsFolder(), true);
         window_ = std::make_unique<MainWindow> (getApplicationName(), *session_);

@@ -37,7 +37,7 @@ public:
     explicit MainComponent (Session&);
 
     /** 화면 스타일을 바꿨을 때 창이 화면 전체를 새로 만들도록 부른다. */
-    std::function<void (theme::Style)> onRestyle;
+    std::function<void()> onRestyle;
     ~MainComponent() override;
 
     bool perform (Action) override;

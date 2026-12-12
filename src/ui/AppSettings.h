@@ -24,13 +24,9 @@ inline juce::PropertiesFile& file()
 inline bool gpuRendering() { return file().getBoolValue ("gpuRendering", true); }
 inline void setGpuRendering (bool on) { file().setValue ("gpuRendering", on); file().saveIfNeeded(); }
 
-/** 화면 스타일 이름 ("logic" / "nothing"). */
-inline juce::String themeName() { return file().getValue ("theme", "material"); }
-
 /** Material You: 안드로이드 12+ 배경화면 색을 앱 색으로. */
 inline bool dynamicColour() { return file().getBoolValue ("dynamicColour", true); }
 inline void setDynamicColour (bool on) { file().setValue ("dynamicColour", on); file().saveIfNeeded(); }
-inline void setThemeName (const juce::String& name) { file().setValue ("theme", name); file().saveIfNeeded(); }
 
 /** 엄지 막대 위치: "left" / "right" / "off". 기본은 왼쪽 (오른손은 화면을 만지고 왼손 엄지로 재생). */
 inline juce::String thumbSide() { return file().getValue ("thumbSide", "left"); }

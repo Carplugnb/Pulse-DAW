@@ -39,47 +39,23 @@ enum class Variant { primary, secondary, ghost, destructive };
 inline void style (juce::TextButton& b, Variant v)
 {
     b.getProperties().set ("variant", (int) v);
-    if (theme::material())
-    {
-        // M3: filled(primary) · tonal(secondary container) · text(ghost) · 위험은 tonal 위 빨간 글자
-        switch (v)
-        {
-            case Variant::primary:
-                b.setColour (juce::TextButton::buttonColourId, theme::primary);
-                b.setColour (juce::TextButton::textColourOffId, theme::onPrimary);
-                break;
-            case Variant::secondary:
-                b.setColour (juce::TextButton::buttonColourId, theme::secondaryContainer);
-                b.setColour (juce::TextButton::textColourOffId, theme::onSecondaryContainer);
-                break;
-            case Variant::ghost:
-                b.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-                b.setColour (juce::TextButton::textColourOffId, theme::primary);
-                break;
-            case Variant::destructive:
-                b.setColour (juce::TextButton::buttonColourId, theme::surfaceHighest);
-                b.setColour (juce::TextButton::textColourOffId, theme::red);
-                break;
-        }
-        b.setWantsKeyboardFocus (false);
-        return;
-    }
+    // M3: filled(primary) · tonal(secondary container) · text(ghost) · 위험은 tonal 위 빨간 글자
     switch (v)
     {
         case Variant::primary:
-            b.setColour (juce::TextButton::buttonColourId, theme::selected);
-            b.setColour (juce::TextButton::textColourOffId, theme::onSelected);
+            b.setColour (juce::TextButton::buttonColourId, theme::primary);
+            b.setColour (juce::TextButton::textColourOffId, theme::onPrimary);
             break;
         case Variant::secondary:
-            b.setColour (juce::TextButton::buttonColourId, theme::raised);
-            b.setColour (juce::TextButton::textColourOffId, theme::text);
+            b.setColour (juce::TextButton::buttonColourId, theme::secondaryContainer);
+            b.setColour (juce::TextButton::textColourOffId, theme::onSecondaryContainer);
             break;
         case Variant::ghost:
             b.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-            b.setColour (juce::TextButton::textColourOffId, theme::text);
+            b.setColour (juce::TextButton::textColourOffId, theme::primary);
             break;
         case Variant::destructive:
-            b.setColour (juce::TextButton::buttonColourId, theme::raised);
+            b.setColour (juce::TextButton::buttonColourId, theme::surfaceHighest);
             b.setColour (juce::TextButton::textColourOffId, theme::red);
             break;
     }
@@ -96,48 +72,37 @@ public:
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
         const auto on = getToggleState();
-        if (theme::material())
+        // M3 스위치: 트랙 52×32. 꺼짐 = 테두리 + 작은 손잡이 16, 켜짐 = primary 트랙 + 큰 손잡이 24, 누르면 28
+        auto track = getLocalBounds().toFloat().withSizeKeepingCentre (52.0f, 32.0f);
+        const auto alpha = isEnabled() ? 1.0f : 0.38f;
+        g.setColour ((on ? theme::primary : theme::surfaceHighest).withMultipliedAlpha (alpha));
+        g.fillRoundedRectangle (track, 16.0f);
+        if (! on)
         {
-            // M3 스위치: 트랙 52×32. 꺼짐 = 테두리 + 작은 손잡이 16, 켜짐 = primary 트랙 + 큰 손잡이 24, 누르면 28
-            auto track = getLocalBounds().toFloat().withSizeKeepingCentre (52.0f, 32.0f);
-            const auto alpha = isEnabled() ? 1.0f : 0.38f;
-            g.setColour ((on ? theme::primary : theme::surfaceHighest).withMultipliedAlpha (alpha));
-            g.fillRoundedRectangle (track, 16.0f);
-            if (! on)
-            {
-                g.setColour (theme::outline.withMultipliedAlpha (alpha));
-                g.drawRoundedRectangle (track.reduced (1.0f), 15.0f, 2.0f);
-            }
-            const auto d = down ? 28.0f : (on ? 24.0f : 16.0f);
-            const auto cx = on ? track.getRight() - 16.0f : track.getX() + 16.0f;
-            const auto knob = juce::Rectangle<float> (d, d).withCentre ({ cx, track.getCentreY() });
-            if (highlighted || down)
-            {
-                g.setColour ((on ? theme::primary : theme::text).withAlpha (down ? 0.10f : 0.08f));
-                g.fillEllipse (juce::Rectangle<float> (40.0f, 40.0f).withCentre (knob.getCentre()));
-            }
-            g.setColour ((on ? theme::onPrimary : theme::outline).withMultipliedAlpha (alpha));
-            g.fillEllipse (knob);
-            if (on)
-            {
-                // 켜짐 손잡이 안의 체크 (M3 아이콘 스위치)
-                auto box = knob.withSizeKeepingCentre (12.0f, 12.0f);
-                juce::Path tick;
-                tick.startNewSubPath (box.getX(), box.getCentreY());
-                tick.lineTo (box.getX() + 4.5f, box.getBottom() - 1.5f);
-                tick.lineTo (box.getRight(), box.getY() + 1.5f);
-                g.setColour (theme::onPrimaryContainer.interpolatedWith (theme::primaryContainer, 0.7f));
-                g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            }
-            return;
+            g.setColour (theme::outline.withMultipliedAlpha (alpha));
+            g.drawRoundedRectangle (track.reduced (1.0f), 15.0f, 2.0f);
         }
-        auto track = getLocalBounds().toFloat().withSizeKeepingCentre (46.0f, 26.0f);
-        g.setColour (on ? theme::selected : theme::raisedHi);
-        g.fillRoundedRectangle (track, 13.0f);
-        const auto knobX = on ? track.getRight() - 24.0f : track.getX() + 2.0f;
-        auto knob = juce::Rectangle<float> (knobX, track.getY() + 2.0f, 22.0f, 22.0f);
-        g.setColour (on ? theme::onSelected : theme::text);
-        g.fillEllipse (down ? knob.reduced (1.0f) : knob);
+        const auto d = down ? 28.0f : (on ? 24.0f : 16.0f);
+        const auto cx = on ? track.getRight() - 16.0f : track.getX() + 16.0f;
+        const auto knob = juce::Rectangle<float> (d, d).withCentre ({ cx, track.getCentreY() });
+        if (highlighted || down)
+        {
+            g.setColour ((on ? theme::primary : theme::text).withAlpha (down ? 0.10f : 0.08f));
+            g.fillEllipse (juce::Rectangle<float> (40.0f, 40.0f).withCentre (knob.getCentre()));
+        }
+        g.setColour ((on ? theme::onPrimary : theme::outline).withMultipliedAlpha (alpha));
+        g.fillEllipse (knob);
+        if (on)
+        {
+            // 켜짐 손잡이 안의 체크 (M3 아이콘 스위치)
+            auto box = knob.withSizeKeepingCentre (12.0f, 12.0f);
+            juce::Path tick;
+            tick.startNewSubPath (box.getX(), box.getCentreY());
+            tick.lineTo (box.getX() + 4.5f, box.getBottom() - 1.5f);
+            tick.lineTo (box.getRight(), box.getY() + 1.5f);
+            g.setColour (theme::onPrimaryContainer.interpolatedWith (theme::primaryContainer, 0.7f));
+            g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
     }
 };
 
@@ -166,66 +131,47 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        if (theme::material())
-        {
-            // M3 segmented button: 알약 테두리, 칸 사이 세로선, 고른 칸은 secondaryContainer + 체크
-            const auto box = r.reduced (0.5f);
-            const auto rad = box.getHeight() * 0.5f;
-            const auto alpha = isEnabled() ? 1.0f : 0.38f;
-            const auto w = box.getWidth() / (float) juce::jmax (1, options_.size());
-            g.setFont (theme::font (theme::type::label, true));
-            for (int i = 0; i < options_.size(); ++i)
-            {
-                auto cell = juce::Rectangle<float> (box.getX() + w * (float) i, box.getY(), w, box.getHeight());
-                if (i == selected_)
-                {
-                    juce::Path p;
-                    p.addRoundedRectangle (cell.getX(), cell.getY(), cell.getWidth(), cell.getHeight(), rad, rad,
-                                           i == 0, i == options_.size() - 1, i == 0, i == options_.size() - 1);
-                    g.setColour (theme::secondaryContainer.withMultipliedAlpha (alpha));
-                    g.fillPath (p);
-                }
-                g.setColour ((i == selected_ ? theme::onSecondaryContainer : theme::text).withMultipliedAlpha (alpha));
-                auto label = cell.reduced (6.0f, 0.0f);
-                const auto textW = juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label, true), options_[i]);
-                if (i == selected_ && textW + 22.0f < label.getWidth())
-                {
-                    // 체크 + 글자를 가운데로
-                    const auto total = textW + 22.0f;
-                    auto tickBox = juce::Rectangle<float> (label.getCentreX() - total * 0.5f, label.getCentreY() - 6.0f, 14.0f, 12.0f);
-                    juce::Path tick;
-                    tick.startNewSubPath (tickBox.getX(), tickBox.getCentreY());
-                    tick.lineTo (tickBox.getX() + 4.5f, tickBox.getBottom() - 1.0f);
-                    tick.lineTo (tickBox.getRight() - 1.0f, tickBox.getY() + 1.0f);
-                    g.strokePath (tick, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                    label = juce::Rectangle<float> (tickBox.getRight() + 6.0f, cell.getY(), textW + 2.0f, cell.getHeight());
-                }
-                g.drawFittedText (options_[i], label.toNearestInt(), juce::Justification::centred, 1, 0.8f);
-                if (i > 0)
-                {
-                    g.setColour (theme::outline.withMultipliedAlpha (alpha));
-                    g.fillRect (cell.getX() - 0.5f, cell.getY(), 1.0f, cell.getHeight());
-                }
-            }
-            g.setColour (theme::outline.withMultipliedAlpha (alpha));
-            g.drawRoundedRectangle (box, rad, 1.0f);
-            return;
-        }
-        g.setColour (theme::raised);
-        g.fillRoundedRectangle (r, theme::corner::control);
-        const auto w = r.getWidth() / (float) juce::jmax (1, options_.size());
+        // M3 segmented button: 알약 테두리, 칸 사이 세로선, 고른 칸은 secondaryContainer + 체크
+        const auto box = r.reduced (0.5f);
+        const auto rad = box.getHeight() * 0.5f;
+        const auto alpha = isEnabled() ? 1.0f : 0.38f;
+        const auto w = box.getWidth() / (float) juce::jmax (1, options_.size());
         g.setFont (theme::font (theme::type::label, true));
         for (int i = 0; i < options_.size(); ++i)
         {
-            auto cell = juce::Rectangle<float> (r.getX() + w * (float) i, r.getY(), w, r.getHeight());
+            auto cell = juce::Rectangle<float> (box.getX() + w * (float) i, box.getY(), w, box.getHeight());
             if (i == selected_)
             {
-                g.setColour (theme::selected);
-                g.fillRoundedRectangle (cell.reduced (2.0f), theme::corner::control - 1.0f);
+                juce::Path p;
+                p.addRoundedRectangle (cell.getX(), cell.getY(), cell.getWidth(), cell.getHeight(), rad, rad,
+                                       i == 0, i == options_.size() - 1, i == 0, i == options_.size() - 1);
+                g.setColour (theme::secondaryContainer.withMultipliedAlpha (alpha));
+                g.fillPath (p);
             }
-            g.setColour (i == selected_ ? theme::onSelected : theme::text);
-            g.drawFittedText (options_[i], cell.reduced (4.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.8f);
+            g.setColour ((i == selected_ ? theme::onSecondaryContainer : theme::text).withMultipliedAlpha (alpha));
+            auto label = cell.reduced (6.0f, 0.0f);
+            const auto textW = juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label, true), options_[i]);
+            if (i == selected_ && textW + 22.0f < label.getWidth())
+            {
+                // 체크 + 글자를 가운데로
+                const auto total = textW + 22.0f;
+                auto tickBox = juce::Rectangle<float> (label.getCentreX() - total * 0.5f, label.getCentreY() - 6.0f, 14.0f, 12.0f);
+                juce::Path tick;
+                tick.startNewSubPath (tickBox.getX(), tickBox.getCentreY());
+                tick.lineTo (tickBox.getX() + 4.5f, tickBox.getBottom() - 1.0f);
+                tick.lineTo (tickBox.getRight() - 1.0f, tickBox.getY() + 1.0f);
+                g.strokePath (tick, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                label = juce::Rectangle<float> (tickBox.getRight() + 6.0f, cell.getY(), textW + 2.0f, cell.getHeight());
+            }
+            g.drawFittedText (options_[i], label.toNearestInt(), juce::Justification::centred, 1, 0.8f);
+            if (i > 0)
+            {
+                g.setColour (theme::outline.withMultipliedAlpha (alpha));
+                g.fillRect (cell.getX() - 0.5f, cell.getY(), 1.0f, cell.getHeight());
+            }
         }
+        g.setColour (theme::outline.withMultipliedAlpha (alpha));
+        g.drawRoundedRectangle (box, rad, 1.0f);
     }
 
     void mouseUp (const juce::MouseEvent& e) override
@@ -336,7 +282,7 @@ public:
             if (r.section)
             {
                 // 안드로이드 설정 앱처럼 섹션 제목은 primary 색
-                g.setColour (theme::material() ? theme::primary : theme::textDim);
+                g.setColour (theme::primary);
                 g.setFont (theme::font (theme::type::label, true));
                 g.drawText (r.label, area.removeFromBottom (theme::space::xl), juce::Justification::bottomLeft);
             }
@@ -353,11 +299,6 @@ public:
                     g.setColour (theme::textDim);
                     g.setFont (theme::font (theme::type::caption));
                     g.drawText (r.hint, text, juce::Justification::topLeft);
-                }
-                if (! theme::material()) // M3 목록은 구분선 없이 간격으로 나눈다
-                {
-                    g.setColour (theme::separator.withAlpha (0.6f));
-                    g.fillRect (area.getX(), y + h - 1, area.getWidth(), 1);
                 }
             }
             y += h;
@@ -434,7 +375,7 @@ public:
     {
         const auto r = getLocalBounds().toFloat();
         g.setColour (juce::Colour (0xffe3e3e3)); // inverse surface
-        g.fillRoundedRectangle (r, theme::material() ? 4.0f : theme::corner::card);
+        g.fillRoundedRectangle (r, 4.0f);
         g.setColour (juce::Colour (0xff303030));
         g.setFont (theme::font (theme::type::label));
         g.drawFittedText (text_, getLocalBounds().reduced (16, 4), juce::Justification::centredLeft, 2, 0.9f);
@@ -628,55 +569,27 @@ public:
         g.fillAll (juce::Colours::black.withAlpha (0.5f * shown));
 
         auto panel = shownPanel().toFloat();
-        if (theme::material())
-        {
-            // M3: 폰은 아래 시트 (surface container low, 위 모서리 28, 손잡이 32×4),
-            // 태블릿은 대화상자 (surface container high, 모서리 28), 제목은 왼쪽 정렬 (Headline small 24 → 22)
-            g.setColour (isCompact() ? theme::surfaceLow : theme::surfaceHigh);
-            if (isCompact())
-            {
-                juce::Path p;
-                p.addRoundedRectangle (panel.getX(), panel.getY(), panel.getWidth(), panel.getHeight() + theme::corner::sheet,
-                                       theme::corner::sheet, theme::corner::sheet, true, true, false, false);
-                g.fillPath (p);
-                g.setColour (theme::textDim.withAlpha (0.4f));
-                g.fillRoundedRectangle (juce::Rectangle<float> (32.0f, 4.0f).withCentre ({ panel.getCentreX(), panel.getY() + 8.0f }), 2.0f);
-            }
-            else
-                g.fillRoundedRectangle (panel, theme::corner::sheet);
-
-            auto header = panel.removeFromTop ((float) theme::size::header);
-            g.setColour (theme::text);
-            g.setFont (theme::font (theme::type::headline, false));
-            auto titleArea = header.withTrimmedLeft ((float) (theme::size::touch + theme::space::m))
-                                   .withTrimmedRight (action_.isVisible() ? (float) action_.getWidth() + theme::space::m : (float) theme::space::l);
-            g.drawText (title(), titleArea.toNearestInt(), juce::Justification::centredLeft, true);
-            return;
-        }
-        g.setColour (theme::surface);
+        // M3: 폰은 아래 시트 (surface container low, 위 모서리 28, 손잡이 32×4),
+        // 태블릿은 대화상자 (surface container high, 모서리 28), 제목은 왼쪽 정렬 (Headline small 24 → 22)
+        g.setColour (isCompact() ? theme::surfaceLow : theme::surfaceHigh);
         if (isCompact())
         {
             juce::Path p;
             p.addRoundedRectangle (panel.getX(), panel.getY(), panel.getWidth(), panel.getHeight() + theme::corner::sheet,
                                    theme::corner::sheet, theme::corner::sheet, true, true, false, false);
             g.fillPath (p);
-            // 끌 수 있다는 손잡이
-            g.setColour (theme::raisedHi);
-            g.fillRoundedRectangle (juce::Rectangle<float> (36.0f, 4.0f).withCentre ({ panel.getCentreX(), panel.getY() + 7.0f }), 2.0f);
+            g.setColour (theme::textDim.withAlpha (0.4f));
+            g.fillRoundedRectangle (juce::Rectangle<float> (32.0f, 4.0f).withCentre ({ panel.getCentreX(), panel.getY() + 8.0f }), 2.0f);
         }
         else
-        {
             g.fillRoundedRectangle (panel, theme::corner::sheet);
-            g.setColour (theme::lineStrong.withAlpha (0.6f));
-            g.drawRoundedRectangle (panel.reduced (0.5f), theme::corner::sheet, 1.0f);
-        }
 
         auto header = panel.removeFromTop ((float) theme::size::header);
         g.setColour (theme::text);
-        g.setFont (theme::font (theme::type::title, true));
-        g.drawText (title(), header.reduced (theme::size::touch + theme::space::xl, 0.0f).toNearestInt(), juce::Justification::centred);
-        g.setColour (theme::separator.withAlpha (0.8f));
-        g.fillRect (header.getX(), header.getBottom() - 1.0f, header.getWidth(), 1.0f);
+        g.setFont (theme::font (theme::type::headline, false));
+        auto titleArea = header.withTrimmedLeft ((float) (theme::size::touch + theme::space::m))
+                               .withTrimmedRight (action_.isVisible() ? (float) action_.getWidth() + theme::space::m : (float) theme::space::l);
+        g.drawText (title(), titleArea.toNearestInt(), juce::Justification::centredLeft, true);
     }
 
     void resized() override

@@ -101,7 +101,7 @@ public:
         g.fillRect (onRight_ ? 0 : getWidth() - 1, 0, 1, getHeight());
 
         // 무리 사이 얇은 구분선 (보조 · 이동 · 재생)
-        g.setColour (theme::material() ? theme::outlineVariant.withAlpha (0.6f) : theme::lineStrong);
+        g.setColour (theme::outlineVariant.withAlpha (0.6f));
         for (auto y : dividers_)
             g.fillRect (theme::space::m, y, getWidth() - theme::space::m * 2, 1);
     }
@@ -222,34 +222,21 @@ private:
         {
             const auto on = getToggleState();
             auto circle = getLocalBounds().toFloat().reduced (1.0f);
-            if (theme::material())
-            {
-                // M3 FAB: 둥근 사각형 (모서리 = 폭의 30%), 켜지면 원으로 바뀐다 (Expressive 모양 바꿈).
-                // 재생은 primary container, 녹음은 surface 위 빨간 점.
-                const auto isPlay = kind() == icons::Kind::play || kind() == icons::Kind::pause;
-                auto fill = on ? onFill() : (isPlay ? theme::primaryContainer : theme::surfaceHighest);
-                if (on && isPlay)
-                    fill = theme::primary;
-                fill = theme::stateLayer (fill, theme::text, false, down);
-                const auto box = down ? circle.reduced (1.5f) : circle;
-                g.setColour (fill);
-                g.fillRoundedRectangle (box, on ? box.getWidth() * 0.5f : box.getWidth() * 0.3f);
-                const auto size = circle.getWidth() * 0.4f;
-                const auto area = circle.withSizeKeepingCentre (size, size);
-                auto path = icons::make (kind());
-                path.applyTransform (juce::AffineTransform::scale (size, size).translated (area.getX(), area.getY()));
-                g.setColour (on ? (isPlay ? theme::onPrimary : onIcon()) : (isPlay ? theme::onPrimaryContainer : offIcon()));
-                g.fillPath (path);
-                return;
-            }
-            g.setColour (on ? onFill() : (down ? theme::raisedHi : theme::raised));
-            g.fillEllipse (down ? circle.reduced (1.5f) : circle);
-
-            const auto size = circle.getWidth() * 0.42f;
+            // M3 FAB: 둥근 사각형 (모서리 = 폭의 30%), 켜지면 원으로 바뀐다 (Expressive 모양 바꿈).
+            // 재생은 primary container, 녹음은 surface 위 빨간 점.
+            const auto isPlay = kind() == icons::Kind::play || kind() == icons::Kind::pause;
+            auto fill = on ? onFill() : (isPlay ? theme::primaryContainer : theme::surfaceHighest);
+            if (on && isPlay)
+                fill = theme::primary;
+            fill = theme::stateLayer (fill, theme::text, false, down);
+            const auto box = down ? circle.reduced (1.5f) : circle;
+            g.setColour (fill);
+            g.fillRoundedRectangle (box, on ? box.getWidth() * 0.5f : box.getWidth() * 0.3f);
+            const auto size = circle.getWidth() * 0.4f;
             const auto area = circle.withSizeKeepingCentre (size, size);
             auto path = icons::make (kind());
             path.applyTransform (juce::AffineTransform::scale (size, size).translated (area.getX(), area.getY()));
-            g.setColour (on ? onIcon() : offIcon());
+            g.setColour (on ? (isPlay ? theme::onPrimary : onIcon()) : (isPlay ? theme::onPrimaryContainer : offIcon()));
             g.fillPath (path);
         }
     };

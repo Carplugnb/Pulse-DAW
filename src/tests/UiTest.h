@@ -1236,54 +1236,14 @@ inline int runUiTest (const juce::File& outDir)
     }
 
     //==========================================================================
-    // Nothing 스타일: 설정에서 고르면 화면을 다시 만든다. 검정 바탕·도트 LCD·한글 대체 글꼴 확인
+    // Material 3 글꼴: 본문 Google Sans Flex, 한글은 Pretendard로 이어서, LCD는 표시용 인스턴스
     {
-        main.reset();
-        theme::apply (theme::Style::nothing);
-        if (auto* lf = dynamic_cast<theme::LookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
-            lf->refresh();
-
         const auto f = theme::font (15.0f);
-        check (f.getTypefacePtr() != nullptr && f.getTypefacePtr()->getName() == "Space Grotesk", "nothing: body font is Space Grotesk");
+        check (f.getTypefacePtr() != nullptr && f.getTypefacePtr()->getName().startsWith ("Google Sans Flex"),
+               "body font is Google Sans Flex (" + (f.getTypefacePtr() != nullptr ? f.getTypefacePtr()->getName() : juce::String ("none")) + ")");
         const auto hangul = f.findSuitableFontForText (juce::String::fromUTF8 ("트랙"));
         check (hangul.getTypefacePtr() != nullptr && hangul.getTypefacePtr()->getName() == "Pretendard",
-               "nothing: Hangul falls back to Pretendard (" + (hangul.getTypefacePtr() != nullptr ? hangul.getTypefacePtr()->getName() : juce::String ("none")) + ")");
-        check (theme::display (20.0f).getTypefacePtr()->getName() == "Doto", "nothing: LCD uses the Doto dot-matrix font");
-
-        main = std::make_unique<MainComponent> (session);
-        main->setVisible (true);
-        main->setSize (1280, 820);
-        main->showSide (MainComponent::Side::none);
-        main->showPanel (MainComponent::Panel::editor);
-        pump (250);
-        snapshot ("30-nothing-desktop-editor");
-
-        const auto img = main->createComponentSnapshot (main->getLocalBounds(), true, 1.0f);
-        int black = 0, total = 0;
-        for (int y = 0; y < img.getHeight(); y += 7)
-            for (int x = 0; x < img.getWidth(); x += 7, ++total)
-                black += img.getPixelAt (x, y).getBrightness() < 0.06f ? 1 : 0;
-        check (black * 3 > total, "nothing: screen is mostly near-black (" + juce::String (black * 100 / juce::jmax (1, total)) + "%)");
-
-        main->showPanel (MainComponent::Panel::mixer);
-        pump (150);
-        snapshot ("31-nothing-desktop-mixer");
-        main->showPanel (MainComponent::Panel::plugins);
-        pump (150);
-        snapshot ("32-nothing-desktop-plugins");
-        main->setSize (390, 844);
-        main->showPanel (MainComponent::Panel::editor);
-        pump (200);
-        snapshot ("33-nothing-phone-portrait");
-        main->setSize (1180, 820);
-        main->showSide (MainComponent::Side::inspector);
-        pump (200);
-        snapshot ("34-nothing-tablet-inspector");
-
-        main.reset();
-        theme::apply (theme::Style::material);
-        if (auto* lf = dynamic_cast<theme::LookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
-            lf->refresh();
+               "Hangul falls back to Pretendard (" + (hangul.getTypefacePtr() != nullptr ? hangul.getTypefacePtr()->getName() : juce::String ("none")) + ")");
     }
 
     main.reset();
