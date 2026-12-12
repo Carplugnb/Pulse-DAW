@@ -1287,7 +1287,11 @@ inline int runSelfTest()
                 {
                     for (int i = 0; i < 600 && session.isFreezing (tr); ++i)
                     {
+                       #if JUCE_MODAL_LOOPS_PERMITTED
                         juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+                       #else
+                        juce::Thread::sleep (50);
+                       #endif
                         session.pollFreezeJobs();
                     }
                     return ! session.isFreezing (tr);
