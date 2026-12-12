@@ -61,12 +61,12 @@ public:
     /** 받아 온 플러그인이 바뀐 뒤: 기본 런타임으로 다시 검사한다. */
     void rescanAfterImport()
     {
+        // 쓸 수 있는 런타임 모두 (이 기기용과 Windows용이 다 있으면 둘 다 검사해야 받은 것이 다 보인다)
+        std::vector<ScanJob> jobs;
         for (auto& r : bridge::findRuntimes())
             if (r.isAvailable())
-            {
-                startScan (r, r.pluginFolders);
-                break;
-            }
+                jobs.push_back ({ r, r.pluginFolders });
+        startScan (std::move (jobs));
         rebuildRows();
     }
     /** 플러그인을 열지 못했을 때 보여 줄 말 (기본: 알림 창). */
@@ -84,10 +84,21 @@ public:
     /** 뒤에서 검사하고 끝나면 목록을 고친다. */
     void startScan (const bridge::Runtime& r, juce::Array<juce::File> folders)
     {
-        if (scanThread_ != nullptr && scanThread_->isThreadRunning())
+        startScan ({ { r, std::move (folders) } });
+    }
+
+    struct ScanJob
+    {
+        bridge::Runtime runtime;
+        juce::Array<juce::File> folders;
+    };
+
+    void startScan (std::vector<ScanJob> jobs)
+    {
+        if (jobs.empty() || (scanThread_ != nullptr && scanThread_->isThreadRunning()))
             return;
 
-        scanThread_ = std::make_unique<ScanThread> (session_.engine(), r, folders,
+        scanThread_ = std::make_unique<ScanThread> (session_.engine(), std::move (jobs),
             [safe = juce::Component::SafePointer<BrowserPanel> (this)] (bridge::ScanResult result)
             {
                 if (safe != nullptr)
@@ -301,6 +312,14 @@ private:
                 continue;
             }
 
+            if (r.isRemote())
+            {
+                rows_.push_back ({ false, r.name + juce::String::fromUTF8 (" 목록 받기"),
+                                   pcMessage_.isNotEmpty() ? pcMessage_ : juce::String::fromUTF8 ("PC에 있는 플러그인 (iLok 등 포함)을 가져와요"),
+                                   [this] { fetchPcPlugins(); }, {} });
+                continue;
+            }
+
             if (isScanning())
             {
                 rows_.push_back ({ false, r.name, juce::String::fromUTF8 ("검사 중…"), {}, {} });
@@ -318,12 +337,48 @@ private:
                                [this, r] { chooseFolder (r); }, {} });
         }
 
+        rows_.push_back ({ false, juce::String::fromUTF8 ("PC 브리지 연결…"), juce::String::fromUTF8 ("같은 Wi-Fi의 PC에서 플러그인 돌리기 (iLok·NI·Waves 등)"),
+                           [this] { if (onPcBridge) onPcBridge(); }, {} });
         rows_.push_back ({ false, juce::String::fromUTF8 ("플러그인 추가…"), juce::String::fromUTF8 (".vst3 · .zip · .dll 파일을 앱 안으로 받기"),
                            [this] { if (onAddPlugins) onAddPlugins(); }, {} });
         rows_.push_back ({ false, installing_ ? juce::String::fromUTF8 ("런타임 설치 중…") : juce::String::fromUTF8 ("런타임 묶음 설치…"),
                            installMessage_.isNotEmpty() ? installMessage_ : juce::String::fromUTF8 ("Wine + Box64 묶음(.zip, runtime.json 포함)"),
                            [this] { chooseRuntimePack(); }, {} });
     }
+
+public:
+    /** PC 브리지 설정 열기 */
+    std::function<void()> onPcBridge;
+
+    /** PC의 플러그인 목록을 받아 엔진 목록에 넣는다 (뒤에서). */
+    void fetchPcPlugins()
+    {
+        pcMessage_ = juce::String::fromUTF8 ("받는 중…");
+        rebuildRows();
+        juce::Thread::launch ([safe = juce::Component::SafePointer<BrowserPanel> (this)]
+        {
+            bool scanning = false;
+            juce::String error;
+            const auto list = bridge::pcList (bridge::loadPcConfig(), scanning, error);
+            juce::MessageManager::callAsync ([safe, list, scanning, error]
+            {
+                if (safe == nullptr)
+                    return;
+                if (error.isNotEmpty())
+                    safe->pcMessage_ = error;
+                else
+                {
+                    bridge::registerPcPlugins (safe->session_.engine(), list);
+                    safe->pcMessage_ = juce::String::fromUTF8 ("PC 플러그인 ") + juce::String (list.size()) + juce::String::fromUTF8 ("개")
+                                       + (scanning ? juce::String::fromUTF8 (" (PC가 아직 검사 중: 잠시 뒤 다시)") : juce::String());
+                }
+                safe->rebuildRows();
+            });
+        });
+    }
+
+private:
+    juce::String pcMessage_;
 
     /** Wine + Box64 같은 런타임 묶음(.zip)을 골라 앱 데이터 폴더에 푼다 (뒤에서). */
     void chooseRuntimePack()
@@ -407,28 +462,28 @@ private:
 
     struct ScanThread : public juce::Thread
     {
-        ScanThread (te::Engine& e, bridge::Runtime r, juce::Array<juce::File> f, std::function<void (bridge::ScanResult)> done)
-            : juce::Thread ("PocketDAW plug-in scan"), engine (e), runtime (std::move (r)), folders (std::move (f)), onDone (std::move (done)) {}
+        ScanThread (te::Engine& e, std::vector<ScanJob> j, std::function<void (bridge::ScanResult)> done)
+            : juce::Thread ("PocketDAW plug-in scan"), engine (e), jobs (std::move (j)), onDone (std::move (done)) {}
 
         void run() override
         {
             bridge::ScanResult total;
-            for (const auto& folder : folders)
-            {
-                if (threadShouldExit())
-                    break;
-                if (! folder.exists())
-                    continue;
-                auto r = bridge::scan (engine, runtime, folder);
-                total.found.addArray (r.found);
-                total.failed.addArray (r.failed);
-            }
+            for (const auto& job : jobs)
+                for (const auto& folder : job.folders)
+                {
+                    if (threadShouldExit())
+                        break;
+                    if (! folder.exists())
+                        continue;
+                    auto r = bridge::scan (engine, job.runtime, folder);
+                    total.found.addArray (r.found);
+                    total.failed.addArray (r.failed);
+                }
             juce::MessageManager::callAsync ([done = onDone, total] { done (total); });
         }
 
         te::Engine& engine;
-        bridge::Runtime runtime;
-        juce::Array<juce::File> folders;
+        std::vector<ScanJob> jobs;
         std::function<void (bridge::ScanResult)> onDone;
     };
 

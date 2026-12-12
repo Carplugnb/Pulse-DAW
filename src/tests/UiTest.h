@@ -553,6 +553,57 @@ inline int runUiTest (const juce::File& outDir)
                         check (std::abs (knob->getValue() - before) > 1.0e-6,
                                "dragging a Vial knob through the window input path changes it (" + knob->getName() + " " + juce::String (before) + " -> "
                                    + juce::String (knob->getValue()) + ")");
+
+                        // #64: Vial은 하위 부품을 실제 화소 단위로 배치하고 그 화소로 그린다. 화면 배율이 1이 아니면
+                        // (안드로이드는 늘 2~3배, 여기서는 칸을 줄여 0.6배) JUCE가 보는 위치와 그려진 위치가 어긋난다.
+                        // 그려진 노브 자리를 눌러 그 노브가 움직여야 한다.
+                        auto* gl = touchdiag::glComponentIn (holder->editor());
+                        check (gl != nullptr, "found Vial's OpenGL interface");
+                        if (gl != nullptr)
+                        {
+                            const auto oldBounds = holder->getBounds();
+                            holder->setBounds (oldBounds.withSize (210, 123)); // 최소 350×205보다 작게 → 0.6배로 줄여 보임
+                            holder->fitNow();
+                            pump (1500); // 배율이 바뀐 것을 Vial이 알아채고 다시 배치할 때까지
+                            const auto drawnCentre = [&]
+                            {
+                                // Vial이 그리는 자리: GL 부품까지 위치를 더한 화소 좌표 ÷ 화소 배율
+                                juce::Point<int> p;
+                                for (auto* c = (juce::Component*) knob; c != nullptr && c != gl; c = c->getParentComponent())
+                                    p += c->getPosition();
+                                const auto scale = touchdiag::pixelScaleLikeVial (*gl);
+                                const auto local = (p.toFloat() + knob->getLocalBounds().getCentre().toFloat()) / scale;
+                                return gl->localPointToGlobal (local);
+                            }();
+                            const auto before2 = knob->getValue();
+                            const auto at = peer->globalToLocal (drawnCentre);
+                            touchdiag::Logger log (*holder, holder->editor(), true); // 안드로이드에서 쓰는 진단 줄을 여기서도 만들어 본다
+                            const auto dir2 = before2 > knob->getMinimum() + 1.0e-3 ? 10.0f : -10.0f;
+                            send (at, true);
+                            for (int i = 1; i <= 8; ++i)
+                                send (at.translated (0.0f, dir2 * (float) i), true);
+                            send (at.translated (0.0f, dir2 * 8.0f), false);
+                            check (std::abs (knob->getValue() - before2) > 1.0e-6,
+                                   "touching where a Vial knob is drawn moves that knob at 0.6x (scale "
+                                       + juce::String (touchdiag::pixelScaleLikeVial (*gl), 2) + ", " + juce::String (before2) + " -> " + juce::String (knob->getValue()) + ")");
+                            check (log.lineCount() >= 3 && log.lastLine().startsWith ("up mouse#0") && log.lastLine().contains (" | hit=")
+                                       && log.lastLine().contains (" | drawn@") && log.lastLine().contains ("vialScale="),
+                                   "touch diagnostics write one line per event with hit and drawn parts (" + log.lastLine().substring (0, 160) + ")");
+                            {
+                                // 그려진 노브 가운데에서: JUCE가 고르는 부품 = Vial이 그 자리에 그린 부품 (또는 그것을 품은 부품,
+                                // 클릭을 받지 않는 장식은 JUCE가 건너뛰므로)
+                                auto& ed = holder->editor();
+                                auto* hit = ed.getComponentAt (ed.getLocalPoint (nullptr, drawnCentre).roundToInt());
+                                const auto px = (gl->getLocalPoint (nullptr, drawnCentre) * touchdiag::pixelScaleLikeVial (*gl)).roundToInt();
+                                auto* drawn = touchdiag::drawnComponentAt (*gl, px);
+                                check (hit != nullptr && drawn != nullptr && (hit == drawn || hit->isParentOf (drawn)),
+                                       "the part JUCE hits is the part Vial draws there (hit " + touchdiag::describe (hit).upToFirstOccurrenceOf (" b=", false, false)
+                                           + ", drawn " + touchdiag::describe (drawn).upToFirstOccurrenceOf (" b=", false, false) + ")");
+                            }
+                            holder->setBounds (oldBounds);
+                            holder->fitNow();
+                            pump (300);
+                        }
                     }
                 }
                #endif

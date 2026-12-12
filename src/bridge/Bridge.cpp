@@ -1,6 +1,8 @@
 #include "Bridge.h"
+#include "../../bridge/NetFrames.h"
 
 #include <thread>
+#include <array>
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
  #include <immintrin.h>
 #endif
@@ -50,6 +52,32 @@ juce::StringArray Runtime::command (const juce::StringArray& hostArgs) const
     c.add (hostExecutable.getFullPathName());
     c.addArray (hostArgs);
     return c;
+}
+
+juce::StringArray Runtime::programCommand (const juce::StringArray& programAndArgs) const
+{
+    juce::StringArray c;
+    if (! env.isEmpty())
+    {
+       #if JUCE_ANDROID
+        c.add ("/system/bin/env");
+       #else
+        c.add ("/usr/bin/env");
+       #endif
+        c.addArray (env);
+    }
+    c.addArray (launcher);
+    c.addArray (programAndArgs);
+    return c;
+}
+
+juce::File Runtime::winePrefix() const
+{
+    for (const auto& e : env)
+        if (e.startsWith ("WINEPREFIX="))
+            return juce::File (e.fromFirstOccurrenceOf ("=", false, false));
+    const auto fromEnv = juce::SystemStats::getEnvironmentVariable ("WINEPREFIX", {});
+    return fromEnv.isNotEmpty() ? juce::File (fromEnv) : juce::File ("~/.wine");
 }
 
 juce::File executableFolder()
@@ -105,6 +133,9 @@ std::vector<Runtime> findRuntimes()
         r.pluginFolders.add (juce::File ("~/.vst3"));
         r.pluginFolders.add (juce::File ("/usr/lib/vst3"));
         r.pluginFolders.add (juce::File ("/usr/local/lib/vst3"));
+        r.pluginFolders.add (juce::File ("~/.lv2"));
+        r.pluginFolders.add (juce::File ("/usr/lib/lv2"));
+        r.pluginFolders.add (juce::File ("/usr/local/lib/lv2"));
        #endif
         if (auto f = envFile ("POCKETDAW_BRIDGE_HOST"); f != juce::File())
             r.hostExecutable = f;
@@ -130,13 +161,16 @@ std::vector<Runtime> findRuntimes()
 
         const auto prefix = juce::SystemStats::getEnvironmentVariable ("WINEPREFIX", juce::File ("~/.wine").getFullPathName());
         r.pluginFolders.add (juce::File (prefix).getChildFile ("drive_c/Program Files/Common Files/VST3"));
+        r.pluginFolders.add (juce::File (prefix).getChildFile ("drive_c/Program Files/Common Files/LV2"));
 
         if (! wine.existsAsFile())
             r.problem = u8 ("Wine이 설치되어 있지 않아요");
-        else if (! r.hostExecutable.existsAsFile())
-            r.problem = u8 ("Windows용 브리지(PocketDAWBridge.exe)가 없어요");
         else
-            r.launcher.add (wine.getFullPathName());
+        {
+            r.launcher.add (wine.getFullPathName()); // 설치 프로그램은 호스트 없이도 돌릴 수 있다
+            if (! r.hostExecutable.existsAsFile())
+                r.problem = u8 ("Windows용 브리지(PocketDAWBridge.exe)가 없어요");
+        }
         list.push_back (r);
     }
    #endif
@@ -167,9 +201,30 @@ std::vector<Runtime> findRuntimes()
     juce::ignoreUnused (haveWindowsRuntime);
    #endif
 
-    // 플러그인 추가 화면으로 받아 둔 플러그인도 늘 검사한다
+    // PC 브리지 (설정에서 짝지은 PC)
+    if (const auto pc = loadPcConfig(); pc.isSet())
+    {
+        Runtime r;
+        r.id = "pc";
+        r.name = u8 ("PC 브리지 (") + (pc.name.isNotEmpty() ? pc.name : pc.host) + ")";
+        r.remoteHost = pc.host;
+        r.remotePort = pc.port;
+        r.remoteCode = pc.code;
+        r.remoteLatencyMs = pc.latencyMs;
+        list.push_back (r);
+    }
+
+    // 플러그인 추가 화면으로 받아 둔 플러그인과 설치 프로그램으로 설치한 플러그인도 늘 검사한다 (PC 브리지는 PC가 검사)
+    const auto installedLocations = rememberedPluginLocations();
     for (auto& r : list)
+    {
+        if (r.isRemote())
+            continue;
         r.pluginFolders.addIfNotAlreadyThere (userPluginsFolder (r.windowsPaths));
+        if (r.windowsPaths)
+            for (const auto& f : installedLocations)
+                r.pluginFolders.addIfNotAlreadyThere (f);
+    }
 
     return list;
 }
@@ -188,6 +243,59 @@ juce::File nativeLibraryFolder()
     }
    #endif
     return executableFolder();
+}
+
+std::optional<Runtime> windowsProgramRunner()
+{
+    std::optional<Runtime> fallback;
+    for (const auto& r : findRuntimes())
+    {
+        if (! r.windowsPaths || r.launcher.isEmpty())
+            continue;
+        if (r.isAvailable())
+            return r;
+        if (! fallback)
+            fallback = r; // 호스트는 없어도 Wine은 있다
+    }
+    return fallback;
+}
+
+static juce::File pluginLocationsFile()
+{
+    return userPluginsFolder (true).getParentDirectory().getChildFile ("installed-locations.txt");
+}
+
+juce::Array<juce::File> rememberedPluginLocations()
+{
+    juce::Array<juce::File> out;
+    juce::StringArray lines;
+    pluginLocationsFile().readLines (lines);
+    for (const auto& l : lines)
+        if (l.trim().isNotEmpty() && juce::File::isAbsolutePath (l.trim()) && juce::File (l.trim()).exists())
+            out.addIfNotAlreadyThere (juce::File (l.trim()));
+    return out;
+}
+
+void rememberPluginLocations (const juce::Array<juce::File>& files)
+{
+    auto all = rememberedPluginLocations();
+    for (const auto& f : files)
+        all.addIfNotAlreadyThere (f);
+    juce::StringArray lines;
+    for (const auto& f : all)
+        lines.add (f.getFullPathName());
+    pluginLocationsFile().getParentDirectory().createDirectory();
+    pluginLocationsFile().replaceWithText (lines.joinIntoString ("\n") + "\n");
+}
+
+void forgetPluginLocation (const juce::File& f)
+{
+    auto all = rememberedPluginLocations();
+    all.removeAllInstancesOf (f);
+    juce::StringArray lines;
+    for (const auto& x : all)
+        lines.add (x.getFullPathName());
+    pluginLocationsFile().replaceWithText (lines.joinIntoString ("\n") + (lines.isEmpty() ? "" : "\n"));
 }
 
 juce::File userPluginsFolder (bool windows)
@@ -450,8 +558,8 @@ static juce::PluginDescription toBridged (juce::PluginDescription d, const Runti
 
 static juce::PluginDescription toHost (juce::PluginDescription d, const Runtime& r, const juce::File& file)
 {
-    // 원래 형식: .vst3 → VST3, 그 밖(.dll·.so) → VST2 (호스트 JUCE의 이름은 "VST")
-    d.pluginFormatName = file.hasFileExtension ("vst3") ? "VST3" : "VST";
+    // 원래 형식: .vst3 → VST3, .lv2 → LV2 (호스트가 묶음을 읽고 이름으로 고른다), 그 밖(.dll·.so) → VST2 (JUCE 이름 "VST")
+    d.pluginFormatName = file.hasFileExtension ("vst3") ? "VST3" : file.hasFileExtension ("lv2") ? "LV2" : "VST";
     d.fileOrIdentifier = r.toHostPath (file);
     return d;
 }
@@ -504,18 +612,22 @@ ScanResult scan (te::Engine& engine, const Runtime& r, const juce::File& target,
         return result;
     }
 
-    // VST3 (.vst3 파일·묶음)와 VST2 (Windows .dll / 이 기기 .so, 브리지 호스트가 FST 헤더로 연다)
+    // VST3 (.vst3 파일·묶음), VST2 (Windows .dll / 이 기기 .so, 브리지 호스트가 FST 헤더로 연다), LV2 (.lv2 묶음)
     const auto vst2Ext = r.windowsPaths ? juce::String ("dll") : juce::String ("so");
     juce::Array<juce::File> plugins;
-    if (target.hasFileExtension ("vst3") || target.hasFileExtension (vst2Ext))
+    if (target.hasFileExtension ("vst3") || target.hasFileExtension ("lv2") || target.hasFileExtension (vst2Ext))
         plugins.add (target);
     else
-        for (const auto& entry : juce::RangedDirectoryIterator (target, true, "*.vst3;*." + vst2Ext,
+        for (const auto& entry : juce::RangedDirectoryIterator (target, true, "*.vst3;*.lv2;*." + vst2Ext,
                                                                 juce::File::findFilesAndDirectories | juce::File::ignoreHiddenFiles))
         {
             // 묶음(폴더) 안의 .vst3·.so·.dll은 다시 세지 않는다.
             const auto f = entry.getFile();
-            if (f.getFullPathName().containsIgnoreCase (".vst3" + juce::String (juce::File::getSeparatorChar())) || f.getParentDirectory().getFullPathName().containsIgnoreCase (".vst3"))
+            const auto sep = juce::String (juce::File::getSeparatorChar());
+            if (f.getFullPathName().containsIgnoreCase (".vst3" + sep) || f.getParentDirectory().getFullPathName().containsIgnoreCase (".vst3")
+                || f.getFullPathName().containsIgnoreCase (".lv2" + sep))
+                continue;
+            if (f.hasFileExtension ("lv2") && ! f.isDirectory())
                 continue;
             if (f.hasFileExtension (vst2Ext) && f.isDirectory())
                 continue;
@@ -580,6 +692,7 @@ public:
             child_.kill();
 
         server_.stop();
+        audio_.reset();
         link_.reset();
         shm_.reset();
         shmFile_.deleteFile();
@@ -625,6 +738,51 @@ public:
         p->hostShmPath_ = r.toHostPath (p->shmFile_);
         return p;
     }
+
+    /** 네트워크로 붙는다 (PC 브리지). waitHello면 호스트의 hello까지 기다린다 (서버 연결은 hello가 없다). */
+    static std::unique_ptr<Process> connect (const juce::String& host, int port, bool waitHello, juce::String& error, int timeoutMs = 8000)
+    {
+        std::unique_ptr<Process> p (new Process());
+        p->remote_ = true;
+        {
+            const juce::ScopedLock sl (p->linkLock_);
+            p->link_ = std::make_unique<Link> (*p);
+        }
+        if (! p->link_->connectToSocket (host, port, timeoutMs))
+        {
+            error = u8 ("PC에 연결하지 못했어요 (") + host + ":" + juce::String (port) + ")";
+            return {};
+        }
+        if (! waitHello)
+        {
+            p->alive_ = true;
+            return p;
+        }
+        if (! p->helloReceived_.wait (timeoutMs))
+        {
+            error = u8 ("PC의 플러그인 호스트가 응답하지 않아요");
+            return {};
+        }
+        return p;
+    }
+
+    bool isRemote() const { return remote_; }
+
+    /** PC 브리지 오디오 연결: 붙고 토큰을 보낸다. 응답 프레임은 onAudio로 (연결 스레드에서). */
+    bool connectAudio (const juce::String& host, int port, const juce::String& token)
+    {
+        audio_ = std::make_unique<AudioLink> (*this);
+        if (! audio_->connectToSocket (host, port, 8000))
+        {
+            audio_.reset();
+            return false;
+        }
+        return audio_->sendMessage (juce::MemoryBlock (token.toRawUTF8(), token.getNumBytesAsUTF8()));
+    }
+
+    bool sendAudio (const juce::MemoryBlock& frame) { return audio_ != nullptr && audio_->isConnected() && audio_->sendMessage (frame); }
+
+    std::function<void (const juce::MemoryBlock&)> onAudio;
 
     pdbridge::SharedBlock* shared() const { return shm_ != nullptr ? static_cast<pdbridge::SharedBlock*> (shm_->getData()) : nullptr; }
     juce::String hostShmPath() const { return hostShmPath_; }
@@ -692,6 +850,20 @@ private:
             owner.received (juce::ValueTree::readFromData (m.getData(), m.getSize()));
         }
 
+        Process& owner;
+    };
+
+    struct AudioLink : public juce::InterprocessConnection
+    {
+        explicit AudioLink (Process& o) : juce::InterprocessConnection (false, pdbridge::connectionMagic), owner (o) {}
+        ~AudioLink() override { disconnect(); }
+        void connectionMade() override {}
+        void connectionLost() override {}
+        void messageReceived (const juce::MemoryBlock& m) override
+        {
+            if (owner.onAudio)
+                owner.onAudio (m);
+        }
         Process& owner;
     };
 
@@ -776,6 +948,8 @@ private:
     }
 
     juce::ChildProcess child_;
+    bool remote_ = false;
+    std::unique_ptr<AudioLink> audio_;
     Server server_ { *this };
     juce::CriticalSection linkLock_;
     std::unique_ptr<Link> link_;
@@ -788,6 +962,232 @@ private:
     juce::CriticalSection pendingLock_;
     std::map<int, std::shared_ptr<Pending>> pending_;
     int nextId_ = 0;
+};
+
+//==============================================================================
+// PC 브리지
+static juce::File pcConfigFile()
+{
+    return userPluginsFolder (true).getParentDirectory().getChildFile ("pc-bridge.json");
+}
+
+PcConfig loadPcConfig()
+{
+    PcConfig c;
+    const auto v = juce::JSON::parse (pcConfigFile());
+    c.host = v["host"].toString();
+    c.port = (int) v["port"];
+    c.code = v["code"].toString();
+    c.name = v["name"].toString();
+    if (v.hasProperty ("latencyMs"))
+        c.latencyMs = juce::jlimit (5, 500, (int) v["latencyMs"]);
+    return c;
+}
+
+void savePcConfig (const PcConfig& c)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("host", c.host);
+    o->setProperty ("port", c.port);
+    o->setProperty ("code", c.code);
+    o->setProperty ("name", c.name);
+    o->setProperty ("latencyMs", c.latencyMs);
+    pcConfigFile().getParentDirectory().createDirectory();
+    pcConfigFile().replaceWithText (juce::JSON::toString (juce::var (o)));
+}
+
+juce::StringArray discoverPcs (int timeoutMs)
+{
+    juce::StringArray found;
+    juce::DatagramSocket socket (true);
+    if (! socket.bindToPort (0))
+        return found;
+    const auto query = juce::String (pdbridge::net::discoveryQuery);
+    socket.write ("255.255.255.255", pdbridge::net::discoveryPort, query.toRawUTF8(), (int) query.getNumBytesAsUTF8());
+    socket.write ("127.0.0.1", pdbridge::net::discoveryPort, query.toRawUTF8(), (int) query.getNumBytesAsUTF8());
+    const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
+    char buf[512];
+    while (juce::Time::getMillisecondCounter() < end)
+    {
+        if (socket.waitUntilReady (true, 100) <= 0)
+            continue;
+        juce::String sender;
+        int senderPort = 0;
+        const auto n = socket.read (buf, (int) sizeof (buf) - 1, false, sender, senderPort);
+        if (n <= 0)
+            continue;
+        buf[n] = 0;
+        const auto parts = juce::StringArray::fromTokens (juce::String::fromUTF8 (buf), "|", {});
+        if (parts.size() >= 3 && parts[0] == pdbridge::net::discoveryAnswer)
+            found.addIfNotAlreadyThere (parts[1] + "|" + sender + "|" + parts[2]);
+    }
+    return found;
+}
+
+static std::unique_ptr<Process> pcServerConnection (const PcConfig& c, juce::String& name, juce::String& error)
+{
+    auto p = Process::connect (c.host, c.port, false, error);
+    if (p == nullptr)
+        return {};
+    juce::ValueTree hello (pdbridge::net::msg::hello);
+    hello.setProperty ("code", c.code, nullptr);
+    const auto r = p->request (hello, 8000);
+    if (! r.isValid())
+    {
+        error = u8 ("PC가 응답하지 않아요");
+        return {};
+    }
+    if (! (bool) r["ok"])
+    {
+        error = r["error"].toString() == "wrong code" ? u8 ("짝짓기 코드가 맞지 않아요 (PC 창의 6자리)") : r["error"].toString();
+        return {};
+    }
+    name = r["name"].toString();
+    return p;
+}
+
+bool pcHello (const PcConfig& c, juce::String& name, juce::String& error)
+{
+    return pcServerConnection (c, name, error) != nullptr;
+}
+
+static juce::String makePcIdentifier (const juce::String& format, const juce::String& pcIdentifier)
+{
+    return "bridge:pc|" + format + "|" + pcIdentifier;
+}
+
+bool parsePcIdentifier (const juce::String& id, juce::String& format, juce::String& pcIdentifier)
+{
+    if (! id.startsWith ("bridge:pc|"))
+        return false;
+    const auto rest = id.fromFirstOccurrenceOf ("bridge:pc|", false, false);
+    format = rest.upToFirstOccurrenceOf ("|", false, false);
+    pcIdentifier = rest.fromFirstOccurrenceOf ("|", false, false);
+    return format.isNotEmpty() && pcIdentifier.isNotEmpty();
+}
+
+juce::Array<juce::PluginDescription> pcList (const PcConfig& c, bool& scanning, juce::String& error)
+{
+    juce::Array<juce::PluginDescription> out;
+    juce::String name;
+    auto p = pcServerConnection (c, name, error);
+    if (p == nullptr)
+        return out;
+    const auto r = p->request (juce::ValueTree (pdbridge::net::msg::list), 15000);
+    if (! r.isValid() || ! (bool) r["ok"])
+    {
+        error = r.isValid() ? r["error"].toString() : u8 ("PC가 목록을 주지 않았어요");
+        return out;
+    }
+    scanning = (bool) r["scanning"];
+    if (auto xml = juce::parseXML (r["xml"].toString()))
+        for (auto* e : xml->getChildIterator())
+        {
+            juce::PluginDescription d;
+            if (! d.loadFromXml (*e))
+                continue;
+            d.fileOrIdentifier = makePcIdentifier (d.pluginFormatName, d.fileOrIdentifier);
+            d.pluginFormatName = formatName;
+            d.manufacturerName = d.manufacturerName.isNotEmpty() ? d.manufacturerName : name;
+            out.add (d);
+        }
+    return out;
+}
+
+int registerPcPlugins (te::Engine& engine, const juce::Array<juce::PluginDescription>& plugins)
+{
+    auto& list = engine.getPluginManager().knownPluginList;
+    for (const auto& existing : list.getTypes())
+        if (existing.fileOrIdentifier.startsWith ("bridge:pc|"))
+            list.removeType (existing);
+    for (const auto& d : plugins)
+        list.addType (d);
+    return plugins.size();
+}
+
+//==============================================================================
+/** PC 브리지의 오디오: 블록을 보내고, 응답은 정해진 만큼 늦게 꺼내 쓴다 (Wi-Fi 흔들림 흡수). */
+struct BridgedInstance::Remote
+{
+    static constexpr int capacity = 1 << 18;          // 표본 (48kHz에서 5초)
+    static constexpr int seqSlots = 4096;
+
+    explicit Remote (int outputs) : numOutputs (outputs)
+    {
+        audio.setSize (juce::jmax (1, outputs), capacity);
+        audio.clear();
+        for (auto& s : stamps)
+            s.store (-1);
+        for (auto& p : positions)
+            p.store (-1);
+        request = std::make_unique<pdbridge::SharedBlock>();
+        std::memset ((void*) request.get(), 0, sizeof (pdbridge::SharedBlock));
+    }
+
+    void reset()
+    {
+        for (auto& s : stamps)
+            s.store (-1, std::memory_order_relaxed);
+        for (auto& p : positions)
+            p.store (-1, std::memory_order_relaxed);
+        seq = 0;
+        writePos = 0;
+    }
+
+    /** 응답 프레임 (연결 스레드) */
+    void received (const juce::MemoryBlock& data)
+    {
+        pdbridge::net::ResponseHeader h;
+        const float* samples = nullptr;
+        if (! pdbridge::net::readResponse (data, h, midiScratch, samples))
+            return;
+        const auto pos = positions[h.seq % seqSlots].load (std::memory_order_acquire);
+        if (pos < 0)
+            return;
+        for (int i = 0; i < h.numSamples; ++i)
+        {
+            const auto idx = (int) ((pos + i) & (capacity - 1));
+            for (int c = 0; c < numOutputs; ++c)
+                audio.setSample (c, idx, (c < h.numOutputs && h.processed) ? samples[(size_t) c * (size_t) h.numSamples + (size_t) i] : 0.0f);
+            stamps[(size_t) idx].store (pos + i, std::memory_order_release);
+        }
+    }
+
+    /** 표본 at부터 num개가 다 왔는지 */
+    bool has (juce::int64 at, int num) const
+    {
+        if (at + num <= 0)
+            return true;
+        const auto last = at + num - 1;
+        return stamps[(size_t) (last & (capacity - 1))].load (std::memory_order_acquire) == last;
+    }
+
+    /** 늦게 꺼내 쓴다. 아직 안 온 곳은 0 (늦음). */
+    bool read (juce::AudioBuffer<float>& buffer, int start, int num, juce::int64 at)
+    {
+        bool complete = true;
+        for (int i = 0; i < num; ++i)
+        {
+            const auto p = at + i;
+            const auto idx = (int) (p & (capacity - 1));
+            const auto ok = p >= 0 && stamps[(size_t) idx].load (std::memory_order_acquire) == p;
+            complete = complete && (ok || p < 0);
+            for (int c = 0; c < buffer.getNumChannels(); ++c)
+                buffer.setSample (c, start + i, ok && c < numOutputs ? audio.getSample (c, idx) : 0.0f);
+        }
+        return complete;
+    }
+
+    int numOutputs;
+    juce::AudioBuffer<float> audio;
+    std::array<std::atomic<juce::int64>, capacity> stamps;
+    std::array<std::atomic<juce::int64>, seqSlots> positions;
+    std::unique_ptr<pdbridge::SharedBlock> request;
+    std::vector<pdbridge::MidiEvent> midiScratch;
+    juce::MemoryOutputStream frame;
+    std::uint32_t seq = 0;
+    juce::int64 writePos = 0;
+    int delaySamples = 0, latencyMs = 40, pluginLatency = 0;
 };
 
 //==============================================================================
@@ -860,6 +1260,66 @@ juce::AudioProcessor::BusesProperties BridgedInstance::busesFor (int numInputs, 
 std::unique_ptr<BridgedInstance> BridgedInstance::create (const Runtime& r, const juce::PluginDescription& bridgedDesc,
                                                           double sampleRate, int blockSize, juce::String& error)
 {
+    // PC 브리지: 서버에 호스트를 하나 띄워 달라고 하고, 그 호스트에 붙는다
+    if (r.isRemote())
+    {
+        juce::String format, pcId, pcName;
+        if (! parsePcIdentifier (bridgedDesc.fileOrIdentifier, format, pcId))
+        {
+            error = "bad PC bridge identifier";
+            return {};
+        }
+        PcConfig cfg;
+        cfg.host = r.remoteHost;
+        cfg.port = r.remotePort;
+        cfg.code = r.remoteCode;
+        auto server = pcServerConnection (cfg, pcName, error);
+        if (server == nullptr)
+            return {};
+        const auto spawned = server->request (juce::ValueTree (pdbridge::net::msg::spawn), 20000);
+        if (! spawned.isValid() || ! (bool) spawned["ok"])
+        {
+            error = spawned.isValid() ? spawned["error"].toString() : u8 ("PC가 플러그인 호스트를 띄우지 못했어요");
+            return {};
+        }
+        auto process = Process::connect (r.remoteHost, (int) spawned["port"], true, error);
+        if (process == nullptr)
+            return {};
+        const auto token = spawned["token"].toString();
+
+        auto pcDesc = bridgedDesc;
+        pcDesc.pluginFormatName = format;
+        pcDesc.fileOrIdentifier = pcId;
+        juce::ValueTree load (pdbridge::msg::load);
+        load.setProperty ("net", true, nullptr);
+        load.setProperty ("token", token, nullptr);
+        load.setProperty ("description", pcDesc.createXml()->toString(), nullptr);
+        load.setProperty ("sampleRate", sampleRate > 0 ? sampleRate : 44100.0, nullptr);
+        load.setProperty ("blockSize", blockSize > 0 ? blockSize : 512, nullptr);
+        const auto info = process->request (load, 120000);
+        if (! info.isValid() || ! (bool) info["ok"])
+        {
+            error = info.isValid() ? info["error"].toString() : u8 ("PC에서 플러그인을 여는 중에 응답이 없었어요");
+            return {};
+        }
+        if (! process->connectAudio (r.remoteHost, (int) info["audioPort"], token))
+        {
+            error = u8 ("PC 오디오 연결을 열지 못했어요");
+            return {};
+        }
+
+        std::unique_ptr<BridgedInstance> inst (new BridgedInstance (std::move (process), bridgedDesc, info));
+        inst->remote_ = std::make_unique<Remote> (inst->numOutputs_);
+        inst->remote_->latencyMs = r.remoteLatencyMs;
+        inst->remote_->pluginLatency = (int) info["latency"];
+        // 지연 버퍼만큼을 처음부터 플러그인 지연으로 알린다 (준비할 때 샘플레이트에 맞춰 다시 잰다)
+        inst->remote_->delaySamples = juce::roundToInt (r.remoteLatencyMs * (sampleRate > 0 ? sampleRate : 44100.0) / 1000.0);
+        inst->setLatencySamples (inst->remote_->pluginLatency + inst->remote_->delaySamples);
+        auto* remote = inst->remote_.get();
+        inst->process_->onAudio = [remote] (const juce::MemoryBlock& m) { remote->received (m); };
+        return inst;
+    }
+
     juce::String runtimeId;
     juce::File file;
     if (! parseIdentifier (bridgedDesc.fileOrIdentifier, runtimeId, file))
@@ -917,8 +1377,12 @@ BridgedInstance::BridgedInstance (std::unique_ptr<Process> p, const juce::Plugin
 BridgedInstance::~BridgedInstance()
 {
     if (process_ != nullptr)
+    {
         process_->onNotification = nullptr;
+        process_->onAudio = nullptr;
+    }
     process_.reset();
+    remote_.reset();
 }
 
 bool BridgedInstance::isAlive() const { return process_ != nullptr && process_->isAlive(); }
@@ -1047,8 +1511,17 @@ void BridgedInstance::prepareToPlay (double sampleRate, int blockSize)
     const auto r = process_->request (q, 20000);
     if (r.isValid() && (bool) r["ok"])
     {
-        if ((int) r["latency"] != getLatencySamples())
-            setLatencySamples ((int) r["latency"]);
+        auto latency = (int) r["latency"];
+        if (remote_ != nullptr)
+        {
+            // PC 브리지: 응답을 이만큼 늦게 쓴다. DAW가 지연을 맞춰 준다.
+            remote_->reset();
+            remote_->pluginLatency = latency;
+            remote_->delaySamples = juce::roundToInt (remote_->latencyMs * sampleRate / 1000.0);
+            latency += remote_->delaySamples;
+        }
+        if (latency != getLatencySamples())
+            setLatencySamples (latency);
         prepared_ = true;
     }
 }
@@ -1071,6 +1544,12 @@ void BridgedInstance::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         return;
     }
 
+    if (remote_ != nullptr)
+    {
+        processRemote (buffer, midi);
+        return;
+    }
+
     juce::MidiBuffer out;
     for (int start = 0; start < total; start += pdbridge::maxBlockSize)
     {
@@ -1083,6 +1562,93 @@ void BridgedInstance::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     }
 
     midi.swapWith (out);
+}
+
+void BridgedInstance::fillRequest (pdbridge::SharedBlock& s, const juce::AudioBuffer<float>& buffer, int start, int num, const juce::MidiBuffer& in)
+{
+    const auto numIn = juce::jmin (numInputs_, buffer.getNumChannels(), pdbridge::maxChannels);
+    s.numSamples = num;
+    s.numInputChannels = numIn;
+    s.numOutputChannels = numOutputs_;
+    s.nonRealtime = isNonRealtime() ? 1 : 0;
+    for (int c = 0; c < numIn; ++c)
+        std::memcpy (s.audio[c], buffer.getReadPointer (c, start), sizeof (float) * (size_t) num);
+
+    int numMidi = 0;
+    for (const auto meta : in)
+    {
+        if (meta.samplePosition < start || meta.samplePosition >= start + num || meta.numBytes > 3)
+            continue;
+        if (numMidi >= pdbridge::maxMidiEvents)
+            break;
+        auto& e = s.midiIn[numMidi++];
+        e.sampleOffset = meta.samplePosition - start;
+        e.size = (std::uint8_t) meta.numBytes;
+        std::memcpy (e.data, meta.data, (size_t) meta.numBytes);
+    }
+    s.numMidiIn = numMidi;
+
+    {
+        int n = 0;
+        const auto scope = paramFifo_.read (juce::jmin (paramFifo_.getNumReady(), pdbridge::maxParamChanges));
+        for (int i = 0; i < scope.blockSize1; ++i)
+            s.paramChanges[n++] = paramQueue_[(size_t) (scope.startIndex1 + i)];
+        for (int i = 0; i < scope.blockSize2; ++i)
+            s.paramChanges[n++] = paramQueue_[(size_t) (scope.startIndex2 + i)];
+        s.numParamChanges = n;
+    }
+
+    s.hasPosition = 0;
+    if (auto* head = getPlayHead())
+    {
+        if (auto pos = head->getPosition())
+        {
+            s.hasPosition = 1;
+            s.isPlaying = pos->getIsPlaying() ? 1 : 0;
+            s.isLooping = pos->getIsLooping() ? 1 : 0;
+            s.bpm = pos->getBpm().orFallback (120.0);
+            s.ppqPosition = pos->getPpqPosition().orFallback (0.0);
+            s.ppqLastBarStart = pos->getPpqPositionOfLastBarStart().orFallback (0.0);
+            s.timeInSeconds = pos->getTimeInSeconds().orFallback (0.0);
+            s.timeInSamples = pos->getTimeInSamples().orFallback (0);
+            const auto sig = pos->getTimeSignature().orFallback (juce::AudioPlayHead::TimeSignature {});
+            s.timeSigNumerator = sig.numerator;
+            s.timeSigDenominator = sig.denominator;
+        }
+    }
+
+}
+
+void BridgedInstance::processRemote (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    auto& r = *remote_;
+    const auto total = buffer.getNumSamples();
+    for (int start = 0; start < total; start += pdbridge::maxBlockSize)
+    {
+        const auto num = juce::jmin (pdbridge::maxBlockSize, total - start);
+        fillRequest (*r.request, buffer, start, num, midi);
+
+        const auto seq = ++r.seq;
+        const auto pos = r.writePos;
+        r.writePos += num;
+        r.positions[seq % Remote::seqSlots].store (pos, std::memory_order_release);
+        r.frame.reset();
+        pdbridge::net::writeRequest (r.frame, seq, *r.request);
+        if (! process_->sendAudio (r.frame.getMemoryBlock()))
+            ++lateBlocks_;
+
+        // 늦게 꺼내기. 내보내기(실시간 아님)는 올 때까지 기다린다.
+        const auto at = pos - r.delaySamples;
+        if (isNonRealtime())
+        {
+            const auto deadline = juce::Time::getMillisecondCounter() + 10000;
+            while (! r.has (at, num) && isAlive() && juce::Time::getMillisecondCounter() < deadline)
+                juce::Thread::sleep (1);
+        }
+        if (! r.read (buffer, start, num, at))
+            ++lateBlocks_;
+    }
+    midi.clear(); // PC 쪽 MIDI 출력은 아직 받지 않는다
 }
 
 bool BridgedInstance::processChunk (juce::AudioBuffer<float>& buffer, int start, int num,
@@ -1099,56 +1665,7 @@ bool BridgedInstance::processChunk (juce::AudioBuffer<float>& buffer, int start,
         return true;
     }
 
-    const auto numIn = juce::jmin (numInputs_, buffer.getNumChannels(), pdbridge::maxChannels);
-    s->numSamples = num;
-    s->numInputChannels = numIn;
-    s->numOutputChannels = numOutputs_;
-    s->nonRealtime = isNonRealtime() ? 1 : 0;
-    for (int c = 0; c < numIn; ++c)
-        std::memcpy (s->audio[c], buffer.getReadPointer (c, start), sizeof (float) * (size_t) num);
-
-    int numMidi = 0;
-    for (const auto meta : in)
-    {
-        if (meta.samplePosition < start || meta.samplePosition >= start + num || meta.numBytes > 3)
-            continue;
-        if (numMidi >= pdbridge::maxMidiEvents)
-            break;
-        auto& e = s->midiIn[numMidi++];
-        e.sampleOffset = meta.samplePosition - start;
-        e.size = (std::uint8_t) meta.numBytes;
-        std::memcpy (e.data, meta.data, (size_t) meta.numBytes);
-    }
-    s->numMidiIn = numMidi;
-
-    {
-        int n = 0;
-        const auto scope = paramFifo_.read (juce::jmin (paramFifo_.getNumReady(), pdbridge::maxParamChanges));
-        for (int i = 0; i < scope.blockSize1; ++i)
-            s->paramChanges[n++] = paramQueue_[(size_t) (scope.startIndex1 + i)];
-        for (int i = 0; i < scope.blockSize2; ++i)
-            s->paramChanges[n++] = paramQueue_[(size_t) (scope.startIndex2 + i)];
-        s->numParamChanges = n;
-    }
-
-    s->hasPosition = 0;
-    if (auto* head = getPlayHead())
-    {
-        if (auto pos = head->getPosition())
-        {
-            s->hasPosition = 1;
-            s->isPlaying = pos->getIsPlaying() ? 1 : 0;
-            s->isLooping = pos->getIsLooping() ? 1 : 0;
-            s->bpm = pos->getBpm().orFallback (120.0);
-            s->ppqPosition = pos->getPpqPosition().orFallback (0.0);
-            s->ppqLastBarStart = pos->getPpqPositionOfLastBarStart().orFallback (0.0);
-            s->timeInSeconds = pos->getTimeInSeconds().orFallback (0.0);
-            s->timeInSamples = pos->getTimeInSamples().orFallback (0);
-            const auto sig = pos->getTimeSignature().orFallback (juce::AudioPlayHead::TimeSignature {});
-            s->timeSigNumerator = sig.numerator;
-            s->timeSigDenominator = sig.denominator;
-        }
-    }
+    fillRequest (*s, buffer, start, num, in);
 
     const auto seq = previous + 1;
     s->requestSeq.store (seq, std::memory_order_release);
@@ -1195,6 +1712,16 @@ bool BridgedInstance::processChunk (juce::AudioBuffer<float>& buffer, int start,
 //==============================================================================
 void BridgeFormat::findAllTypesForFile (juce::OwnedArray<juce::PluginDescription>& results, const juce::String& id)
 {
+    if (id.startsWith ("bridge:pc|"))
+    {
+        bool scanning = false;
+        juce::String error;
+        for (const auto& d : pcList (loadPcConfig(), scanning, error))
+            if (d.fileOrIdentifier == id)
+                results.add (new juce::PluginDescription (d));
+        return;
+    }
+
     juce::String runtimeId;
     juce::File file;
     if (! parseIdentifier (id, runtimeId, file))
@@ -1210,6 +1737,10 @@ void BridgeFormat::findAllTypesForFile (juce::OwnedArray<juce::PluginDescription
 
 juce::String BridgeFormat::getNameOfPluginFromIdentifier (const juce::String& id)
 {
+    juce::String format, pcId;
+    if (parsePcIdentifier (id, format, pcId))
+        return pcId.fromLastOccurrenceOf ("\\", false, false).fromLastOccurrenceOf ("/", false, false).upToLastOccurrenceOf (".", false, false);
+
     juce::String runtimeId;
     juce::File file;
     return parseIdentifier (id, runtimeId, file) ? file.getFileNameWithoutExtension() : id;
@@ -1217,6 +1748,9 @@ juce::String BridgeFormat::getNameOfPluginFromIdentifier (const juce::String& id
 
 bool BridgeFormat::doesPluginStillExist (const juce::PluginDescription& d)
 {
+    if (d.fileOrIdentifier.startsWith ("bridge:pc|"))
+        return loadPcConfig().isSet(); // PC에 있는지는 열 때 안다
+
     juce::String runtimeId;
     juce::File file;
     return parseIdentifier (d.fileOrIdentifier, runtimeId, file) && file.exists();
@@ -1227,7 +1761,9 @@ void BridgeFormat::createPluginInstance (const juce::PluginDescription& d, doubl
 {
     juce::String runtimeId, error;
     juce::File file;
-    if (! parseIdentifier (d.fileOrIdentifier, runtimeId, file))
+    if (d.fileOrIdentifier.startsWith ("bridge:pc|"))
+        runtimeId = "pc";
+    else if (! parseIdentifier (d.fileOrIdentifier, runtimeId, file))
     {
         callback (nullptr, "not a bridged plug-in");
         return;

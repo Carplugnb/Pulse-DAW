@@ -71,11 +71,21 @@ jobs:
           echo "NDK_REV=$REV" >> "$GITHUB_ENV"
 
       - name: Builds/Android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           exec > >(tee -a "$LOG") 2>&1
           mkdir -p ~/.android
-          [ -f ~/.android/debug.keystore ] || keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android \
-            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          # 고정 서명 키 (비밀값 ANDROID_KEYSTORE_B64, 별칭 androiddebugkey · 암호 android): 키가 같아야 덮어 설치·자체 업데이트가 된다.
+          # 비밀값이 없으면 예전처럼 빌드마다 새 키 (덮어 설치 안 됨).
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+            keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey > /dev/null && echo "고정 키로 서명해요"
+          else
+            echo "::warning::ANDROID_KEYSTORE_B64 비밀값이 없어 빌드마다 서명 키가 달라요 (덮어 설치·자체 업데이트 안 됨)"
+            [ -f ~/.android/debug.keystore ] || keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
           PocketDAW/tools/prepare_android.sh "$PWD/build-projucer/extras/Projucer/Projucer_artefacts/Release/Projucer"
 
       - name: APK (Release, arm64-v8a)

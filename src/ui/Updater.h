@@ -1,0 +1,175 @@
+#pragma once
+
+#include <juce_core/juce_core.h>
+#include <optional>
+
+namespace pd
+{
+
+/** 앱 자체 업데이트.
+
+    CI가 Cloudflare R2 버킷(공개 주소 downloadBase)에 APK와 latest.json을 올린다 (내보내는 트래픽 요금이 없다):
+
+        android/latest.json
+        { "version": "0.14.0", "versionCode": 1400, "apk": "https://…/android/PocketDAW-0.14.0-arm64.apk",
+          "size": 53099146, "notes": "…" }
+
+    앱은 켤 때 하루 한 번(또는 설정 → 정보 → 업데이트 확인) 이 파일을 읽고, 새 버전이면 APK를 받아
+    안드로이드 PackageInstaller로 설치한다 (안드로이드가 확인 창을 한 번 띄운다). 데스크톱은 릴리스 페이지를 연다.
+    서명 키가 같아야 덮어 설치되므로 CI는 고정 키로 서명한다 (.github/workflows/android.yml). */
+namespace updater
+{
+    // R2 버킷에 붙인 공개 주소. 바꾸면 .github/workflows/android-publish.yml의 DOWNLOAD_BASE도 같이 바꾼다.
+    #define POCKETDAW_DOWNLOAD_BASE "https://pocketdaw.semanti-symptom.org"
+    inline constexpr const char* downloadBase  = POCKETDAW_DOWNLOAD_BASE;
+    inline constexpr const char* latestJsonUrl = POCKETDAW_DOWNLOAD_BASE "/android/latest.json";
+    inline constexpr const char* releasesPage  = POCKETDAW_DOWNLOAD_BASE "/android/latest.json";
+
+    struct Info
+    {
+        juce::String version, apkUrl, notes;
+        int versionCode = 0;
+        juce::int64 size = 0;
+    };
+
+    /** "0.13.0" 꼴을 비교한다 (a가 크면 양수). 숫자가 아닌 꼬리(-beta 등)는 무시. */
+    inline int compareVersions (const juce::String& a, const juce::String& b)
+    {
+        const auto pa = juce::StringArray::fromTokens (a.trim().upToFirstOccurrenceOf ("-", false, false), ".", {});
+        const auto pb = juce::StringArray::fromTokens (b.trim().upToFirstOccurrenceOf ("-", false, false), ".", {});
+        for (int i = 0; i < juce::jmax (pa.size(), pb.size()); ++i)
+        {
+            const auto x = pa[i].getIntValue(), y = pb[i].getIntValue();
+            if (x != y)
+                return x < y ? -1 : 1;
+        }
+        return 0;
+    }
+
+    /** 안드로이드 versionCode: 0.13.2 → 1302 (major·10000 + minor·100 + patch) */
+    inline int versionCodeFor (const juce::String& version)
+    {
+        const auto p = juce::StringArray::fromTokens (version, ".", {});
+        return p[0].getIntValue() * 10000 + p[1].getIntValue() * 100 + p[2].getIntValue();
+    }
+
+    inline std::optional<Info> parse (const juce::String& json, juce::String& error)
+    {
+        const auto v = juce::JSON::parse (json);
+        Info i;
+        i.version = v["version"].toString().trim();
+        i.apkUrl = v["apk"].toString().trim();
+        i.notes = v["notes"].toString();
+        i.versionCode = (int) v["versionCode"];
+        i.size = (juce::int64) v["size"];
+        if (i.version.isEmpty() || ! i.apkUrl.startsWith ("https://"))
+        {
+            error = juce::String::fromUTF8 ("업데이트 정보를 읽지 못했어요");
+            return std::nullopt;
+        }
+        return i;
+    }
+
+    /** latest.json을 받는다 (기다린다: 메시지 스레드가 아닌 곳에서). */
+    inline std::optional<Info> fetch (juce::String& error, int timeoutMs = 15000)
+    {
+        int status = 0;
+        auto in = juce::URL (latestJsonUrl).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                                                   .withConnectionTimeoutMs (timeoutMs)
+                                                                   .withNumRedirectsToFollow (8)
+                                                                   .withStatusCode (&status));
+        if (in == nullptr || (status != 0 && status != 200))
+        {
+            error = juce::String::fromUTF8 ("업데이트 서버에 닿지 못했어요") + (status != 0 ? " (" + juce::String (status) + ")" : juce::String());
+            return std::nullopt;
+        }
+        return parse (in->readEntireStreamAsString(), error);
+    }
+
+    /** 이 앱보다 새 버전인지 */
+    bool isNewer (const Info&);
+
+    /** 받은 APK를 둘 곳 (앱 캐시) */
+    inline juce::File downloadFile()
+    {
+        return juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PocketDAW-update.apk");
+    }
+
+    /** APK를 받는다. progress는 0~1. */
+    inline bool download (const Info& info, const juce::File& dest, const std::function<void (float)>& progress,
+                          const std::function<bool()>& shouldStop, juce::String& error)
+    {
+        int status = 0;
+        auto in = juce::URL (info.apkUrl).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                                                 .withConnectionTimeoutMs (20000)
+                                                                 .withNumRedirectsToFollow (8)
+                                                                 .withStatusCode (&status));
+        if (in == nullptr || (status != 0 && status != 200))
+        {
+            error = juce::String::fromUTF8 ("APK를 받지 못했어요") + (status != 0 ? " (" + juce::String (status) + ")" : juce::String());
+            return false;
+        }
+        const auto total = info.size > 0 ? info.size : in->getTotalLength();
+        dest.deleteFile();
+        {
+            juce::FileOutputStream out (dest);
+            if (! out.openedOk())
+            {
+                error = juce::String::fromUTF8 ("저장할 곳을 열지 못했어요");
+                return false;
+            }
+            juce::HeapBlock<char> buf (1 << 16);
+            juce::int64 done = 0;
+            for (;;)
+            {
+                if (shouldStop && shouldStop())
+                {
+                    error = juce::String::fromUTF8 ("멈췄어요");
+                    return false;
+                }
+                const auto n = in->read (buf.get(), 1 << 16);
+                if (n <= 0)
+                    break;
+                out.write (buf.get(), (size_t) n);
+                done += n;
+                if (progress && total > 0)
+                    progress ((float) juce::jlimit (0.0, 1.0, (double) done / (double) total));
+            }
+        }
+        if (info.size > 0 && dest.getSize() != info.size)
+        {
+            error = juce::String::fromUTF8 ("받은 크기가 맞지 않아요 (") + juce::String (dest.getSize()) + " / " + juce::String (info.size) + ")";
+            dest.deleteFile();
+            return false;
+        }
+        // APK는 zip이다
+        juce::FileInputStream check (dest);
+        char head[2] = {};
+        if (check.read (head, 2) != 2 || head[0] != 'P' || head[1] != 'K')
+        {
+            error = juce::String::fromUTF8 ("받은 파일이 APK가 아니에요");
+            dest.deleteFile();
+            return false;
+        }
+        return true;
+    }
+
+    /** 이 기기에서 설치까지 할 수 있는지 (안드로이드). 데스크톱은 false: 릴리스 페이지를 연다. */
+    bool canInstallHere();
+    /** 다른 앱 설치 허용(출처를 알 수 없는 앱)이 켜져 있는지 (안드로이드 8+) */
+    bool installAllowed();
+    /** 그 설정 화면을 연다 */
+    void openInstallPermissionSettings();
+    /** 설치를 시작한다. ""이면 안드로이드 확인 창이 곧 뜬다. 아니면 오류. */
+    juce::String install (const juce::File& apk);
+    /** 마지막 설치 결과 ("ok", "pending", "error …", 아직 없으면 "") */
+    juce::String lastInstallStatus();
+    /** 최신 버전 정보 열기 (데스크톱) */
+    inline void openReleasesPage() { juce::URL (releasesPage).launchInDefaultBrowser(); }
+
+    /** 하루 한 번 자동 확인할 때인지, 확인한 시각 기록 */
+    bool dueForAutoCheck();
+    void markChecked();
+}
+
+} // namespace pd

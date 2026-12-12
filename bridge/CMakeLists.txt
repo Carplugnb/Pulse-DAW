@@ -41,6 +41,8 @@ target_compile_definitions(PocketDAWBridge PRIVATE
     JUCE_PLUGINHOST_VST3=1
     # VST2(.dll/.so): Steinberg SDK 대신 GPL-3 FST 헤더 (third_party/fst, 역공학 헤더)
     JUCE_PLUGINHOST_VST=1
+    # LV2 (.lv2 묶음): JUCE에 든 lilv로
+    JUCE_PLUGINHOST_LV2=1
     JUCE_APPLICATION_NAME_STRING="PocketDAWBridge"
     JUCE_APPLICATION_VERSION_STRING="0.5.0")
 

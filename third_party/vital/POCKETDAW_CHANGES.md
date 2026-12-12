@@ -33,3 +33,8 @@
   화면 상태가 바뀔 때마다) 텍스처가 지워지는데 이미지를 다시 올리지 않아 글자·이름 칸이 검은 상자로 보였다.
   마지막 이미지를 기억해 두었다가 텍스처가 없으면 다시 올린다.
 - 안드로이드: 화면을 vsync(`setSwapInterval(1)`)로 그린다 (프레임 제한 없이 그리면 발열로 클럭이 내려간다).
+- 화면 배율 (#64): Vital의 JUCE 포크에는 `Component::getPixelScaling()`이 있어, `FullInterface`의 하위 부품 좌표가
+  화소 단위(`getWidth() * display_scale_`)로 다뤄졌다. 기본 JUCE에는 없어서 배율이 1이 아니면(안드로이드는 늘 2~3배,
+  칸에 맞춰 줄여 보일 때도) 누른 자리와 그려진 자리가 어긋나 터치가 엉뚱한 부품으로 갔다.
+  `FullInterface`가 하위 부품마다 `1/display_scale_` 변환을 걸고(`applyPixelScalingToChildren`, `childrenChanged`),
+  하위 좌표를 자기 좌표로 바꿔 팝업을 놓는 다섯 곳은 `toPixels(...)`로 화소로 되돌린다.

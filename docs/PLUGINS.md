@@ -75,6 +75,50 @@ VST3 묶음에 여러 종류가 들어 있으면 이 기기에 가장 빠른 것
 | Linux x86_64 | Box64 + x86_64 glibc로 리눅스용 브리지 호스트 | 있음 | 다음 단계 |
 | macOS (Mach-O) | 없음 | - | 지원 안 함 (받을 때 알려 줌) |
 
+### 설치 프로그램(.exe · .msi)으로 나오는 플러그인
+
+대부분의 Windows 플러그인은 .vst3·.dll이 아니라 설치 프로그램으로 나온다. 플러그인 추가 화면에서 .exe·.msi
+(또는 설치 프로그램만 든 .zip)를 고르면 (`src/bridge/Installer.h`):
+
+1. 머리를 읽어 종류를 알아낸다: Inno Setup, NSIS, MSI, InstallShield, WiX Burn, 7-Zip SFX, zip SFX.
+2. zip SFX처럼 **실행하지 않고 풀 수 있는 것은 푼다** (앱 안 `Plugins/Windows/Installers`).
+3. 나머지는 **Windows 런타임(Wine) 안에서 창 없이 설치한다**. 종류별 조용한 설치 인자:
+   Inno `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`, NSIS `/S`, MSI `msiexec /i … /qn`, InstallShield `/s /v/qn`,
+   WiX Burn `/quiet /norestart`. 모르는 것은 `/S` → `/VERYSILENT` → `/quiet` 차례로.
+4. 설치 앞뒤로 Wine의 C: 드라이브를 비교해 새로 생기거나 바뀐 플러그인(.vst3, .lv2, `VSTPluginMain`을 내보내는 .dll)만 고른다
+   (플러그인이 아닌 .dll은 빠진다). 설치 프로그램이 자기를 다시 띄우고 먼저 끝나도(Inno의 setup.tmp) C: 드라이브가
+   조용해질 때까지 기다린다.
+5. 플러그인은 **설치된 자리에서 그대로 연다** (옆의 자료 파일·레지스트리를 쓰게). 자리는 `installed-locations.txt`에
+   기억하고 Windows 런타임이 늘 검사한다. 목록에서 '빼기'는 기억만 지운다.
+
+32비트 설치 프로그램(Inno·NSIS의 기본)은 Wine의 WoW64가 필요하다 (런타임 묶음의 x86 길). 계정 로그인·온라인 인증이
+필요한 설치 관리자(iLok, Native Access 등)는 끝까지 갈 수 없다.
+`--selftest`가 `tests/installers`의 NSIS·MSI·zip SFX 시험 파일(`tools/make_installer_fixtures.sh`로 만듦)로
+판별·풀기·Wine에서 실제 설치·찾기·기억까지 확인한다.
+
+### LV2
+
+브리지 호스트가 LV2 묶음(.lv2)도 연다 (`JUCE_PLUGINHOST_LV2=1`, JUCE에 든 lilv). 앱은 묶음 경로를 넘기고 호스트가
+묶음을 읽은 뒤 이름으로 고른다. 리눅스 기본 폴더(`~/.lv2`, `/usr/lib/lv2`)와 Wine의 `Common Files/LV2`를 검사한다.
+CLAP은 JUCE에 호스팅이 없어 아직 못 연다.
+
+### PC 브리지 (iLok·Native Access·Waves 같은 복사 방지 플러그인)
+
+PACE/iLok, NI·Waves의 인증은 폰이나 Wine 안에서 돌지 않게 만들어져 있고, 그것을 우회하는 것은 크랙이라 하지 않는다.
+대신 **그 플러그인이 정상으로 도는 PC에서 돌리고 폰은 소리만 받는다** (`bridge/NetFrames.h`):
+
+- PC: `PocketDAWBridge`(Windows는 `.exe`를 두 번 눌러)를 켜면 서버 창에 주소와 **6자리 짝짓기 코드**가 나온다.
+  서버는 PC의 VST3·VST2 폴더를 (플러그인마다 따로 띄워) 검사해 목록을 만든다.
+- 폰: 브라우저 → `PC 브리지 연결…`에서 `찾기`(UDP 47801) → 코드 → `연결`. PC 플러그인이 브라우저의 브리지 목록에 들어온다.
+- 플러그인을 넣으면 서버가 그 플러그인만 맡는 호스트 프로세스를 띄우고(죽어도 서버·DAW는 산다), 폰이 그 호스트에 직접 붙는다:
+  제어는 기존 브리지 메시지 그대로(TCP), 오디오는 블록마다 요청/응답 프레임(TCP).
+- **지연 버퍼**: 폰은 응답을 정해진 만큼(기본 40ms, 20~300ms) 늦게 꺼내 쓰고, 그만큼을 플러그인 지연으로 알려 DAW가 재생을 맞춘다.
+  늦게 온 블록은 그 트랙만 잠깐 조용해진다. 내보내기는 응답을 기다려서 빠짐없이 받는다. 손으로 칠 때는 그만큼 늦게 들린다.
+- 플러그인 화면은 PC 화면에 뜬다. 폰에서는 간단히·파라미터 보기로 만진다.
+- 보안: 코드가 맞는 연결만 받고, 호스트는 서버가 검사한 목록에 있는 플러그인만 연다(폰이 아무 파일이나 열게 하지 못한다).
+  같은 Wi-Fi 안에서 쓰는 것을 전제로 한다 (암호화 없음).
+- `--selftest`가 같은 기계에 서버를 띄워 짝짓기(틀린 코드 거절)·목록·로딩·소리·목록 밖 파일 거절까지 확인한다.
+
 ### VST2
 
 브리지 호스트(PocketDAWBridge)가 VST2도 연다 (`JUCE_PLUGINHOST_VST=1`). Steinberg VST2 SDK는 재배포할 수 없고

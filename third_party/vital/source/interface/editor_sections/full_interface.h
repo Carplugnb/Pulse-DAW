@@ -83,6 +83,11 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
       checkShouldReposition();
     }
     virtual void resized() override;
+    // PocketDAW: 나중에 붙는 하위 부품에도 화소 배율 변환을 건다
+    void childrenChanged() override {
+      SynthSection::childrenChanged();
+      applyPixelScalingToChildren();
+    }
     void animate(bool animate) override;
     void reset() override;
     void setAllValues(vital::control_map& controls) override;
@@ -160,6 +165,14 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     void toggleFilter2Zoom();
 
   private:
+    // PocketDAW: 원래 Vital의 JUCE 포크는 Component::getPixelScaling()으로 하위 부품 좌표를 화소 단위로 다뤘다
+    // (FullInterface::resized가 getWidth() * display_scale_ 크기로 배치한다). 기본 JUCE에는 그 장치가 없어서
+    // 배율이 1이 아니면(안드로이드는 늘 2~3배) 누른 자리와 그려진 자리가 어긋났다 (#64).
+    // 같은 효과를 내려고 하위 부품마다 1/display_scale_ 변환을 걸고, 하위 좌표를 이 부품 좌표로 바꾼 값은 화소로 되돌린다.
+    void applyPixelScalingToChildren();
+    Point<int> toPixels(Point<int> local) const;
+    Rectangle<int> toPixels(Rectangle<int> local) const;
+
     bool wavetableEditorsInitialized() {
       for (int i = 0; i < vital::kNumOscillators; ++i) {
         if (wavetable_edits_[i] == nullptr)

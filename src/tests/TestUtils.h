@@ -64,6 +64,12 @@ inline juce::File bridgeTestVst2()
     return bridge::executableFolder().getChildFile ("../../tests/vst2/out/PDTestVst2.so");
 }
 
+/** 설치 프로그램 시험 파일 (NSIS·MSI·zip SFX, tools/make_installer_fixtures.sh) */
+inline juce::File installerFixtures()
+{
+    return bridge::executableFolder().getChildFile ("../../tests/installers");
+}
+
 inline juce::File bridgeTestPlugin()
 {
     const auto env = juce::SystemStats::getEnvironmentVariable ("POCKETDAW_TEST_VST3", {});
