@@ -557,8 +557,11 @@ private:
 
     void startAudio()
     {
+        // 실시간 우선순위는 권한이 있어야 받는다 (root·rtkit). 안 되면 스레드가 아예 안 떠서
+        // 소리가 안 나므로, 그때는 보통 스레드의 가장 높은 우선순위로 띄운다.
         if (shm != nullptr && ! isThreadRunning())
-            startRealtimeThread (RealtimeOptions{}.withPriority (10));
+            if (! startRealtimeThread (RealtimeOptions{}.withPriority (10)))
+                startThread (Priority::highest);
     }
 
     void stopAudio() { stopThread (2000); }
