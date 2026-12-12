@@ -1,6 +1,9 @@
 #pragma once
 #include <juce_core/juce_core.h>
 #include <map>
+#if JUCE_ANDROID
+ #include <android/log.h>
+#endif
 
 /** 느린 곳 찾기: 메시지 스레드에서 오래 걸린 일을 이름별로 모은다 (설정 → 정보 → 성능 기록).
     기기에서만 느린 문제는 여기서 재현할 수 없어서, 기기가 직접 어디가 느린지 적게 한다. */
@@ -37,6 +40,10 @@ struct Log
         events.add (juce::Time::getCurrentTime().toString (false, true, true, true) + "  " + text);
         while (events.size() > 60)
             events.remove (0);
+       #if JUCE_ANDROID
+        // Firebase Test Lab 같은 곳에서 logcat 으로 바로 볼 수 있게 (태그 PulsePerf)
+        __android_log_print (ANDROID_LOG_WARN, "PulsePerf", "%s", text.toRawUTF8());
+       #endif
     }
 
     /** 30Hz 타이머에서 부른다: 간격이 크게 벌어졌으면 메시지 스레드가 그동안 막혀 있었다. */
