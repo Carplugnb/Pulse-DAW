@@ -937,6 +937,26 @@ inline int runUiTest (const juce::File& outDir)
         pump (100);
     }
 
+    // 폰 세로 믹서: 채널을 가로 줄로 쌓아 긴 세로를 쓴다 (페이더는 폭 거의 전체)
+    {
+        main->setSize (412, 915);
+        main->showPanel (MainComponent::Panel::mixer);
+        pump (150);
+        auto& mixer = main->mixer();
+        auto* first = mixer.numStrips() > 0 ? mixer.strip (0) : nullptr;
+        check (mixer.isRows() && first != nullptr && first->isHorizontal()
+                   && first->fader().getSliderStyle() == juce::Slider::LinearHorizontal
+                   && first->fader().getWidth() > mixer.getWidth() * 2 / 3
+                   && mixer.masterStrip().getBottom() <= mixer.getHeight(),
+               "a portrait phone mixer stacks channels as rows with wide horizontal faders ("
+                   + (first != nullptr ? juce::String (first->fader().getWidth()) : juce::String()) + " px)");
+        snapshot ("21-phone-mixer-rows");
+        main->setSize (1280, 800);
+        pump (150);
+        check (! mixer.isRows() && (first == nullptr || ! first->isHorizontal()), "tablets keep vertical channel strips");
+        main->showPanel (MainComponent::Panel::editor);
+    }
+
     // 인체공학: 폰 세로는 재생 단추가 엄지 쪽(아래)에, 지우기는 "되돌리기" 알림으로 바로 살린다
     {
         main->setSize (412, 915);

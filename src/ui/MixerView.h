@@ -12,6 +12,9 @@ namespace pd
 class LevelMeter : public juce::Component
 {
 public:
+    /** 가로 미터 (폰 세로의 가로 채널 줄에서): 왼쪽에서 오른쪽으로 찬다. */
+    void setHorizontal (bool h) { if (horizontal_ != h) { horizontal_ = h; repaint(); } }
+
     void setLevel (float db)
     {
         const auto decayed = shown_ - 1.2f; // 프레임당 dB 감소
@@ -19,7 +22,7 @@ public:
         shown_ = juce::jmax (db, decayed, -60.0f);
 
         // 보이는 막대 높이가 바뀔 때만 다시 그린다 (조용할 땐 그리지 않는다)
-        const auto px = [this] (float v) { return juce::roundToInt (juce::jlimit (0.0f, 1.0f, (v + 60.0f) / 66.0f) * (float) getHeight()); };
+        const auto px = [this] (float v) { return juce::roundToInt (juce::jlimit (0.0f, 1.0f, (v + 60.0f) / 66.0f) * (float) (horizontal_ ? getWidth() : getHeight())); };
         if (px (before) != px (shown_) || (before > -0.1f) != (shown_ > -0.1f))
             repaint();
     }
@@ -31,6 +34,17 @@ public:
         g.fillRoundedRectangle (r, 2.0f);
 
         const auto norm = juce::jlimit (0.0f, 1.0f, (shown_ + 60.0f) / 66.0f);
+        if (horizontal_)
+        {
+            g.setGradientFill (juce::ColourGradient (theme::meterLow, r.getX(), r.getY(), theme::meterHigh, r.getRight() - r.getWidth() * 0.1f, r.getY(), false));
+            g.fillRoundedRectangle (r.withWidth (r.getWidth() * norm), 2.0f);
+            if (shown_ > -0.1f)
+            {
+                g.setColour (theme::red);
+                g.fillRect (r.withLeft (r.getRight() - 4.0f));
+            }
+            return;
+        }
         auto bar = r.withTop (r.getBottom() - r.getHeight() * norm);
         g.setGradientFill (juce::ColourGradient (theme::meterHigh, r.getX(), r.getY() + r.getHeight() * 0.1f,
                                                  theme::meterLow, r.getX(), r.getBottom(), false));
@@ -45,6 +59,7 @@ public:
 
 private:
     float shown_ = -60.0f;
+    bool horizontal_ = false;
 };
 
 /** 채널 스트립 하나. track이 없으면 마스터. */
@@ -60,6 +75,10 @@ public:
 
     juce::Slider& fader() { return fader_; }
     juce::Slider& panKnob() { return pan_; }
+    /** 가로 줄 모양 (폰 세로): 이름 · M S · 팬 · 가로 페이더 · 가로 미터. */
+    void setHorizontal (bool);
+    bool isHorizontal() const { return horizontal_; }
+    static int rowHeight() { return 82; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -73,6 +92,8 @@ private:
     juce::Slider fader_, pan_;
     juce::TextButton mute_ { "M" }, solo_ { "S" };
     LevelMeter meter_;
+    bool horizontal_ = false;
+    juce::Rectangle<int> nameArea_;
     std::shared_ptr<bool> faderFirst_ = std::make_shared<bool> (true);
     std::shared_ptr<bool> panFirst_ = std::make_shared<bool> (true);
 };
@@ -94,6 +115,8 @@ public:
     void setNarrow (bool);
     bool isNarrow() const { return narrow_; }
     IconButton& narrowButton() { return narrowButton_; }
+    /** 폰 세로처럼 좁고 길면 채널을 가로 줄로 위아래에 쌓는다 (세로 공간을 쓰려고). */
+    bool isRows() const { return rows_; }
 
 private:
     void editReplaced() override { rebuild(); }
@@ -111,7 +134,7 @@ private:
 
     static constexpr int narrowWidth = 64, gapWidth = 38;
     static int stripWidth() { return theme::density::pick (100, 96); } // 큰 화면은 한 화면에 채널을 더 많이
-    bool narrow_ = false;
+    bool narrow_ = false, rows_ = false;
     IconButton narrowButton_ { "Narrow channels", icons::Kind::chevronLeft };
     int channelWidth() const { return narrow_ ? narrowWidth : stripWidth(); }
 };
