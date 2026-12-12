@@ -12,7 +12,8 @@ namespace icons
 {
     enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod,
                       trimTool, pencilTool, brushTool, velocityTool, splitTool,
-                      chevronUp, chevronDown, chevronLeft, chevronRight };
+                      chevronUp, chevronDown, chevronLeft, chevronRight,
+                      home, refresh, popOut, dock };
 
     inline juce::Path make (Kind kind)
     {
@@ -293,6 +294,41 @@ namespace icons
                 else if (kind == Kind::chevronLeft) { s.startNewSubPath (0.62f, 0.22f); s.lineTo (0.34f, 0.5f); s.lineTo (0.62f, 0.78f); }
                 else                                { s.startNewSubPath (0.38f, 0.22f); s.lineTo (0.66f, 0.5f); s.lineTo (0.38f, 0.78f); }
                 juce::PathStrokeType (0.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                break;
+            }
+            case Kind::home: // 지붕 있는 집
+            {
+                juce::Path s;
+                s.startNewSubPath (0.2f, 0.48f); s.lineTo (0.5f, 0.22f); s.lineTo (0.8f, 0.48f);
+                s.startNewSubPath (0.3f, 0.42f); s.lineTo (0.3f, 0.78f); s.lineTo (0.7f, 0.78f); s.lineTo (0.7f, 0.42f);
+                juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                break;
+            }
+            case Kind::refresh: // 돌아가는 화살표
+            {
+                juce::Path s;
+                s.addCentredArc (0.5f, 0.52f, 0.25f, 0.25f, 0.0f, 0.5f, juce::MathConstants<float>::twoPi - 0.2f, true);
+                juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                p.addTriangle (0.5f, 0.15f, 0.5f, 0.39f, 0.68f, 0.27f);
+                break;
+            }
+            case Kind::popOut: // 작은 창으로 띄우기: 네모 + 오른쪽 위로 나가는 화살표
+            case Kind::dock:   // 다시 붙이기: 네모 + 안으로 들어오는 화살표
+            {
+                juce::Path s;
+                s.startNewSubPath (0.46f, 0.22f); s.lineTo (0.24f, 0.22f); s.lineTo (0.24f, 0.78f);
+                s.lineTo (0.78f, 0.78f); s.lineTo (0.78f, 0.56f);
+                if (kind == Kind::popOut)
+                {
+                    s.startNewSubPath (0.5f, 0.52f); s.lineTo (0.8f, 0.22f);
+                    s.startNewSubPath (0.6f, 0.2f); s.lineTo (0.8f, 0.2f); s.lineTo (0.8f, 0.4f);
+                }
+                else
+                {
+                    s.startNewSubPath (0.8f, 0.2f); s.lineTo (0.52f, 0.48f);
+                    s.startNewSubPath (0.52f, 0.3f); s.lineTo (0.52f, 0.48f); s.lineTo (0.7f, 0.48f);
+                }
+                juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
                 break;
             }
             case Kind::back: // < 꺾쇠

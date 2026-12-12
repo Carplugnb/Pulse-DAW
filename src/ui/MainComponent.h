@@ -16,6 +16,7 @@
 #include "SidePanels.h"
 #include "TracksArea.h"
 #include "ViewBar.h"
+#include "FloatingWindow.h"
 
 namespace pd
 {
@@ -175,12 +176,20 @@ public:
     InputModeTracker inputMode_;
     int bottomRowHeight() const;
     ui::Snackbar& snackbar() { return snackbar_; }
+    /** Splice 작게 띄우기 / 다시 붙이기. */
+    void popOutSplice();
+    void dockSplice();
+    ui::FloatingWindow* spliceWindow() { return spliceWindow_.get(); }
+    bool sideShown (Side s) const { return side_ == s; }
+    juce::Rectangle<int> floatingSpliceBounds() const;
     bool thumbFolded() const { return thumbFolded_; }
     ui::FoldStrip& thumbStrip() { return thumbStrip_; }
 private:
     void timerCallback() override;
     InspectorPanel inspector_;
     std::unique_ptr<juce::Component> overlay_;
+    std::unique_ptr<ui::FloatingWindow> spliceWindow_;
+    void raiseFloating();
     juce::OpenGLContext gl_;
     FileTransfer transfer_ { session_ };
     void report (bool ok, const juce::String& message);
