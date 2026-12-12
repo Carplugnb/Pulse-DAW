@@ -5325,7 +5325,7 @@ inline void from_json(const BasicJsonType& j, std_fs::path& p)
         JSON_THROW(type_error::create(302, concat("type must be string, but is ", j.type_name()), &j));
     }
     const auto& s = *j.template get_ptr<const typename BasicJsonType::string_t*>();
-#ifdef JSON_HAS_CPP_20
+#if defined(JSON_HAS_CPP_20) && defined(__cpp_char8_t) // PocketDAW: 안드로이드 빌드는 -fno-char8_t
     p = std_fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(s.data()), s.size()));
 #else
     p = std_fs::u8path(s); // accepts UTF-8 encoded std::string in C++17, deprecated in C++20
@@ -6090,7 +6090,7 @@ inline void to_json(BasicJsonType& j, const T& t)
 template<typename BasicJsonType>
 inline void to_json(BasicJsonType& j, const std_fs::path& p)
 {
-#ifdef JSON_HAS_CPP_20
+#if defined(JSON_HAS_CPP_20) && defined(__cpp_char8_t) // PocketDAW: 안드로이드 빌드는 -fno-char8_t
     const std::u8string s = p.u8string();
     j = std::string(s.begin(), s.end());
 #else
