@@ -930,6 +930,71 @@ inline int runSelfTest()
             session.undoManager().clearUndoHistory();
         }
 
+        //======================================================================
+        // mda 내장 악기·이펙트 (MIT): 하나하나 만들고 소리를 낸다
+        {
+            const auto notesOn = [&] (te::AudioTrack& track)
+            {
+                auto* clip = session.createClip (track, 0.0, 4.0);
+                for (int i = 0; i < 4; ++i)
+                    clip->getSequence().addNote (52 + i * 3, beatPos (i * 1.0), beatLen (0.9), 110, 0, nullptr);
+                session.setSolo (track, true);
+                session.setLoopRange (0.0, 4.0);
+            };
+
+            int instruments = 0, effects = 0;
+            juce::StringArray quiet;
+            for (const auto& b : builtInPlugins())
+            {
+                if (! b.id.startsWith ("mda-") || ! b.isInstrument)
+                    continue;
+                ++instruments;
+                auto* t = session.addBuiltInTrack (b.id);
+                auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
+                if (inst == nullptr)
+                {
+                    quiet.add (b.name + " (not created)");
+                    continue;
+                }
+                notesOn (*t);
+                const auto out = test::renderToBuffer (session, sr, true);
+                const auto peak = out.getNumSamples() > 0 ? out.getMagnitude (0, out.getNumSamples()) : 0.0f;
+                if (! (std::isfinite (peak) && test::rms (out) > 0.001f && peak < 4.0f && session.programNames (*inst).size() >= 8))
+                    quiet.add (b.name + " rms " + juce::String (test::rms (out), 4) + " programs " + juce::String (session.programNames (*inst).size()));
+                session.deleteTrack (*t);
+            }
+            check (instruments == 4 && quiet.isEmpty(), "mda instruments play and list their programs (" + juce::String (instruments) + ") " + quiet.joinIntoString (", "));
+
+            quiet.clear();
+            if (auto* t = session.addBuiltInTrack ("mda-epiano"))
+            {
+                notesOn (*t);
+                const auto dry = test::rms (test::renderToBuffer (session, sr, true));
+                for (const auto& b : builtInPlugins())
+                {
+                    if (! b.id.startsWith ("mda-") || b.isInstrument)
+                        continue;
+                    ++effects;
+                    auto* fx = session.addEffectPlugin (*t, describe (b));
+                    if (fx == nullptr)
+                    {
+                        quiet.add (b.name + " (not created)");
+                        continue;
+                    }
+                    const auto out = test::renderToBuffer (session, sr, true);
+                    const auto peak = out.getNumSamples() > 0 ? out.getMagnitude (0, out.getNumSamples()) : 0.0f;
+                    if (! (std::isfinite (peak) && test::rms (out) > 0.0005f && peak < 8.0f))
+                        quiet.add (b.name + " rms " + juce::String (test::rms (out), 4));
+                    session.removePlugin (*fx);
+                }
+                check (effects == 14 && quiet.isEmpty() && dry > 0.001f,
+                       "mda effects process sound without blowing up (" + juce::String (effects) + ") " + quiet.joinIntoString (", "));
+                session.deleteTrack (*t);
+            }
+            session.setLoopRange (0.0, 16.0);
+            session.undoManager().clearUndoHistory();
+        }
+
         // 내장 웨이브테이블 신스 Vial: 기본 프리셋, 소리, 프리셋마다 다른 소리, 상태 저장, 자체 화면
         {
             auto* t = session.addBuiltInTrack ("vial");

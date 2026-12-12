@@ -204,24 +204,46 @@ private:
         }
         else
         {
-            juce::String lastCategory;
+            // 분류별로: 엔진 이펙트(Tracktion·Airwindows) 다음에 같은 분류의 내장 오픈소스 이펙트(mda 등)
+            juce::StringArray categories;
+            std::map<juce::String, std::vector<Row>> byCategory;
             for (const auto& e : builtInEffects())
             {
                 const auto cat = juce::String::fromUTF8 (e.category);
-                if (cat != lastCategory)
-                {
-                    rows_.push_back ({ true, cat, {}, {}, {} });
-                    lastCategory = cat;
-                }
-
-                rows_.push_back ({ false, e.name, e.source,
-                                   [this, type = juce::String (e.type)]
-                                   {
-                                       if (auto* t = session_.selectedTrack())
-                                           if (session_.addEffect (*t, type) != nullptr && onEffectAdded)
-                                               onEffectAdded();
-                                   },
-                                   {} });
+                categories.addIfNotAlreadyThere (cat);
+                byCategory[cat].push_back ({ false, e.name, e.source,
+                                             [this, type = juce::String (e.type)]
+                                             {
+                                                 if (auto* t = session_.selectedTrack())
+                                                     if (session_.addEffect (*t, type) != nullptr && onEffectAdded)
+                                                         onEffectAdded();
+                                             },
+                                             {} });
+            }
+            for (const auto& b : builtInPlugins())
+            {
+                if (b.isInstrument)
+                    continue;
+                const auto cat = b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
+                categories.addIfNotAlreadyThere (cat);
+                byCategory[cat].push_back ({ false, b.name, b.description + juce::String::fromUTF8 (" · ") + b.licence,
+                                             [this, desc = describe (b)]
+                                             {
+                                                 if (auto* t = session_.selectedTrack())
+                                                 {
+                                                     if (session_.addEffectPlugin (*t, desc) == nullptr)
+                                                         showError (desc.name, session_.lastPluginError());
+                                                     else if (onEffectAdded)
+                                                         onEffectAdded();
+                                                 }
+                                             },
+                                             {} });
+            }
+            for (const auto& cat : categories)
+            {
+                rows_.push_back ({ true, cat, {}, {}, {} });
+                for (auto& r : byCategory[cat])
+                    rows_.push_back (r);
             }
 
             addBridgeRows (false);

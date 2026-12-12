@@ -101,6 +101,12 @@ for f in sorted((vital / "source" / "unity_build").glob("*.cpp")) + [vital / "po
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
 x += '    </GROUP>\n'
 
+# 내장 악기·이펙트 mda (MIT): 플러그인마다 묶음 파일 하나 (소스는 상대 경로로 포함된다)
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000B0}" name="mda">\n'
+for f in sorted((root / "third_party" / "mda" / "pocketdaw").glob("*.cpp")):
+    x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
+x += '    </GROUP>\n'
+
 x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000F0}" name="resources">\n'
 for f in sorted((root / "resources" / "fonts").glob("*.ttf")):
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="0" resource="1" file="resources/fonts/{f.name}"/>\n'

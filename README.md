@@ -64,6 +64,8 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
   - **Vial** (Vital 소스로 만든 스펙트럼 웨이브테이블 신스, GPLv3) — OpenGL 화면 그대로, PocketDAW 기본 프리셋 6개 +
     Vial 데이터 폴더의 `.vital` 프리셋. Vital 무료판 공장 프리셋은 재배포가 안 돼서 들어 있지 않다.
     안드로이드에서는 Vial 화면 안의 파일 열기·저장 창은 아직 쓸 수 없다 (모달 창이 없어서)
+  - **mda** (Paul Kellett, JUCE 이식 M.I. Hollemans, MIT) — EPiano(로즈), Piano, JX10(아날로그 폴리), DX10(FM).
+    가볍고 프리셋이 들어 있다 (8·8·52·32개)
 - **MIDI 녹음** (녹음 단추 · R): 선택한 트랙에 화면 건반·외부 MIDI 건반으로 친 것을 녹음. 녹음 중엔 빨간 리전이 자라며
   노트가 보이고, 멈추면 마디 단위 클립이 된다. 루프를 켜면 돌 때마다 같은 구간에 겹쳐 쌓인다(오버더브). 되돌리기 한 번
 - **가져오기·내보내기** (프로젝트 창, 트랙 + 메뉴): MIDI 파일 가져오기(트랙·채널마다 악기 트랙, 빈 프로젝트면 템포도),
@@ -74,11 +76,15 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
 - **화면 비율**: 폰(20:9·좁은 폰·접는 폰 바깥), 접는 폰 안쪽, 4:3·3:2·16:10 태블릿, 화면 분할, 작은 창, 16:9, 21:9를
   자동 시험으로 확인한다. 폰 가로처럼 낮고 넓은 화면에서는 보기 막대가 왼쪽 세로 레일로 옮겨 위아래 공간을 넓힌다
 - **믹서**: 트랙별 페이더·팬·뮤트·솔로·레벨 미터 + 마스터 / **건반**: 화면 건반(멀티 터치)
-- **내장 이펙트 35종** (전부 앱 안에 컴파일, arm64에서 에뮬레이션 없음)
+- **내장 이펙트 49종** (전부 앱 안에 컴파일, arm64에서 에뮬레이션 없음)
   - Tracktion: EQ, Low/High Pass, Compressor, Reverb, Delay, Chorus, Phaser, Pitch Shift
   - Airwindows(MIT): EQ, Highpass 2, Air, Bass Kit, Pressure 4, ButterComp 2, VariMu, DeEss, PocketVerbs,
     Nonlinear Space, Tape Delay, StarChild, Chorus Ensemble, Tremolo, Vibrato, Wider, Density, Purest Drive,
     Drive, Mojo, Spiral 2, DeRez 2, ToTape 5, IronOxide 5, Console 5 Channel/Buss, Focus
+  - mda(MIT): Ambience, Delay, Detune, RingMod, Stereo, Image, Dynamics, Limiter, Overdrive, Bandisto, Degrade,
+    RezFilter, SubSynth, Dither
+- **프리셋**: 어느 플러그인이든 지금 소리를 프리셋으로 저장·불러오기, 파일에서 가져오기(.vital·.syx·.fxp·.fxb·.vstpreset),
+  내보내기. 앱 전용 폴더 `Presets/<플러그인>`에 모인다
 - **프로젝트**: 자동 저장(15초마다·앱이 백그라운드로 갈 때·종료할 때), 목록·열기·새 이름 저장·삭제, WAV 내보내기
 - **외부 MIDI 건반**: USB·블루투스 MIDI 입력이 선택한 트랙으로 자동 연결
 - **엄지 막대**: 태블릿·가로 화면 가장자리에 큰 재생(원형)·녹음·처음으로·사이클·실행 취소. 쥔 손 엄지가 쉬는 높이에 모아
@@ -199,6 +205,7 @@ resources/fonts/            Google Sans Flex·Pretendard 글꼴과 라이선스
 third_party/dexed/          Dexed 소스 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/obxf/           OB-Xf 소스와 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/vital/          Vial(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
+third_party/mda/            mda 악기·이펙트 (MIT, 원본 그대로 + pocketdaw/ 묶음 파일)
 bridge/                     브리지 규약(Protocol.h)과 호스트 프로그램 PocketDAWBridge
 tests/plugin/               브리지 검사용 VST3 신스 PDTestSynth
 tools/gen_jucer.py          안드로이드용 PocketDAW.jucer 생성기
