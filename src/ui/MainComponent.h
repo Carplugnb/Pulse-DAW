@@ -83,6 +83,8 @@ public:
     void showProjects();
     /** 플러그인 추가 시트 (파일을 앱 안으로 받기). */
     void showPluginImport();
+    /** PC 브리지 (iLok 등 PC에서 돌리기) */
+    void showPcBridge();
     juce::Component* overlay() { return overlay_.get(); }
     bool isMaximized() const { return maximized_; }
     bool isRenderingWithGpu() const { return gl_.isAttached(); }

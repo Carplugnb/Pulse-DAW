@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "SettingsSheet.h"
 #include "PluginImport.h"
+#include "PcBridgePage.h"
 #include "AppSettings.h"
 
 namespace pd
@@ -56,6 +57,7 @@ MainComponent::MainComponent (Session& s)
     controlBar_.onSettings = [this] { showSettingsMenu(); };
     browser_.onAddPlugins = [this] { showPluginImport(); };
     browser_.onNotice = [this] (const juce::String& t) { notify (t); };
+    browser_.onPcBridge = [this] { showPcBridge(); };
     session_.setCountInBars (settings::countInBars());
     thumbFolded_ = settings::folded ("thumb");
     addChildComponent (thumbStrip_);
@@ -311,6 +313,13 @@ void MainComponent::showPluginImport()
     auto page = std::make_unique<PluginImportPage>();
     page->onImported = [this] { browser_.rescanAfterImport(); };
     showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("플러그인 추가"), std::move (page)));
+}
+
+void MainComponent::showPcBridge()
+{
+    auto page = std::make_unique<PcBridgePage> (session_.engine());
+    page->onConnected = [this] { browser_.rescanAfterImport(); };
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("PC 브리지"), std::move (page)));
 }
 
 void MainComponent::showProjects()
