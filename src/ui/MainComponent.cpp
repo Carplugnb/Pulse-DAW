@@ -134,8 +134,22 @@ MainComponent::MainComponent (Session& s)
         {
             if (safe != nullptr)
                 if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (safe->session_.edit(), id)))
-                    safe->session_.setTrackFrozen (*t, true);
+                    safe->session_.startFreeze (*t);
         });
+    };
+
+    // 뒤에서 얼리기가 끝나면
+    session_.onFreezeFinished = [safe = juce::Component::SafePointer<MainComponent> (this)] (te::AudioTrack& t, bool ok, const juce::String& message)
+    {
+        if (safe == nullptr)
+            return;
+        safe->tracks_.repaint();
+        if (! ok)
+            safe->notify (t.getName() + ui::u8 (" 얼리기: ") + message);
+        else if (safe->session_.isAutoFrozen (t))
+            safe->notify (t.getName() + ui::u8 (" 트랙을 얼려 CPU를 아꼈어요 · 고르면 다시 녹아요"));
+        else
+            safe->notify (t.getName() + ui::u8 (" 트랙을 얼렸어요"));
     };
 
     // 지우기는 잘못 눌렀을 때 바로 되돌릴 수 있게 알림에 "되돌리기"를 단다
@@ -411,6 +425,9 @@ void MainComponent::updateTouchDiagnostics()
 void MainComponent::timerCallback()
 {
     // 자동 프리즈 (1초마다): 재생을 멈추고 화면을 한동안 안 만졌을 때 무거운 트랙 하나를 얼린다
+    // 뒤에서 얼리는 중이면 트랙 머리의 진행률을 자주 고친다
+    if (session_.anyFreezing() && freezeTicks_ % 8 == 0)
+        tracks_.repaint();
     if (++freezeTicks_ % 30 == 0)
     {
         inputMode_.setEnabled (settings::adaptToInput());
@@ -420,7 +437,7 @@ void MainComponent::timerCallback()
         const auto idle = (juce::Time::getCurrentTime() - lastTouch).inSeconds();
         if (auto* frozen = session_.autoFreezeTick (idle))
         {
-            notify (frozen->getName() + ui::u8 (" 트랙을 얼려 CPU를 아꼈어요 · 고르면 다시 녹아요"));
+            juce::ignoreUnused (frozen); // 뒤에서 얼리는 중: 끝나면 onFreezeFinished가 알린다
             tracks_.repaint();
         }
     }

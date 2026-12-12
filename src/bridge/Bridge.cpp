@@ -4,6 +4,9 @@
 
 #include <thread>
 #include <array>
+#if JUCE_LINUX || JUCE_ANDROID || JUCE_MAC
+ #include <sys/stat.h>
+#endif
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
  #include <immintrin.h>
 #endif
@@ -36,9 +39,56 @@ juce::String Runtime::toHostPath (const juce::File& f) const
     return "Z:" + f.getFullPathName().replaceCharacter ('/', '\\');
 }
 
+namespace
+{
+    /** Wine 런타임을 띄우기 전 준비 (box64 + Wine 검증에서 찾은 것):
+        - XDG_RUNTIME_DIR 폴더가 없으면 Wine 9가 시작하자마자 'double free or corruption'으로 죽는다 → 런타임 안에 만들어 넘긴다.
+        - Serum 데이터 폴더(Documents/Xfer/Serum 2 Presets 등)를 앱 프리셋 폴더에 이어, 파일 탐색기로 프리셋을 넣고 뺄 수 있게. */
+    juce::StringArray wineEnvironment (const Runtime& r)
+    {
+        auto env = r.env;
+        if (! r.windowsPaths)
+            return env;
+
+        const auto hasOwn = std::any_of (env.begin(), env.end(), [] (const juce::String& e) { return e.startsWith ("XDG_RUNTIME_DIR="); });
+        const juce::File inherited (juce::SystemStats::getEnvironmentVariable ("XDG_RUNTIME_DIR", {}));
+        if (! hasOwn && ! (inherited.getFullPathName().isNotEmpty() && inherited.isDirectory()))
+        {
+            const auto base = r.root != juce::File() ? r.root : r.winePrefix().getParentDirectory();
+            const auto dir = base.getChildFile ("run");
+            dir.createDirectory();
+           #if JUCE_LINUX || JUCE_ANDROID || JUCE_MAC
+            ::chmod (dir.getFullPathName().toRawUTF8(), 0700);
+           #endif
+            env.add ("XDG_RUNTIME_DIR=" + dir.getFullPathName());
+        }
+
+        // Serum 데이터 폴더 → 앱 프리셋 폴더 (이미 진짜 폴더가 있으면 건드리지 않는다)
+        const auto users = r.winePrefix().getChildFile ("drive_c").getChildFile ("users");
+        for (const auto& user : users.findChildFiles (juce::File::findDirectories, false))
+        {
+            if (user.getFileName() == "Public")
+                continue;
+            const auto xfer = user.getChildFile ("Documents").getChildFile ("Xfer");
+            for (auto [inPrefix, appName] : { std::pair<const char*, const char*> { "Serum 2 Presets", "Serum 2" }, { "Serum Presets", "Serum" } })
+            {
+                const auto link = xfer.getChildFile (inPrefix);
+                if (link.exists() || link.isSymbolicLink())
+                    continue;
+                const auto target = folders::presets (appName);
+                target.createDirectory();
+                xfer.createDirectory();
+                target.createSymbolicLink (link, false);
+            }
+        }
+        return env;
+    }
+}
+
 juce::StringArray Runtime::command (const juce::StringArray& hostArgs) const
 {
     juce::StringArray c;
+    const auto env = wineEnvironment (*this);
     if (! env.isEmpty())
     {
         // ChildProcess는 환경 변수를 따로 받지 않아서 env 명령으로 넘긴다.
@@ -58,6 +108,7 @@ juce::StringArray Runtime::command (const juce::StringArray& hostArgs) const
 juce::StringArray Runtime::programCommand (const juce::StringArray& programAndArgs) const
 {
     juce::StringArray c;
+    const auto env = wineEnvironment (*this);
     if (! env.isEmpty())
     {
        #if JUCE_ANDROID

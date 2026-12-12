@@ -192,6 +192,7 @@ Session::~Session()
     folder_.getChildFile (".running").deleteFile(); // 깔끔하게 닫힘
 
     clearMeters();
+    cancelAllFreezeJobs();
     edit_->getTransport().stop (false, true);
     edit_.reset();
     engine_.getTemporaryFileManager().getTempDirectory().deleteRecursively();
@@ -221,6 +222,7 @@ void Session::timerCallback()
         folder_.getChildFile (".running").setLastModificationTime (juce::Time::getCurrentTime());
 
     sampleTrackCpu();
+    pollFreezeJobs();
 
     // USB 오디오 인터페이스를 꽂거나 뺐을 때 (2초마다)
     if (ticks % 2 == 0)
@@ -258,6 +260,7 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
 
     if (edit_ != nullptr)
         edit_->getTransport().stop (false, true);
+    cancelAllFreezeJobs();
 
     edit_ = std::move (newEdit);
     file_ = file;
@@ -1152,6 +1155,253 @@ juce::Result Session::setTrackFrozen (te::AudioTrack& t, bool frozen, bool autom
     return juce::Result::ok();
 }
 
+//==============================================================================
+// 뒤에서 얼리기
+
+namespace
+{
+    // AudioTrack은 자기 상태 트리의 리스너다 (보호된 부모). frozenIndividually를 바꾸면 그 자리에서 렌더를 시작하므로,
+    // 이미 렌더한 파일을 끼울 때는 이 리스너만 빼고 알린다 (캐시 값·재생 그래프 쪽은 그대로 알림을 받는다).
+    struct TrackListenerAccess : te::AudioTrack
+    {
+        static juce::ValueTree::Listener* of (te::AudioTrack& t) { return &t; }
+    };
+
+    juce::int64 trackFingerprint (te::AudioTrack& t)
+    {
+        return t.state.toXmlString().hashCode64();
+    }
+}
+
+struct Session::FreezeJob
+{
+    te::EditItemID trackId;
+    bool automatic = false;
+    juce::int64 fingerprint = 0;
+    juce::File output;
+    std::unique_ptr<te::Edit> renderEdit;
+    std::shared_ptr<te::EditRenderer::Handle> handle;
+    std::atomic<bool> finished { false }, ok { false };
+    juce::String error;
+    juce::CriticalSection lock;
+};
+
+juce::Result Session::startFreeze (te::AudioTrack& t, bool automatic)
+{
+    if (isTrackFrozen (t) || isFreezing (t))
+        return juce::Result::ok();
+    if (t.getOutput().getDestinationTrack() != nullptr)
+        return juce::Result::fail (juce::String::fromUTF8 ("다른 트랙으로 보내는 트랙은 얼릴 수 없어요"));
+    if (t.getClips().isEmpty())
+        return juce::Result::fail (juce::String::fromUTF8 ("얼릴 클립이 없어요"));
+
+    // 지금 플러그인 상태를 트리에 담아 복사한다 (트랙 하나 + 마스터만 남겨 가볍게)
+    edit_->flushState();
+    auto copy = edit_->state.createCopy();
+    const auto id = t.itemID;
+    for (int i = copy.getNumChildren(); --i >= 0;)
+    {
+        auto child = copy.getChild (i);
+        if (child.hasType (te::IDs::TRACK) || child.hasType (te::IDs::FOLDERTRACK))
+            if (te::EditItemID::fromID (child) != id)
+                copy.removeChild (i, nullptr);
+    }
+    auto masterPlugins = copy.getChildWithName (te::IDs::MASTERPLUGINS);
+    if (masterPlugins.isValid())
+        masterPlugins.removeAllChildren (nullptr);
+
+    // 그 트랙: 소리 나게(뮤트·솔로 풀기), 볼륨·팬부터 뒤는 끄기 (얼린 뒤에도 그것들은 살아서 돈다 = Tracktion의 기본 얼림 지점과 같다)
+    for (int i = 0; i < copy.getNumChildren(); ++i)
+    {
+        auto track = copy.getChild (i);
+        if (! track.hasType (te::IDs::TRACK))
+            continue;
+        track.setProperty (te::IDs::mute, false, nullptr);
+        track.setProperty (te::IDs::solo, false, nullptr);
+        bool afterFader = false;
+        for (int p = 0; p < track.getNumChildren(); ++p)
+        {
+            auto plugin = track.getChild (p);
+            if (! plugin.hasType (te::IDs::PLUGIN))
+                continue;
+            if (plugin[te::IDs::type].toString() == te::VolumeAndPanPlugin::xmlTypeName)
+                afterFader = true;
+            if (afterFader)
+                plugin.setProperty (te::IDs::enabled, false, nullptr);
+        }
+    }
+
+    auto job = std::make_unique<FreezeJob>();
+    job->trackId = id;
+    job->automatic = automatic;
+    job->fingerprint = trackFingerprint (t);
+    freezeFolder().createDirectory();
+    job->output = freezeFolder().getChildFile (".rendering-" + id.toString() + ".wav");
+    job->output.deleteFile();
+
+    const auto file = file_;
+    job->renderEdit = te::Edit::createEdit (te::Edit::Options { engine_, copy, te::ProjectItemRef (te::ProjectItemID::createNewID (te::ProjectID (0))),
+                                                                te::Edit::forRendering, nullptr, 0, [file] { return file; } });
+    if (job->renderEdit == nullptr)
+        return juce::Result::fail (juce::String::fromUTF8 ("얼릴 복사본을 만들지 못했어요"));
+    auto* renderTrack = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*job->renderEdit, id));
+    if (renderTrack == nullptr)
+        return juce::Result::fail (juce::String::fromUTF8 ("얼릴 트랙을 찾지 못했어요"));
+
+    auto& dm = engine_.getDeviceManager();
+    te::Renderer::Parameters r (*job->renderEdit);
+    juce::BigInteger tracks;
+    tracks.setBit (renderTrack->getIndexInEditTrackList());
+    r.tracksToDo = tracks;
+    r.destFile = job->output;
+    r.audioFormat = engine_.getAudioFileFormatManager().getFrozenFileFormat();
+    r.blockSizeForAudio = juce::jmax (256, dm.getBlockSize());
+    r.sampleRateForAudio = dm.getSampleRate();
+    r.time = { {}, renderTrack->getLengthIncludingInputTracks() };
+    juce::Array<te::EditItemID> ids { id };
+    r.endAllowance = te::RenderOptions::findEndAllowance (*job->renderEdit, &ids, nullptr);
+    r.canRenderInMono = true;
+    r.mustRenderInMono = false;
+    r.usePlugins = true;
+    r.useMasterPlugins = false;
+
+    auto* raw = job.get();
+    job->handle = te::EditRenderer::render (r, [raw] (tl::expected<juce::File, std::string> result)
+    {
+        // 렌더 스레드에서 불린다: 표시만 하고 마무리는 메시지 스레드(pollFreezeJobs)에서
+        const juce::ScopedLock sl (raw->lock);
+        raw->ok = result.has_value();
+        if (! result.has_value())
+            raw->error = juce::String (result.error());
+        raw->finished = true;
+    });
+
+    freezeJobs_[id] = std::move (job);
+    return juce::Result::ok();
+}
+
+bool Session::isFreezing (te::AudioTrack& t) const { return freezeJobs_.count (t.itemID) > 0; }
+
+float Session::freezeProgress (te::AudioTrack& t) const
+{
+    const auto it = freezeJobs_.find (t.itemID);
+    if (it == freezeJobs_.end())
+        return -1.0f;
+    return it->second->finished ? 1.0f : (it->second->handle != nullptr ? it->second->handle->getProgress() : 0.0f);
+}
+
+void Session::cancelFreeze (te::AudioTrack& t)
+{
+    const auto it = freezeJobs_.find (t.itemID);
+    if (it == freezeJobs_.end())
+        return;
+    auto job = std::move (it->second);
+    freezeJobs_.erase (it);
+    if (job->handle != nullptr)
+        job->handle->cancel();
+    job->handle.reset();     // 렌더 스레드가 끝날 때까지 기다린다
+    job->renderEdit.reset(); // 메시지 스레드에서 치운다
+    job->output.deleteFile();
+}
+
+void Session::cancelAllFreezeJobs()
+{
+    for (auto* t : edit_ != nullptr ? tracks() : juce::Array<te::AudioTrack*>())
+        cancelFreeze (*t);
+    for (auto& [id, job] : freezeJobs_)
+    {
+        if (job->handle != nullptr)
+            job->handle->cancel();
+        job->handle.reset();
+        job->renderEdit.reset();
+        job->output.deleteFile();
+    }
+    freezeJobs_.clear();
+}
+
+int Session::pollFreezeJobs()
+{
+    int done = 0;
+    for (auto it = freezeJobs_.begin(); it != freezeJobs_.end();)
+    {
+        auto& job = *it->second;
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, job.trackId));
+
+        // 자동으로 얼리던 트랙을 사용자가 고르면 그만둔다 (지금 만지는 트랙이다)
+        const auto abandon = t == nullptr || (job.automatic && job.trackId == selectedTrackId_);
+        if (! abandon && ! job.finished)
+        {
+            ++it;
+            continue;
+        }
+
+        auto owned = std::move (it->second);
+        it = freezeJobs_.erase (it);
+        owned->handle.reset();
+        owned->renderEdit.reset();
+        ++done;
+
+        if (abandon)
+        {
+            owned->output.deleteFile();
+            continue;
+        }
+
+        // 렌더하는 동안 트랙이 바뀌었으면 그 파일은 버린다 (손으로 얼린 것은 바뀐 상태로 다시 얼린다)
+        if (owned->ok && trackFingerprint (*t) != owned->fingerprint)
+        {
+            owned->output.deleteFile();
+            if (! owned->automatic)
+                startFreeze (*t, false);
+            continue;
+        }
+
+        const auto ok = owned->ok && adoptFreezeFile (*t, owned->output, owned->automatic);
+        owned->output.deleteFile();
+        if (onFreezeFinished)
+            onFreezeFinished (*t, ok, ok ? juce::String() : (owned->error.isNotEmpty() ? owned->error : juce::String::fromUTF8 ("얼리지 못했어요")));
+    }
+    return done;
+}
+
+bool Session::adoptFreezeFile (te::AudioTrack& t, const juce::File& rendered, bool automatic)
+{
+    if (! rendered.existsAsFile() || rendered.getSize() == 0)
+        return false;
+
+    const auto freezeFile = te::TemporaryFileManager::getFreezeFileForTrack (t);
+    freezeFile.getParentDirectory().createDirectory();
+    freezeFile.deleteFile();
+    if (! rendered.copyFileTo (freezeFile))
+        return false;
+    freezeFile.copyFileTo (freezeFolder().getChildFile (freezeFile.getFileName()));
+
+    // 얼림 지점(FreezePoint)을 볼륨·팬 바로 앞에 둔다. Tracktion은 얼린 트랙에 얼림 지점이 없으면 바로 녹여 버린다.
+    int fader = -1;
+    for (int i = 0; i < t.pluginList.size(); ++i)
+        if (dynamic_cast<te::VolumeAndPanPlugin*> (t.pluginList[i]) != nullptr)
+        {
+            fader = i;
+            break;
+        }
+    if (t.pluginList.getPluginsOfType<te::FreezePointPlugin>().isEmpty())
+        t.pluginList.insertPlugin (te::FreezePointPlugin::create(), fader >= 0 ? fader : t.pluginList.size());
+
+    // 얼림 지점 앞의 플러그인(악기·이펙트)은 쉬게 하고, 트랙은 얼었다고 표시한다 (다시 렌더하지 않게 트랙 리스너만 빼고)
+    for (auto* p : t.pluginList.getPlugins())
+    {
+        if (dynamic_cast<te::FreezePointPlugin*> (p) != nullptr)
+            break;
+        p->setFrozen (true);
+    }
+    t.state.setPropertyExcludingListener (TrackListenerAccess::of (t), te::IDs::frozenIndividually, true, nullptr);
+    if (automatic)
+        t.state.setProperty (autoFrozenId, true, nullptr);
+    t.changed();
+    edit_->restartPlayback();
+    return isTrackFrozen (t);
+}
+
 double Session::measuredTrackCpu (te::AudioTrack& t) const
 {
     const auto it = trackCpu_.find (t.itemID);
@@ -1201,8 +1451,8 @@ void Session::sampleTrackCpu()
 
 te::AudioTrack* Session::autoFreezeTick (double userIdleSeconds, const AutoFreezeRules& rules)
 {
-    if (! autoFreeze_ || isPlaying() || recording_ || edit_ == nullptr)
-        return nullptr;
+    if (! autoFreeze_ || isPlaying() || recording_ || edit_ == nullptr || ! freezeJobs_.empty())
+        return nullptr; // 한 번에 하나씩 (뒤에서 얼리는 중이면 기다린다)
 
     const auto now = juce::Time::getMillisecondCounterHiRes();
     const auto secondsSince = [now] (double ms) { return ms <= 0.0 ? 0.0 : (now - ms) / 1000.0; };
@@ -1216,7 +1466,7 @@ te::AudioTrack* Session::autoFreezeTick (double userIdleSeconds, const AutoFreez
     double bestCpu = 0.0;
     for (auto* t : tracks())
     {
-        if (t->itemID == selectedTrackId_ || isTrackFrozen (*t) || t->getClips().isEmpty())
+        if (t->itemID == selectedTrackId_ || isTrackFrozen (*t) || isFreezing (*t) || t->getClips().isEmpty())
             continue;
         const auto cpu = measuredTrackCpu (*t);
         const auto length = t->getLengthIncludingInputTracks().inSeconds();
@@ -1232,7 +1482,7 @@ te::AudioTrack* Session::autoFreezeTick (double userIdleSeconds, const AutoFreez
         return nullptr;
 
     lastAutoFreezeMs_ = now;
-    return setTrackFrozen (*best, true, true).wasOk() ? best : nullptr;
+    return startFreeze (*best, true).wasOk() ? best : nullptr;
 }
 
 juce::Array<te::Plugin*> Session::effectsOf (te::AudioTrack& t) const

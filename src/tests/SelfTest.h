@@ -630,6 +630,7 @@ inline int runSelfTest()
             session.setLoopRange (0.0, 4.0);
 
             juce::Array<float> levels;
+            std::vector<juce::AudioBuffer<float>> renders;
             bool allAudible = true;
             for (int p = 0; p < numPresets; ++p)
             {
@@ -637,15 +638,28 @@ inline int runSelfTest()
                 const auto b = test::renderToBuffer (session, sr, true);
                 const auto level = test::rms (b, 0, (int) (sr * 0.8));
                 levels.add (level);
+                renders.push_back (b);
                 allAudible = allAudible && level > 0.001f;
                 check.note (presetName ((InstrumentPreset) p) + " rms " + juce::String (level, 4));
             }
             check (allAudible, "every preset makes sound");
 
+            // 음량만 비교하면 우연히 비슷할 수 있어(CI에서 가끔 실패), 파형 차이로 본다
+            const auto differ = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+            {
+                const auto n = juce::jmin (a.getNumSamples(), b.getNumSamples());
+                double sum = 0.0;
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto d = a.getSample (0, i) - b.getSample (0, i);
+                    sum += d * d;
+                }
+                return n > 0 && std::sqrt (sum / n) > 1.0e-3;
+            };
             bool allDifferent = true;
-            for (int i = 0; i < levels.size(); ++i)
-                for (int j = i + 1; j < levels.size(); ++j)
-                    allDifferent = allDifferent && std::abs (levels[i] - levels[j]) > 1.0e-4f;
+            for (size_t i = 0; i < renders.size(); ++i)
+                for (size_t j = i + 1; j < renders.size(); ++j)
+                    allDifferent = allDifferent && differ (renders[i], renders[j]);
             check (allDifferent, "presets sound different from each other");
 
             session.deleteTrack (*t);
@@ -1103,6 +1117,59 @@ inline int runSelfTest()
                 check (! session.isTrackFrozen (*t) && ! file.existsAsFile() && ! session.freezeFolder().getChildFile (file.getFileName()).existsAsFile(),
                        "thawing removes the freeze files");
 
+                // 뒤에서 얼리기: 재생이 멈추지 않고, 끝나면 다시 렌더하지 않고 끼운다
+                const auto waitFreeze = [&] (te::AudioTrack& tr)
+                {
+                    for (int i = 0; i < 600 && session.isFreezing (tr); ++i)
+                    {
+                       #if JUCE_MODAL_LOOPS_PERMITTED
+                        juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+                       #else
+                        juce::Thread::sleep (50);
+                       #endif
+                        session.pollFreezeJobs();
+                    }
+                    return ! session.isFreezing (tr);
+                };
+                session.togglePlay();
+                const auto started = session.startFreeze (*t);
+                const auto keptPlaying = session.isPlaying();
+                check (started.wasOk() && session.isFreezing (*t) && ! session.isTrackFrozen (*t) && keptPlaying,
+                       "freezing starts in the background and playback keeps going (" + started.getErrorMessage() + ")");
+                session.togglePlay();
+                juce::String finishMessage = "-";
+                session.onFreezeFinished = [&] (te::AudioTrack&, bool ok, const juce::String& m) { finishMessage = (ok ? "ok " : "fail ") + m; };
+                const auto waited = waitFreeze (*t);
+                check (waited && session.isTrackFrozen (*t) && file.existsAsFile()
+                           && session.freezeFolder().getChildFile (file.getFileName()).existsAsFile(),
+                       "the background render is put in place as the freeze file (" + finishMessage + (waited ? "" : ", timeout")
+                           + (session.isTrackFrozen (*t) ? ", frozen" : "") + (file.existsAsFile() ? ", file" : "") + ")");
+                session.onFreezeFinished = nullptr;
+                const auto bgRms = test::rms (test::renderToBuffer (session, sr, true));
+                check (std::abs (bgRms - live) < live * 0.15f,
+                       "a track frozen in the background sounds the same (live " + juce::String (live, 4) + ", frozen " + juce::String (bgRms, 4) + ")");
+                bool instrumentResting = false;
+                if (auto* inst = session.instrumentOf (*t))
+                    instrumentResting = inst->isFrozen();
+                check (instrumentResting, "the instrument rests while the track is frozen");
+                session.setTrackFrozen (*t, false);
+                bool instrumentBack = false;
+                if (auto* inst = session.instrumentOf (*t))
+                    instrumentBack = ! inst->isFrozen();
+                check (! session.isTrackFrozen (*t) && instrumentBack && ! file.existsAsFile(), "thawing a background freeze brings the instrument back");
+
+                // 얼리는 동안 트랙을 고치면 그 렌더는 버리고 고친 상태로 다시 얼린다
+                session.startFreeze (*t);
+                clip->getSequence().addNote (72, beatPos (2.0), beatLen (0.5), 100, 0, nullptr);
+                check (waitFreeze (*t) && (session.isFreezing (*t) || session.isTrackFrozen (*t)), "an edit during the render restarts it");
+                check (waitFreeze (*t) && session.isTrackFrozen (*t), "the restarted freeze finishes with the edited track");
+                session.setTrackFrozen (*t, false);
+
+                // 그만두기
+                session.startFreeze (*t);
+                session.cancelFreeze (*t);
+                check (! session.isFreezing (*t) && ! session.isTrackFrozen (*t), "a background freeze can be cancelled");
+
                 // 자동 프리즈: 쉬고 있을 때만, 무거운 트랙 하나, 고른 트랙은 빼고
                 session.setSolo (*t, false);
                 session.select (other, nullptr);
@@ -1111,8 +1178,8 @@ inline int runSelfTest()
                 session.ageTimersForTesting (300.0);
                 check (session.autoFreezeTick (1.0) == nullptr, "auto-freeze waits while the user is touching the screen");
                 auto* picked = session.autoFreezeTick (120.0);
-                check (picked == t && session.isAutoFrozen (*t) && ! session.isTrackFrozen (*other),
-                       "auto-freeze picks the heavy track when the system is idle");
+                check (picked == t && session.isFreezing (*t) && waitFreeze (*t) && session.isAutoFrozen (*t) && ! session.isTrackFrozen (*other),
+                       "auto-freeze picks the heavy track when the system is idle (in the background)");
                 session.select (t, nullptr);
                 check (! session.isTrackFrozen (*t), "selecting an auto-frozen track thaws it for editing");
 
@@ -1488,6 +1555,32 @@ inline int runSelfTest()
 
             session.setLoopRange (0.0, 16.0);
             session.undoManager().clearUndoHistory();
+
+           #if JUCE_LINUX
+            // Wine 런타임 준비 (box64 + Wine 검증에서 찾은 것): XDG_RUNTIME_DIR이 없으면 런타임 안에 만들어 넘기고,
+            // Serum 데이터 폴더를 앱 프리셋 폴더에 잇는다 (이미 진짜 폴더가 있으면 그대로)
+            {
+                const auto rtRoot = test::freshFolder ("wine-rt");
+                const auto user = rtRoot.getChildFile ("prefix/drive_c/users/tester");
+                user.createDirectory();
+                rtRoot.getChildFile ("prefix/drive_c/users/Public").createDirectory();
+                bridge::Runtime rt;
+                rt.windowsPaths = true;
+                rt.root = rtRoot;
+                rt.env.add ("WINEPREFIX=" + rtRoot.getChildFile ("prefix").getFullPathName());
+                const juce::String oldXdg = juce::SystemStats::getEnvironmentVariable ("XDG_RUNTIME_DIR", {});
+                ::setenv ("XDG_RUNTIME_DIR", "/nonexistent-run-dir", 1);
+                const auto cmd = rt.programCommand ({ "true" });
+                ::setenv ("XDG_RUNTIME_DIR", oldXdg.toRawUTF8(), 1);
+                const auto link = user.getChildFile ("Documents/Xfer/Serum 2 Presets");
+                check (cmd.contains ("XDG_RUNTIME_DIR=" + rtRoot.getChildFile ("run").getFullPathName()) && rtRoot.getChildFile ("run").isDirectory(),
+                       "a Wine runtime gets its own XDG_RUNTIME_DIR when the system one is missing (Wine 9 crashes without it)");
+                check (link.isSymbolicLink() && link.getLinkedTarget() == folders::presets ("Serum 2")
+                           && ! rtRoot.getChildFile ("prefix/drive_c/users/Public/Documents").exists(),
+                       "the Serum 2 data folder in the Wine prefix opens the app's Presets/Serum 2 folder");
+                rtRoot.deleteRecursively();
+            }
+           #endif
 
            #if JUCE_LINUX
             // 런타임 묶음: zip 안의 runtime.json(환경 변수·실행기·호스트)으로 브리지를 띄운다.

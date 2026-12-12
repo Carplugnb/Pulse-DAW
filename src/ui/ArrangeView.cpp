@@ -145,14 +145,23 @@ void TrackHeader::paint (juce::Graphics& g)
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
     const auto frozen = session_.isTrackFrozen (*tr);
+    const auto freezing = session_.freezeProgress (*tr);
     if (! compact_ && ! folded_ && getHeight() >= 56)
     {
-        g.setColour (frozen ? theme::primary : theme::textDim);
+        g.setColour (frozen || freezing >= 0.0f ? theme::primary : theme::textDim);
         g.setFont (theme::small (11.0f, frozen));
-        const auto label = frozen ? (session_.isAutoFrozen (*tr) ? u8 ("자동 얼림") : u8 ("얼림")) : session_.instrumentLabel (*tr).toUpperCase();
+        const auto label = freezing >= 0.0f ? u8 ("얼리는 중 ") + juce::String (juce::roundToInt (freezing * 100.0f)) + "%"
+                         : frozen ? (session_.isAutoFrozen (*tr) ? u8 ("자동 얼림") : u8 ("얼림")) : session_.instrumentLabel (*tr).toUpperCase();
         g.drawFittedText (label, 16, getHeight() - 30, 48, 20, juce::Justification::centredLeft, 1, 0.7f);
     }
-    if (frozen)
+    if (freezing >= 0.0f)
+    {
+        // 뒤에서 얼리는 중: 왼쪽 띠가 아래에서 위로 차오른다
+        const auto h = (float) getHeight() * juce::jlimit (0.0f, 1.0f, freezing);
+        g.setColour (theme::primary.withAlpha (0.6f));
+        g.fillRect (4.0f, (float) getHeight() - h, 2.0f, h);
+    }
+    else if (frozen)
     {
         // 얼린 트랙: 왼쪽 띠 위에 눈송이 대신 얇은 서리 띠 (악기·이펙트가 쉬고 있다는 표시)
         g.setColour (theme::primary.withAlpha (0.5f));
@@ -300,11 +309,16 @@ void TrackHeader::showMenu()
     });
     // 얼리기: 미리 오디오로 렌더해 두고 악기·이펙트를 쉬게 한다 (폰에서 CPU·배터리 아끼기)
     const auto frozen = session_.isTrackFrozen (*tr);
-    m.addItem (frozen ? u8 ("녹이기 (다시 실시간으로)") : u8 ("얼리기 (오디오로 미리 렌더)"), [&session = session_, id = id_, frozen]
+    const auto freezing = session_.isFreezing (*tr);
+    m.addItem (freezing ? u8 ("얼리기 그만두기") : frozen ? u8 ("녹이기 (다시 실시간으로)") : u8 ("얼리기 (뒤에서 오디오로 미리 렌더)"),
+               [&session = session_, id = id_, frozen, freezing]
     {
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
         {
-            const auto r = session.setTrackFrozen (*t, ! frozen);
+            if (freezing)
+                return session.cancelFreeze (*t);
+            // 얼리기는 뒤에서 (재생·편집을 멈추지 않는다), 녹이기는 바로
+            const auto r = frozen ? session.setTrackFrozen (*t, false) : session.startFreeze (*t);
             if (r.failed() && session.onAudioNotice)
                 session.onAudioNotice (r.getErrorMessage());
         }
