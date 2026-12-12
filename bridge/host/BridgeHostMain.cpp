@@ -45,6 +45,9 @@ AudioPluginFormatManager& formats()
        #if JUCE_PLUGINHOST_VST
         manager.addFormat (std::make_unique<VSTPluginFormat>()); // VST2 (.dll · .so), FST 헤더로
        #endif
+       #if JUCE_PLUGINHOST_LV2
+        manager.addFormat (std::make_unique<LV2PluginFormat>()); // LV2 (.lv2 묶음)
+       #endif
         return true;
     }();
     ignoreUnused (initialised);
@@ -266,6 +269,26 @@ private:
 
         const auto sampleRate = (double) v["sampleRate"];
         const auto blockSize = (int) v["blockSize"];
+        // LV2: 앱은 묶음 경로를 넘긴다. 묶음을 읽어 들이고 그 안에서 이름(·ID)이 같은 것을 고른다
+        if (desc.pluginFormatName == "LV2" && File::isAbsolutePath (desc.fileOrIdentifier))
+        {
+            OwnedArray<PluginDescription> inBundle;
+            for (auto* format : formats().getFormats())
+                if (format->getName() == "LV2")
+                    format->findAllTypesForFile (inBundle, desc.fileOrIdentifier);
+            const PluginDescription* pick = nullptr;
+            for (auto* d : inBundle)
+                if (pick == nullptr && d->name == desc.name && (desc.uniqueId == 0 || d->uniqueId == desc.uniqueId))
+                    pick = d;
+            if (pick == nullptr && ! inBundle.isEmpty())
+                pick = inBundle.getFirst();
+            if (pick == nullptr)
+            {
+                error = "no LV2 plugin in " + desc.fileOrIdentifier;
+                return false;
+            }
+            desc = *pick;
+        }
         plugin = formats().createPluginInstance (desc, sampleRate, blockSize, error);
         if (plugin == nullptr)
             return false;

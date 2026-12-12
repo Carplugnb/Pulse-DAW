@@ -52,6 +52,32 @@ juce::StringArray Runtime::command (const juce::StringArray& hostArgs) const
     return c;
 }
 
+juce::StringArray Runtime::programCommand (const juce::StringArray& programAndArgs) const
+{
+    juce::StringArray c;
+    if (! env.isEmpty())
+    {
+       #if JUCE_ANDROID
+        c.add ("/system/bin/env");
+       #else
+        c.add ("/usr/bin/env");
+       #endif
+        c.addArray (env);
+    }
+    c.addArray (launcher);
+    c.addArray (programAndArgs);
+    return c;
+}
+
+juce::File Runtime::winePrefix() const
+{
+    for (const auto& e : env)
+        if (e.startsWith ("WINEPREFIX="))
+            return juce::File (e.fromFirstOccurrenceOf ("=", false, false));
+    const auto fromEnv = juce::SystemStats::getEnvironmentVariable ("WINEPREFIX", {});
+    return fromEnv.isNotEmpty() ? juce::File (fromEnv) : juce::File ("~/.wine");
+}
+
 juce::File executableFolder()
 {
    #if JUCE_LINUX || JUCE_ANDROID
@@ -105,6 +131,9 @@ std::vector<Runtime> findRuntimes()
         r.pluginFolders.add (juce::File ("~/.vst3"));
         r.pluginFolders.add (juce::File ("/usr/lib/vst3"));
         r.pluginFolders.add (juce::File ("/usr/local/lib/vst3"));
+        r.pluginFolders.add (juce::File ("~/.lv2"));
+        r.pluginFolders.add (juce::File ("/usr/lib/lv2"));
+        r.pluginFolders.add (juce::File ("/usr/local/lib/lv2"));
        #endif
         if (auto f = envFile ("POCKETDAW_BRIDGE_HOST"); f != juce::File())
             r.hostExecutable = f;
@@ -130,13 +159,16 @@ std::vector<Runtime> findRuntimes()
 
         const auto prefix = juce::SystemStats::getEnvironmentVariable ("WINEPREFIX", juce::File ("~/.wine").getFullPathName());
         r.pluginFolders.add (juce::File (prefix).getChildFile ("drive_c/Program Files/Common Files/VST3"));
+        r.pluginFolders.add (juce::File (prefix).getChildFile ("drive_c/Program Files/Common Files/LV2"));
 
         if (! wine.existsAsFile())
             r.problem = u8 ("Wine이 설치되어 있지 않아요");
-        else if (! r.hostExecutable.existsAsFile())
-            r.problem = u8 ("Windows용 브리지(PocketDAWBridge.exe)가 없어요");
         else
-            r.launcher.add (wine.getFullPathName());
+        {
+            r.launcher.add (wine.getFullPathName()); // 설치 프로그램은 호스트 없이도 돌릴 수 있다
+            if (! r.hostExecutable.existsAsFile())
+                r.problem = u8 ("Windows용 브리지(PocketDAWBridge.exe)가 없어요");
+        }
         list.push_back (r);
     }
    #endif
@@ -167,9 +199,15 @@ std::vector<Runtime> findRuntimes()
     juce::ignoreUnused (haveWindowsRuntime);
    #endif
 
-    // 플러그인 추가 화면으로 받아 둔 플러그인도 늘 검사한다
+    // 플러그인 추가 화면으로 받아 둔 플러그인과 설치 프로그램으로 설치한 플러그인도 늘 검사한다
+    const auto installedLocations = rememberedPluginLocations();
     for (auto& r : list)
+    {
         r.pluginFolders.addIfNotAlreadyThere (userPluginsFolder (r.windowsPaths));
+        if (r.windowsPaths)
+            for (const auto& f : installedLocations)
+                r.pluginFolders.addIfNotAlreadyThere (f);
+    }
 
     return list;
 }
@@ -188,6 +226,59 @@ juce::File nativeLibraryFolder()
     }
    #endif
     return executableFolder();
+}
+
+std::optional<Runtime> windowsProgramRunner()
+{
+    std::optional<Runtime> fallback;
+    for (const auto& r : findRuntimes())
+    {
+        if (! r.windowsPaths || r.launcher.isEmpty())
+            continue;
+        if (r.isAvailable())
+            return r;
+        if (! fallback)
+            fallback = r; // 호스트는 없어도 Wine은 있다
+    }
+    return fallback;
+}
+
+static juce::File pluginLocationsFile()
+{
+    return userPluginsFolder (true).getParentDirectory().getChildFile ("installed-locations.txt");
+}
+
+juce::Array<juce::File> rememberedPluginLocations()
+{
+    juce::Array<juce::File> out;
+    juce::StringArray lines;
+    pluginLocationsFile().readLines (lines);
+    for (const auto& l : lines)
+        if (l.trim().isNotEmpty() && juce::File::isAbsolutePath (l.trim()) && juce::File (l.trim()).exists())
+            out.addIfNotAlreadyThere (juce::File (l.trim()));
+    return out;
+}
+
+void rememberPluginLocations (const juce::Array<juce::File>& files)
+{
+    auto all = rememberedPluginLocations();
+    for (const auto& f : files)
+        all.addIfNotAlreadyThere (f);
+    juce::StringArray lines;
+    for (const auto& f : all)
+        lines.add (f.getFullPathName());
+    pluginLocationsFile().getParentDirectory().createDirectory();
+    pluginLocationsFile().replaceWithText (lines.joinIntoString ("\n") + "\n");
+}
+
+void forgetPluginLocation (const juce::File& f)
+{
+    auto all = rememberedPluginLocations();
+    all.removeAllInstancesOf (f);
+    juce::StringArray lines;
+    for (const auto& x : all)
+        lines.add (x.getFullPathName());
+    pluginLocationsFile().replaceWithText (lines.joinIntoString ("\n") + (lines.isEmpty() ? "" : "\n"));
 }
 
 juce::File userPluginsFolder (bool windows)
@@ -450,8 +541,8 @@ static juce::PluginDescription toBridged (juce::PluginDescription d, const Runti
 
 static juce::PluginDescription toHost (juce::PluginDescription d, const Runtime& r, const juce::File& file)
 {
-    // 원래 형식: .vst3 → VST3, 그 밖(.dll·.so) → VST2 (호스트 JUCE의 이름은 "VST")
-    d.pluginFormatName = file.hasFileExtension ("vst3") ? "VST3" : "VST";
+    // 원래 형식: .vst3 → VST3, .lv2 → LV2 (호스트가 묶음을 읽고 이름으로 고른다), 그 밖(.dll·.so) → VST2 (JUCE 이름 "VST")
+    d.pluginFormatName = file.hasFileExtension ("vst3") ? "VST3" : file.hasFileExtension ("lv2") ? "LV2" : "VST";
     d.fileOrIdentifier = r.toHostPath (file);
     return d;
 }
@@ -504,18 +595,22 @@ ScanResult scan (te::Engine& engine, const Runtime& r, const juce::File& target,
         return result;
     }
 
-    // VST3 (.vst3 파일·묶음)와 VST2 (Windows .dll / 이 기기 .so, 브리지 호스트가 FST 헤더로 연다)
+    // VST3 (.vst3 파일·묶음), VST2 (Windows .dll / 이 기기 .so, 브리지 호스트가 FST 헤더로 연다), LV2 (.lv2 묶음)
     const auto vst2Ext = r.windowsPaths ? juce::String ("dll") : juce::String ("so");
     juce::Array<juce::File> plugins;
-    if (target.hasFileExtension ("vst3") || target.hasFileExtension (vst2Ext))
+    if (target.hasFileExtension ("vst3") || target.hasFileExtension ("lv2") || target.hasFileExtension (vst2Ext))
         plugins.add (target);
     else
-        for (const auto& entry : juce::RangedDirectoryIterator (target, true, "*.vst3;*." + vst2Ext,
+        for (const auto& entry : juce::RangedDirectoryIterator (target, true, "*.vst3;*.lv2;*." + vst2Ext,
                                                                 juce::File::findFilesAndDirectories | juce::File::ignoreHiddenFiles))
         {
             // 묶음(폴더) 안의 .vst3·.so·.dll은 다시 세지 않는다.
             const auto f = entry.getFile();
-            if (f.getFullPathName().containsIgnoreCase (".vst3" + juce::String (juce::File::getSeparatorChar())) || f.getParentDirectory().getFullPathName().containsIgnoreCase (".vst3"))
+            const auto sep = juce::String (juce::File::getSeparatorChar());
+            if (f.getFullPathName().containsIgnoreCase (".vst3" + sep) || f.getParentDirectory().getFullPathName().containsIgnoreCase (".vst3")
+                || f.getFullPathName().containsIgnoreCase (".lv2" + sep))
+                continue;
+            if (f.hasFileExtension ("lv2") && ! f.isDirectory())
                 continue;
             if (f.hasFileExtension (vst2Ext) && f.isDirectory())
                 continue;

@@ -61,12 +61,12 @@ public:
     /** 받아 온 플러그인이 바뀐 뒤: 기본 런타임으로 다시 검사한다. */
     void rescanAfterImport()
     {
+        // 쓸 수 있는 런타임 모두 (이 기기용과 Windows용이 다 있으면 둘 다 검사해야 받은 것이 다 보인다)
+        std::vector<ScanJob> jobs;
         for (auto& r : bridge::findRuntimes())
             if (r.isAvailable())
-            {
-                startScan (r, r.pluginFolders);
-                break;
-            }
+                jobs.push_back ({ r, r.pluginFolders });
+        startScan (std::move (jobs));
         rebuildRows();
     }
     /** 플러그인을 열지 못했을 때 보여 줄 말 (기본: 알림 창). */
@@ -84,10 +84,21 @@ public:
     /** 뒤에서 검사하고 끝나면 목록을 고친다. */
     void startScan (const bridge::Runtime& r, juce::Array<juce::File> folders)
     {
-        if (scanThread_ != nullptr && scanThread_->isThreadRunning())
+        startScan ({ { r, std::move (folders) } });
+    }
+
+    struct ScanJob
+    {
+        bridge::Runtime runtime;
+        juce::Array<juce::File> folders;
+    };
+
+    void startScan (std::vector<ScanJob> jobs)
+    {
+        if (jobs.empty() || (scanThread_ != nullptr && scanThread_->isThreadRunning()))
             return;
 
-        scanThread_ = std::make_unique<ScanThread> (session_.engine(), r, folders,
+        scanThread_ = std::make_unique<ScanThread> (session_.engine(), std::move (jobs),
             [safe = juce::Component::SafePointer<BrowserPanel> (this)] (bridge::ScanResult result)
             {
                 if (safe != nullptr)
@@ -407,28 +418,28 @@ private:
 
     struct ScanThread : public juce::Thread
     {
-        ScanThread (te::Engine& e, bridge::Runtime r, juce::Array<juce::File> f, std::function<void (bridge::ScanResult)> done)
-            : juce::Thread ("PocketDAW plug-in scan"), engine (e), runtime (std::move (r)), folders (std::move (f)), onDone (std::move (done)) {}
+        ScanThread (te::Engine& e, std::vector<ScanJob> j, std::function<void (bridge::ScanResult)> done)
+            : juce::Thread ("PocketDAW plug-in scan"), engine (e), jobs (std::move (j)), onDone (std::move (done)) {}
 
         void run() override
         {
             bridge::ScanResult total;
-            for (const auto& folder : folders)
-            {
-                if (threadShouldExit())
-                    break;
-                if (! folder.exists())
-                    continue;
-                auto r = bridge::scan (engine, runtime, folder);
-                total.found.addArray (r.found);
-                total.failed.addArray (r.failed);
-            }
+            for (const auto& job : jobs)
+                for (const auto& folder : job.folders)
+                {
+                    if (threadShouldExit())
+                        break;
+                    if (! folder.exists())
+                        continue;
+                    auto r = bridge::scan (engine, job.runtime, folder);
+                    total.found.addArray (r.found);
+                    total.failed.addArray (r.failed);
+                }
             juce::MessageManager::callAsync ([done = onDone, total] { done (total); });
         }
 
         te::Engine& engine;
-        bridge::Runtime runtime;
-        juce::Array<juce::File> folders;
+        std::vector<ScanJob> jobs;
         std::function<void (bridge::ScanResult)> onDone;
     };
 

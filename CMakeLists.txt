@@ -226,4 +226,6 @@ if(POCKETDAW_TEST_PLUGIN)
     add_dependencies(PocketDAW PDTestSynth_VST3)
     add_subdirectory(tests/vst2)
     add_dependencies(PocketDAW PDTestVst2)
+    # 설치 프로그램 시험 파일 (tools/make_installer_fixtures.sh로 만든 것) — 빌드 폴더로 복사
+    file(COPY tests/installers DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/tests)
 endif()

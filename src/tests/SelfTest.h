@@ -193,6 +193,101 @@ inline int runSelfTest()
     }
 
     //==========================================================================
+    // 설치 프로그램(.exe·.msi)에서 플러그인 꺼내기 (src/bridge/Installer.h)
+    {
+        using installer::Kind;
+        const auto fx = test::installerFixtures();
+        const auto tmp = test::freshFolder ("installers");
+        if (check (fx.getChildFile ("pd-fake-nsis-setup.exe").existsAsFile(), "installer test files are there"))
+        {
+            const auto nsis = fx.getChildFile ("pd-fake-nsis-setup.exe"), msi = fx.getChildFile ("pd-fake.msi"),
+                       sfx = fx.getChildFile ("pd-fake-zipsfx.exe");
+            // 만든 가짜 설치 프로그램 머리
+            const auto fake = [&] (const char* name, const juce::String& marker)
+            {
+                auto f = tmp.getChildFile (name);
+                juce::MemoryOutputStream m;
+                m << "MZ";
+                for (int i = 0; i < 4000; ++i)
+                    m.writeByte (0);
+                m << marker;
+                f.replaceWithData (m.getData(), m.getDataSize());
+                return f;
+            };
+            const auto inno = fake ("inno.exe", "Inno Setup Setup Data (6.2.2)"), burn = fake ("burn.exe", ".wixburn"),
+                       shield = fake ("shield.exe", "InstallShield"), plainExe = fake ("tool.exe", "hello");
+            tmp.getChildFile ("notes.exe").replaceWithText ("not a program");
+            check (installer::detect (nsis) == Kind::nsis && installer::detect (msi) == Kind::msi && installer::detect (sfx) == Kind::zipSfx
+                       && installer::detect (inno) == Kind::innoSetup && installer::detect (burn) == Kind::wixBurn
+                       && installer::detect (shield) == Kind::installShield && installer::detect (plainExe) == Kind::otherExe
+                       && installer::detect (tmp.getChildFile ("notes.exe")) == Kind::notInstaller,
+                   "installer kinds are told apart (NSIS, MSI, zip SFX, Inno, WiX Burn, InstallShield, other)");
+            const auto innoCmd = installer::silentCommands (Kind::innoSetup, "C:\\setup.exe");
+            const auto nsisCmd = installer::silentCommands (Kind::nsis, "C:\\setup.exe");
+            const auto msiCmd = installer::silentCommands (Kind::msi, "C:\\setup.msi");
+            check (innoCmd.size() == 1 && innoCmd[0].contains ("/VERYSILENT") && nsisCmd[0].contains ("/S")
+                       && msiCmd[0][0] == "msiexec" && msiCmd[0].contains ("/qn") && installer::silentCommands (Kind::otherExe, "x").size() >= 2,
+                   "each installer kind gets its silent install arguments");
+
+            // zip SFX: 실행하지 않고 푼다. 플러그인이 아닌 .dll은 빠진다.
+            const auto sfxResult = installer::run (sfx, tmp.getChildFile ("out"), nullptr);
+            check (sfxResult.ok && sfxResult.plugins.size() == 1 && sfxResult.plugins[0].getFileName() == "PDFakeSfxVst2.dll",
+                   "a zip SFX installer is unpacked without running it (" + sfxResult.message + ")");
+            check (! installer::run (nsis, tmp.getChildFile ("out"), nullptr).ok, "without a Windows runtime an NSIS installer says it needs one");
+            const auto viaImport = plugin_import::importLocal (nsis);
+            check (viaImport.ok && viaImport.installers.size() == 1, "the plug-in import page takes .exe installers");
+
+           #if JUCE_LINUX
+            // Wine이 있으면 진짜로 창 없이 설치하고 새 플러그인을 찾는다 (따로 둔 시험용 Wine 폴더에서)
+            const auto oldPrefix = juce::SystemStats::getEnvironmentVariable ("WINEPREFIX", {});
+            const auto prefix = juce::File ("~/.cache/pocketdaw-test-wine");
+            ::setenv ("WINEPREFIX", prefix.getFullPathName().toRawUTF8(), 1);
+            ::setenv ("WINEDEBUG", "-all", 1);
+            if (auto runner = bridge::windowsProgramRunner())
+            {
+                const auto c = prefix.getChildFile ("drive_c");
+                for (auto* p : { "Program Files/VSTPlugins/PocketDAW Fake", "Program Files/VSTPlugins/PocketDAW Fake MSI", "Program Files/Common Files/VST3/PDFake.vst3" })
+                    c.getChildFile (p).deleteRecursively();
+                const auto t0 = juce::Time::getMillisecondCounter();
+                const auto nr = installer::run (nsis, tmp.getChildFile ("out"), &*runner);
+                juce::StringArray names;
+                for (auto& p : nr.plugins)
+                    names.add (p.getFileName());
+                names.sort (true);
+                check (nr.ok && names.joinIntoString (",") == "PDFake.vst3,PDFakeVst2.dll",
+                       "an NSIS installer runs silently in Wine and its new VST2 and VST3 are found (" + names.joinIntoString (",") + ", "
+                           + juce::String ((juce::Time::getMillisecondCounter() - t0) / 1000.0, 1) + " s)");
+                if (! nr.ok)
+                    for (auto& l : nr.log)
+                        std::cout << "       " << l << std::endl;
+
+                const auto mr = plugin_import::runInstaller (msi);
+                check (mr.ok && mr.plugins.size() == 1 && mr.plugins[0].getFileName() == "PDFakeMsiVst2.dll",
+                       "an MSI installs silently in Wine (" + mr.message + ")");
+                const auto remembered = bridge::rememberedPluginLocations();
+                bool scanned = false;
+                for (auto& r : bridge::findRuntimes())
+                    scanned = scanned || (r.windowsPaths && ! mr.plugins.isEmpty() && r.pluginFolders.contains (mr.plugins[0]));
+                check (! mr.plugins.isEmpty() && remembered.contains (mr.plugins[0]) && scanned,
+                       "plug-ins installed in Wine are remembered and scanned where they are");
+                check (plugin_import::installed().contains (mr.plugins[0]) && ! plugin_import::isAppCopy (mr.plugins[0]),
+                       "installed plug-ins are listed (and only taken off the list, not deleted)");
+                for (auto& p : mr.plugins)
+                    bridge::forgetPluginLocation (p);
+                check (! bridge::rememberedPluginLocations().contains (mr.plugins.isEmpty() ? juce::File() : mr.plugins[0]), "an installed plug-in can be taken off the list");
+            }
+            else
+                std::cout << "       (Wine이 없어 실제 설치 시험은 건너뜀)" << std::endl;
+            if (oldPrefix.isNotEmpty())
+                ::setenv ("WINEPREFIX", oldPrefix.toRawUTF8(), 1);
+            else
+                ::unsetenv ("WINEPREFIX");
+           #endif
+        }
+        tmp.deleteRecursively();
+    }
+
+    //==========================================================================
     // 모바일 SoC 맞춤 (DeviceTuning.h)
     {
         using tuning::Core;
@@ -780,6 +875,44 @@ inline int runSelfTest()
                         session.setSolo (*t, false);
                         session.deleteTrack (*t);
                     }
+                }
+            }
+        }
+
+        // 플러그인 브리지: LV2 묶음 (시스템에 있으면: 예 blop-lv2)
+        {
+            const auto runtime = bridge::findRuntime ("native");
+            juce::File bundle;
+            for (auto* dir : { "/usr/lib/lv2", "/usr/local/lib/lv2" })
+                for (auto& f : juce::File (dir).findChildFiles (juce::File::findDirectories, false, "*.lv2"))
+                    if (bundle == juce::File() && f.getChildFile ("manifest.ttl").existsAsFile())
+                        bundle = f;
+            if (bundle == juce::File() || ! runtime || ! runtime->isAvailable())
+                check.note ("LV2 bridge test skipped (no LV2 bundle in /usr/lib/lv2)");
+            else
+            {
+                const auto scanned = bridge::scan (session.engine(), *runtime, bundle.getParentDirectory());
+                juce::Array<juce::PluginDescription> lv2;
+                for (auto& d : scanned.found)
+                    if (d.fileOrIdentifier.contains (".lv2"))
+                        lv2.add (d);
+                if (check (! lv2.isEmpty(), "LV2 plug-ins are found through the bridge (" + juce::String (lv2.size()) + " in " + bundle.getParentDirectory().getFullPathName() + ")"))
+                {
+                    juce::String error;
+                    auto inst = bridge::BridgedInstance::create (*runtime, lv2[0], 44100.0, 256, error);
+                    bool processed = false;
+                    if (inst != nullptr)
+                    {
+                        inst->prepareToPlay (44100.0, 256);
+                        juce::AudioBuffer<float> buf (juce::jmax (2, juce::jmax (inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels())), 256);
+                        buf.clear();
+                        juce::MidiBuffer midi;
+                        for (int i = 0; i < 4; ++i)
+                            inst->processBlock (buf, midi);
+                        processed = true;
+                        inst->releaseResources();
+                    }
+                    check (inst != nullptr && processed, "an LV2 plug-in loads and processes through the bridge (" + lv2[0].name + (error.isNotEmpty() ? ": " + error : juce::String()) + ")");
                 }
             }
         }
