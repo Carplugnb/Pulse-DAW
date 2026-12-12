@@ -10,7 +10,7 @@
 
     - 저장: 어느 플러그인이든 Pulse 프리셋(.pdpreset)으로. 엔진이 프로젝트에 저장하는 플러그인 상태를 그대로 담는다.
     - 불러오기·가져오기: .pdpreset, 그리고 플러그인 고유 파일
-        내장 악기: Vial .vital · Dexed .syx · OB-Xf .fxp
+        내장 악기: VitaRM .vital · Dexed .syx · OB-Xf .fxp
         VST2 .fxp/.fxb · VST3 .vstpreset (브리지 너머 플러그인도)
     - 가져온 파일은 프리셋 폴더에 복사해 두어 다음부터 목록에 바로 보인다. */
 namespace pd::presets

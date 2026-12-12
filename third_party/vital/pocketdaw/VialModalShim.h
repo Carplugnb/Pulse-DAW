@@ -19,8 +19,8 @@ public:
 private:
     static bool unavailable()
     {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Vial",
-            juce::String::fromUTF8 ("이 기기에서는 Vial 안에서 파일을 열거나 저장할 수 없어요. "
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "VitaRM",
+            juce::String::fromUTF8 ("이 기기에서는 VitaRM 안에서 파일을 열거나 저장할 수 없어요. "
                                     "프리셋은 PocketDAW의 프리셋 목록에서 골라 주세요."));
         return false;
     }

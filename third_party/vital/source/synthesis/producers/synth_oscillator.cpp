@@ -580,8 +580,9 @@ namespace vital {
     for (int v = 0; v < kNumVoicesPerProcess; ++v) {
       if (reset_mask[v * 2]) {
         for (int i = 0; i < kNumPolyPhase; ++i) {
-          uint32_t random_phase_left = random_generator_.next() * random_amount[2 * v] * INT_MAX;
-          uint32_t random_phase_right = random_generator_.next() * random_amount[2 * v + 1] * INT_MAX;
+          // PocketDAW: 음수 float → uint32_t 바로 변환은 UB (arm64는 0이 된다). x86과 같은 값이 나오게 64비트 정수를 거친다.
+          uint32_t random_phase_left = (uint32_t)(int64_t)(random_generator_.next() * random_amount[2 * v] * INT_MAX);
+          uint32_t random_phase_right = (uint32_t)(int64_t)(random_generator_.next() * random_amount[2 * v + 1] * INT_MAX);
           phases_[i].set(2 * v, random_phase_left);
           phases_[i].set(2 * v + 1, random_phase_right);
 

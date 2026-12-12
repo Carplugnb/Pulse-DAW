@@ -1,3 +1,8 @@
+// PocketDAW: arm64에서 x86(SSE)과 같은 소리가 나게 곱셈·덧셈을 FMA로 합치지 않는다 (-ffp-contract=off와 같다).
+// 앱 전체는 -ffp-contract=fast-honor-pragmas라서 이 지시가 먹는다.
+#if defined(__clang__)
+ #pragma clang fp contract(off)
+#endif
 /* Copyright 2013-2019 Matt Tytel
  *
  * vital is free software: you can redistribute it and/or modify

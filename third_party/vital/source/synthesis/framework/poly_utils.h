@@ -98,7 +98,7 @@ namespace vital {
     #elif VITAL_SSE2
       return _mm_sqrt_ps(value.value);
     #elif VITAL_NEON
-      return map<sqrtf>(value);
+      return vsqrtq_f32(value.value); // PocketDAW: sqrtf를 하나씩 부르던 것을 한 번에 (결과는 같다)
     #endif
     }
 
@@ -504,7 +504,10 @@ namespace vital {
     #elif VITAL_SSE2
       return _mm_cvtps_epi32(floats.value);
     #elif VITAL_NEON
-      return vreinterpretq_u32_s32(vcvtq_s32_f32(floats.value));
+      // PocketDAW: _mm_cvtps_epi32와 같게. 가장 가까운 짝수로 반올림, 범위를 넘거나 NaN이면 0x80000000.
+      int32x4_t rounded = vcvtnq_s32_f32(floats.value);
+      uint32x4_t in_range = vcaltq_f32(floats.value, vdupq_n_f32(2147483648.0f));
+      return vbslq_u32(in_range, vreinterpretq_u32_s32(rounded), vdupq_n_u32(0x80000000u));
     #endif
     }
 

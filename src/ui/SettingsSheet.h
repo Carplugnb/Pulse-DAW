@@ -173,7 +173,7 @@ public:
         text_.setText (ui::u8 (
             "Pulse (PocketDAW) — GPL-3.0-or-later\n\n"
             "Tracktion Engine (GPLv3), JUCE (AGPLv3)\n"
-            "Dexed (GPLv3), OB-Xf (GPLv3, Surge Synth Team), Vial — Vital 소스 기반 (GPLv3)\n"
+            "Dexed (GPLv3), OB-Xf (GPLv3, Surge Synth Team), VitaRM — Vital 소스 기반 포크 (GPLv3, Matt Tytel)\n"
             "Airwindows 이펙트 (MIT, Chris Johnson)\n"
             "글꼴: Google Sans Flex, Pretendard (SIL OFL 1.1)\n\n"
             "Vital은 Matt Tytel의 상표이며 Vial은 Vital 소스로 만든 별도 빌드예요. "

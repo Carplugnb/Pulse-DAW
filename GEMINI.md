@@ -29,7 +29,7 @@
    - 넣은 것마다 `third_party/<이름>/LICENSE`와 `POCKETDAW_CHANGES.md`(바꾼 점)를 남긴다.
 3. **넣지 않는 것**
    - Steinberg VST2 SDK. VST2는 `third_party/fst` 헤더로만 다룬다.
-   - "Vital" 이름. 반드시 "Vial"로만 쓴다. vital.audio 서비스 연결과 공장 프리셋도 넣지 않는다.
+   - "Vital" 이름. 보이는 이름은 "VitaRM"으로만 쓴다 (코드 안 id·파일 이름은 예전 이름 vial). vital.audio 서비스 연결과 공장 프리셋도 넣지 않는다.
    - 상용 제품의 이름·로고·디자인 흉내, 그리고 복사 방지(iLok 등) 우회.
 4. **바꾸지 않는 것**
    - 패키지 이름 `com.pocketdaw.app`과 앱 데이터 폴더 이름 `PocketDAW` (덮어 설치와 기존 프로젝트를 지키려고).

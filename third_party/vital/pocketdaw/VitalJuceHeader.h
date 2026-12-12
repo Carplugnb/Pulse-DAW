@@ -9,7 +9,7 @@
 #endif
 
 #ifndef JucePlugin_Name
- #define JucePlugin_Name "Vial"
+ #define JucePlugin_Name "VitaRM"
  #define JucePlugin_IsSynth 1
  #define JucePlugin_WantsMidiInput 1
  #define JucePlugin_ProducesMidiOutput 0
@@ -42,7 +42,7 @@ using namespace juce::gl; // JUCE 7부터 GL 함수·상수는 juce::gl 안에 �
 
 namespace ProjectInfo
 {
-    const char* const projectName = "Vial";
+    const char* const projectName = "VitaRM";
     const char* const companyName = "PocketDAW";
     const char* const versionString = "1.0.7";
     const int versionNumber = 0x10007;

@@ -184,8 +184,8 @@ juce_add_binary_data(ObxfResources
     ${OBXF_DIR}/assets/Patches.zip)
 target_link_libraries(PocketDAW PRIVATE ObxfResources)
 
-# ---- 내장 악기: Vial (Vital 소스, 웨이브테이블 신스, GPLv3, Matt Tytel) ----
-# 'Vital' 이름은 상표라 쓰지 않고, 소스가 원래 만드는 이름 'Vial'을 쓴다.
+# ---- 내장 악기: VitaRM (Vital 소스 포크, 웨이브테이블 신스, GPLv3, Matt Tytel) ----
+# 'Vital' 이름은 상표라 쓰지 않는다. 보이는 이름은 VitaRM, 코드 안 id·파일 이름은 예전 이름 vial을 그대로 둔다.
 set(VITAL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/vital)
 file(GLOB VITAL_SOURCES CONFIGURE_DEPENDS ${VITAL_DIR}/source/unity_build/*.cpp)
 list(APPEND VITAL_SOURCES ${VITAL_DIR}/pocketdaw/VialAdapter.cpp)
@@ -199,7 +199,7 @@ foreach(d common common/wavetable interface/editor_components interface/editor_s
 endforeach()
 list(APPEND VITAL_INCLUDES ${VITAL_DIR}/third_party)
 set_source_files_properties(${VITAL_SOURCES} PROPERTIES
-    COMPILE_OPTIONS "-w;-ffast-math;-ftree-vectorize;-funroll-loops"
+    COMPILE_OPTIONS "-w;-ffast-math;-ftree-vectorize;-funroll-loops;-ffp-contract=off"
     INCLUDE_DIRECTORIES "${VITAL_INCLUDES}")
 
 file(GLOB VITAL_ICONS CONFIGURE_DEPENDS ${VITAL_DIR}/assets/icons/*.svg)

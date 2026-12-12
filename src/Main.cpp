@@ -141,6 +141,7 @@ public:
         // 앱 전용 폴더를 갖추고, 예전 자리에 남은 것을 한 번 정리한다 (엔진을 만들기 전에)
         folders::ensureAll();
         folders::migrateOnce();
+        folders::renameLegacyFolders();
 
         session_ = std::make_unique<Session> (Session::defaultProjectsFolder(), true);
         window_ = std::make_unique<MainWindow> ("Pulse", *session_); // 보이는 이름 (내부 이름·데이터 폴더는 PocketDAW 그대로)
