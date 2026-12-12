@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PocketDAW VERSION 0.13.0 LANGUAGES C CXX)
+project(PocketDAW VERSION 0.14.0 LANGUAGES C CXX)
 
 # 데스크톱(Windows / macOS / Linux) 개발용 빌드.
 # JUCE의 CMake는 안드로이드를 지원하지 않으므로 안드로이드는 PocketDAW.jucer(Projucer)로 내보낸다.
@@ -50,6 +50,7 @@ target_sources(PocketDAW PRIVATE
     src/ui/MixerView.cpp
     src/ui/PianoRoll.cpp
     src/ui/Haptics.cpp
+    src/ui/Updater.cpp
     src/ui/SystemColours.cpp
     src/ui/Theme.cpp)
 

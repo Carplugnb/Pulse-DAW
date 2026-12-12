@@ -45,4 +45,40 @@ jobs:
           gh release create android-latest PocketDAW-android-arm64.apk -R "$REPO" \
             --target "$SHA" --prerelease \
             --title "PocketDAW 안드로이드 최신 빌드" \
-            --notes "커밋 ${SHA:0:7} 에서 자동으로 빌드한 arm64 APK예요. 빌드마다 서명 키가 달라서, 새 버전을 깔기 전에 이전 버전을 지워야 해요."
+            --notes "커밋 ${SHA:0:7} 에서 자동으로 빌드한 arm64 APK예요."
+
+      # 자체 업데이트: 공개 저장소 PocketDAW-releases에 버전별 릴리스(APK + latest.json)를 올린다.
+      # 비밀값 RELEASES_TOKEN = 그 저장소에 Contents 읽기·쓰기 권한이 있는 fine-grained 토큰. 없으면 건너뛴다.
+      - name: 공개 릴리스 (자체 업데이트)
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          PUBLIC_REPO: ${{ github.repository_owner }}/PocketDAW-releases
+          BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+        run: |
+          if [ "$BRANCH" != "main" ]; then
+            echo "::notice::main이 아닌 브랜치($BRANCH)는 공개 릴리스에 올리지 않아요"
+            exit 0
+          fi
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "::notice::RELEASES_TOKEN이 없어 공개 릴리스는 건너뛰어요"
+            exit 0
+          fi
+          gh api "repos/$REPO/contents/CMakeLists.txt?ref=$SHA" -q .content | base64 -d > CMakeLists.txt
+          VERSION=$(grep -oP 'project\(PocketDAW VERSION \K[0-9.]+' CMakeLists.txt)
+          IFS=. read -r MA MI PA <<< "$VERSION"
+          CODE=$((MA * 10000 + MI * 100 + PA))
+          SIZE=$(stat -c %s PocketDAW-android-arm64.apk)
+          NOTES=$(gh api "repos/$REPO/commits/$SHA" -q '.commit.message' | head -1)
+          TAG="v$VERSION"
+          URL="https://github.com/$PUBLIC_REPO/releases/download/$TAG/PocketDAW-android-arm64.apk"
+          jq -n --arg v "$VERSION" --argjson c "$CODE" --arg a "$URL" --argjson s "$SIZE" --arg n "$NOTES" \
+            '{version: $v, versionCode: $c, apk: $a, size: $s, notes: $n}' > latest.json
+          cat latest.json
+          export GH_TOKEN="$RELEASES_TOKEN"
+          # 같은 버전을 다시 올리면 파일만 바꾼다 (사용자 쪽은 버전이 올라야 업데이트로 본다)
+          if gh release view "$TAG" -R "$PUBLIC_REPO" > /dev/null 2>&1; then
+            gh release upload "$TAG" PocketDAW-android-arm64.apk latest.json -R "$PUBLIC_REPO" --clobber
+          else
+            gh release create "$TAG" PocketDAW-android-arm64.apk latest.json -R "$PUBLIC_REPO" \
+              --title "PocketDAW $VERSION" --notes "$NOTES" --latest
+          fi

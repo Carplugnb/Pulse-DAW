@@ -6,11 +6,155 @@
 #include "Components.h"
 #include "ControlBar.h"
 #include "Haptics.h"
+#include "Updater.h"
+#include "Version.h"
 
 namespace pd
 {
 
-inline constexpr const char* appVersion = "0.13.0";
+/** 설정 → 정보 → 업데이트: 확인 → (새 버전이면) 받기 → 설치. 단추 글자가 지금 상태를 말한다. */
+class UpdateButton : public juce::TextButton, private juce::Timer
+{
+public:
+    UpdateButton()
+    {
+        ui::style (*this, ui::Variant::secondary);
+        setButtonText (ui::u8 ("확인"));
+        onClick = [this] { step(); };
+    }
+
+    ~UpdateButton() override { stop_->store (true); }
+
+    /** 마지막 상태 한 줄 (설정의 도움말 자리에 쓰거나 알림으로) */
+    std::function<void (const juce::String&)> onMessage;
+
+    enum class State { idle, checking, upToDate, available, downloading, ready, installing };
+    State state() const { return state_; }
+
+    void step()
+    {
+        switch (state_)
+        {
+            case State::idle: case State::upToDate: check(); break;
+            case State::available:                  downloadNow(); break;
+            case State::ready:                      installNow(); break;
+            case State::checking: case State::downloading: case State::installing: break;
+        }
+    }
+
+    void check()
+    {
+        set (State::checking, ui::u8 ("확인 중…"));
+        juce::Thread::launch ([safe = juce::Component::SafePointer<UpdateButton> (this)]
+        {
+            juce::String error;
+            auto info = updater::fetch (error);
+            juce::MessageManager::callAsync ([safe, info, error]
+            {
+                if (safe == nullptr)
+                    return;
+                updater::markChecked();
+                if (! info)
+                {
+                    safe->set (State::idle, ui::u8 ("다시 확인"));
+                    safe->say (error);
+                }
+                else if (! updater::isNewer (*info))
+                {
+                    safe->set (State::upToDate, ui::u8 ("최신이에요"));
+                    safe->say (ui::u8 ("최신 버전이에요 (") + info->version + ")");
+                }
+                else
+                {
+                    safe->info_ = *info;
+                    safe->set (State::available, info->version + ui::u8 (" 받기"));
+                    safe->say (ui::u8 ("새 버전 ") + info->version + ui::u8 ("이 있어요") + (info->notes.isNotEmpty() ? " · " + info->notes.upToFirstOccurrenceOf ("\n", false, false) : juce::String()));
+                }
+            });
+        });
+    }
+
+private:
+    void downloadNow()
+    {
+       #if ! JUCE_ANDROID
+        updater::openReleasesPage();
+        return;
+       #endif
+        set (State::downloading, ui::u8 ("받는 중…"));
+        progress_->store (0.0f);
+        startTimerHz (4);
+        juce::Thread::launch ([safe = juce::Component::SafePointer<UpdateButton> (this), info = info_, progress = progress_, stop = stop_]
+        {
+            juce::String error;
+            const auto ok = updater::download (info, updater::downloadFile(), [progress] (float p) { progress->store (p); },
+                                               [stop] { return stop->load(); }, error);
+            juce::MessageManager::callAsync ([safe, ok, error]
+            {
+                if (safe == nullptr)
+                    return;
+                safe->stopTimer();
+                if (! ok)
+                {
+                    safe->set (State::available, safe->info_.version + ui::u8 (" 다시 받기"));
+                    safe->say (error);
+                    return;
+                }
+                safe->set (State::ready, ui::u8 ("설치"));
+                safe->installNow();
+            });
+        });
+    }
+
+    void installNow()
+    {
+        if (! updater::installAllowed())
+        {
+            // 안드로이드 8+: 이 앱이 설치를 요청하도록 한 번 허용해야 한다
+            say (ui::u8 ("설정에서 'PocketDAW 앱 설치 허용'을 켠 뒤 다시 '설치'를 눌러 주세요"));
+            updater::openInstallPermissionSettings();
+            set (State::ready, ui::u8 ("설치"));
+            return;
+        }
+        set (State::installing, ui::u8 ("설치 중…"));
+        const auto error = updater::install (updater::downloadFile());
+        if (error.isNotEmpty())
+        {
+            set (State::ready, ui::u8 ("다시 설치"));
+            say (error);
+            return;
+        }
+        say (ui::u8 ("안드로이드 설치 창에서 '업데이트'를 눌러 주세요"));
+        startTimerHz (2); // 결과(거절·실패)를 본다
+    }
+
+    void timerCallback() override
+    {
+        if (state_ == State::downloading)
+        {
+            setButtonText (ui::u8 ("받는 중 ") + juce::String (juce::roundToInt (progress_->load() * 100.0f)) + "%");
+            return;
+        }
+        if (state_ == State::installing)
+        {
+            const auto s = updater::lastInstallStatus();
+            if (s.startsWith ("error"))
+            {
+                stopTimer();
+                set (State::ready, ui::u8 ("다시 설치"));
+                say (ui::u8 ("설치하지 못했어요: ") + s);
+            }
+        }
+    }
+
+    void set (State s, const juce::String& text) { state_ = s; setButtonText (text); }
+    void say (const juce::String& text) { if (onMessage) onMessage (text); }
+
+    State state_ = State::idle;
+    updater::Info info_;
+    std::shared_ptr<std::atomic<float>> progress_ = std::make_shared<std::atomic<float>> (0.0f);
+    std::shared_ptr<std::atomic<bool>> stop_ = std::make_shared<std::atomic<bool>> (false);
+};
 
 /** 오픈소스 고지 페이지. */
 class LicensesPage : public juce::Component, public ui::SheetContent
@@ -127,8 +271,16 @@ public:
         addRow (ui::u8 ("버전"), version_);
         ui::style (licenses_, ui::Variant::secondary);
         licenses_.onClick = [this] { sheet_.push (ui::u8 ("오픈소스 라이선스"), std::make_unique<LicensesPage>()); };
+        update_.onMessage = [this] (const juce::String& m) { updateMessage_.setText (m, juce::dontSendNotification); };
+        updateMessage_.setFont (theme::small (theme::type::caption));
+        updateMessage_.setColour (juce::Label::textColourId, theme::textDim);
+        updateMessage_.setJustificationType (juce::Justification::centredRight);
+        addRow (ui::u8 ("업데이트"), update_, 150);
+        addWide (updateMessage_);
         addRow (ui::u8 ("오픈소스 라이선스"), licenses_, 120);
     }
+
+    UpdateButton& updateButton() { return update_; }
 
     std::function<void()> onRendererChanged;
     std::function<void()> onLayoutChanged, onDiagnosticsChanged;
@@ -160,7 +312,8 @@ private:
     ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
     juce::TextButton signature_;
     ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
-    juce::Label version_;
+    juce::Label version_, updateMessage_;
+    UpdateButton update_;
 };
 
 } // namespace pd

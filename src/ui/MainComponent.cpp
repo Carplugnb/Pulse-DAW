@@ -70,6 +70,25 @@ MainComponent::MainComponent (Session& s)
     haptics::setEnabled (settings::haptics());
     startTimerHz (30);
 
+   #if JUCE_ANDROID
+    // 자체 업데이트: 켤 때 하루 한 번, 뒤에서 확인하고 새 버전이면 알린다 (받기·설치는 설정 → 정보)
+    if (updater::dueForAutoCheck())
+        juce::Timer::callAfterDelay (4000, [safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            juce::Thread::launch ([safe]
+            {
+                juce::String error;
+                auto info = updater::fetch (error);
+                juce::MessageManager::callAsync ([safe, info]
+                {
+                    updater::markChecked();
+                    if (safe != nullptr && info && updater::isNewer (*info))
+                        safe->notify (juce::String::fromUTF8 ("새 버전 ") + info->version + juce::String::fromUTF8 ("이 있어요 · 설정 → 정보 → 업데이트"));
+                });
+            });
+        });
+   #endif
+
     // 엄지 막대: 자석·보조 버튼은 트랙 영역과 피아노롤 둘 다에 걸린다
     thumbBar_.onMagnet = [this] (bool on)
     {

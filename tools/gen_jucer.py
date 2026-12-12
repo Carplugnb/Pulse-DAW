@@ -12,6 +12,13 @@ root = pathlib.Path(__file__).resolve().parent.parent
 src = root / "src"
 # 버전은 CMakeLists.txt 하나에서 (안드로이드 versionName도 같게)
 version = re.search(r"project\(PocketDAW VERSION ([0-9.]+)", (root / "CMakeLists.txt").read_text()).group(1)
+# 안드로이드 versionCode: 0.14.2 → 1402 (덮어 설치·자체 업데이트는 같거나 큰 값이어야 한다. src/ui/Updater.h와 같은 식)
+_v = [int(x) for x in version.split(".")] + [0, 0]
+version_code = _v[0] * 10000 + _v[1] * 100 + _v[2]
+# 자체 업데이트: 설치 결과를 받는 PocketUpdate$Receiver (android/java). 속성 안에 들어가므로 XML 이스케이프.
+from xml.sax.saxutils import quoteattr
+manifest_xml = quoteattr('<manifest><application><receiver android:name="com.pocketdaw.app.PocketUpdate$Receiver" '
+                         'android:exported="false"/></application></manifest>')
 
 juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats", "juce_audio_processors",
                 "juce_audio_processors_headless", "juce_audio_utils", "juce_core", "juce_data_structures", "juce_dsp",
@@ -113,9 +120,13 @@ for m in juce_modules + tracktion_modules:
 x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPORTFORMATS>\n'
       '    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="28"\n'
       '                   extraCompilerFlags="-fno-char8_t -include AppConfig.h -fno-math-errno -ffp-contract=fast"\n'
-      '                   androidScreenOrientation="unspecified" androidInternetNeeded="0"\n'
+      '                   androidScreenOrientation="unspecified" androidInternetNeeded="1"\n'
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="0"\n'
-      '                   androidVibratePermissionNeeded="1">\n'
+      '                   androidVibratePermissionNeeded="1"\n'
+      '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES"\n'
+      '                   androidAdditionalJavaFolders="android/java"\n'
+      f'                   androidVersionCode="{version_code}"\n'
+      f'                   androidManifestCustomXmlElements={manifest_xml}>\n'
       '      <CONFIGURATIONS>\n'
       '        <CONFIGURATION name="Debug" isDebug="1" optimisation="1" targetName="PocketDAW" androidArchitectures="arm64-v8a x86_64"\n'
       f'                       headerPath="{header_paths}"/>\n'

@@ -10,6 +10,8 @@
 #include "../ui/Haptics.h"
 #include "../bridge/BinaryArch.h"
 #include "../ui/SampleBrowser.h"
+#include "../ui/Updater.h"
+#include "../ui/Version.h"
 
 namespace pd
 {
@@ -190,6 +192,25 @@ inline int runSelfTest()
             win.getChildFile (n).deleteRecursively();
         nat.getChildFile ("TestLin.vst3").deleteRecursively();
         src.deleteRecursively();
+    }
+
+    //==========================================================================
+    // 자체 업데이트 (Updater.h): 버전 비교와 latest.json 읽기
+    {
+        using namespace updater;
+        check (compareVersions ("0.14.0", "0.13.9") > 0 && compareVersions ("0.13.0", "0.13.0") == 0 && compareVersions ("1.2", "1.10") < 0
+                   && compareVersions ("0.14.0-beta", "0.14.0") == 0,
+               "versions compare by number (0.14.0 > 0.13.9, 1.2 < 1.10)");
+        check (versionCodeFor ("0.14.2") == 1402 && versionCodeFor (appVersion) == versionCodeFor (juce::String (appVersion)), "version code is major·10000 + minor·100 + patch");
+        juce::String error;
+        const auto ok = parse (juce::String::fromUTF8 (R"({"version":"9.0.0","versionCode":90000,"apk":"https://example.org/a.apk","size":123,"notes":"새 기능"})"), error);
+        check (ok && ok->version == "9.0.0" && ok->size == 123 && ok->notes == juce::String::fromUTF8 ("새 기능") && isNewer (*ok),
+               "latest.json is read and a higher version is an update");
+        Info same;
+        same.version = appVersion;
+        check (! isNewer (same), "the same version is not an update");
+        check (! parse (R"({"version":"1.0.0","apk":"http://insecure/a.apk"})", error) && ! parse ("not json", error),
+               "update info without an https APK is refused");
     }
 
     //==========================================================================
