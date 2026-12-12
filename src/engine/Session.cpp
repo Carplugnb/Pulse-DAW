@@ -66,7 +66,8 @@ void Session::applyLowLatencyDefaults()
 
     auto setup = dm.getAudioDeviceSetup();
     setup.sampleRate = tuning::pickSampleRate (device->getAvailableSampleRates(), device->getCurrentSampleRate());
-    setup.bufferSize = tuning::pickBufferSize (device->getAvailableBufferSizes(), setup.sampleRate);
+    static const auto klass = tuning::deviceInfo().klass; // 기기 등급마다 버퍼 목표가 다르다
+    setup.bufferSize = tuning::pickBufferSize (device->getAvailableBufferSizes(), setup.sampleRate, tuning::bufferTargetMs (klass));
 
     if (! juce::approximatelyEqual (setup.sampleRate, device->getCurrentSampleRate())
         || setup.bufferSize != device->getCurrentBufferSizeSamples())

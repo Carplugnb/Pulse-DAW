@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "../engine/DeviceTuning.h"
 #include "SettingsSheet.h"
 #include "PluginImport.h"
 #include "PcBridgePage.h"
@@ -97,6 +98,26 @@ MainComponent::MainComponent (Session& s)
             safe->notify (t);
     };
     haptics::setEnabled (settings::haptics());
+
+   #if JUCE_ANDROID
+    // 기기 갈래가 많아서: 권장(스냅드래곤 8 Elite급)보다 낮으면 처음 한 번 안내한다
+    if (! settings::flag ("deviceNoticeShown"))
+    {
+        const auto info = tuning::deviceInfo();
+        if (info.klass != tuning::DeviceClass::recommended)
+        {
+            settings::setFlag ("deviceNoticeShown", true);
+            juce::String text = ui::u8 ("이 기기는 ") + tuning::className (info.klass) + ui::u8 ("이에요. 이렇게 맞췄어요:\n");
+            for (const auto& a : tuning::adviceFor (info.klass))
+                text << "\n• " << a;
+            juce::MessageManager::callAsync ([text]
+            {
+                juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (juce::String::fromUTF8 ("기기 안내"))
+                                                  .withMessage (text).withButton ("OK"), nullptr);
+            });
+        }
+    }
+   #endif
     startTimerHz (30);
 
    #if JUCE_ANDROID

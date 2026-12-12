@@ -77,6 +77,10 @@ inline bool metronomeHaptics() { return file().getBoolValue ("metronomeHaptics",
 inline void setMetronomeHaptics (bool on) { file().setValue ("metronomeHaptics", on); file().saveIfNeeded(); }
 
 /** 접어 둔 것 (도구 줄·트랙 헤더·엄지 막대·인스펙터 섹션 …). 기기에 기억한다. */
+/** 한 번만 할 일 표시 (안내를 보였는지 등). */
+inline bool flag (const juce::String& key) { return file().getBoolValue ("flag." + key, false); }
+inline void setFlag (const juce::String& key, bool on) { file().setValue ("flag." + key, on); file().saveIfNeeded(); }
+
 inline bool folded (const juce::String& key) { return file().getBoolValue ("fold." + key, false); }
 inline void setFolded (const juce::String& key, bool on) { file().setValue ("fold." + key, on); file().saveIfNeeded(); }
 
