@@ -182,7 +182,7 @@ void TrackHeader::resized()
     {
         auto top = r.removeFromTop (buttonSize);
         solo_.setBounds (top.removeFromRight (buttonSize));
-        top.removeFromRight (4);
+        top.removeFromRight (8); // M·S 사이를 띄워 옆 단추를 잘못 누르지 않게
         mute_.setBounds (top.removeFromRight (buttonSize));
         top.removeFromRight (4);
         name_.setBounds (top);

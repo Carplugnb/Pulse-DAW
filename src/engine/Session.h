@@ -65,6 +65,8 @@ public:
     void checkAudioDevices();
     /** 화면에 잠깐 띄울 알림 (예: "USB 오디오로 바꿨어요"). */
     std::function<void (const juce::String&)> onAudioNotice;
+    /** 플러그인·트랙을 지웠을 때 (화면은 "되돌리기" 단추가 있는 알림을 띄운다). */
+    std::function<void (const juce::String&)> onRemoved;
     /** 지금 장치의 왕복 지연 (입력+출력+버퍼, ms). 장치가 없으면 0. */
     double roundTripLatencyMs() const;
 

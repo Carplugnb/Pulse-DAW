@@ -908,6 +908,8 @@ void Session::deleteTrack (te::AudioTrack& track)
 {
     newTransaction ("Delete track");
     allPreviewNotesOff();
+    if (onRemoved)
+        onRemoved (track.getName() + juce::String::fromUTF8 (" 트랙을 지웠어요"));
 
     const auto wasSelected = track.itemID == selectedTrackId_;
     edit_->deleteTrack (&track);
@@ -1186,7 +1188,10 @@ te::Plugin* Session::addEffect (te::AudioTrack& t, const juce::String& type)
 void Session::removePlugin (te::Plugin& p)
 {
     newTransaction ("Remove plug-in");
+    const auto name = p.getName();
     p.deleteFromParent();
+    if (onRemoved)
+        onRemoved (name + juce::String::fromUTF8 (" 플러그인을 뺐어요"));
 }
 
 void Session::movePlugin (te::Plugin& p, int delta)

@@ -56,6 +56,7 @@ public:
         }
         left_.onClick = [this] { if (auto* pl = plugin()) session_.movePlugin (*pl, -1); if (onChanged) onChanged(); };
         right_.onClick = [this] { if (auto* pl = plugin()) session_.movePlugin (*pl, 1); if (onChanged) onChanged(); };
+        remove_.setIconColour (theme::red.withAlpha (0.85f));
         remove_.onClick = [this] { if (auto* pl = plugin()) session_.removePlugin (*pl); if (onChanged) onChanged(); };
 
         addAndMakeVisible (edit_);
@@ -122,7 +123,8 @@ public:
             left_.setBounds (footer.removeFromLeft (36));
             footer.removeFromLeft (3);
             right_.setBounds (footer.removeFromLeft (36));
-            footer.removeFromLeft (3);
+            // 빼기는 옮기기와 떼어 둔다 (잘못 누르지 않게). 눌러도 알림의 "되돌리기"로 바로 살린다
+            footer.removeFromLeft (juce::jmin (14, juce::jmax (3, footer.getWidth() - 36 - 64)));
             remove_.setBounds (footer.removeFromLeft (36));
         }
         // 자체 프로그램이 있으면 이름을 보이는 넓은 줄, 없으면 아래 줄 빈자리에 작은 "프리셋" 버튼 (노브 자리를 줄이지 않게)

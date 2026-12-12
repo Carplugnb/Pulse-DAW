@@ -165,13 +165,18 @@ public:
     std::function<void()> onSettings;
     juce::Component& settingsButton() { return settings_; }
 
-    /** 폰 세로 화면처럼 좁으면 두 줄, 폰 가로처럼 낮으면 얇게. */
+    /** 폰 세로 화면처럼 좁으면 위에는 메뉴·되돌리기·LCD·설정만 두고, 재생 단추 줄은 엄지가 닿는 아래로 내린다
+        (bottomRow, 보기 막대 바로 위). 폰 가로처럼 낮으면 얇게. */
     static int heightFor (int width, int height)
     {
         if (width < 560)
-            return 104;
+            return 56;
         return height < 520 ? 50 : theme::density::pick (60, 50);
     }
+    static int bottomRowHeightFor (int width) { return width < 560 ? 56 : 0; }
+
+    /** 폰 세로에서 화면 아래에 두는 재생 단추 줄. MainComponent가 자기 자식으로 붙여 자리를 정한다. */
+    juce::Component& bottomRow() { return bottomRow_; }
 
     void paint (juce::Graphics& g) override
     {
@@ -190,32 +195,24 @@ public:
             fromLeft ? area.removeFromLeft (gap) : area.removeFromRight (gap);
         };
 
-        if (getWidth() < 560)
-        {
-            // 1줄: 메뉴 · 되돌리기 · 다시 실행 · LCD / 2줄: 처음으로 · 정지 · 재생 · 루프 · 메트로놈 ...... 설정
-            auto r = getLocalBounds().withTrimmedBottom (2).reduced (8, 6);
-            auto row1 = r.removeFromTop (r.getHeight() / 2 - 3);
-            r.removeFromTop (6);
-            auto row2 = r;
-            const auto s = row1.getHeight();
+        const auto phone = getWidth() < 560;
+        for (auto* b : transportButtons())
+            if (b->getParentComponent() != (phone ? &bottomRow_ : (juce::Component*) this))
+                (phone ? (juce::Component&) bottomRow_ : (juce::Component&) *this).addAndMakeVisible (b);
 
+        if (phone)
+        {
+            // 위: 메뉴 · 되돌리기 · 다시 실행 · LCD · 설정 / 아래(엄지 쪽): 처음으로 · 정지 · 재생 · 녹음 · 루프 · 메트로놈
+            auto row1 = getLocalBounds().withTrimmedBottom (2).reduced (8, 6);
+            const auto s = row1.getHeight();
             undo_.setVisible (true);
             redo_.setVisible (true);
             place (menu_, row1, true, s);
             place (undo_, row1, true, s);
             place (redo_, row1, true, s);
+            place (settings_, row1, false, s);
             lcd_.setBounds (row1);
-
-            // 단추 7개 (처음으로·정지·재생·녹음·루프·메트로놈·설정)가 좁은 폭에도 들어가게
-            const auto s2 = juce::jmin (row2.getHeight(), (row2.getWidth() - 6 * gap) / 7);
-            row2 = row2.withSizeKeepingCentre (row2.getWidth(), s2);
-            place (rewind_, row2, true, s2);
-            place (stop_, row2, true, s2);
-            place (play_, row2, true, s2);
-            place (record_, row2, true, s2);
-            place (cycle_, row2, true, s2);
-            place (click_, row2, true, s2);
-            place (settings_, row2, false, s2);
+            bottomRow_.resized();
             return;
         }
 
@@ -249,6 +246,33 @@ public:
     Lcd& lcd() { return lcd_; }
 
 private:
+    /** 폰 세로의 아래 재생 줄: 단추를 고르게 나눠 놓는다 (재생·녹음이 가운데, 엄지가 닿는 곳). */
+    struct BottomRow : public juce::Component
+    {
+        explicit BottomRow (ControlBar& o) : owner (o) {}
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (theme::surface);
+            g.setColour (theme::separator);
+            g.fillRect (0, 0, getWidth(), 1);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (8, 6).withTrimmedTop (1);
+            const auto buttons = owner.transportButtons();
+            const auto s = juce::jmin (r.getHeight(), r.getWidth() / (int) buttons.size());
+            const auto cell = r.getWidth() / (int) buttons.size();
+            for (size_t i = 0; i < buttons.size(); ++i)
+                buttons[i]->setBounds (juce::Rectangle<int> (r.getX() + (int) i * cell, r.getY(), cell, r.getHeight()).withSizeKeepingCentre (s, s));
+        }
+        ControlBar& owner;
+    };
+
+    std::vector<juce::Component*> transportButtons()
+    {
+        return { &rewind_, &stop_, &play_, &record_, &cycle_, &click_ };
+    }
+
     std::vector<juce::Component*> allButtons()
     {
         return { &menu_, &undo_, &redo_, &rewind_, &stop_, &play_, &record_, &cycle_, &click_, &settings_ };
@@ -292,6 +316,7 @@ private:
                click_ { "Metronome", icons::Kind::metronome },
                settings_ { "Settings", icons::Kind::settings };
     Lcd lcd_;
+    BottomRow bottomRow_ { *this };
 };
 
 } // namespace pd
