@@ -7,6 +7,7 @@ namespace pd
 {
 
 namespace te = tracktion;
+namespace articulations { class Sync; }
 
 /** 새 트랙을 만들 때 고르는 내장 신스(4OSC) 프리셋. */
 enum class InstrumentPreset
@@ -398,6 +399,7 @@ private:
     te::MPESourceID previewSource_ = te::createUniqueMPESourceID();
     juce::Array<int> heldPreviewNotes_;
     juce::ListenerList<Listener> listeners_;
+    std::unique_ptr<articulations::Sync> articulationSync_; // 노트 주법 → 숨은 폴리 애프터터치 (Articulations.h)
     int lastMidiDeviceCount_ = -1;
 
     // 녹음

@@ -1,6 +1,7 @@
 #include "PianoRoll.h"
 #include "Haptics.h"
 #include "Theme.h"
+#include "../engine/Articulations.h"
 
 namespace pd
 {
@@ -240,6 +241,10 @@ te::MidiNote* PianoRoll::addNote (int pitch, double start, double length, int ve
     beginEdit ("Add note");
     auto* note = l->addNote (juce::jlimit (0, 127, pitch), beatPos (juce::jmax (0.0, start)),
                              beatLen (juce::jmax (minLength(), length)), velocity, 0, &session_.undoManager());
+    // 주법을 고를 수 있는 악기면 지금 고른 주법을 새 노트에 붙인다 (Logic처럼 노트마다 주법 번호)
+    if (note != nullptr)
+        if (auto* source = articulationSource(); source != nullptr && ! source->articulationNames().isEmpty())
+            articulations::set (*note, source->currentArticulation() + 1, &session_.undoManager());
     repaint();
     return note;
 }
@@ -285,7 +290,10 @@ void PianoRoll::duplicateSelection()
     for (auto* n : selection_)
         if (auto* copy = l->addNote (n->getNoteNumber(), beatPos (startOf (*n) + span), n->getLengthBeats(),
                                      n->getVelocity(), n->getColour(), &session_.undoManager()))
+        {
+            articulations::set (*copy, articulations::get (*n), &session_.undoManager());
             copies.insert (copy);
+        }
 
     selection_ = copies;
     repaint();
@@ -643,7 +651,8 @@ void PianoRoll::pointerDrag (const PointerEvent& ev)
             {
                 copiesMade_ = true;
                 for (const auto& o : originals_)
-                    list()->addNote (o.pitch, beatPos (o.start), beatLen (o.length), o.velocity, 0, &um);
+                    if (auto* copy = list()->addNote (o.pitch, beatPos (o.start), beatLen (o.length), o.velocity, 0, &um))
+                        articulations::set (*copy, articulations::get (*o.note), &um);
             }
 
             for (const auto& o : originals_)
@@ -880,6 +889,16 @@ void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
         m.addItem (u8 ("한 옥타브 아래로"), withChosen ([this] { nudge (0.0, -12); }));
         m.addItem (u8 ("반음 위로"), withChosen ([this] { nudge (0.0, 1); }));
         m.addItem (u8 ("반음 아래로"), withChosen ([this] { nudge (0.0, -1); }));
+        if (auto* source = articulationSource(); source != nullptr && ! source->articulationNames().isEmpty())
+        {
+            juce::PopupMenu arts;
+            const auto names = source->articulationNames();
+            const auto common = commonArticulation (chosen);
+            arts.addItem (u8 ("정하지 않음 (악기의 현재 주법)"), true, common == 0, withChosen ([this] { setSelectionArticulation (0); }));
+            for (int i = 0; i < names.size(); ++i)
+                arts.addItem (names[i], true, common == i + 1, withChosen ([this, i] { setSelectionArticulation (i + 1); }));
+            m.addSubMenu (u8 ("주법"), arts);
+        }
         m.addSeparator();
     }
     else
@@ -1005,6 +1024,10 @@ void PianoRoll::paint (juce::Graphics& g)
             g.fillRect (endX - 0.5f, rulerHeight, 1.0f, h);
         }
 
+        juce::StringArray artShort;
+        if (auto* source = articulationSource())
+            artShort = source->articulationShortNames();
+
         for (auto* n : noteArray())
         {
             auto b = noteBounds (*n).reduced (0.5f, 1.0f);
@@ -1032,6 +1055,15 @@ void PianoRoll::paint (juce::Graphics& g)
 
             g.setColour (selected ? juce::Colours::white : juce::Colours::black.withAlpha (0.55f));
             g.drawRoundedRectangle (b, corner, selected ? 1.5f : 1.0f);
+
+            // 주법 짧은 이름 (노트가 넉넉할 때만)
+            if (const auto art = articulations::get (*n); art > 0 && juce::isPositiveAndBelow (art - 1, artShort.size())
+                                                            && b.getWidth() > 26.0f && b.getHeight() >= 9.0f)
+            {
+                g.setColour (juce::Colours::black.withAlpha (0.78f));
+                g.setFont (theme::small (juce::jmin (11.0f, b.getHeight()), true));
+                g.drawText (artShort[art - 1], b.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
+            }
         }
 
         if (drag_ == Drag::velocity && moved_ && dragNote_ != nullptr && exists (dragNote_))
@@ -1146,6 +1178,48 @@ void PianoRoll::paint (juce::Graphics& g)
                           getLocalBounds().withTrimmedLeft ((int) keyWidth).withTrimmedTop ((int) rulerHeight).reduced (20),
                           juce::Justification::centred, 3);
     }
+}
+
+} // namespace pd
+
+namespace pd
+{
+
+ArticulationSource* PianoRoll::articulationSource() const
+{
+    if (auto* clip = session_.selectedClip())
+        if (auto* track = clip->getAudioTrack())
+            return articulations::sourceFor (session_, *track);
+    return nullptr;
+}
+
+int PianoRoll::commonArticulation (const std::set<te::MidiNote*>& notes) const
+{
+    int common = -1;
+    for (auto* n : notes)
+    {
+        if (! exists (n))
+            continue;
+        const auto a = articulations::get (*n);
+        if (common == -1)
+            common = a;
+        else if (common != a)
+            return -1;
+    }
+    return common;
+}
+
+void PianoRoll::setSelectionArticulation (int articulation)
+{
+    pruneSelection();
+    if (selection_.empty())
+        return;
+    auto& um = session_.undoManager();
+    um.beginNewTransaction ("Set articulation");
+    ++editCount_;
+    for (auto* n : selection_)
+        articulations::set (*n, articulation, &um);
+    repaint();
 }
 
 } // namespace pd

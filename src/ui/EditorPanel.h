@@ -10,7 +10,7 @@ namespace pd
 {
 
 /** 에디터 영역: 위 메뉴 막대(편집 모드 · Select · Copy · Snap · 클립 이름) + 피아노롤. */
-class EditorPanel : public juce::Component, private Session::Listener
+class EditorPanel : public juce::Component, private Session::Listener, private juce::Timer
 {
 public:
     explicit EditorPanel (Session& s) : session_ (s), roll_ (s)
@@ -60,6 +60,12 @@ public:
         octUp_.setTooltip (juce::String::fromUTF8 ("옥타브 위로: 고른 노트 (없으면 보는 음역) (Shift+↑)"));
         octDown_.setTooltip (juce::String::fromUTF8 ("옥타브 아래로: 고른 노트 (없으면 보는 음역) (Shift+↓)"));
 
+        // 주법 (Logic의 Articulation): 악기가 주법을 내놓을 때만 보인다. 고른 노트에 붙이고, 새 노트·건반 연주의 주법도 된다.
+        addChildComponent (art_);
+        art_.setTooltip (juce::String::fromUTF8 ("주법: 고른 노트의 주법을 바꾸고, 새로 찍는 노트와 건반 연주에도 써요"));
+        art_.onClick = [this] { showArticulationMenu(); };
+        startTimerHz (3);
+
         addAndMakeVisible (title_);
         title_.setFont (theme::font (13.0f, true));
         title_.setJustificationType (juce::Justification::centredRight);
@@ -83,6 +89,8 @@ public:
         }
     }
     ModifierButton& selectButton() { return select_; }
+    juce::TextButton& articulationButton() { return art_; }
+    void refreshArticulations() { timerCallback(); }
     ModifierButton& copyButton() { return copy_; }
 
     /** 도구 줄을 접는다 (띠만 남김). 기기에 기억한다. */
@@ -109,7 +117,8 @@ public:
         auto r = getLocalBounds();
         const auto toolButtons = { (juce::Component*) &trim_, (juce::Component*) &pencil_, (juce::Component*) &brush_, (juce::Component*) &velocity_,
                                    (juce::Component*) &select_, (juce::Component*) &copy_, (juce::Component*) &snap_, (juce::Component*) &quantize_,
-                                   (juce::Component*) &octDown_, (juce::Component*) &octUp_, (juce::Component*) &title_, (juce::Component*) &fold_ };
+                                   (juce::Component*) &octDown_, (juce::Component*) &octUp_, (juce::Component*) &title_, (juce::Component*) &fold_,
+                                   (juce::Component*) &art_ };
         strip_.setVisible (toolsFolded_);
         if (toolsFolded_)
         {
@@ -121,6 +130,7 @@ public:
         }
         for (auto* c : toolButtons)
             c->setVisible (true);
+        art_.setVisible (hasArticulations_);
         auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 4 : theme::density::pick (6, 5)).withTrimmedBottom (1);
         roll_.setBounds (r);
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
@@ -155,6 +165,11 @@ public:
             place (octUp_, theme::size::touch, 8);
         }
 
+        const auto roomForArt = hasArticulations_ && bar.getWidth() >= 96;
+        art_.setVisible (roomForArt);
+        if (roomForArt)
+            place (art_, juce::jmin (150, bar.getWidth()), 8);
+
         title_.setBounds (bar);
         title_.setVisible (bar.getWidth() > 80);
     }
@@ -173,6 +188,60 @@ private:
 
     void editReplaced() override { selectionChanged(); }
 
+    // 주법 단추: 지금 트랙 악기의 주법 목록이 있는지, 현재 주법 이름을 주기적으로 맞춘다
+    void timerCallback() override
+    {
+        auto* source = roll_.articulationSource();
+        const auto names = source != nullptr ? source->articulationNames() : juce::StringArray();
+        const auto has = ! names.isEmpty();
+        auto label = juce::String::fromUTF8 ("주법");
+        if (has)
+        {
+            const auto common = roll_.commonArticulation (roll_.selectedNotes());
+            const auto shown = ! roll_.selectedNotes().empty() ? (common > 0 ? common - 1 : -1) : source->currentArticulation();
+            label = juce::isPositiveAndBelow (shown, names.size()) ? names[shown]
+                    : (common == 0 ? juce::String::fromUTF8 ("주법 없음") : juce::String::fromUTF8 ("주법 여러 개"));
+        }
+        if (art_.getButtonText() != label)
+            art_.setButtonText (label);
+        if (has != hasArticulations_)
+        {
+            hasArticulations_ = has;
+            resized();
+        }
+    }
+
+    void showArticulationMenu()
+    {
+        auto* source = roll_.articulationSource();
+        if (source == nullptr)
+            return;
+        const auto names = source->articulationNames();
+        const auto selected = roll_.selectedNotes();
+        const auto common = roll_.commonArticulation (selected);
+        juce::PopupMenu m;
+        m.addSectionHeader (selected.empty() ? juce::String::fromUTF8 ("새 노트·건반 연주의 주법")
+                                             : juce::String::fromUTF8 ("고른 노트 ") + juce::String ((int) selected.size()) + juce::String::fromUTF8 ("개의 주법"));
+        for (int i = 0; i < names.size(); ++i)
+        {
+            const auto ticked = selected.empty() ? source->currentArticulation() == i : common == i + 1;
+            m.addItem (names[i], true, ticked, [this, i]
+            {
+                if (auto* s = roll_.articulationSource())
+                    s->setCurrentArticulation (i);
+                if (! roll_.selectedNotes().empty())
+                    roll_.setSelectionArticulation (i + 1);
+                timerCallback();
+            });
+        }
+        if (! selected.empty())
+        {
+            m.addSeparator();
+            m.addItem (juce::String::fromUTF8 ("정하지 않음 (악기의 현재 주법을 따름)"), true, common == 0, [this] { roll_.setSelectionArticulation (0); timerCallback(); });
+        }
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&art_));
+    }
+
     IconButton fold_ { "Fold tools", icons::Kind::chevronUp };
     ui::FoldStrip strip_ { juce::String::fromUTF8 ("편집 도구"), icons::Kind::chevronDown };
     bool toolsFolded_ = false;
@@ -187,6 +256,8 @@ private:
                    copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)"), icons::Kind::copyMod };
     SnapButton snap_ { { { "Off", 0.0 }, { "1/4", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 }, { "1/32", 0.125 }, { "1/8T", 1.0 / 3.0 }, { "1/16T", 1.0 / 6.0 } }, 3 };
     juce::TextButton quantize_ { "Q" };
+    juce::TextButton art_ { juce::String::fromUTF8 ("주법") };
+    bool hasArticulations_ = false;
     juce::Label title_;
 };
 
