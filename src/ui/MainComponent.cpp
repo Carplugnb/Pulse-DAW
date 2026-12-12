@@ -230,7 +230,7 @@ bool MainComponent::perform (Action action)
                 juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (ui::u8 ("백그라운드 제한"))
                                                   .withMessage (ui::u8 ("다른 앱을 잠깐 볼 때 녹음·내보내기가 끊기지 않게, 이 앱을 배터리 최적화에서 빼 주세요.\n"
                                                                         "삼성 기기는 앱 정보 → 배터리 → '제한 없음'도 골라 주세요 (절전 앱 목록에서 빠져요)."))
-                                                  .withButton (ui::u8 ("풀기")).withButton (ui::u8 ("나중에")),
+                                                  .withButton (ui::u8 ("풀기"), 1).withButton (ui::u8 ("나중에"), 0),
                                               [] (int result) { if (result == 1) systeminfo::requestBatteryUnrestricted(); });
             }
            #endif
