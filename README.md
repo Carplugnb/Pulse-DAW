@@ -85,6 +85,9 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
     RezFilter, SubSynth, Dither
   - Dragonfly(GPLv3): Hall, Room, Plate, Early Reflections 리버브 (원래 프리셋 25·25·8·8개)
   - NAM Amp(MIT, Neural Amp Modeler): 기타·베이스 앰프 캡처(.nam)와 캐비닛 IR(.wav), arm64 네이티브·지연 0
+- 화면 방향: 안드로이드는 가로 전용(양쪽 가로, `userLandscape`). 한 손으로 기기를 잡고(엄지 막대) 다른 손으로 작업하는 것을 기본으로 한다.
+  폴더블 안쪽 화면(약 20:18)과 바깥 화면(약 21:9 가로)도 시험 화면에 넣었다.
+- 위 막대에 프로젝트 이름 (누르면 프로젝트 화면). 자리가 없으면 LCD 아래 글자로 보인다.
 - 샘플 브라우저의 Splice: 샘플 탭에서 '내 샘플 | Splice'로 바꾸면 Splice 웹이 그대로 열린다 (로그인·결제는 Splice 화면에서 직접).
   웹에서 받은 샘플·팩은 Samples/Splice로 들어와 '받은 샘플' 줄과 알림의 '넣기'로 바로 쓴다. '작게 띄우기'로 타임라인 위 작은 창에서 고를 수 있다.
 - **프리셋**: 어느 플러그인이든 지금 소리를 프리셋으로 저장·불러오기, 파일에서 가져오기(.vital·.syx·.fxp·.fxb·.vstpreset),
