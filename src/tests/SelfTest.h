@@ -1539,6 +1539,32 @@ inline int runSelfTest()
             session.undoManager().clearUndoHistory();
 
            #if JUCE_LINUX
+            // Wine 런타임 준비 (box64 + Wine 검증에서 찾은 것): XDG_RUNTIME_DIR이 없으면 런타임 안에 만들어 넘기고,
+            // Serum 데이터 폴더를 앱 프리셋 폴더에 잇는다 (이미 진짜 폴더가 있으면 그대로)
+            {
+                const auto rtRoot = test::freshFolder ("wine-rt");
+                const auto user = rtRoot.getChildFile ("prefix/drive_c/users/tester");
+                user.createDirectory();
+                rtRoot.getChildFile ("prefix/drive_c/users/Public").createDirectory();
+                bridge::Runtime rt;
+                rt.windowsPaths = true;
+                rt.root = rtRoot;
+                rt.env.add ("WINEPREFIX=" + rtRoot.getChildFile ("prefix").getFullPathName());
+                const juce::String oldXdg = juce::SystemStats::getEnvironmentVariable ("XDG_RUNTIME_DIR", {});
+                ::setenv ("XDG_RUNTIME_DIR", "/nonexistent-run-dir", 1);
+                const auto cmd = rt.programCommand ({ "true" });
+                ::setenv ("XDG_RUNTIME_DIR", oldXdg.toRawUTF8(), 1);
+                const auto link = user.getChildFile ("Documents/Xfer/Serum 2 Presets");
+                check (cmd.contains ("XDG_RUNTIME_DIR=" + rtRoot.getChildFile ("run").getFullPathName()) && rtRoot.getChildFile ("run").isDirectory(),
+                       "a Wine runtime gets its own XDG_RUNTIME_DIR when the system one is missing (Wine 9 crashes without it)");
+                check (link.isSymbolicLink() && link.getLinkedTarget() == folders::presets ("Serum 2")
+                           && ! rtRoot.getChildFile ("prefix/drive_c/users/Public/Documents").exists(),
+                       "the Serum 2 data folder in the Wine prefix opens the app's Presets/Serum 2 folder");
+                rtRoot.deleteRecursively();
+            }
+           #endif
+
+           #if JUCE_LINUX
             // 런타임 묶음: zip 안의 runtime.json(환경 변수·실행기·호스트)으로 브리지를 띄운다.
             // (안드로이드의 Wine + Box64 묶음과 같은 방식. 여기선 리눅스용 호스트를 env로 감싸 실행)
             if (vst.exists())

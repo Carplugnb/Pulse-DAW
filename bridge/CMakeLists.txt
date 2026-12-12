@@ -54,6 +54,8 @@ target_link_libraries(PocketDAWBridge PRIVATE
 if(MSVC)
     # Wine에서 VC++ 재배포 패키지 없이 돌도록 런타임을 정적으로 링크
     set_property(TARGET PocketDAWBridge PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    # 플러그인이 만들어지는 메인 스레드 스택을 넉넉히 (box64 + Wine 검증에서 64MB로 돌렸다. 일부 플러그인은 초기화에서 스택을 많이 쓴다)
+    target_link_options(PocketDAWBridge PRIVATE "/STACK:67108864")
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

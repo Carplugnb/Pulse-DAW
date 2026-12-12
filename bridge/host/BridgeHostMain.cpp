@@ -31,6 +31,17 @@
 #include "../NetFrames.h"
 #include "../PresetFiles.h"
 
+/** 작업 폴더를 플러그인 파일(또는 .vst3 묶음) 옆으로. 경로가 아니면(LV2 URI 등) 그대로 둔다. */
+static void useFolderOf (const juce::String& fileOrIdentifier)
+{
+    if (! juce::File::isAbsolutePath (fileOrIdentifier))
+        return;
+    const juce::File f (fileOrIdentifier);
+    const auto folder = f.isDirectory() && ! f.hasFileExtension ("vst3;lv2") ? f : f.getParentDirectory();
+    if (folder.isDirectory())
+        folder.setAsCurrentWorkingDirectory();
+}
+
 using namespace juce;
 
 namespace
@@ -68,6 +79,7 @@ AudioPluginFormatManager& formats()
 int runScan (const String& path, const File& out)
 {
     OwnedArray<PluginDescription> found;
+    useFolderOf (path); // 검사(인스턴스 생성)도 같은 이유로 플러그인 옆에서
     for (auto* format : formats().getFormats())
         if (format->fileMightContainThisPluginType (path))
             format->findAllTypesForFile (found, path);
@@ -437,6 +449,9 @@ private:
             }
             desc = *pick;
         }
+        // 플러그인을 만들기 전에 작업 폴더를 플러그인 옆으로 (box64 + Wine에서는 시작 작업 폴더가 'unix\\home\\...'처럼 깨져,
+        // Surge XT는 GetCurrentDirectoryW를 되풀이 부르다 스택이 넘쳐 죽었다)
+        useFolderOf (desc.fileOrIdentifier);
         plugin = formats().createPluginInstance (desc, sampleRate, blockSize, error);
         if (plugin == nullptr)
             return false;
@@ -1065,6 +1080,8 @@ public:
 
     void initialise (const String&) override
     {
+        // 시작하자마자 정상 작업 폴더로 (Wine이 넘겨준 작업 폴더가 깨져 있을 수 있다)
+        File::getSpecialLocation (File::currentExecutableFile).getParentDirectory().setAsCurrentWorkingDirectory();
         SystemStats::setApplicationCrashHandler ([] (void*)
         {
             const File file (SystemStats::getEnvironmentVariable ("POCKETDAW_BRIDGE_LOG", {}));
