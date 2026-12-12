@@ -2,6 +2,8 @@
 #include "Haptics.h"
 #include "AppSettings.h"
 #include "../plugins/BuiltIns.h"
+#include "SampleDrag.h"
+#include "../engine/SampleLibrary.h"
 
 namespace pd
 {
@@ -1379,6 +1381,92 @@ void ArrangeView::paint (juce::Graphics& g)
         g.setFont (theme::font (13.0f, true));
         g.drawText (session_.projectName(), juce::Rectangle<float> (12.0f, 0.0f, left - 44.0f, rulerHeight), juce::Justification::centredLeft, true);
     }
+
+    // 샘플을 끌고 있으면: 놓일 트랙을 칠하고, 놓일 박자에 세로선 + 이름표
+    if (drop_.track > -2)
+    {
+        const auto x = beatToX (drop_.beat);
+        const auto lane = drop_.track >= 0 ? juce::Rectangle<float> (left, trackTop (drop_.track), w - left, (float) trackHeight_)
+                                           : juce::Rectangle<float> (left, trackTop (allTracks.size()), w - left, (float) trackHeight_);
+        g.setColour (theme::primary.withAlpha (0.14f));
+        g.fillRect (lane);
+        g.setColour (theme::primary);
+        g.drawRect (lane, 1.5f);
+        g.fillRect (x - 1.0f, rulerHeight, 2.0f, h - rulerHeight);
+        const auto label = drop_.track >= 0 ? drop_.name : juce::String::fromUTF8 ("새 오디오 트랙 · ") + drop_.name;
+        const auto font = theme::font (theme::type::caption, true);
+        const auto tw = juce::jmin (lane.getWidth() - 8.0f, juce::GlyphArrangement::getStringWidth (font, label) + 16.0f);
+        // 새 트랙 자리가 화면 아래로 벗어나 있어도 이름표는 보이게
+        auto tag = juce::Rectangle<float> (x + 4.0f, juce::jlimit (rulerHeight + 4.0f, h - 24.0f, lane.getY() + 4.0f), tw, 20.0f);
+        if (tag.getRight() > w - 4.0f)
+            tag.setX (x - 4.0f - tw);
+        g.setColour (theme::primary);
+        g.fillRoundedRectangle (tag, 10.0f);
+        g.setColour (theme::onPrimary);
+        g.setFont (font);
+        g.drawText (label, tag.reduced (8.0f, 0.0f), juce::Justification::centredLeft, true);
+    }
 }
 
+
+//==============================================================================
+// 샘플 끌어 놓기
+
+bool ArrangeView::isInterestedInDragSource (const SourceDetails& d)
+{
+    return sampledrag::isSample (d.description);
+}
+
+ArrangeView::DropTarget ArrangeView::dropFor (const SourceDetails& d) const
+{
+    DropTarget t;
+    const auto p = d.localPosition.toFloat();
+    if (p.x < lanesLeft() || p.y < rulerHeight)
+        return t; // 헤더·눈금자 위는 놓을 곳이 아니다
+    const auto file = sampledrag::fileFrom (d.description);
+    t.name = file.getFileNameWithoutExtension();
+    const auto grid = snapGrid();
+    t.beat = juce::jmax (0.0, std::round (xToBeat (p.x) / grid) * grid);
+    const auto tracks = session_.tracks();
+    const auto index = trackIndexAt (p.y);
+    // 오디오 트랙 위면 그 트랙, 악기 트랙이나 빈 곳이면 새 오디오 트랙
+    t.track = juce::isPositiveAndBelow (index, tracks.size()) && session_.isAudioTrack (*tracks[index]) ? index : -1;
+    return t;
+}
+
+void ArrangeView::itemDragMove (const SourceDetails& d)
+{
+    const auto t = dropFor (d);
+    if (t.track != drop_.track || t.beat != drop_.beat)
+    {
+        if (t.track != drop_.track && t.track > -2)
+            haptics::tick();
+        drop_ = t;
+        repaint();
+    }
+}
+
+void ArrangeView::itemDragExit (const SourceDetails&)
+{
+    drop_ = {};
+    repaint();
+}
+
+void ArrangeView::itemDropped (const SourceDetails& d)
+{
+    const auto t = dropFor (d);
+    drop_ = {};
+    repaint();
+    if (t.track < -1)
+        return;
+    const auto file = sampledrag::fileFrom (d.description);
+    const auto info = samples::describe (file, file.getParentDirectory());
+    const auto tracks = session_.tracks();
+    auto* into = t.track >= 0 ? tracks[t.track] : nullptr;
+    // 새 트랙으로 갈 때는 고른 트랙에 들어가지 않게 고른 것을 비운다
+    if (into == nullptr)
+        session_.select (nullptr, nullptr);
+    if (session_.addSample (file, t.beat, info.bpm, true, into) != nullptr)
+        haptics::click();
+}
 } // namespace pd

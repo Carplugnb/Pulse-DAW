@@ -69,6 +69,22 @@ MainComponent::MainComponent (Session& s)
     controlBar_.onSettings = [this] { showSettingsMenu(); };
     browser_.onAddPlugins = [this] { showPluginImport(); };
     browser_.onNotice = [this] (const juce::String& t) { notify (t); };
+    browser_.splicePane().onPopOut = [this] { popOutSplice(); };
+    browser_.splicePane().onDock = [this] { dockSplice(); };
+    browser_.splicePane().onDownloaded = [this] (const juce::File& f)
+    {
+        // 받자마자 '넣기' 한 번이면 재생 위치에 (고른 오디오 트랙, 없으면 새 트랙)
+        juce::Component::SafePointer<MainComponent> safe (this);
+        snackbar_.show (ui::u8 ("Splice에서 받았어요: ") + f.getFileNameWithoutExtension(), ui::u8 ("넣기"), [safe, f]
+        {
+            if (safe == nullptr || ! f.existsAsFile())
+                return;
+            const auto info = samples::describe (f, f.getParentDirectory());
+            auto* clip = safe->session_.addSample (f, safe->session_.positionBeats(), info.bpm, true);
+            if (clip == nullptr)
+                safe->notify (safe->session_.lastImportError());
+        });
+    };
     browser_.onPcBridge = [this] { showPcBridge(); };
     // 프리셋 탭: 열린 플러그인 화면이 있으면 그 플러그인, 없으면 고른 트랙의 악기
     browser_.focusedPlugin = [this]() -> te::Plugin*
@@ -657,6 +673,7 @@ void MainComponent::resized()
     if (panel_ == Panel::none)
     {
         tracks_.setBounds (r);
+        raiseFloating();
         return;
     }
 
@@ -670,8 +687,75 @@ void MainComponent::resized()
     // 좁은 화면에서 옆 칸은 맨 위에 덮는다.
     browser_.toFront (false);
     inspector_.toFront (false);
+    raiseFloating();
     if (overlay_ != nullptr)
         overlay_->toFront (false);
+}
+
+void MainComponent::raiseFloating()
+{
+    if (spliceWindow_ != nullptr)
+    {
+        spliceWindow_->keepInside();
+        spliceWindow_->toFront (false);
+    }
+}
+
+juce::Rectangle<int> MainComponent::floatingSpliceBounds() const
+{
+    // 아래 막대들 위, 엄지 반대쪽 아래 모서리. 폰은 가로를 거의 다 쓰고 높이는 절반 가까이.
+    auto area = getLocalBounds().withTrimmedTop (ControlBar::heightFor (getWidth(), getHeight()))
+                                .withTrimmedBottom (bottomRowHeight() + (railMode() ? 0 : ViewBar::heightFor (getHeight())))
+                                .reduced (theme::space::s);
+    if (getWidth() < 600)
+        return area.removeFromBottom ((int) (area.getHeight() * 0.5f));
+    const auto w = juce::jlimit (300, 440, (int) (getWidth() * 0.34f));
+    const auto h = juce::jlimit (320, 600, (int) (area.getHeight() * 0.7f));
+    // 엄지 막대가 오른쪽이면 창은 왼쪽에 (단추를 가리지 않게)
+    auto box = area.removeFromBottom (h);
+    return thumbWidth() > 0 && thumbOnRight() ? box.removeFromLeft (w) : box.removeFromRight (w);
+}
+
+void MainComponent::popOutSplice()
+{
+    auto& pane = browser_.splicePane();
+    if (spliceWindow_ != nullptr || pane.getParentComponent() != &browser_)
+        return;
+    const auto from = getLocalArea (&browser_, pane.getBounds());
+    spliceWindow_ = std::make_unique<ui::FloatingWindow> ("Splice");
+    spliceWindow_->onDock = [this] { dockSplice(); };
+    addChildComponent (*spliceWindow_);
+    pane.setFloating (true);
+    spliceWindow_->setContent (&pane);
+    browser_.refreshTab();
+    // 좁은 화면은 브라우저 칸을 닫아 타임라인이 보이게 (큰 화면은 그대로)
+    if (getWidth() < 700)
+        showSide (Side::none);
+    spliceWindow_->open (from, floatingSpliceBounds());
+    raiseFloating();
+}
+
+void MainComponent::dockSplice()
+{
+    if (spliceWindow_ == nullptr || spliceWindow_->animating())
+        return;
+    // 브라우저의 Splice 자리로 날아가 돌아간다
+    if (side_ != Side::browser)
+        showSide (Side::browser);
+    browser_.showSplice();
+    const auto target = getLocalArea (&browser_, browser_.getLocalBounds().reduced (10, 90));
+    juce::Component::SafePointer<MainComponent> safe (this);
+    spliceWindow_->close (target, [safe]
+    {
+        juce::MessageManager::callAsync ([safe]
+        {
+            if (safe == nullptr || safe->spliceWindow_ == nullptr)
+                return;
+            safe->spliceWindow_->setContent (nullptr);
+            safe->browser_.reclaimSplice();
+            safe->spliceWindow_.reset();
+        });
+    });
 }
 
 void MainComponent::paint (juce::Graphics& g)

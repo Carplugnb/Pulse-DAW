@@ -842,6 +842,160 @@ inline int runUiTest (const juce::File& outDir)
     }
 
     //==========================================================================
+    // Splice: 샘플 탭 안에서 '내 샘플 | Splice' 전환 → 받은 샘플이 아래 줄에 → 알림의 '넣기' → 작게 띄우기 ↔ 붙이기
+    {
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::browser);
+        main->showPanel (MainComponent::Panel::editor);
+        main->browser().showSplice();
+        pump (100);
+        auto& sp = main->browser().splicePane();
+        check (visibleIn (sp) && ! main->browser().sampleBrowser().isVisible() && main->browser().showingSplice()
+                   && main->browser().spliceSourceButton().getHeight() >= 30,
+               "the samples tab switches to Splice inside the browser");
+        check (sp.receivedList().isVisible() && visibleIn (sp.popOutButton()) && sp.popOutButton().getHeight() >= 30,
+               "Splice shows its received samples and a pop-out button");
+
+        // 받은 소식 흉내 (안드로이드에서는 SpliceWeb.java가 보낸다): wav 하나, zip 팩 하나
+        sp.folder().createDirectory();
+        const auto wav = sp.folder().getChildFile ("Splice_Bass_Loop_140_Fm.wav");
+        test::writeSineWav (wav, 1.0, 55.0);
+        splice::injectForTesting ("start:" + wav.getFileName());
+        splice::injectForTesting ("ok:" + wav.getFullPathName());
+        sp.handleEvents();
+        pump (50);
+        check (sp.numReceived() == 1 && sp.receivedAt (0).bpm == 140.0 && main->snackbar().isVisible()
+                   && main->snackbar().actionLabel() == juce::String::fromUTF8 ("넣기"),
+               "a Splice download shows up in the list and the notice offers to put it in");
+        const auto tracksBefore = session.tracks().size();
+        session.select (nullptr, nullptr);
+        main->snackbar().triggerAction();
+        pump (50);
+        check (session.tracks().size() == tracksBefore + 1, "'넣기' puts the downloaded sample on a track");
+        while (session.tracks().size() > tracksBefore)
+            session.deleteTrack (*session.tracks().getLast());
+
+        const auto packSrc = test::freshFolder ("ui-splice-pack");
+        test::writeSineWav (packSrc.getChildFile ("Snare_Tight.wav"), 0.3, 200.0);
+        const auto zip = sp.folder().getChildFile ("Pulse Pack.zip");
+        {
+            juce::ZipFile::Builder builder;
+            builder.addFile (packSrc.getChildFile ("Snare_Tight.wav"), 0, "Snare_Tight.wav");
+            juce::FileOutputStream out (zip);
+            builder.writeToStream (out, nullptr);
+        }
+        splice::injectForTesting ("ok:" + zip.getFullPathName());
+        sp.handleEvents();
+        pump (50);
+        check (! zip.exists() && sp.numReceived() == 2, "a downloaded Splice pack is unpacked into the Splice folder");
+        packSrc.deleteRecursively();
+        splice::injectForTesting ("err:HTTP 403");
+        sp.handleEvents();
+        check (main->snackbar().isVisible(), "a failed Splice download is reported");
+        main->snackbar().setVisible (false);
+        snapshot ("44-splice-panel");
+
+        // 작게 띄우기: 브라우저에서 빠져나와 위에 뜨는 창으로, 화면 안에, 손가락에 맞는 크기
+        sp.popOutButton().triggerClick();
+        pump (400);
+        auto* w = main->spliceWindow();
+        check (w != nullptr && sp.getParentComponent() == w && sp.isFloating() && visibleIn (sp) && ! w->animating()
+                   && main->getLocalBounds().contains (w->getBounds()) && w->getWidth() >= 300 && w->getHeight() >= 300,
+               "Splice pops out into a small floating window" + (w != nullptr ? " " + w->getBounds().toString() : juce::String()));
+        if (w != nullptr)
+        {
+            check (main->browser().showingSplice() && sp.getParentComponent() != &main->browser(),
+                   "the browser keeps a 'bring it back' card while Splice floats");
+            check (w->dockButton().getHeight() >= 28 && w->collapseButton().getHeight() >= 28, "floating window buttons are big enough to tap");
+            snapshot ("45-splice-floating");
+
+            // 작은 창에서 받은 샘플을 끌어 트랙 화면에 놓기 (Splice 데스크톱 작은 창 → DAW처럼)
+            check (juce::DragAndDropContainer::findParentDragContainerFor (&sp.receivedList()) == main.get(),
+                   "received samples can be dragged out of the floating window");
+            auto& av = main->arrange();
+            const auto before = session.tracks().size();
+            using SD = juce::DragAndDropTarget::SourceDetails;
+            const SD onMidi (sampledrag::describe (sp.receivedAt (0).file), &sp.receivedList(), av.pointFor (8.0, 0).toInt());
+            // (시험에는 실제 손가락이 없어 JUCE가 끌기를 시작하지 않으므로, 시작·끝 알림을 직접 보낸다)
+            main->dragOperationStarted (onMidi);
+            bool clicks = true, childClicks = true;
+            w->getInterceptsMouseClicks (clicks, childClicks);
+            check (w->getAlpha() < 0.5f && ! clicks && ! childClicks,
+                   "dragging a sample makes the floating window see-through so tracks under it take the drop");
+            av.itemDragEnter (onMidi);
+            check (av.isInterestedInDragSource (onMidi) && av.dropTarget().track == -1 && std::abs (av.dropTarget().beat - 8.0) < 0.01,
+                   "over an instrument track the drop goes to a new audio track at the snapped beat");
+            snapshot ("47-sample-drop-preview");
+            av.itemDropped (onMidi);
+            const auto after = session.tracks().size();
+            auto* newTrack = after == before + 1 ? session.tracks().getLast() : nullptr;
+            check (newTrack != nullptr && newTrack->getClips().size() == 1
+                       && std::abs (session.secondsToBeats (newTrack->getClips()[0]->getPosition().getStart().inSeconds()) - 8.0) < 0.01,
+                   "dropping puts the sample on a new audio track at beat 9 (8.0)");
+            if (newTrack != nullptr)
+            {
+                const SD onAudio (sampledrag::describe (sp.receivedAt (1).file), &sp.receivedList(), av.pointFor (16.0, after - 1).toInt());
+                av.itemDragMove (onAudio);
+                check (av.dropTarget().track == after - 1, "over an audio track the drop goes into that track");
+                av.itemDropped (onAudio);
+                check (session.tracks().size() == after && newTrack->getClips().size() == 2, "the second sample lands on the same audio track");
+            }
+            main->dragOperationEnded (onMidi);
+            w->getInterceptsMouseClicks (clicks, childClicks);
+            check (w->getAlpha() == 1.0f && clicks && childClicks, "the floating window comes back after the drag");
+            while (session.tracks().size() > before)
+                session.deleteTrack (*session.tracks().getLast());
+
+            w->collapseButton().triggerClick();
+            pump (400);
+            check (w->collapsed() && w->getHeight() == ui::FloatingWindow::titleHeight() && ! sp.isVisible(),
+                   "collapsing leaves only the title bar");
+            w->collapseButton().triggerClick();
+            pump (400);
+            check (! w->collapsed() && w->getHeight() >= 300 && sp.isVisible(), "expanding brings the window back to its size");
+
+            w->setBounds (w->getBounds().translated (2000, 2000));
+            main->setSize (420, 880); // 폰 세로로 돌린 것처럼
+            pump (100);
+            check (main->getLocalBounds().contains (w->getBounds()), "the floating window stays on screen after a resize " + w->getBounds().toString());
+            main->setSize (1280, 800);
+            pump (100);
+
+            w->dockButton().triggerClick();
+            pump (600);
+            check (main->spliceWindow() == nullptr && sp.getParentComponent() == &main->browser() && ! sp.isFloating() && visibleIn (sp),
+                   "docking flies Splice back into the browser");
+        }
+
+        // 폰: 띄우면 브라우저 칸이 닫히고 창은 가로를 거의 다 쓴다
+        main->setSize (420, 880);
+        main->showSide (MainComponent::Side::browser);
+        main->browser().showSplice();
+        pump (100);
+        sp.popOutButton().triggerClick();
+        pump (400);
+        if (auto* pw = main->spliceWindow())
+        {
+            check (! main->sideShown (MainComponent::Side::browser) && pw->getWidth() >= 380 && main->getLocalBounds().contains (pw->getBounds()),
+                   "on a phone the floating Splice window spans the width and the timeline shows behind it " + pw->getBounds().toString());
+            snapshot ("46-splice-floating-phone");
+            pw->dockButton().triggerClick();
+            pump (600);
+        }
+        else
+            check (false, "on a phone Splice pops out too");
+        check (main->spliceWindow() == nullptr && sp.getParentComponent() == &main->browser(), "phone dock returns Splice to the browser");
+
+        main->setSize (1280, 800);
+        sp.folder().deleteRecursively();
+        main->browser().mySamplesButton().triggerClick();
+        main->browser().showInstruments();
+        main->showSide (MainComponent::Side::none);
+        main->snackbar().setVisible (false);
+        pump (50);
+    }
+
+    //==========================================================================
     // 접기: ⌃·꺾쇠로 접고, 얇은 띠·같은 자리를 눌러 편다. 접은 만큼 작업 영역이 넓어진다.
     {
         main->setSize (1280, 800);

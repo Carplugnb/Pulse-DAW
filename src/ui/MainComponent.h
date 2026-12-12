@@ -16,6 +16,7 @@
 #include "SidePanels.h"
 #include "TracksArea.h"
 #include "ViewBar.h"
+#include "FloatingWindow.h"
 
 namespace pd
 {
@@ -29,7 +30,7 @@ namespace pd
       └ 보기 막대 (브라우저 · 인스펙터 | 에디터 · 플러그인 · 믹서 · 건반) ─────────┘
 
     키보드 단축키는 여기서 Action으로 바꿔서, 마지막으로 만진 영역(트랙 또는 에디터)에 보낸다. */
-class MainComponent : public juce::Component, public ActionTarget, private Session::Listener, private juce::Timer
+class MainComponent : public juce::Component, public juce::DragAndDropContainer, public ActionTarget, private Session::Listener, private juce::Timer
 {
 public:
     enum class Panel { none, editor, plugins, mixer, keyboard };
@@ -175,12 +176,40 @@ public:
     InputModeTracker inputMode_;
     int bottomRowHeight() const;
     ui::Snackbar& snackbar() { return snackbar_; }
+    /** Splice 작게 띄우기 / 다시 붙이기. */
+    void popOutSplice();
+    void dockSplice();
+    ui::FloatingWindow* spliceWindow() { return spliceWindow_.get(); }
+    bool sideShown (Side s) const { return side_ == s; }
+    /** 샘플을 끄는 동안 작은 Splice 창은 반투명해지고 손이 통과한다 (창 아래 트랙에도 놓을 수 있게). */
+    void dragOperationStarted (const juce::DragAndDropTarget::SourceDetails&) override
+    {
+        if (spliceWindow_ != nullptr)
+        {
+            spliceWindow_->setAlpha (0.35f);
+            spliceWindow_->setInterceptsMouseClicks (false, false);
+            // 안드로이드 WebView는 JUCE 투명도를 따르지 않으니 끄는 동안 잠깐 숨긴다
+            browser_.splicePane().web().setVisible (false);
+        }
+    }
+    void dragOperationEnded (const juce::DragAndDropTarget::SourceDetails&) override
+    {
+        if (spliceWindow_ != nullptr)
+        {
+            spliceWindow_->setAlpha (1.0f);
+            spliceWindow_->setInterceptsMouseClicks (true, true);
+            browser_.splicePane().web().setVisible (true);
+        }
+    }
+    juce::Rectangle<int> floatingSpliceBounds() const;
     bool thumbFolded() const { return thumbFolded_; }
     ui::FoldStrip& thumbStrip() { return thumbStrip_; }
 private:
     void timerCallback() override;
     InspectorPanel inspector_;
     std::unique_ptr<juce::Component> overlay_;
+    std::unique_ptr<ui::FloatingWindow> spliceWindow_;
+    void raiseFloating();
     juce::OpenGLContext gl_;
     FileTransfer transfer_ { session_ };
     void report (bool ok, const juce::String& message);

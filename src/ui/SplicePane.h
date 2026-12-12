@@ -1,0 +1,306 @@
+#pragma once
+#include "SampleBrowser.h"
+#include "SpliceWeb.h"
+#include "SampleDrag.h"
+#include "AppSettings.h"
+#include "Icons.h"
+#include "Components.h"
+#include "../engine/SampleLibrary.h"
+
+namespace pd
+{
+
+/** 샘플 브라우저의 Splice: Splice 웹을 그대로 띄우고(로그인은 사용자가 Splice 화면에서),
+    받은 샘플은 Samples/Splice로 들어와 아래 '받은 샘플' 줄에서 바로 듣고 넣는다.
+    '작게 띄우기'를 누르면 화면 위 작은 창으로 옮겨 가 타임라인을 보며 고를 수 있다. */
+class SplicePane : public juce::Component, private juce::ListBoxModel, private juce::Timer
+{
+public:
+    SplicePane (Session& s, SamplePreview& preview) : session_ (s), preview_ (preview)
+    {
+        for (auto* b : { &back_, &home_, &reload_, &popOut_ })
+            addAndMakeVisible (*b);
+        back_.onClick = [this] { haptics::tick(); web_.goBack(); };
+        home_.onClick = [this] { haptics::tick(); web_.goHome(); };
+        reload_.onClick = [this] { haptics::tick(); web_.reload(); };
+        popOut_.onClick = [this] { haptics::click(); if (floating_ ? onDock != nullptr : onPopOut != nullptr) (floating_ ? onDock : onPopOut)(); };
+
+        addAndMakeVisible (web_);
+
+        // 데스크톱: 웹 화면 대신 안내 + 기본 브라우저로 열기
+        openInBrowser_.setButtonText (ui::u8 ("브라우저에서 Splice 열기"));
+        ui::style (openInBrowser_, ui::Variant::secondary);
+        openInBrowser_.onClick = [] { juce::URL ("https://splice.com/sounds").launchInDefaultBrowser(); };
+        addChildComponent (openInBrowser_);
+
+        hint_.setText (ui::u8 ("로그인은 Splice 화면에서 직접 해 주세요. 받은 샘플은 아래에 바로 나와요."), juce::dontSendNotification);
+        hint_.setFont (theme::font (theme::type::caption));
+        hint_.setColour (juce::Label::textColourId, theme::textDim);
+        addChildComponent (hint_);
+        closeHint_.onClick = [this] { settings::setFlag ("spliceHintSeen", true); updateHint(); };
+        addChildComponent (closeHint_);
+
+        received_.setModel (this);
+        received_.setColour (juce::ListBox::backgroundColourId, theme::surface);
+        received_.setOutlineThickness (0);
+        addAndMakeVisible (received_);
+        receivedHeader_.onClick = [this] { haptics::tick(); receivedFolded_ = ! receivedFolded_; resized(); repaint(); };
+        addAndMakeVisible (receivedHeader_);
+
+        preview_.onStateChanged = [this, prev = preview_.onStateChanged]
+        {
+            if (prev)
+                prev();
+            received_.repaint();
+        };
+        updateHint();
+        startTimer (300);
+    }
+
+    /** 받은 샘플 하나가 들어왔을 때 (트랙에 넣기 단추가 달린 알림용). */
+    std::function<void (const juce::File&)> onDownloaded;
+    std::function<void (const juce::String&)> onNotice;
+    /** '작게 띄우기' / '다시 붙이기' (MainComponent가 창을 옮긴다). */
+    std::function<void()> onPopOut, onDock;
+
+    juce::File folder() const { return splice::folderIn (session_.samplesFolder()); }
+    splice::WebView& web() { return web_; }
+    juce::ListBox& receivedList() { return received_; }
+    juce::Button& popOutButton() { return popOut_; }
+    int numReceived() const { return (int) items_.size(); }
+    const samples::SampleInfo& receivedAt (int i) const { return items_[(size_t) i]; }
+    bool isFloating() const { return floating_; }
+
+    /** 작은 창에 들어갔는지 (단추 모양·글자 크기가 바뀐다). */
+    void setFloating (bool f)
+    {
+        floating_ = f;
+        popOut_.setIcon (f ? icons::Kind::dock : icons::Kind::popOut);
+        popOut_.setTooltip (f ? ui::u8 ("브라우저에 다시 붙이기") : ui::u8 ("작게 띄우기 (타임라인을 보며 고르기)"));
+        popOut_.setVisible (! f); // 작은 창에는 제목 막대에 붙이기 단추가 따로 있다
+        web_.setCompact (f);
+        resized();
+    }
+
+    /** 처음 보일 때 웹 화면을 만들고 받은 목록을 읽는다. */
+    void activate()
+    {
+        folder().createDirectory();
+        web_.ensureCreated (folder());
+        refreshReceived();
+    }
+
+    void refreshReceived()
+    {
+        items_ = samples::scan (folder());
+        // 최근에 받은 것이 위로
+        std::sort (items_.begin(), items_.end(), [] (const samples::SampleInfo& a, const samples::SampleInfo& b)
+        {
+            return a.file.getLastModificationTime() > b.file.getLastModificationTime();
+        });
+        if (items_.size() > 200)
+            items_.resize (200);
+        received_.updateContent();
+        receivedHeader_.setButtonText (ui::u8 ("받은 샘플 ") + juce::String ((int) items_.size()));
+        repaint();
+    }
+
+    /** 받은 소식 처리 (타이머가 부른다. 시험에서도 바로 부른다). */
+    void handleEvents()
+    {
+        for (int guard = 0; guard < 16; ++guard)
+        {
+            const auto e = splice::poll();
+            if (e.isEmpty())
+                break;
+            const auto kind = e.upToFirstOccurrenceOf (":", false, false);
+            const auto value = e.fromFirstOccurrenceOf (":", false, false);
+            if (kind == "start")
+                notice (ui::u8 ("Splice에서 받는 중: ") + value);
+            else if (kind == "err")
+                notice (ui::u8 ("Splice에서 받지 못했어요: ") + value);
+            else if (kind == "ok")
+                arrived (juce::File (value));
+        }
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::surface);
+        g.setColour (theme::text);
+        g.setFont (theme::font (theme::type::label, true));
+        if (! floating_) // 작은 창은 제목 막대에 이름이 있다
+            g.drawText ("Splice", titleArea_, juce::Justification::centredLeft);
+
+        if (! splice::available())
+        {
+            g.setColour (theme::surfaceLow);
+            g.fillRoundedRectangle (webArea_.toFloat(), theme::corner::chip);
+            g.setColour (theme::textDim);
+            g.setFont (theme::font (theme::type::label));
+            g.drawFittedText (ui::u8 ("Splice 화면은 안드로이드 앱에서 열려요.\n이 기기에서는 브라우저로 받은 뒤 'Splice' 폴더에 넣으면 아래에 보여요."),
+                              webArea_.reduced (theme::space::l).withTrimmedBottom (56), juce::Justification::centred, 4);
+        }
+        if (! receivedFolded_)
+        {
+            g.setColour (theme::outlineVariant);
+            g.fillRect (receivedHeader_.getBounds().withHeight (1).translated (0, -1));
+        }
+        if (items_.empty() && received_.isVisible() && received_.getHeight() > 30)
+        {
+            g.setColour (theme::textDim);
+            g.setFont (theme::font (theme::type::caption));
+            g.drawFittedText (ui::u8 ("Splice에서 + 를 눌러 라이브러리에 담고 ↓ 로 받으면 여기에 나와요"),
+                              received_.getBounds().reduced (theme::space::m), juce::Justification::centred, 2);
+        }
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        const auto barH = theme::density::pick (44, 36);
+        auto bar = r.removeFromTop (floating_ ? theme::density::pick (40, 32) : barH);
+        const auto b = bar.getHeight();
+        back_.setBounds (bar.removeFromLeft (b).reduced (3));
+        home_.setBounds (bar.removeFromLeft (b).reduced (3));
+        reload_.setBounds (bar.removeFromLeft (b).reduced (3));
+        if (popOut_.isVisible())
+            popOut_.setBounds (bar.removeFromRight (b).reduced (3));
+        titleArea_ = bar.withTrimmedLeft (theme::space::s);
+
+        if (hint_.isVisible())
+        {
+            auto h = r.removeFromTop (28);
+            closeHint_.setBounds (h.removeFromRight (28).reduced (4));
+            hint_.setBounds (h.withTrimmedLeft (theme::space::xs));
+        }
+
+        // 받은 샘플: 접으면 머리줄만, 펼치면 작은 창 2줄·패널 3줄 높이
+        const auto rowH = theme::density::pick (48, 40);
+        received_.setRowHeight (rowH);
+        const auto rows = floating_ ? 2 : 3;
+        auto bottom = r.removeFromBottom (receivedFolded_ ? theme::density::pick (40, 32)
+                                                          : theme::density::pick (40, 32) + rowH * rows);
+        receivedHeader_.setBounds (bottom.removeFromTop (theme::density::pick (40, 32)));
+        received_.setVisible (! receivedFolded_);
+        received_.setBounds (bottom);
+
+        webArea_ = r.reduced (0, 2);
+        web_.setBounds (webArea_);
+        openInBrowser_.setVisible (! splice::available());
+        openInBrowser_.setBounds (juce::Rectangle<int> (juce::jmin (webArea_.getWidth() - 24, 260), 40)
+                                      .withCentre ({ webArea_.getCentreX(), webArea_.getBottom() - 44 }));
+    }
+
+    // ListBoxModel: 받은 샘플 (톡 = 미리 듣기, 오른쪽 + = 넣기)
+    int getNumRows() override { return (int) items_.size(); }
+
+    void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool) override
+    {
+        if (! juce::isPositiveAndBelow (row, (int) items_.size()))
+            return;
+        const auto& s = items_[(size_t) row];
+        const auto playing = preview_.isPlaying (s.file);
+        if (playing)
+            g.fillAll (theme::secondaryContainer.withAlpha (0.5f));
+        auto r = juce::Rectangle<int> (0, 0, w, h).reduced (theme::space::s, 0);
+        icons::draw (g, playing ? icons::Kind::pause : icons::Kind::play,
+                     r.removeFromLeft (h - 16).withSizeKeepingCentre (18, 18).toFloat(), playing ? theme::primary : theme::textDim);
+        auto plus = r.removeFromRight (h).withSizeKeepingCentre (28, 28).toFloat();
+        icons::draw (g, icons::Kind::plus, plus.reduced (4.0f), theme::primary);
+        r.removeFromLeft (theme::space::s);
+        g.setColour (theme::text);
+        g.setFont (theme::font (theme::type::label));
+        g.drawText (s.name, r.removeFromTop (h / 2 + 2).withTrimmedTop (4), juce::Justification::bottomLeft);
+        juce::StringArray meta;
+        meta.add (samples::categoryName (s.category));
+        if (s.bpm > 0)
+            meta.add (juce::String (juce::roundToInt (s.bpm)) + " BPM");
+        if (s.key.isNotEmpty())
+            meta.add (s.key);
+        if (s.folder.isNotEmpty())
+            meta.add (s.folder);
+        g.setColour (theme::textDim);
+        g.setFont (theme::font (theme::type::caption));
+        g.drawText (meta.joinIntoString (juce::String::fromUTF8 (" · ")), r, juce::Justification::topLeft);
+    }
+
+    void listBoxItemClicked (int row, const juce::MouseEvent& e) override
+    {
+        if (! juce::isPositiveAndBelow (row, (int) items_.size()))
+            return;
+        if (e.x > received_.getVisibleRowWidth() - received_.getRowHeight())
+            insert (row);
+        else
+        {
+            haptics::tick();
+            preview_.toggle (items_[(size_t) row], true);
+        }
+        received_.repaint();
+    }
+
+    /** row번째 받은 샘플을 재생 위치에 넣는다. */
+    te::WaveAudioClip* insert (int row)
+    {
+        if (! juce::isPositiveAndBelow (row, (int) items_.size()))
+            return nullptr;
+        haptics::click();
+        const auto& s = items_[(size_t) row];
+        auto* clip = session_.addSample (s.file, session_.positionBeats(), s.bpm, true);
+        notice (clip != nullptr ? ui::u8 ("샘플을 넣었어요: ") + s.name : session_.lastImportError());
+        return clip;
+    }
+
+    /** 받은 파일 하나를 넣을 준비 (zip 팩은 풀어서). 받은 오디오 파일을 돌려준다. */
+    juce::File arrived (const juce::File& f)
+    {
+        juce::File audio = f;
+        if (f.hasFileExtension ("zip"))
+        {
+            const auto n = samples::importInto (folder(), f);
+            audio = folder().getChildFile (juce::File::createLegalFileName (f.getFileNameWithoutExtension()));
+            f.deleteFile();
+            notice (juce::String (n) + ui::u8 ("개 샘플을 Splice 팩에서 꺼냈어요"));
+        }
+        refreshReceived();
+        if (audio.existsAsFile() && onDownloaded)
+            onDownloaded (audio);
+        return audio;
+    }
+
+private:
+    void notice (const juce::String& t) { if (onNotice) onNotice (t); }
+    void timerCallback() override { handleEvents(); }
+
+    void updateHint()
+    {
+        const auto show = ! settings::flag ("spliceHintSeen") && splice::available();
+        hint_.setVisible (show);
+        closeHint_.setVisible (show);
+        resized();
+    }
+
+    Session& session_;
+    SamplePreview& preview_;
+    IconButton back_ { ui::u8 ("뒤로"), icons::Kind::back }, home_ { ui::u8 ("Splice 처음 화면"), icons::Kind::home },
+               reload_ { ui::u8 ("새로 고침"), icons::Kind::refresh }, popOut_ { ui::u8 ("작게 띄우기 (타임라인을 보며 고르기)"), icons::Kind::popOut },
+               closeHint_ { ui::u8 ("안내 닫기"), icons::Kind::close };
+    splice::WebView web_;
+    juce::TextButton openInBrowser_;
+    juce::Label hint_;
+    juce::TextButton receivedHeader_ { ui::u8 ("받은 샘플") };
+    juce::ListBox received_;
+    std::vector<samples::SampleInfo> items_;
+    // 받은 샘플을 잡아 트랙 화면에 놓기 (작은 창에서도)
+    sampledrag::ListDragStarter dragStarter_ { received_, [this] (int row)
+    {
+        return juce::isPositiveAndBelow (row, (int) items_.size()) ? items_[(size_t) row].file : juce::File();
+    } };
+public:
+    sampledrag::ListDragStarter& dragStarter() { return dragStarter_; }
+private:
+    juce::Rectangle<int> titleArea_, webArea_;
+    bool floating_ = false, receivedFolded_ = false;
+};
+
+} // namespace pd

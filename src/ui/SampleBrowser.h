@@ -5,6 +5,7 @@
 #include "../engine/SampleLibrary.h"
 #include "Components.h"
 #include "Haptics.h"
+#include "SampleDrag.h"
 
 namespace pd
 {
@@ -441,6 +442,13 @@ private:
     ui::Chip category_ { {}, ui::Chip::Kind::menu }, match_ { juce::String::fromUTF8 ("템포 맞춤") };
     juce::ListBox list_;
     std::vector<samples::SampleInfo> all_, shown_;
+    // 줄을 잡아 트랙 화면에 놓기 (놓은 트랙·박자에 들어간다)
+    sampledrag::ListDragStarter dragStarter_ { list_, [this] (int row)
+    {
+        return juce::isPositiveAndBelow (row, (int) shown_.size()) ? shown_[(size_t) row].file : juce::File();
+    } };
+public:
+    sampledrag::ListDragStarter& dragStarter() { return dragStarter_; }
     std::unique_ptr<juce::FileChooser> chooser_;
 };
 

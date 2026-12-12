@@ -1,5 +1,6 @@
 #pragma once
 #include "SampleBrowser.h"
+#include "SplicePane.h"
 #include "Haptics.h"
 #include "AppSettings.h"
 
@@ -49,6 +50,25 @@ public:
         addChildComponent (samples_);
         samples_.onNotice = [this] (const juce::String& t) { if (onNotice) onNotice (t); };
 
+        // 샘플 탭 안의 출처: 내 샘플 | Splice (마지막에 본 쪽을 기억)
+        for (auto* b : { &mySamples_, &spliceSource_ })
+        {
+            addChildComponent (*b);
+            b->setRadioGroupId (4002);
+            b->setClickingTogglesState (true);
+            b->setWantsKeyboardFocus (false);
+            b->onClick = [this] { settings::setFlag ("sampleSourceSplice", spliceSource_.getToggleState()); showTab(); };
+        }
+        mySamples_.setConnectedEdges (juce::Button::ConnectedOnRight);
+        spliceSource_.setConnectedEdges (juce::Button::ConnectedOnLeft);
+        (settings::flag ("sampleSourceSplice") ? spliceSource_ : mySamples_).setToggleState (true, juce::dontSendNotification);
+        addChildComponent (splice_);
+        splice_.onNotice = [this] (const juce::String& t) { if (onNotice) onNotice (t); };
+        bringSpliceBack_.setButtonText (juce::String::fromUTF8 ("Splice 창을 여기로 가져오기"));
+        ui::style (bringSpliceBack_, ui::Variant::secondary);
+        bringSpliceBack_.onClick = [this] { if (splice_.onDock) splice_.onDock(); };
+        addChildComponent (bringSpliceBack_);
+
         addAndMakeVisible (list_);
         list_.setModel (this);
         list_.setRowHeight (52);
@@ -74,6 +94,21 @@ public:
     /** 화면 아래 알림 (샘플을 넣었을 때 등). */
     std::function<void (const juce::String&)> onNotice;
     SampleBrowser& sampleBrowser() { return samples_; }
+    SplicePane& splicePane() { return splice_; }
+    /** 샘플 탭의 Splice 쪽으로 (시험·단축용). */
+    void showSplice() { samplesTab_.setToggleState (true, juce::dontSendNotification); spliceSource_.setToggleState (true, juce::sendNotificationSync); showTab(); }
+    bool showingSplice() const { return samplesTab_.getToggleState() && spliceSource_.getToggleState(); }
+    juce::Button& spliceSourceButton() { return spliceSource_; }
+    juce::Button& mySamplesButton() { return mySamples_; }
+    /** Splice가 작은 창으로 나간 뒤 탭을 다시 맞춘다. */
+    void refreshTab() { showTab(); }
+    /** 작은 창에 가 있던 Splice를 다시 받는다. */
+    void reclaimSplice()
+    {
+        addChildComponent (splice_);
+        splice_.setFloating (false);
+        showTab();
+    }
     /** 샘플 탭으로 (시험·단축용). */
     void showSamples() { samplesTab_.setToggleState (true, juce::sendNotificationSync); showTab(); }
     /** 프리셋 탭: 지금 보고 있는 플러그인(없으면 고른 트랙의 악기)의 프리셋. */
@@ -195,7 +230,17 @@ public:
         }
         samplesTab_.setBounds (tabs);
         r.removeFromTop (8);
+        if (samplesTab_.getToggleState())
+        {
+            auto src = r.removeFromTop (theme::density::pick (40, 32));
+            mySamples_.setBounds (src.removeFromLeft (src.getWidth() / 2));
+            spliceSource_.setBounds (src);
+            r.removeFromTop (6);
+        }
         samples_.setBounds (r.withTrimmedBottom (8));
+        if (splice_.getParentComponent() == this)
+            splice_.setBounds (r.withTrimmedBottom (8));
+        bringSpliceBack_.setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth() - 24, 280), 44));
 
         const auto listMode = ! samplesTab_.getToggleState();
         search_.setVisible (listMode);
@@ -707,6 +752,8 @@ private:
     std::vector<std::unique_ptr<juce::TextButton>> chips_;
     juce::String activeTag_;
     SampleBrowser samples_ { session_ };
+    juce::TextButton mySamples_ { juce::String::fromUTF8 ("내 샘플") }, spliceSource_ { "Splice" }, bringSpliceBack_;
+    SplicePane splice_ { session_, samples_.preview() };
 
     /** 프리셋 탭: 보고 있는 플러그인의 내 프리셋(앱 폴더) + 플러그인 자체 프로그램. 톡 = 불러오기. */
     void buildPresetRows()
@@ -812,9 +859,19 @@ private:
     {
         updateChips();
         const auto samples = samplesTab_.getToggleState();
-        samples_.setVisible (samples);
+        const auto useSplice = samples && spliceSource_.getToggleState();
+        const auto spliceHere = splice_.getParentComponent() == this;
+        mySamples_.setVisible (samples);
+        spliceSource_.setVisible (samples);
+        samples_.setVisible (samples && ! useSplice);
+        if (spliceHere)
+            splice_.setVisible (useSplice);
+        bringSpliceBack_.setVisible (useSplice && ! spliceHere);
         list_.setVisible (! samples);
-        if (samples)
+        resized();
+        if (useSplice)
+            splice_.activate();
+        else if (samples)
             samples_.rescan();
         else
         {
