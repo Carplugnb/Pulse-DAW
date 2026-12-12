@@ -1197,7 +1197,13 @@ inline int runUiTest (const juce::File& outDir)
                            { "10-phone-portrait", 412, 915, MainComponent::Panel::editor, MainComponent::Side::none },
                            { "11-phone-landscape", 915, 412, MainComponent::Panel::editor, MainComponent::Side::none },
                            { "12-phone-browser", 412, 915, MainComponent::Panel::none, MainComponent::Side::browser },
-                           { "13-phone-plugins", 412, 915, MainComponent::Panel::plugins, MainComponent::Side::none } };
+                           { "13-phone-plugins", 412, 915, MainComponent::Panel::plugins, MainComponent::Side::none },
+                           // 가로 전용 (2026-12): 폴더블 안쪽 화면은 거의 정사각형(약 20:18), 바깥 화면은 아주 길쭉한 가로 (약 21:9)
+                           { "14-fold-inner", 840, 756, MainComponent::Panel::editor, MainComponent::Side::browser },
+                           { "14b-fold-inner-mixer", 840, 756, MainComponent::Panel::mixer, MainComponent::Side::none },
+                           { "14c-fold-inner-plugins", 840, 756, MainComponent::Panel::plugins, MainComponent::Side::inspector },
+                           { "15-fold-cover-landscape", 968, 414, MainComponent::Panel::editor, MainComponent::Side::none },
+                           { "15b-fold-cover-browser", 968, 414, MainComponent::Panel::none, MainComponent::Side::browser } };
 
     // 화면 밀도: 태블릿은 촘촘하게(접지 않아도 다 보이게), 폰은 손가락 크기 + 손잡이 두 번 눌러 접기
     {
@@ -1483,6 +1489,11 @@ inline int runUiTest (const juce::File& outDir)
         pump (120);
 
         check (fitsWithoutOverlap (main->controlBar()), juce::String (s.name) + ": control bar buttons fit");
+        // 프로젝트 이름은 늘 보인다: 위 막대에 자리가 있으면 거기, 없으면 LCD 아래 글자로
+        check ((main->controlBar().projectTitle().isVisible() && main->controlBar().projectTitleText() == session.projectName()
+                    && main->controlBar().projectTitle().getWidth() >= 72)
+                   || (! main->controlBar().projectTitle().isVisible() && main->controlBar().lcd().caption() == session.projectName()),
+                   juce::String (s.name) + ": the project name shows in the top bar (" + main->controlBar().projectTitleText() + ")");
 
         // 태블릿에서는 손가락으로 누르는 단추가 너무 작지 않아야 한다
         if (s.w >= 760 && s.h >= 760)

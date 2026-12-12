@@ -559,7 +559,7 @@
   <EXPORTFORMATS>
     <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="28"
                    extraCompilerFlags="-fno-char8_t -include AppConfig.h -fno-math-errno -ffp-contract=fast-honor-pragmas"
-                   androidScreenOrientation="unspecified" androidInternetNeeded="1"
+                   androidScreenOrientation="landscape" androidInternetNeeded="1"
                    androidBluetoothNeeded="1" microphonePermissionNeeded="0"
                    androidVibratePermissionNeeded="1"
                    androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"

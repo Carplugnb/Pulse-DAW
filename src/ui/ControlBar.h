@@ -91,8 +91,12 @@ public:
         g.drawText (position_, text.withTrimmedTop ((int) (h * 0.08f)), juce::Justification::centredBottom);
         g.setColour (theme::textDim);
         g.setFont (theme::small (juce::jmin (10.0f, h * 0.22f)));
-        g.drawText ("BAR    BEAT    DIV", label, juce::Justification::centredTop);
+        g.drawText (caption_.isNotEmpty() ? caption_ : juce::String ("BAR    BEAT    DIV"), label.reduced (4, 0), juce::Justification::centredTop, true);
     }
+
+    /** LCD 아래 작은 글자 (위 막대에 자리가 없으면 프로젝트 이름). 빈 문자열이면 BAR BEAT DIV. */
+    void setCaption (const juce::String& c) { if (c != caption_) { caption_ = c; repaint(); } }
+    const juce::String& caption() const { return caption_; }
 
     void resized() override
     {
@@ -116,7 +120,7 @@ private:
     Session& session_;
     juce::Slider bpm_;
     juce::TextButton sig_ { "4/4" };
-    juce::String position_;
+    juce::String position_, caption_;
 };
 
 /** 상단 컨트롤 막대 (Logic의 Control Bar): 프로젝트 · 되돌리기 | 처음으로 · 정지 · 재생 · LCD · 루프 · 메트로놈 | 설정
@@ -132,6 +136,8 @@ public:
         addAndMakeVisible (lcd_);
 
         connect (menu_, Action::showProjects);
+        connect (title_, Action::showProjects);
+        addChildComponent (title_);
         connect (undo_, Action::undo);
         connect (redo_, Action::redo);
         connect (stop_, Action::stopAndRewind);
@@ -215,6 +221,8 @@ public:
             place (settings_, row1, false, s);
             place (load_, row1, false, 28);
             lcd_.setBounds (row1);
+            title_.setVisible (false);
+            updateCaption();
             bottomRow_.resized();
             return;
         }
@@ -232,6 +240,7 @@ public:
             place (redo_, r, true, s);
         }
         place (settings_, r, false, s);
+        const auto leftEdge = r.getX();
 
         // 가운데 묶음
         const auto buttonsW = 6 * (s + gap);
@@ -245,7 +254,41 @@ public:
         place (cycle_, centre, false, s);
         place (load_, centre, false, 30);
         lcd_.setBounds (centre);
+
+        // 프로젝트 이름: 왼쪽 단추들과 가운데 묶음 사이 (자리가 모자라면 줄임표, 아주 좁으면 숨김)
+        const auto titleRight = rewind_.getX() - gap * 2;
+        title_.setVisible (titleRight - leftEdge >= 72);
+        title_.setBounds (leftEdge, r.getY(), juce::jmax (0, titleRight - leftEdge), s);
+        updateCaption();
     }
+
+    /** 위 막대에 이름 칸이 없으면 LCD 아래 글자로 프로젝트 이름을 보인다. */
+    void updateCaption() { lcd_.setCaption (title_.isVisible() ? juce::String() : title_.name); }
+
+    /** 위 막대의 프로젝트 이름 (누르면 프로젝트 화면). */
+    struct ProjectTitle : juce::Button
+    {
+        ProjectTitle() : juce::Button ("Project") { setWantsKeyboardFocus (false); }
+        juce::String name;
+        void paintButton (juce::Graphics& g, bool over, bool down) override
+        {
+            auto r = getLocalBounds().toFloat();
+            if (over || down)
+            {
+                g.setColour (theme::text.withAlpha (down ? 0.10f : 0.06f));
+                g.fillRoundedRectangle (r.reduced (0.0f, 2.0f), r.getHeight() * 0.5f - 2.0f);
+            }
+            auto t = r.reduced (10.0f, 0.0f);
+            g.setColour (theme::textDim);
+            g.setFont (theme::font (theme::type::caption));
+            g.drawText (juce::String::fromUTF8 ("프로젝트"), t.removeFromTop (t.getHeight() * 0.42f), juce::Justification::bottomLeft, true);
+            g.setColour (theme::text);
+            g.setFont (theme::font (theme::type::label, true));
+            g.drawText (name, t, juce::Justification::topLeft, true);
+        }
+    };
+    juce::Button& projectTitle() { return title_; }
+    juce::String projectTitleText() const { return title_.name; }
 
     Lcd& lcd() { return lcd_; }
     LoadMeter& loadMeter() { return load_; }
@@ -283,7 +326,7 @@ private:
         return { &menu_, &undo_, &redo_, &rewind_, &stop_, &play_, &record_, &cycle_, &click_, &settings_ };
     }
 
-    void connect (IconButton& b, Action a)
+    void connect (juce::Button& b, Action a)
     {
         b.onClick = [this, a]
         {
@@ -306,6 +349,13 @@ private:
         undo_.setEnabled (session_.undoManager().canUndo());
         redo_.setEnabled (session_.undoManager().canRedo());
         lcd_.refresh();
+        if (const auto n = session_.projectName(); n != title_.name)
+        {
+            title_.name = n;
+            title_.setTooltip (n + juce::String::fromUTF8 (" · 프로젝트 (Ctrl+O)"));
+            title_.repaint();
+            updateCaption();
+        }
     }
 
     Session& session_;
@@ -321,6 +371,7 @@ private:
                click_ { "Metronome", icons::Kind::metronome },
                settings_ { "Settings", icons::Kind::settings };
     Lcd lcd_;
+    ProjectTitle title_;
     LoadMeter load_;
     BottomRow bottomRow_ { *this };
 };
