@@ -30,7 +30,7 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
 {
     static const std::vector<BuiltInPlugin> list {
         { "dexed", "Dexed", juce::String::fromUTF8 ("DX7 FM 신스 · 프리셋 32개"), "Digital Suburban", "GPLv3", true, 2,
-          [] { return std::unique_ptr<juce::AudioProcessor> (pocketdaw_createDexed()); } },
+          [] { return std::unique_ptr<juce::AudioProcessor> (pocketdaw_createDexed()); }, {}, {}, {} },
         { "obxf", "OB-Xf", juce::String::fromUTF8 ("OB-X 계열 아날로그 신스 · 공장 패치 600여 개"), "Surge Synth Team", "GPLv3", true, 2,
           [] { return pocketdaw_obxf::create(); },
           pocketdaw_obxf::programNames, pocketdaw_obxf::currentProgram, pocketdaw_obxf::loadProgram },

@@ -25,7 +25,7 @@
 기본 화면은 **Material 3**(구글 기본 앱과 같은 디자인 언어)이고, 안드로이드 12 이상에서는 배경화면 색(Material You)을 따른다.
 
 
-## 들어 있는 기능 (v0.10)
+## 들어 있는 기능 (v0.13)
 
 - **Tracks 영역**: 악기 트랙 추가·삭제·이름·색, 뮤트·솔로·볼륨, 클립 만들기·이동(다른 트랙으로도)·길이·복제·삭제
   - 편집 모드 **Trim**(기본)·**Split**(누른 자리에서 자르기), 보조 버튼 **Select**(여러 개 고르기)·**Copy**(끌면 복사)
@@ -45,6 +45,8 @@
   보이는 동안만 소프트웨어로 돌아간다 (두 OpenGL 화면이 겹치지 않게). 트랙 헤더를 위아래로 밀면 스크롤,
   피아노롤 빈 곳 두 번 톡 = 음 넣기, 슬라이더는 손가락이 스쳐도 값이 튀지 않음, 재생 단추는 누르는 순간 반응
 - **브라우저**: 악기(4OSC 프리셋 5종 + 오픈소스 신스, 탭 = 지금 트랙에 / + = 새 트랙) · 이펙트 35종(분야별)
+- **샘플**: 브라우저의 샘플 탭. 기기 파일·zip 팩을 앱의 `Samples/`로 가져오고, 이름에서 카테고리·BPM·키를 읽어
+  찾기·분류한다. 톡 = 미리 듣기(템포 맞춤 켜면 곡 템포로 늘여 들려줌), + = 재생 헤드 위치에 넣기(루프는 자동 템포)
 - **VST3 브리지**: 플러그인을 별도 프로세스(PocketDAWBridge)에서 띄우고 공유 메모리로 오디오를 주고받는다.
   브라우저에서 폴더를 검사하면 찾은 VST3로 트랙·악기·이펙트를 넣을 수 있고, 파라미터·프로그램·상태 저장·
   플러그인 자체 창이 된다. 플러그인이 죽어도 DAW는 살아 있고 그 트랙만 조용해진다. 아래 "플러그인 브리지" 참고
@@ -173,15 +175,19 @@ src/
   ui/ArrangeView.*          트랙 헤더 + 클립 레인 + 눈금자
   ui/EditorPanel.h          에디터 메뉴 막대 + 피아노롤
   ui/PianoRoll.*            피아노롤 (편집 모드)
-  ui/PluginsArea.h          플러그인 타일, 전체 파라미터 창
-  ui/SidePanels.h           브라우저, 인스펙터
+  ui/PluginControls.h       파라미터 노브, 플러그인 화면 담기, 파라미터 목록
+  ui/PluginDetailView.h     플러그인 하나 크게 보기 (+ 소리 잡기 막대)
+  ui/PluginsArea.h          플러그인 타일과 플러그인 영역
+  ui/BrowserPanel.h         브라우저 (악기·이펙트·샘플 탭)
+  ui/SampleBrowser.h        샘플 목록, 미리 듣기
+  ui/InspectorPanel.h       인스펙터
   ui/Widgets.h              모드·보조·스냅 버튼
   ui/MixerView.*            믹서
   ui/KeyboardPanel.h        화면 건반
   ui/ProjectBrowser.h       프로젝트 창
   ui/Theme.* / Icons.h      색·글꼴·버튼 모양, 아이콘
   tests/                    자동 테스트
-resources/fonts/            Pretendard·Space Grotesk·Space Mono·Doto 글꼴과 라이선스
+resources/fonts/            Google Sans Flex·Pretendard 글꼴과 라이선스
 third_party/dexed/          Dexed 소스 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/obxf/           OB-Xf 소스와 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/vital/          Vial(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
@@ -281,5 +287,6 @@ surgesynthteam_tuningui는 MIT, MTS-ESP 클라이언트는 ODDSound의 0BSD식 �
 Vial은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들었다. 원작자의 요청에 따라 "Vital" 이름으로
 배포하지 않고, vital.audio 서비스에 접속하지 않는다. Vial이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),
 kissfft(BSD), Lato·Montserrat·Droid Sans Mono 글꼴(OFL/Apache)은 각 라이선스를 따른다.
-글꼴 Pretendard, Space Grotesk, Space Mono, Doto는 SIL Open Font License 1.1이다 (`resources/fonts/OFL-*.txt`).
-Space Grotesk와 Doto는 가변 글꼴에서 고정 굵기로 뽑은 것이다 (Reserved Font Name 없음).
+타임 스트레치는 Tracktion Engine에 들어 있는 Signalsmith Stretch(MIT)를 쓴다.
+글꼴 Google Sans Flex와 Pretendard는 SIL Open Font License 1.1이다 (`resources/fonts/OFL-*.txt`).
+Google Sans Flex는 가변 글꼴에서 고정 굵기(Regular·Medium·Display)로 뽑은 것이다.

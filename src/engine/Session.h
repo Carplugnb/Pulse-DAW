@@ -195,6 +195,12 @@ public:
     bool isAudioTrack (te::AudioTrack&) const;
     juce::File audioFolder() const;
 
+    /** 샘플 라이브러리 폴더 (프로젝트 폴더 옆 Samples). */
+    juce::File samplesFolder() const { return folder_.getSiblingFile ("Samples"); }
+    /** 샘플을 트랙에 넣는다: into가 없으면 고른 오디오 트랙, 그것도 없으면 새 오디오 트랙.
+        matchTempo이고 샘플 BPM을 알면 곡 템포에 맞춰 늘이고 줄인다 (음높이는 그대로). */
+    te::WaveAudioClip* addSample (const juce::File& sample, double atBeat, double sampleBpm, bool matchTempo, te::AudioTrack* into = nullptr);
+
     //==============================================================================
     // 클립 (위치·길이는 전부 박 단위)
     te::MidiClip* createClip (te::AudioTrack&, double startBeat, double lengthBeats);

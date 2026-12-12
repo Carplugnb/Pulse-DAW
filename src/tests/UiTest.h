@@ -429,7 +429,7 @@ inline int runUiTest (const juce::File& outDir)
                         auto* inst = session.instrumentOf (*dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), plugins.detail()->trackId())));
                         const auto before = inst != nullptr ? session.currentProgram (*inst) : -1;
                         quick->presetList().selectRow (3);
-                        quick->presetList().getModel()->listBoxItemClicked (3, juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0, 0, 0, 0, 0,
+                        quick->presetList().getListBoxModel()->listBoxItemClicked (3, juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0, 0, 0, 0, 0,
                                                                                                quick, quick, juce::Time(), {}, juce::Time(), 1, false));
                         check (inst != nullptr && session.currentProgram (*inst) == 3 && before != 3, "tapping a preset in the quick view loads it");
                         const auto v = quick->knob (0)->slider().getValue();
@@ -727,6 +727,45 @@ inline int runUiTest (const juce::File& outDir)
         check (main->backPressed(), "back is handled while the project sheet is open");
         pump (50);
         check (main->overlay() == nullptr, "back closes the project sheet");
+    }
+
+    //==========================================================================
+    // 샘플 브라우저: 가져오기 → 목록 → 톡 = 미리듣기 → + = 트랙에 넣기
+    {
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::browser);
+        main->showPanel (MainComponent::Panel::editor);
+        main->browser().showSamples();
+        pump (100);
+        auto& sb = main->browser().sampleBrowser();
+        const auto src = test::freshFolder ("ui-samples");
+        test::writeSineWav (src.getChildFile ("Kick_Punchy_01.wav"), 0.3, 60.0);
+        test::writeSineWav (src.getChildFile ("Keys Loop 120 BPM Cm.wav"), 2.0, 262.0);
+        check (sb.isVisible() && sb.importFiles ({ src.getChildFile ("Kick_Punchy_01.wav"), src.getChildFile ("Keys Loop 120 BPM Cm.wav") }) == 2
+                   && sb.numShown() == 2,
+               "samples tab imports and lists samples");
+        snapshot ("43-sample-browser");
+        sb.setQuery ("loop");
+        check (sb.numShown() == 1 && sb.shown (0).bpm == 120.0 && sb.shown (0).key == "Cm", "sample search finds the loop with its BPM and key");
+        sb.preview().play (sb.shown (0), true);
+        pump (50);
+        check (sb.preview().isPlaying (sb.shown (0).file), "tapping a sample previews it");
+        sb.preview().stop();
+        const auto tracksBefore = session.tracks().size();
+        session.select (nullptr, nullptr);
+        auto* clip = sb.insert (0);
+        pump (50);
+        check (clip != nullptr && session.tracks().size() == tracksBefore + 1 && main->snackbar().isVisible(),
+               "+ puts the sample on a new audio track and says so");
+        while (session.tracks().size() > tracksBefore)
+            session.deleteTrack (*session.tracks().getLast());
+        sb.setQuery ({});
+        session.samplesFolder().deleteRecursively();
+        src.deleteRecursively();
+        main->browser().showInstruments();
+        main->showSide (MainComponent::Side::none);
+        check (main->snackbar().isVisible() && main->snackbar().isAlwaysOnTop(), "the snackbar stays above panels opened after it");
+        main->snackbar().setVisible (false); // 다음 스냅샷에 남지 않게
     }
 
     //==========================================================================

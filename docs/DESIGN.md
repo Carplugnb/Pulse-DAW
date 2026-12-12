@@ -63,7 +63,7 @@ PocketDAW 화면은 **악기**처럼 보여야 한다. 장식은 없고, 손에 
 | `headline` | 22 | 세미볼드 | 큰 숫자(LCD 등) |
 
 ### 모서리 (`theme::corner`)
-`control 6 · card 10 · sheet 14` (작업 영역은 0)
+`control 100`(알약) · `chip 8` · `card 16` · `sheet 28` (작업 영역은 0)
 
 ### 크기 (`theme::size`)
 `touch 44`(최소 누름 영역) · `control 36`(기본 버튼 높이) · `compact 30`(촘촘한 막대 안) ·
@@ -74,8 +74,13 @@ PocketDAW 화면은 **악기**처럼 보여야 한다. 장식은 없고, 손에 
 
 ## 컴포넌트 (`src/ui/Components.h`)
 
-- **Button 변형** — `primary`(selected 바탕), `secondary`(raised), `ghost`(바탕 없음), `destructive`(빨간 글자).
-  `pd::ui::style (button, Variant)`로 지정한다.
+- **Button 변형** — `primary`(filled, 화면에 하나), `secondary`(tonal = secondary container), `ghost`(text),
+  `destructive`(tonal 위 빨간 글자). `pd::ui::style (button, Variant)`로 지정한다.
+- **Chip** — 거르기 칩(켜짐 = secondary container + ✓, 꺼짐 = 테두리)과 메뉴 칩(끝에 ⌄, 기본값이 아니면 켜진 모양).
+  모서리 8. 목록을 거르는 조건(샘플 분류·템포 맞춤)에 쓴다. 켜진 단추와 헷갈리지 않게 tonal 단추를 대신 쓰지 않는다.
+- **Snackbar** — 아래 가운데 짧은 알림(inverse surface). 늘 맨 위(나중에 열린 옆 칸·아래 영역에 가리지 않음).
+- **FoldStrip** — 접힌 영역 자리에 남는 얇은 띠(이름 + 꺾쇠). 누르면 다시 펴진다.
+- **아이콘** — `icons::draw (g, kind, box, colour)`, 접기 꺾쇠는 `icons::drawFoldChevron` (⌄ 펼침 / › 접힘) 하나로 그린다.
 - **Sheet** — 모든 겹침 화면(설정·프로젝트·오디오 설정·가져오기 등)은 시트 하나로 띄운다.
   - 태블릿: 가운데 카드(최대 너비 640). 폰(너비 < 600): 아래에서 올라오는 시트.
   - 제목줄: 왼쪽 닫기(×) 또는 뒤로(‹, 안쪽 페이지일 때), 가운데 제목, 오른쪽 선택 행동(완료 등).

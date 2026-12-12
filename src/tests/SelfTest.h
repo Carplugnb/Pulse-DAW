@@ -9,6 +9,7 @@
 #include "../ui/PluginImport.h"
 #include "../ui/Haptics.h"
 #include "../bridge/BinaryArch.h"
+#include "../ui/SampleBrowser.h"
 
 namespace pd
 {
@@ -377,6 +378,91 @@ inline int runSelfTest()
         }
 
         //======================================================================
+        // 샘플 라이브러리: 이름 읽기 · 가져오기(파일·zip) · 거르기 · 트랙에 넣기(템포 맞춤) · 미리듣기 늘이기
+        {
+            using namespace samples;
+            check (bpmFromName ("Bass Loop 128 BPM Fm") == 128.0 && bpmFromName ("vox_chop_90_C#min") == 90.0
+                       && bpmFromName ("Kick_Hard_01") == 0.0 && bpmFromName ("drum_loop_100bpm") == 100.0,
+                   "sample names: BPM is read and numbering is ignored");
+            check (keyFromName ("Bass Loop 128 BPM Fm") == "Fm" && keyFromName ("vox_chop_90_C#min") == "C#m"
+                       && keyFromName ("Pad_Ebmaj_01") == "Eb" && keyFromName ("Kick_Hard_01").isEmpty() && keyFromName ("Bass_A_minor") == "Am",
+                   "sample names: key is read (" + keyFromName ("Pad_Ebmaj_01") + ", " + keyFromName ("Bass_A_minor") + ")");
+            check (categoryFromName ("Kick_Hard_01") == Category::drums && categoryFromName ("808 Glide") == Category::bass
+                       && categoryFromName ("vox_chop") == Category::vocal && categoryFromName ("Riser 8 bar") == Category::fx
+                       && categoryFromName ("Piano Chords 90") == Category::melodic,
+                   "sample names: category is guessed");
+
+            const auto src = test::freshFolder ("sample-src");
+            test::writeSineWav (src.getChildFile ("Kick_Hard_01.wav"), 0.3, 60.0);
+            test::writeSineWav (src.getChildFile ("Chord Loop 120 BPM Am.wav"), 4.0, 220.0); // 120 BPM 8박
+            const auto packDir = src.getChildFile ("pack");
+            packDir.getChildFile ("Drums").createDirectory();
+            test::writeSineWav (packDir.getChildFile ("Drums/Snare 01.wav"), 0.2);
+            test::writeSineWav (packDir.getChildFile ("Bass 808 Long.wav"), 1.0, 55.0);
+            const auto zipFile = src.getChildFile ("Pocket Pack.zip");
+            {
+                juce::ZipFile::Builder zb;
+                zb.addFile (packDir.getChildFile ("Drums/Snare 01.wav"), 0, "Drums/Snare 01.wav");
+                zb.addFile (packDir.getChildFile ("Bass 808 Long.wav"), 0, "Bass 808 Long.wav");
+                juce::FileOutputStream out (zipFile);
+                zb.writeToStream (out, nullptr);
+            }
+            const auto lib = session.samplesFolder();
+            lib.deleteRecursively();
+            const auto n = importInto (lib, src.getChildFile ("Kick_Hard_01.wav")) + importInto (lib, src.getChildFile ("Chord Loop 120 BPM Am.wav"))
+                           + importInto (lib, zipFile);
+            const auto all = scan (lib);
+            check (n == 4 && all.size() == 4 && lib.getChildFile ("Pocket Pack/Drums/Snare 01.wav").existsAsFile(),
+                   "samples import from files and a zip pack (" + juce::String (n) + " imported, " + juce::String ((int) all.size()) + " listed)");
+            check (filter (all, Category::drums, {}).size() == 2 && filter (all, Category::all, "am chord").size() == 1
+                       && filter (all, Category::bass, "pocket").size() == 1,
+                   "samples filter by category and search words");
+
+            const auto loopInfo = filter (all, Category::all, "chord")[0];
+            check (loopInfo.isLoop && std::abs (loopInfo.seconds - 4.0) < 0.01, "loop length is read (" + juce::String (loopInfo.seconds, 2) + " s)");
+            const auto oldBpm = session.bpm();
+            session.setBpm (100.0);
+            auto* clip = session.addSample (loopInfo.file, 4.0, loopInfo.bpm, true);
+            if (check (clip != nullptr, "sample goes onto an audio track (" + session.lastImportError() + ")"))
+            {
+                // 8박 루프를 100 BPM에 맞추면 8박 = 4.8초
+                const auto len = session.clipLengthBeats (*clip);
+                check (std::abs (session.clipStartBeat (*clip) - 4.0) < 1.0e-3 && std::abs (len - 8.0) < 0.05 && clip->getAutoTempo(),
+                       "tempo-matched loop keeps its 8 beats at 100 BPM (" + juce::String (len, 3) + " beats)");
+                session.undoManager().undo();
+            }
+            const auto countClips = [&]
+            {
+                int n = 0;
+                for (auto* t : te::getAudioTracks (session.edit()))
+                    n += t->getClips().size();
+                return n;
+            };
+            const auto clipsBefore = countClips();
+            auto* plain = session.addSample (loopInfo.file, 0.0, loopInfo.bpm, false);
+            if (check (plain != nullptr, "sample goes in without tempo matching"))
+            {
+                // 되돌리기에 템포 변경이 같이 묶일 수 있어 지금 템포로 잰다
+                check (std::abs (session.clipLengthBeats (*plain) - 4.0 * session.bpm() / 60.0) < 0.05,
+                       "unmatched sample keeps its seconds (" + juce::String (session.clipLengthBeats (*plain), 3) + " beats at "
+                           + juce::String (session.bpm(), 1) + " BPM, auto " + juce::String ((int) plain->getAutoTempo())
+                           + ", " + juce::String (plain->getPosition().getLength().inSeconds(), 3) + " s)");
+                session.undoManager().undo();
+                check (countClips() == clipsBefore, "one undo takes the sample out again");
+            }
+            session.setBpm (oldBpm);
+
+            juce::AudioBuffer<float> one (2, 44100);
+            for (int i = 0; i < one.getNumSamples(); ++i)
+                one.setSample (0, i, std::sin ((float) i * 0.05f)), one.setSample (1, i, one.getSample (0, i));
+            const auto slow = SamplePreview::stretch (one, 44100.0, 1.5f);
+            check (std::abs (slow.getNumSamples() - 66150) < 200 && slow.getMagnitude (0, 0, slow.getNumSamples()) > 0.3f,
+                   "preview stretch makes 1 s into 1.5 s (" + juce::String (slow.getNumSamples()) + " samples)");
+            src.deleteRecursively();
+            lib.deleteRecursively();
+        }
+
+        //======================================================================
         // 뮤트 / 솔로
         for (auto* t : tracks)
             session.setMute (*t, true);
@@ -591,7 +677,8 @@ inline int runSelfTest()
                 session.setProgram (*inst, target);
                 check (session.currentProgram (*inst) == target, "load an OB-Xf patch (" + programs[target] + ")");
                 const auto b = test::renderToBuffer (session, sr, true);
-                check (test::rms (b) > 0.002f && std::abs (test::rms (a) - test::rms (b)) > 1.0e-4f, "another OB-Xf patch sounds different");
+                check (test::rms (b) > 0.002f && std::abs (test::rms (a) - test::rms (b)) > 1.0e-4f,
+                       "another OB-Xf patch sounds different (rms " + juce::String (test::rms (a), 4) + " → " + juce::String (test::rms (b), 4) + ")");
 
                 if (auto* wrapped = dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (inst)->getAudioPluginInstance()))
                 {
@@ -1117,7 +1204,8 @@ inline int runSelfTest()
                 {
                     juce::WavAudioFormat fmt;
                     // 쓰는 쪽(writer)이 스트림을 가지고 지운다
-                    std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (new juce::MemoryOutputStream (wavData, false), 44100.0, 2, 24, {}, 0));
+                    std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::MemoryOutputStream> (wavData, false);
+                    auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (2).withBitsPerSample (24));
                     juce::AudioBuffer<float> b (2, 44100);
                     for (int i = 0; i < b.getNumSamples(); ++i)
                     {

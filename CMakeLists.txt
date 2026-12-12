@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PocketDAW VERSION 0.12.0 LANGUAGES C CXX)
+project(PocketDAW VERSION 0.13.0 LANGUAGES C CXX)
 
 # 데스크톱(Windows / macOS / Linux) 개발용 빌드.
 # JUCE의 CMake는 안드로이드를 지원하지 않으므로 안드로이드는 PocketDAW.jucer(Projucer)로 내보낸다.
@@ -70,6 +70,8 @@ target_compile_definitions(PocketDAW PRIVATE
     JUCE_STRICT_REFCOUNTEDPOINTER=1
     JUCE_PLUGINHOST_VST3=1
     TRACKTION_AIR_WINDOWS=1
+    # 루프 템포 맞추기 (Signalsmith Stretch, MIT, 엔진에 들어 있는 헤더 하나)
+    TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1
     $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:PocketDAW,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:PocketDAW,JUCE_VERSION>")

@@ -69,7 +69,7 @@ constexpr float radius = 7.0f;
 namespace space  { constexpr int xxs = 2, xs = 4, s = 8, m = 12, l = 16, xl = 24, xxl = 32; }
 namespace type   { constexpr float caption = 11.0f, label = 13.0f, body = 15.0f, title = 17.0f, headline = 22.0f; }
 // 모서리 (Material 3: 단추는 알약, 카드 16, 시트 28).
-namespace corner { constexpr float control = 100.0f, card = 16.0f, sheet = 28.0f; }
+namespace corner { constexpr float control = 100.0f, chip = 8.0f, card = 16.0f, sheet = 28.0f; }
 namespace size   { constexpr int touch = 44, control = 36, compact = 30, row = 48, header = 52; }
 namespace motion
 {

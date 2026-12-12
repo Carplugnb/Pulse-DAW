@@ -1,0 +1,256 @@
+#pragma once
+
+#include "PluginControls.h"
+
+namespace pd
+{
+
+/** 플러그인 영역 안에 붙여 띄운 플러그인 화면 (Logic for iPad의 Plug-in 보기).
+    머리줄: 뒤로 · 이름 · 프리셋(◀ 이름 ▶) · 켜기/끄기 · 자체 화면/파라미터 · 크게 보기 */
+class PluginDetailView : public juce::Component, private juce::Timer
+{
+public:
+    /** 보기: 간단히(악기 핵심 노브·프리셋·건반) / 화면(플러그인 자체 화면) / 파라미터(전체 목록). */
+    enum class View { quick = 0, native = 1, params = 2 };
+
+    PluginDetailView (Session& s, te::AudioTrack& track, te::Plugin& plugin, EditorPtr nativeEditor, bool quick = false)
+        : session_ (s), plugin_ (&plugin), trackId_ (track.itemID), colour_ (track.getColour()), name_ (plugin.getName())
+    {
+        setOpaque (true);
+        native_ = nativeEditor != nullptr;
+        canShowNative_ = hasNativeEditor (plugin) && dynamic_cast<bridge::BridgedInstance*> (instanceOf (plugin)) == nullptr;
+        isInstrument_ = s.instrumentOf (track) == &plugin;
+        view_ = native_ ? View::native : (quick && isInstrument_ ? View::quick : View::params);
+
+        if (native_)
+            body_ = std::make_unique<EmbeddedEditorHolder> (std::move (nativeEditor));
+        else if (view_ == View::quick)
+            body_ = std::make_unique<QuickView> (s, plugin);
+        else
+            body_ = std::make_unique<GenericParameterView> (plugin);
+        addAndMakeVisible (*body_);
+
+        addAndMakeVisible (back_);
+        back_.setTooltip (juce::String::fromUTF8 ("플러그인 목록으로"));
+        back_.onClick = [this] { if (onBack) onBack(); };
+
+        addAndMakeVisible (power_);
+        power_.setClickingTogglesState (true);
+        power_.setToggleState (plugin.isEnabled(), juce::dontSendNotification);
+        power_.onClick = [this] { session_.setPluginEnabled (*plugin_, power_.getToggleState()); repaint(); };
+
+        if (! session_.programNames (plugin).isEmpty())
+        {
+            for (auto* b : { (juce::Component*) &program_, (juce::Component*) &prev_, (juce::Component*) &next_ })
+                addAndMakeVisible (b);
+            program_.onClick = [this]
+            {
+                showProgramMenu (session_, *plugin_, program_, [this] (int i) { session_.setProgram (*plugin_, i); updateProgram(); });
+            };
+            prev_.onClick = [this] { stepProgram (-1); };
+            next_.onClick = [this] { stepProgram (1); };
+            updateProgram();
+        }
+
+        // 보기 바꾸기: 있는 것만 칸으로
+        if (isInstrument_)
+            views_.add (View::quick);
+        if (canShowNative_)
+            views_.add (View::native);
+        views_.add (View::params);
+        if (views_.size() > 1)
+        {
+            juce::StringArray names;
+            for (auto v : views_)
+                names.add (v == View::quick ? juce::String::fromUTF8 ("간단히") : v == View::native ? juce::String::fromUTF8 ("화면")
+                                                                                                      : juce::String::fromUTF8 ("파라미터"));
+            mode_ = std::make_unique<ui::Segmented> (names);
+            mode_->setSelected (views_.indexOf (view_));
+            mode_->onChange = [this] (int i) { if (onSwitchView) onSwitchView (views_[i]); };
+            addAndMakeVisible (*mode_);
+        }
+
+        // 악기 자체 화면·파라미터 보기 아래: 루프로 듣고 건반으로 소리 잡기 (간단히 보기에는 건반이 이미 있다)
+        if (isInstrument_ && view_ != View::quick)
+        {
+            audition_ = std::make_unique<AuditionBar> (s);
+            audition_->onHeightChanged = [this] { resized(); };
+            addAndMakeVisible (*audition_);
+        }
+
+        addAndMakeVisible (maximize_);
+        maximize_.setTooltip (juce::String::fromUTF8 ("크게 보기"));
+        maximize_.onClick = [this] { if (onToggleMaximize) onToggleMaximize(); };
+
+        startTimerHz (4);
+    }
+
+    ~PluginDetailView() override
+    {
+        body_.reset(); // 자체 화면을 플러그인보다 먼저 지운다
+    }
+
+    std::function<void()> onBack, onToggleMaximize;
+    std::function<void (View)> onSwitchView;
+    View view() const { return view_; }
+    ui::Segmented* viewControl() { return mode_.get(); }
+    QuickView* quickView() { return view_ == View::quick ? static_cast<QuickView*> (body_.get()) : nullptr; }
+
+    te::EditItemID pluginId() const { return plugin_->itemID; }
+    te::EditItemID trackId() const { return trackId_; }
+    te::Plugin& plugin() { return *plugin_; }
+    bool isNative() const { return native_; }
+    bool pluginStillExists() const { return plugin_->getOwnerTrack() != nullptr; }
+
+    EmbeddedEditorHolder* nativeHolder() { return native_ ? static_cast<EmbeddedEditorHolder*> (body_.get()) : nullptr; }
+
+    /** 자체 화면이 OpenGL로 그리는지. 숨기면 OpenGL 문맥이 떨어지므로 한 번 본 것은 기억하고,
+        막 연 뒤 잠깐(문맥이 붙기 전)은 그렇다고 본다. */
+    bool editorUsesOpenGL()
+    {
+        auto* holder = nativeHolder();
+        if (holder == nullptr)
+            return false;
+        if (! usesGL_ && usesOwnOpenGL (holder->editor()))
+            usesGL_ = true;
+        return usesGL_ || juce::Time::getMillisecondCounter() - createdAt_ < 800;
+    }
+    GenericParameterView* parameterView() { return view_ == View::params ? static_cast<GenericParameterView*> (body_.get()) : nullptr; }
+    juce::Button& programButton() { return program_; }
+    juce::Button& maximizeButton() { return maximize_; }
+    juce::Button& backButton() { return back_; }
+
+    void setMaximized (bool m)
+    {
+        maximize_.setIcon (m ? icons::Kind::collapse : icons::Kind::expand);
+        maximize_.setTooltip (m ? juce::String::fromUTF8 ("원래 크기") : juce::String::fromUTF8 ("크게 보기"));
+    }
+
+    /** 다른 창이 위를 덮을 때 자체 화면을 숨긴다 (OpenGL 화면은 위에 그린 것을 뚫고 보이므로). */
+    void setBodyHidden (bool hidden)
+    {
+        if (body_ != nullptr)
+            body_->setVisible (! hidden);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::background);
+        auto header = getLocalBounds().removeFromTop (headerHeight);
+        paintMenuBarLike (g, header);
+
+        g.setColour (colour_);
+        g.fillRoundedRectangle (juce::Rectangle<float> ((float) nameArea_.getX(), (float) nameArea_.getCentreY() - 5.0f, 10.0f, 10.0f), 3.0f);
+        g.setColour (plugin_->isEnabled() ? theme::text : theme::textDim);
+        g.setFont (theme::font (16.0f, true));
+        g.drawFittedText (name_, nameArea_.withTrimmedLeft (18), juce::Justification::centredLeft, 1, 0.75f);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto header = r.removeFromTop (headerHeight).reduced (6, 5);
+        const auto button = header.getHeight();
+
+        back_.setBounds (header.removeFromLeft (button + 8));
+        header.removeFromLeft (6);
+        maximize_.setBounds (header.removeFromRight (button + 4));
+        header.removeFromRight (6);
+        power_.setBounds (header.removeFromRight (button + 4));
+        header.removeFromRight (6);
+        if (mode_ != nullptr)
+        {
+            mode_->setBounds (header.removeFromRight ((getWidth() < 620 ? 62 : 80) * views_.size()).reduced (0, 2));
+            header.removeFromRight (8);
+        }
+
+        if (program_.isVisible())
+        {
+            // 좁으면 이름 칸을 줄이고 프리셋을 넓게
+            const auto programWidth = juce::jlimit (150, 380, header.getWidth() - juce::jmin (220, header.getWidth() / 3));
+            auto programArea = header.removeFromRight (programWidth);
+            next_.setBounds (programArea.removeFromRight (button));
+            programArea.removeFromRight (4);
+            prev_.setBounds (programArea.removeFromLeft (button));
+            programArea.removeFromLeft (4);
+            program_.setBounds (programArea);
+            header.removeFromRight (8);
+        }
+
+        nameArea_ = header;
+        if (audition_ != nullptr)
+        {
+            audition_->setForcedFold (getHeight() < 400);
+            audition_->setBounds (r.removeFromBottom (audition_->preferredHeight()));
+        }
+        body_->setBounds (r);
+    }
+
+    AuditionBar* auditionBar() { return audition_.get(); }
+
+    static constexpr int headerHeight = 52;
+
+private:
+    static juce::AudioPluginInstance* instanceOf (te::Plugin& p)
+    {
+        auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
+        return ext != nullptr ? ext->getAudioPluginInstance() : nullptr;
+    }
+
+    static void paintMenuBarLike (juce::Graphics& g, juce::Rectangle<int> r)
+    {
+        g.setColour (theme::surface);
+        g.fillRect (r);
+        g.setColour (theme::separator);
+        g.fillRect (r.removeFromBottom (1));
+    }
+
+    void stepProgram (int delta)
+    {
+        const auto count = session_.programNames (*plugin_).size();
+        if (count <= 0)
+            return;
+        const auto next = (session_.currentProgram (*plugin_) + delta + count) % count;
+        session_.setProgram (*plugin_, next);
+        updateProgram();
+    }
+
+    void updateProgram()
+    {
+        if (! program_.isVisible())
+            return;
+        const auto text = programLabel (session_, *plugin_);
+        if (program_.getButtonText() != text)
+            program_.setButtonText (text);
+    }
+
+    void timerCallback() override
+    {
+        updateProgram();
+        if (power_.getToggleState() != plugin_->isEnabled())
+        {
+            power_.setToggleState (plugin_->isEnabled(), juce::dontSendNotification);
+            repaint();
+        }
+    }
+
+    Session& session_;
+    te::Plugin::Ptr plugin_; // 화면이 떠 있는 동안 플러그인이 지워지지 않게
+    const te::EditItemID trackId_;
+    juce::Colour colour_;
+    juce::String name_;
+    bool native_ = false, canShowNative_ = false, usesGL_ = false, isInstrument_ = false;
+    View view_ = View::params;
+    juce::Array<View> views_;
+    std::unique_ptr<ui::Segmented> mode_;
+    std::unique_ptr<AuditionBar> audition_;
+    const juce::uint32 createdAt_ = juce::Time::getMillisecondCounter();
+    std::unique_ptr<juce::Component> body_;
+    juce::Rectangle<int> nameArea_;
+    IconButton back_ { "Back", icons::Kind::back }, power_ { "Bypass", icons::Kind::power, true },
+               prev_ { "Previous preset", icons::Kind::left }, next_ { "Next preset", icons::Kind::right },
+               maximize_ { "Maximize", icons::Kind::expand };
+    juce::TextButton program_;
+};
+
+} // namespace pd

@@ -65,7 +65,7 @@ public:
         if (display == nullptr || screen.isEmpty())
             return {};
 
-        const auto safe = display->safeAreaInsets.subtractedFrom (display->totalArea);
+        const auto safe = display->safeAreaInsets.subtractedFrom (display->logicalBounds.getSmallestIntegerContainer());
         return { juce::jmax (0, safe.getY() - screen.getY()), juce::jmax (0, safe.getX() - screen.getX()),
                  juce::jmax (0, screen.getBottom() - safe.getBottom()), juce::jmax (0, screen.getRight() - safe.getRight()) };
     }

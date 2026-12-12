@@ -10,7 +10,7 @@
 namespace pd
 {
 
-inline constexpr const char* appVersion = "0.12.0";
+inline constexpr const char* appVersion = "0.13.0";
 
 /** 오픈소스 고지 페이지. */
 class LicensesPage : public juce::Component, public ui::SheetContent

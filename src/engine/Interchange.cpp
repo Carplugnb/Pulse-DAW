@@ -360,9 +360,56 @@ bool Session::isAudioTrack (te::AudioTrack& track) const
     return track.state.getProperty ("pocketdawAudio", false);
 }
 
+te::WaveAudioClip* Session::addSample (const juce::File& sample, double atBeat, double sampleBpm, bool matchTempo, te::AudioTrack* into)
+{
+    if (into == nullptr)
+        if (auto* t = selectedTrack(); t != nullptr && isAudioTrack (*t))
+            into = t;
+    juce::FileInputStream in (sample);
+    if (! in.openedOk())
+    {
+        lastImportError_ = juce::String::fromUTF8 ("샘플 파일을 열지 못했어요.");
+        return nullptr;
+    }
+
+    // 넣기와 템포 맞춤을 되돌리기 한 번으로 묶는다 (되돌리면 샘플이 통째로 빠진다)
+    te::WaveAudioClip* clip = nullptr;
+    batch ("Add sample", [&]
+    {
+        clip = importAudio (in, sample.getFileName(), atBeat, into);
+        if (clip == nullptr)
+            return;
+
+        const auto info = clip->getAudioFile().getInfo();
+        if (info.sampleRate <= 0 || info.lengthInSamples <= 0)
+            return;
+        const auto fileSeconds = (double) info.lengthInSamples / info.sampleRate;
+        const auto start = te::TimePosition::fromSeconds (beatsToSeconds (atBeat));
+        const auto mode = te::TimeStretcher::checkModeIsAvailable (te::TimeStretcher::defaultMode);
+
+        if (matchTempo && sampleBpm > 0.0 && mode != te::TimeStretcher::disabled)
+        {
+            // 루프 템포 맞추기: 파일의 박 수를 알려 주고 자동 템포를 켜면 엔진이 늘이고 줄인다
+            const auto beats = fileSeconds * sampleBpm / 60.0;
+            clip->setTimeStretchMode (mode);
+            clip->getLoopInfo().setBpm (sampleBpm, info);
+            clip->setAutoTempo (true);
+            clip->setPosition ({ { start, te::TimePosition::fromSeconds (beatsToSeconds (atBeat + beats)) }, te::TimeDuration() });
+        }
+        else if (clip->getAutoTempo())
+        {
+            // 맞추지 않을 때는 파일 길이(초) 그대로. 엔진이 루프 정보를 보고 자동 템포를 켜 둘 수 있어 끈다.
+            clip->setAutoTempo (false);
+            clip->setPosition ({ { start, start + te::TimeDuration::fromSeconds (fileSeconds) }, te::TimeDuration() });
+        }
+    });
+    return clip;
+}
+
 te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::String& fileName, double atBeat, te::AudioTrack* into)
 {
     lastImportError_.clear();
+    newTransaction ("Import audio"); // 앞 작업과 섞이지 않게 (묶음 안이면 묶음을 따른다)
     auto folder = audioFolder();
     folder.createDirectory();
 
@@ -401,11 +448,14 @@ te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::Stri
         auto wavOut = folder.getNonexistentChildFile (target.getFileNameWithoutExtension(), ".wav", false);
         {
             juce::WavAudioFormat fmt;
-            auto stream = std::make_unique<juce::FileOutputStream> (wavOut);
+            auto file = std::make_unique<juce::FileOutputStream> (wavOut);
+            const auto opened = file->openedOk();
+            std::unique_ptr<juce::OutputStream> stream = std::move (file);
             const auto channels = (int) juce::jmin (2u, reader->numChannels);
-            const auto bits = 24;
-            std::unique_ptr<juce::AudioFormatWriter> writer (stream->openedOk()
-                ? fmt.createWriterFor (stream.get(), reader->sampleRate, (unsigned int) channels, bits, {}, 0) : nullptr);
+            // 성공하면 쓰는 쪽이 스트림을 가져간다
+            auto writer = opened ? fmt.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (reader->sampleRate)
+                                                                    .withNumChannels (channels).withBitsPerSample (24))
+                                 : nullptr;
             if (writer == nullptr)
             {
                 wavOut.deleteFile();
@@ -413,7 +463,6 @@ te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::Stri
                 lastImportError_ = juce::String::fromUTF8 ("오디오를 변환하지 못했어요.");
                 return nullptr;
             }
-            stream.release(); // 이제 writer가 스트림을 가진다
             writer->writeFromAudioReader (*reader, 0, reader->lengthInSamples);
         }
         reader.reset();
@@ -492,7 +541,7 @@ namespace
     {
         juce::ZipFile::Builder zip;
         for (auto& [path, text] : texts)
-            zip.addEntry (new juce::MemoryInputStream (text.toRawUTF8(), text.getNumBytesAsUTF8(), true), 9, path, juce::Time::getCurrentTime());
+            zip.addEntry (std::make_unique<juce::MemoryInputStream> (text.toRawUTF8(), text.getNumBytesAsUTF8(), true), 9, path, juce::Time::getCurrentTime());
         for (auto& m : media)
             if (m.file.existsAsFile())
                 zip.addFile (m.file, 0, m.path);

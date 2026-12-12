@@ -1347,11 +1347,8 @@ void ArrangeView::paint (juce::Graphics& g)
     g.fillRect (left - 1.0f, 0.0f, 1.0f, h);
 
     // 왼쪽 위 칸: 프로젝트 이름 + 헤더 접기 꺾쇠 (‹ 접기 / › 펴기)
-    auto chevronBox = juce::Rectangle<float> (left - 28.0f, 0.0f, 24.0f, rulerHeight).withSizeKeepingCentre (20.0f, 20.0f);
-    auto chevron = icons::make (headersFolded_ ? icons::Kind::chevronRight : icons::Kind::chevronLeft);
-    chevron.applyTransform (juce::AffineTransform::scale (chevronBox.getWidth(), chevronBox.getHeight()).translated (chevronBox.getX(), chevronBox.getY()));
-    g.setColour (theme::textDim);
-    g.fillPath (chevron);
+    icons::draw (g, headersFolded_ ? icons::Kind::chevronRight : icons::Kind::chevronLeft,
+                 juce::Rectangle<float> (left - 28.0f, 0.0f, 24.0f, rulerHeight).withSizeKeepingCentre (20.0f, 20.0f), theme::textDim);
     if (! headersFolded_)
     {
         g.setColour (theme::text);

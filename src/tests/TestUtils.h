@@ -40,6 +40,24 @@ inline juce::File freshFolder (const juce::String& name)
 
 /** 렌더링 결과를 읽어 온다. 실패하면 빈 버퍼. */
 /** 브리지 검사용 VST3 신스 (POCKETDAW_TEST_VST3 또는 빌드 폴더). */
+/** 시험용 사인파 WAV (seconds초, 스테레오 44.1kHz). */
+inline bool writeSineWav (const juce::File& f, double seconds, double hz = 440.0)
+{
+    f.deleteFile();
+    juce::WavAudioFormat wav;
+    auto file = std::make_unique<juce::FileOutputStream> (f);
+    if (! file->openedOk())
+        return false;
+    std::unique_ptr<juce::OutputStream> stream = std::move (file);
+    auto w = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (2).withBitsPerSample (16));
+    if (w == nullptr)
+        return false;
+    juce::AudioBuffer<float> b (2, (int) (44100.0 * seconds));
+    for (int i = 0; i < b.getNumSamples(); ++i)
+        b.setSample (0, i, 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * i / 44100.0)), b.setSample (1, i, b.getSample (0, i));
+    return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+
 /** 브리지 VST2 검사용 신스 (.so). */
 inline juce::File bridgeTestVst2()
 {

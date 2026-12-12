@@ -351,10 +351,82 @@ private:
 
 //==============================================================================
 /** 잠깐 뜨는 알림 (M3 snackbar: 아래 가운데, 반대색 판, 3.5초). 누르면 바로 닫힌다. */
+/** M3 칩. 거르기 칩은 눌러 켜고 끄고(켜짐 = secondary container + ✓), 메뉴 칩은 끝에 ⌄를 달고
+    고른 값이 기본값이 아니면 켜진 모양으로 보인다. 단추(알약)와 달리 모서리 8. */
+class Chip : public juce::Button
+{
+public:
+    enum class Kind { filter, menu };
+    explicit Chip (const juce::String& text, Kind kind = Kind::filter) : juce::Button (text), kind_ (kind)
+    {
+        setWantsKeyboardFocus (false);
+        setClickingTogglesState (kind == Kind::filter);
+    }
+
+    /** 메뉴 칩: 기본값이 아닌 것을 골랐으면 켜진 모양 */
+    void setActive (bool a) { active_ = a; repaint(); }
+    bool looksOn() const { return kind_ == Kind::filter ? getToggleState() : active_; }
+
+    void paintButton (juce::Graphics& g, bool highlighted, bool down) override
+    {
+        const auto on = looksOn();
+        auto r = getLocalBounds().toFloat().withSizeKeepingCentre ((float) getWidth(), juce::jmin ((float) getHeight(), 32.0f));
+        const auto alpha = isEnabled() ? 1.0f : 0.38f;
+        if (on)
+        {
+            g.setColour (theme::secondaryContainer.withMultipliedAlpha (alpha));
+            g.fillRoundedRectangle (r, theme::corner::chip);
+        }
+        else
+        {
+            g.setColour (theme::outline.withMultipliedAlpha (alpha));
+            g.drawRoundedRectangle (r.reduced (0.5f), theme::corner::chip, 1.0f);
+        }
+        const auto fg = (on ? theme::onSecondaryContainer : theme::text).withMultipliedAlpha (alpha);
+        if (highlighted || down)
+        {
+            g.setColour (fg.withAlpha (down ? 0.12f : 0.08f));
+            g.fillRoundedRectangle (r, theme::corner::chip);
+        }
+
+        g.setFont (theme::font (theme::type::label, true));
+        const auto tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), getButtonText());
+        const auto lead = kind_ == Kind::filter && on;
+        const auto trail = kind_ == Kind::menu;
+        const auto iconW = 18.0f, gap = 6.0f;
+        const auto total = tw + (lead ? iconW + gap : 0.0f) + (trail ? iconW + gap : 0.0f);
+        auto x = juce::jmax (r.getX() + 8.0f, r.getCentreX() - total * 0.5f);
+        const auto iconBox = [&] { return juce::Rectangle<float> (x, r.getCentreY() - iconW * 0.5f, iconW, iconW); };
+        g.setColour (fg);
+        if (lead)
+        {
+            // ✓
+            const auto b = iconBox();
+            juce::Path p;
+            p.startNewSubPath (b.getX() + b.getWidth() * 0.18f, b.getY() + b.getHeight() * 0.52f);
+            p.lineTo (b.getX() + b.getWidth() * 0.42f, b.getY() + b.getHeight() * 0.74f);
+            p.lineTo (b.getX() + b.getWidth() * 0.84f, b.getY() + b.getHeight() * 0.28f);
+            g.strokePath (p, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            x += iconW + gap;
+        }
+        const auto textRight = juce::jmin (r.getRight() - 8.0f - (trail ? iconW + gap : 0.0f), x + tw + 1.0f);
+        g.drawText (getButtonText(), juce::Rectangle<float> (x, r.getY(), juce::jmax (0.0f, textRight - x), r.getHeight()),
+                    juce::Justification::centredLeft, true);
+        x = textRight + gap;
+        if (trail)
+            icons::draw (g, icons::Kind::chevronDown, iconBox(), fg);
+    }
+
+private:
+    Kind kind_;
+    bool active_ = false;
+};
+
 class Snackbar : public juce::Component, private juce::Timer
 {
 public:
-    Snackbar() { setInterceptsMouseClicks (true, false); setVisible (false); }
+    // 옆 칸·아래 영역이 나중에 열려도 가려지지 않게 늘 위에
+    Snackbar() { setInterceptsMouseClicks (true, false); setVisible (false); setAlwaysOnTop (true); }
 
     void show (const juce::String& text)
     {
@@ -424,10 +496,7 @@ public:
             g.setColour (theme::textDim);
             g.drawText (label_, juce::Rectangle<float> (shownIcon.getRight(), r.getY(), tw + 4.0f, r.getHeight()), juce::Justification::centredLeft);
         }
-        auto p = icons::make (chevron_);
-        p.applyTransform (juce::AffineTransform::scale (shownIcon.getWidth(), shownIcon.getHeight()).translated (shownIcon.getX(), shownIcon.getY()));
-        g.setColour (theme::textDim);
-        g.fillPath (p);
+        icons::draw (g, chevron_, shownIcon, theme::textDim);
     }
 
     void mouseUp (const juce::MouseEvent& e) override

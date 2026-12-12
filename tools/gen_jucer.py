@@ -6,15 +6,18 @@
 만든 뒤 Projucer로 한 번 열어 저장하면(또는 --resave) Builds/Android 가 생긴다.
 """
 import pathlib
+import re
 
 root = pathlib.Path(__file__).resolve().parent.parent
 src = root / "src"
+# 버전은 CMakeLists.txt 하나에서 (안드로이드 versionName도 같게)
+version = re.search(r"project\(PocketDAW VERSION ([0-9.]+)", (root / "CMakeLists.txt").read_text()).group(1)
 
 juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats", "juce_audio_processors",
                 "juce_audio_processors_headless", "juce_audio_utils", "juce_core", "juce_data_structures", "juce_dsp",
                 "juce_events", "juce_graphics", "juce_gui_basics", "juce_gui_extra", "juce_opengl", "juce_osc"]
 tracktion_modules = ["tracktion_core", "tracktion_engine", "tracktion_graph"]
-defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "JUCE_USE_MP3AUDIOFORMAT=1", "TRACKTION_AIR_WINDOWS=1", "JUCE_PLUGINHOST_VST3=0",
+defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "JUCE_USE_MP3AUDIOFORMAT=1", "TRACKTION_AIR_WINDOWS=1", "TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1", "JUCE_PLUGINHOST_VST3=0",
            # OB-Xf가 쓰는 라이브러리 설정 (OB-Xf 자체 설정은 third_party/obxf/pocketdaw/ObxfConfig.h)
            "FMT_HEADER_ONLY=1", "SST_COMMAND_CTRL_SAME_KEY=1", "SST_PLUGININFRA_HAS_VERSION_INFORMATION=1", "LINUX=1"]
 
@@ -55,7 +58,7 @@ def group(path: pathlib.Path, depth: int, gid: str, name: str = "") -> str:
     return out
 
 x = ('<?xml version="1.0" encoding="UTF-8"?>\n\n'
-     '<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.7.0"\n'
+     '<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="' + version + '"\n'
      '              bundleIdentifier="com.pocketdaw.app" companyName="PocketDAW" cppLanguageStandard="20"\n'
      '              displaySplashScreen="0" jucerFormatVersion="1" binaryDataNamespace="BinaryData"\n'
      f'              defines="{"&#10;".join(defines)}">\n'

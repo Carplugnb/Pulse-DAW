@@ -254,6 +254,21 @@ namespace icons
         }
         return p;
     }
+
+    /** 아이콘을 상자에 맞춰 한 색으로 그린다 */
+    inline void draw (juce::Graphics& g, Kind kind, juce::Rectangle<float> box, juce::Colour colour)
+    {
+        auto p = make (kind);
+        p.applyTransform (juce::AffineTransform::scale (box.getWidth(), box.getHeight()).translated (box.getX(), box.getY()));
+        g.setColour (colour);
+        g.fillPath (p);
+    }
+
+    /** 접기 규칙의 꺾쇠: 펼쳐져 있으면 ⌄, 접혀 있으면 › */
+    inline void drawFoldChevron (juce::Graphics& g, juce::Rectangle<float> box, bool folded)
+    {
+        draw (g, folded ? Kind::chevronRight : Kind::chevronDown, box, theme::textDim);
+    }
 }
 
 /** 아이콘 하나짜리 버튼. 토글이면 켜졌을 때 포인트 컬러로 칠한다. */

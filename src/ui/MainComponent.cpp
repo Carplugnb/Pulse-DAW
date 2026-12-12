@@ -55,6 +55,7 @@ MainComponent::MainComponent (Session& s)
     plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
     controlBar_.onSettings = [this] { showSettingsMenu(); };
     browser_.onAddPlugins = [this] { showPluginImport(); };
+    browser_.onNotice = [this] (const juce::String& t) { notify (t); };
     session_.setCountInBars (settings::countInBars());
     thumbFolded_ = settings::folded ("thumb");
     addChildComponent (thumbStrip_);
