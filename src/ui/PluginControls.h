@@ -11,6 +11,7 @@
 #include "QuickView.h"
 #include "AuditionBar.h"
 #include "Components.h"
+#include "TouchDiagnostics.h"
 
 namespace pd
 {
@@ -273,10 +274,12 @@ public:
         addAndMakeVisible (*editor_);
         editor_->addComponentListener (this);
         setOpaque (true);
+        touchLog_ = std::make_unique<touchdiag::Logger> (*this, *editor_); // 안드로이드: adb logcat -s PocketDAW_Touch
     }
 
     ~EmbeddedEditorHolder() override
     {
+        touchLog_.reset();
         editor_->removeComponentListener (this);
         editor_.reset(); // 플러그인보다 먼저 지운다
     }
@@ -319,8 +322,19 @@ public:
         const auto shownW = (float) editor_->getWidth() * transformScale, shownH = (float) editor_->getHeight() * transformScale;
         const auto x = (availW - shownW) * 0.5f, y = (availH - shownH) * 0.5f;
         editor_->setTopLeftPosition (0, 0);
-        editor_->setTransform (juce::AffineTransform::scale (transformScale).translated (std::round (x), std::round (y)));
+        const auto newTransform = juce::AffineTransform::scale (transformScale).translated (std::round (x), std::round (y));
+        const auto scaleChanged = std::abs (transformScale - lastTransformScale_) > 1.0e-4f;
+        lastTransformScale_ = transformScale;
+        editor_->setTransform (newTransform);
+
+        // 자체 OpenGL 화면(Vial 등)은 보이는 배율로 하위 부품을 화소 단위로 다시 놓는다. 변환만 바뀌면 크기 변화
+        // 알림이 가지 않아 다음 프레임까지 옛 배율로 남으므로 (누른 자리와 그려진 자리가 어긋남) 바로 다시 놓게 한다.
+        if (scaleChanged)
+            if (auto* gl = touchdiag::glComponentIn (*editor_))
+                gl->resized();
         shownScale_ = shownW / (float) naturalW_;
+        if (touchLog_ != nullptr)
+            touchLog_->noteLayout();
     }
 
 private:
@@ -339,8 +353,9 @@ private:
     }
 
     EditorPtr editor_;
+    std::unique_ptr<touchdiag::Logger> touchLog_;
     int naturalW_ = 1, naturalH_ = 1;
-    float shownScale_ = 1.0f;
+    float shownScale_ = 1.0f, lastTransformScale_ = 1.0f;
     bool fitting_ = false, fittedOnce_ = false;
 };
 

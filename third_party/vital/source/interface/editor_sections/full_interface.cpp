@@ -398,6 +398,24 @@ void FullInterface::checkShouldReposition(bool resize) {
 
   if (resize && (old_scale != display_scale_ || old_pixel_multiple != pixel_multiple_))
     resized();
+  applyPixelScalingToChildren();
+}
+
+void FullInterface::applyPixelScalingToChildren() {
+  const bool scaled = display_scale_ > 0.0f && std::abs(display_scale_ - 1.0f) > 1.0e-4f;
+  const AffineTransform transform = scaled ? AffineTransform::scale(1.0f / display_scale_) : AffineTransform();
+  for (Component* child : getChildren()) {
+    if (child->getTransform() != transform)
+      child->setTransform(transform);
+  }
+}
+
+Point<int> FullInterface::toPixels(Point<int> local) const {
+  return (local.toFloat() * display_scale_).roundToInt();
+}
+
+Rectangle<int> FullInterface::toPixels(Rectangle<int> local) const {
+  return (local.toFloat() * display_scale_).getSmallestIntegerContainer();
 }
 
 void FullInterface::resized() {
@@ -898,8 +916,8 @@ bool FullInterface::loadAudioAsWavetable(int index, const String& name, InputStr
 void FullInterface::popupBrowser(SynthSection* owner, Rectangle<int> bounds, std::vector<File> directories,
                                  String extensions, std::string passthrough_name,
                                  std::string additional_folders_name) {
-  popup_browser_->setIgnoreBounds(getLocalArea(owner, owner->getLocalBounds()));
-  popup_browser_->setBrowserBounds(getLocalArea(owner, bounds));
+  popup_browser_->setIgnoreBounds(toPixels(getLocalArea(owner, owner->getLocalBounds())));
+  popup_browser_->setBrowserBounds(toPixels(getLocalArea(owner, bounds)));
   popup_browser_->setVisible(true);
   popup_browser_->grabKeyboardFocus();
   popup_browser_->setOwner(owner);
@@ -917,7 +935,7 @@ void FullInterface::popupSelector(Component* source, Point<int> position, const 
   popup_selector_->setCancelCallback(cancel);
   popup_selector_->showSelections(options);
   Rectangle<int> bounds(0, 0, std::ceil(display_scale_ * getWidth()), std::ceil(display_scale_ * getHeight()));
-  popup_selector_->setPosition(getLocalPoint(source, position), bounds);
+  popup_selector_->setPosition(toPixels(getLocalPoint(source, position)), bounds);
   popup_selector_->setVisible(true);
 }
 
@@ -926,14 +944,14 @@ void FullInterface::dualPopupSelector(Component* source, Point<int> position, in
   dual_popup_selector_->setCallback(callback);
   dual_popup_selector_->showSelections(options);
   Rectangle<int> bounds(0, 0, std::ceil(display_scale_ * getWidth()), std::ceil(display_scale_ * getHeight()));
-  dual_popup_selector_->setPosition(getLocalPoint(source, position), width, bounds);
+  dual_popup_selector_->setPosition(toPixels(getLocalPoint(source, position)), width, bounds);
   dual_popup_selector_->setVisible(true);
 }
 
 void FullInterface::popupDisplay(Component* source, const std::string& text,
                                  BubbleComponent::BubblePlacement placement, bool primary) {
   PopupDisplay* display = primary ? popup_display_1_.get() : popup_display_2_.get();
-  display->setContent(text, getLocalArea(source, source->getLocalBounds()), placement);
+  display->setContent(text, toPixels(getLocalArea(source, source->getLocalBounds())), placement);
   display->setVisible(true);
 }
 
