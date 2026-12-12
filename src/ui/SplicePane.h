@@ -1,6 +1,7 @@
 #pragma once
 #include "SampleBrowser.h"
 #include "SpliceWeb.h"
+#include "SampleDrag.h"
 #include "AppSettings.h"
 #include "Icons.h"
 #include "Components.h"
@@ -290,6 +291,14 @@ private:
     juce::TextButton receivedHeader_ { ui::u8 ("받은 샘플") };
     juce::ListBox received_;
     std::vector<samples::SampleInfo> items_;
+    // 받은 샘플을 잡아 트랙 화면에 놓기 (작은 창에서도)
+    sampledrag::ListDragStarter dragStarter_ { received_, [this] (int row)
+    {
+        return juce::isPositiveAndBelow (row, (int) items_.size()) ? items_[(size_t) row].file : juce::File();
+    } };
+public:
+    sampledrag::ListDragStarter& dragStarter() { return dragStarter_; }
+private:
     juce::Rectangle<int> titleArea_, webArea_;
     bool floating_ = false, receivedFolded_ = false;
 };

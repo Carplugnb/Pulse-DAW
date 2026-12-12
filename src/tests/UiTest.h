@@ -909,6 +909,43 @@ inline int runUiTest (const juce::File& outDir)
             check (w->dockButton().getHeight() >= 28 && w->collapseButton().getHeight() >= 28, "floating window buttons are big enough to tap");
             snapshot ("45-splice-floating");
 
+            // 작은 창에서 받은 샘플을 끌어 트랙 화면에 놓기 (Splice 데스크톱 작은 창 → DAW처럼)
+            check (juce::DragAndDropContainer::findParentDragContainerFor (&sp.receivedList()) == main.get(),
+                   "received samples can be dragged out of the floating window");
+            auto& av = main->arrange();
+            const auto before = session.tracks().size();
+            using SD = juce::DragAndDropTarget::SourceDetails;
+            const SD onMidi (sampledrag::describe (sp.receivedAt (0).file), &sp.receivedList(), av.pointFor (8.0, 0).toInt());
+            // (시험에는 실제 손가락이 없어 JUCE가 끌기를 시작하지 않으므로, 시작·끝 알림을 직접 보낸다)
+            main->dragOperationStarted (onMidi);
+            bool clicks = true, childClicks = true;
+            w->getInterceptsMouseClicks (clicks, childClicks);
+            check (w->getAlpha() < 0.5f && ! clicks && ! childClicks,
+                   "dragging a sample makes the floating window see-through so tracks under it take the drop");
+            av.itemDragEnter (onMidi);
+            check (av.isInterestedInDragSource (onMidi) && av.dropTarget().track == -1 && std::abs (av.dropTarget().beat - 8.0) < 0.01,
+                   "over an instrument track the drop goes to a new audio track at the snapped beat");
+            snapshot ("47-sample-drop-preview");
+            av.itemDropped (onMidi);
+            const auto after = session.tracks().size();
+            auto* newTrack = after == before + 1 ? session.tracks().getLast() : nullptr;
+            check (newTrack != nullptr && newTrack->getClips().size() == 1
+                       && std::abs (session.secondsToBeats (newTrack->getClips()[0]->getPosition().getStart().inSeconds()) - 8.0) < 0.01,
+                   "dropping puts the sample on a new audio track at beat 9 (8.0)");
+            if (newTrack != nullptr)
+            {
+                const SD onAudio (sampledrag::describe (sp.receivedAt (1).file), &sp.receivedList(), av.pointFor (16.0, after - 1).toInt());
+                av.itemDragMove (onAudio);
+                check (av.dropTarget().track == after - 1, "over an audio track the drop goes into that track");
+                av.itemDropped (onAudio);
+                check (session.tracks().size() == after && newTrack->getClips().size() == 2, "the second sample lands on the same audio track");
+            }
+            main->dragOperationEnded (onMidi);
+            w->getInterceptsMouseClicks (clicks, childClicks);
+            check (w->getAlpha() == 1.0f && clicks && childClicks, "the floating window comes back after the drag");
+            while (session.tracks().size() > before)
+                session.deleteTrack (*session.tracks().getLast());
+
             w->collapseButton().triggerClick();
             pump (400);
             check (w->collapsed() && w->getHeight() == ui::FloatingWindow::titleHeight() && ! sp.isVisible(),

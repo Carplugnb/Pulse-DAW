@@ -63,6 +63,7 @@ private:
             우클릭 = 메뉴, 눈금자 클릭 = 이동, 눈금자 드래그 = 루프 구간
     터치:   탭 = 선택, 클립 끌기 = 이동, 빈 곳 끌기 = 화면 이동, 두 번 탭 = 새 클립, 길게 누르기 = 메뉴, 핀치 = 확대 */
 class ArrangeView : public juce::Component,
+                    public juce::DragAndDropTarget,
                     public ActionTarget,
                     private PointerInput::Listener,
                     private Session::Listener,
@@ -106,6 +107,17 @@ public:
     void mouseMove (const juce::MouseEvent& e) override { pointer_.mouseMove (e); }
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override { pointer_.mouseWheelMove (e, w); }
     void mouseMagnify (const juce::MouseEvent& e, float s) override { pointer_.mouseMagnify (e, s); }
+
+    // 샘플 끌어 놓기 (샘플 목록·Splice 작은 창에서): 놓은 트랙(오디오 트랙이 아니면 새 트랙)·박자에 넣는다
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragEnter (const SourceDetails& d) override { itemDragMove (d); }
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
+    bool shouldDrawDragImageWhenOver() override { return true; }
+    /** 지금 끌고 있는 샘플이 놓일 곳 (없으면 track == -2). track == -1이면 새 트랙. */
+    struct DropTarget { int track = -2; double beat = 0.0; juce::String name; };
+    DropTarget dropTarget() const { return drop_; }
 
     // ---- 테스트용 ----
     PointerInput& pointer() { return pointer_; }
@@ -220,6 +232,8 @@ private:
     bool snapOn_ = true;
     std::set<te::EditItemID> extraSelection_;
     int editCount_ = 0;
+    DropTarget drop_;
+    DropTarget dropFor (const SourceDetails&) const;
 };
 
 } // namespace pd
