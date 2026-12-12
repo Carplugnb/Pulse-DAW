@@ -164,6 +164,13 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
     }
     lastMidiDeviceCount_ = engine_.getDeviceManager().getNumMidiInDevices();
 
+    // 지난번에 깔끔하게 닫히지 않았으면 (앱이 죽었으면) 알린다. 자동 저장이 있어 대개 거의 그대로다
+    const auto running = folder_.getChildFile (".running");
+    if (running.existsAsFile())
+        recoveryMessage_ = juce::String::fromUTF8 ("지난번에 앱이 갑자기 닫혔어요. 마지막 자동 저장(")
+                           + running.getLastModificationTime().formatted ("%H:%M") + juce::String::fromUTF8 (" 무렵)으로 열었어요");
+    running.replaceWithText ("1");
+
     bool opened = false;
     if (openLastProject)
         if (const auto projects = listProjects(); ! projects.isEmpty())
@@ -182,6 +189,7 @@ Session::~Session()
         stopRecording();
     if (hasUnsavedChanges())
         save();
+    folder_.getChildFile (".running").deleteFile(); // 깔끔하게 닫힘
 
     clearMeters();
     edit_->getTransport().stop (false, true);
@@ -198,10 +206,19 @@ juce::File Session::defaultProjectsFolder()
 //==============================================================================
 void Session::timerCallback()
 {
-    // 자동 저장: 모바일 앱은 언제든 꺼질 수 있어서 바뀐 게 있으면 조용히 저장한다.
+    // 자동 저장: 모바일 앱은 언제든 꺼지거나 죽을 수 있어서 바뀐 게 있으면 조용히 저장한다.
+    // 멈춰 있으면 15초마다, 재생 중이면 1분마다 (녹음 중에는 녹음이 끝난 뒤에).
     static int ticks = 0;
-    if (++ticks % 15 == 0 && hasUnsavedChanges() && ! isPlaying())
-        save();
+    ++ticks;
+    if (hasUnsavedChanges() && ! recording_)
+    {
+        const auto sinceSave = (juce::Time::getMillisecondCounterHiRes() - lastSaveMs_) / 1000.0;
+        if ((! isPlaying() && ticks % 15 == 0) || (isPlaying() && sinceSave >= 60.0))
+            save();
+    }
+    // 살아 있다는 표시 (앱이 죽었을 때 마지막 자동 저장 시각을 알리는 데 쓴다)
+    if (ticks % 30 == 0)
+        folder_.getChildFile (".running").setLastModificationTime (juce::Time::getCurrentTime());
 
     sampleTrackCpu();
 
@@ -333,13 +350,8 @@ bool Session::open (const juce::File& file)
 
     // 엔진은 불러올 때마다 새 ID를 붙이고 그 ID 이름의 임시 폴더에서 얼린 파일을 찾는다.
     // 같은 프로젝트는 같은 ID로 열어, 그 자리에 얼린 파일을 먼저 되돌려 둔다 (다시 렌더하지 않게).
-    const auto id = stableEditId (file);
-    auto state = te::loadEditFromFile (engine_, file, te::ProjectItemRef (id));
-    if (! state.isValid())
-        return false;
-    restoreFreezeFiles (file, te::ProjectItemRef (id));
-    auto loaded = te::Edit::createEdit (te::Edit::Options { engine_, state, te::ProjectItemRef (id), te::Edit::forEditing, nullptr,
-                                                            te::Edit::getDefaultNumUndoLevels(), [file] { return file; } });
+    // 파일이 깨졌으면 백업으로 되살린다.
+    auto loaded = loadEditOrBackup (file);
     if (loaded == nullptr)
         return false;
 
@@ -353,11 +365,82 @@ bool Session::save()
     if (file_ == juce::File())
         return false;
 
-    const auto ok = te::EditFileOperations (*edit_).writeToFile (file_, false);
+    // 저장하는 도중에 앱이 죽어도 프로젝트가 깨지지 않게: 옆 파일에 다 쓴 뒤 한 번에 바꿔치기한다
+    const auto temp = file_.getSiblingFile (file_.getFileName() + ".saving");
+    auto ok = te::EditFileOperations (*edit_).writeToFile (temp, false) && temp.getSize() > 0;
+    ok = ok && temp.moveFileTo (file_);
+    temp.deleteFile();
     if (ok)
+    {
         edit_->resetChangedStatus();
+        lastSaveMs_ = juce::Time::getMillisecondCounterHiRes();
+        backupIfDue();
+    }
 
     return ok;
+}
+
+//==============================================================================
+juce::File Session::backupFolder (const juce::File& project) const
+{
+    return folder_.getChildFile (".backup").getChildFile (project.getFileNameWithoutExtension());
+}
+
+juce::Array<juce::File> Session::backupsOf (const juce::File& project) const
+{
+    auto files = backupFolder (project).findChildFiles (juce::File::findFiles, false, "*" + juce::String (fileExtension));
+    struct NewestFirst { static int compareElements (const juce::File& a, const juce::File& b)
+                         { return b.getFileName().compare (a.getFileName()); } } order; // 이름이 시각이라 이름 순 = 시간 순
+    files.sort (order);
+    return files;
+}
+
+void Session::backupIfDue (bool force)
+{
+    // 자동 저장과 별도로 5분마다 사본을 남긴다 (프로젝트마다 최근 10개). 잘못 지운 것·깨진 파일을 되살리는 용도
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (! force && lastBackupMs_ > 0.0 && now - lastBackupMs_ < 5.0 * 60.0 * 1000.0)
+        return;
+    lastBackupMs_ = now;
+
+    const auto dir = backupFolder (file_);
+    dir.createDirectory();
+    const auto name = juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S") + juce::String (fileExtension);
+    file_.copyFileTo (dir.getChildFile (name));
+
+    const auto all = backupsOf (file_);
+    for (int i = maxBackups; i < all.size(); ++i)
+        all[i].deleteFile();
+}
+
+std::unique_ptr<te::Edit> Session::loadEditOrBackup (const juce::File& file)
+{
+    const auto tryLoad = [this] (const juce::File& f, const juce::File& editFile) -> std::unique_ptr<te::Edit>
+    {
+        const auto id = stableEditId (editFile);
+        auto state = te::loadEditFromFile (engine_, f, te::ProjectItemRef (id));
+        if (! state.isValid() || ! state.hasType (te::IDs::EDIT))
+            return {};
+        restoreFreezeFiles (editFile, te::ProjectItemRef (id));
+        return te::Edit::createEdit (te::Edit::Options { engine_, state, te::ProjectItemRef (id), te::Edit::forEditing, nullptr,
+                                                         te::Edit::getDefaultNumUndoLevels(), [editFile] { return editFile; } });
+    };
+
+    if (auto e = tryLoad (file, file))
+        return e;
+
+    // 깨진 프로젝트: 가장 최근 백업부터 열어 보고, 열리면 그것으로 되돌린다 (깨진 파일은 .broken으로 남긴다)
+    for (const auto& b : backupsOf (file))
+        if (auto e = tryLoad (b, file))
+        {
+            file.copyFileTo (file.getSiblingFile (file.getFileName() + ".broken"));
+            b.copyFileTo (file);
+            recoveryMessage_ = juce::String::fromUTF8 ("프로젝트 파일이 깨져 있어서 ") + b.getFileNameWithoutExtension()
+                               + juce::String::fromUTF8 (" 백업으로 되살렸어요");
+            return e;
+        }
+
+    return {};
 }
 
 bool Session::saveAs (const juce::String& name)

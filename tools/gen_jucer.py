@@ -139,7 +139,7 @@ x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPO
       '                   androidScreenOrientation="unspecified" androidInternetNeeded="1"\n'
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="0"\n'
       '                   androidVibratePermissionNeeded="1"\n'
-      '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES"\n'
+      '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"\n'
       '                   androidAdditionalJavaFolders="android/java"\n'
       '                   androidAdditionalResourceFolders="android/res"\n'
       f'                   androidVersionCode="{version_code}"\n'

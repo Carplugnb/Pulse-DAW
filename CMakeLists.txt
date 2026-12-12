@@ -51,6 +51,7 @@ target_sources(PocketDAW PRIVATE
     src/ui/PianoRoll.cpp
     src/ui/Haptics.cpp
     src/ui/Updater.cpp
+    src/ui/SystemInfo.cpp
     src/ui/SystemColours.cpp
     src/ui/Theme.cpp)
 

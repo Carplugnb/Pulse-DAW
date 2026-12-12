@@ -8,6 +8,7 @@
 #include "Haptics.h"
 #include "Updater.h"
 #include "Version.h"
+#include "SystemInfo.h"
 #include "../engine/DeviceTuning.h"
 
 namespace pd
@@ -237,6 +238,16 @@ public:
         autoFreeze_.onClick = [this] { settings::setAutoFreeze (autoFreeze_.getToggleState()); };
         addRow (ui::u8 ("자동 프리즈"), autoFreeze_, 60,
                 ui::u8 ("재생을 멈추고 쉬는 동안 무거운 트랙을 오디오로 미리 렌더해 CPU를 아껴요. 트랙을 고르면 다시 녹아요"));
+       #if JUCE_ANDROID
+        ui::style (battery_, ui::Variant::secondary);
+        battery_.setButtonText (systeminfo::batteryUnrestricted() ? ui::u8 ("풀려 있음") : ui::u8 ("풀기"));
+        battery_.onClick = [] { systeminfo::requestBatteryUnrestricted(); };
+        addRow (ui::u8 ("백그라운드 제한"), battery_, 110,
+                ui::u8 ("다른 앱을 볼 때 녹음·내보내기·렌더가 끊기지 않게 배터리 최적화에서 빼요"));
+        ui::style (appInfo_, ui::Variant::secondary);
+        appInfo_.onClick = [] { systeminfo::openAppSettings(); };
+        addRow (ui::u8 ("앱 정보 열기"), appInfo_, 110, ui::u8 ("삼성: 배터리 → '제한 없음'을 고르면 절전 앱 목록에서 빠져요"));
+       #endif
 
         addSection (ui::u8 ("화면"));
         {
@@ -294,7 +305,10 @@ public:
         addRow (ui::u8 ("버전"), version_);
         {
             const auto info = tuning::deviceInfo();
-            device_.setText (tuning::className (info.klass) + " · RAM " + juce::String (info.ramMB / 1024.0, 1) + " GB"
+            const auto chip = systeminfo::deviceAndChip();
+            const auto family = systeminfo::chipFamily (chip[2]);
+            device_.setText (chip[1] + (chip[2].isNotEmpty() ? juce::String (" · ") + chip[2] + (family.isNotEmpty() ? " (" + family + ")" : juce::String()) : juce::String())
+                                 + juce::String (" · ") + tuning::className (info.klass) + " · RAM " + juce::String (info.ramMB / 1024.0, 1) + " GB"
                                  + (info.topFreqKHz > 0 ? juce::String (" · ") + juce::String (info.topFreqKHz / 1.0e6, 2) + " GHz" : juce::String())
                                  + juce::String (" · ") + juce::String (info.totalCores) + juce::String::fromUTF8 ("코어"),
                              juce::dontSendNotification);
@@ -347,6 +361,7 @@ private:
     juce::TextButton signature_;
     ui::Segmented density_ { juce::StringArray { juce::String::fromUTF8 ("자동"), juce::String::fromUTF8 ("촘촘"), juce::String::fromUTF8 ("넉넉") } };
     ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
+    juce::TextButton battery_, appInfo_ { juce::String::fromUTF8 ("열기") };
     juce::Label device_, version_, updateMessage_;
     UpdateButton update_;
 };
