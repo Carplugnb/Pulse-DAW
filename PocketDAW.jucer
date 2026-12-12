@@ -3,7 +3,7 @@
 <JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.14.0"
               bundleIdentifier="com.pocketdaw.app" companyName="PocketDAW" cppLanguageStandard="20"
               displaySplashScreen="0" jucerFormatVersion="1" binaryDataNamespace="BinaryData"
-              defines="JUCE_WEB_BROWSER=0&#10;JUCE_USE_CURL=0&#10;JUCE_USE_MP3AUDIOFORMAT=1&#10;TRACKTION_AIR_WINDOWS=1&#10;TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1&#10;JUCE_PLUGINHOST_VST3=0&#10;FMT_HEADER_ONLY=1&#10;SST_COMMAND_CTRL_SAME_KEY=1&#10;SST_PLUGININFRA_HAS_VERSION_INFORMATION=1&#10;LINUX=1">
+              defines="JUCE_WEB_BROWSER=0&#10;JUCE_USE_CURL=0&#10;JUCE_USE_MP3AUDIOFORMAT=1&#10;TRACKTION_AIR_WINDOWS=1&#10;TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1&#10;JUCE_PLUGINHOST_VST3=0&#10;LIBFV3_FLOAT=1&#10;FMT_HEADER_ONLY=1&#10;SST_COMMAND_CTRL_SAME_KEY=1&#10;SST_PLUGININFRA_HAS_VERSION_INFORMATION=1&#10;LINUX=1">
   <MAINGROUP id="PkMain" name="PocketDAW">
     <GROUP id="{6B0E7C1A-0001-4000-8000-000000000001}" name="src">
       <GROUP id="{6B0E7C1A-0001-4000-8000-000000000011}" name="bridge">
@@ -370,116 +370,139 @@
       <FILE id="PkF280" name="MdaStereo.cpp" compile="1" resource="0" file="third_party/mda/pocketdaw/MdaStereo.cpp"/>
       <FILE id="PkF281" name="MdaSubSynth.cpp" compile="1" resource="0" file="third_party/mda/pocketdaw/MdaSubSynth.cpp"/>
     </GROUP>
+    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000A0}" name="dragonfly">
+      <FILE id="PkF282" name="DragonflyEarly.cpp" compile="1" resource="0" file="third_party/dragonfly/pocketdaw/DragonflyEarly.cpp"/>
+      <FILE id="PkF283" name="DragonflyHall.cpp" compile="1" resource="0" file="third_party/dragonfly/pocketdaw/DragonflyHall.cpp"/>
+      <FILE id="PkF284" name="DragonflyPlate.cpp" compile="1" resource="0" file="third_party/dragonfly/pocketdaw/DragonflyPlate.cpp"/>
+      <FILE id="PkF285" name="DragonflyRoom.cpp" compile="1" resource="0" file="third_party/dragonfly/pocketdaw/DragonflyRoom.cpp"/>
+      <FILE id="PkF286" name="allpass.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/allpass.cpp"/>
+      <FILE id="PkF287" name="biquad.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/biquad.cpp"/>
+      <FILE id="PkF288" name="comb.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/comb.cpp"/>
+      <FILE id="PkF289" name="delay.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/delay.cpp"/>
+      <FILE id="PkF290" name="delayline.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/delayline.cpp"/>
+      <FILE id="PkF291" name="earlyref.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/earlyref.cpp"/>
+      <FILE id="PkF292" name="efilter.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/efilter.cpp"/>
+      <FILE id="PkF293" name="nrev.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/nrev.cpp"/>
+      <FILE id="PkF294" name="nrevb.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/nrevb.cpp"/>
+      <FILE id="PkF295" name="progenitor.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/progenitor.cpp"/>
+      <FILE id="PkF296" name="progenitor2.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/progenitor2.cpp"/>
+      <FILE id="PkF297" name="revbase.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/revbase.cpp"/>
+      <FILE id="PkF298" name="slot.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/slot.cpp"/>
+      <FILE id="PkF299" name="strev.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/strev.cpp"/>
+      <FILE id="PkF300" name="utils.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/utils.cpp"/>
+      <FILE id="PkF301" name="zrev.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/zrev.cpp"/>
+      <FILE id="PkF302" name="zrev2.cpp" compile="1" resource="0" file="third_party/dragonfly/common/freeverb/zrev2.cpp"/>
+    </GROUP>
     <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000F0}" name="resources">
-      <FILE id="PkF282" name="GoogleSansFlex-Display.ttf" compile="0" resource="1" file="resources/fonts/GoogleSansFlex-Display.ttf"/>
-      <FILE id="PkF283" name="GoogleSansFlex-Medium.ttf" compile="0" resource="1" file="resources/fonts/GoogleSansFlex-Medium.ttf"/>
-      <FILE id="PkF284" name="GoogleSansFlex-Regular.ttf" compile="0" resource="1" file="resources/fonts/GoogleSansFlex-Regular.ttf"/>
-      <FILE id="PkF285" name="Pretendard-Regular.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-Regular.ttf"/>
-      <FILE id="PkF286" name="Pretendard-SemiBold.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-SemiBold.ttf"/>
-      <FILE id="PkF287" name="ButtonUnlabeled_50x30.png" compile="0" resource="1" file="third_party/dexed/assets/ui/ButtonUnlabeled_50x30.png"/>
-      <FILE id="PkF288" name="GlobalEditor_1728x288.png" compile="0" resource="1" file="third_party/dexed/assets/ui/GlobalEditor_1728x288.png"/>
-      <FILE id="PkF289" name="HelpButton.png" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.png"/>
-      <FILE id="PkF290" name="HelpButton.svg" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.svg"/>
-      <FILE id="PkF291" name="Knob_68x68.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Knob_68x68.png"/>
-      <FILE id="PkF292" name="LFO_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/LFO_36_26.png"/>
-      <FILE id="PkF293" name="Light_28x28.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Light_28x28.png"/>
-      <FILE id="PkF294" name="Meter_140x8.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Meter_140x8.png"/>
-      <FILE id="PkF295" name="NotoSans-Bold.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Bold.ttf"/>
-      <FILE id="PkF296" name="NotoSans-Regular.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Regular.ttf"/>
-      <FILE id="PkF297" name="OperatorEditor_574x436.png" compile="0" resource="1" file="third_party/dexed/assets/ui/OperatorEditor_574x436.png"/>
-      <FILE id="PkF298" name="Scaling_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Scaling_36_26.png"/>
-      <FILE id="PkF299" name="Slider_52x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Slider_52x52.png"/>
-      <FILE id="PkF300" name="SwitchLighted_48x26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/SwitchLighted_48x26.png"/>
-      <FILE id="PkF301" name="Switch_64x64.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_64x64.png"/>
-      <FILE id="PkF302" name="Switch_96x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_96x52.png"/>
-      <FILE id="PkF303" name="dexed-logo.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexed-logo.png"/>
-      <FILE id="PkF304" name="dexedIcon.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexedIcon.png"/>
-      <FILE id="PkF305" name="builtin_pgm.zip" compile="0" resource="1" file="third_party/dexed/assets/builtin_pgm.zip"/>
-      <FILE id="PkF306" name="Jersey20.ttf" compile="0" resource="1" file="third_party/obxf/assets/binary/Jersey20.ttf"/>
-      <FILE id="PkF307" name="Trek.ttf" compile="0" resource="1" file="third_party/obxf/assets/binary/Trek.ttf"/>
-      <FILE id="PkF308" name="icon-links.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/icon-links.svg"/>
-      <FILE id="PkF309" name="icon.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/icon.svg"/>
-      <FILE id="PkF310" name="logo.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/logo.svg"/>
-      <FILE id="PkF311" name="background.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/background.svg"/>
-      <FILE id="PkF312" name="button-alt.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-alt.svg"/>
-      <FILE id="PkF313" name="button-bipolar.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-bipolar.svg"/>
-      <FILE id="PkF314" name="button-clear-red.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-clear-red.svg"/>
-      <FILE id="PkF315" name="button-clear-white.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-clear-white.svg"/>
-      <FILE id="PkF316" name="button-clear.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-clear.svg"/>
-      <FILE id="PkF317" name="button-cogwheel.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-cogwheel.svg"/>
-      <FILE id="PkF318" name="button-dual-alt.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-dual-alt.svg"/>
-      <FILE id="PkF319" name="button-dual.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-dual.svg"/>
-      <FILE id="PkF320" name="button-group-patch.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-group-patch.svg"/>
-      <FILE id="PkF321" name="button-keytrack.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-keytrack.svg"/>
-      <FILE id="PkF322" name="button-lock.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-lock.svg"/>
-      <FILE id="PkF323" name="button-reassign.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-reassign.svg"/>
-      <FILE id="PkF324" name="button-slim-alt.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim-alt.svg"/>
-      <FILE id="PkF325" name="button-slim-noise.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim-noise.svg"/>
-      <FILE id="PkF326" name="button-slim-vibrato-wave.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim-vibrato-wave.svg"/>
-      <FILE id="PkF327" name="button-slim.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim.svg"/>
-      <FILE id="PkF328" name="button-tuning.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-tuning.svg"/>
-      <FILE id="PkF329" name="button.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button.svg"/>
-      <FILE id="PkF330" name="knob-layer1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/knob-layer1.svg"/>
-      <FILE id="PkF331" name="knob-layer2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/knob-layer2.svg"/>
-      <FILE id="PkF332" name="label-bg-global.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-bg-global.svg"/>
-      <FILE id="PkF333" name="label-bg-master.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-bg-master.svg"/>
-      <FILE id="PkF334" name="label-bg-save-patch.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-bg-save-patch.svg"/>
-      <FILE id="PkF335" name="label-filter-mode.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-filter-mode.svg"/>
-      <FILE id="PkF336" name="label-filter-options.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-filter-options.svg"/>
-      <FILE id="PkF337" name="label-led1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led1.svg"/>
-      <FILE id="PkF338" name="label-led2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led2.svg"/>
-      <FILE id="PkF339" name="label-led3.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led3.svg"/>
-      <FILE id="PkF340" name="label-led4.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led4.svg"/>
-      <FILE id="PkF341" name="label-lfo-wave2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-lfo-wave2.svg"/>
-      <FILE id="PkF342" name="label-mpe-lines.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-mpe-lines.svg"/>
-      <FILE id="PkF343" name="label-osc-pulse.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-osc-pulse.svg"/>
-      <FILE id="PkF344" name="label-osc-triangle.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-osc-triangle.svg"/>
-      <FILE id="PkF345" name="menu-categories.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-categories.svg"/>
-      <FILE id="PkF346" name="menu-legato.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-legato.svg"/>
-      <FILE id="PkF347" name="menu-mpe-pitch-bend.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-pitch-bend.svg"/>
-      <FILE id="PkF348" name="menu-mpe-targets-lift.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-targets-lift.svg"/>
-      <FILE id="PkF349" name="menu-mpe-targets-strike.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-targets-strike.svg"/>
-      <FILE id="PkF350" name="menu-mpe-targets.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-targets.svg"/>
-      <FILE id="PkF351" name="menu-note-priority.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-note-priority.svg"/>
-      <FILE id="PkF352" name="menu-patch.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-patch.svg"/>
-      <FILE id="PkF353" name="menu-pitch-bend.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-pitch-bend.svg"/>
-      <FILE id="PkF354" name="menu-poly.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-poly.svg"/>
-      <FILE id="PkF355" name="menu-voices.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-voices.svg"/>
-      <FILE id="PkF356" name="menu-xpander.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-xpander.svg"/>
-      <FILE id="PkF357" name="slider-h-layer1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-h-layer1.svg"/>
-      <FILE id="PkF358" name="slider-h-layer2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-h-layer2.svg"/>
-      <FILE id="PkF359" name="slider-v-layer1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-v-layer1.svg"/>
-      <FILE id="PkF360" name="slider-v-layer2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-v-layer2.svg"/>
-      <FILE id="PkF361" name="theme.xml" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/theme.xml"/>
-      <FILE id="PkF362" name="Patches.zip" compile="0" resource="1" file="third_party/obxf/assets/Patches.zip"/>
-      <FILE id="PkF363" name="default.vitalskin" compile="0" resource="1" file="third_party/vital/assets/default.vitalskin"/>
-      <FILE id="PkF364" name="DroidSansMono.ttf" compile="0" resource="1" file="third_party/vital/assets/fonts/DroidSansMono.ttf"/>
-      <FILE id="PkF365" name="Lato-Light.ttf" compile="0" resource="1" file="third_party/vital/assets/fonts/Lato-Light.ttf"/>
-      <FILE id="PkF366" name="Lato-Regular.ttf" compile="0" resource="1" file="third_party/vital/assets/fonts/Lato-Regular.ttf"/>
-      <FILE id="PkF367" name="Montserrat-Light.otf" compile="0" resource="1" file="third_party/vital/assets/fonts/Montserrat-Light.otf"/>
-      <FILE id="PkF368" name="Montserrat-Regular.ttf" compile="0" resource="1" file="third_party/vital/assets/fonts/Montserrat-Regular.ttf"/>
-      <FILE id="PkF369" name="chorus.svg" compile="0" resource="1" file="third_party/vital/assets/icons/chorus.svg"/>
-      <FILE id="PkF370" name="chorus_filled.svg" compile="0" resource="1" file="third_party/vital/assets/icons/chorus_filled.svg"/>
-      <FILE id="PkF371" name="cog.svg" compile="0" resource="1" file="third_party/vital/assets/icons/cog.svg"/>
-      <FILE id="PkF372" name="compressor.svg" compile="0" resource="1" file="third_party/vital/assets/icons/compressor.svg"/>
-      <FILE id="PkF373" name="delay.svg" compile="0" resource="1" file="third_party/vital/assets/icons/delay.svg"/>
-      <FILE id="PkF374" name="distortion.svg" compile="0" resource="1" file="third_party/vital/assets/icons/distortion.svg"/>
-      <FILE id="PkF375" name="drag_drop_arrows.svg" compile="0" resource="1" file="third_party/vital/assets/icons/drag_drop_arrows.svg"/>
-      <FILE id="PkF376" name="effects_filter.svg" compile="0" resource="1" file="third_party/vital/assets/icons/effects_filter.svg"/>
-      <FILE id="PkF377" name="equalizer.svg" compile="0" resource="1" file="third_party/vital/assets/icons/equalizer.svg"/>
-      <FILE id="PkF378" name="flanger.svg" compile="0" resource="1" file="third_party/vital/assets/icons/flanger.svg"/>
-      <FILE id="PkF379" name="folder.svg" compile="0" resource="1" file="third_party/vital/assets/icons/folder.svg"/>
-      <FILE id="PkF380" name="link.svg" compile="0" resource="1" file="third_party/vital/assets/icons/link.svg"/>
-      <FILE id="PkF381" name="phaser.svg" compile="0" resource="1" file="third_party/vital/assets/icons/phaser.svg"/>
-      <FILE id="PkF382" name="reverb.svg" compile="0" resource="1" file="third_party/vital/assets/icons/reverb.svg"/>
-      <FILE id="PkF383" name="shuffle.svg" compile="0" resource="1" file="third_party/vital/assets/icons/shuffle.svg"/>
-      <FILE id="PkF384" name="vital_ring.svg" compile="0" resource="1" file="third_party/vital/assets/icons/vital_ring.svg"/>
-      <FILE id="PkF385" name="vital_v.svg" compile="0" resource="1" file="third_party/vital/assets/icons/vital_v.svg"/>
-      <FILE id="PkF386" name="vital_word.svg" compile="0" resource="1" file="third_party/vital/assets/icons/vital_word.svg"/>
-      <FILE id="PkF387" name="vital_word_ring.svg" compile="0" resource="1" file="third_party/vital/assets/icons/vital_word_ring.svg"/>
-      <FILE id="PkF388" name="5 Limit.scl" compile="0" resource="1" file="third_party/vital/assets/tunings/5 Limit.scl"/>
-      <FILE id="PkF389" name="7 Limit.scl" compile="0" resource="1" file="third_party/vital/assets/tunings/7 Limit.scl"/>
-      <FILE id="PkF390" name="Pythagorean.scl" compile="0" resource="1" file="third_party/vital/assets/tunings/Pythagorean.scl"/>
+      <FILE id="PkF303" name="GoogleSansFlex-Display.ttf" compile="0" resource="1" file="resources/fonts/GoogleSansFlex-Display.ttf"/>
+      <FILE id="PkF304" name="GoogleSansFlex-Medium.ttf" compile="0" resource="1" file="resources/fonts/GoogleSansFlex-Medium.ttf"/>
+      <FILE id="PkF305" name="GoogleSansFlex-Regular.ttf" compile="0" resource="1" file="resources/fonts/GoogleSansFlex-Regular.ttf"/>
+      <FILE id="PkF306" name="Pretendard-Regular.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-Regular.ttf"/>
+      <FILE id="PkF307" name="Pretendard-SemiBold.ttf" compile="0" resource="1" file="resources/fonts/Pretendard-SemiBold.ttf"/>
+      <FILE id="PkF308" name="ButtonUnlabeled_50x30.png" compile="0" resource="1" file="third_party/dexed/assets/ui/ButtonUnlabeled_50x30.png"/>
+      <FILE id="PkF309" name="GlobalEditor_1728x288.png" compile="0" resource="1" file="third_party/dexed/assets/ui/GlobalEditor_1728x288.png"/>
+      <FILE id="PkF310" name="HelpButton.png" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.png"/>
+      <FILE id="PkF311" name="HelpButton.svg" compile="0" resource="1" file="third_party/dexed/assets/ui/HelpButton.svg"/>
+      <FILE id="PkF312" name="Knob_68x68.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Knob_68x68.png"/>
+      <FILE id="PkF313" name="LFO_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/LFO_36_26.png"/>
+      <FILE id="PkF314" name="Light_28x28.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Light_28x28.png"/>
+      <FILE id="PkF315" name="Meter_140x8.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Meter_140x8.png"/>
+      <FILE id="PkF316" name="NotoSans-Bold.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Bold.ttf"/>
+      <FILE id="PkF317" name="NotoSans-Regular.ttf" compile="0" resource="1" file="third_party/dexed/assets/ui/NotoSans-Regular.ttf"/>
+      <FILE id="PkF318" name="OperatorEditor_574x436.png" compile="0" resource="1" file="third_party/dexed/assets/ui/OperatorEditor_574x436.png"/>
+      <FILE id="PkF319" name="Scaling_36_26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Scaling_36_26.png"/>
+      <FILE id="PkF320" name="Slider_52x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Slider_52x52.png"/>
+      <FILE id="PkF321" name="SwitchLighted_48x26.png" compile="0" resource="1" file="third_party/dexed/assets/ui/SwitchLighted_48x26.png"/>
+      <FILE id="PkF322" name="Switch_64x64.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_64x64.png"/>
+      <FILE id="PkF323" name="Switch_96x52.png" compile="0" resource="1" file="third_party/dexed/assets/ui/Switch_96x52.png"/>
+      <FILE id="PkF324" name="dexed-logo.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexed-logo.png"/>
+      <FILE id="PkF325" name="dexedIcon.png" compile="0" resource="1" file="third_party/dexed/assets/ui/dexedIcon.png"/>
+      <FILE id="PkF326" name="builtin_pgm.zip" compile="0" resource="1" file="third_party/dexed/assets/builtin_pgm.zip"/>
+      <FILE id="PkF327" name="Jersey20.ttf" compile="0" resource="1" file="third_party/obxf/assets/binary/Jersey20.ttf"/>
+      <FILE id="PkF328" name="Trek.ttf" compile="0" resource="1" file="third_party/obxf/assets/binary/Trek.ttf"/>
+      <FILE id="PkF329" name="icon-links.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/icon-links.svg"/>
+      <FILE id="PkF330" name="icon.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/icon.svg"/>
+      <FILE id="PkF331" name="logo.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/logo.svg"/>
+      <FILE id="PkF332" name="background.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/background.svg"/>
+      <FILE id="PkF333" name="button-alt.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-alt.svg"/>
+      <FILE id="PkF334" name="button-bipolar.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-bipolar.svg"/>
+      <FILE id="PkF335" name="button-clear-red.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-clear-red.svg"/>
+      <FILE id="PkF336" name="button-clear-white.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-clear-white.svg"/>
+      <FILE id="PkF337" name="button-clear.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-clear.svg"/>
+      <FILE id="PkF338" name="button-cogwheel.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-cogwheel.svg"/>
+      <FILE id="PkF339" name="button-dual-alt.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-dual-alt.svg"/>
+      <FILE id="PkF340" name="button-dual.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-dual.svg"/>
+      <FILE id="PkF341" name="button-group-patch.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-group-patch.svg"/>
+      <FILE id="PkF342" name="button-keytrack.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-keytrack.svg"/>
+      <FILE id="PkF343" name="button-lock.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-lock.svg"/>
+      <FILE id="PkF344" name="button-reassign.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-reassign.svg"/>
+      <FILE id="PkF345" name="button-slim-alt.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim-alt.svg"/>
+      <FILE id="PkF346" name="button-slim-noise.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim-noise.svg"/>
+      <FILE id="PkF347" name="button-slim-vibrato-wave.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim-vibrato-wave.svg"/>
+      <FILE id="PkF348" name="button-slim.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-slim.svg"/>
+      <FILE id="PkF349" name="button-tuning.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button-tuning.svg"/>
+      <FILE id="PkF350" name="button.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/button.svg"/>
+      <FILE id="PkF351" name="knob-layer1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/knob-layer1.svg"/>
+      <FILE id="PkF352" name="knob-layer2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/knob-layer2.svg"/>
+      <FILE id="PkF353" name="label-bg-global.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-bg-global.svg"/>
+      <FILE id="PkF354" name="label-bg-master.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-bg-master.svg"/>
+      <FILE id="PkF355" name="label-bg-save-patch.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-bg-save-patch.svg"/>
+      <FILE id="PkF356" name="label-filter-mode.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-filter-mode.svg"/>
+      <FILE id="PkF357" name="label-filter-options.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-filter-options.svg"/>
+      <FILE id="PkF358" name="label-led1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led1.svg"/>
+      <FILE id="PkF359" name="label-led2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led2.svg"/>
+      <FILE id="PkF360" name="label-led3.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led3.svg"/>
+      <FILE id="PkF361" name="label-led4.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-led4.svg"/>
+      <FILE id="PkF362" name="label-lfo-wave2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-lfo-wave2.svg"/>
+      <FILE id="PkF363" name="label-mpe-lines.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-mpe-lines.svg"/>
+      <FILE id="PkF364" name="label-osc-pulse.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-osc-pulse.svg"/>
+      <FILE id="PkF365" name="label-osc-triangle.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/label-osc-triangle.svg"/>
+      <FILE id="PkF366" name="menu-categories.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-categories.svg"/>
+      <FILE id="PkF367" name="menu-legato.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-legato.svg"/>
+      <FILE id="PkF368" name="menu-mpe-pitch-bend.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-pitch-bend.svg"/>
+      <FILE id="PkF369" name="menu-mpe-targets-lift.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-targets-lift.svg"/>
+      <FILE id="PkF370" name="menu-mpe-targets-strike.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-targets-strike.svg"/>
+      <FILE id="PkF371" name="menu-mpe-targets.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-mpe-targets.svg"/>
+      <FILE id="PkF372" name="menu-note-priority.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-note-priority.svg"/>
+      <FILE id="PkF373" name="menu-patch.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-patch.svg"/>
+      <FILE id="PkF374" name="menu-pitch-bend.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-pitch-bend.svg"/>
+      <FILE id="PkF375" name="menu-poly.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-poly.svg"/>
+      <FILE id="PkF376" name="menu-voices.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-voices.svg"/>
+      <FILE id="PkF377" name="menu-xpander.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/menu-xpander.svg"/>
+      <FILE id="PkF378" name="slider-h-layer1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-h-layer1.svg"/>
+      <FILE id="PkF379" name="slider-h-layer2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-h-layer2.svg"/>
+      <FILE id="PkF380" name="slider-v-layer1.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-v-layer1.svg"/>
+      <FILE id="PkF381" name="slider-v-layer2.svg" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/slider-v-layer2.svg"/>
+      <FILE id="PkF382" name="theme.xml" compile="0" resource="1" file="third_party/obxf/assets/binary/VectorTheme/theme.xml"/>
+      <FILE id="PkF383" name="Patches.zip" compile="0" resource="1" file="third_party/obxf/assets/Patches.zip"/>
+      <FILE id="PkF384" name="default.vitalskin" compile="0" resource="1" file="third_party/vital/assets/default.vitalskin"/>
+      <FILE id="PkF385" name="DroidSansMono.ttf" compile="0" resource="1" file="third_party/vital/assets/fonts/DroidSansMono.ttf"/>
+      <FILE id="PkF386" name="Lato-Light.ttf" compile="0" resource="1" file="third_party/vital/assets/fonts/Lato-Light.ttf"/>
+      <FILE id="PkF387" name="Lato-Regular.ttf" compile="0" resource="1" file="third_party/vital/assets/fonts/Lato-Regular.ttf"/>
+      <FILE id="PkF388" name="Montserrat-Light.otf" compile="0" resource="1" file="third_party/vital/assets/fonts/Montserrat-Light.otf"/>
+      <FILE id="PkF389" name="Montserrat-Regular.ttf" compile="0" resource="1" file="third_party/vital/assets/fonts/Montserrat-Regular.ttf"/>
+      <FILE id="PkF390" name="chorus.svg" compile="0" resource="1" file="third_party/vital/assets/icons/chorus.svg"/>
+      <FILE id="PkF391" name="chorus_filled.svg" compile="0" resource="1" file="third_party/vital/assets/icons/chorus_filled.svg"/>
+      <FILE id="PkF392" name="cog.svg" compile="0" resource="1" file="third_party/vital/assets/icons/cog.svg"/>
+      <FILE id="PkF393" name="compressor.svg" compile="0" resource="1" file="third_party/vital/assets/icons/compressor.svg"/>
+      <FILE id="PkF394" name="delay.svg" compile="0" resource="1" file="third_party/vital/assets/icons/delay.svg"/>
+      <FILE id="PkF395" name="distortion.svg" compile="0" resource="1" file="third_party/vital/assets/icons/distortion.svg"/>
+      <FILE id="PkF396" name="drag_drop_arrows.svg" compile="0" resource="1" file="third_party/vital/assets/icons/drag_drop_arrows.svg"/>
+      <FILE id="PkF397" name="effects_filter.svg" compile="0" resource="1" file="third_party/vital/assets/icons/effects_filter.svg"/>
+      <FILE id="PkF398" name="equalizer.svg" compile="0" resource="1" file="third_party/vital/assets/icons/equalizer.svg"/>
+      <FILE id="PkF399" name="flanger.svg" compile="0" resource="1" file="third_party/vital/assets/icons/flanger.svg"/>
+      <FILE id="PkF400" name="folder.svg" compile="0" resource="1" file="third_party/vital/assets/icons/folder.svg"/>
+      <FILE id="PkF401" name="link.svg" compile="0" resource="1" file="third_party/vital/assets/icons/link.svg"/>
+      <FILE id="PkF402" name="phaser.svg" compile="0" resource="1" file="third_party/vital/assets/icons/phaser.svg"/>
+      <FILE id="PkF403" name="reverb.svg" compile="0" resource="1" file="third_party/vital/assets/icons/reverb.svg"/>
+      <FILE id="PkF404" name="shuffle.svg" compile="0" resource="1" file="third_party/vital/assets/icons/shuffle.svg"/>
+      <FILE id="PkF405" name="vital_ring.svg" compile="0" resource="1" file="third_party/vital/assets/icons/vital_ring.svg"/>
+      <FILE id="PkF406" name="vital_v.svg" compile="0" resource="1" file="third_party/vital/assets/icons/vital_v.svg"/>
+      <FILE id="PkF407" name="vital_word.svg" compile="0" resource="1" file="third_party/vital/assets/icons/vital_word.svg"/>
+      <FILE id="PkF408" name="vital_word_ring.svg" compile="0" resource="1" file="third_party/vital/assets/icons/vital_word_ring.svg"/>
+      <FILE id="PkF409" name="5 Limit.scl" compile="0" resource="1" file="third_party/vital/assets/tunings/5 Limit.scl"/>
+      <FILE id="PkF410" name="7 Limit.scl" compile="0" resource="1" file="third_party/vital/assets/tunings/7 Limit.scl"/>
+      <FILE id="PkF411" name="Pythagorean.scl" compile="0" resource="1" file="third_party/vital/assets/tunings/Pythagorean.scl"/>
     </GROUP>
   </MAINGROUP>
   <MODULES>
@@ -516,9 +539,9 @@
                    androidManifestCustomXmlElements='&lt;manifest&gt;&lt;application android:label="Pulse" android:icon="@mipmap/ic_launcher"&gt;&lt;receiver android:name="com.pocketdaw.app.PocketUpdate$Receiver" android:exported="false"/&gt;&lt;/application&gt;&lt;/manifest&gt;'>
       <CONFIGURATIONS>
         <CONFIGURATION name="Debug" isDebug="1" optimisation="1" targetName="PocketDAW" androidArchitectures="arm64-v8a x86_64"
-                       headerPath="../../third_party/dexed/shim/android;../../third_party/dexed/shim/inc;../../third_party/dexed/source;../../third_party/dexed/libs/MTS-ESP/Client;../../third_party/dexed/libs/tuning-library/include;../../third_party/dexed/libs;../../third_party/obxf/pocketdaw/android;../../third_party/obxf/pocketdaw;../../third_party/obxf/source;../../third_party/obxf/source/components;../../third_party/obxf/source/editor;../../third_party/obxf/source/engine;../../third_party/obxf/source/gui;../../third_party/obxf/source/interface;../../third_party/obxf/source/core;../../third_party/obxf/source/midi;../../third_party/obxf/source/utilities;../../third_party/obxf/source/parameter;../../third_party/obxf/source/state;../../third_party/obxf/gen;../../third_party/obxf/libs/fmt/include;../../third_party/obxf/libs/simde;../../third_party/obxf/libs/sst-basic-blocks/include;../../third_party/obxf/libs/sst-cpputils/include;../../third_party/obxf/libs/sst-plugininfra/include;../../third_party/obxf/libs/sst-plugininfra/libs/strnatcmp;../../third_party/vital/pocketdaw/android;../../third_party/vital/pocketdaw;../../third_party/vital/third_party;../../third_party/vital/source/common;../../third_party/vital/source/common/wavetable;../../third_party/vital/source/interface/editor_components;../../third_party/vital/source/interface/editor_sections;../../third_party/vital/source/interface/look_and_feel;../../third_party/vital/source/interface/wavetable;../../third_party/vital/source/interface/wavetable/editors;../../third_party/vital/source/interface/wavetable/overlays;../../third_party/vital/source/plugin;../../third_party/vital/source/synthesis/synth_engine;../../third_party/vital/source/synthesis/effects;../../third_party/vital/source/synthesis/filters;../../third_party/vital/source/synthesis/framework;../../third_party/vital/source/synthesis/lookups;../../third_party/vital/source/synthesis/modulators;../../third_party/vital/source/synthesis/modules;../../third_party/vital/source/synthesis/producers;../../third_party/vital/source/synthesis/utilities"/>
+                       headerPath="../../third_party/dexed/shim/android;../../third_party/dexed/shim/inc;../../third_party/dexed/source;../../third_party/dexed/libs/MTS-ESP/Client;../../third_party/dexed/libs/tuning-library/include;../../third_party/dexed/libs;../../third_party/obxf/pocketdaw/android;../../third_party/obxf/pocketdaw;../../third_party/obxf/source;../../third_party/obxf/source/components;../../third_party/obxf/source/editor;../../third_party/obxf/source/engine;../../third_party/obxf/source/gui;../../third_party/obxf/source/interface;../../third_party/obxf/source/core;../../third_party/obxf/source/midi;../../third_party/obxf/source/utilities;../../third_party/obxf/source/parameter;../../third_party/obxf/source/state;../../third_party/obxf/gen;../../third_party/obxf/libs/fmt/include;../../third_party/obxf/libs/simde;../../third_party/obxf/libs/sst-basic-blocks/include;../../third_party/obxf/libs/sst-cpputils/include;../../third_party/obxf/libs/sst-plugininfra/include;../../third_party/obxf/libs/sst-plugininfra/libs/strnatcmp;../../third_party/vital/pocketdaw/android;../../third_party/vital/pocketdaw;../../third_party/vital/third_party;../../third_party/dragonfly/common;../../third_party/dragonfly/pocketdaw;../../third_party/dragonfly/pocketdaw/shim;../../third_party/vital/source/common;../../third_party/vital/source/common/wavetable;../../third_party/vital/source/interface/editor_components;../../third_party/vital/source/interface/editor_sections;../../third_party/vital/source/interface/look_and_feel;../../third_party/vital/source/interface/wavetable;../../third_party/vital/source/interface/wavetable/editors;../../third_party/vital/source/interface/wavetable/overlays;../../third_party/vital/source/plugin;../../third_party/vital/source/synthesis/synth_engine;../../third_party/vital/source/synthesis/effects;../../third_party/vital/source/synthesis/filters;../../third_party/vital/source/synthesis/framework;../../third_party/vital/source/synthesis/lookups;../../third_party/vital/source/synthesis/modulators;../../third_party/vital/source/synthesis/modules;../../third_party/vital/source/synthesis/producers;../../third_party/vital/source/synthesis/utilities"/>
         <CONFIGURATION name="Release" isDebug="0" optimisation="3" targetName="PocketDAW" androidArchitectures="arm64-v8a"
-                       headerPath="../../third_party/dexed/shim/android;../../third_party/dexed/shim/inc;../../third_party/dexed/source;../../third_party/dexed/libs/MTS-ESP/Client;../../third_party/dexed/libs/tuning-library/include;../../third_party/dexed/libs;../../third_party/obxf/pocketdaw/android;../../third_party/obxf/pocketdaw;../../third_party/obxf/source;../../third_party/obxf/source/components;../../third_party/obxf/source/editor;../../third_party/obxf/source/engine;../../third_party/obxf/source/gui;../../third_party/obxf/source/interface;../../third_party/obxf/source/core;../../third_party/obxf/source/midi;../../third_party/obxf/source/utilities;../../third_party/obxf/source/parameter;../../third_party/obxf/source/state;../../third_party/obxf/gen;../../third_party/obxf/libs/fmt/include;../../third_party/obxf/libs/simde;../../third_party/obxf/libs/sst-basic-blocks/include;../../third_party/obxf/libs/sst-cpputils/include;../../third_party/obxf/libs/sst-plugininfra/include;../../third_party/obxf/libs/sst-plugininfra/libs/strnatcmp;../../third_party/vital/pocketdaw/android;../../third_party/vital/pocketdaw;../../third_party/vital/third_party;../../third_party/vital/source/common;../../third_party/vital/source/common/wavetable;../../third_party/vital/source/interface/editor_components;../../third_party/vital/source/interface/editor_sections;../../third_party/vital/source/interface/look_and_feel;../../third_party/vital/source/interface/wavetable;../../third_party/vital/source/interface/wavetable/editors;../../third_party/vital/source/interface/wavetable/overlays;../../third_party/vital/source/plugin;../../third_party/vital/source/synthesis/synth_engine;../../third_party/vital/source/synthesis/effects;../../third_party/vital/source/synthesis/filters;../../third_party/vital/source/synthesis/framework;../../third_party/vital/source/synthesis/lookups;../../third_party/vital/source/synthesis/modulators;../../third_party/vital/source/synthesis/modules;../../third_party/vital/source/synthesis/producers;../../third_party/vital/source/synthesis/utilities"/>
+                       headerPath="../../third_party/dexed/shim/android;../../third_party/dexed/shim/inc;../../third_party/dexed/source;../../third_party/dexed/libs/MTS-ESP/Client;../../third_party/dexed/libs/tuning-library/include;../../third_party/dexed/libs;../../third_party/obxf/pocketdaw/android;../../third_party/obxf/pocketdaw;../../third_party/obxf/source;../../third_party/obxf/source/components;../../third_party/obxf/source/editor;../../third_party/obxf/source/engine;../../third_party/obxf/source/gui;../../third_party/obxf/source/interface;../../third_party/obxf/source/core;../../third_party/obxf/source/midi;../../third_party/obxf/source/utilities;../../third_party/obxf/source/parameter;../../third_party/obxf/source/state;../../third_party/obxf/gen;../../third_party/obxf/libs/fmt/include;../../third_party/obxf/libs/simde;../../third_party/obxf/libs/sst-basic-blocks/include;../../third_party/obxf/libs/sst-cpputils/include;../../third_party/obxf/libs/sst-plugininfra/include;../../third_party/obxf/libs/sst-plugininfra/libs/strnatcmp;../../third_party/vital/pocketdaw/android;../../third_party/vital/pocketdaw;../../third_party/vital/third_party;../../third_party/dragonfly/common;../../third_party/dragonfly/pocketdaw;../../third_party/dragonfly/pocketdaw/shim;../../third_party/vital/source/common;../../third_party/vital/source/common/wavetable;../../third_party/vital/source/interface/editor_components;../../third_party/vital/source/interface/editor_sections;../../third_party/vital/source/interface/look_and_feel;../../third_party/vital/source/interface/wavetable;../../third_party/vital/source/interface/wavetable/editors;../../third_party/vital/source/interface/wavetable/overlays;../../third_party/vital/source/plugin;../../third_party/vital/source/synthesis/synth_engine;../../third_party/vital/source/synthesis/effects;../../third_party/vital/source/synthesis/filters;../../third_party/vital/source/synthesis/framework;../../third_party/vital/source/synthesis/lookups;../../third_party/vital/source/synthesis/modulators;../../third_party/vital/source/synthesis/modules;../../third_party/vital/source/synthesis/producers;../../third_party/vital/source/synthesis/utilities"/>
       </CONFIGURATIONS>
       <MODULEPATHS>
         <MODULEPATH id="juce_audio_basics" path="../tracktion_engine/modules/juce/modules"/>

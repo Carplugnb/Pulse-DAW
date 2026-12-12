@@ -76,13 +76,14 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
 - **화면 비율**: 폰(20:9·좁은 폰·접는 폰 바깥), 접는 폰 안쪽, 4:3·3:2·16:10 태블릿, 화면 분할, 작은 창, 16:9, 21:9를
   자동 시험으로 확인한다. 폰 가로처럼 낮고 넓은 화면에서는 보기 막대가 왼쪽 세로 레일로 옮겨 위아래 공간을 넓힌다
 - **믹서**: 트랙별 페이더·팬·뮤트·솔로·레벨 미터 + 마스터 / **건반**: 화면 건반(멀티 터치)
-- **내장 이펙트 49종** (전부 앱 안에 컴파일, arm64에서 에뮬레이션 없음)
+- **내장 이펙트 53종** (전부 앱 안에 컴파일, arm64에서 에뮬레이션 없음)
   - Tracktion: EQ, Low/High Pass, Compressor, Reverb, Delay, Chorus, Phaser, Pitch Shift
   - Airwindows(MIT): EQ, Highpass 2, Air, Bass Kit, Pressure 4, ButterComp 2, VariMu, DeEss, PocketVerbs,
     Nonlinear Space, Tape Delay, StarChild, Chorus Ensemble, Tremolo, Vibrato, Wider, Density, Purest Drive,
     Drive, Mojo, Spiral 2, DeRez 2, ToTape 5, IronOxide 5, Console 5 Channel/Buss, Focus
   - mda(MIT): Ambience, Delay, Detune, RingMod, Stereo, Image, Dynamics, Limiter, Overdrive, Bandisto, Degrade,
     RezFilter, SubSynth, Dither
+  - Dragonfly(GPLv3): Hall, Room, Plate, Early Reflections 리버브 (원래 프리셋 25·25·8·8개)
 - **프리셋**: 어느 플러그인이든 지금 소리를 프리셋으로 저장·불러오기, 파일에서 가져오기(.vital·.syx·.fxp·.fxb·.vstpreset),
   내보내기. 앱 전용 폴더 `Presets/<플러그인>`에 모인다
 - **프로젝트**: 자동 저장(15초마다·앱이 백그라운드로 갈 때·종료할 때), 목록·열기·새 이름 저장·삭제, WAV 내보내기
@@ -206,6 +207,7 @@ third_party/dexed/          Dexed 소스 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/obxf/           OB-Xf 소스와 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/vital/          Vial(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/mda/            mda 악기·이펙트 (MIT, 원본 그대로 + pocketdaw/ 묶음 파일)
+third_party/dragonfly/      Dragonfly 리버브 DSP와 freeverb3 일부 (바꾼 점은 POCKETDAW_CHANGES.md)
 bridge/                     브리지 규약(Protocol.h)과 호스트 프로그램 PocketDAWBridge
 tests/plugin/               브리지 검사용 VST3 신스 PDTestSynth
 tools/gen_jucer.py          안드로이드용 PocketDAW.jucer 생성기

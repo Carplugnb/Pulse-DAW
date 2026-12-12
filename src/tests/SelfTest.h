@@ -974,7 +974,7 @@ inline int runSelfTest()
                 const auto dry = test::rms (test::renderToBuffer (session, sr, true));
                 for (const auto& b : builtInPlugins())
                 {
-                    if (! b.id.startsWith ("mda-") || b.isInstrument)
+                    if (! (b.id.startsWith ("mda-") || b.id.startsWith ("dragonfly-")) || b.isInstrument)
                         continue;
                     ++effects;
                     auto* fx = session.addEffectPlugin (*t, describe (b));
@@ -989,8 +989,8 @@ inline int runSelfTest()
                         quiet.add (b.name + " rms " + juce::String (test::rms (out), 4));
                     session.removePlugin (*fx);
                 }
-                check (effects == 14 && quiet.isEmpty() && dry > 0.001f,
-                       "mda effects process sound without blowing up (" + juce::String (effects) + ") " + quiet.joinIntoString (", "));
+                check (effects == 18 && quiet.isEmpty() && dry > 0.001f,
+                       "mda and Dragonfly effects process sound without blowing up (" + juce::String (effects) + ") " + quiet.joinIntoString (", "));
                 session.deleteTrack (*t);
             }
             session.setLoopRange (0.0, 16.0);

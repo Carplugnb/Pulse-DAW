@@ -46,6 +46,12 @@ juce::AudioProcessor* pocketdaw_mda_create_RezFilter(); // third_party/mda (MIT)
 juce::AudioProcessor* pocketdaw_mda_create_SubSynth(); // third_party/mda (MIT)
 juce::AudioProcessor* pocketdaw_mda_create_Dither(); // third_party/mda (MIT)
 
+// Dragonfly 리버브 (GPLv3): third_party/dragonfly/pocketdaw/Dragonfly*.cpp
+juce::AudioProcessor* pocketdaw_create_dragonfly_hall();
+juce::AudioProcessor* pocketdaw_create_dragonfly_room();
+juce::AudioProcessor* pocketdaw_create_dragonfly_plate();
+juce::AudioProcessor* pocketdaw_create_dragonfly_early();
+
 #if JUCE_INTEL
  #include <immintrin.h>
 #endif
@@ -108,6 +114,18 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         l.push_back (mda ("mda-rezfilter", "mda RezFilter", "레조넌스 필터 + 엔벨로프·LFO", false, pocketdaw_mda_create_RezFilter, "EQ·필터"));
         l.push_back (mda ("mda-subsynth", "mda SubSynth", "서브 베이스 더하기", false, pocketdaw_mda_create_SubSynth, "기타"));
         l.push_back (mda ("mda-dither", "mda Dither", "비트 줄일 때 디더 (마스터링)", false, pocketdaw_mda_create_Dither, "콘솔"));
+
+        auto dragonfly = [&l] (const char* id, const char* name, const char* description, juce::AudioProcessor* (*create)())
+        {
+            auto p = mda (id, name, description, false, create, "공간");
+            p.manufacturer = "Michael Willis";
+            p.licence = "GPLv3";
+            l.push_back (p);
+        };
+        dragonfly ("dragonfly-hall", "Dragonfly Hall", "홀 리버브 · 방·스튜디오·홀 프리셋 25개", pocketdaw_create_dragonfly_hall);
+        dragonfly ("dragonfly-room", "Dragonfly Room", "작은 방 리버브 · 프리셋 25개", pocketdaw_create_dragonfly_room);
+        dragonfly ("dragonfly-plate", "Dragonfly Plate", "플레이트 리버브 (보컬·스네어) · 프리셋 8개", pocketdaw_create_dragonfly_plate);
+        dragonfly ("dragonfly-early", "Dragonfly Early Reflections", "초기 반사음만 (공간 위치감) · 8가지", pocketdaw_create_dragonfly_early);
         return l;
     }();
     return list;
