@@ -96,20 +96,23 @@ public:
 private:
     void mouseDown (const juce::MouseEvent& e) override
     {
-        started_ = false;
+        started_ = decided_ = false;
         row_ = list_.getRowContainingPosition (e.getEventRelativeTo (&list_).x, e.getEventRelativeTo (&list_).y);
     }
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (started_ || row_ < 0)
+        if (started_ || decided_ || row_ < 0)
             return;
         const auto d = e.getOffsetFromDragStart();
-        const auto dist = d.getDistanceFromOrigin();
+        if (d.getDistanceFromOrigin() <= 8)
+            return;
+        // 처음 움직이기 시작한 순간에 한 번만 정한다: 끌기인지 목록 스크롤인지 (스크롤 도중에 끌기로 바뀌지 않게)
+        decided_ = true;
         const auto touch = e.source.isTouch();
-        const auto sideways = std::abs (d.x) > 14 && std::abs (d.x) > 2 * std::abs (d.y);
-        const auto held = e.getLengthOfMousePress() > 300 && dist > 4;
-        if ((! touch && dist > 6) || (touch && (sideways || held)))
+        const auto sideways = std::abs (d.x) > 2 * std::abs (d.y);
+        const auto held = e.getLengthOfMousePress() >= 400;
+        if (! touch || sideways || held)
             start (row_);
     }
 
@@ -126,7 +129,7 @@ private:
     std::function<juce::File (int)> fileAt_;
     std::function<Item (int)> itemAt_;
     int row_ = -1;
-    bool started_ = false;
+    bool started_ = false, decided_ = false;
     juce::Viewport::ScrollOnDragMode previousMode_ = juce::Viewport::ScrollOnDragMode::nonHover;
 };
 }
