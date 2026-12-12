@@ -51,6 +51,7 @@ inline const std::map<juce::String, juce::StringArray>& table()
         { "pitchShifter",               split ("피치,음정,보컬") },
 
         // 내장 오픈소스 이펙트
+        { "nam",            split ("기타,앰프,베이스,드라이브,디스토션,캐비닛,IR") },
         { "mda-ambience",   split ("리버브,공간감,드럼") },
         { "mda-delay",      split ("딜레이,에코,공간감") },
         { "mda-detune",     split ("넓게,두껍게,보컬,코러스") },

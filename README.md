@@ -84,6 +84,7 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
   - mda(MIT): Ambience, Delay, Detune, RingMod, Stereo, Image, Dynamics, Limiter, Overdrive, Bandisto, Degrade,
     RezFilter, SubSynth, Dither
   - Dragonfly(GPLv3): Hall, Room, Plate, Early Reflections 리버브 (원래 프리셋 25·25·8·8개)
+  - NAM Amp(MIT, Neural Amp Modeler): 기타·베이스 앰프 캡처(.nam)와 캐비닛 IR(.wav), arm64 네이티브·지연 0
 - **프리셋**: 어느 플러그인이든 지금 소리를 프리셋으로 저장·불러오기, 파일에서 가져오기(.vital·.syx·.fxp·.fxb·.vstpreset),
   내보내기. 앱 전용 폴더 `Presets/<플러그인>`에 모인다
 - **프로젝트**: 자동 저장(15초마다·앱이 백그라운드로 갈 때·종료할 때), 목록·열기·새 이름 저장·삭제, WAV 내보내기
@@ -208,6 +209,7 @@ third_party/obxf/           OB-Xf 소스와 쓰는 라이브러리 (바꾼 점�
 third_party/vital/          Vial(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/mda/            mda 악기·이펙트 (MIT, 원본 그대로 + pocketdaw/ 묶음 파일)
 third_party/dragonfly/      Dragonfly 리버브 DSP와 freeverb3 일부 (바꾼 점은 POCKETDAW_CHANGES.md)
+third_party/nam/            Neural Amp Modeler Core (MIT) + Eigen 3.4 헤더 (MPL2) + nlohmann json (MIT)
 bridge/                     브리지 규약(Protocol.h)과 호스트 프로그램 PocketDAWBridge
 tests/plugin/               브리지 검사용 VST3 신스 PDTestSynth
 tools/gen_jucer.py          안드로이드용 PocketDAW.jucer 생성기

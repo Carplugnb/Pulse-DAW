@@ -27,7 +27,7 @@ juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats",
 tracktion_modules = ["tracktion_core", "tracktion_engine", "tracktion_graph"]
 defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "JUCE_USE_MP3AUDIOFORMAT=1", "TRACKTION_AIR_WINDOWS=1", "TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1", "JUCE_PLUGINHOST_VST3=0",
            # OB-Xf가 쓰는 라이브러리 설정 (OB-Xf 자체 설정은 third_party/obxf/pocketdaw/ObxfConfig.h)
-           "LIBFV3_FLOAT=1", "FMT_HEADER_ONLY=1", "SST_COMMAND_CTRL_SAME_KEY=1", "SST_PLUGININFRA_HAS_VERSION_INFORMATION=1", "LINUX=1"]
+           "LIBFV3_FLOAT=1", "NAM_SAMPLE_FLOAT=1", "NAM_ENABLE_A2_FAST=1", "EIGEN_MPL2_ONLY=1", "FMT_HEADER_ONLY=1", "SST_COMMAND_CTRL_SAME_KEY=1", "SST_PLUGININFRA_HAS_VERSION_INFORMATION=1", "LINUX=1"]
 
 header_paths = ";".join("../../" + p for p in [  # Builds/Android 기준 (Projucer가 app 폴더 기준으로 다시 맞춘다)
     "third_party/dexed/shim/android", "third_party/dexed/shim/inc", "third_party/dexed/source",
@@ -43,7 +43,9 @@ header_paths = ";".join("../../" + p for p in [  # Builds/Android 기준 (Projuc
     # Vial (Vital 소스): 묶음 빌드 파일(unity_build)만 컴파일하고 나머지는 이 경로들로 포함된다
     "third_party/vital/pocketdaw/android", "third_party/vital/pocketdaw", "third_party/vital/third_party",
     # Dragonfly 리버브 DSP + freeverb3, DPF 대신 쓰는 작은 헤더
-    "third_party/dragonfly/common", "third_party/dragonfly/pocketdaw", "third_party/dragonfly/pocketdaw/shim"]
+    "third_party/dragonfly/common", "third_party/dragonfly/pocketdaw", "third_party/dragonfly/pocketdaw/shim",
+    # Neural Amp Modeler 코어 + Eigen + nlohmann json
+    "third_party/nam", "third_party/nam/NAM", "third_party/nam/Dependencies/nlohmann", "third_party/nam/eigen"]
     + ["third_party/vital/source/" + d for d in [
         "common", "common/wavetable", "interface/editor_components", "interface/editor_sections",
         "interface/look_and_feel", "interface/wavetable", "interface/wavetable/editors", "interface/wavetable/overlays",
@@ -106,6 +108,12 @@ x += '    </GROUP>\n'
 # 내장 악기·이펙트 mda (MIT): 플러그인마다 묶음 파일 하나 (소스는 상대 경로로 포함된다)
 x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000B0}" name="mda">\n'
 for f in sorted((root / "third_party" / "mda" / "pocketdaw").glob("*.cpp")):
+    x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
+x += '    </GROUP>\n'
+
+# 내장 앰프 Neural Amp Modeler (MIT)
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000A8}" name="nam">\n'
+for f in sorted((root / "third_party" / "nam" / "NAM").rglob("*.cpp")) + [root / "third_party" / "nam" / "pocketdaw" / "NamAdapter.cpp"]:
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
 x += '    </GROUP>\n'
 
