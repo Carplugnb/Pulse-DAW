@@ -40,6 +40,19 @@ inline void setAutoFreeze (bool on) { file().setValue ("autoFreeze", on); file()
 inline bool adaptToInput() { return file().getBoolValue ("adaptToInput", true); }
 inline void setAdaptToInput (bool on) { file().setValue ("adaptToInput", on); file().saveIfNeeded(); }
 
+/** 최근에 넣은 이펙트 ("type:reverb" 또는 "builtin:mda-delay"), 최근 것이 앞. */
+inline juce::StringArray recentEffects() { return juce::StringArray::fromTokens (file().getValue ("recentEffects", {}), "\n", {}); }
+inline void noteRecentEffect (const juce::String& key)
+{
+    auto list = recentEffects();
+    list.removeString (key);
+    list.insert (0, key);
+    while (list.size() > 6)
+        list.remove (list.size() - 1);
+    file().setValue ("recentEffects", list.joinIntoString ("\n"));
+    file().saveIfNeeded();
+}
+
 /** 화면 밀도: "auto"(큰 화면은 촘촘·폰은 넉넉), "dense", "touch". */
 inline juce::String density() { return file().getValue ("density", "auto"); }
 inline void setDensity (const juce::String& d) { file().setValue ("density", d); file().saveIfNeeded(); }

@@ -941,6 +941,55 @@ inline int runUiTest (const juce::File& outDir)
         pump (100);
     }
 
+    // 브라우저: 쓰임새 칩·찾기 (이름만으로 찾기 어려우니), 플러그인을 보는 중이면 그 플러그인의 프리셋
+    {
+        auto& b = main->browser();
+        main->showSide (MainComponent::Side::browser);
+        b.showInstruments (false); // 이펙트 탭
+        pump (100);
+        b.toggleTag (juce::String::fromUTF8 ("보컬"));
+        juce::StringArray titles;
+        for (int i = 0; i < b.numRows(); ++i)
+            if (! b.row (i).header)
+                titles.add (b.row (i).title);
+        check (titles.contains ("Dragonfly Plate") && titles.contains ("DeEss") && ! titles.contains ("Bass Kit"),
+               juce::String::fromUTF8 ("the 보컬 chip shows vocal effects only (") + juce::String (titles.size()) + ")");
+        b.toggleTag (juce::String::fromUTF8 ("보컬"));
+        b.searchBox().setText ("reverb", true);
+        pump (50);
+        titles.clear();
+        for (int i = 0; i < b.numRows(); ++i)
+            if (! b.row (i).header)
+                titles.add (b.row (i).title);
+        check (titles.contains ("Dragonfly Hall") && titles.contains ("Reverb") && ! titles.contains ("Compressor"),
+               "searching in English finds reverbs tagged in Korean too (" + titles.joinIntoString (", ").substring (0, 80) + ")");
+        b.searchBox().setText ({}, true);
+
+        // 악기 트랙의 플러그인 화면을 열고 브라우저를 열면 프리셋 탭
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::plugins);
+        pump (100);
+        if (auto* t = session.selectedTrack())
+            if (auto* inst = session.instrumentOf (*t))
+            {
+                main->pluginsArea().openEditor (t->itemID, inst->itemID, false);
+                pump (100);
+                main->showSide (MainComponent::Side::browser);
+                pump (100);
+                int programRows = 0;
+                for (int i = 0; i < b.numRows(); ++i)
+                    if (! b.row (i).header && b.row (i).apply != nullptr)
+                        ++programRows;
+                check (b.showingPresets() && programRows >= 2,
+                       "opening the browser while a plug-in is shown lists that plug-in's presets (" + juce::String (programRows) + ")");
+                main->backPressed();
+            }
+        b.showInstruments();
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+    }
+
     // 입력 방식에 맞추기: 키보드 단축키 → 퀵바 접기, 손가락 → 다시 펼치기 / 마우스만 오래 → 촘촘하게, 손가락 → 다시 넉넉하게
     {
         settings::setAdaptToInput (true);

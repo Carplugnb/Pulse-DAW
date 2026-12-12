@@ -232,6 +232,8 @@ public:
 
     /** 플러그인 화면을 열거나 닫았을 때 (MainComponent가 아래 영역 크기·화면 그리기 방식을 맞춘다). */
     std::function<void (bool opened)> onDetailChanged;
+    /** '+ 이펙트' 메뉴의 '쓰임새·이름으로 찾기' (브라우저 이펙트 탭을 연다). */
+    std::function<void()> onBrowseEffects;
     /** 자체 화면을 만들기 직전 (MainComponent가 OpenGL 그리기를 잠깐 내려놓는다). */
     std::function<void()> onBeforeNativeEditor;
     /** 크게 보기 단추. */
@@ -243,19 +245,61 @@ public:
         if (track == nullptr)
             return;
 
+        // Logic처럼: 분류별 하위 메뉴 + 맨 위에 최근 쓴 것과 '쓰임새로 찾기'
         juce::PopupMenu menu;
+        const auto addType = [this] (const juce::String& type)
+        {
+            if (auto* t = session_.selectedTrack())
+                if (session_.addEffect (*t, type) != nullptr)
+                    settings::noteRecentEffect ("type:" + type);
+            rebuild();
+        };
+        const auto addBuiltIn = [this] (const juce::String& id)
+        {
+            if (auto* t = session_.selectedTrack())
+                if (auto* b = findBuiltIn (id); b != nullptr && session_.addEffectPlugin (*t, describe (*b)) != nullptr)
+                    settings::noteRecentEffect ("builtin:" + id);
+            rebuild();
+        };
+
+        if (onBrowseEffects)
+            menu.addItem (juce::String::fromUTF8 ("쓰임새·이름으로 찾기…"), [this] { onBrowseEffects(); });
+
+        const auto recent = settings::recentEffects();
+        if (! recent.isEmpty())
+        {
+            menu.addSectionHeader (juce::String::fromUTF8 ("최근"));
+            for (const auto& key : recent)
+            {
+                const auto value = key.fromFirstOccurrenceOf (":", false, false);
+                if (key.startsWith ("type:"))
+                {
+                    if (auto* e = findEffect (value))
+                        menu.addItem (juce::String (e->name) + "  (" + e->source + ")", [addType, value] { addType (value); });
+                }
+                else if (auto* b = findBuiltIn (value))
+                {
+                    menu.addItem (b->name, [addBuiltIn, value] { addBuiltIn (value); });
+                }
+            }
+            menu.addSeparator();
+        }
+
         std::map<juce::String, juce::PopupMenu> byCategory;
         juce::StringArray order;
         for (const auto& e : builtInEffects())
         {
             const auto cat = juce::String::fromUTF8 (e.category);
             order.addIfNotAlreadyThere (cat);
-            byCategory[cat].addItem (juce::String (e.name) + "  (" + e.source + ")", [this, type = juce::String (e.type)]
-            {
-                if (auto* t = session_.selectedTrack())
-                    session_.addEffect (*t, type);
-                rebuild();
-            });
+            byCategory[cat].addItem (juce::String (e.name) + "  (" + e.source + ")", [addType, type = juce::String (e.type)] { addType (type); });
+        }
+        for (const auto& b : builtInPlugins())
+        {
+            if (b.isInstrument)
+                continue;
+            const auto cat = b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
+            order.addIfNotAlreadyThere (cat);
+            byCategory[cat].addItem (b.name + "  (" + b.licence + ")", [addBuiltIn, id = b.id] { addBuiltIn (id); });
         }
         for (const auto& cat : order)
             menu.addSubMenu (cat, byCategory[cat]);

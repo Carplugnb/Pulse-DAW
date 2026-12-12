@@ -96,7 +96,7 @@ public:
     juce::Rectangle<int> handleArea() const;
 
 private:
-    void selectionChanged() override {}
+    void selectionChanged() override { browser_.focusChanged(); }
     void editReplaced() override { repaint(); }
     void updateVisibility();
     /** 폰 가로처럼 낮고 넓으면 보기 막대를 왼쪽 세로 레일로 (아래 막대 높이만큼 위아래 공간이 는다). */
