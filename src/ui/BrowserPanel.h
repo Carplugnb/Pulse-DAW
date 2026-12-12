@@ -8,6 +8,7 @@
 #include "../engine/PluginCatalog.h"
 #include "../engine/PluginTags.h"
 #include "../engine/Presets.h"
+#include "../engine/PresetCatalog.h"
 #include "../engine/Session.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
@@ -771,8 +772,20 @@ private:
         rows_.push_back ({ true, p->getName() + juce::String::fromUTF8 (" · 내 프리셋"), {}, {}, {} });
         rows_.push_back ({ false, juce::String::fromUTF8 ("지금 소리를 저장…"), juce::String::fromUTF8 ("앱의 프리셋 폴더에"),
                            [this, ptr] { preset_ui_saveAs (*ptr); }, {} });
-        rows_.push_back ({ false, juce::String::fromUTF8 ("파일에서 가져오기…"), presets::patternsFor (*p).replace ("*", ""),
+        rows_.push_back ({ false, juce::String::fromUTF8 ("파일에서 가져오기…"), presets::patternsFor (*p).replace ("*", "") + juce::String::fromUTF8 (" · 프리셋 팩 zip"),
                            [this, ptr] { preset_ui_import (*ptr); }, {} });
+
+        // 무료 프리셋 받는 곳: 만든 이의 페이지를 열고, 받은 zip을 위 '파일에서 가져오기'로 고르면 한 번에 들어간다
+        if (auto* inst = presets::instanceOf (*p))
+            if (auto* wrapped = dynamic_cast<WrappedProcessor*> (inst); wrapped != nullptr && wrapped->info() != nullptr)
+            {
+                const auto sources = presetcatalog::sourcesFor (wrapped->info()->id);
+                if (! sources.empty())
+                    rows_.push_back ({ true, juce::String::fromUTF8 ("무료 프리셋 받기"), {}, {}, {} });
+                for (const auto& src : sources)
+                    rows_.push_back ({ false, src.name + juce::String::fromUTF8 (" ↗"), src.terms,
+                                       [url = src.url] { juce::URL (url).launchInDefaultBrowser(); }, {} });
+            }
         for (auto& f : presets::list (*p))
         {
             const auto name = f.getFileNameWithoutExtension();

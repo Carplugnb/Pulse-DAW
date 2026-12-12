@@ -253,6 +253,40 @@ inline juce::File importStream (te::Plugin& p, juce::InputStream& in, const juce
     return dest;
 }
 
+/** 프리셋 묶음 zip을 풀어 넣는다: 이 플러그인이 읽는 파일만 프리셋 폴더/<묶음 이름>/ 아래로 (폴더 구조 유지).
+    넣은 파일 수. (인터넷에서 받은 무료 프리셋 팩을 한 번에 넣을 때) */
+inline int importPack (te::Plugin& p, const juce::File& zipFile, juce::String& error)
+{
+    juce::ZipFile zip (zipFile);
+    const auto exts = extensionsFor (p);
+    const auto pack = folderFor (p).getChildFile (juce::File::createLegalFileName (zipFile.getFileNameWithoutExtension()));
+    int n = 0;
+    for (int i = 0; i < zip.getNumEntries(); ++i)
+    {
+        auto* e = zip.getEntry (i);
+        if (e == nullptr || e->isSymbolicLink || e->filename.endsWithChar ('/') || e->filename.contains ("__MACOSX")
+            || e->filename.contains ("..") || juce::File::isAbsolutePath (e->filename))
+            continue;
+        const auto ext = e->filename.fromLastOccurrenceOf (".", false, false).toLowerCase();
+        if (! exts.contains (ext))
+            continue;
+        const auto dest = pack.getChildFile (e->filename);
+        dest.getParentDirectory().createDirectory();
+        std::unique_ptr<juce::InputStream> in (zip.createStreamForEntry (i));
+        juce::FileOutputStream out (dest);
+        if (in != nullptr && out.openedOk())
+        {
+            out.setPosition (0);
+            out.truncate();
+            out.writeFromInputStream (*in, -1);
+            ++n;
+        }
+    }
+    if (n == 0)
+        error = p.getName() + juce::String::fromUTF8 ("에서 읽을 수 있는 프리셋이 zip 안에 없어요 (") + patternsFor (p).replace ("*", "") + ")";
+    return n;
+}
+
 /** 내보내기: 지금 상태를 파일 하나로. 기본은 .pdpreset, preferNative면 플러그인 형식 고유 파일(가능할 때). */
 inline juce::String write (te::Plugin& p, juce::MemoryBlock& out, bool preferNative)
 {
