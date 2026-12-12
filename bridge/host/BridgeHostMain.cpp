@@ -7,18 +7,28 @@
         127.0.0.1:<포트>의 PocketDAW에 붙어서 명령을 기다린다 (Protocol.h).
         DAW와 연결이 끊기면 스스로 끝난다.
 
+    PocketDAWBridge [--serve] [--port 47800] [--code 123456] [--folder <폴더>]… [--headless]
+        PC 브리지 서버 (NetFrames.h): 같은 Wi-Fi의 폰이 이 PC의 플러그인(iLok 등 폰에서 못 도는 것 포함)을
+        쓸 수 있게 한다. 창에 주소와 짝짓기 코드를 보여 준다.
+
+    PocketDAWBridge --listen <포트> --token <t> --allow <목록 파일> --port-file <파일>
+        서버가 플러그인마다 띄우는 호스트. 폰이 직접 붙는다 (제어 + 오디오 TCP).
+
     Windows용으로 빌드한 것(PocketDAWBridge.exe)은 Wine 위에서 돌고, 리눅스용은 리눅스 VST3를 띄운다. */
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cstring>
 #include <thread>
+#include <chrono>
+#include <iostream>
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
  #include <immintrin.h>
 #endif
 
 #include "../Protocol.h"
+#include "../NetFrames.h"
 
 using namespace juce;
 
@@ -119,6 +129,9 @@ public:
     ~Host() override
     {
         stopAudio();
+        audioServer.reset();
+        audioLink.reset();
+        controlServer.reset();
         editor.reset();
         disconnect();
         if (plugin != nullptr)
@@ -130,7 +143,90 @@ public:
 
     bool start (int port) { return connectToSocket ("127.0.0.1", port, 15000); }
 
+    /** PC 브리지: 폰이 붙기를 기다린다. 토큰과 허용 목록(서버가 검사한 플러그인)을 확인한다. */
+    bool listen (int port, const String& tokenIn, const File& allowFile, const File& portFile)
+    {
+        token = tokenIn;
+        if (allowFile.existsAsFile())
+            allowed.addLines (allowFile.loadFileAsString());
+        allowed.removeEmptyStrings();
+        listenMode = true;
+        controlServer = std::make_unique<ControlServer> (*this);
+        if (! controlServer->beginWaitingForSocket (port))
+            return false;
+        portFile.replaceWithText (String (controlServer->getBoundPort()));
+        // 아무도 오지 않으면 끝낸다
+        Timer::callAfterDelay (60000, [safe = WeakReference<Host> (this)]
+        {
+            if (auto* h = safe.get(); h != nullptr && ! h->isConnected())
+                JUCEApplicationBase::quit();
+        });
+        return true;
+    }
+
 private:
+    //==========================================================================
+    // PC 브리지 (NetFrames.h)
+    struct ControlServer : public InterprocessConnectionServer
+    {
+        explicit ControlServer (Host& h) : host (h) {}
+        InterprocessConnection* createConnectionObject() override
+        {
+            if (taken)
+                return nullptr; // 호스트 하나에 폰 하나
+            taken = true;
+            MessageManager::callAsync ([this] { stop(); });
+            return &host;
+        }
+        Host& host;
+        bool taken = false;
+    };
+
+    struct AudioLink : public InterprocessConnection
+    {
+        explicit AudioLink (Host& h) : InterprocessConnection (false, pdbridge::connectionMagic), host (h) {}
+        ~AudioLink() override { disconnect(); }
+        void connectionMade() override {}
+        void connectionLost() override {}
+        void messageReceived (const MemoryBlock& data) override
+        {
+            if (! authed)
+            {
+                authed = data.toString() == host.token;
+                if (! authed)
+                    MessageManager::callAsync ([safe = WeakReference<Host> (&host)] { if (auto* h = safe.get()) h->audioLink.reset(); });
+                return;
+            }
+            std::uint32_t seq = 0;
+            auto& s = *host.netBlock;
+            if (! pdbridge::net::readRequest (data, seq, s))
+                return;
+            {
+                const ScopedLock sl (host.processLock);
+                host.processOne (s);
+            }
+            out.reset();
+            pdbridge::net::writeResponse (out, seq, s, host.plugin != nullptr ? host.plugin->getTotalNumOutputChannels() : 0);
+            sendMessage (out.getMemoryBlock());
+        }
+        Host& host;
+        bool authed = false;
+        MemoryOutputStream out;
+    };
+
+    struct AudioServer : public InterprocessConnectionServer
+    {
+        explicit AudioServer (Host& h) : host (h) {}
+        InterprocessConnection* createConnectionObject() override
+        {
+            if (host.audioLink != nullptr)
+                return nullptr;
+            host.audioLink = std::make_unique<AudioLink> (host);
+            return host.audioLink.get();
+        }
+        Host& host;
+    };
+
     //==========================================================================
     void connectionMade() override
     {
@@ -186,15 +282,21 @@ private:
         else if (v.hasType (msg::prepare))
         {
             stopAudio();
-            prepare ((double) v["sampleRate"], (int) v["blockSize"]);
+            {
+                const ScopedLock sl (processLock);
+                prepare ((double) v["sampleRate"], (int) v["blockSize"]);
+            }
             startAudio();
             reply.setProperty ("latency", plugin->getLatencySamples(), nullptr);
         }
         else if (v.hasType (msg::release))
         {
             stopAudio();
-            plugin->releaseResources();
-            prepared = false;
+            {
+                const ScopedLock sl (processLock);
+                plugin->releaseResources();
+                prepared = false;
+            }
             startAudio();
         }
         else if (v.hasType (msg::getState))
@@ -251,11 +353,10 @@ private:
             return false;
         }
 
-        shm = std::make_unique<MemoryMappedFile> (File (v["shm"].toString()), MemoryMappedFile::readWrite, false);
-        if (shm->getData() == nullptr || shm->getSize() < sizeof (pdbridge::SharedBlock) || shared().magic != pdbridge::sharedMagic)
+        const auto net = (bool) v["net"];
+        if (listenMode && (! net || v["token"].toString() != token))
         {
-            error = "cannot map shared memory " + v["shm"].toString();
-            shm.reset();
+            error = "not allowed";
             return false;
         }
 
@@ -265,6 +366,36 @@ private:
         {
             error = "bad plugin description";
             return false;
+        }
+
+        // PC 브리지: 서버가 검사한 플러그인만 (아무 파일이나 열게 하지 않는다)
+        if (listenMode && ! allowed.contains (desc.fileOrIdentifier))
+        {
+            error = "plugin not in this PC's list";
+            return false;
+        }
+
+        if (net)
+        {
+            netBlock = std::make_unique<pdbridge::SharedBlock>();
+            std::memset ((void*) netBlock.get(), 0, sizeof (pdbridge::SharedBlock));
+            audioServer = std::make_unique<AudioServer> (*this);
+            if (! audioServer->beginWaitingForSocket (0))
+            {
+                error = "cannot open audio port";
+                return false;
+            }
+            reply.setProperty ("audioPort", audioServer->getBoundPort(), nullptr);
+        }
+        else
+        {
+            shm = std::make_unique<MemoryMappedFile> (File (v["shm"].toString()), MemoryMappedFile::readWrite, false);
+            if (shm->getData() == nullptr || shm->getSize() < sizeof (pdbridge::SharedBlock) || shared().magic != pdbridge::sharedMagic)
+            {
+                error = "cannot map shared memory " + v["shm"].toString();
+                shm.reset();
+                return false;
+            }
         }
 
         const auto sampleRate = (double) v["sampleRate"];
@@ -556,6 +687,15 @@ private:
     }
 
     std::unique_ptr<MemoryMappedFile> shm;
+    // PC 브리지 (공유 메모리 대신)
+    std::unique_ptr<pdbridge::SharedBlock> netBlock;
+    std::unique_ptr<ControlServer> controlServer;
+    std::unique_ptr<AudioServer> audioServer;
+    std::unique_ptr<AudioLink> audioLink;
+    CriticalSection processLock;
+    String token;
+    StringArray allowed;
+    bool listenMode = false;
     std::unique_ptr<AudioPluginInstance> plugin;
     std::unique_ptr<EditorWindow> editor;
     SharedPlayHead playHead;
@@ -565,6 +705,333 @@ private:
     int preparedBlockSize = 512;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (Host)
+};
+
+//==============================================================================
+/** PC 브리지 서버 (--serve): 이 PC의 플러그인 목록을 폰에 주고, 폰이 고르면 플러그인마다 호스트(--listen)를 띄운다. */
+class PcServer final : private InterprocessConnectionServer, private Timer
+{
+public:
+    PcServer (int portIn, String codeIn, StringArray extraFolders, bool headless)
+        : code (std::move (codeIn)), folders (std::move (extraFolders))
+    {
+        addDefaultFolders();
+        ok = beginWaitingForSocket (portIn);
+        port = getBoundPort();
+        discovery.startThread();       // UDP 찾기 응답
+        startScan();
+        if (! headless)
+            window = std::make_unique<StatusWindow> (*this);
+        startTimer (1000);
+        std::cout << "PocketDAWBridge server on port " << port << ", code " << code << std::endl;
+    }
+
+    ~PcServer() override
+    {
+        stopTimer();
+        quitting = true;
+        stop();
+        if (scanThread.joinable())
+            scanThread.join();
+        discovery.stopThread (2000);
+        connections.clear();
+        children.clear();
+    }
+
+    bool isOk() const { return ok; }
+    int getPort() const { return port; }
+
+    String statusText() const
+    {
+        String s;
+        Array<IPAddress> addresses;
+        IPAddress::findAllAddresses (addresses);
+        StringArray shown;
+        for (auto& a : addresses)
+            if (a != IPAddress::local())
+                shown.add (a.toString());
+        s << String::fromUTF8 ("PocketDAW 브리지 서버\n\n")
+          << String::fromUTF8 ("주소: ") << shown.joinIntoString (", ") << "  ·  " << String::fromUTF8 ("포트 ") << port << "\n"
+          << String::fromUTF8 ("짝짓기 코드: ") << code << "\n\n"
+          << String::fromUTF8 ("플러그인 ") << getList().size() << String::fromUTF8 ("개") << (scanning.load() ? String::fromUTF8 (" (검사 중…)") : String()) << "\n"
+          << String::fromUTF8 ("연결된 플러그인 ") << children.size() << "\n\n"
+          << String::fromUTF8 ("폰의 PocketDAW: 설정 → PC 브리지에서 이 PC를 찾고 코드를 넣어요.");
+        return s;
+    }
+
+private:
+    //==========================================================================
+    void addDefaultFolders()
+    {
+       #if JUCE_WINDOWS
+        const auto pf = File::getSpecialLocation (File::globalApplicationsDirectory);
+        for (auto* sub : { "Common Files/VST3", "VSTPlugins", "Steinberg/VstPlugins", "Common Files/VST2", "Common Files/Steinberg/VST2" })
+            folders.add (pf.getChildFile (sub).getFullPathName());
+       #elif JUCE_MAC
+        for (auto* f : { "/Library/Audio/Plug-Ins/VST3", "~/Library/Audio/Plug-Ins/VST3", "/Library/Audio/Plug-Ins/VST", "~/Library/Audio/Plug-Ins/VST" })
+            folders.add (File (f).getFullPathName());
+       #else
+        for (auto* f : { "~/.vst3", "/usr/lib/vst3", "/usr/local/lib/vst3", "~/.vst", "/usr/lib/vst", "/usr/local/lib/vst" })
+            folders.add (File (f).getFullPathName());
+       #endif
+        folders.removeDuplicates (true);
+    }
+
+    static StringArray candidates (const File& folder)
+    {
+        StringArray out;
+        if (folder.hasFileExtension ("vst3;dll;so;vst"))
+        {
+            out.add (folder.getFullPathName());
+            return out;
+        }
+       #if JUCE_WINDOWS
+        const String pattern = "*.vst3;*.dll";
+       #elif JUCE_MAC
+        const String pattern = "*.vst3;*.vst";
+       #else
+        const String pattern = "*.vst3;*.so";
+       #endif
+        for (const auto& e : RangedDirectoryIterator (folder, true, pattern, File::findFilesAndDirectories | File::ignoreHiddenFiles))
+        {
+            const auto f = e.getFile();
+            const auto path = f.getFullPathName();
+            // 묶음 안의 것은 묶음으로
+            bool inside = false;
+            for (auto p = f.getParentDirectory(); p.getFullPathName().length() > folder.getFullPathName().length(); p = p.getParentDirectory())
+                if (p.hasFileExtension ("vst3;vst"))
+                    inside = true;
+            if (! inside && ! (f.isDirectory() && f.hasFileExtension ("dll;so")))
+                out.add (path);
+        }
+        return out;
+    }
+
+    void startScan()
+    {
+        if (scanning.exchange (true))
+            return;
+        if (scanThread.joinable())
+            scanThread.join();
+        scanThread = std::thread ([this]
+        {
+            Array<PluginDescription> found;
+            const auto self = File::getSpecialLocation (File::currentExecutableFile);
+            for (const auto& folder : folders)
+                for (const auto& path : candidates (File (folder)))
+                {
+                    if (quitting.load())
+                        break;
+                    // 플러그인이 검사 중 죽어도 서버는 살도록 따로 띄워 검사한다
+                    const auto out = File::getSpecialLocation (File::tempDirectory).getNonexistentChildFile ("pdbridge-scan", ".xml");
+                    ChildProcess child;
+                    if (! child.start (StringArray { self.getFullPathName(), "--scan", path, "--out", out.getFullPathName() }, 0))
+                        continue;
+                    if (! child.waitForProcessToFinish (60000))
+                        child.kill();
+                    if (auto xml = parseXML (out))
+                        for (auto* e : xml->getChildIterator())
+                        {
+                            PluginDescription d;
+                            if (d.loadFromXml (*e))
+                                found.add (d);
+                        }
+                    out.deleteFile();
+                }
+            {
+                const ScopedLock sl (listLock);
+                list = found;
+            }
+            scanning = false;
+        });
+    }
+
+    Array<PluginDescription> getList() const
+    {
+        const ScopedLock sl (listLock);
+        return list;
+    }
+
+    //==========================================================================
+    struct Conn : public InterprocessConnection
+    {
+        explicit Conn (PcServer& s) : InterprocessConnection (true, pdbridge::connectionMagic), server (s) {}
+        ~Conn() override { disconnect(); }
+        void connectionMade() override {}
+        void connectionLost() override
+        {
+            MessageManager::callAsync ([&srv = server, self = this] { srv.connections.removeObject (self); });
+        }
+        void messageReceived (const MemoryBlock& data) override
+        {
+            const auto v = ValueTree::readFromData (data.getData(), data.getSize());
+            ValueTree reply (pdbridge::msg::reply);
+            reply.setProperty ("id", v["id"], nullptr);
+            bool ok = true;
+            String error;
+            namespace nm = pdbridge::net::msg;
+
+            if (v.hasType (nm::hello))
+            {
+                authed = v["code"].toString().trim() == server.code;
+                ok = authed;
+                if (! ok)
+                    error = "wrong code";
+                reply.setProperty ("name", SystemStats::getComputerName(), nullptr);
+                reply.setProperty ("os", SystemStats::getOperatingSystemName(), nullptr);
+            }
+            else if (! authed)
+                ok = false, error = "pair first";
+            else if (v.hasType (nm::list))
+            {
+                XmlElement root ("PLUGINS");
+                for (const auto& d : server.getList())
+                    root.addChildElement (d.createXml().release());
+                reply.setProperty ("xml", root.toString(), nullptr);
+                reply.setProperty ("scanning", server.scanning.load(), nullptr);
+            }
+            else if (v.hasType (nm::rescan))
+                server.startScan();
+            else if (v.hasType (nm::spawn))
+            {
+                const auto r = server.spawn();
+                ok = r.first > 0;
+                if (ok)
+                {
+                    reply.setProperty ("port", r.first, nullptr);
+                    reply.setProperty ("token", r.second, nullptr);
+                }
+                else
+                    error = "could not start a plug-in host";
+            }
+            else
+                ok = false, error = "unknown command";
+
+            reply.setProperty ("ok", ok, nullptr);
+            if (error.isNotEmpty())
+                reply.setProperty ("error", error, nullptr);
+            MemoryOutputStream out;
+            reply.writeToStream (out);
+            sendMessage (out.getMemoryBlock());
+        }
+        PcServer& server;
+        bool authed = false;
+    };
+
+    InterprocessConnection* createConnectionObject() override
+    {
+        auto* c = new Conn (*this);
+        MessageManager::callAsync ([this, c] { connections.add (c); });
+        return c;
+    }
+
+    /** 플러그인 하나를 맡을 호스트를 띄운다. (포트, 토큰) */
+    std::pair<int, String> spawn()
+    {
+        const auto self = File::getSpecialLocation (File::currentExecutableFile);
+        const auto tmp = File::getSpecialLocation (File::tempDirectory);
+        const auto allowFile = tmp.getNonexistentChildFile ("pdbridge-allow", ".txt");
+        const auto portFile = tmp.getNonexistentChildFile ("pdbridge-port", ".txt");
+        StringArray ids;
+        for (const auto& d : getList())
+            ids.add (d.fileOrIdentifier);
+        allowFile.replaceWithText (ids.joinIntoString ("\n"));
+        const auto token = pdbridge::net::newToken();
+
+        auto child = std::make_unique<ChildProcess>();
+        if (! child->start (StringArray { self.getFullPathName(), "--listen", "0", "--token", token,
+                                          "--allow", allowFile.getFullPathName(), "--port-file", portFile.getFullPathName() }, 0))
+            return { 0, {} };
+
+        int childPort = 0;
+        for (int i = 0; i < 200 && childPort == 0; ++i)
+        {
+            std::this_thread::sleep_for (std::chrono::milliseconds (50)); // MSVC: Thread는 private 기반이라 이름으로 못 부른다
+            childPort = portFile.loadFileAsString().trim().getIntValue();
+            if (! child->isRunning())
+                break;
+        }
+        portFile.deleteFile();
+        if (childPort <= 0)
+            return { 0, {} };
+        MessageManager::callAsync ([this, c = child.release()] { children.add (c); });
+        return { childPort, token };
+    }
+
+    /** UDP 찾기: "POCKETDAW?" → "POCKETDAW!|이름|포트" */
+    struct Discovery : public juce::Thread
+    {
+        explicit Discovery (PcServer& s) : juce::Thread ("PocketDAW bridge discovery"), server (s) {}
+        void run() override { server.answerDiscovery (*this); }
+        PcServer& server;
+    };
+
+    void answerDiscovery (juce::Thread& thread)
+    {
+        DatagramSocket socket (true);
+        socket.setEnablePortReuse (true);
+        if (! socket.bindToPort (pdbridge::net::discoveryPort))
+            return;
+        char buf[256];
+        while (! thread.threadShouldExit())
+        {
+            if (socket.waitUntilReady (true, 300) <= 0)
+                continue;
+            String sender;
+            int senderPort = 0;
+            const auto n = socket.read (buf, (int) sizeof (buf) - 1, false, sender, senderPort);
+            if (n <= 0)
+                continue;
+            buf[n] = 0;
+            if (String (buf).startsWith (pdbridge::net::discoveryQuery))
+            {
+                const auto answer = String (pdbridge::net::discoveryAnswer) + "|" + SystemStats::getComputerName() + "|" + String (port);
+                socket.write (sender, senderPort, answer.toRawUTF8(), (int) answer.getNumBytesAsUTF8());
+            }
+        }
+    }
+
+    void timerCallback() override
+    {
+        // 끝난 호스트 정리
+        for (int i = children.size(); --i >= 0;)
+            if (! children[i]->isRunning())
+                children.remove (i);
+        if (window != nullptr)
+            window->update();
+    }
+
+    struct StatusWindow : public DocumentWindow
+    {
+        explicit StatusWindow (PcServer& s) : DocumentWindow ("PocketDAW Bridge", Colours::black, DocumentWindow::closeButton), server (s)
+        {
+            label.setJustificationType (Justification::topLeft);
+            label.setFont (FontOptions (18.0f));
+            label.setSize (560, 260);
+            setContentNonOwned (&label, true);
+            setUsingNativeTitleBar (true);
+            centreWithSize (560, 260);
+            update();
+            setVisible (true);
+        }
+        void update() { label.setText (server.statusText(), dontSendNotification); }
+        void closeButtonPressed() override { JUCEApplicationBase::quit(); }
+        PcServer& server;
+        Label label;
+    };
+
+    String code;
+    StringArray folders;
+    int port = 0;
+    bool ok = false;
+    std::atomic<bool> scanning { false }, quitting { false };
+    std::thread scanThread;
+    Discovery discovery { *this };
+    CriticalSection listLock;
+    Array<PluginDescription> list;
+    OwnedArray<Conn> connections;
+    OwnedArray<ChildProcess> children;
+    std::unique_ptr<StatusWindow> window;
 };
 
 //==============================================================================
@@ -598,6 +1065,38 @@ public:
             return;
         }
 
+        // 인자 없이 켜면 (PC에서 두 번 눌러 열면) PC 브리지 서버
+        if (args.contains ("--serve") || args.isEmpty())
+        {
+            StringArray extra;
+            for (int i = 0; i + 1 < args.size(); ++i)
+                if (args[i] == "--folder")
+                    extra.add (File (args[i + 1]).getFullPathName());
+            const auto p = args.contains ("--port") ? value ("--port").getIntValue() : pdbridge::net::defaultPort;
+            const auto c = args.contains ("--code") ? value ("--code") : pdbridge::net::newPairingCode();
+            server = std::make_unique<PcServer> (p, c, extra, args.contains ("--headless"));
+            if (! server->isOk())
+            {
+                std::cerr << "cannot listen on port " << p << std::endl;
+                setApplicationReturnValue (4);
+                quit();
+            }
+            else if (args.contains ("--port-file"))
+                File (value ("--port-file")).replaceWithText (String (server->getPort()));
+            return;
+        }
+
+        if (args.contains ("--listen"))
+        {
+            host = std::make_unique<Host>();
+            if (! host->listen (value ("--listen").getIntValue(), value ("--token"), File (value ("--allow")), File (value ("--port-file"))))
+            {
+                setApplicationReturnValue (3);
+                quit();
+            }
+            return;
+        }
+
         if (args.contains ("--connect"))
         {
             host = std::make_unique<Host>();
@@ -609,17 +1108,18 @@ public:
             return;
         }
 
-        std::cerr << "usage: PocketDAWBridge --scan <plugin> --out <file.xml> | --connect <port>" << std::endl;
+        std::cerr << "usage: PocketDAWBridge --scan <plugin> --out <file.xml> | --connect <port> | --serve [--port n] [--code c] [--folder dir]... [--headless]" << std::endl;
         setApplicationReturnValue (1);
         quit();
     }
 
-    void shutdown() override { host.reset(); }
+    void shutdown() override { host.reset(); server.reset(); }
     void systemRequestedQuit() override { quit(); }
     void anotherInstanceStarted (const String&) override {}
 
 private:
     std::unique_ptr<Host> host;
+    std::unique_ptr<PcServer> server;
 };
 
 } // namespace

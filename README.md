@@ -1,4 +1,8 @@
-# PocketDAW (가칭)
+# Pulse (코드 이름 PocketDAW)
+
+<img src="resources/icon/pulse-512.png" width="96" alt="Pulse 아이콘">
+
+by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지·데이터 폴더 이름은 PocketDAW를 그대로 쓴다.
 
 안드로이드(aarch64)에서 PC DAW 수준의 작곡 환경을 목표로 하는 DAW.
 아이패드 Logic Pro처럼 위에는 트랙, 아래에는 에디터·믹서·건반을 두고, 터치와 키보드·마우스를 같은 수준으로 지원한다.
@@ -47,6 +51,8 @@
 - **브라우저**: 악기(4OSC 프리셋 5종 + 오픈소스 신스, 탭 = 지금 트랙에 / + = 새 트랙) · 이펙트 35종(분야별)
 - **플러그인 받기**: .vst3 · VST2 .dll · LV2 · .zip, 그리고 **설치 프로그램(.exe · .msi)**. 설치 프로그램은 종류(Inno·NSIS·MSI·
   InstallShield·WiX)를 알아내 풀 수 있으면 풀고, 아니면 Wine 런타임 안에서 창 없이 설치한 뒤 새 플러그인을 찾아 그 자리에서 연다.
+- **PC 브리지**: iLok·Native Access·Waves처럼 폰에서 못 도는 플러그인은 PC에서 돌린다. PC에서 PocketDAWBridge를 켜고
+  폰에서 찾기 → 6자리 코드 → 연결하면 PC 플러그인이 브라우저에 들어오고, 같은 Wi-Fi로 건반·노브를 보내고 소리를 받는다.
 - **샘플**: 브라우저의 샘플 탭. 기기 파일·zip 팩을 앱의 `Samples/`로 가져오고, 이름에서 카테고리·BPM·키를 읽어
   찾기·분류한다. 톡 = 미리 듣기(템포 맞춤 켜면 곡 템포로 늘여 들려줌), + = 재생 헤드 위치에 넣기(루프는 자동 템포)
 - **VST3 브리지**: 플러그인을 별도 프로세스(PocketDAWBridge)에서 띄우고 공유 메모리로 오디오를 주고받는다.

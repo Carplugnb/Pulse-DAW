@@ -312,6 +312,14 @@ private:
                 continue;
             }
 
+            if (r.isRemote())
+            {
+                rows_.push_back ({ false, r.name + juce::String::fromUTF8 (" 목록 받기"),
+                                   pcMessage_.isNotEmpty() ? pcMessage_ : juce::String::fromUTF8 ("PC에 있는 플러그인 (iLok 등 포함)을 가져와요"),
+                                   [this] { fetchPcPlugins(); }, {} });
+                continue;
+            }
+
             if (isScanning())
             {
                 rows_.push_back ({ false, r.name, juce::String::fromUTF8 ("검사 중…"), {}, {} });
@@ -329,12 +337,48 @@ private:
                                [this, r] { chooseFolder (r); }, {} });
         }
 
+        rows_.push_back ({ false, juce::String::fromUTF8 ("PC 브리지 연결…"), juce::String::fromUTF8 ("같은 Wi-Fi의 PC에서 플러그인 돌리기 (iLok·NI·Waves 등)"),
+                           [this] { if (onPcBridge) onPcBridge(); }, {} });
         rows_.push_back ({ false, juce::String::fromUTF8 ("플러그인 추가…"), juce::String::fromUTF8 (".vst3 · .zip · .dll 파일을 앱 안으로 받기"),
                            [this] { if (onAddPlugins) onAddPlugins(); }, {} });
         rows_.push_back ({ false, installing_ ? juce::String::fromUTF8 ("런타임 설치 중…") : juce::String::fromUTF8 ("런타임 묶음 설치…"),
                            installMessage_.isNotEmpty() ? installMessage_ : juce::String::fromUTF8 ("Wine + Box64 묶음(.zip, runtime.json 포함)"),
                            [this] { chooseRuntimePack(); }, {} });
     }
+
+public:
+    /** PC 브리지 설정 열기 */
+    std::function<void()> onPcBridge;
+
+    /** PC의 플러그인 목록을 받아 엔진 목록에 넣는다 (뒤에서). */
+    void fetchPcPlugins()
+    {
+        pcMessage_ = juce::String::fromUTF8 ("받는 중…");
+        rebuildRows();
+        juce::Thread::launch ([safe = juce::Component::SafePointer<BrowserPanel> (this)]
+        {
+            bool scanning = false;
+            juce::String error;
+            const auto list = bridge::pcList (bridge::loadPcConfig(), scanning, error);
+            juce::MessageManager::callAsync ([safe, list, scanning, error]
+            {
+                if (safe == nullptr)
+                    return;
+                if (error.isNotEmpty())
+                    safe->pcMessage_ = error;
+                else
+                {
+                    bridge::registerPcPlugins (safe->session_.engine(), list);
+                    safe->pcMessage_ = juce::String::fromUTF8 ("PC 플러그인 ") + juce::String (list.size()) + juce::String::fromUTF8 ("개")
+                                       + (scanning ? juce::String::fromUTF8 (" (PC가 아직 검사 중: 잠시 뒤 다시)") : juce::String());
+                }
+                safe->rebuildRows();
+            });
+        });
+    }
+
+private:
+    juce::String pcMessage_;
 
     /** Wine + Box64 같은 런타임 묶음(.zip)을 골라 앱 데이터 폴더에 푼다 (뒤에서). */
     void chooseRuntimePack()

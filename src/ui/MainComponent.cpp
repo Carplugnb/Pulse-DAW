@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "SettingsSheet.h"
 #include "PluginImport.h"
+#include "PcBridgePage.h"
 #include "AppSettings.h"
 
 namespace pd
@@ -56,6 +57,7 @@ MainComponent::MainComponent (Session& s)
     controlBar_.onSettings = [this] { showSettingsMenu(); };
     browser_.onAddPlugins = [this] { showPluginImport(); };
     browser_.onNotice = [this] (const juce::String& t) { notify (t); };
+    browser_.onPcBridge = [this] { showPcBridge(); };
     session_.setCountInBars (settings::countInBars());
     thumbFolded_ = settings::folded ("thumb");
     addChildComponent (thumbStrip_);
@@ -69,6 +71,25 @@ MainComponent::MainComponent (Session& s)
     };
     haptics::setEnabled (settings::haptics());
     startTimerHz (30);
+
+   #if JUCE_ANDROID
+    // 자체 업데이트: 켤 때 하루 한 번, 뒤에서 확인하고 새 버전이면 알린다 (받기·설치는 설정 → 정보)
+    if (updater::dueForAutoCheck())
+        juce::Timer::callAfterDelay (4000, [safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            juce::Thread::launch ([safe]
+            {
+                juce::String error;
+                auto info = updater::fetch (error);
+                juce::MessageManager::callAsync ([safe, info]
+                {
+                    updater::markChecked();
+                    if (safe != nullptr && info && updater::isNewer (*info))
+                        safe->notify (juce::String::fromUTF8 ("새 버전 ") + info->version + juce::String::fromUTF8 ("이 있어요 · 설정 → 정보 → 업데이트"));
+                });
+            });
+        });
+   #endif
 
     // 엄지 막대: 자석·보조 버튼은 트랙 영역과 피아노롤 둘 다에 걸린다
     thumbBar_.onMagnet = [this] (bool on)
@@ -292,6 +313,13 @@ void MainComponent::showPluginImport()
     auto page = std::make_unique<PluginImportPage>();
     page->onImported = [this] { browser_.rescanAfterImport(); };
     showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("플러그인 추가"), std::move (page)));
+}
+
+void MainComponent::showPcBridge()
+{
+    auto page = std::make_unique<PcBridgePage> (session_.engine());
+    page->onConnected = [this] { browser_.rescanAfterImport(); };
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("PC 브리지"), std::move (page)));
 }
 
 void MainComponent::showProjects()

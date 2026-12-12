@@ -33,6 +33,10 @@ struct Runtime
     juce::Array<juce::File> pluginFolders; // 기본으로 찾아볼 VST3 폴더
     juce::StringArray archs;    // 돌릴 수 있는 바이너리 종류 (BinaryArch.h의 archKey: "windows-x64" …)
     juce::String problem;       // 비어 있지 않으면 쓸 수 없는 이유
+    // PC 브리지 (id "pc"): 같은 Wi-Fi의 PC에서 도는 PocketDAWBridge --serve
+    juce::String remoteHost, remoteCode;
+    int remotePort = 0, remoteLatencyMs = 40;
+    bool isRemote() const { return remotePort > 0; }
 
     bool isAvailable() const { return problem.isEmpty(); }
     /** 이 런타임의 호스트가 보는 경로로 바꾼다. */
@@ -90,6 +94,28 @@ std::optional<Runtime> windowsProgramRunner();
 void rememberPluginLocations (const juce::Array<juce::File>&);
 juce::Array<juce::File> rememberedPluginLocations();
 void forgetPluginLocation (const juce::File&);
+
+//==============================================================================
+// PC 브리지 (bridge/NetFrames.h): iLok 같은 복사 방지 플러그인은 폰·Wine에서 돌지 않으니, 그것이 되는 PC에서 돌리고
+// 폰은 MIDI·파라미터를 보내고 소리를 받는다.
+struct PcConfig
+{
+    juce::String host, code, name;
+    int port = 0, latencyMs = 40;
+    bool isSet() const { return host.isNotEmpty() && port > 0; }
+};
+PcConfig loadPcConfig();
+void savePcConfig (const PcConfig&);
+/** 같은 네트워크의 PC 브리지 서버들 ("이름|주소|포트") */
+juce::StringArray discoverPcs (int timeoutMs = 1500);
+/** 짝짓기 코드 확인. 맞으면 PC 이름. */
+bool pcHello (const PcConfig&, juce::String& name, juce::String& error);
+/** PC의 플러그인 목록 (엔진에 넣을 브리지 설명). scanning이면 PC가 아직 검사 중. */
+juce::Array<juce::PluginDescription> pcList (const PcConfig&, bool& scanning, juce::String& error);
+/** 그 목록을 엔진 목록에 넣는다 (예전 PC 항목은 뺀다). 넣은 수. */
+int registerPcPlugins (te::Engine&, const juce::Array<juce::PluginDescription>&);
+/** PC 플러그인 식별자: "bridge:pc|<원래 형식>|<PC 쪽 식별자>" */
+bool parsePcIdentifier (const juce::String& id, juce::String& format, juce::String& pcIdentifier);
 
 constexpr const char* formatName = "Bridge";
 juce::String makeIdentifier (const juce::String& runtimeId, const juce::File& pluginFile);
@@ -162,6 +188,10 @@ private:
     juce::String textFor (int index, float value);
     float valueFor (int index, const juce::String& text);
     bool processChunk (juce::AudioBuffer<float>&, int start, int num, const juce::MidiBuffer& in, juce::MidiBuffer& out);
+    void fillRequest (pdbridge::SharedBlock&, const juce::AudioBuffer<float>&, int start, int num, const juce::MidiBuffer& in);
+    void processRemote (juce::AudioBuffer<float>&, juce::MidiBuffer&);
+    struct Remote;
+    std::unique_ptr<Remote> remote_;
 
     std::unique_ptr<Process> process_;
     juce::PluginDescription desc_;

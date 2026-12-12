@@ -10,6 +10,8 @@
 #include "../ui/Haptics.h"
 #include "../bridge/BinaryArch.h"
 #include "../ui/SampleBrowser.h"
+#include "../ui/Updater.h"
+#include "../ui/Version.h"
 
 namespace pd
 {
@@ -285,6 +287,25 @@ inline int runSelfTest()
            #endif
         }
         tmp.deleteRecursively();
+    }
+
+    //==========================================================================
+    // 자체 업데이트 (Updater.h): 버전 비교와 latest.json 읽기
+    {
+        using namespace updater;
+        check (compareVersions ("0.14.0", "0.13.9") > 0 && compareVersions ("0.13.0", "0.13.0") == 0 && compareVersions ("1.2", "1.10") < 0
+                   && compareVersions ("0.14.0-beta", "0.14.0") == 0,
+               "versions compare by number (0.14.0 > 0.13.9, 1.2 < 1.10)");
+        check (versionCodeFor ("0.14.2") == 1402 && versionCodeFor (appVersion) == versionCodeFor (juce::String (appVersion)), "version code is major·10000 + minor·100 + patch");
+        juce::String error;
+        const auto ok = parse (juce::String::fromUTF8 (R"({"version":"9.0.0","versionCode":90000,"apk":"https://example.org/a.apk","size":123,"notes":"새 기능"})"), error);
+        check (ok && ok->version == "9.0.0" && ok->size == 123 && ok->notes == juce::String::fromUTF8 ("새 기능") && isNewer (*ok),
+               "latest.json is read and a higher version is an update");
+        Info same;
+        same.version = appVersion;
+        check (! isNewer (same), "the same version is not an update");
+        check (! parse (R"({"version":"1.0.0","apk":"http://insecure/a.apk"})", error) && ! parse ("not json", error),
+               "update info without an https APK is refused");
     }
 
     //==========================================================================
@@ -914,6 +935,93 @@ inline int runSelfTest()
                     }
                     check (inst != nullptr && processed, "an LV2 plug-in loads and processes through the bridge (" + lv2[0].name + (error.isNotEmpty() ? ": " + error : juce::String()) + ")");
                 }
+            }
+        }
+
+        // PC 브리지: 같은 기계에서 서버(PocketDAWBridge --serve)를 띄워 네트워크 길을 끝까지 (짝짓기·목록·로딩·소리)
+        {
+            const auto vst = test::bridgeTestPlugin();
+            const auto exe = bridge::executableFolder().getChildFile ("PocketDAWBridge");
+            if (! exe.existsAsFile() || ! vst.exists())
+                check.note ("PC bridge test skipped");
+            else
+            {
+                const auto portFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pd-pc-port", ".txt");
+                juce::ChildProcess server;
+                server.start (juce::StringArray { exe.getFullPathName(), "--serve", "--port", "0", "--code", "246810", "--headless",
+                                                  "--folder", vst.getParentDirectory().getFullPathName(), "--port-file", portFile.getFullPathName() }, 0);
+                int port = 0;
+                for (int i = 0; i < 200 && port == 0; ++i)
+                {
+                    juce::Thread::sleep (50);
+                    port = portFile.loadFileAsString().trim().getIntValue();
+                }
+                portFile.deleteFile();
+                const auto oldConfig = bridge::loadPcConfig();
+                if (check (port > 0, "PC bridge server starts (port " + juce::String (port) + ")"))
+                {
+                    bridge::PcConfig cfg;
+                    cfg.host = "127.0.0.1";
+                    cfg.port = port;
+                    cfg.code = "000000";
+                    juce::String name, error;
+                    check (! bridge::pcHello (cfg, name, error) && error.contains (juce::String::fromUTF8 ("코드")), "a wrong pairing code is refused (" + error + ")");
+                    cfg.code = "246810";
+                    check (bridge::pcHello (cfg, name, error) && name.isNotEmpty(), "the right pairing code pairs with the PC (" + name + error + ")");
+
+                    juce::Array<juce::PluginDescription> list;
+                    bool scanning = true;
+                    for (int i = 0; i < 120 && (scanning || list.isEmpty()); ++i)
+                    {
+                        list = bridge::pcList (cfg, scanning, error);
+                        if (scanning || list.isEmpty())
+                            juce::Thread::sleep (500);
+                    }
+                    const juce::PluginDescription* synth = nullptr;
+                    for (auto& d : list)
+                        if (d.name == "PDTestSynth")
+                            synth = &d;
+                    if (check (synth != nullptr && synth->fileOrIdentifier.startsWith ("bridge:pc|VST3|"),
+                               "the PC's plug-in list comes over the network (" + juce::String (list.size()) + ")"))
+                    {
+                        cfg.latencyMs = 40;
+                        bridge::savePcConfig (cfg);
+                        bridge::registerPcPlugins (session.engine(), list);
+                        auto* t = session.addPluginTrack (*synth);
+                        if (check (t != nullptr && session.instrumentOf (*t) != nullptr, "a PC plug-in loads on a track (" + session.lastPluginError() + ")"))
+                        {
+                            auto* inst = session.instrumentOf (*t);
+                            auto* ext = dynamic_cast<te::ExternalPlugin*> (inst);
+                            auto* api = ext != nullptr ? ext->getAudioPluginInstance() : nullptr;
+                            check (api != nullptr && api->getLatencySamples() >= 40 * 44100 / 1000 - 1,
+                                   "the network delay is reported as plug-in latency (" + juce::String (api != nullptr ? api->getLatencySamples() : -1) + " samples)");
+                            auto* clip = session.createClip (*t, 0.0, 4.0);
+                            clip->getSequence().addNote (60, beatPos (0.0), beatLen (3.0), 110, 0, nullptr);
+                            session.setSolo (*t, true);
+                            session.setLoopRange (0.0, 4.0);
+                            double psr = 44100.0;
+                            const auto audio = test::renderToBuffer (session, psr, true);
+                            const auto peak = audio.getNumSamples() > 0 ? audio.getMagnitude (0, audio.getNumSamples()) : 0.0f;
+                            check (peak > 0.05f, "a PC plug-in renders through the network (peak " + juce::String (peak, 3) + ")");
+                            session.setSolo (*t, false);
+                            session.deleteTrack (*t);
+                        }
+
+                        // 서버가 검사한 목록 밖의 파일은 열지 않는다
+                        auto fake = *synth;
+                        fake.fileOrIdentifier = "bridge:pc|VST3|/tmp/not-in-the-list.vst3";
+                        juce::String refuse;
+                        const auto pcRuntime = bridge::findRuntime ("pc");
+                        auto refused = pcRuntime ? bridge::BridgedInstance::create (*pcRuntime, fake, 44100.0, 256, refuse) : nullptr;
+                        check (pcRuntime && refused == nullptr && refuse.contains ("list"), "a file outside the PC's list is refused (" + refuse + ")");
+                        bridge::registerPcPlugins (session.engine(), {});
+                    }
+                }
+                server.kill();
+                if (oldConfig.isSet())
+                    bridge::savePcConfig (oldConfig);
+                else
+                    bridge::userPluginsFolder (true).getParentDirectory().getChildFile ("pc-bridge.json").deleteFile();
             }
         }
 
