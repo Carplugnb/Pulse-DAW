@@ -32,6 +32,21 @@ else()
     FetchContent_MakeAvailable(JUCE tracktion_engine)
 endif()
 
+# JUCE 글자 처리 패치 (글자 캐시 키우기, 메모리 글꼴 재사용): 한글 화면을 처음 그릴 때의 멈춤을 없앤다.
+# 여러 번 돌려도 같은 결과. 안드로이드 빌드는 워크플로에서 같은 스크립트를 돌린다.
+if(TRACKTION_DIR)
+    set(PD_JUCE_MODULES ${TRACKTION_DIR}/modules/juce/modules)
+else()
+    set(PD_JUCE_MODULES ${juce_SOURCE_DIR}/modules)
+endif()
+if(NOT WIN32)
+    execute_process(COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_juce_caches.sh ${PD_JUCE_MODULES}
+                    RESULT_VARIABLE PD_PATCH_RESULT)
+    if(NOT PD_PATCH_RESULT EQUAL 0)
+        message(FATAL_ERROR "JUCE 글자 패치를 적용하지 못했어요 (tools/patch_juce_caches.sh)")
+    endif()
+endif()
+
 juce_add_gui_app(PocketDAW
     PRODUCT_NAME "PocketDAW"
     COMPANY_NAME "PocketDAW"

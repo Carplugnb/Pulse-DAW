@@ -1,4 +1,5 @@
 #pragma once
+#include "../engine/PerfLog.h"
 
 #include "Haptics.h"
 
@@ -96,6 +97,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        PD_PERF ("thumb.paint");
         g.fillAll (theme::surface);
         g.setColour (theme::separator);
         g.fillRect (onRight_ ? 0 : getWidth() - 1, 0, 1, getHeight());

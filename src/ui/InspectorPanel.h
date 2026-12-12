@@ -1,4 +1,5 @@
 #pragma once
+#include "../engine/PerfLog.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/Session.h"
@@ -87,6 +88,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        PD_PERF ("inspector.paint");
         g.fillAll (theme::surface);
         g.setColour (theme::separator);
         g.fillRect (getWidth() - 1, 0, 1, getHeight());

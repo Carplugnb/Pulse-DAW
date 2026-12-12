@@ -1,4 +1,5 @@
 #pragma once
+#include "../engine/PerfLog.h"
 
 #include "ArrangeView.h"
 #include "Widgets.h"
@@ -68,6 +69,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        PD_PERF ("tracks.paint");
         if (! toolsFolded_)
             paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::surface);
     }

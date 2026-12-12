@@ -1,4 +1,9 @@
 #include "../engine/PerfLog.h"
+#if defined (__ANDROID__)
+ #include <sys/resource.h>
+ #include <unistd.h>
+ #include <android/log.h>
+#endif
 #include "MainComponent.h"
 #include "../engine/DeviceTuning.h"
 #include "SystemInfo.h"
@@ -446,10 +451,17 @@ void MainComponent::timerCallback()
         tracks_.repaint();
     if (++freezeTicks_ % 30 == 0)
     {
-        inputMode_.setEnabled (settings::adaptToInput());
-        inputMode_.tick();
-        session_.setAutoFreezeEnabled (settings::autoFreeze());
-        checkFirstUseNotices();
+        {
+            PD_PERF ("timer.settings");
+            inputMode_.setEnabled (settings::adaptToInput());
+            inputMode_.tick();
+            session_.setAutoFreezeEnabled (settings::autoFreeze());
+        }
+        {
+            PD_PERF ("timer.notices");
+            checkFirstUseNotices();
+        }
+        PD_PERF ("timer.autofreeze");
         const auto lastTouch = juce::Desktop::getInstance().getMainMouseSource().getLastMouseDownTime();
         const auto idle = (juce::Time::getCurrentTime() - lastTouch).inSeconds();
         if (auto* frozen = session_.autoFreezeTick (idle))
@@ -459,7 +471,10 @@ void MainComponent::timerCallback()
         }
     }
 
+    renderProbeTick();
+
     // 메트로놈 진동: 소리와 같은 조건 (메트로놈 켜짐·카운트인, "녹음할 때만"이면 녹음 중에만)
+    PD_PERF ("timer.haptics");
     haptics::MetronomePulse::State st;
     const auto clicking = session_.metronomeEnabled() || session_.isCountingIn();
     const auto allowed = ! session_.metronomeRecordingOnly() || session_.isRecording();
@@ -470,13 +485,76 @@ void MainComponent::timerCallback()
         st.bpm = session_.bpm();
         st.unit = session_.beatUnit();
         st.perBar = session_.beatsPerBar();
-        if (auto* d = session_.deviceManager().getCurrentAudioDevice())
+        // 출력 지연은 1초에 한 번만 묻는다 (기기에 따라 오디오 장치에 묻는 것이 느리다)
+        if (hapticLatencyMs_ < 0.0 || freezeTicks_ % 30 == 1)
         {
-            const auto rate = juce::jmax (1.0, d->getCurrentSampleRate());
-            st.latencyMs = 1000.0 * (d->getOutputLatencyInSamples() + d->getCurrentBufferSizeSamples()) / rate;
+            PD_PERF ("timer.latency");
+            hapticLatencyMs_ = 0.0;
+            if (auto* d = session_.deviceManager().getCurrentAudioDevice())
+            {
+                const auto rate = juce::jmax (1.0, d->getCurrentSampleRate());
+                hapticLatencyMs_ = 1000.0 * (d->getOutputLatencyInSamples() + d->getCurrentBufferSizeSamples()) / rate;
+            }
         }
+        st.latencyMs = hapticLatencyMs_;
     }
     pulse_.update (st);
+}
+
+/** 이 기기에서 GPU 그리기와 소프트웨어 그리기 중 어느 쪽이 덜 멈추는지 잰다 (안드로이드, 앱을 켠 뒤 한 번).
+    화면 전체를 여덟 번씩 다시 그리며 타이머 간격(= 메시지 스레드가 막힌 시간)을 모아 기록에 남긴다.
+    GPU 종류(Adreno·Mali·Xclipse)마다 결과가 달라서, 실기기 자동 시험 기록으로 기본값을 정하려는 것. */
+void MainComponent::renderProbeTick()
+{
+   #if JUCE_ANDROID
+    constexpr int startTick = 150, warm = 4, shots = 8; // 켜고 5초 뒤
+    if (probePhase_ == 0)
+    {
+        if (freezeTicks_ < startTick || ! settings::gpuRendering())
+            return;
+        if (overlay_ != nullptr || session_.isPlaying())
+            return; // 조용할 때만
+        probePhase_ = 1;
+        probeStep_ = 0;
+        probeSum_[0] = probeSum_[1] = probeMax_[0] = probeMax_[1] = probeFrame_[0] = probeFrame_[1] = 0.0;
+    }
+    if (probePhase_ == 3)
+        return;
+
+    auto& log = perf::Log::get();
+    const auto mode = probePhase_ - 1; // 0 GPU, 1 소프트웨어
+    if (probeStep_ >= warm)
+    {
+        probeSum_[mode] += log.lastGapMs;
+        probeMax_[mode] = juce::jmax (probeMax_[mode], log.lastGapMs);
+        probeFrame_[mode] += log.lastFrameMs;
+    }
+    if (++probeStep_ < warm + shots + 1)
+    {
+        repaint();
+        return;
+    }
+
+    probeStep_ = 0;
+    if (probePhase_ == 1)
+    {
+        probePhase_ = 2;
+        probeForceSoftware_ = true;
+        updateCovering();
+        repaint();
+        return;
+    }
+
+    probeForceSoftware_ = false;
+    probePhase_ = 3;
+    updateCovering();
+    repaint();
+    const auto line = [&] (int m) { return juce::String (juce::roundToInt (probeSum_[m] / shots)) + "/" + juce::String (juce::roundToInt (probeMax_[m]))
+                                           + " paint " + juce::String (juce::roundToInt (probeFrame_[m] / shots)); };
+    log.log ("PROBE " + juce::String (getWidth()) + "x" + juce::String (getHeight()) + " scale "
+             + juce::String (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->scale, 2)
+             + " | gpu gap avg/max " + line (0) + " | sw gap avg/max " + line (1) + " (ms, 30Hz tick = 33)");
+   #endif
 }
 
 void MainComponent::showPluginImport()
@@ -524,13 +602,29 @@ static bool gpuUiSupported()
    #endif
 }
 
+void MainComponent::RenderPriority::renderOpenGL()
+{
+    if (raised)
+        return;
+    raised = true;
+   #if JUCE_ANDROID
+    // android.os.Process.THREAD_PRIORITY_DISPLAY (-4) 와 URGENT_DISPLAY (-8) 사이. 오디오 스레드(-16 이하)보다는 낮게.
+    const auto tid = (id_t) gettid();
+    const auto before = getpriority (PRIO_PROCESS, tid);
+    const auto ok = setpriority (PRIO_PROCESS, tid, -6) == 0;
+    // 그리는 스레드에서 부르므로 기록(메시지 스레드 것)은 건드리지 않고 logcat 에만 남긴다
+    __android_log_print (ANDROID_LOG_WARN, "PulsePerf", "GL render thread nice %d -> %d%s", before,
+                         getpriority (PRIO_PROCESS, tid), ok ? "" : " (failed)");
+   #endif
+}
+
 bool MainComponent::wantsGpu()
 {
     if (! gpuUiSupported())
         return false;
 
     const auto pluginGLVisible = panel_ == Panel::plugins && plugins_.hasOpenGLEditor() && ! coveredNow();
-    return settings::gpuRendering() && ! pluginGLVisible;
+    return settings::gpuRendering() && ! pluginGLVisible && ! probeForceSoftware_;
 }
 
 void MainComponent::dropGpuIfNeeded()
@@ -546,6 +640,7 @@ void MainComponent::updateCovering()
 
     if (wantsGpu() && ! gl_.isAttached())
     {
+        gl_.setRenderer (&renderPriority_);
         gl_.setComponentPaintingEnabled (true);
         gl_.setContinuousRepainting (false);
         gl_.attachTo (*this);
@@ -919,8 +1014,21 @@ void MainComponent::dockSplice()
     });
 }
 
+void MainComponent::paintOverChildren (juce::Graphics&)
+{
+    perf::Log::get().frameEnd();
+}
+
 void MainComponent::paint (juce::Graphics& g)
 {
+    perf::Log::get().frameBegin();
+    {
+        const auto clip = g.getClipBounds();
+        auto& ctx = perf::Log::get().frameContext;
+        ctx.clear();
+        ctx << getWidth() << "x" << getHeight() << " clip " << clip.getWidth() << "x" << clip.getHeight()
+            << " panel " << (int) panel_ << " side " << (int) side_ << (overlay_ != nullptr ? " overlay" : "");
+    }
     g.fillAll (theme::background);
 
     if (panel_ != Panel::none)

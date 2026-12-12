@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TestUtils.h"
+#include <typeinfo>
 #include "../ui/MainComponent.h"
 
 namespace pd
@@ -34,7 +35,7 @@ inline int runPaintBench()
         const auto area = clip.isEmpty() ? c.getLocalBounds() : clip;
         juce::Image image (juce::Image::ARGB, juce::roundToInt ((float) area.getWidth() * scale),
                            juce::roundToInt ((float) area.getHeight() * scale), true, juce::SoftwareImageType());
-        double best = 1.0e9, total = 0.0;
+        double best = 1.0e9, total = 0.0, first = 0.0;
         const int runs = 8;
         for (int i = 0; i < runs; ++i)
         {
@@ -44,39 +45,99 @@ inline int runPaintBench()
             const auto t0 = juce::Time::getMillisecondCounterHiRes();
             c.paintEntireComponent (g, true);
             const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            if (i == 0) first = ms;
             best = juce::jmin (best, ms);
             total += ms;
         }
         std::cout << "  " << name << " " << area.getWidth() << "x" << area.getHeight()
-                  << ": best " << juce::String (best, 2) << " ms, avg " << juce::String (total / runs, 2) << " ms\n";
+                  << ": first " << juce::String (first, 2) << ", best " << juce::String (best, 2) << " ms, avg " << juce::String (total / runs, 2) << " ms\n";
     };
 
-    for (auto size : { juce::Point<int> (1280, 800), juce::Point<int> (800, 1280) })
+    // 실제 쓰는 모습: 트랙 8개에 리전·노트가 있고, 옆 패널(브라우저·인스펙터)이 열려 있을 때.
+    // 가로 전용: 11인치 태블릿, 8.8인치(Y700), 폴드 안쪽 화면.
+    const auto populate = [&]
     {
-        main->setSize (size.x, size.y);
-        std::cout << "== " << size.x << "x" << size.y << " (x" << scale << ")\n";
-
-        for (auto panel : { MainComponent::Panel::editor, MainComponent::Panel::mixer, MainComponent::Panel::plugins })
+        const char* ids[] = { "obxf", "dexed", "obxf", "dexed" };
+        for (int i = 0; i < 8; ++i)
         {
-            main->showPanel (panel);
-            pump (200);
-            const auto* label = panel == MainComponent::Panel::editor ? "editor" : panel == MainComponent::Panel::mixer ? "mixer" : "plugins";
-            std::cout << " panel " << label << "\n";
-            timePaint ("whole window", *main);
-            timePaint ("control bar", main->controlBar());
-            timePaint ("arrange", main->arrange());
+            auto* t = i < 4 ? session.addBuiltInTrack (ids[i]) : session.addInstrumentTrack (InstrumentPreset::keys);
+            if (t == nullptr)
+                continue;
+            for (int c = 0; c < 6; ++c)
+                if (auto* clip = session.createClip (*t, c * 8.0, 8.0))
+                    for (int n = 0; n < 32; ++n)
+                        clip->getSequence().addNote (48 + (n * 7 + i * 3) % 30, te::BeatPosition::fromBeats (n * 0.25),
+                                                     te::BeatDuration::fromBeats (0.25), 100, 0, nullptr);
+        }
+        if (auto* t = session.tracks().getFirst())
+            if (auto* clip = dynamic_cast<te::MidiClip*> (t->getClips().getFirst()))
+                session.select (t, clip);
+        pump (300);
+    };
+
+    const auto breakdown = [&] (const juce::String& title)
+    {
+        std::cout << " " << title << "\n";
+        timePaint ("whole window", *main);
+        for (auto* child : main->getChildren())
+            if (child->isVisible() && child->getWidth() > 0 && child->getHeight() > 0)
+                timePaint (juce::String ("- ") + typeid (*child).name(), *child);
+    };
+
+    // 프로파일용: PD_PAINT_LOOP=초 를 주면 트랙을 채운 화면을 그 시간 동안 계속 그린다 (gdb 로 스택을 떠 본다)
+    if (const auto secs = juce::SystemStats::getEnvironmentVariable ("PD_PAINT_LOOP", {}).getIntValue(); secs > 0)
+    {
+        populate();
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::browser);
+        main->showPanel (MainComponent::Panel::editor);
+        if (juce::SystemStats::getEnvironmentVariable ("PD_PAINT_SHEET", {}) == "1")
+            main->showSettingsMenu(); // 글자 많은 시트를 위에 띄운 채로
+        pump (600);
+        juce::Image image (juce::Image::ARGB, 2560, 1600, true, juce::SoftwareImageType());
+        const auto end = juce::Time::getMillisecondCounterHiRes() + secs * 1000.0;
+        int n = 0;
+        const auto cold = juce::SystemStats::getEnvironmentVariable ("PD_PAINT_COLD", {}) == "1";
+        while (juce::Time::getMillisecondCounterHiRes() < end)
+        {
+            if (cold)
+                juce::Typeface::clearTypefaceCache(); // 매번 처음 그리는 것처럼 (글자 캐시를 비운다)
+            juce::Graphics g (image);
+            g.addTransform (juce::AffineTransform::scale (2.0f));
+            main->paintEntireComponent (g, true);
+            ++n;
+        }
+        std::cout << "painted " << n << " frames in " << secs << " s\n";
+        main.reset();
+        return 0;
+    }
+
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        if (pass == 1)
+            populate();
+        std::cout << (pass == 0 ? "#### 빈 프로젝트\n" : "#### 트랙 8 · 리전 48\n");
+
+        for (auto size : { juce::Point<int> (1280, 800), juce::Point<int> (1024, 640), juce::Point<int> (840, 756) })
+        {
+            main->setSize (size.x, size.y);
+            std::cout << "== " << size.x << "x" << size.y << " (x" << scale << ")\n";
+
+            for (auto side : { MainComponent::Side::none, MainComponent::Side::browser, MainComponent::Side::inspector })
+            {
+                main->showSide (side);
+                for (auto panel : { MainComponent::Panel::editor, MainComponent::Panel::mixer, MainComponent::Panel::plugins })
+                {
+                    if (side != MainComponent::Side::none && panel != MainComponent::Panel::editor)
+                        continue;
+                    main->showPanel (panel);
+                    pump (200);
+                    breakdown (juce::String ("side ") + juce::String ((int) side) + " panel " + juce::String ((int) panel));
+                }
+            }
+
             auto& arr = main->arrange();
             timePaint ("arrange 8px playhead strip", arr, arr.getLocalBounds().withWidth (8).withX (arr.getWidth() / 2));
-            if (panel == MainComponent::Panel::editor)
-            {
-                timePaint ("piano roll", main->pianoRoll());
-                auto& pr = main->pianoRoll();
-                timePaint ("piano roll 8px strip", pr, pr.getLocalBounds().withWidth (8).withX (pr.getWidth() / 2));
-            }
-            if (panel == MainComponent::Panel::mixer)
-                timePaint ("mixer", main->mixer());
-            if (panel == MainComponent::Panel::plugins)
-                timePaint ("plugins", main->pluginsArea());
         }
     }
 

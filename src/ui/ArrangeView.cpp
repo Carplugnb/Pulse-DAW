@@ -1034,6 +1034,47 @@ void ArrangeView::trackAdded()
     repaint();
 }
 
+void ArrangeView::addTrackSoon (const juce::String& name, std::function<void()> add)
+{
+    if (pendingAdd_.isNotEmpty())
+        return; // 이미 하나 추가하는 중 (연타 방지)
+
+    pendingAdd_ = name.isNotEmpty() ? name : u8 ("트랙");
+    scrollY_ = 1.0e9; // 새 줄이 생길 자리(맨 아래)가 보이게
+    clampView();
+    layoutHeaders();
+    repaint();
+
+    juce::Timer::callAfterDelay (40, [safe = juce::Component::SafePointer<ArrangeView> (this), add = std::move (add)]
+    {
+        if (safe == nullptr)
+            return;
+        add();
+        safe->pendingAdd_.clear();
+        safe->trackAdded();
+    });
+}
+
+void ArrangeView::paintOverChildren (juce::Graphics& g)
+{
+    if (pendingAdd_.isEmpty())
+        return;
+
+    // 새 트랙이 들어올 자리에 흐린 줄
+    const auto n = session_.tracks().size();
+    auto row = juce::Rectangle<float> (0.0f, trackTop (n), (float) getWidth(), (float) trackHeight_);
+    if (row.getBottom() > (float) getHeight())
+        row.setY ((float) getHeight() - row.getHeight());
+    row = row.reduced (6.0f, 4.0f);
+    g.setColour (theme::surface.withAlpha (0.92f));
+    g.fillRoundedRectangle (row, 12.0f);
+    g.setColour (theme::accent.withAlpha (0.55f));
+    g.drawRoundedRectangle (row, 12.0f, 1.5f);
+    g.setColour (theme::text);
+    g.setFont (theme::font (14.0f, true));
+    g.drawText (pendingAdd_ + u8 (" 추가하는 중…"), row.reduced (14.0f, 0.0f), juce::Justification::centredLeft, true);
+}
+
 void ArrangeView::showAddTrackMenu()
 {
     juce::PopupMenu m;
@@ -1043,8 +1084,7 @@ void ArrangeView::showAddTrackMenu()
         const auto p = (InstrumentPreset) i;
         m.addItem (presetName (p), [this, p]
         {
-            session_.addInstrumentTrack (p);
-            trackAdded();
+            addTrackSoon (presetName (p), [this, p] { session_.addInstrumentTrack (p); });
         });
     }
 
@@ -1054,10 +1094,9 @@ void ArrangeView::showAddTrackMenu()
         if (! b.isInstrument)
             continue;
 
-        m.addItem (b.name + " - " + b.description, [this, id = b.id]
+        m.addItem (b.name + " - " + b.description, [this, id = b.id, name = b.name]
         {
-            session_.addBuiltInTrack (id);
-            trackAdded();
+            addTrackSoon (name, [this, id] { session_.addBuiltInTrack (id); });
         });
     }
     m.addSectionHeader (u8 ("파일에서"));
