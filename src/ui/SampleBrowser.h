@@ -258,6 +258,21 @@ public:
         return clip;
     }
 
+    /** i번째 샘플로 샘플러 트랙을 만든다 (건반·드럼 패드·피아노 롤로 연주). */
+    te::AudioTrack* makeInstrument (int i)
+    {
+        if (! juce::isPositiveAndBelow (i, (int) shown_.size()))
+            return nullptr;
+        const auto& s = shown_[(size_t) i];
+        preview_.stop();
+        haptics::click();
+        auto* track = session_.addSamplerTrack (s.file);
+        if (onNotice)
+            onNotice (track != nullptr ? juce::String::fromUTF8 ("샘플러 트랙을 만들었어요: ") + s.name + juce::String::fromUTF8 (" · 건반으로 연주해 보세요")
+                                       : session_.lastImportError());
+        return track;
+    }
+
     /** 가져오기 (시험·끌어 놓기용): 파일·폴더·zip. 받은 수. */
     int importFiles (const juce::Array<juce::File>& files)
     {
@@ -430,7 +445,12 @@ private:
             return;
         if (e.x > list_.getVisibleRowWidth() - 48)
         {
-            insert (row);
+            // + : 리전으로 넣을지, 건반·패드로 연주할 악기로 만들지
+            juce::PopupMenu m;
+            m.addItem (juce::String::fromUTF8 ("트랙에 넣기 (오디오 리전)"), [this, row] { insert (row); });
+            m.addItem (juce::String::fromUTF8 ("악기로 연주하기 (샘플러 트랙)"), [this, row] { makeInstrument (row); });
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (list_).withStandardItemHeight (44)
+                                 .withTargetScreenArea (juce::Rectangle<int> (e.getScreenX() - 4, e.getScreenY() - 4, 8, 8)));
             return;
         }
         haptics::tick();

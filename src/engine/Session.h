@@ -149,6 +149,8 @@ public:
     juce::String instrumentLabel (te::AudioTrack&) const;
     /** 내장 악기(Dexed 등, plugins/BuiltIns.h)로 트랙을 만든다. */
     te::AudioTrack* addBuiltInTrack (const juce::String& builtInId, const juce::String& name = {});
+    /** 샘플 하나를 건반·패드로 연주하는 악기 트랙 (샘플러). 가운데 도(C3 = 60)가 원래 높이. */
+    te::AudioTrack* addSamplerTrack (const juce::File& sample);
     /** 빈 오디오 트랙 (녹음하거나 샘플을 올려놓는 트랙). */
     te::AudioTrack* addAudioTrack (const juce::String& name = {});
     /** 트랙의 악기를 내장 악기로 바꾼다. 실패하면 false (원래 악기는 그대로). */

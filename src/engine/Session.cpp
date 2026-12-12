@@ -918,6 +918,59 @@ te::Plugin* Session::addEffectPlugin (te::AudioTrack& t, const juce::PluginDescr
     return plugin.get();
 }
 
+te::AudioTrack* Session::addSamplerTrack (const juce::File& sample)
+{
+    lastImportError_.clear();
+    if (! sample.existsAsFile())
+    {
+        lastImportError_ = juce::String::fromUTF8 ("샘플 파일을 열지 못했어요.");
+        return nullptr;
+    }
+
+    // 프로젝트와 함께 다니게 프로젝트의 오디오 폴더로 복사해 둔다
+    auto copy = audioFolder().getChildFile (sample.getFileName());
+    audioFolder().createDirectory();
+    if (! copy.existsAsFile() && ! sample.copyFileTo (copy))
+        copy = sample;
+
+    newTransaction ("Add sampler track");
+    const auto existing = tracks();
+    auto track = edit_->insertNewAudioTrack (te::TrackInsertPoint (nullptr, existing.getLast()), nullptr);
+    if (track == nullptr)
+        return nullptr;
+
+    auto created = edit_->getPluginCache().createNewPlugin (te::SamplerPlugin::xmlTypeName, {});
+    auto* sampler = dynamic_cast<te::SamplerPlugin*> (created.get());
+    if (sampler == nullptr)
+    {
+        edit_->deleteTrack (track.get());
+        return nullptr;
+    }
+    track->pluginList.insertPlugin (created, 0, nullptr);
+
+    const auto name = sample.getFileNameWithoutExtension();
+    double seconds = 0.0;
+    if (auto reader = std::unique_ptr<juce::AudioFormatReader> (engine_.getAudioFileFormatManager().readFormatManager.createReaderFor (copy)))
+        seconds = reader->sampleRate > 0.0 ? (double) reader->lengthInSamples / reader->sampleRate : 0.0;
+    // 길이를 주어야 소리가 난다 (0 이면 빈 구간)
+    if (const auto error = seconds <= 0.0 ? juce::String::fromUTF8 ("읽을 수 없는 오디오 파일이에요.")
+                                          : sampler->addSound (copy.getFullPathName(), name, 0.0, seconds, 0.0f);
+        error.isNotEmpty())
+    {
+        lastImportError_ = error;
+        edit_->deleteTrack (track.get());
+        return nullptr;
+    }
+    sampler->setSoundParams (0, 60, 0, 127);
+    // 짧은 소리(드럼·효과음)는 건반을 떼도 끝까지, 긴 소리는 누르는 동안만
+    sampler->setSoundOpenEnded (0, seconds < 2.0);
+
+    track->setName (name);
+    track->setColour (trackPaletteColour (existing.size()));
+    select (track.get(), nullptr);
+    return track.get();
+}
+
 te::AudioTrack* Session::addAudioTrack (const juce::String& name)
 {
     newTransaction ("Add audio track");

@@ -660,6 +660,51 @@ inline int runSelfTest()
             session.setSolo (t, false);
         }
 
+        // 샘플러 트랙: 샘플 하나를 건반으로 연주한다 (C3 = 원래 높이, 한 옥타브 위는 두 배 빠르게)
+        {
+            const auto wavFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pd-sampler-test.wav");
+            wavFile.deleteFile();
+            {
+                juce::WavAudioFormat fmt;
+                std::unique_ptr<juce::OutputStream> out = wavFile.createOutputStream();
+                auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+                juce::AudioBuffer<float> b (1, 44100);
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    b.setSample (0, i, 0.5f * std::sin (juce::MathConstants<float>::twoPi * 220.0f * (float) i / 44100.0f));
+                w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            }
+            const auto before = session.tracks().size();
+            auto* st = session.addSamplerTrack (wavFile);
+            check (st != nullptr && session.instrumentOf (*st) != nullptr && ! session.isAudioTrack (*st) && st->getName() == "pd-sampler-test",
+                   "a sample becomes a sampler instrument track" + (st == nullptr ? " (" + session.lastImportError() + ")" : juce::String()));
+            if (st != nullptr)
+            {
+                auto* clip = session.createClip (*st, 0.0, 8.0);
+                clip->getSequence().addNote (60, te::BeatPosition::fromBeats (0.0), te::BeatDuration::fromBeats (1.0), 110, 0, nullptr);
+                clip->getSequence().addNote (72, te::BeatPosition::fromBeats (4.0), te::BeatDuration::fromBeats (1.0), 110, 0, nullptr);
+                session.setSolo (*st, true);
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (200); // 샘플러는 소리를 비동기로 읽어 들인다
+                const auto audio = test::renderToBuffer (session, sr);
+                const auto beat = (int) (sr * 60.0 / session.bpm());
+                const auto crossings = [&] (int start)
+                {
+                    int count = 0;
+                    for (int i = start + beat / 8; i < start + beat / 2 && i < audio.getNumSamples(); ++i)
+                        count += (audio.getSample (0, i - 1) < 0.0f) != (audio.getSample (0, i) < 0.0f) ? 1 : 0;
+                    return count;
+                };
+                const auto low = crossings (0), high = crossings (4 * beat);
+                check (test::rms (audio, 0, beat / 2) > 0.02f && test::rms (audio, 4 * beat, beat / 2) > 0.02f, "the sampler plays the sample on both notes");
+                check (low > 10 && std::abs ((double) high / low - 2.0) < 0.25, "an octave up plays at twice the pitch (" + juce::String (low) + " vs " + juce::String (high) + " zero crossings)");
+                check (test::rms (audio, 3 * beat, beat * 3 / 4) < 0.005f, "and it is quiet once the one-shot has rung out");
+                session.setSolo (*st, false);
+                session.deleteTrack (*st);
+            }
+            check (session.tracks().size() == before && session.addSamplerTrack (juce::File ("/nonexistent.wav")) == nullptr && session.lastImportError().isNotEmpty(),
+                   "a missing sample is refused with a reason");
+            wavFile.deleteFile();
+        }
+
         // Pulse Drums: 샘플 없이 합성하는 드럼 킷. 패드 음(C1~)마다 서로 다른 소리가 난다.
         {
             auto* dt = session.addBuiltInTrack ("drums");
