@@ -871,6 +871,13 @@ inline int runUiTest (const juce::File& outDir)
             const auto runtime = bridge::findRuntime ("native");
             if (vst.exists() && runtime && runtime->isAvailable())
             {
+                // 예전 실행이 남긴 다른 런타임의 같은 플러그인은 지우고 시작한다 (기기에 저장된 목록)
+                {
+                    auto& known = session.engine().getPluginManager().knownPluginList;
+                    for (auto& type : known.getTypes())
+                        if (type.fileOrIdentifier.startsWith ("bridge:") && ! type.fileOrIdentifier.startsWith ("bridge:native|"))
+                            known.removeType (type);
+                }
                 browser.showInstruments (true);
                 const auto result = browser.scanNow (*runtime, vst.getParentDirectory());
                 int row = -1;
@@ -2285,9 +2292,41 @@ inline int runUiTest (const juce::File& outDir)
         pads.onNoteOn = oldOn;
         pads.onNoteOff = oldOff;
 
+        // 한 번 더 누르면 코드 스트립: 조에 맞는 일곱 화음, 위 칸일수록 높은 자리바꿈, 맨 아래는 베이스
         kp.modeButton().triggerClick();
         pump (60);
-        check (! kp.padsShown() && ! pads.isVisible(), "the mode button goes back to keys");
+        auto& chords = kp.chords();
+        check (kp.surface() == KeyboardPanel::Surface::chords && visibleIn (chords) && ! pads.isVisible() && visibleIn (kp.keyButton()),
+               "the next press shows chord strips with a key button");
+        check (chords.chordName (0) == "C" && chords.chordName (1) == "Dm" && chords.chordName (4) == "G" && chords.chordName (6) == "Bdim",
+               "C major gives C Dm Em F G Am Bdim");
+        check (chords.notesFor (0, 1) == std::vector<int> ({ 48, 52, 55 }) && chords.notesFor (0, 2) == std::vector<int> ({ 52, 55, 60 })
+                   && chords.notesFor (4, 0) == std::vector<int> ({ 43 }),
+               "zones play the triad, its inversions, and a bass note");
+        {
+            std::vector<int> played, released;
+            const auto oldChordOn = chords.onNoteOn;
+            const auto oldChordOff = chords.onNoteOff;
+            chords.onNoteOn = [&] (int n, int) { played.push_back (n); };
+            chords.onNoteOff = [&] (int n) { released.push_back (n); };
+            chords.press (0, chords.zoneBounds (5, 1).getCentre()); // Am
+            check (played == std::vector<int> ({ 57, 60, 64 }), "touching the sixth strip plays A minor");
+            chords.press (1, chords.zoneBounds (5, 0).getCentre()); // 베이스 A
+            check (played.size() == 4 && played.back() == 45, "a second finger adds the bass note");
+            snapshot ("chord-strips");
+            chords.release (0);
+            chords.release (1);
+            check (released.size() == 4, "lifting ends every note");
+            chords.setKey (9, true); // A minor
+            check (chords.keyName() == "Am" && chords.chordName (0) == "Am" && chords.chordName (2) == "C" && chords.chordName (1) == "Bdim",
+                   "A minor gives Am Bdim C …");
+            chords.setKey (0, false);
+            chords.onNoteOn = oldChordOn;
+            chords.onNoteOff = oldChordOff;
+        }
+        kp.modeButton().triggerClick();
+        pump (60);
+        check (! kp.padsShown() && ! pads.isVisible() && ! chords.isVisible() && kp.surface() == KeyboardPanel::Surface::keys, "and the next press goes back to keys");
         main->showPanel (MainComponent::Panel::editor);
         pump (60);
 
@@ -2397,6 +2436,52 @@ inline int runUiTest (const juce::File& outDir)
         }
         area.trimButton().setToggleState (true, juce::sendNotificationSync);
         check (arr.mode() == ArrangeView::Mode::trim && ! area.automationParamButton().isVisible(), "back to trim hides the automation chip");
+    }
+
+    // 낮은 화면 (폴드 커버 968x414, 가로 전용): 새 화면들이 들어가고 손가락이 닿는 크기를 지키는지
+    {
+        main->setSize (968, 414);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::keyboard);
+        pump (150);
+        auto& kp = main->keyboardPanel();
+        kp.setSurface (KeyboardPanel::Surface::pads);
+        pump (80);
+        check (kp.pads().padBounds (0).getHeight() >= 20.0f && kp.modeButton().getBottom() <= kp.getHeight() && kp.modeButton().getHeight() >= 28,
+               "drum pads and the mode button fit the fold cover screen (pad height " + juce::String (kp.pads().padBounds (0).getHeight(), 0) + ")");
+        snapshot ("cover-drum-pads");
+        kp.setSurface (KeyboardPanel::Surface::chords);
+        pump (80);
+        check (kp.chords().zoneBounds (0, 0).getHeight() >= 20.0f && kp.chords().zoneBounds (0, 1).getHeight() >= 24.0f,
+               "chord strips keep touchable zones on the cover screen (" + juce::String (kp.chords().zoneBounds (0, 1).getHeight(), 0) + ")");
+        snapshot ("cover-chord-strips");
+        kp.setSurface (KeyboardPanel::Surface::keys);
+
+        auto* dt = session.addBuiltInTrack ("drums");
+        auto* clip = dt != nullptr ? session.createClip (*dt, 0.0, 4.0) : nullptr;
+        if (clip != nullptr)
+        {
+            session.select (dt, clip);
+            main->showPanel (MainComponent::Panel::editor);
+            auto& ep = main->editorPanel();
+            ep.setStepMode (true);
+            pump (150);
+            auto& grid = ep.stepGrid();
+            check (grid.cellBounds (0, 0).getHeight() >= 24.0f && grid.visibleRows() >= 4 && grid.cellBounds (0, 15).getRight() <= (float) grid.getWidth() + 1.0f,
+                   "the step grid keeps finger-sized rows on the cover screen (" + juce::String (grid.visibleRows()) + " rows of "
+                       + juce::String (grid.cellBounds (0, 0).getHeight(), 0) + ")");
+            grid.setStep (0, 0, true);
+            grid.setStep (2, 4, true);
+            snapshot ("cover-step-sequencer");
+            ep.setStepMode (false);
+        }
+        if (dt != nullptr)
+            session.deleteTrack (*dt);
+        if (auto* first = session.tracks().getFirst())
+            session.select (first, nullptr);
+        main->setSize (1280, 820);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (150);
     }
 
     // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다

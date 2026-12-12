@@ -660,6 +660,7 @@ inline int runSelfTest()
             session.setSolo (t, false);
         }
 
+       #if JUCE_MODAL_LOOPS_PERMITTED // 메시지 루프를 돌려야 해서 데스크톱에서만
         // 샘플러 트랙: 샘플 하나를 건반으로 연주한다 (C3 = 원래 높이, 한 옥타브 위는 두 배 빠르게)
         {
             const auto wavFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pd-sampler-test.wav");
@@ -704,6 +705,8 @@ inline int runSelfTest()
                    "a missing sample is refused with a reason");
             wavFile.deleteFile();
         }
+
+       #endif
 
         // Pulse Drums: 샘플 없이 합성하는 드럼 킷. 패드 음(C1~)마다 서로 다른 소리가 난다.
         {
@@ -1963,6 +1966,14 @@ inline int runSelfTest()
                     }
                 }
 
+                // 시험용 런타임으로 찾은 플러그인은 목록에서 다시 뺀다 (목록은 기기에 저장되므로, 남겨 두면
+                // 런타임이 사라진 뒤에도 브라우저에 떠서 열 수 없는 항목이 된다)
+                {
+                    auto& known = session.engine().getPluginManager().knownPluginList;
+                    for (auto& type : known.getTypes())
+                        if (type.fileOrIdentifier.startsWith ("bridge:test-manifest|"))
+                            known.removeType (type);
+                }
                 ::unsetenv ("POCKETDAW_RUNTIMES");
                 runtimes.deleteRecursively();
                 session.setLoopRange (0.0, 16.0);
@@ -2375,6 +2386,7 @@ inline int runSelfTest()
                 um.undo();
                 check (session.tracks().size() == trackCount, "undo the track duplicate");
 
+           #if JUCE_MODAL_LOOPS_PERMITTED // 메시지 루프를 돌려야 해서 데스크톱에서만
             // 오디오 녹음 카운트인: 세는 한 마디 동안 들어온 소리는 버리고, 녹음은 시작한 자리에 놓인다
             // (메시지 루프를 돌리므로 되돌리기 횟수를 세는 시험들 뒤에 둔다)
             {
@@ -2412,6 +2424,7 @@ inline int runSelfTest()
                     session.deleteTrack (*recTrack);
                 }
             }
+           #endif
 
                 // 트랙 순서 바꾸기, 클립 이름
                 auto* second = session.tracks()[1];
