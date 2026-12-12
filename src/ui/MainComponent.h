@@ -251,6 +251,7 @@ private:
     bool probeForceSoftware_ = false;
     double probeSum_[2] {}, probeMax_[2] {}, probeFrame_[2] {};
     double hapticLatencyMs_ = -1.0;
+    juce::String shownRecordError_;
     FileTransfer transfer_ { session_ };
     void report (bool ok, const juce::String& message);
 

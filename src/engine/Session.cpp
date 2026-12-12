@@ -918,6 +918,21 @@ te::Plugin* Session::addEffectPlugin (te::AudioTrack& t, const juce::PluginDescr
     return plugin.get();
 }
 
+te::AudioTrack* Session::addAudioTrack (const juce::String& name)
+{
+    newTransaction ("Add audio track");
+    const auto existing = tracks();
+    auto track = edit_->insertNewAudioTrack (te::TrackInsertPoint (nullptr, existing.getLast()), nullptr);
+    if (track == nullptr)
+        return nullptr;
+
+    track->setName (name.isNotEmpty() ? name : juce::String ("Audio"));
+    track->setColour (trackPaletteColour (existing.size()));
+    track->state.setProperty ("pocketdawAudio", true, &undoManager());
+    select (track.get(), nullptr);
+    return track.get();
+}
+
 te::AudioTrack* Session::addBuiltInTrack (const juce::String& id, const juce::String& name)
 {
     PD_PERF ("session.addBuiltInTrack");
@@ -2259,7 +2274,9 @@ juce::String Session::positionText (double beat) const
 bool Session::startRecording()
 {
     auto* track = selectedTrack();
-    if (track == nullptr || recording_ || isAudioTrack (*track)) // 오디오 트랙에는 MIDI를 녹음하지 않는다
+    if (track != nullptr && ! recording_ && isAudioTrack (*track))
+        return startAudioRecording (*track); // 오디오 트랙이면 소리를 녹음한다
+    if (track == nullptr || recording_)
         return false;
 
     {
@@ -2418,8 +2435,159 @@ std::vector<Session::RecordedNote> Session::recordedSoFar() const
     return notes;
 }
 
+//==============================================================================
+bool Session::startAudioRecording (te::AudioTrack& track)
+{
+    lastRecordError_.clear();
+    if (recording_ || ! isAudioTrack (track))
+        return false;
+
+    const auto notify = [this] { for (auto* l : listeners_.getListeners()) l->selectionChanged(); };
+
+    if (! recordTestInput_ && ! juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio))
+    {
+        // 처음 한 번: 권한을 묻고, 허용하면 이어서 녹음을 시작한다
+        const auto id = track.itemID;
+        juce::RuntimePermissions::request (juce::RuntimePermissions::recordAudio, [this, id, notify] (bool granted)
+        {
+            auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, id));
+            if (granted && t != nullptr && ! recording_)
+                startAudioRecording (*t);
+            else if (! granted)
+            {
+                lastRecordError_ = juce::String::fromUTF8 ("마이크 권한이 없어서 녹음할 수 없어요. 설정에서 권한을 허용해 주세요.");
+                notify();
+            }
+        });
+        return false;
+    }
+
+    recorder_ = std::make_unique<AudioRecorder>();
+    recorder_->prepare (audioFolder().getChildFile (".recording.wav"));
+
+    if (recordTestInput_)
+        recorder_->open (44100.0, 1);
+    else
+    {
+        // 입력 전용 장치를 따로 연다 (재생 쪽 장치는 건드리지 않는다)
+        recDeviceManager_ = std::make_unique<juce::AudioDeviceManager>();
+        auto error = recDeviceManager_->initialise (2, 0, nullptr, true);
+        if (error.isNotEmpty() || recDeviceManager_->getCurrentAudioDevice() == nullptr)
+            error = recDeviceManager_->initialise (1, 0, nullptr, true);
+        if (error.isNotEmpty() || recDeviceManager_->getCurrentAudioDevice() == nullptr)
+        {
+            lastRecordError_ = juce::String::fromUTF8 ("오디오 입력을 열 수 없어요") + (error.isNotEmpty() ? " (" + error + ")" : juce::String());
+            recDeviceManager_.reset();
+            recorder_.reset();
+            notify();
+            return false;
+        }
+        recDeviceManager_->addAudioCallback (recorder_.get());
+    }
+
+    {
+        const juce::ScopedLock sl (recLock_);
+        recEvents_.clear();
+        recTrackId_ = track.itemID;
+        recBpm_ = bpm();
+        recLoop_ = false;
+        recWrapped_ = false;
+        recStartBeat_ = positionBeats();
+        recStartMs_ = juce::Time::getMillisecondCounterHiRes();
+        recording_ = true;
+        recAudio_ = true;
+    }
+
+    if (! isPlaying())
+        edit_->getTransport().play (false);
+    notify();
+    return true;
+}
+
+void Session::feedRecordTestInput (const juce::AudioBuffer<float>& buffer)
+{
+    if (recorder_ == nullptr || ! recordTestInput_)
+        return;
+    const float* in[2] = { buffer.getReadPointer (0), buffer.getNumChannels() > 1 ? buffer.getReadPointer (1) : nullptr };
+    recorder_->audioDeviceIOCallbackWithContext (in, juce::jmin (2, buffer.getNumChannels()), nullptr, 0, buffer.getNumSamples(), {});
+}
+
+float Session::recordInputLevel()
+{
+    return recorder_ != nullptr && recAudio_ ? recorder_->level() : 0.0f;
+}
+
+te::WaveAudioClip* Session::stopAudioRecording()
+{
+    if (! recAudio_)
+        return nullptr;
+
+    double inputLatencyMs = 0.0;
+    if (recDeviceManager_ != nullptr)
+    {
+        if (auto* d = recDeviceManager_->getCurrentAudioDevice())
+            inputLatencyMs = 1000.0 * d->getInputLatencyInSamples() / juce::jmax (1.0, d->getCurrentSampleRate());
+        recDeviceManager_->removeAudioCallback (recorder_.get());
+        recDeviceManager_->closeAudioDevice();
+        recDeviceManager_.reset();
+    }
+
+    double outputLatencyMs = 0.0;
+    if (auto* d = deviceManager().getCurrentAudioDevice())
+        outputLatencyMs = 1000.0 * (d->getOutputLatencyInSamples() + d->getCurrentBufferSizeSamples()) / juce::jmax (1.0, d->getCurrentSampleRate());
+
+    const auto startBeat = recStartBeat_;
+    const auto startMs = recStartMs_;
+    const auto bpmAtStart = recBpm_;
+    const auto trackId = recTrackId_;
+    {
+        const juce::ScopedLock sl (recLock_);
+        recording_ = false;
+        recAudio_ = false;
+    }
+
+    const auto file = recorder_->file();
+    const auto rate = recorder_->sampleRate();
+    const auto firstMs = recorder_->firstBlockMs();
+    const auto samples = recorder_->stop();
+    recorder_.reset();
+
+    const auto notify = [this] { for (auto* l : listeners_.getListeners()) l->selectionChanged(); };
+    auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, trackId));
+    if (track == nullptr || samples < (juce::int64) (rate * 0.1))
+    {
+        file.deleteFile();
+        if (track != nullptr)
+            lastRecordError_ = juce::String::fromUTF8 ("입력이 들어오지 않았어요. 마이크나 오디오 인터페이스를 확인해 주세요.");
+        notify();
+        return nullptr;
+    }
+
+    // 놓을 자리: 녹음을 시작한 박에서, 입력이 실제로 들어오기 시작한 만큼 뒤로,
+    // 그리고 들은 소리(출력 지연)와 받은 소리(입력 지연)만큼 앞으로 당긴다 (연주가 박에 맞게)
+    const auto offsetMs = (firstMs > 0.0 ? firstMs - startMs : 0.0) - inputLatencyMs - outputLatencyMs;
+    const auto at = juce::jmax (0.0, startBeat + offsetMs / 1000.0 * bpmAtStart / 60.0);
+
+    te::WaveAudioClip* clip = nullptr;
+    {
+        juce::FileInputStream in (file);
+        if (in.openedOk())
+            clip = importAudio (in, "Rec " + juce::Time::getCurrentTime().formatted ("%H.%M.%S") + ".wav", at, track);
+    }
+    file.deleteFile();
+    if (clip != nullptr)
+        select (track, clip);
+    notify();
+    return clip;
+}
+
 te::MidiClip* Session::stopRecording()
 {
+    if (recAudio_)
+    {
+        stopAudioRecording();
+        return nullptr;
+    }
     if (! recording_)
         return nullptr;
 
