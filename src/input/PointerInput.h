@@ -40,7 +40,11 @@ public:
         virtual void pointerHover (const PointerEvent&) {}
         /** 손가락·버튼이 모두 떨어졌을 때 항상 한 번 (길게 누르기 뒤에도). 미리듣기 끄기 등에 쓴다. */
         virtual void pointerFinished() {}
+        /** 길게 누르기. 손을 떼지 않은 채 그대로 그 자리에서 뗐을 때 불린다 (메뉴·삭제 등).
+            누르는 중에 움직이면 불리지 않고 평소 끌기로 이어진다. */
         virtual void contextRequested (const PointerEvent&) {}
+        /** 길게 누르기가 걸린 순간 (손은 아직 화면에). 미리 듣기처럼 누르는 동안의 반응에 쓴다. */
+        virtual void longPressHeld (const PointerEvent&) {}
         /** deltaPx: 내용이 움직여야 하는 픽셀 양. scale: 1보다 크면 확대. */
         virtual void panZoom (juce::Point<float> /*centre*/, juce::Point<float> /*deltaPx*/, float /*scaleX*/, float /*scaleY*/) {}
     };
@@ -62,7 +66,14 @@ public:
     }
 
     // ---- 컴포넌트의 mouse* 콜백에서 그대로 넘긴다 ----
-    void mouseDown (const juce::MouseEvent& e)  { down (e.source.getIndex(), toEvent (e)); }
+    void mouseDown (const juce::MouseEvent& e)
+    {
+        // 떼는 신호를 못 받은 손가락(시스템 제스처·다른 창이 가져감 등)이 남아 있으면, 다음 한 손가락이
+        // 두 번째 손가락(핀치)으로 잘못 세어져 그 터치가 통째로 씹힌다. 실제로 눌려 있지 않은 것은 지운다.
+        if (kindOf (e) == PointerKind::touch)
+            pruneStaleTouches (e.source.getIndex());
+        down (e.source.getIndex(), toEvent (e));
+    }
     void mouseDrag (const juce::MouseEvent& e)  { drag (e.source.getIndex(), toEvent (e)); }
     void mouseUp (const juce::MouseEvent& e)    { up (e.source.getIndex(), toEvent (e)); }
 
@@ -105,6 +116,7 @@ public:
         if (touches_.size() == 1)
         {
             swallowed_ = false;
+            longArmed_ = false;
             primaryIndex_ = index;
             pressStart_ = ev;
             startTimer (longPressMs);
@@ -113,6 +125,7 @@ public:
         else if (touches_.size() == 2)
         {
             stopTimer();
+            longArmed_ = false;
             if (! swallowed_)
                 listener_.pointerCancel();
 
@@ -138,7 +151,10 @@ public:
                 return;
 
             if (ev.pos.getDistanceFrom (pressStart_.pos) > touchSlop)
+            {
                 stopTimer();
+                longArmed_ = false; // 길게 누른 뒤 움직이면 메뉴 대신 그냥 끌기
+            }
         }
 
         if (! swallowed_)
@@ -162,10 +178,18 @@ public:
             }
         }
 
-        if (! swallowed_)
+        if (longArmed_ && ! swallowed_)
+        {
+            // 길게 누르고 그대로 뗐다 = 메뉴 (누르는 동안 메뉴가 떠서 끌기를 먹어 버리지 않게, 뗄 때 연다)
+            longArmed_ = false;
+            listener_.pointerCancel();
+            listener_.contextRequested (pressStart_);
+        }
+        else if (! swallowed_)
             listener_.pointerUp (ev);
 
         swallowed_ = false;
+        longArmed_ = false;
         listener_.pointerFinished();
     }
 
@@ -188,6 +212,31 @@ public:
 
 private:
     static constexpr float touchSlop = 10.0f;
+    bool longArmed_ = false;
+
+    void pruneStaleTouches (int except)
+    {
+        for (auto it = touches_.begin(); it != touches_.end();)
+        {
+            auto* src = juce::Desktop::getInstance().getMouseSource (it->first);
+            if (it->first != except && (src == nullptr || ! src->isDragging()))
+                it = touches_.erase (it);
+            else
+                ++it;
+        }
+        if (touches_.empty())
+            swallowed_ = false;
+    }
+
+public:
+    /** 시험용: 길게 누르기가 걸려 있는지 (뗄 때 메뉴). */
+    bool longPressArmed() const { return longArmed_; }
+    /** 시험용: 기억하고 있는 손가락 수. */
+    int touchCount() const { return (int) touches_.size(); }
+    /** 시험용: 떼는 신호 없이 사라진 손가락을 흉내 낸다. */
+    void forgetToReleaseForTesting (int index, juce::Point<float> at) { touches_[index] = at; }
+    void pruneStaleTouchesForTesting (int except) { pruneStaleTouches (except); }
+private:
     static constexpr float wheelPixels = 240.0f;
 
     void timerCallback() override
@@ -196,10 +245,10 @@ private:
 
         if (touches_.size() == 1 && ! swallowed_)
         {
-            swallowed_ = true;
-            haptics::heavy(); // 길게 누르기가 걸렸다는 손끝 신호
-            listener_.pointerCancel();
-            listener_.contextRequested (pressStart_);
+            // 길게 누르기가 걸렸다는 손끝 신호. 메뉴는 그대로 뗄 때 연다 (그 사이 움직이면 평소처럼 끌기).
+            longArmed_ = true;
+            haptics::heavy();
+            listener_.longPressHeld (pressStart_);
         }
     }
 

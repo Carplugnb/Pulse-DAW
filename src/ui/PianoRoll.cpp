@@ -179,6 +179,7 @@ void PianoRoll::clampView()
 
 void PianoRoll::resized()
 {
+    rulerHeight = theme::density::pick (36.0f, 28.0f);
     if (! sizedOnce_ && getHeight() > 0 && getWidth() > 0)
     {
         sizedOnce_ = true;
@@ -433,6 +434,12 @@ void PianoRoll::pointerDown (const PointerEvent& ev)
             return;
         }
 
+        // 재생헤드 근처를 누르면 헤드를 잡고 바로 따라오게 (튀지 않게 잡은 거리를 기억)
+        const auto headX = beatToX (localPlayhead());
+        rulerGrabbedHead_ = std::abs (ev.pos.x - headX) <= (ev.kind == PointerKind::touch ? 28.0f : 10.0f);
+        rulerOffset_ = rulerGrabbedHead_ ? headX - ev.pos.x : 0.0f;
+        if (rulerGrabbedHead_)
+            haptics::tick();
         drag_ = Drag::ruler;
         return;
     }
@@ -578,8 +585,11 @@ void PianoRoll::pointerDrag (const PointerEvent& ev)
     switch (drag_)
     {
         case Drag::ruler:
-            if (moved_)
+            if (rulerGrabbedHead_)
+                session_.seek (juce::jmax (0.0, clipStart() + xToBeat (ev.pos.x + rulerOffset_)));
+            else if (moved_)
                 session_.seek (clipStart() + juce::jmax (0.0, snap (xToBeat (ev.pos.x))));
+            repaint();
             break;
 
         case Drag::audition:
@@ -720,7 +730,7 @@ void PianoRoll::pointerUp (const PointerEvent& ev)
     switch (drag_)
     {
         case Drag::ruler:
-            if (! moved_)
+            if (! moved_ && ! rulerGrabbedHead_)
                 session_.seek (clipStart() + juce::jmax (0.0, snap (xToBeat (ev.pos.x))));
             break;
 
@@ -818,18 +828,25 @@ void PianoRoll::contextRequested (const PointerEvent& ev)
 
     if (ev.kind == PointerKind::touch)
     {
-        // 길게 누르기: Trim·Velocity는 소리 듣기(손을 뗄 때까지), Pencil·Brush는 삭제 (Logic과 같음)
+        // 길게 누르고 그대로 떼기: Pencil·Brush는 삭제 (Logic과 같음). Trim·Velocity는 누르는 동안 이미 소리를 들었다.
         if (hit != nullptr)
         {
             if (mode_ == Mode::pencil || mode_ == Mode::brush)
                 deleteNotes ({ hit });
-            else
-                startPreview (hit->getNoteNumber());
             return;
         }
     }
 
     showNoteMenu (ev.pos, hit);
+}
+
+void PianoRoll::longPressHeld (const PointerEvent& ev)
+{
+    // Trim·Velocity: 노트를 길게 누르면 손을 뗄 때까지 소리 듣기 (그대로 끌면 옮기면서 듣는다)
+    if (ev.kind != PointerKind::touch || ev.pos.y < rulerHeight || ev.pos.x < keyWidth || list() == nullptr)
+        return;
+    if (auto* hit = noteAt (ev.pos); hit != nullptr && (mode_ == Mode::trim || mode_ == Mode::velocity))
+        startPreview (hit->getNoteNumber());
 }
 
 void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
