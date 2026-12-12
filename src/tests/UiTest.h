@@ -2069,6 +2069,32 @@ inline int runUiTest (const juce::File& outDir)
                "Hangul falls back to Pretendard (" + (hangul.getTypefacePtr() != nullptr ? hangul.getTypefacePtr()->getName() : juce::String ("none")) + ")");
     }
 
+    // 리버브 센드: 인스펙터의 리버브 슬라이더로 보내고, 버스 트랙은 트랙 목록에 안 보인다
+    {
+        main->setSize (1280, 820);
+        main->showSide (MainComponent::Side::inspector);
+        auto all = session.tracks();
+        session.select (all[0], nullptr);
+        pump (300);
+        auto& slider = main->inspector().reverbSlider();
+        const auto headers = main->arrange().numHeaders();
+        check (visibleIn (slider) && slider.getValue() == 0.0, "the inspector shows a reverb send at zero");
+        slider.setValue (40.0, juce::sendNotificationSync);
+        pump (300);
+        check (std::abs (session.reverbSend (*all[0]) - 0.4f) < 0.02f && session.reverbBus() != nullptr, "moving the slider sends the track to the reverb bus");
+        check (main->arrange().numHeaders() == headers && session.tracks().size() == all.size(), "the reverb bus does not appear as a track");
+        session.select (all[1], nullptr);
+        pump (300);
+        check (slider.getValue() == 0.0, "another track shows its own send amount");
+        session.select (all[0], nullptr);
+        pump (300);
+        check (std::abs (slider.getValue() - 40.0) < 1.01, "and the first track still shows 40%");
+        snapshot ("inspector-reverb-send");
+        slider.setValue (0.0, juce::sendNotificationSync);
+        main->showSide (MainComponent::Side::none);
+        pump (100);
+    }
+
     // 드럼 패드: 건반 패널에서 패드로 바꾸면 4×4 패드가 뜨고, 여러 손가락으로 동시에 칠 수 있다
     {
         main->setSize (1280, 820);

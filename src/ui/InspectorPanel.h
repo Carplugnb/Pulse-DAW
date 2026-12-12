@@ -40,7 +40,7 @@ public:
             };
         }
 
-        for (auto* sl : { &volume_, &pan_ })
+        for (auto* sl : { &volume_, &pan_, &reverb_ })
         {
             addAndMakeVisible (*sl);
             sl->setSliderStyle (juce::Slider::LinearHorizontal);
@@ -53,6 +53,16 @@ public:
         volume_.setDoubleClickReturnValue (true, 0.0);
         pan_.setRange (-1.0, 1.0, 0.01);
         pan_.setDoubleClickReturnValue (true, 0.0);
+        // 리버브 센드: 이 트랙 소리를 리버브 버스로 얼마나 보낼지 (0 = 안 보냄)
+        reverb_.setRange (0.0, 100.0, 1.0);
+        reverb_.setTextValueSuffix (" %");
+        reverb_.setDoubleClickReturnValue (true, 0.0);
+        reverb_.onDragStart = [this] { firstReverb_ = true; };
+        reverb_.onValueChange = [this]
+        {
+            if (auto* t = session_.selectedTrack())
+                session_.setReverbSend (*t, (float) reverb_.getValue() / 100.0f, std::exchange (firstReverb_, false));
+        };
         volume_.onDragStart = [this] { firstVolume_ = true; };
         pan_.onDragStart = [this] { firstPan_ = true; };
         volume_.onValueChange = [this] { if (auto* t = session_.selectedTrack()) session_.setVolumeDb (*t, (float) volume_.getValue(), std::exchange (firstVolume_, false)); };
@@ -117,6 +127,7 @@ public:
         {
             g.drawText (juce::String::fromUTF8 ("볼륨"), volume_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
             g.drawText (juce::String::fromUTF8 ("팬"), pan_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
+            g.drawText (juce::String::fromUTF8 ("리버브"), reverb_.getBounds().withWidth (44).translated (-44, 0), juce::Justification::centredLeft);
         }
 
         auto* clip = session_.selectedAnyClip();
@@ -154,7 +165,7 @@ public:
         auto r = getLocalBounds().withTrimmedRight (2).reduced (14, 0);
         r.removeFromTop (42);
         trackLabel_ = r.removeFromTop (30);
-        for (juce::Component* c : { (juce::Component*) &trackName_, (juce::Component*) &volume_, (juce::Component*) &pan_ })
+        for (juce::Component* c : { (juce::Component*) &trackName_, (juce::Component*) &volume_, (juce::Component*) &pan_, (juce::Component*) &reverb_ })
             c->setVisible (! trackFolded_);
         for (auto* s : swatches_)
             s->setVisible (! trackFolded_);
@@ -189,6 +200,7 @@ public:
         r.removeFromTop (10);
         volume_.setBounds (r.removeFromTop (34).withTrimmedLeft (44));
         pan_.setBounds (r.removeFromTop (34).withTrimmedLeft (44));
+        reverb_.setBounds (r.removeFromTop (34).withTrimmedLeft (44));
 
         r.removeFromTop (14);
         clipLabel_ = r.removeFromTop (30);
@@ -389,6 +401,8 @@ private:
                 volume_.setValue (session_.volumeDb (*t), juce::dontSendNotification);
             if (! pan_.isMouseButtonDown())
                 pan_.setValue (session_.pan (*t), juce::dontSendNotification);
+            if (! reverb_.isMouseButtonDown())
+                reverb_.setValue (std::round (session_.reverbSend (*t) * 100.0f), juce::dontSendNotification);
             if (volume_.findColour (juce::Slider::trackColourId) != t->getColour())
                 volume_.setColour (juce::Slider::trackColourId, t->getColour());
         }
@@ -434,8 +448,11 @@ private:
     Session& session_;
     juce::TextEditor trackName_;
     juce::OwnedArray<juce::TextButton> swatches_;
-    juce::Slider volume_, pan_;
-    bool firstVolume_ = true, firstPan_ = true;
+    juce::Slider volume_, pan_, reverb_;
+    bool firstVolume_ = true, firstPan_ = true, firstReverb_ = true;
+public:
+    juce::Slider& reverbSlider() { return reverb_; }
+private:
     juce::TextButton octDown_ { "-12" }, semiDown_ { "-1" }, semiUp_ { "+1" }, octUp_ { "+12" };
     juce::TextButton shorter_ { juce::String::fromUTF8 ("- 1마디") }, longer_ { juce::String::fromUTF8 ("+ 1마디") };
     juce::Rectangle<int> trackLabel_, clipLabel_, clipInfo_, transposeLabel_, lengthLabel_;
