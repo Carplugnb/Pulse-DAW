@@ -32,6 +32,9 @@ struct BuiltInPlugin
     // 플러그인 고유의 프리셋 파일 (예: Vial .vital, Dexed .syx, OB-Xf .fxp). 확장자는 점 없이.
     juce::StringArray presetExtensions = {};
     std::function<bool (juce::AudioProcessor&, const juce::File&, juce::String& error)> loadPresetFile = {};
+
+    // 이펙트일 때 브라우저 분류 (PluginCatalog.h의 분류와 같은 이름이면 그 아래에 함께 보인다)
+    juce::String category = {};
 };
 
 const std::vector<BuiltInPlugin>& builtInPlugins();

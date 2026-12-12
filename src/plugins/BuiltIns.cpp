@@ -26,6 +26,32 @@ namespace pocketdaw_obxf // third_party/obxf/pocketdaw/ObxfAdapter.cpp (GPLv3)
     void loadProgram (juce::AudioProcessor&, int);
 }
 
+// mda 플러그인들 (MIT, Paul Kellett · JUCE 이식 M.I. Hollemans): third_party/mda/pocketdaw/Mda*.cpp
+juce::AudioProcessor* pocketdaw_mda_create_EPiano(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Piano(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_JX10(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_DX10(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Ambience(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Delay(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Detune(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_RingMod(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Stereo(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Image(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Dynamics(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Limiter(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Overdrive(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Bandisto(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Degrade(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_RezFilter(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_SubSynth(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Dither(); // third_party/mda (MIT)
+
+// Dragonfly 리버브 (GPLv3): third_party/dragonfly/pocketdaw/Dragonfly*.cpp
+juce::AudioProcessor* pocketdaw_create_dragonfly_hall();
+juce::AudioProcessor* pocketdaw_create_dragonfly_room();
+juce::AudioProcessor* pocketdaw_create_dragonfly_plate();
+juce::AudioProcessor* pocketdaw_create_dragonfly_early();
+
 #if JUCE_INTEL
  #include <immintrin.h>
 #endif
@@ -33,9 +59,31 @@ namespace pocketdaw_obxf // third_party/obxf/pocketdaw/ObxfAdapter.cpp (GPLv3)
 namespace pd
 {
 
+namespace
+{
+    /** mda 플러그인 하나 (자체 프로그램은 JUCE 프로그램 그대로, 화면은 파라미터 보기). */
+    BuiltInPlugin mda (const char* id, const char* name, const char* description, bool instrument,
+                       juce::AudioProcessor* (*create)(), const char* category = "")
+    {
+        BuiltInPlugin p;
+        p.id = id;
+        p.name = name;
+        p.description = juce::String::fromUTF8 (description);
+        p.manufacturer = "mda (Paul Kellett)";
+        p.licence = "MIT";
+        p.isInstrument = instrument;
+        p.numOutputs = 2;
+        p.create = [create] { return std::unique_ptr<juce::AudioProcessor> (create()); };
+        p.category = juce::String::fromUTF8 (category);
+        return p;
+    }
+}
+
 const std::vector<BuiltInPlugin>& builtInPlugins()
 {
-    static const std::vector<BuiltInPlugin> list {
+    static const std::vector<BuiltInPlugin> list = []
+    {
+        std::vector<BuiltInPlugin> l {
         { "dexed", "Dexed", juce::String::fromUTF8 ("DX7 FM 신스 · 프리셋 32개"), "Digital Suburban", "GPLv3", true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (pocketdaw_createDexed()); }, {}, {}, {},
           { "syx" }, pocketdaw_dexed::loadPresetFile },
@@ -47,7 +95,39 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
           [] { return pocketdaw_vial::create(); },
           pocketdaw_vial::programNames, pocketdaw_vial::currentProgram, pocketdaw_vial::loadProgram,
           { "vital" }, pocketdaw_vial::loadPresetFile },
-    };
+        };
+        l.push_back (mda ("mda-epiano", "mda EPiano", "로즈 계열 일렉트릭 피아노 · 프리셋 8개", true, pocketdaw_mda_create_EPiano));
+        l.push_back (mda ("mda-piano", "mda Piano", "샘플 기반 어쿠스틱 피아노 (가벼움) · 프리셋 8개", true, pocketdaw_mda_create_Piano));
+        l.push_back (mda ("mda-jx10", "mda JX10", "2오실레이터 아날로그 폴리 신스 · 프리셋 52개", true, pocketdaw_mda_create_JX10));
+        l.push_back (mda ("mda-dx10", "mda DX10", "가벼운 2오퍼레이터 FM 신스 · 프리셋 32개", true, pocketdaw_mda_create_DX10));
+        l.push_back (mda ("mda-ambience", "mda Ambience", "짧은 공간감 리버브", false, pocketdaw_mda_create_Ambience, "공간"));
+        l.push_back (mda ("mda-delay", "mda Delay", "스테레오 딜레이 (좌우 시간 따로, 피드백 톤)", false, pocketdaw_mda_create_Delay, "공간"));
+        l.push_back (mda ("mda-detune", "mda Detune", "살짝 음을 어긋나게 해 두껍게 (코러스 대신)", false, pocketdaw_mda_create_Detune, "모듈레이션"));
+        l.push_back (mda ("mda-ringmod", "mda RingMod", "링 모듈레이터 (금속성 소리)", false, pocketdaw_mda_create_RingMod, "모듈레이션"));
+        l.push_back (mda ("mda-stereo", "mda Stereo", "모노를 스테레오로 넓히기", false, pocketdaw_mda_create_Stereo, "모듈레이션"));
+        l.push_back (mda ("mda-image", "mda Image", "미드·사이드 폭과 위치 조절", false, pocketdaw_mda_create_Image, "모듈레이션"));
+        l.push_back (mda ("mda-dynamics", "mda Dynamics", "컴프레서 + 리미터 + 게이트", false, pocketdaw_mda_create_Dynamics, "다이내믹"));
+        l.push_back (mda ("mda-limiter", "mda Limiter", "간단한 피크 리미터", false, pocketdaw_mda_create_Limiter, "다이내믹"));
+        l.push_back (mda ("mda-overdrive", "mda Overdrive", "부드러운 오버드라이브", false, pocketdaw_mda_create_Overdrive, "드라이브"));
+        l.push_back (mda ("mda-bandisto", "mda Bandisto", "3밴드 디스토션", false, pocketdaw_mda_create_Bandisto, "드라이브"));
+        l.push_back (mda ("mda-degrade", "mda Degrade", "비트·샘플레이트 낮추기 (로파이)", false, pocketdaw_mda_create_Degrade, "드라이브"));
+        l.push_back (mda ("mda-rezfilter", "mda RezFilter", "레조넌스 필터 + 엔벨로프·LFO", false, pocketdaw_mda_create_RezFilter, "EQ·필터"));
+        l.push_back (mda ("mda-subsynth", "mda SubSynth", "서브 베이스 더하기", false, pocketdaw_mda_create_SubSynth, "기타"));
+        l.push_back (mda ("mda-dither", "mda Dither", "비트 줄일 때 디더 (마스터링)", false, pocketdaw_mda_create_Dither, "콘솔"));
+
+        auto dragonfly = [&l] (const char* id, const char* name, const char* description, juce::AudioProcessor* (*create)())
+        {
+            auto p = mda (id, name, description, false, create, "공간");
+            p.manufacturer = "Michael Willis";
+            p.licence = "GPLv3";
+            l.push_back (p);
+        };
+        dragonfly ("dragonfly-hall", "Dragonfly Hall", "홀 리버브 · 방·스튜디오·홀 프리셋 25개", pocketdaw_create_dragonfly_hall);
+        dragonfly ("dragonfly-room", "Dragonfly Room", "작은 방 리버브 · 프리셋 25개", pocketdaw_create_dragonfly_room);
+        dragonfly ("dragonfly-plate", "Dragonfly Plate", "플레이트 리버브 (보컬·스네어) · 프리셋 8개", pocketdaw_create_dragonfly_plate);
+        dragonfly ("dragonfly-early", "Dragonfly Early Reflections", "초기 반사음만 (공간 위치감) · 8가지", pocketdaw_create_dragonfly_early);
+        return l;
+    }();
     return list;
 }
 

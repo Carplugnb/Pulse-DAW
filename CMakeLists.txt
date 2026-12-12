@@ -216,6 +216,23 @@ juce_add_binary_data(VitalResources
     ${VITAL_TUNINGS})
 target_link_libraries(PocketDAW PRIVATE VitalResources juce::juce_opengl)
 
+# ---- 내장 악기·이펙트: mda 플러그인 (MIT, Paul Kellett · JUCE 이식 M.I. Hollemans) ----
+# 플러그인마다 묶음 파일 하나 (third_party/mda/pocketdaw/Mda*.cpp). 이름이 겹치지 않게 이름공간으로 감싼다.
+file(GLOB MDA_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mda/pocketdaw/*.cpp)
+target_sources(PocketDAW PRIVATE ${MDA_SOURCES})
+set_source_files_properties(${MDA_SOURCES} PROPERTIES
+    COMPILE_OPTIONS "-w"
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mda/pocketdaw/cmake")
+
+# ---- 내장 리버브: Dragonfly (GPLv3) DSP + freeverb3 일부 (GPLv2+). 화면은 앱의 파라미터 보기 ----
+set(DRAGONFLY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dragonfly)
+file(GLOB DRAGONFLY_SOURCES CONFIGURE_DEPENDS ${DRAGONFLY_DIR}/pocketdaw/*.cpp ${DRAGONFLY_DIR}/common/freeverb/*.cpp)
+target_sources(PocketDAW PRIVATE ${DRAGONFLY_SOURCES})
+set_source_files_properties(${DRAGONFLY_SOURCES} PROPERTIES
+    COMPILE_OPTIONS "-w"
+    INCLUDE_DIRECTORIES "${DRAGONFLY_DIR}/common;${DRAGONFLY_DIR}/pocketdaw;${DRAGONFLY_DIR}/pocketdaw/shim"
+    COMPILE_DEFINITIONS "LIBFV3_FLOAT=1")
+
 # ---- 플러그인 브리지 ----
 # PocketDAWBridge: 플러그인을 대신 띄우는 별도 프로세스. 앱 실행 파일 옆에 둔다.
 add_subdirectory(bridge)
