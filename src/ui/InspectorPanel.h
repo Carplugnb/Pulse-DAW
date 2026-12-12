@@ -65,11 +65,16 @@ public:
             b->onClick = [this, st = st] { transposeClip (st); };
         }
 
-        for (auto* b : { &shorter_, &longer_ })
+        for (auto* b : { &shorter_, &longer_, &extraA_, &extraB_, &extraC_, &extraD_ })
         {
             addAndMakeVisible (*b);
             b->setWantsKeyboardFocus (false);
         }
+        // 리전별 편집 (Logic의 리전 인스펙터): MIDI = 퀀타이즈·스윙·세기, 오디오 = 피치·뒤집기
+        extraA_.onClick = [this] { if (isAudioClip()) pitchAudio (-1); else quantizeClip(); };
+        extraB_.onClick = [this] { if (isAudioClip()) pitchAudio (1); else cycleSwing(); };
+        extraC_.onClick = [this] { if (isAudioClip()) reverseAudio(); else velocityClip (-10); };
+        extraD_.onClick = [this] { if (! isAudioClip()) velocityClip (10); };
         shorter_.onClick = [this] { resizeClip (-session_.beatsPerBar()); };
         longer_.onClick = [this] { resizeClip (session_.beatsPerBar()); };
 
@@ -139,6 +144,7 @@ public:
         g.setFont (theme::font (12.5f));
         g.drawText (isAudioClip() ? juce::String::fromUTF8 ("게인 (dB)") : juce::String::fromUTF8 ("음 옮기기"), transposeLabel_, juce::Justification::centredLeft);
         g.drawText (juce::String::fromUTF8 ("길이"), lengthLabel_, juce::Justification::centredLeft);
+        g.drawText (isAudioClip() ? juce::String::fromUTF8 ("피치 (반음) · 뒤집기") : juce::String::fromUTF8 ("퀀타이즈 · 스윙 · 세기"), extraLabel_, juce::Justification::centredLeft);
     }
 
     void resized() override
@@ -151,7 +157,8 @@ public:
         for (auto* s : swatches_)
             s->setVisible (! trackFolded_);
         for (juce::Component* c : { (juce::Component*) &octDown_, (juce::Component*) &semiDown_, (juce::Component*) &semiUp_,
-                                    (juce::Component*) &octUp_, (juce::Component*) &shorter_, (juce::Component*) &longer_ })
+                                    (juce::Component*) &octUp_, (juce::Component*) &shorter_, (juce::Component*) &longer_,
+                                    (juce::Component*) &extraA_, (juce::Component*) &extraB_, (juce::Component*) &extraC_, (juce::Component*) &extraD_ })
             c->setVisible (! clipFolded_);
         if (trackFolded_)
         {
@@ -221,6 +228,14 @@ private:
             row.removeFromLeft (6);
         }
         r.removeFromTop (6);
+        extraLabel_ = r.removeFromTop (22);
+        auto erow = r.removeFromTop (40);
+        for (auto* b : { &extraA_, &extraB_, &extraC_, &extraD_ })
+        {
+            b->setBounds (erow.removeFromLeft (bw));
+            erow.removeFromLeft (6);
+        }
+        r.removeFromTop (6);
         lengthLabel_ = r.removeFromTop (22);
         auto lrow = r.removeFromTop (40);
         shorter_.setBounds (lrow.removeFromLeft (lrow.getWidth() / 2 - 3));
@@ -255,7 +270,95 @@ public:
         repaint();
     }
 
+    /** 고른 MIDI 리전의 노트를 격자(1/16)에 맞춘다. 스윙이 50%보다 크면 뒷박을 그만큼 늦춘다 (66% = 셋잇단 느낌). */
+    void quantizeClip (double grid = 0.25)
+    {
+        auto* clip = session_.selectedClip();
+        if (clip == nullptr)
+            return;
+        auto& um = session_.undoManager();
+        um.beginNewTransaction ("Quantize region");
+        const auto offset = (swing_ - 50) / 50.0 * grid;
+        for (auto* n : clip->getSequence().getNotes())
+        {
+            const auto index = (int) std::round (n->getStartBeat().inBeats() / grid);
+            const auto start = index * grid + ((index & 1) != 0 ? offset : 0.0);
+            n->setStartAndLength (te::BeatPosition::fromBeats (juce::jmax (0.0, start)), n->getLengthBeats(), &um);
+        }
+        repaint();
+    }
+    void cycleSwing()
+    {
+        const int steps[] = { 50, 54, 58, 62, 66, 70 };
+        int i = 0;
+        while (i < 5 && steps[i] != swing_)
+            ++i;
+        swing_ = steps[(i + 1) % 6];
+        refreshExtraButtons();
+        quantizeClip(); // 바꾼 스윙으로 바로 다시 맞춘다
+    }
+    int swing() const { return swing_; }
+    void velocityClip (int delta)
+    {
+        auto* clip = session_.selectedClip();
+        if (clip == nullptr)
+            return;
+        auto& um = session_.undoManager();
+        um.beginNewTransaction ("Region velocity");
+        for (auto* n : clip->getSequence().getNotes())
+            n->setVelocity (juce::jlimit (1, 127, n->getVelocity() + delta), &um);
+        repaint();
+    }
+    void pitchAudio (int semitones)
+    {
+        if (auto* audio = dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()))
+        {
+            session_.undoManager().beginNewTransaction ("Region pitch");
+            // 피치를 바꾸려면 타임스트레치가 켜져 있어야 한다
+            if (audio->getTimeStretchMode() == te::TimeStretcher::disabled)
+                audio->setTimeStretchMode (te::TimeStretcher::checkModeIsAvailable (te::TimeStretcher::defaultMode));
+            audio->setPitchChange (juce::jlimit (-24.0f, 24.0f, audio->getPitchChange() + (float) semitones));
+            refreshExtraButtons();
+        }
+    }
+    void reverseAudio()
+    {
+        if (auto* audio = dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()))
+        {
+            session_.undoManager().beginNewTransaction ("Reverse region");
+            audio->setIsReversed (! audio->getIsReversed());
+            refreshExtraButtons();
+        }
+    }
+    juce::TextButton& extraButton (int i) { juce::TextButton* b[] = { &extraA_, &extraB_, &extraC_, &extraD_ }; return *b[juce::jlimit (0, 3, i)]; }
+
 private:
+    void refreshExtraButtons()
+    {
+        const auto u8 = [] (const char* t) { return juce::String::fromUTF8 (t); };
+        auto* audio = dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip());
+        const auto set = [] (juce::TextButton& b, const juce::String& t) { if (b.getButtonText() != t) b.setButtonText (t); };
+        if (audio != nullptr)
+        {
+            const auto p = juce::roundToInt (audio->getPitchChange());
+            set (extraA_, u8 ("피치 -1"));
+            set (extraB_, u8 ("피치 +1") + (p != 0 ? " (" + juce::String (p > 0 ? "+" : "") + juce::String (p) + ")" : juce::String()));
+            set (extraC_, audio->getIsReversed() ? u8 ("뒤집힘 ✓") : u8 ("뒤집기"));
+            set (extraD_, {});
+        }
+        else
+        {
+            set (extraA_, u8 ("Q 1/16"));
+            set (extraB_, u8 ("스윙 ") + juce::String (swing_) + "%");
+            set (extraC_, u8 ("세기 -"));
+            set (extraD_, u8 ("세기 +"));
+        }
+        extraD_.setEnabled (audio == nullptr);
+    }
+    int swing_ = 50;
+    juce::TextButton extraA_, extraB_, extraC_, extraD_;
+    juce::Rectangle<int> extraLabel_;
+
     void commitName()
     {
         if (auto* t = session_.selectedTrack())
@@ -273,6 +376,7 @@ private:
 
     void refresh()
     {
+        refreshExtraButtons();
         auto* t = session_.selectedTrack();
         if (t != nullptr && ! trackName_.hasKeyboardFocus (true))
             trackName_.setText (t->getName(), false);

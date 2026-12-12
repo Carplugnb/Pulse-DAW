@@ -1230,6 +1230,34 @@ inline int runUiTest (const juce::File& outDir)
     }
 
     //==========================================================================
+    // 리전별 편집 (인스펙터): 퀀타이즈 + 스윙, 세기
+    {
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::inspector);
+        pump (100);
+        auto* t = session.tracks()[0];
+        auto* clip = session.createClip (*t, 60.0, 4.0);
+        clip->getSequence().addNote (60, te::BeatPosition::fromBeats (0.03), te::BeatDuration::fromBeats (0.2), 100, 0, nullptr);
+        clip->getSequence().addNote (62, te::BeatPosition::fromBeats (0.28), te::BeatDuration::fromBeats (0.2), 100, 0, nullptr);
+        session.select (t, clip);
+        pump (300);
+        auto& insp = main->inspector();
+        check (insp.extraButton (0).isVisible() && insp.extraButton (0).getHeight() >= 34 && insp.extraButton (0).getButtonText().startsWith ("Q"),
+               "the inspector offers quantize, swing and velocity for the selected MIDI region");
+        insp.quantizeClip();
+        const auto starts = [&] { juce::Array<double> a; for (auto* n : clip->getSequence().getNotes()) a.add (n->getStartBeat().inBeats()); a.sort(); return a; };
+        check (std::abs (starts()[0]) < 1.0e-6 && std::abs (starts()[1] - 0.25) < 1.0e-6, "quantize snaps the region's notes to 1/16");
+        while (insp.swing() != 66)
+            insp.extraButton (1).triggerClick(), pump (20);
+        check (std::abs (starts()[1] - (0.25 + 0.25 * 0.32)) < 1.0e-6, "swing 66% pushes the off-beats later (" + juce::String (starts()[1], 3) + ")");
+        insp.velocityClip (-10);
+        check (clip->getSequence().getNotes()[0]->getVelocity() == 90, "velocity -10 lowers every note in the region");
+        session.deleteClip (*clip);
+        main->showSide (MainComponent::Side::none);
+        pump (50);
+    }
+
+    //==========================================================================
     // 이펙트: 브라우저에서 끌어 트랙에 놓기, 타일을 길게 눌러 메뉴·끌어서 순서 바꾸기
     {
         main->setSize (1280, 800);
