@@ -433,6 +433,7 @@ void MainComponent::timerCallback()
         inputMode_.setEnabled (settings::adaptToInput());
         inputMode_.tick();
         session_.setAutoFreezeEnabled (settings::autoFreeze());
+        checkFirstUseNotices();
         const auto lastTouch = juce::Desktop::getInstance().getMainMouseSource().getLastMouseDownTime();
         const auto idle = (juce::Time::getCurrentTime() - lastTouch).inSeconds();
         if (auto* frozen = session_.autoFreezeTick (idle))
@@ -800,6 +801,37 @@ void MainComponent::placeSpliceSample (const juce::File& f, const PendingDrop& d
     }
     else
         notify (session_.lastImportError());
+}
+
+bool MainComponent::checkFirstUseNotices()
+{
+    if (! firstUseNoticesEnabled_ || overlay_ != nullptr)
+        return false; // 다른 화면을 보고 있으면 기다린다
+    std::vector<notices::Item> fresh;
+    for (auto& item : notices::forSession (session_))
+        if (! notices::seen (item.key) && ! noticesShownThisRun_.contains (item.key))
+            fresh.push_back (item);
+    if (fresh.empty())
+        return false;
+
+    juce::StringArray keys;
+    for (auto& i : fresh)
+        keys.add (i.key);
+    noticesShownThisRun_.addArray (keys);
+
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("악기 라이선스 고지"),
+                                              std::make_unique<notices::NoticePage> (fresh, ui::u8 ("이 기기에서 처음 쓰는 악기예요. 만든 이가 정한 조건을 알려 드려요.")));
+    juce::Component::SafePointer<MainComponent> safe (this);
+    sheet->setAction (ui::u8 ("다시 보지 않기"), [safe, keys]
+    {
+        for (auto& k : keys)
+            notices::markSeen (k);
+        if (safe != nullptr && safe->overlay_ != nullptr)
+            if (auto* s = dynamic_cast<ui::Sheet*> (safe->overlay_.get()))
+                s->close();
+    });
+    showOverlay (std::move (sheet));
+    return true;
 }
 
 void MainComponent::raiseFloating()

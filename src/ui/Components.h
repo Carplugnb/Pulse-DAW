@@ -653,6 +653,8 @@ public:
     int depth() const { return (int) pages_.size(); }
     juce::String title() const { return pages_.empty() ? juce::String() : pages_.back().title; }
     juce::Component* content() const { return pages_.empty() ? nullptr : pages_.back().content.get(); }
+    /** 오른쪽 위 행동 버튼 (시험·단축용). */
+    juce::Button& actionButton() { return action_; }
     bool isCompact() const { return getWidth() < 600; }
 
     /** 시트 판 (화면 안 좌표, 움직임 반영 전). */

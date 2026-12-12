@@ -66,6 +66,11 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
     안드로이드에서는 VitaRM 화면 안의 파일 열기·저장 창은 아직 쓸 수 없다 (모달 창이 없어서)
   - **mda** (Paul Kellett, JUCE 이식 M.I. Hollemans, MIT) — EPiano(로즈), Piano, JX10(아날로그 폴리), DX10(FM).
     가볍고 프리셋이 들어 있다 (8·8·52·32개)
+- **Pulse Orchestra** (내장 악기, sfizz BSD-2): VSCO 2 CE(CC0)·Virtual Playing Orchestra 같은 SFZ 오케스트라 라이브러리로
+  현악·목관·금관을 연주한다. 라이브러리는 앱에 넣지 않고 악기 화면에서 받거나(VSCO, GitHub) zip을 가져온다(VPO·기타 SFZ).
+  주법별 SFZ 파일을 한 악기로 묶어 **노트마다 주법**을 고른다 (Logic의 Articulation Set처럼): 피아노롤에서 노트를 고르고
+  메뉴 막대의 **주법** 단추나 노트 메뉴 → 주법. 새로 찍는 노트와 건반 연주는 지금 고른 주법을 쓰고, 노트 안에 짧은 이름(Stac·Pizz)이 보인다.
+  라이선스 고지는 악기 화면의 '고지'와 `docs/INSTRUMENT_NOTICES.md`
 - **MIDI 녹음** (녹음 단추 · R): 선택한 트랙에 화면 건반·외부 MIDI 건반으로 친 것을 녹음. 녹음 중엔 빨간 리전이 자라며
   노트가 보이고, 멈추면 마디 단위 클립이 된다. 루프를 켜면 돌 때마다 같은 구간에 겹쳐 쌓인다(오버더브). 되돌리기 한 번
 - **가져오기·내보내기** (프로젝트 창, 트랙 + 메뉴): MIDI 파일 가져오기(트랙·채널마다 악기 트랙, 빈 프로젝트면 템포도),
@@ -312,5 +317,8 @@ VitaRM은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들
 배포하지 않고, vital.audio 서비스에 접속하지 않는다. VitaRM이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),
 kissfft(BSD), Lato·Montserrat·Droid Sans Mono 글꼴(OFL/Apache)은 각 라이선스를 따른다.
 타임 스트레치는 Tracktion Engine에 들어 있는 Signalsmith Stretch(MIT)를 쓴다.
+Pulse Orchestra의 SFZ 엔진은 sfizz(BSD-2, `third_party/sfizz`)이고, 같이 들어 있는 Abseil(Apache-2.0), pugixml(MIT),
+dr_libs·stb_vorbis(퍼블릭 도메인/MIT) 등은 각 폴더의 라이선스를 따른다. 오케스트라 샘플 라이브러리는 앱에 들어 있지 않다
+(VSCO 2 CE는 CC0, VPO는 virtualplaying.com의 조건, `docs/INSTRUMENT_NOTICES.md`).
 글꼴 Google Sans Flex와 Pretendard는 SIL Open Font License 1.1이다 (`resources/fonts/OFL-*.txt`).
 Google Sans Flex는 가변 글꼴에서 고정 굵기(Regular·Medium·Display)로 뽑은 것이다.

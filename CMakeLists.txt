@@ -54,7 +54,12 @@ target_sources(PocketDAW PRIVATE
     src/ui/SystemInfo.cpp
     src/ui/SpliceWeb.cpp
     src/ui/SystemColours.cpp
-    src/ui/Theme.cpp)
+    src/ui/Theme.cpp
+    src/engine/Articulations.cpp
+    src/plugins/orchestra/OrchestraLibrary.cpp
+    src/plugins/orchestra/OrchestraInstaller.cpp
+    src/plugins/orchestra/OrchestraProcessor.cpp
+    src/plugins/orchestra/OrchestraEditor.cpp)
 
 # 한글 UI 글꼴 (Pretendard, SIL OFL 1.1)
 juce_add_binary_data(PocketDAWData SOURCES
@@ -244,6 +249,30 @@ set_source_files_properties(${NAM_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-w"
     INCLUDE_DIRECTORIES "${NAM_DIR};${NAM_DIR}/NAM;${NAM_DIR}/Dependencies/nlohmann;${NAM_DIR}/eigen"
     COMPILE_DEFINITIONS "NAM_SAMPLE_FLOAT=1;NAM_ENABLE_A2_FAST=1;EIGEN_MPL2_ONLY=1")
+
+# ---- 내장 악기: Pulse Orchestra의 샘플 엔진 sfizz (SFZ 플레이어, BSD-2) ----
+# 실제로 컴파일하는 파일은 third_party/sfizz/pocketdaw/sources.txt 하나에 적는다 (안드로이드 gen_jucer.py도 같은 목록).
+# simde는 OB-Xf가 가진 같은 버전(0.8.2), tuning-library는 Dexed가 가진 헤더 전용 판을 같이 쓴다.
+set(SFIZZ_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfizz)
+file(STRINGS ${SFIZZ_DIR}/pocketdaw/sources.txt SFIZZ_SOURCE_LIST ENCODING UTF-8 REGEX "^[A-Za-z][A-Za-z0-9_./+-]*$")
+list(TRANSFORM SFIZZ_SOURCE_LIST PREPEND ${SFIZZ_DIR}/)
+target_sources(PocketDAW PRIVATE ${SFIZZ_SOURCE_LIST})
+set(SFIZZ_INCLUDES
+    ${SFIZZ_DIR}/pocketdaw ${SFIZZ_DIR}/src ${SFIZZ_DIR}/src/sfizz ${SFIZZ_DIR}/src/sfizz/utility/spin_mutex
+    ${SFIZZ_DIR}/src/sfizz/utility/bit_array ${SFIZZ_DIR}/external/st_audiofile/src
+    ${SFIZZ_DIR}/external/st_audiofile/thirdparty/stb_vorbis ${SFIZZ_DIR}/libs/dr_libs ${SFIZZ_DIR}/libs/libaiff
+    ${SFIZZ_DIR}/libs/pugixml ${SFIZZ_DIR}/libs/abseil ${SFIZZ_DIR}/external/spline ${SFIZZ_DIR}/external/kiss_fft
+    ${SFIZZ_DIR}/external/cpuid/src ${SFIZZ_DIR}/external/cpuid/platform/src ${SFIZZ_DIR}/external/atomic_queue/include ${SFIZZ_DIR}/external/hiir
+    ${SFIZZ_DIR}/external/jsl/include ${SFIZZ_DIR}/external/threadpool
+    ${OBXF_DIR}/libs/simde ${DEXED_DIR}/libs/tuning-library/include)
+set_source_files_properties(${SFIZZ_SOURCE_LIST} PROPERTIES
+    COMPILE_OPTIONS "-w"
+    INCLUDE_DIRECTORIES "${SFIZZ_INCLUDES}"
+    COMPILE_DEFINITIONS "SFIZZ_MIDI_CC_COUNT=512")
+# sfizz 본체는 원래 빌드처럼 빠른 수학으로 (무한대·NaN 검사는 남김)
+list(FILTER SFIZZ_SOURCE_LIST INCLUDE REGEX "/src/sfizz/")
+set_property(SOURCE ${SFIZZ_SOURCE_LIST} APPEND PROPERTY COMPILE_OPTIONS "-ffast-math;-fno-finite-math-only")
+set_source_files_properties(src/plugins/orchestra/OrchestraProcessor.cpp PROPERTIES INCLUDE_DIRECTORIES "${SFIZZ_DIR}/src")
 
 # ---- 플러그인 브리지 ----
 # PocketDAWBridge: 플러그인을 대신 띄우는 별도 프로세스. 앱 실행 파일 옆에 둔다.

@@ -3,6 +3,8 @@
 #include "TestUtils.h"
 #include "../ui/MainComponent.h"
 #include "../ui/SettingsSheet.h"
+#include "../engine/Articulations.h"
+#include "../plugins/orchestra/OrchestraProcessor.h"
 
 namespace pd
 {
@@ -84,6 +86,7 @@ inline int runUiTest (const juce::File& outDir)
     te::EditItemID dexedTrackId;
     // 시험은 마우스 이벤트로 흉내 내므로, 입력 방식 맞추기는 그 시험에서만 켠다
     settings::setAdaptToInput (false);
+    main->firstUseNoticesEnabled_ = false; // 처음 쓰는 악기 고지는 아래에서 따로 시험한다 (다른 시험 중에 시트가 뜨지 않게)
     main->inputMode().setEnabled (false);
     main->inputMode().finishAnimationForTesting();
     main->setSize (1280, 820);
@@ -238,6 +241,88 @@ inline int runUiTest (const juce::File& outDir)
         main->perform (Action::undo);
         main->perform (Action::undo);
         check (tracks[3]->getClips().size() == before, "undo restores them and the split");
+    }
+
+    //==========================================================================
+    // 주법 (Logic의 Articulation): 노트를 고르고 주법 단추·메뉴로 정한다
+    {
+        const auto lib = test::freshFolder ("ui-orchestra");
+        test::writeSineWav (lib.getChildFile ("tone.wav"), 0.5, 262.0);
+        for (auto* name : { "UiStrSus.sfz", "UiStrStac.sfz", "UiStrPizz.sfz" })
+            lib.getChildFile (name).replaceWithText ("<region> sample=tone.wav pitch_keycenter=60\n");
+        const auto scanned = orchestra::Library::scanFolder (lib, "user");
+
+        auto* t = session.addBuiltInTrack ("orchestra");
+        auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
+        auto* wrapped = inst != nullptr ? dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (inst)->getAudioPluginInstance()) : nullptr;
+        auto* orch = wrapped != nullptr ? dynamic_cast<orchestra::OrchestraProcessor*> (&wrapped->inner()) : nullptr;
+        if (check (orch != nullptr && scanned.size() == 1, "orchestra track for the articulation test"))
+        {
+            orch->loadInstrumentDirect (scanned[0]);
+            orch->waitUntilLoaded (20000);
+            auto* clip = session.createClip (*t, 0.0, 4.0);
+            for (int i = 0; i < 3; ++i)
+                clip->getSequence().addNote (60 + i * 2, beatPos (i * 1.0), beatLen (0.5), 100, 0, nullptr);
+            session.select (t, clip);
+            pump (80);
+            editor.refreshArticulations();
+            pump (30);
+            check (editor.articulationButton().isVisible() && editor.articulationButton().getButtonText() == juce::String::fromUTF8 ("서스테인"),
+                   "the articulation button shows when the instrument has articulations (" + editor.articulationButton().getButtonText() + ")");
+
+            focusEditor();
+            main->perform (Action::selectAll);
+            check (roll.selectedNotes().size() == 3 && roll.commonArticulation (roll.selectedNotes()) == 0, "notes start without an articulation");
+            roll.setSelectionArticulation (3); // 피치카토
+            bool allPizz = true;
+            for (auto* n : clip->getSequence().getNotes())
+                allPizz = allPizz && articulations::get (*n) == 3;
+            editor.refreshArticulations();
+            check (allPizz && editor.articulationButton().getButtonText() == juce::String::fromUTF8 ("피치카토"),
+                   "selected notes get the chosen articulation and the button shows it");
+            main->perform (Action::undo);
+            check (articulations::get (*clip->getSequence().getNotes()[0]) == 0, "undo clears the articulation in one step");
+            main->perform (Action::redo);
+
+            orch->setCurrentArticulation (1); // 스타카토
+            focusEditor();
+            main->perform (Action::selectAll); // 되돌리기가 선택을 비운다
+            main->perform (Action::duplicateSelection);
+            int pizzCopies = 0;
+            for (auto* n : clip->getSequence().getNotes())
+                pizzCopies += articulations::get (*n) == 3 ? 1 : 0;
+            check (pizzCopies == 6, "duplicated notes keep their articulation (" + juce::String (pizzCopies) + " of " + juce::String (clip->getSequence().getNumNotes()) + " notes, selected " + juce::String ((int) roll.selectedNotes().size()) + ")");
+
+            editor.modeButton (PianoRoll::Mode::pencil).setToggleState (true, juce::sendNotificationSync);
+            roll.showPitchRange (50, 80);
+            const auto beforeNotes = clip->getSequence().getNumNotes();
+            tap (roll.pointer(), roll.pointFor (3.6, 72), K::touch);
+            te::MidiNote* added = nullptr;
+            for (auto* n : clip->getSequence().getNotes())
+                if (n->getNoteNumber() == 72)
+                    added = n;
+            check (clip->getSequence().getNumNotes() == beforeNotes + 1 && added != nullptr && articulations::get (*added) == 2,
+                   "a new note gets the current articulation (staccato)");
+            editor.modeButton (PianoRoll::Mode::trim).setToggleState (true, juce::sendNotificationSync);
+            roll.showPitchRange (56, 76);
+            snapshot ("articulations-piano-roll");
+
+            // Pulse Orchestra 자체 화면
+            if (auto ed = wrapped->createInnerEditor())
+            {
+                ed->setSize (720, 440);
+                pump (30);
+                const auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+                juce::FileOutputStream out (outDir.getChildFile ("orchestra-editor.png"));
+                out.setPosition (0);
+                out.truncate();
+                juce::PNGImageFormat().writeImageToStream (image, out);
+            }
+        }
+        if (t != nullptr)
+            session.deleteTrack (*t);
+        session.undoManager().clearUndoHistory();
+        pump (50);
     }
 
     //==========================================================================
@@ -863,6 +948,16 @@ inline int runUiTest (const juce::File& outDir)
                 exportPage->whatControl().setSelected (2, juce::sendNotification);
                 const auto o = exportPage->options();
                 check (o.format == Session::ExportOptions::Format::ogg && exportPage->stems(), "export page builds the options");
+                // 이 곡에 쓰인 악기 고지 (데모 곡의 Dexed 등)
+                const auto& used = exportPage->usedInstruments();
+                check (! used.empty() && exportPage->noticeButton().isVisible(),
+                       "the export page lists the instruments this song uses with their licences (" + juce::String ((int) used.size()) + ")");
+                exportPage->noticeButton().triggerClick();
+                pump (50);
+                auto* noticePage = dynamic_cast<notices::NoticePage*> (projectsSheet->content());
+                check (noticePage != nullptr && noticePage->text().contains (used.front().licence), "'고지 보기' opens the notices");
+                projectsSheet->back();
+                pump (50);
                 snapshot ("38-export-page");
                 projectsSheet->back();
                 pump (50);
@@ -1121,6 +1216,32 @@ inline int runUiTest (const juce::File& outDir)
         main->showSide (MainComponent::Side::none);
         main->snackbar().setVisible (false);
         pump (50);
+    }
+
+    //==========================================================================
+    // 처음 쓰는 악기 고지: 한 번 뜨고, '다시 보지 않기'면 다음에도 안 뜬다
+    {
+        main->setSize (1280, 800);
+        pump (50);
+        main->firstUseNoticesEnabled_ = true;
+        main->noticesShownThisRun_.clear();
+        for (auto& item : notices::forSession (session))
+            settings::setFlag ("notice." + item.key, false);
+        check (main->checkFirstUseNotices() && main->overlay() != nullptr, "the first time an instrument is used its licence notice shows");
+        if (auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay()))
+        {
+            auto* page = dynamic_cast<notices::NoticePage*> (sheet->content());
+            check (page != nullptr && page->text().contains ("GPLv3"), "the notice names the licence");
+            snapshot ("49-instrument-notice");
+            check (sheet->actionButton().isVisible(), "the notice sheet offers '다시 보지 않기'");
+            sheet->actionButton().triggerClick();
+            pump (400);
+        }
+        bool allSeen = true;
+        for (auto& item : notices::forSession (session))
+            allSeen = allSeen && notices::seen (item.key);
+        check (allSeen && main->overlay() == nullptr && ! main->checkFirstUseNotices(), "'다시 보지 않기' keeps it from showing again");
+        main->firstUseNoticesEnabled_ = false;
     }
 
     //==========================================================================

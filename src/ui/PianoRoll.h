@@ -5,6 +5,7 @@
 #include "../engine/Session.h"
 #include "../input/Actions.h"
 #include "../input/PointerInput.h"
+#include "../plugins/ArticulationSource.h"
 
 namespace pd
 {
@@ -51,6 +52,13 @@ public:
     void setSnapEnabled (bool on) { snapOn_ = on; }
     bool snapEnabled() const { return snapOn_; }
     void quantizeSelection();
+
+    /** 주법: 고른 노트에 번호를 붙인다 (1부터, 0 = 정하지 않음). 되돌리기 한 번. */
+    void setSelectionArticulation (int articulation);
+    /** 노트들이 같은 주법이면 그 번호, 섞였으면 -1. */
+    int commonArticulation (const std::set<te::MidiNote*>&) const;
+    /** 지금 클립 트랙의 악기가 주법을 내놓으면 그것 (Pulse Orchestra 등). */
+    ArticulationSource* articulationSource() const;
 
     /** 이 음역이 세로로 꽉 차게 보이도록 확대·이동한다. */
     void showPitchRange (int lowPitch, int highPitch)
