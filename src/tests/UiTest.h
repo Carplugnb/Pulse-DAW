@@ -2438,6 +2438,41 @@ inline int runUiTest (const juce::File& outDir)
         check (arr.mode() == ArrangeView::Mode::trim && ! area.automationParamButton().isVisible(), "back to trim hides the automation chip");
     }
 
+    // 마커: 곡의 자리에 이름을 붙이고, 깃발을 톡하면 그 자리로 간다
+    {
+        main->setSize (1280, 820);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        auto& arr = main->arrange();
+        arr.pointer().wheel (arr.getLocalBounds().getCentre().toFloat(), {}, 20.0f, 20.0f);
+        pump (50);
+        check (session.markers().empty() && ! session.seekToMarker (1), "a new project has no markers");
+        const auto chorus = session.addMarker (8.0, "Chorus");
+        const auto intro = session.addMarker (0.0, "Intro");
+        const auto all = session.markers();
+        check (all.size() == 2 && chorus == 0 && intro == 0 && all[0].name == "Intro" && all[1].name == "Chorus" && std::abs (all[1].beat - 8.0) < 1.0e-9,
+               "markers are listed in song order");
+        pump (60);
+        const auto flag = arr.markerBounds (1);
+        check (flag.getWidth() > 20.0f && flag.getY() < 20.0f && std::abs (flag.getX() - arr.pointFor (8.0, 0).x) < 1.5f, "a marker shows as a flag on the ruler at its bar");
+        session.seek (2.0);
+        tap (arr.pointer(), flag.getCentre(), K::touch);
+        check (std::abs (session.positionBeats() - 8.0) < 0.01, "tapping a marker flag jumps there");
+        check (session.seekToMarker (-1) && std::abs (session.positionBeats()) < 0.01 && session.seekToMarker (1) && std::abs (session.positionBeats() - 8.0) < 0.01,
+               "previous / next marker moves the playhead between them");
+        session.renameMarker (1, "Hook");
+        session.moveMarker (1, 12.0);
+        check (session.markers()[1].name == "Hook" && std::abs (session.markers()[1].beat - 12.0) < 1.0e-9, "markers can be renamed and moved");
+        snapshot ("markers");
+        session.undoManager().undo();
+        check (std::abs (session.markers()[1].beat - 8.0) < 1.0e-9, "moving a marker can be undone");
+        session.removeMarker (0);
+        session.removeMarker (0);
+        check (session.markers().empty(), "markers can be removed");
+        session.seek (0.0);
+    }
+
     // 낮은 화면 (폴드 커버 968x414, 가로 전용): 새 화면들이 들어가고 손가락이 닿는 크기를 지키는지
     {
         main->setSize (968, 414);

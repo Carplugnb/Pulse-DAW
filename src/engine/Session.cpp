@@ -1120,6 +1120,100 @@ void Session::setVolumeDb (te::AudioTrack& t, float db, bool startTransaction)
 }
 
 //==============================================================================
+static const juce::Identifier markersId { "PDMARKERS" }, markerId { "PDMARKER" }, markerBeatId { "beat" }, markerNameId { "name" };
+
+/** 박 순서로 늘어놓은 마커 노드들 (저장은 넣은 순서 그대로) */
+static std::vector<juce::ValueTree> sortedMarkers (const juce::ValueTree& editState)
+{
+    std::vector<juce::ValueTree> out;
+    const auto list = editState.getChildWithName (markersId);
+    for (int i = 0; i < list.getNumChildren(); ++i)
+        out.push_back (list.getChild (i));
+    std::stable_sort (out.begin(), out.end(), [] (const juce::ValueTree& a, const juce::ValueTree& b)
+                      { return (double) a[markerBeatId] < (double) b[markerBeatId]; });
+    return out;
+}
+
+std::vector<Session::Marker> Session::markers() const
+{
+    std::vector<Marker> out;
+    for (auto& v : sortedMarkers (edit_->state))
+        out.push_back ({ (double) v[markerBeatId], v[markerNameId].toString() });
+    return out;
+}
+
+int Session::addMarker (double beat, const juce::String& name)
+{
+    newTransaction ("Add marker");
+    auto* um = &undoManager();
+    auto list = edit_->state.getOrCreateChildWithName (markersId, um);
+    juce::ValueTree v (markerId);
+    const auto at = juce::jmax (0.0, beat);
+    v.setProperty (markerBeatId, at, nullptr);
+    v.setProperty (markerNameId, name.isNotEmpty() ? name : juce::String::fromUTF8 ("마커 ") + juce::String (list.getNumChildren() + 1), nullptr);
+    list.addChild (v, -1, um);
+    edit_->markAsChanged();
+    const auto sorted = sortedMarkers (edit_->state);
+    for (int i = 0; i < (int) sorted.size(); ++i)
+        if (sorted[(size_t) i] == v)
+            return i;
+    return -1;
+}
+
+void Session::renameMarker (int index, const juce::String& name)
+{
+    auto sorted = sortedMarkers (edit_->state);
+    if (! juce::isPositiveAndBelow (index, (int) sorted.size()) || name.trim().isEmpty())
+        return;
+    newTransaction ("Rename marker");
+    sorted[(size_t) index].setProperty (markerNameId, name.trim(), &undoManager());
+    edit_->markAsChanged();
+}
+
+void Session::moveMarker (int index, double beat)
+{
+    auto sorted = sortedMarkers (edit_->state);
+    if (! juce::isPositiveAndBelow (index, (int) sorted.size()))
+        return;
+    newTransaction ("Move marker");
+    sorted[(size_t) index].setProperty (markerBeatId, juce::jmax (0.0, beat), &undoManager());
+    edit_->markAsChanged();
+}
+
+void Session::removeMarker (int index)
+{
+    auto sorted = sortedMarkers (edit_->state);
+    if (! juce::isPositiveAndBelow (index, (int) sorted.size()))
+        return;
+    newTransaction ("Remove marker");
+    edit_->state.getChildWithName (markersId).removeChild (sorted[(size_t) index], &undoManager());
+    edit_->markAsChanged();
+}
+
+bool Session::seekToMarker (int direction)
+{
+    const auto now = positionBeats();
+    const auto all = markers();
+    if (direction > 0)
+    {
+        for (auto& m : all)
+            if (m.beat > now + 0.01)
+            {
+                seek (m.beat);
+                return true;
+            }
+        return false;
+    }
+    for (auto it = all.rbegin(); it != all.rend(); ++it)
+        if (it->beat < now - 0.01)
+        {
+            seek (it->beat);
+            return true;
+        }
+    return false;
+}
+
+//==============================================================================
 double Session::clipFadeInBeats (te::Clip& c) const
 {
     if (auto* audio = dynamic_cast<te::AudioClipBase*> (&c))
