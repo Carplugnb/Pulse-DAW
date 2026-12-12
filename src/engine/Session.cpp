@@ -1052,6 +1052,67 @@ void Session::setVolumeDb (te::AudioTrack& t, float db, bool startTransaction)
 }
 
 //==============================================================================
+double Session::clipFadeInBeats (te::Clip& c) const
+{
+    if (auto* audio = dynamic_cast<te::AudioClipBase*> (&c))
+    {
+        const auto start = c.getPosition().getStart();
+        return (edit_->tempoSequence.toBeats (start + audio->getFadeIn()) - edit_->tempoSequence.toBeats (start)).inBeats();
+    }
+    return 0.0;
+}
+
+double Session::clipFadeOutBeats (te::Clip& c) const
+{
+    if (auto* audio = dynamic_cast<te::AudioClipBase*> (&c))
+    {
+        const auto end = c.getPosition().getEnd();
+        return (edit_->tempoSequence.toBeats (end) - edit_->tempoSequence.toBeats (end - audio->getFadeOut())).inBeats();
+    }
+    return 0.0;
+}
+
+void Session::setClipFades (te::Clip& c, double fadeInBeats, double fadeOutBeats, bool startTransaction)
+{
+    auto* audio = dynamic_cast<te::AudioClipBase*> (&c);
+    if (audio == nullptr)
+        return;
+
+    if (startTransaction)
+        newTransaction ("Fade");
+
+    const auto length = clipLengthBeats (c);
+    auto in = fadeInBeats < 0.0 ? clipFadeInBeats (c) : juce::jlimit (0.0, length, fadeInBeats);
+    auto out = fadeOutBeats < 0.0 ? clipFadeOutBeats (c) : juce::jlimit (0.0, length, fadeOutBeats);
+    // 둘이 겹치면 지금 고치는 쪽을 살리고 반대쪽을 줄인다
+    if (in + out > length)
+    {
+        if (fadeInBeats >= 0.0 && fadeOutBeats < 0.0)
+            out = length - in;
+        else
+            in = length - out;
+    }
+
+    const auto pos = c.getPosition();
+    auto& ts = edit_->tempoSequence;
+    const auto startBeat = ts.toBeats (pos.getStart()), endBeat = ts.toBeats (pos.getEnd());
+    // 줄어드는 쪽을 먼저 넣는다 (Tracktion 이 둘의 합이 길이를 넘지 않게 스스로 자르므로)
+    const auto fadeIn = ts.toTime (startBeat + te::BeatDuration::fromBeats (in)) - pos.getStart();
+    const auto fadeOut = pos.getEnd() - ts.toTime (endBeat - te::BeatDuration::fromBeats (out));
+    if (fadeOut < audio->getFadeOut())
+    {
+        audio->setFadeOut (fadeOut);
+        audio->setFadeIn (fadeIn);
+    }
+    else
+    {
+        audio->setFadeIn (fadeIn);
+        audio->setFadeOut (fadeOut);
+    }
+    edit_->markAsChanged();
+}
+
+//==============================================================================
 static const juce::Identifier busId { "pdBus" };
 static constexpr int reverbBusNumber = 0;
 

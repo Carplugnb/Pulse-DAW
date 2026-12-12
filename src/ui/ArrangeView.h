@@ -155,7 +155,7 @@ public:
     void paintOverChildren (juce::Graphics&) override;
 
 private:
-    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan, autoPoint, autoPending };
+    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan, autoPoint, autoPending, fadeIn, fadeOut };
 
     struct Hit
     {
@@ -190,6 +190,16 @@ private:
     float beatToX (double beat) const { return lanesLeft() + (float) ((beat - scrollBeats_) * pixelsPerBeat_); }
     double xToBeat (float x) const { return scrollBeats_ + (x - lanesLeft()) / pixelsPerBeat_; }
     juce::String pendingAdd_;
+
+    // ---- 페이드 손잡이 (고른 오디오 리전의 위쪽 두 모서리) ----
+    /** 0 없음 · 1 페이드 인 손잡이 · 2 페이드 아웃 손잡이 */
+    int fadeHandleAt (te::Clip&, int trackIndex, juce::Point<float>, PointerKind) const;
+    bool fadeMovedOnce_ = false;
+    double fadeStartBeats_ = 0.0;
+public:
+    /** 페이드 손잡이의 화면 자리 (시험용). which: 1 인 · 2 아웃 */
+    juce::Point<float> fadeHandlePosition (te::Clip&, int trackIndex, int which) const;
+private:
 
     // ---- 오토메이션 ----
     Session::AutoParam autoParam_ = Session::AutoParam::volume;

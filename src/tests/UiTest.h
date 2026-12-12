@@ -2069,6 +2069,55 @@ inline int runUiTest (const juce::File& outDir)
                "Hangul falls back to Pretendard (" + (hangul.getTypefacePtr() != nullptr ? hangul.getTypefacePtr()->getName() : juce::String ("none")) + ")");
     }
 
+    // 페이드: 고른 오디오 리전의 위쪽 모서리 손잡이를 안쪽으로 끌면 페이드 인·아웃이 생긴다
+    {
+        main->setSize (1280, 820);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        juce::MemoryBlock wavData;
+        {
+            juce::WavAudioFormat fmt;
+            std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::MemoryOutputStream> (wavData, false);
+            auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (1, 44100 * 4);
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                b.setSample (0, i, 0.4f * std::sin (juce::MathConstants<float>::twoPi * 220.0f * (float) i / 44100.0f));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::MemoryInputStream in (wavData.getData(), wavData.getSize(), false);
+        auto* clip = session.importAudio (in, "fade-test.wav", 0.0);
+        auto& arr = main->arrange();
+        if (check (clip != nullptr, "audio clip for the fade test"))
+        {
+            arr.trackAdded();
+            pump (200);
+            const auto index = session.tracks().indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
+            session.select (session.tracks()[index], clip);
+            pump (100);
+            const auto length = session.clipLengthBeats (*clip);
+            const auto inHandle = arr.fadeHandlePosition (*clip, index, 1);
+            dragPath (arr.pointer(), inHandle, inHandle.translated ((float) (2.0 * arr.pixelsPerBeat()), 0.0f), K::touch);
+            check (std::abs (session.clipFadeInBeats (*clip) - 2.0) < 0.3, "dragging the left handle inwards makes a fade-in ("
+                       + juce::String (session.clipFadeInBeats (*clip), 2) + " beats)");
+            const auto outHandle = arr.fadeHandlePosition (*clip, index, 2);
+            dragPath (arr.pointer(), outHandle, outHandle.translated ((float) (-1.0 * arr.pixelsPerBeat()), 0.0f), K::mouse);
+            check (std::abs (session.clipFadeOutBeats (*clip) - 1.0) < 0.3 && std::abs (session.clipLengthBeats (*clip) - length) < 1.0e-6,
+                   "dragging the right handle makes a fade-out without resizing the region (" + juce::String (session.clipFadeOutBeats (*clip), 2)
+                       + " beats, length " + juce::String (session.clipLengthBeats (*clip), 2) + " vs " + juce::String (length, 2) + ")");
+            snapshot ("audio-fades");
+            // 손잡이 밖(리전 가운데)을 끌면 평소처럼 리전이 움직인다
+            const auto startBefore = session.clipStartBeat (*clip);
+            const auto middle = arr.pointFor (startBefore + length * 0.5, index).translated (0.0f, 12.0f);
+            dragPath (arr.pointer(), middle, middle.translated ((float) (4.0 * arr.pixelsPerBeat()), 0.0f), K::mouse);
+            check (session.clipStartBeat (*clip) > startBefore + 1.0, "dragging the body still moves the region");
+            session.deleteTrack (*session.tracks()[index]);
+            pump (150);
+        }
+        arr.pointer().wheel (arr.getLocalBounds().getCentre().toFloat(), {}, 20.0f, 20.0f);
+        pump (50);
+    }
+
     // 리버브 센드: 인스펙터의 리버브 슬라이더로 보내고, 버스 트랙은 트랙 목록에 안 보인다
     {
         main->setSize (1280, 820);
