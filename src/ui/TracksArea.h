@@ -22,11 +22,26 @@ public:
         add_.onClick = [this] { arrange_.showAddTrackMenu(); };
         add_.setTooltip (juce::String::fromUTF8 ("트랙 추가"));
 
-        for (auto* b : { &trim_, &split_ })
+        for (auto* b : { &trim_, &split_, &auto_ })
             addAndMakeVisible (*b);
+        auto_.onClick = [this]
+        {
+            if (auto_.getToggleState())
+                arrange_.setMode (ArrangeView::Mode::automation);
+            resized();
+        };
+        // 오토메이션일 때만 보이는 칩: 무엇을 그릴지 (음량 ↔ 팬)
+        addChildComponent (autoParam_);
+        autoParam_.setTooltip (juce::String::fromUTF8 ("오토메이션 대상: 누르면 음량 ↔ 팬"));
+        autoParam_.onClick = [this]
+        {
+            const auto pan = arrange_.automationParam() == Session::AutoParam::volume;
+            arrange_.setAutomationParam (pan ? Session::AutoParam::pan : Session::AutoParam::volume);
+            autoParam_.setButtonText (juce::String::fromUTF8 (pan ? "팬" : "음량"));
+        };
         trim_.setToggleState (true, juce::dontSendNotification);
-        trim_.onClick = [this] { if (trim_.getToggleState()) arrange_.setMode (ArrangeView::Mode::trim); };
-        split_.onClick = [this] { if (split_.getToggleState()) arrange_.setMode (ArrangeView::Mode::split); };
+        trim_.onClick = [this] { if (trim_.getToggleState()) arrange_.setMode (ArrangeView::Mode::trim); resized(); };
+        split_.onClick = [this] { if (split_.getToggleState()) arrange_.setMode (ArrangeView::Mode::split); resized(); };
 
         for (auto* b : { &select_, &copy_ })
         {
@@ -51,6 +66,8 @@ public:
     ArrangeView& arrange() { return arrange_; }
     ModeButton& trimButton() { return trim_; }
     ModeButton& splitButton() { return split_; }
+    ModeButton& automationButton() { return auto_; }
+    juce::TextButton& automationParamButton() { return autoParam_; }
     ModifierButton& selectButton() { return select_; }
     ModifierButton& copyButton() { return copy_; }
 
@@ -77,13 +94,14 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        const auto toolButtons = { (juce::Component*) &add_, (juce::Component*) &trim_, (juce::Component*) &split_,
+        const auto toolButtons = { (juce::Component*) &add_, (juce::Component*) &trim_, (juce::Component*) &split_, (juce::Component*) &auto_,
                                    (juce::Component*) &select_, (juce::Component*) &copy_, (juce::Component*) &snap_, (juce::Component*) &fold_ };
         strip_.setVisible (toolsFolded_);
         if (toolsFolded_)
         {
             for (auto* c : toolButtons)
                 c->setVisible (false);
+            autoParam_.setVisible (false);
             strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
             arrange_.setBounds (r);
             return;
@@ -100,9 +118,14 @@ public:
         const auto toolW = juce::jmax (theme::size::control + 8, bar.getHeight() + 10);
         place (add_, bar.getHeight() + 6, 12);
         place (trim_, toolW);
-        place (split_, toolW, 12);
+        place (split_, toolW);
+        place (auto_, toolW, 12);
         place (select_, toolW);
         place (copy_, toolW, 12);
+        const auto inAuto = arrange_.mode() == ArrangeView::Mode::automation;
+        autoParam_.setVisible (inAuto && bar.getWidth() >= 150);
+        if (autoParam_.isVisible())
+            place (autoParam_, 64, 12);
         snap_.setVisible (bar.getWidth() >= 76);
         if (snap_.isVisible())
             snap_.setBounds (bar.removeFromRight (juce::jmin (96, bar.getWidth())));
@@ -118,7 +141,9 @@ private:
     bool toolsFolded_ = false;
     IconButton add_ { "Add track", icons::Kind::plus };
     ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 클립 선택·이동·길이 조절"), 3001, icons::Kind::trimTool },
-               split_ { "Split", juce::String::fromUTF8 ("Split: 클립을 누른 자리에서 자르기"), 3001, icons::Kind::splitTool };
+               split_ { "Split", juce::String::fromUTF8 ("Split: 클립을 누른 자리에서 자르기"), 3001, icons::Kind::splitTool },
+               auto_ { "Auto", juce::String::fromUTF8 ("오토메이션: 빈 곳을 톡 = 점 찍기 · 점을 끌어 옮기기 · 길게 누르거나 두 번 톡 = 지우기"), 3001, icons::Kind::automationTool };
+    juce::TextButton autoParam_ { juce::String::fromUTF8 ("음량") };
     ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 클립 여러 개 고르기 (Shift)"), icons::Kind::selectMod },
                    copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)"), icons::Kind::copyMod };
     SnapButton snap_ { { { "Auto", 0.0 }, { "Bar", 4.0 }, { "Beat", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 } }, 0 };

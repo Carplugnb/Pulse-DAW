@@ -163,6 +163,21 @@ public:
     float volumeDb (te::AudioTrack&) const;
     float pan (te::AudioTrack&) const;
 
+    // ---- 오토메이션 (트랙 음량·팬이 곡을 따라 움직이게) ----
+    enum class AutoParam { volume, pan };
+    struct AutoPoint { double beat = 0.0; float value = 0.0f; }; // value 는 0..1 (음량: 페이더 위치, 팬: 0 왼쪽 · 0.5 가운데 · 1 오른쪽)
+    std::vector<AutoPoint> automation (te::AudioTrack&, AutoParam) const;
+    /** 점을 넣고 그 번호를 돌려준다. 첫 점을 넣을 때는 지금 값으로 시작한다 (넣자마자 소리가 튀지 않게). */
+    int addAutomationPoint (te::AudioTrack&, AutoParam, double beat, float value01, bool startTransaction = true);
+    /** 점을 옮기고 새 번호를 돌려준다 (이웃 점을 넘어가지 않는다). */
+    int moveAutomationPoint (te::AudioTrack&, AutoParam, int index, double beat, float value01, bool startTransaction);
+    void removeAutomationPoint (te::AudioTrack&, AutoParam, int index);
+    void clearAutomation (te::AudioTrack&, AutoParam);
+    /** 그 박에서의 값 0..1 (점이 없으면 지금 페이더·팬 값). */
+    float automationValueAt (te::AudioTrack&, AutoParam, double beat) const;
+    /** 값 0..1 을 사람이 읽는 글자로 ("-6.0 dB", "L30"). */
+    juce::String automationText (te::AudioTrack&, AutoParam, float value01) const;
+
     //==============================================================================
     // 플러그인 (트랙 신호 순서: 악기 → 이펙트들 → 볼륨·팬 → 미터)
     te::Plugin* instrumentOf (te::AudioTrack&) const;
@@ -383,6 +398,7 @@ private:
     juce::File uniqueProjectFile (const juce::String& baseName) const;
     void notifySelection();
     void newTransaction (const char* name);
+    te::AutomatableParameter* autoParam (te::AudioTrack&, AutoParam) const;
     void removeInstruments (te::AudioTrack&);
     te::Plugin::Ptr createExternal (const juce::PluginDescription&);
     juce::String lastPluginError_, lastImportError_;

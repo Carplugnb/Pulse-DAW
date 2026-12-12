@@ -1049,6 +1049,135 @@ void Session::setVolumeDb (te::AudioTrack& t, float db, bool startTransaction)
         vp->setVolumeDb (db);
 }
 
+//==============================================================================
+te::AutomatableParameter* Session::autoParam (te::AudioTrack& t, AutoParam which) const
+{
+    if (auto* vp = t.getVolumePlugin())
+        return which == AutoParam::volume ? vp->volParam.get() : vp->panParam.get();
+    return nullptr;
+}
+
+std::vector<Session::AutoPoint> Session::automation (te::AudioTrack& t, AutoParam which) const
+{
+    std::vector<AutoPoint> out;
+    if (auto* p = autoParam (t, which))
+    {
+        auto& curve = p->getCurve();
+        for (int i = 0; i < curve.getNumPoints(); ++i)
+            out.push_back ({ te::toBeats (curve.getPointPosition (i), edit_->tempoSequence).inBeats(),
+                             p->valueRange.convertTo0to1 (curve.getPointValue (i)) });
+    }
+    return out;
+}
+
+int Session::addAutomationPoint (te::AudioTrack& t, AutoParam which, double beat, float value01, bool startTransaction)
+{
+    auto* p = autoParam (t, which);
+    if (p == nullptr)
+        return -1;
+
+    if (startTransaction)
+        newTransaction ("Automation point");
+
+    auto& curve = p->getCurve();
+    auto* um = &undoManager();
+    const auto value = p->valueRange.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, value01));
+    const auto pos = te::EditPosition (te::BeatPosition::fromBeats (juce::jmax (0.0, beat)));
+
+    // 첫 점: 곡 처음에 지금 값으로 닻을 하나 놓는다. 안 그러면 점 하나만으로 곡 전체가 그 값이 된다.
+    if (curve.getNumPoints() == 0 && beat > 1.0e-6)
+        curve.addPoint (te::EditPosition (te::BeatPosition::fromBeats (0.0)), p->getCurrentValue(), 0.0f, um);
+
+    const auto index = curve.addPoint (pos, value, 0.0f, um);
+    p->updateStream();
+    edit_->markAsChanged();
+    return index;
+}
+
+int Session::moveAutomationPoint (te::AudioTrack& t, AutoParam which, int index, double beat, float value01, bool startTransaction)
+{
+    auto* p = autoParam (t, which);
+    if (p == nullptr || ! juce::isPositiveAndBelow (index, p->getCurve().getNumPoints()))
+        return -1;
+
+    if (startTransaction)
+        newTransaction ("Move automation point");
+
+    auto& curve = p->getCurve();
+    // 이웃 점 사이에서만 움직인다 (순서가 바뀌지 않게)
+    const auto beatOf = [&] (int i) { return te::toBeats (curve.getPointPosition (i), edit_->tempoSequence).inBeats(); };
+    const auto lo = index > 0 ? beatOf (index - 1) : 0.0;
+    const auto hi = index + 1 < curve.getNumPoints() ? beatOf (index + 1) : 1.0e9;
+    const auto b = juce::jlimit (lo, juce::jmax (lo, hi), beat);
+    const auto value = p->valueRange.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, value01));
+    const auto moved = curve.movePoint (index, te::EditPosition (te::BeatPosition::fromBeats (b)), value, p->getValueRange(), false, &undoManager());
+    p->updateStream();
+    edit_->markAsChanged();
+    return moved;
+}
+
+void Session::removeAutomationPoint (te::AudioTrack& t, AutoParam which, int index)
+{
+    auto* p = autoParam (t, which);
+    if (p == nullptr || ! juce::isPositiveAndBelow (index, p->getCurve().getNumPoints()))
+        return;
+
+    newTransaction ("Remove automation point");
+    p->getCurve().removePoint (index, &undoManager());
+    p->updateStream();
+    edit_->markAsChanged();
+}
+
+void Session::clearAutomation (te::AudioTrack& t, AutoParam which)
+{
+    auto* p = autoParam (t, which);
+    if (p == nullptr || p->getCurve().getNumPoints() == 0)
+        return;
+
+    newTransaction ("Clear automation");
+    p->getCurve().clear (&undoManager());
+    p->updateStream();
+    edit_->markAsChanged();
+}
+
+float Session::automationValueAt (te::AudioTrack& t, AutoParam which, double beat) const
+{
+    auto* p = autoParam (t, which);
+    if (p == nullptr)
+        return 0.0f;
+
+    // 점 사이는 직선으로 잇는다. (Tracktion 의 getValueAt 은 곡선의 시간 단위로 바꾸지 않고 숫자를 그대로 써서,
+    // 박으로 물으면 틀린 값을 준다. 여기서 박 기준으로 직접 계산한다.)
+    const auto points = automation (t, which);
+    if (points.empty())
+        return p->valueRange.convertTo0to1 (p->getCurrentValue());
+    if (beat <= points.front().beat)
+        return points.front().value;
+    for (size_t i = 1; i < points.size(); ++i)
+        if (beat <= points[i].beat)
+        {
+            const auto span = points[i].beat - points[i - 1].beat;
+            const auto alpha = span > 1.0e-9 ? (float) ((beat - points[i - 1].beat) / span) : 1.0f;
+            return points[i - 1].value + alpha * (points[i].value - points[i - 1].value);
+        }
+    return points.back().value;
+}
+
+juce::String Session::automationText (te::AudioTrack& t, AutoParam which, float value01) const
+{
+    auto* p = autoParam (t, which);
+    if (p == nullptr)
+        return {};
+    const auto v = p->valueRange.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, value01));
+    if (which == AutoParam::volume)
+    {
+        const auto db = te::volumeFaderPositionToDB (v);
+        return db <= -99.0f ? juce::String ("-inf dB") : juce::String (db, 1) + " dB";
+    }
+    const auto pct = juce::roundToInt (v * 100.0f);
+    return pct == 0 ? juce::String ("C") : (pct < 0 ? "L" + juce::String (-pct) : "R" + juce::String (pct));
+}
+
 void Session::setPan (te::AudioTrack& t, float p, bool startTransaction)
 {
     if (startTransaction)
