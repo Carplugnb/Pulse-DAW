@@ -1963,6 +1963,14 @@ inline int runSelfTest()
                     }
                 }
 
+                // 시험용 런타임으로 찾은 플러그인은 목록에서 다시 뺀다 (목록은 기기에 저장되므로, 남겨 두면
+                // 런타임이 사라진 뒤에도 브라우저에 떠서 열 수 없는 항목이 된다)
+                {
+                    auto& known = session.engine().getPluginManager().knownPluginList;
+                    for (auto& type : known.getTypes())
+                        if (type.fileOrIdentifier.startsWith ("bridge:test-manifest|"))
+                            known.removeType (type);
+                }
                 ::unsetenv ("POCKETDAW_RUNTIMES");
                 runtimes.deleteRecursively();
                 session.setLoopRange (0.0, 16.0);

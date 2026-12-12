@@ -871,6 +871,13 @@ inline int runUiTest (const juce::File& outDir)
             const auto runtime = bridge::findRuntime ("native");
             if (vst.exists() && runtime && runtime->isAvailable())
             {
+                // 예전 실행이 남긴 다른 런타임의 같은 플러그인은 지우고 시작한다 (기기에 저장된 목록)
+                {
+                    auto& known = session.engine().getPluginManager().knownPluginList;
+                    for (auto& type : known.getTypes())
+                        if (type.fileOrIdentifier.startsWith ("bridge:") && ! type.fileOrIdentifier.startsWith ("bridge:native|"))
+                            known.removeType (type);
+                }
                 browser.showInstruments (true);
                 const auto result = browser.scanNow (*runtime, vst.getParentDirectory());
                 int row = -1;
@@ -2285,9 +2292,41 @@ inline int runUiTest (const juce::File& outDir)
         pads.onNoteOn = oldOn;
         pads.onNoteOff = oldOff;
 
+        // 한 번 더 누르면 코드 스트립: 조에 맞는 일곱 화음, 위 칸일수록 높은 자리바꿈, 맨 아래는 베이스
         kp.modeButton().triggerClick();
         pump (60);
-        check (! kp.padsShown() && ! pads.isVisible(), "the mode button goes back to keys");
+        auto& chords = kp.chords();
+        check (kp.surface() == KeyboardPanel::Surface::chords && visibleIn (chords) && ! pads.isVisible() && visibleIn (kp.keyButton()),
+               "the next press shows chord strips with a key button");
+        check (chords.chordName (0) == "C" && chords.chordName (1) == "Dm" && chords.chordName (4) == "G" && chords.chordName (6) == "Bdim",
+               "C major gives C Dm Em F G Am Bdim");
+        check (chords.notesFor (0, 1) == std::vector<int> ({ 48, 52, 55 }) && chords.notesFor (0, 2) == std::vector<int> ({ 52, 55, 60 })
+                   && chords.notesFor (4, 0) == std::vector<int> ({ 43 }),
+               "zones play the triad, its inversions, and a bass note");
+        {
+            std::vector<int> played, released;
+            const auto oldChordOn = chords.onNoteOn;
+            const auto oldChordOff = chords.onNoteOff;
+            chords.onNoteOn = [&] (int n, int) { played.push_back (n); };
+            chords.onNoteOff = [&] (int n) { released.push_back (n); };
+            chords.press (0, chords.zoneBounds (5, 1).getCentre()); // Am
+            check (played == std::vector<int> ({ 57, 60, 64 }), "touching the sixth strip plays A minor");
+            chords.press (1, chords.zoneBounds (5, 0).getCentre()); // 베이스 A
+            check (played.size() == 4 && played.back() == 45, "a second finger adds the bass note");
+            snapshot ("chord-strips");
+            chords.release (0);
+            chords.release (1);
+            check (released.size() == 4, "lifting ends every note");
+            chords.setKey (9, true); // A minor
+            check (chords.keyName() == "Am" && chords.chordName (0) == "Am" && chords.chordName (2) == "C" && chords.chordName (1) == "Bdim",
+                   "A minor gives Am Bdim C …");
+            chords.setKey (0, false);
+            chords.onNoteOn = oldChordOn;
+            chords.onNoteOff = oldChordOff;
+        }
+        kp.modeButton().triggerClick();
+        pump (60);
+        check (! kp.padsShown() && ! pads.isVisible() && ! chords.isVisible() && kp.surface() == KeyboardPanel::Surface::keys, "and the next press goes back to keys");
         main->showPanel (MainComponent::Panel::editor);
         pump (60);
 

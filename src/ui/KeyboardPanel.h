@@ -3,6 +3,8 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <map>
+#include <vector>
+#include <algorithm>
 #include "../engine/Session.h"
 #include "../plugins/BuiltIns.h"
 #include "Theme.h"
@@ -132,6 +134,178 @@ private:
     int base_ = 36;           // C1 (GM 킥)
 };
 
+/** 코드 스트립 (Logic 의 Chord Strips 처럼): 고른 조의 일곱 화음이 세로 띠로 놓인다.
+    띠의 위쪽 세 칸은 화음(아래에서 위로 기본형 · 첫째 자리바꿈 · 둘째 자리바꿈, 위로 갈수록 높다),
+    맨 아래 칸은 베이스 음 하나. 코드를 몰라도 조에 맞는 화음만 나온다. */
+class ChordStrips : public juce::Component
+{
+public:
+    std::function<void (int note, int velocity)> onNoteOn;
+    std::function<void (int note)> onNoteOff;
+    static constexpr int strips = 7, zones = 4;
+
+    ChordStrips() { setWantsKeyboardFocus (false); }
+    ~ChordStrips() override { allOff(); }
+
+    /** tonic: 0 = C … 11 = B */
+    void setKey (int tonic, bool minor)
+    {
+        allOff();
+        tonic_ = ((tonic % 12) + 12) % 12;
+        minor_ = minor;
+        repaint();
+    }
+    int tonic() const { return tonic_; }
+    bool isMinor() const { return minor_; }
+    juce::String keyName() const
+    {
+        static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+        return juce::String (names[tonic_]) + (minor_ ? "m" : "");
+    }
+
+    /** 그 띠의 화음 이름 ("C", "Dm", "Bdim") */
+    juce::String chordName (int strip) const
+    {
+        static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+        const auto root = (tonic_ + scale()[strip]) % 12;
+        const auto third = (scale()[(strip + 2) % 7] - scale()[strip] + 12) % 12;
+        const auto fifth = (scale()[(strip + 4) % 7] - scale()[strip] + 12) % 12;
+        return juce::String (names[root]) + (fifth == 6 ? "dim" : third == 3 ? "m" : "");
+    }
+
+    /** 그 칸이 내는 음들. zone 0 = 베이스, 1..3 = 화음 (자리바꿈 0..2) */
+    std::vector<int> notesFor (int strip, int zone) const
+    {
+        const auto degree = [this] (int d) { return scale()[d % 7] + 12 * (d / 7); };
+        const auto root = 48 + tonic_ + degree (strip); // C2 옥타브에서 시작
+        if (zone <= 0)
+            return { root - 12 };
+        std::vector<int> triad { root, 48 + tonic_ + degree (strip + 2), 48 + tonic_ + degree (strip + 4) };
+        // 자리바꿈: 아래 음을 한 옥타브 위로 올린다
+        for (int i = 0; i < zone - 1; ++i)
+        {
+            triad.push_back (triad.front() + 12);
+            triad.erase (triad.begin());
+        }
+        return triad;
+    }
+
+    juce::Rectangle<float> zoneBounds (int strip, int zone) const
+    {
+        const auto area = getLocalBounds().toFloat();
+        const auto gap = 5.0f;
+        const auto w = (area.getWidth() - gap * (float) (strips - 1)) / (float) strips;
+        const auto bassH = juce::jmin (46.0f, area.getHeight() * 0.22f);
+        const auto x = area.getX() + (float) strip * (w + gap);
+        if (zone <= 0)
+            return { x, area.getBottom() - bassH, w, bassH };
+        const auto h = (area.getHeight() - bassH - 4.0f) / 3.0f;
+        return { x, area.getY() + (float) (3 - zone) * h, w, h };
+    }
+
+    std::pair<int, int> zoneAt (juce::Point<float> p) const
+    {
+        for (int s = 0; s < strips; ++s)
+            for (int z = 0; z < zones; ++z)
+                if (zoneBounds (s, z).contains (p))
+                    return { s, z };
+        return { -1, -1 };
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        for (int s = 0; s < strips; ++s)
+        {
+            const auto colour = theme::accent.withRotatedHue ((float) s * 0.035f);
+            for (int z = 0; z < zones; ++z)
+            {
+                const auto r = zoneBounds (s, z);
+                const auto down = isDown (s, z);
+                g.setColour (down ? colour.brighter (0.25f) : (z == 0 ? theme::surfaceHigh.withMultipliedBrightness (0.7f) : theme::surfaceHigh.withMultipliedBrightness (0.9f + 0.06f * (float) z)));
+                g.fillRoundedRectangle (r.reduced (0.0f, 1.0f), z == 0 ? 8.0f : 6.0f);
+            }
+            // 화음 이름은 맨 위 칸에, 베이스는 아래 칸에 작게
+            const auto top = zoneBounds (s, 3);
+            g.setColour (isDown (s, 3) ? theme::background : theme::text);
+            g.setFont (theme::font (juce::jmin (17.0f, top.getWidth() * 0.3f), true));
+            g.drawText (chordName (s), top.reduced (4.0f), juce::Justification::centred, true);
+            g.setColour (theme::textDim);
+            g.setFont (theme::small (10.5f, true));
+            g.drawText ("BASS", zoneBounds (s, 0), juce::Justification::centred, false);
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override { press (e.source.getIndex(), e.position); }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const auto z = zoneAt (e.position);
+        const auto it = held_.find (e.source.getIndex());
+        if (it != held_.end() && z.first >= 0 && z != it->second.zone)
+            press (e.source.getIndex(), e.position);
+    }
+    void mouseUp (const juce::MouseEvent& e) override { release (e.source.getIndex()); }
+
+    void press (int finger, juce::Point<float> pos)
+    {
+        const auto z = zoneAt (pos);
+        if (z.first < 0)
+            return;
+        release (finger);
+        Held h { z, notesFor (z.first, z.second) };
+        for (auto n : h.notes)
+            if (onNoteOn)
+                onNoteOn (n, z.second == 0 ? 105 : 92);
+        held_[finger] = std::move (h);
+        repaint();
+    }
+
+    void release (int finger)
+    {
+        const auto it = held_.find (finger);
+        if (it == held_.end())
+            return;
+        const auto notes = it->second.notes;
+        held_.erase (it);
+        for (auto n : notes)
+            if (! isSounding (n) && onNoteOff)
+                onNoteOff (n);
+        repaint();
+    }
+
+    void allOff()
+    {
+        while (! held_.empty())
+            release (held_.begin()->first);
+    }
+
+private:
+    struct Held { std::pair<int, int> zone; std::vector<int> notes; };
+
+    const int* scale() const
+    {
+        static const int major[] = { 0, 2, 4, 5, 7, 9, 11 }, minor[] = { 0, 2, 3, 5, 7, 8, 10 };
+        return minor_ ? minor : major;
+    }
+    bool isDown (int s, int z) const
+    {
+        for (auto& h : held_)
+            if (h.second.zone == std::make_pair (s, z))
+                return true;
+        return false;
+    }
+    bool isSounding (int note) const
+    {
+        for (auto& h : held_)
+            if (std::find (h.second.notes.begin(), h.second.notes.end(), note) != h.second.notes.end())
+                return true;
+        return false;
+    }
+
+    std::map<int, Held> held_;
+    int tonic_ = 0;
+    bool minor_ = false;
+};
+
 /** 화면 건반·드럼 패드. 누르면 선택된 트랙의 악기로 소리가 난다 (멀티 터치 가능). */
 class KeyboardPanel : public juce::Component, private juce::MidiKeyboardState::Listener
 {
@@ -149,7 +323,15 @@ public:
         pads_.onNoteOn = [this] (int note, int velocity) { session_.previewNoteOn (note, velocity); };
         pads_.onNoteOff = [this] (int note) { session_.previewNoteOff (note); };
         mode_.setTooltip (juce::String::fromUTF8 ("건반 ↔ 드럼 패드"));
-        mode_.onClick = [this] { setPadsShown (! padsShown_); };
+        mode_.onClick = [this] { setSurface (surface_ == Surface::keys ? Surface::pads : surface_ == Surface::pads ? Surface::chords : Surface::keys); };
+
+        addChildComponent (chords_);
+        chords_.onNoteOn = [this] (int note, int velocity) { session_.previewNoteOn (note, velocity); };
+        chords_.onNoteOff = [this] (int note) { session_.previewNoteOff (note); };
+        addChildComponent (key_);
+        key_.setWantsKeyboardFocus (false);
+        key_.setTooltip (juce::String::fromUTF8 ("코드 스트립의 조"));
+        key_.onClick = [this] { showKeyMenu(); };
 
         for (auto* b : { &down_, &up_, &mode_ })
         {
@@ -171,8 +353,9 @@ public:
         g.fillAll (theme::surface);
         g.setColour (theme::text);
         g.setFont (theme::small (13.0f, true));
-        g.drawText (juce::MidiMessage::getMidiNoteName (padsShown_ ? pads_.baseNote() : lowestKey_, true, true, 3),
-                    labelArea_, juce::Justification::centred);
+        if (surface_ != Surface::chords) // 코드 스트립에서는 그 자리에 조 버튼이 있다
+            g.drawText (juce::MidiMessage::getMidiNoteName (padsShown_ ? pads_.baseNote() : lowestKey_, true, true, 3),
+                        labelArea_, juce::Justification::centred);
     }
 
     void resized() override
@@ -190,6 +373,8 @@ public:
 
         // 패드는 정사각형에 가깝게, 가운데에 (너무 넓게 퍼지면 손이 멀다)
         pads_.setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth(), juce::roundToInt ((float) r.getHeight() * 2.2f)), r.getHeight()));
+        chords_.setBounds (r);
+        key_.setBounds (labelArea_.expanded (0, 4));
 
         // 화면이 작으면 건반을 조금 좁혀서 한 옥타브 이상은 보이게 한다.
         keyboard_.setKeyWidth (juce::jlimit (28.0f, 48.0f, (float) r.getWidth() / 15.0f));
@@ -217,18 +402,46 @@ public:
         setPadsShown (inst != nullptr && builtInIdOf (*inst) == "drums");
     }
 
-    /** 건반 ↔ 드럼 패드. */
-    void setPadsShown (bool on)
+    enum class Surface { keys, pads, chords };
+    Surface surface() const { return surface_; }
+    ChordStrips& chords() { return chords_; }
+    juce::Button& keyButton() { return key_; }
+
+    /** 건반 → 드럼 패드 → 코드 스트립. */
+    void setSurface (Surface sf)
     {
         state_.allNotesOff (1);
         pads_.allOff();
-        padsShown_ = on;
-        pads_.setVisible (on);
-        keyboard_.setVisible (! on);
-        mode_.setButtonText (juce::String::fromUTF8 (on ? "건반" : "패드"));
-        up_.setButtonText (on ? "+16" : "+Oct");
-        down_.setButtonText (on ? "-16" : "-Oct");
+        chords_.allOff();
+        surface_ = sf;
+        padsShown_ = sf == Surface::pads;
+        pads_.setVisible (sf == Surface::pads);
+        chords_.setVisible (sf == Surface::chords);
+        keyboard_.setVisible (sf == Surface::keys);
+        // 버튼에는 다음에 올 것을 적는다
+        mode_.setButtonText (juce::String::fromUTF8 (sf == Surface::keys ? "패드" : sf == Surface::pads ? "코드" : "건반"));
+        up_.setButtonText (sf == Surface::pads ? "+16" : "+Oct");
+        down_.setButtonText (sf == Surface::pads ? "-16" : "-Oct");
+        up_.setVisible (sf != Surface::chords);
+        down_.setVisible (sf != Surface::chords);
+        key_.setVisible (sf == Surface::chords);
+        key_.setButtonText (chords_.keyName());
         repaint();
+    }
+    void setPadsShown (bool on) { setSurface (on ? Surface::pads : Surface::keys); }
+
+    void showKeyMenu()
+    {
+        static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+        juce::PopupMenu major, minor, m;
+        for (int i = 0; i < 12; ++i)
+        {
+            major.addItem (juce::String (names[i]), true, ! chords_.isMinor() && chords_.tonic() == i, [this, i] { chords_.setKey (i, false); key_.setButtonText (chords_.keyName()); });
+            minor.addItem (juce::String (names[i]) + "m", true, chords_.isMinor() && chords_.tonic() == i, [this, i] { chords_.setKey (i, true); key_.setButtonText (chords_.keyName()); });
+        }
+        m.addSubMenu (juce::String::fromUTF8 ("장조"), major);
+        m.addSubMenu (juce::String::fromUTF8 ("단조"), minor);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (key_).withStandardItemHeight (40));
     }
 
 private:
@@ -262,6 +475,9 @@ private:
     juce::MidiKeyboardComponent keyboard_ { state_, juce::MidiKeyboardComponent::horizontalKeyboard };
     juce::TextButton down_ { "-Oct" }, up_ { "+Oct" }, mode_ { juce::String::fromUTF8 ("패드") };
     DrumPads pads_;
+    ChordStrips chords_;
+    juce::TextButton key_ { "C" };
+    Surface surface_ = Surface::keys;
     bool padsShown_ = false;
     te::EditItemID autoModeTrack_;
     juce::Rectangle<int> labelArea_;
