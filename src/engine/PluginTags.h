@@ -79,7 +79,7 @@ inline const std::map<juce::String, juce::StringArray>& table()
         { "4osc:Pluck",  split ("플럭,신스,4OSC,가벼움") },
         { "dexed",       split ("FM,신스,전자피아노,벨,베이스,80년대") },
         { "obxf",        split ("아날로그,신스,패드,리드,브라스,80년대") },
-        { "vial",        split ("웨이브테이블,신스,EDM,리드,베이스,패드") },
+        { "vial",        split ("웨이브테이블,신스,EDM,리드,베이스,패드,VitaRM,Vial,바이탈") },
         { "mda-epiano",  split ("피아노,전자피아노,로즈,건반,가벼움") },
         { "mda-piano",   split ("피아노,어쿠스틱,건반,가벼움") },
         { "mda-jx10",    split ("아날로그,신스,패드,리드,베이스,가벼움") },

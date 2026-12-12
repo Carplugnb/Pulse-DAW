@@ -852,6 +852,14 @@ inline int runSelfTest()
             check (first >= 1 && ! oldApk.exists() && second == 0 && folders::layoutMarker().existsAsFile(),
                    "migrateOnce tidies the old spot once and leaves a marker (" + juce::String (first) + ", " + juce::String (second) + ")");
 
+            // 이름이 바뀐 신스 (Vial → VitaRM): 사용자가 넣어 둔 프리셋 폴더가 따라온다
+            folders::presets ("Vial").getChildFile ("Mine.vital").create();
+            const auto renamed = folders::renameLegacyFolders();
+            check (renamed == 1 && folders::presets ("VitaRM").getChildFile ("Mine.vital").existsAsFile() && ! folders::presets ("Vial").exists()
+                       && folders::renameLegacyFolders() == 0,
+                   "the old Vial preset folder moves to VitaRM once");
+            folders::presets ("VitaRM").deleteRecursively();
+
             auto* t = session.addBuiltInTrack ("dexed");
             auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
             if (check (inst != nullptr, "a Dexed track for the preset test"))
@@ -1166,7 +1174,7 @@ inline int runSelfTest()
         {
             auto* t = session.addBuiltInTrack ("vial");
             auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
-            if (check (inst != nullptr && builtInIdOf (*inst) == "vial" && session.instrumentLabel (*t) == "Vial", "Vial track is created"))
+            if (check (inst != nullptr && builtInIdOf (*inst) == "vial" && session.instrumentLabel (*t) == "VitaRM", "VitaRM (Vial) track is created"))
             {
                 const auto programs = session.programNames (*inst);
                 check (programs.size() >= 6 && programs[0] == "PocketDAW / Init",

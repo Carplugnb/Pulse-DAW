@@ -43,9 +43,9 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
 - **플러그인 영역**: 트랙의 악기와 이펙트를 타일로(켜기/끄기, 주요 노브, 순서 바꾸기, 빼기, 프리셋)
   - 타일 이름을 톡 하거나 '화면'·'편집'을 누르면 Logic for iPad처럼 **아래 영역 안에** 플러그인 화면이 붙어서 뜬다.
     위의 트랙·재생은 그대로 쓰고, 머리줄에서 뒤로 · 프리셋(◀ ▶) · 켜기/끄기 · 자체 화면↔파라미터 · 크게 보기
-  - 크기를 바꿀 수 있는 화면(Vial·OB-Xf)은 그 크기로 다시 그리고, 아닌 것(Dexed)은 비율을 지켜 맞춘다
+  - 크기를 바꿀 수 있는 화면(VitaRM·OB-Xf)은 그 크기로 다시 그리고, 아닌 것(Dexed)은 비율을 지켜 맞춘다
 - **터치·속도**: 재생 위치가 움직일 때는 그 줄만 다시 그리고, 미터·헤더·스트립은 바뀐 때만 그린다.
-  안드로이드는 앱 화면을 GPU(OpenGL)로 그린다 (설정 ⚙에서 끌 수 있음). OpenGL로 그리는 플러그인 화면(Vial)이
+  안드로이드는 앱 화면을 GPU(OpenGL)로 그린다 (설정 ⚙에서 끌 수 있음). OpenGL로 그리는 플러그인 화면(VitaRM)이
   보이는 동안만 소프트웨어로 돌아간다 (두 OpenGL 화면이 겹치지 않게). 트랙 헤더를 위아래로 밀면 스크롤,
   피아노롤 빈 곳 두 번 톡 = 음 넣기, 슬라이더는 손가락이 스쳐도 값이 튀지 않음, 재생 단추는 누르는 순간 반응
 - **브라우저**: 악기(4OSC 프리셋 5종 + 오픈소스 신스, 탭 = 지금 트랙에 / + = 새 트랙) · 이펙트 35종(분야별)
@@ -61,9 +61,9 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
 - **내장 오픈소스 신스** (VST3로 따로 빌드하지 않고 앱 안에 컴파일해서 arm64에서 바로 돈다, 자체 화면 그대로)
   - **Dexed** (DX7 FM 신스, GPLv3) — 프리셋 32개, 파라미터 184개 전부 엔진에 연결
   - **OB-Xf** (OB-X 계열 가상 아날로그, Surge Synth Team, GPLv3) — 공장 패치 621개를 폴더별 메뉴로
-  - **Vial** (Vital 소스로 만든 스펙트럼 웨이브테이블 신스, GPLv3) — OpenGL 화면 그대로, PocketDAW 기본 프리셋 6개 +
-    Vial 데이터 폴더의 `.vital` 프리셋. Vital 무료판 공장 프리셋은 재배포가 안 돼서 들어 있지 않다.
-    안드로이드에서는 Vial 화면 안의 파일 열기·저장 창은 아직 쓸 수 없다 (모달 창이 없어서)
+  - **VitaRM** (Vital 소스로 만든 스펙트럼 웨이브테이블 신스, GPLv3) — OpenGL 화면 그대로, PocketDAW 기본 프리셋 6개 +
+    VitaRM 데이터 폴더의 `.vital` 프리셋. Vital 무료판 공장 프리셋은 재배포가 안 돼서 들어 있지 않다.
+    안드로이드에서는 VitaRM 화면 안의 파일 열기·저장 창은 아직 쓸 수 없다 (모달 창이 없어서)
   - **mda** (Paul Kellett, JUCE 이식 M.I. Hollemans, MIT) — EPiano(로즈), Piano, JX10(아날로그 폴리), DX10(FM).
     가볍고 프리셋이 들어 있다 (8·8·52·32개)
 - **MIDI 녹음** (녹음 단추 · R): 선택한 트랙에 화면 건반·외부 MIDI 건반으로 친 것을 녹음. 녹음 중엔 빨간 리전이 자라며
@@ -104,8 +104,8 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
   - 오디오 그래프는 큰 코어 수만큼만 나눠 돌린다 (작은 코어 A510/A520 등이 블록마다 늦게 끝나 전체를 붙잡지 않게,
     `cpu_capacity`로 판별, 없으면 최대 주파수로)
   - Oboe 스트림에 ADPF 성능 힌트 (Android 13+, 부하가 갑자기 늘 때 클럭을 미리 올린다)
-  - Vial 화면은 화면 주사율에 맞춰(vsync) 그린다 (프레임 제한 없이 그리면 발열로 클럭이 내려가 오디오까지 끊긴다)
-  - 안드로이드 빌드는 `-O3`, `-ffp-contract=fast`(NEON FMA), `-fno-math-errno`, 내장 악기는 디노멀 끔
+  - VitaRM 화면은 화면 주사율에 맞춰(vsync) 그린다 (프레임 제한 없이 그리면 발열로 클럭이 내려가 오디오까지 끊긴다)
+  - 안드로이드 빌드는 `-O3`, `-ffp-contract=fast-honor-pragmas`(NEON FMA, VitaRM은 x86과 같은 소리를 내려고 끔), `-fno-math-errno`, 내장 악기는 디노멀 끔
 
 ## 단축키 (Logic Pro 배치)
 
@@ -208,7 +208,7 @@ src/
 resources/fonts/            Google Sans Flex·Pretendard 글꼴과 라이선스
 third_party/dexed/          Dexed 소스 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/obxf/           OB-Xf 소스와 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
-third_party/vital/          Vial(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
+third_party/vital/          VitaRM(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/mda/            mda 악기·이펙트 (MIT, 원본 그대로 + pocketdaw/ 묶음 파일)
 third_party/dragonfly/      Dragonfly 리버브 DSP와 freeverb3 일부 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/nam/            Neural Amp Modeler Core (MIT) + Eigen 3.4 헤더 (MPL2) + nlohmann json (MIT)
@@ -275,7 +275,7 @@ PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ Po
 서드파티 가상악기 지원 검토와 내장 악기 짝 맞추기 표는 `docs/PLUGINS.md`.
 
 
-1. **내장 포팅**: 오픈소스 신스를 앱 안에 직접 컴파일해 넣는다. 에뮬레이션 없음. Dexed·OB-Xf·Vial 완료, 다음 후보는 Surge XT.
+1. **내장 포팅**: 오픈소스 신스를 앱 안에 직접 컴파일해 넣는다. 에뮬레이션 없음. Dexed·OB-Xf·VitaRM 완료, 다음 후보는 Surge XT.
 2. **호환성 레이어**: Wine + FEX/Box64로 Windows VST3를 별도 프로세스에서 돌리고 공유 메모리로 오디오를 주고받는다 (yabridge 방식).
    브리지(프로토콜·호스트·DAW 쪽)는 완료. 안드로이드용 Wine 런타임 연결이 남았다.
 3. **PC 브리지**: 위 둘로 안 되는 플러그인은 PC에서 돌리고 네트워크로 연결한다.
@@ -305,8 +305,8 @@ Dexed는 GPLv3다 (Pascal Gauthier 외, `third_party/dexed/LICENSE`).
 OB-Xf는 GPLv3다 (Surge Synth Team, 원작 OB-Xd는 2DaT·discoDSP, `third_party/obxf/LICENSE`).
 OB-Xf가 쓰는 fmt(MIT), simde(MIT), sst 라이브러리(MIT/GPLv3)는 각 폴더의 라이선스를 따른다. Dexed가 쓰는 tuning-library와
 surgesynthteam_tuningui는 MIT, MTS-ESP 클라이언트는 ODDSound의 0BSD식 허가 라이선스다 (각 폴더의 LICENSE).
-Vial은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들었다. 원작자의 요청에 따라 "Vital" 이름으로
-배포하지 않고, vital.audio 서비스에 접속하지 않는다. Vial이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),
+VitaRM은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들었다. 원작자의 요청에 따라 "Vital" 이름으로
+배포하지 않고, vital.audio 서비스에 접속하지 않는다. VitaRM이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),
 kissfft(BSD), Lato·Montserrat·Droid Sans Mono 글꼴(OFL/Apache)은 각 라이선스를 따른다.
 타임 스트레치는 Tracktion Engine에 들어 있는 Signalsmith Stretch(MIT)를 쓴다.
 글꼴 Google Sans Flex와 Pretendard는 SIL Open Font License 1.1이다 (`resources/fonts/OFL-*.txt`).

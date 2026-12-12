@@ -80,6 +80,19 @@ inline juce::File layoutMarker() { return root().getChildFile (".layout-v1"); }
 
     0.14까지는 프로젝트·샘플·플러그인·런타임이 이미 지금 자리였다. 바뀐 것은
     임시 폴더에 두던 업데이트 APK·설치 파일 뿐이라 (이제 Cache에 둔다) 남은 것을 지운다. */
+/** 이름이 바뀐 내장 악기의 프리셋 폴더를 옮긴다 (Vial → VitaRM). 매번 불러도 된다. 옮긴 수. */
+inline int renameLegacyFolders()
+{
+    int moved = 0;
+    for (auto [from, to] : { std::pair<const char*, const char*> { "Vial", "VitaRM" } })
+    {
+        const auto old = presets().getChildFile (from), now = presets().getChildFile (to);
+        if (old.isDirectory() && ! now.exists() && old.moveFileTo (now))
+            ++moved;
+    }
+    return moved;
+}
+
 inline int migrateOnce()
 {
     const auto marker = layoutMarker();

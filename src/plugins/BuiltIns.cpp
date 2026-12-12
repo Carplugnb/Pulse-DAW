@@ -97,7 +97,8 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
           [] { return pocketdaw_obxf::create(); },
           pocketdaw_obxf::programNames, pocketdaw_obxf::currentProgram, pocketdaw_obxf::loadProgram,
           { "fxp" }, pocketdaw_obxf::loadPresetFile },
-        { "vial", "Vial", juce::String::fromUTF8 ("스펙트럼 웨이브테이블 신스 · 기본 프리셋 6개"), "Vial", "GPLv3", true, 2,
+        // id는 "vial" 그대로 (저장된 프로젝트가 이 id로 악기를 찾는다). 보이는 이름만 VitaRM.
+        { "vial", "VitaRM", juce::String::fromUTF8 ("스펙트럼 웨이브테이블 신스 · arm64 네이티브 · 기본 프리셋 6개"), "Semanti Labs", "GPLv3", true, 2,
           [] { return pocketdaw_vial::create(); },
           pocketdaw_vial::programNames, pocketdaw_vial::currentProgram, pocketdaw_vial::loadProgram,
           { "vital" }, pocketdaw_vial::loadPresetFile },
