@@ -11,6 +11,7 @@
 #include "PluginsArea.h"
 #include "ProjectBrowser.h"
 #include "ThumbBar.h"
+#include "InputMode.h"
 #include "Haptics.h"
 #include "SidePanels.h"
 #include "TracksArea.h"
@@ -77,6 +78,7 @@ public:
     BrowserPanel& browser() { return browser_; }
     InspectorPanel& inspector() { return inspector_; }
     ControlBar& controlBar() { return controlBar_; }
+    InputModeTracker& inputMode() { return inputMode_; }
     ViewBar& viewBar() { return viewBar_; }
     ThumbBar& thumbBar() { return thumbBar_; }
 
@@ -170,6 +172,8 @@ public:
     /** 아래에 잠깐 알림. */
     void notify (const juce::String& text) { snackbar_.show (text); }
     int freezeTicks_ = 0;
+    InputModeTracker inputMode_;
+    int bottomRowHeight() const;
     ui::Snackbar& snackbar() { return snackbar_; }
     bool thumbFolded() const { return thumbFolded_; }
     ui::FoldStrip& thumbStrip() { return thumbStrip_; }

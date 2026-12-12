@@ -97,14 +97,31 @@ namespace density
         return before != largeScreen();
     }
 
-    inline bool dense()
+    /** 마우스로 쓰는 정도 (0 = 손가락, 1 = 마우스). 입력 방식이 바뀌면 화면이 이 값을 천천히 옮겨 부드럽게 바뀐다. */
+    inline float& pointerWeight() { static float w = 0.0f; return w; }
+
+    /** 지금 촘촘한 정도 (0..1). 창 크기는 바로, 마우스는 애니메이션으로. */
+    inline float weight()
     {
-        return mode() == Mode::dense || (mode() == Mode::automatic && largeScreen());
+        if (mode() == Mode::dense)
+            return 1.0f;
+        if (mode() == Mode::touch)
+            return 0.0f;
+        return juce::jmax (largeScreen() ? 1.0f : 0.0f, pointerWeight());
     }
 
-    /** 손가락용 크기와 촘촘한 크기 중 지금 밀도에 맞는 것. */
+    inline bool dense() { return weight() >= 0.5f; }
+
+    /** 손가락용 크기와 촘촘한 크기 사이 (바뀌는 동안은 그 사이 값). */
     template <typename T>
-    inline T pick (T touchSize, T denseSize) { return dense() ? denseSize : touchSize; }
+    inline T pick (T touchSize, T denseSize)
+    {
+        const auto w = weight();
+        if constexpr (std::is_integral_v<T>)
+            return (T) juce::roundToInt ((float) touchSize + (float) (denseSize - touchSize) * w);
+        else
+            return (T) (touchSize + (denseSize - touchSize) * (T) w);
+    }
 }
 namespace motion
 {

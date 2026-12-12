@@ -82,6 +82,10 @@ inline int runUiTest (const juce::File& outDir)
     };
 
     te::EditItemID dexedTrackId;
+    // 시험은 마우스 이벤트로 흉내 내므로, 입력 방식 맞추기는 그 시험에서만 켠다
+    settings::setAdaptToInput (false);
+    main->inputMode().setEnabled (false);
+    main->inputMode().finishAnimationForTesting();
     main->setSize (1280, 820);
     pump (150);
     snapshot ("01-desktop-editor");
@@ -933,6 +937,46 @@ inline int runUiTest (const juce::File& outDir)
         pump (50);
         check (main->currentPanel() == MainComponent::Panel::none, "double-tapping the panel handle folds the lower area away on a phone");
         main->showPanel (MainComponent::Panel::editor);
+        main->setSize (1280, 800);
+        pump (100);
+    }
+
+    // 입력 방식에 맞추기: 키보드 단축키 → 퀵바 접기, 손가락 → 다시 펼치기 / 마우스만 오래 → 촘촘하게, 손가락 → 다시 넉넉하게
+    {
+        settings::setAdaptToInput (true);
+        settings::setThumbSide ("left");
+        auto& im = main->inputMode();
+        im.setEnabled (true);
+        main->setSize (1180, 820);
+        pump (100);
+        const auto thumbBefore = main->thumbBar().isVisible();
+        main->keyPressed (juce::KeyPress ('k')); // 메트로놈 단축키
+        main->keyPressed (juce::KeyPress ('k'));
+        im.finishAnimationForTesting();
+        const auto hidden = ! main->thumbBar().isVisible();
+        im.simulateTouch();
+        im.finishAnimationForTesting();
+        check (thumbBefore && hidden && main->thumbBar().isVisible(),
+               "keyboard shortcuts fold the thumb bar away and a touch brings it back (" + juce::String ((int) thumbBefore)
+                   + juce::String ((int) hidden) + juce::String ((int) main->thumbBar().isVisible()) + ")");
+
+        main->setSize (412, 915);
+        pump (100);
+        const auto touchBar = ViewBar::heightFor (915);
+        im.simulateMouse();
+        im.forgetTouchForTesting();
+        im.tick();
+        im.finishAnimationForTesting();
+        const auto mouseBar = ViewBar::heightFor (915);
+        const auto mouseDense = theme::density::dense();
+        im.simulateTouch();
+        im.finishAnimationForTesting();
+        check (mouseDense && mouseBar < touchBar && ! theme::density::dense() && ViewBar::heightFor (915) == touchBar,
+               "using only a mouse makes a phone layout dense; touching makes it finger-sized again ("
+                   + juce::String (touchBar) + " → " + juce::String (mouseBar) + ")");
+        settings::setAdaptToInput (false);
+        im.setEnabled (false);
+        im.finishAnimationForTesting();
         main->setSize (1280, 800);
         pump (100);
     }

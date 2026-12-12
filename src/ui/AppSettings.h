@@ -36,6 +36,10 @@ inline juce::String thumbSide() { return file().getValue ("thumbSide", "left"); 
 inline bool autoFreeze() { return file().getBoolValue ("autoFreeze", true); }
 inline void setAutoFreeze (bool on) { file().setValue ("autoFreeze", on); file().saveIfNeeded(); }
 
+/** 입력 방식에 맞추기: 마우스만 오래 쓰면 촘촘하게, 키보드 단축키를 쓰면 퀵바 접기 (손가락으로 만지면 되돌림). */
+inline bool adaptToInput() { return file().getBoolValue ("adaptToInput", true); }
+inline void setAdaptToInput (bool on) { file().setValue ("adaptToInput", on); file().saveIfNeeded(); }
+
 /** 화면 밀도: "auto"(큰 화면은 촘촘·폰은 넉넉), "dense", "touch". */
 inline juce::String density() { return file().getValue ("density", "auto"); }
 inline void setDensity (const juce::String& d) { file().setValue ("density", d); file().saveIfNeeded(); }
