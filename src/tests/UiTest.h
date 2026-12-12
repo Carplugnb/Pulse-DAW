@@ -2069,8 +2069,28 @@ inline int runUiTest (const juce::File& outDir)
                "Hangul falls back to Pretendard (" + (hangul.getTypefacePtr() != nullptr ? hangul.getTypefacePtr()->getName() : juce::String ("none")) + ")");
     }
 
+    // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다
+    {
+        auto& arr = main->arrange();
+        const auto before = session.tracks().size();
+        arr.addTrackSoon ("Keys", [&session] { session.addInstrumentTrack (InstrumentPreset::keys); });
+        check (arr.isAddingTrack() && session.tracks().size() == before, "adding a track shows a placeholder row first");
+        arr.addTrackSoon ("Keys", [&session] { session.addInstrumentTrack (InstrumentPreset::keys); }); // 연타는 무시
+        {
+            // 여기서는 기다리지 않고 바로 찍는다 (기다리면 그 사이에 트랙이 생긴다)
+            const auto image = main->createComponentSnapshot (main->getLocalBounds(), true, 1.0f);
+            juce::FileOutputStream out (outDir.getChildFile ("track-adding.png"));
+            out.setPosition (0);
+            out.truncate();
+            juce::PNGImageFormat().writeImageToStream (image, out);
+        }
+        pump (200);
+        check (! arr.isAddingTrack() && session.tracks().size() == before + 1, "the track is added right after (double taps add one)");
+    }
+
     main.reset();
     folder.deleteRecursively();
+    std::cout << perf::Log::get().report() << std::endl;
     return check.finish ("UITEST");
 }
 

@@ -15,13 +15,13 @@ struct Log
 {
     std::map<juce::String, Stat> stats;
     juce::StringArray events;      // 느렸던 일 (최근 60개)
-    double lastTickMs = 0.0, worstGapMs = 0.0;
+    double lastTickMs = 0.0, worstGapMs = 0.0, lastSummaryMs = 0.0, frameStartMs = 0.0;
     int stalls = 0, ticks = 0;
-    juce::String lastScope;
+    juce::String lastScope, frameContext; // frameContext: 느린 화면이 어떤 화면이었는지 (크기·패널)
 
     static Log& get() { static Log l; return l; }
 
-    void add (const char* name, double ms)
+    void add (const char* name, double ms, const juce::String* ctx = nullptr)
     {
         auto& s = stats[name];
         ++s.count;
@@ -31,7 +31,7 @@ struct Log
         if (ms >= 24.0)
         {
             ++s.slow;
-            note (juce::String (name) + " " + juce::String (ms, 0) + "ms");
+            note (juce::String (name) + " " + juce::String (juce::roundToInt (ms)) + "ms" + (ctx != nullptr ? " " + *ctx : juce::String()));
         }
     }
 
@@ -58,10 +58,46 @@ struct Log
             {
                 ++stalls;
                 worstGapMs = juce::jmax (worstGapMs, gap);
-                note ("STALL " + juce::String (gap, 0) + "ms (after " + lastScope + ")");
+                note ("STALL " + juce::String (juce::roundToInt (gap)) + "ms (after " + lastScope + ")");
             }
         }
         lastTickMs = now;
+
+       #if JUCE_ANDROID
+        // 10초마다 요약 한 줄 (logcat 태그 PulsePerf): 실기기 자동 시험에서 어디에 시간이 가는지 본다
+        if (now - lastSummaryMs > 10000.0)
+        {
+            lastSummaryMs = now;
+            __android_log_print (ANDROID_LOG_WARN, "PulsePerf", "%s", summary().toRawUTF8());
+        }
+       #endif
+    }
+
+    /** 한 줄 요약: 멈춤 횟수와, 시간을 가장 많이 쓴 일 여덟 개 (이름 횟수x평균/최대ms) */
+    juce::String summary() const
+    {
+        juce::String t;
+        t << "SUM stalls " << stalls << "/" << ticks << " worst " << juce::String (juce::roundToInt (worstGapMs)) << "ms |";
+        std::vector<std::pair<juce::String, Stat>> sorted (stats.begin(), stats.end());
+        std::sort (sorted.begin(), sorted.end(), [] (const auto& a, const auto& b) { return a.second.totalMs > b.second.totalMs; });
+        int n = 0;
+        for (const auto& [name, st] : sorted)
+        {
+            if (++n > 8)
+                break;
+            t << " " << name << " " << st.count << "x" << juce::String (st.totalMs / juce::jmax (1, st.count), 1)
+              << "/" << juce::String (juce::roundToInt (st.maxMs));
+        }
+        return t;
+    }
+
+    /** 화면 한 장 그리기: 맨 위 부품의 paint 에서 시작, paintOverChildren 에서 끝 */
+    void frameBegin() { frameStartMs = juce::Time::getMillisecondCounterHiRes(); }
+    void frameEnd()
+    {
+        if (frameStartMs > 0.0)
+            add ("main.frame", juce::Time::getMillisecondCounterHiRes() - frameStartMs, &frameContext);
+        frameStartMs = 0.0;
     }
 
     juce::String report() const
@@ -69,13 +105,13 @@ struct Log
         juce::String t;
         t << "Pulse perf  " << juce::SystemStats::getDeviceDescription() << " · " << juce::SystemStats::getOperatingSystemName()
           << " · cores " << juce::SystemStats::getNumCpus() << "\n"
-          << "stalls " << stalls << " / ticks " << ticks << " · worst gap " << juce::String (worstGapMs, 0) << "ms\n\n"
+          << "stalls " << stalls << " / ticks " << ticks << " · worst gap " << juce::String (juce::roundToInt (worstGapMs)) << "ms\n\n"
           << "name · count · avg ms · max ms · slow(>=24ms)\n";
         std::vector<std::pair<juce::String, Stat>> sorted (stats.begin(), stats.end());
         std::sort (sorted.begin(), sorted.end(), [] (const auto& a, const auto& b) { return a.second.totalMs > b.second.totalMs; });
         for (const auto& [name, s] : sorted)
             t << name << " · " << s.count << " · " << juce::String (s.totalMs / juce::jmax (1, s.count), 1) << " · "
-              << juce::String (s.maxMs, 0) << " · " << s.slow << "\n";
+              << juce::String (juce::roundToInt (s.maxMs)) << " · " << s.slow << "\n";
         t << "\nrecent slow events\n" << events.joinIntoString ("\n");
         return t;
     }

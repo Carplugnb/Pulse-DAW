@@ -919,8 +919,21 @@ void MainComponent::dockSplice()
     });
 }
 
+void MainComponent::paintOverChildren (juce::Graphics&)
+{
+    perf::Log::get().frameEnd();
+}
+
 void MainComponent::paint (juce::Graphics& g)
 {
+    perf::Log::get().frameBegin();
+    {
+        const auto clip = g.getClipBounds();
+        auto& ctx = perf::Log::get().frameContext;
+        ctx.clear();
+        ctx << getWidth() << "x" << getHeight() << " clip " << clip.getWidth() << "x" << clip.getHeight()
+            << " panel " << (int) panel_ << " side " << (int) side_ << (overlay_ != nullptr ? " overlay" : "");
+    }
     g.fillAll (theme::background);
 
     if (panel_ != Panel::none)

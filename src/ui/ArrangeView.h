@@ -143,6 +143,11 @@ public:
     float trackTopForTest (int index) const { return trackTop (index); }
     void showAddTrackMenu();
     void trackAdded();
+    /** 트랙 추가는 기기에서 수백 ms가 걸릴 수 있다 (악기 만들기 + 재생 그래프 다시 짜기).
+        누르자마자 "추가하는 중" 줄을 먼저 그리고, 다음 화면 뒤에 실제로 추가한다. */
+    void addTrackSoon (const juce::String& name, std::function<void()> add);
+    bool isAddingTrack() const { return pendingAdd_.isNotEmpty(); }
+    void paintOverChildren (juce::Graphics&) override;
 
 private:
     enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan };
@@ -179,6 +184,7 @@ private:
     float lanesLeft() const { return (float) headerWidth_; }
     float beatToX (double beat) const { return lanesLeft() + (float) ((beat - scrollBeats_) * pixelsPerBeat_); }
     double xToBeat (float x) const { return scrollBeats_ + (x - lanesLeft()) / pixelsPerBeat_; }
+    juce::String pendingAdd_;
     float trackTop (int index) const { return rulerHeight + (float) (index * trackHeight_ - scrollY_); }
     int trackIndexAt (float y) const { return (int) std::floor ((y - rulerHeight + scrollY_) / trackHeight_); }
     double snapGrid() const

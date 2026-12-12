@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TestUtils.h"
+#include <typeinfo>
 #include "../ui/MainComponent.h"
 
 namespace pd
@@ -51,32 +52,63 @@ inline int runPaintBench()
                   << ": best " << juce::String (best, 2) << " ms, avg " << juce::String (total / runs, 2) << " ms\n";
     };
 
-    for (auto size : { juce::Point<int> (1280, 800), juce::Point<int> (800, 1280) })
+    // 실제 쓰는 모습: 트랙 8개에 리전·노트가 있고, 옆 패널(브라우저·인스펙터)이 열려 있을 때.
+    // 가로 전용: 11인치 태블릿, 8.8인치(Y700), 폴드 안쪽 화면.
+    const auto populate = [&]
     {
-        main->setSize (size.x, size.y);
-        std::cout << "== " << size.x << "x" << size.y << " (x" << scale << ")\n";
-
-        for (auto panel : { MainComponent::Panel::editor, MainComponent::Panel::mixer, MainComponent::Panel::plugins })
+        const char* ids[] = { "obxf", "dexed", "obxf", "dexed" };
+        for (int i = 0; i < 8; ++i)
         {
-            main->showPanel (panel);
-            pump (200);
-            const auto* label = panel == MainComponent::Panel::editor ? "editor" : panel == MainComponent::Panel::mixer ? "mixer" : "plugins";
-            std::cout << " panel " << label << "\n";
-            timePaint ("whole window", *main);
-            timePaint ("control bar", main->controlBar());
-            timePaint ("arrange", main->arrange());
+            auto* t = i < 4 ? session.addBuiltInTrack (ids[i]) : session.addInstrumentTrack (InstrumentPreset::keys);
+            if (t == nullptr)
+                continue;
+            for (int c = 0; c < 6; ++c)
+                if (auto* clip = session.createClip (*t, c * 8.0, 8.0))
+                    for (int n = 0; n < 32; ++n)
+                        clip->getSequence().addNote (48 + (n * 7 + i * 3) % 30, te::BeatPosition::fromBeats (n * 0.25),
+                                                     te::BeatDuration::fromBeats (0.25), 100, 0, nullptr);
+        }
+        if (auto* t = session.tracks().getFirst())
+            if (auto* clip = dynamic_cast<te::MidiClip*> (t->getClips().getFirst()))
+                session.select (t, clip);
+        pump (300);
+    };
+
+    const auto breakdown = [&] (const juce::String& title)
+    {
+        std::cout << " " << title << "\n";
+        timePaint ("whole window", *main);
+        for (auto* child : main->getChildren())
+            if (child->isVisible() && child->getWidth() > 0 && child->getHeight() > 0)
+                timePaint (juce::String ("- ") + typeid (*child).name(), *child);
+    };
+
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        if (pass == 1)
+            populate();
+        std::cout << (pass == 0 ? "#### 빈 프로젝트\n" : "#### 트랙 8 · 리전 48\n");
+
+        for (auto size : { juce::Point<int> (1280, 800), juce::Point<int> (1024, 640), juce::Point<int> (840, 756) })
+        {
+            main->setSize (size.x, size.y);
+            std::cout << "== " << size.x << "x" << size.y << " (x" << scale << ")\n";
+
+            for (auto side : { MainComponent::Side::none, MainComponent::Side::browser, MainComponent::Side::inspector })
+            {
+                main->showSide (side);
+                for (auto panel : { MainComponent::Panel::editor, MainComponent::Panel::mixer, MainComponent::Panel::plugins })
+                {
+                    if (side != MainComponent::Side::none && panel != MainComponent::Panel::editor)
+                        continue;
+                    main->showPanel (panel);
+                    pump (200);
+                    breakdown (juce::String ("side ") + juce::String ((int) side) + " panel " + juce::String ((int) panel));
+                }
+            }
+
             auto& arr = main->arrange();
             timePaint ("arrange 8px playhead strip", arr, arr.getLocalBounds().withWidth (8).withX (arr.getWidth() / 2));
-            if (panel == MainComponent::Panel::editor)
-            {
-                timePaint ("piano roll", main->pianoRoll());
-                auto& pr = main->pianoRoll();
-                timePaint ("piano roll 8px strip", pr, pr.getLocalBounds().withWidth (8).withX (pr.getWidth() / 2));
-            }
-            if (panel == MainComponent::Panel::mixer)
-                timePaint ("mixer", main->mixer());
-            if (panel == MainComponent::Panel::plugins)
-                timePaint ("plugins", main->pluginsArea());
         }
     }
 
