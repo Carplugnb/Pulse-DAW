@@ -76,7 +76,7 @@ jobs:
           name: pocketdaw-wine-runtime
           path: pocketdaw-wine-runtime.zip
 
-  # PC 브리지 서버 (Windows): 공개 저장소 PocketDAW-releases의 "pc-bridge" 릴리스에 올린다 (main만, RELEASES_TOKEN 있을 때).
+  # PC 브리지 서버 (Windows): R2 버킷에 올린다 (main만, R2 비밀값이 있을 때). 주소: <공개 주소>/pc-bridge/PocketDAWBridge-windows-x64.zip
   # PC에서 PocketDAWBridge.exe를 두 번 눌러 켜면 서버 창에 주소와 짝짓기 코드가 나온다.
   publish-pc-bridge:
     needs: build
@@ -87,20 +87,20 @@ jobs:
         with:
           name: pocketdaw-bridge-windows
           path: bridge-win
-      - name: 공개 릴리스 (PC 브리지)
+      - name: R2에 올리기 (PC 브리지)
         env:
-          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          PUBLIC_REPO: ${{ github.repository_owner }}/PocketDAW-releases
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          BUCKET: pocketdaw-releases
         run: |
-          if [ -z "$RELEASES_TOKEN" ]; then
-            echo "::notice::RELEASES_TOKEN이 없어 PC 브리지 공개 릴리스는 건너뛰어요"
+          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::notice::R2 비밀값이 없어 PC 브리지 올리기는 건너뛰어요"
             exit 0
           fi
           (cd bridge-win && zip -q ../PocketDAWBridge-windows-x64.zip PocketDAWBridge.exe)
-          export GH_TOKEN="$RELEASES_TOKEN"
-          if ! gh release view pc-bridge -R "$PUBLIC_REPO" > /dev/null 2>&1; then
-            gh release create pc-bridge -R "$PUBLIC_REPO" --latest=false \
-              --title "PocketDAW PC 브리지 (Windows)" \
-              --notes "PC에서 PocketDAWBridge.exe를 켜면 같은 Wi-Fi의 폰(PocketDAW)이 이 PC의 플러그인(iLok·NI·Waves 포함)을 써요. 창에 나오는 6자리 코드를 폰의 PC 브리지 설정에 넣어요."
-          fi
-          gh release upload pc-bridge PocketDAWBridge-windows-x64.zip -R "$PUBLIC_REPO" --clobber
+          aws s3 cp PocketDAWBridge-windows-x64.zip "s3://$BUCKET/pc-bridge/PocketDAWBridge-windows-x64.zip" \
+            --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --content-type application/zip --cache-control "no-cache, max-age=0"
