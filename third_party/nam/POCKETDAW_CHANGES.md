@@ -4,7 +4,8 @@
 `NAM/` 폴더는 원본 그대로이고, 고친 곳은 없다.
 
 ## 함께 넣은 것
-- `Dependencies/nlohmann/json.hpp` — nlohmann json (MIT).
+- `Dependencies/nlohmann/json.hpp` — nlohmann json (MIT). 안드로이드 빌드가 `-fno-char8_t`라서 `std::filesystem::path` 변환 두 곳의
+  C++20 분기를 `__cpp_char8_t`가 있을 때만 쓰게 했다 (없으면 C++17 방식 `u8path`).
 - `eigen/` — Eigen 3.4.0 헤더 (MPL-2.0). `EIGEN_MPL2_ONLY`로 빌드해 MPL2가 아닌 코드는 쓰지 않고,
   LGPL 전용 파일(`IterativeLinearSolvers/IncompleteLUT.h`)은 뺐다. `unsupported/Eigen/FFT`는 kissfft 경로만 쓴다.
 
