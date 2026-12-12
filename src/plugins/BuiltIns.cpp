@@ -46,6 +46,12 @@ juce::AudioProcessor* pocketdaw_mda_create_RezFilter(); // third_party/mda (MIT)
 juce::AudioProcessor* pocketdaw_mda_create_SubSynth(); // third_party/mda (MIT)
 juce::AudioProcessor* pocketdaw_mda_create_Dither(); // third_party/mda (MIT)
 
+namespace pocketdaw_nam // third_party/nam/pocketdaw/NamAdapter.cpp (MIT)
+{
+std::unique_ptr<juce::AudioProcessor> create();
+bool loadPresetFile (juce::AudioProcessor&, const juce::File&, juce::String&);
+}
+
 // Dragonfly 리버브 (GPLv3): third_party/dragonfly/pocketdaw/Dragonfly*.cpp
 juce::AudioProcessor* pocketdaw_create_dragonfly_hall();
 juce::AudioProcessor* pocketdaw_create_dragonfly_room();
@@ -125,6 +131,21 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         dragonfly ("dragonfly-hall", "Dragonfly Hall", "홀 리버브 · 방·스튜디오·홀 프리셋 25개", pocketdaw_create_dragonfly_hall);
         dragonfly ("dragonfly-room", "Dragonfly Room", "작은 방 리버브 · 프리셋 25개", pocketdaw_create_dragonfly_room);
         dragonfly ("dragonfly-plate", "Dragonfly Plate", "플레이트 리버브 (보컬·스네어) · 프리셋 8개", pocketdaw_create_dragonfly_plate);
+        {
+            // Neural Amp Modeler: 기타 앰프 캡처(.nam)와 캐비닛 IR(.wav)을 불러 쓰는 앰프 (arm64 네이티브, 지연 0)
+            BuiltInPlugin nam;
+            nam.id = "nam";
+            nam.name = "NAM Amp";
+            nam.description = juce::String::fromUTF8 ("Neural Amp Modeler · .nam 앰프 모델 + 캐비닛 IR(.wav) · 지연 0");
+            nam.manufacturer = "Steven Atkinson";
+            nam.licence = "MIT";
+            nam.isInstrument = false;
+            nam.create = [] { return pocketdaw_nam::create(); };
+            nam.presetExtensions = { "nam", "wav" };
+            nam.loadPresetFile = pocketdaw_nam::loadPresetFile;
+            nam.category = juce::String::fromUTF8 ("드라이브");
+            l.push_back (nam);
+        }
         dragonfly ("dragonfly-early", "Dragonfly Early Reflections", "초기 반사음만 (공간 위치감) · 8가지", pocketdaw_create_dragonfly_early);
         return l;
     }();

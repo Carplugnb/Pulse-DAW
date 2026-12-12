@@ -14,6 +14,7 @@
 #include "../ui/Version.h"
 #include "../engine/Presets.h"
 #include "../ui/SystemInfo.h"
+#include "NamTestModel.h"
 
 namespace pd
 {
@@ -1015,6 +1016,53 @@ inline int runSelfTest()
                        "mda and Dragonfly effects process sound without blowing up (" + juce::String (effects) + ") " + quiet.joinIntoString (", "));
                 session.deleteTrack (*t);
             }
+
+            // NAM 앰프: .nam 모델을 arm64에서 그대로 돌린다. 선형 모델로 배선을, LSTM 모델로 신경망 경로를 확인하고,
+            // 모델이 프리셋(.pdpreset) 안에 통째로 들어가 다른 기기에서도 같은 소리가 나는지 본다.
+            if (auto* t = session.addBuiltInTrack ("mda-epiano"))
+            {
+                notesOn (*t);
+                const BuiltInPlugin* namInfo = nullptr;
+                for (const auto& b : builtInPlugins())
+                    if (b.id == "nam")
+                        namInfo = &b;
+                const auto dry = test::rms (test::renderToBuffer (session, sr, true));
+                auto* amp = namInfo != nullptr ? session.addEffectPlugin (*t, describe (*namInfo)) : nullptr;
+                if (check (amp != nullptr && presets::extensionsFor (*amp).contains ("nam") && presets::extensionsFor (*amp).contains ("wav"),
+                           "NAM Amp is a built-in effect that takes .nam models and .wav cabinet IRs"))
+                {
+                    auto linear = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pd-half.nam");
+                    linear.replaceWithText (R"({"version":"0.5.4","architecture":"Linear","config":{"receptive_field":4,"bias":false},"weights":[0.0,0.0,0.0,0.5],"sample_rate":48000})");
+                    juce::String error;
+                    const auto loaded = presets::load (*amp, linear, error);
+                    const auto half = test::rms (test::renderToBuffer (session, sr, true));
+                    check (loaded && half > dry * 0.2f && half < dry * 0.9f,
+                           "a linear .nam model scales the sound as its weights say (" + juce::String (half / juce::jmax (1.0e-6f, dry), 2) + " " + error + ")");
+                    linear.deleteFile();
+
+                    juce::MemoryInputStream lstm (test::namLstmModel, std::strlen (test::namLstmModel), false);
+                    const auto stored = presets::importStream (*amp, lstm, "Test LSTM.nam", error);
+                    const auto out = test::renderToBuffer (session, sr, true);
+                    const auto peak = out.getNumSamples() > 0 ? out.getMagnitude (0, out.getNumSamples()) : 0.0f;
+                    check (stored.existsAsFile() && std::isfinite (peak) && test::rms (out) > 0.0005f && peak < 8.0f,
+                           "an LSTM amp model plays cleanly (rms " + juce::String (test::rms (out), 4) + " " + error + ")");
+
+                    // 프리셋으로 저장 → 새 NAM에 불러오기: 모델 파일 없이도 같은 소리
+                    const auto preset = presets::save (*amp, "Pulse NAM Test", error);
+                    stored.deleteFile();
+                    const auto before = test::rms (out);
+                    session.removePlugin (*amp);
+                    amp = session.addEffectPlugin (*t, describe (*namInfo));
+                    const auto reloaded = amp != nullptr && presets::load (*amp, preset, error);
+                    const auto after = test::rms (test::renderToBuffer (session, sr, true));
+                    check (reloaded && std::abs (after - before) < before * 0.02f,
+                           "the amp model travels inside the preset, so it sounds the same without the .nam file ("
+                               + juce::String (before, 4) + " / " + juce::String (after, 4) + " " + error + ")");
+                    preset.deleteFile();
+                }
+                session.deleteTrack (*t);
+            }
+
             session.setLoopRange (0.0, 16.0);
             session.undoManager().clearUndoHistory();
         }
