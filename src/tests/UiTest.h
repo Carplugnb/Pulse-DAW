@@ -2324,6 +2324,26 @@ inline int runUiTest (const juce::File& outDir)
             chords.onNoteOn = oldChordOn;
             chords.onNoteOff = oldChordOff;
         }
+        // 아르페지오: 코드를 누르고 있으면 음이 하나씩 차례로 난다
+        {
+            check (visibleIn (kp.arpButton()) && ! kp.arpeggio(), "chord strips offer an arpeggio switch");
+            kp.setArpeggio (true);
+            const auto before = kp.arpNotesPlayed();
+            chords.press (0, chords.zoneBounds (0, 1).getCentre()); // C 화음 세 음
+            check (kp.arpNotesPlayed() == before + 1, "with the arpeggio on, a chord starts with a single note");
+            kp.arpAdvanceForTesting();
+            kp.arpAdvanceForTesting();
+            kp.arpAdvanceForTesting();
+            check (kp.arpNotesPlayed() == before + 4, "and steps through the held notes");
+            pump (700); // 140 BPM 의 16분음표는 약 107ms. 위에서 세 걸음을 미리 당겨 썼으니 0.7초 동안 서너 번 더 난다
+            check (kp.arpNotesPlayed() >= before + 6 && kp.arpNotesPlayed() <= before + 9, "it keeps time with the tempo ("
+                       + juce::String (kp.arpNotesPlayed() - before - 4) + " notes in 0.7 s at " + juce::String (session.bpm(), 0) + " BPM)");
+            chords.release (0);
+            const auto after = kp.arpNotesPlayed();
+            pump (300);
+            check (kp.arpNotesPlayed() == after, "lifting the finger stops it");
+            kp.setArpeggio (false);
+        }
         kp.modeButton().triggerClick();
         pump (60);
         check (! kp.padsShown() && ! pads.isVisible() && ! chords.isVisible() && kp.surface() == KeyboardPanel::Surface::keys, "and the next press goes back to keys");

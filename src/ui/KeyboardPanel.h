@@ -307,7 +307,7 @@ private:
 };
 
 /** 화면 건반·드럼 패드. 누르면 선택된 트랙의 악기로 소리가 난다 (멀티 터치 가능). */
-class KeyboardPanel : public juce::Component, private juce::MidiKeyboardState::Listener
+class KeyboardPanel : public juce::Component, private juce::MidiKeyboardState::Listener, private juce::Timer
 {
 public:
     explicit KeyboardPanel (Session& s) : session_ (s)
@@ -326,8 +326,15 @@ public:
         mode_.onClick = [this] { setSurface (surface_ == Surface::keys ? Surface::pads : surface_ == Surface::pads ? Surface::chords : Surface::keys); };
 
         addChildComponent (chords_);
-        chords_.onNoteOn = [this] (int note, int velocity) { session_.previewNoteOn (note, velocity); };
-        chords_.onNoteOff = [this] (int note) { session_.previewNoteOff (note); };
+        chords_.onNoteOn = [this] (int note, int velocity) { playNoteOn (note, velocity); };
+        chords_.onNoteOff = [this] (int note) { playNoteOff (note); };
+
+        // 아르페지오: 누르고 있는 음들을 템포에 맞춰 16분음표로 차례로 (건반·코드 스트립, 녹음도 된다)
+        addAndMakeVisible (arp_);
+        arp_.setWantsKeyboardFocus (false);
+        arp_.setClickingTogglesState (true);
+        arp_.setTooltip (juce::String::fromUTF8 ("아르페지오: 누른 음을 차례로 연주해요 (16분음표, 위로)"));
+        arp_.onClick = [this] { setArpeggio (arp_.getToggleState()); };
         addChildComponent (key_);
         key_.setWantsKeyboardFocus (false);
         key_.setTooltip (juce::String::fromUTF8 ("코드 스트립의 조"));
@@ -344,6 +351,7 @@ public:
 
     ~KeyboardPanel() override
     {
+        arpStop();
         state_.removeListener (this);
     }
 
@@ -369,6 +377,10 @@ public:
         up_.setBounds (side.removeFromBottom (bh));
         labelArea_ = side.removeFromBottom (24);
         mode_.setBounds (side.removeFromTop (bh));
+        side.removeFromTop (4);
+        arp_.setVisible (surface_ != Surface::pads && side.getHeight() >= 26);
+        if (arp_.isVisible())
+            arp_.setBounds (side.removeFromTop (juce::jmin (bh, side.getHeight())));
         r.removeFromLeft (8);
 
         // 패드는 정사각형에 가깝게, 가운데에 (너무 넓게 퍼지면 손이 멀다)
@@ -402,6 +414,22 @@ public:
         setPadsShown (inst != nullptr && builtInIdOf (*inst) == "drums");
     }
 
+    /** 아르페지오 켜기·끄기 */
+    void setArpeggio (bool on)
+    {
+        state_.allNotesOff (1);
+        chords_.allOff();
+        arpHeld_.clear();
+        arpStop();
+        arpOn_ = on;
+        arp_.setToggleState (on, juce::dontSendNotification);
+    }
+    bool arpeggio() const { return arpOn_; }
+    juce::Button& arpButton() { return arp_; }
+    int arpNotesPlayed() const { return arpNotesPlayed_; }
+    /** 시험용: 시간을 기다리지 않고 다음 음으로 */
+    void arpAdvanceForTesting() { arpStep(); }
+
     enum class Surface { keys, pads, chords };
     Surface surface() const { return surface_; }
     ChordStrips& chords() { return chords_; }
@@ -426,6 +454,9 @@ public:
         down_.setVisible (sf != Surface::chords);
         key_.setVisible (sf == Surface::chords);
         key_.setButtonText (chords_.keyName());
+        arpHeld_.clear();
+        arpStop();
+        resized();
         repaint();
     }
     void setPadsShown (bool on) { setSurface (on ? Surface::pads : Surface::keys); }
@@ -462,12 +493,73 @@ private:
 
     void handleNoteOn (juce::MidiKeyboardState*, int, int note, float velocity) override
     {
-        session_.previewNoteOn (note, juce::jlimit (1, 127, (int) (velocity * 127.0f)));
+        playNoteOn (note, juce::jlimit (1, 127, (int) (velocity * 127.0f)));
     }
 
     void handleNoteOff (juce::MidiKeyboardState*, int, int note, float) override
     {
-        session_.previewNoteOff (note);
+        playNoteOff (note);
+    }
+
+    // 건반·코드 스트립에서 온 음: 아르페지오가 켜져 있으면 모아 두고 차례로, 아니면 바로 낸다
+    void playNoteOn (int note, int velocity)
+    {
+        if (! arpOn_)
+        {
+            session_.previewNoteOn (note, velocity);
+            return;
+        }
+        arpHeld_[note] = velocity;
+        if (! isTimerRunning())
+        {
+            arpIndex_ = 0;
+            arpNextMs_ = juce::Time::getMillisecondCounterHiRes();
+            arpStep();
+            startTimer (5);
+        }
+    }
+
+    void playNoteOff (int note)
+    {
+        if (! arpOn_)
+        {
+            session_.previewNoteOff (note);
+            return;
+        }
+        arpHeld_.erase (note);
+        if (arpHeld_.empty())
+            arpStop();
+    }
+
+    void arpStop()
+    {
+        stopTimer();
+        if (arpSounding_ >= 0)
+            session_.previewNoteOff (arpSounding_);
+        arpSounding_ = -1;
+    }
+
+    /** 다음 음 하나 (누르고 있는 음을 낮은 것부터 돌아가며) */
+    void arpStep()
+    {
+        if (arpSounding_ >= 0)
+            session_.previewNoteOff (arpSounding_);
+        arpSounding_ = -1;
+        if (arpHeld_.empty())
+            return;
+        auto it = arpHeld_.begin();
+        std::advance (it, arpIndex_ % (int) arpHeld_.size());
+        arpIndex_ = (arpIndex_ + 1) % (int) arpHeld_.size();
+        arpSounding_ = it->first;
+        session_.previewNoteOn (it->first, it->second);
+        ++arpNotesPlayed_;
+        arpNextMs_ += 60000.0 / juce::jmax (20.0, session_.bpm()) / 4.0; // 16분음표. 늦게 불려도 밀리지 않게 시각을 더해 간다
+    }
+
+    void timerCallback() override
+    {
+        if (juce::Time::getMillisecondCounterHiRes() >= arpNextMs_)
+            arpStep();
     }
 
     Session& session_;
@@ -476,7 +568,11 @@ private:
     juce::TextButton down_ { "-Oct" }, up_ { "+Oct" }, mode_ { juce::String::fromUTF8 ("패드") };
     DrumPads pads_;
     ChordStrips chords_;
-    juce::TextButton key_ { "C" };
+    juce::TextButton key_ { "C" }, arp_ { "Arp" };
+    std::map<int, int> arpHeld_; // 음 → 세기 (낮은 음부터)
+    bool arpOn_ = false;
+    int arpIndex_ = 0, arpSounding_ = -1, arpNotesPlayed_ = 0;
+    double arpNextMs_ = 0.0;
     Surface surface_ = Surface::keys;
     bool padsShown_ = false;
     te::EditItemID autoModeTrack_;
