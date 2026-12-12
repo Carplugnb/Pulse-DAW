@@ -8,9 +8,10 @@ namespace pd
 
 /** 앱 자체 업데이트.
 
-    공개 저장소 PocketDAW-releases의 최신 릴리스에 CI가 APK와 latest.json을 올린다:
+    CI가 Cloudflare R2 버킷(공개 주소 downloadBase)에 APK와 latest.json을 올린다 (내보내는 트래픽 요금이 없다):
 
-        { "version": "0.14.0", "versionCode": 1400, "apk": "https://…/PocketDAW-android-arm64.apk",
+        android/latest.json
+        { "version": "0.14.0", "versionCode": 1400, "apk": "https://…/android/PocketDAW-0.14.0-arm64.apk",
           "size": 53099146, "notes": "…" }
 
     앱은 켤 때 하루 한 번(또는 설정 → 정보 → 업데이트 확인) 이 파일을 읽고, 새 버전이면 APK를 받아
@@ -18,8 +19,11 @@ namespace pd
     서명 키가 같아야 덮어 설치되므로 CI는 고정 키로 서명한다 (.github/workflows/android.yml). */
 namespace updater
 {
-    inline constexpr const char* latestJsonUrl = "https://github.com/Carplugnb/PocketDAW-releases/releases/latest/download/latest.json";
-    inline constexpr const char* releasesPage  = "https://github.com/Carplugnb/PocketDAW-releases/releases/latest";
+    // R2 버킷에 붙인 공개 주소. 바꾸면 .github/workflows/android-publish.yml의 DOWNLOAD_BASE도 같이 바꾼다.
+    #define POCKETDAW_DOWNLOAD_BASE "https://pocketdaw.semanti-symptom.org"
+    inline constexpr const char* downloadBase  = POCKETDAW_DOWNLOAD_BASE;
+    inline constexpr const char* latestJsonUrl = POCKETDAW_DOWNLOAD_BASE "/android/latest.json";
+    inline constexpr const char* releasesPage  = POCKETDAW_DOWNLOAD_BASE "/android/latest.json";
 
     struct Info
     {
@@ -160,7 +164,7 @@ namespace updater
     juce::String install (const juce::File& apk);
     /** 마지막 설치 결과 ("ok", "pending", "error …", 아직 없으면 "") */
     juce::String lastInstallStatus();
-    /** 릴리스 페이지 열기 (데스크톱) */
+    /** 최신 버전 정보 열기 (데스크톱) */
     inline void openReleasesPage() { juce::URL (releasesPage).launchInDefaultBrowser(); }
 
     /** 하루 한 번 자동 확인할 때인지, 확인한 시각 기록 */
