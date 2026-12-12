@@ -15,6 +15,7 @@ MainComponent::MainComponent (Session& s)
     setWantsKeyboardFocus (true);
 
     addAndMakeVisible (controlBar_);
+    addChildComponent (controlBar_.bottomRow()); // 폰 세로: 재생 단추 줄을 엄지 쪽 아래에
     addAndMakeVisible (viewBar_);
     addChildComponent (thumbBar_);
     addAndMakeVisible (tracks_);
@@ -64,6 +65,12 @@ MainComponent::MainComponent (Session& s)
     thumbStrip_.onOpen = [this] { setThumbFolded (false); };
     thumbBar_.onFold = [this] { setThumbFolded (true); };
     addChildComponent (snackbar_);
+    // 지우기는 잘못 눌렀을 때 바로 되돌릴 수 있게 알림에 "되돌리기"를 단다
+    session_.onRemoved = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& t)
+    {
+        if (safe != nullptr)
+            safe->snackbar_.show (t, ui::u8 ("되돌리기"), [safe] { if (safe != nullptr) safe->perform (Action::undo); });
+    };
     session_.onAudioNotice = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& t)
     {
         if (safe != nullptr)
@@ -480,7 +487,7 @@ juce::Rectangle<int> MainComponent::middleArea() const
     if (railMode())
         r.removeFromLeft (ViewBar::railWidth);
     else
-        r.removeFromBottom (ViewBar::heightFor (getHeight()));
+        r.removeFromBottom (ViewBar::heightFor (getHeight()) + ControlBar::bottomRowHeightFor (getWidth()));
     return r;
 }
 
@@ -523,6 +530,15 @@ void MainComponent::resized()
     }
     viewBar_.setVertical (railMode());
     viewBar_.setBounds (railMode() ? r.removeFromLeft (ViewBar::railWidth) : r.removeFromBottom (ViewBar::heightFor (getHeight())));
+    if (const auto bh = ControlBar::bottomRowHeightFor (getWidth()); bh > 0 && ! railMode())
+    {
+        controlBar_.bottomRow().setVisible (true);
+        controlBar_.bottomRow().setBounds (r.removeFromBottom (bh));
+    }
+    else
+    {
+        controlBar_.bottomRow().setVisible (false);
+    }
     if (overlay_ != nullptr)
         overlay_->setBounds (getLocalBounds());
     if (touchProbe_ != nullptr)

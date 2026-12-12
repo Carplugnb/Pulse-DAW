@@ -429,9 +429,21 @@ public:
     // 옆 칸·아래 영역이 나중에 열려도 가려지지 않게 늘 위에
     Snackbar() { setInterceptsMouseClicks (true, false); setVisible (false); setAlwaysOnTop (true); }
 
+    /** 알림 + 오른쪽 동작 단추 (예: "되돌리기"). 동작이 있으면 조금 더 오래 보인다. */
+    void show (const juce::String& text, const juce::String& actionLabel, std::function<void()> action)
+    {
+        show (text);
+        actionLabel_ = actionLabel;
+        action_ = std::move (action);
+        startTimer (6000);
+        repaint();
+    }
+
     void show (const juce::String& text)
     {
         text_ = text;
+        actionLabel_.clear();
+        action_ = nullptr;
         setVisible (true);
         toFront (false);
         if (auto* p = getParentComponent())
@@ -449,16 +461,40 @@ public:
         const auto r = getLocalBounds().toFloat();
         g.setColour (juce::Colour (0xffe3e3e3)); // inverse surface
         g.fillRoundedRectangle (r, 4.0f);
+        auto area = getLocalBounds().reduced (16, 4);
+        if (actionLabel_.isNotEmpty())
+        {
+            g.setColour (theme::primary.darker (0.4f));
+            g.setFont (theme::font (theme::type::label, true));
+            g.drawText (actionLabel_, actionArea(), juce::Justification::centred);
+            area.setRight (actionArea().getX() - 8);
+        }
         g.setColour (juce::Colour (0xff303030));
         g.setFont (theme::font (theme::type::label));
-        g.drawFittedText (text_, getLocalBounds().reduced (16, 4), juce::Justification::centredLeft, 2, 0.9f);
+        g.drawFittedText (text_, area, juce::Justification::centredLeft, 2, 0.9f);
     }
 
-    void mouseUp (const juce::MouseEvent&) override { setVisible (false); }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        auto action = actionArea().contains (e.getPosition()) ? action_ : nullptr;
+        setVisible (false);
+        if (action)
+            action();
+    }
+
+    juce::String actionLabel() const { return actionLabel_; }
+    /** 시험용: 동작 단추를 누른 것처럼 */
+    void triggerAction() { auto a = action_; setVisible (false); if (a) a(); }
 
 private:
+    juce::Rectangle<int> actionArea() const
+    {
+        // 손가락이 닿게 높이 전체 · 폭 넉넉히
+        return actionLabel_.isEmpty() ? juce::Rectangle<int>() : getLocalBounds().removeFromRight (juce::jmax (96, (int) actionLabel_.length() * 14 + 32));
+    }
     void timerCallback() override { stopTimer(); setVisible (false); }
-    juce::String text_;
+    juce::String text_, actionLabel_;
+    std::function<void()> action_;
 };
 
 //==============================================================================

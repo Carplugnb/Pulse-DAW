@@ -937,6 +937,36 @@ inline int runUiTest (const juce::File& outDir)
         pump (100);
     }
 
+    // 인체공학: 폰 세로는 재생 단추가 엄지 쪽(아래)에, 지우기는 "되돌리기" 알림으로 바로 살린다
+    {
+        main->setSize (412, 915);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        auto& row = main->controlBar().bottomRow();
+        check (row.isVisible() && row.getY() > main->getHeight() * 3 / 4 && row.getNumChildComponents() == 6,
+               "on a phone the transport row sits at the bottom, within thumb reach (" + row.getBounds().toString() + ")");
+        main->setSize (1280, 800);
+        pump (100);
+        check (! row.isVisible(), "on a tablet the transport stays in the top bar");
+
+        if (auto* t = session.selectedTrack())
+            if (auto* fx = session.addEffect (*t, te::ReverbPlugin::xmlTypeName))
+            {
+                const auto before = session.effectsOf (*t).size();
+                session.removePlugin (*fx);
+                pump (50);
+                auto& bar = main->snackbar();
+                const auto offered = bar.isVisible() && bar.actionLabel() == juce::String::fromUTF8 ("되돌리기");
+                bar.triggerAction();
+                pump (100);
+                check (offered && session.effectsOf (*t).size() == before,
+                       "removing a plug-in offers undo in the notice and undo brings it back");
+                if (auto* back = session.effectsOf (*t).getLast())
+                    session.removePlugin (*back);
+                main->snackbar().setVisible (false);
+            }
+    }
+
     // 녹음 단추: 화면 건반으로 친 것이 빨간 리전으로 자라다가 멈추면 클립이 된다
     {
         main->setSize (1280, 800);
