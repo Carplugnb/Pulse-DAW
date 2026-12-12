@@ -12,6 +12,11 @@ on:
       - 'tools/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
+    inputs:
+      testlab:
+        description: 'Firebase Test Lab 실기기 테스트도 돌리기'
+        type: boolean
+        default: true
 
 jobs:
   apk:
@@ -131,3 +136,116 @@ jobs:
         with:
           name: PocketDAW-android
           path: PocketDAW/Builds/Android/app/build/outputs/apk/**/*.apk
+
+  # Firebase Test Lab: 실기기에서 앱을 띄워 크래시·logcat(PulsePerf 멈춤 기록 포함)·CPU/메모리/FPS·화면 녹화를 받는다.
+  # 무료(Spark) 한도는 하루 실기기 5회·가상 10회라서 매 push 가 아니라
+  #   ① Actions 에서 수동 실행(workflow_dispatch) 하거나 ② 커밋 메시지에 [testlab] 을 넣었을 때만 돈다.
+  # 비밀값 GCP_SA_KEY(서비스 계정 JSON 키)가 없으면 건너뛴다.
+  # 기기는 저장소 변수 FTL_DEVICES 로 고를 수 있다 (예: "model=gts8wifi,version=33;model=MediumPhone.arm,version=34").
+  # 비워 두면 arm64 실기기 태블릿 중 안드로이드 버전이 가장 높은 둘을 고른다.
+  testlab:
+    needs: apk
+    if: github.event_name == 'workflow_dispatch' && inputs.testlab || contains(github.event.head_commit.message, '[testlab]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+      FTL_DEVICES: ${{ vars.FTL_DEVICES }}
+    steps:
+      - name: 비밀값 확인
+        id: key
+        run: |
+          if [ -z "$GCP_SA_KEY" ]; then
+            echo "::notice title=Test Lab::GCP_SA_KEY 비밀값이 없어 실기기 테스트를 건너뛰어요"
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/download-artifact@v4
+        if: steps.key.outputs.ok == '1'
+        with:
+          name: PocketDAW-android
+          path: apk
+
+      - uses: google-github-actions/auth@v2
+        if: steps.key.outputs.ok == '1'
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+        if: steps.key.outputs.ok == '1'
+
+      - name: 기기 고르기
+        id: dev
+        if: steps.key.outputs.ok == '1'
+        run: |
+          gcloud firebase test android models list --format=json > models.json || echo '[]' > models.json
+          echo "== 쓸 수 있는 실기기 (id · 이름 · 형태 · 안드로이드 API) =="
+          jq -r '.[] | select(.form=="PHYSICAL") | "\(.id)\t\(.brand) \(.name)\t\(.formFactor)\t\((.supportedVersionIds // []) | join(","))"' models.json || true
+          list="$FTL_DEVICES"
+          if [ -z "$list" ]; then
+            list=$(jq -r '[.[] | select(.form=="PHYSICAL" and .formFactor=="TABLET" and (((.supportedAbis // []) | index("arm64-v8a")) != null))
+                     | {id, v: ((.supportedVersionIds // []) | map(tonumber) | max)} | select(.v != null and .v >= 28)]
+                     | sort_by(-.v) | .[:2] | map("model=\(.id),version=\(.v)") | join(";")' models.json)
+          fi
+          [ -n "$list" ] || list="model=MediumPhone.arm,version=34"
+          echo "고른 기기: $list"
+          echo "devices=$list" >> "$GITHUB_OUTPUT"
+
+      - name: Robo 테스트 (가로 화면, 한국어)
+        id: run
+        if: steps.key.outputs.ok == '1'
+        run: |
+          apk=$(find apk -name '*.apk' | head -1)
+          dir="pulse-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          args=()
+          IFS=';' read -ra devs <<< "${{ steps.dev.outputs.devices }}"
+          for d in "${devs[@]}"; do args+=(--device "$d,orientation=landscape,locale=ko"); done
+          set +e
+          gcloud firebase test android run --type robo --app "$apk" "${args[@]}" \
+            --timeout 5m --results-dir "$dir" --performance-metrics --record-video 2>&1 | tee ftl.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          bucket=$(grep -o 'storage/browser/[^/]*' ftl.log | head -1 | cut -d/ -f3)
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          echo "bucket=$bucket" >> "$GITHUB_OUTPUT"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: 결과 모으기 (logcat 요약은 실행 기록에)
+        if: always() && steps.run.outputs.bucket != ''
+        run: |
+          mkdir -p ftl-results
+          gsutil -m -q cp -r "gs://${{ steps.run.outputs.bucket }}/${{ steps.run.outputs.dir }}" ftl-results/ || true
+          {
+            echo "## Firebase Test Lab"
+            echo
+            echo "종료 코드: ${{ steps.run.outputs.rc }} (0 통과 · 10 실패/크래시 · 15 판정 불가 · 20 인프라 오류)"
+            echo
+            grep -E "OUTCOME|Passed|Failed|Inconclusive|Test results|console.firebase" ftl.log | head -20 || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          find ftl-results -name 'logcat*' | while read -r f; do
+            echo "== $f =="
+            grep -E "FATAL|AndroidRuntime|Fatal signal|backtrace|Abort message|PulsePerf|ANR in|com.pocketdaw" "$f" | head -120 || true
+          done
+          find ftl-results -name '*.json' -path '*perf*' -o -name '*metrics*' | head -20
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.run.outputs.bucket != ''
+        with:
+          name: testlab-results
+          path: ftl-results
+          if-no-files-found: ignore
+
+      - name: 판정
+        if: steps.key.outputs.ok == '1'
+        run: |
+          rc="${{ steps.run.outputs.rc }}"
+          case "$rc" in
+            0)  echo "실기기 테스트 통과" ;;
+            10) echo "::error title=Test Lab::실기기에서 크래시나 실패가 있었어요 (위 logcat 요약 참고)"; exit 1 ;;
+            *)  echo "::warning title=Test Lab::판정 불가 또는 인프라 오류 (종료 코드 $rc)" ;;
+          esac
