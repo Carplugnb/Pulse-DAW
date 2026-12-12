@@ -338,6 +338,15 @@ inline int runSelfTest()
         check (tuning::pickSampleRate ({ 44100.0 }, 44100.0) == 44100.0, "keeps current rate when 48 kHz is missing");
         check (tuning::pickBufferSize ({ 192, 384, 576, 768, 1920 }, 48000.0) == 576, "buffer: smallest burst multiple >= 10 ms");
         check (tuning::pickBufferSize ({ 960, 1920 }, 48000.0) == 960, "buffer: big bursts still pick the smallest");
+        using tuning::DeviceClass;
+        check (tuning::classify (12000, 4320000, 6) == DeviceClass::recommended     // 스냅드래곤 8 Elite급
+                   && tuning::classify (8000, 2850000, 4) == DeviceClass::capable  // 한두 세대 전 플래그십
+                   && tuning::classify (4000, 2000000, 2) == DeviceClass::low      // 보급형
+                   && tuning::classify (0, 0, 0) == DeviceClass::recommended       // 모르면 막지 않는다 (데스크톱)
+                   && tuning::adviceFor (DeviceClass::low).size() > tuning::adviceFor (DeviceClass::capable).size()
+                   && tuning::adviceFor (DeviceClass::recommended).isEmpty()
+                   && tuning::bufferTargetMs (DeviceClass::low) > tuning::bufferTargetMs (DeviceClass::recommended),
+               "device classes: Snapdragon 8 Elite class is recommended, budget phones get bigger buffers and advice");
         check (tuning::audioThreadCount() >= 1, "audio thread count is positive");
     }
 

@@ -8,6 +8,7 @@
 #include "Haptics.h"
 #include "Updater.h"
 #include "Version.h"
+#include "../engine/DeviceTuning.h"
 
 namespace pd
 {
@@ -291,6 +292,17 @@ public:
         version_.setColour (juce::Label::textColourId, theme::textDim);
         version_.setJustificationType (juce::Justification::centredRight);
         addRow (ui::u8 ("버전"), version_);
+        {
+            const auto info = tuning::deviceInfo();
+            device_.setText (tuning::className (info.klass) + " · RAM " + juce::String (info.ramMB / 1024.0, 1) + " GB"
+                                 + (info.topFreqKHz > 0 ? juce::String (" · ") + juce::String (info.topFreqKHz / 1.0e6, 2) + " GHz" : juce::String())
+                                 + juce::String (" · ") + juce::String (info.totalCores) + juce::String::fromUTF8 ("코어"),
+                             juce::dontSendNotification);
+            device_.setFont (theme::small (theme::type::label));
+            device_.setColour (juce::Label::textColourId, theme::textDim);
+            device_.setJustificationType (juce::Justification::centredRight);
+            addRow (ui::u8 ("이 기기"), device_, 0, ui::u8 ("권장: 스냅드래곤 8 Elite급. 낮은 사양이면 버퍼를 넉넉하게 잡아요"));
+        }
         ui::style (licenses_, ui::Variant::secondary);
         licenses_.onClick = [this] { sheet_.push (ui::u8 ("오픈소스 라이선스"), std::make_unique<LicensesPage>()); };
         update_.onMessage = [this] (const juce::String& m) { updateMessage_.setText (m, juce::dontSendNotification); };
@@ -335,7 +347,7 @@ private:
     juce::TextButton signature_;
     ui::Segmented density_ { juce::StringArray { juce::String::fromUTF8 ("자동"), juce::String::fromUTF8 ("촘촘"), juce::String::fromUTF8 ("넉넉") } };
     ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
-    juce::Label version_, updateMessage_;
+    juce::Label device_, version_, updateMessage_;
     UpdateButton update_;
 };
 
