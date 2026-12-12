@@ -2069,6 +2069,64 @@ inline int runUiTest (const juce::File& outDir)
                "Hangul falls back to Pretendard (" + (hangul.getTypefacePtr() != nullptr ? hangul.getTypefacePtr()->getName() : juce::String ("none")) + ")");
     }
 
+    // 오토메이션: 도구를 고르면 리전 위에 곡선이 보이고, 톡 = 점 · 끌기 = 옮기기 · 두 번 톡/길게 = 지우기
+    {
+        using AP = Session::AutoParam;
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        main->setSize (1280, 820);
+        pump (100);
+        auto& area = main->tracksArea();
+        auto& arr = main->arrange();
+        arr.pointer().wheel (arr.getLocalBounds().getCentre().toFloat(), {}, 20.0f, 20.0f); // 맨 위·맨 앞으로
+        pump (30);
+        auto all = session.tracks();
+        auto& t = *all[0];
+        session.clearAutomation (t, AP::volume);
+        area.automationButton().setToggleState (true, juce::sendNotificationSync);
+        check (arr.mode() == ArrangeView::Mode::automation && area.automationParamButton().isVisible(),
+               "the automation tool switches the tracks area to automation and shows the parameter chip");
+
+        const auto clipsBefore = t.getClips().size();
+        const auto lane = arr.pointFor (2.0, 0);
+        tap (arr.pointer(), lane, K::touch);
+        auto pts = session.automation (t, AP::volume);
+        check (pts.size() == 2 && std::abs (pts[1].beat - 2.0) < 0.26, "tapping a lane in automation adds a point (plus the start anchor)");
+        check (t.getClips().size() == clipsBefore, "regions are left alone in automation");
+
+        tap (arr.pointer(), arr.pointFor (6.0, 0).translated (0.0f, 12.0f), K::touch);
+        pts = session.automation (t, AP::volume);
+        check (pts.size() == 3, "a second tap adds another point");
+
+        const auto from = arr.automationPointPosition (0, 2);
+        dragPath (arr.pointer(), from, from.translated (60.0f, -14.0f), K::touch);
+        const auto after = session.automation (t, AP::volume);
+        check (after.size() == 3 && after[2].beat > pts[2].beat + 0.2 && after[2].value > pts[2].value + 0.05f,
+               "dragging a point moves it in time and value");
+        snapshot ("automation-volume");
+
+        // 빈 곳을 손가락으로 끌면 점이 생기지 않고 화면이 움직인다
+        dragPath (arr.pointer(), arr.pointFor (10.0, 0), arr.pointFor (10.0, 0).translated (-80.0f, 0.0f), K::touch);
+        check (session.automation (t, AP::volume).size() == 3, "dragging an empty lane scrolls instead of adding points");
+        arr.pointer().wheel (arr.getLocalBounds().getCentre().toFloat(), {}, 20.0f, 20.0f);
+        pump (30);
+
+        tap (arr.pointer(), arr.automationPointPosition (0, 2), K::touch, 2);
+        check (session.automation (t, AP::volume).size() == 2, "double-tapping a point removes it");
+
+        area.automationParamButton().triggerClick();
+        pump (50);
+        check (arr.automationParam() == AP::pan && session.automation (t, AP::pan).empty(), "the chip switches to pan automation");
+        tap (arr.pointer(), arr.pointFor (3.0, 0), K::mouse);
+        check (session.automation (t, AP::pan).size() == 2 && session.automation (t, AP::volume).size() == 2, "pan points are separate from volume points");
+        session.clearAutomation (t, AP::pan);
+        session.clearAutomation (t, AP::volume);
+        area.automationParamButton().triggerClick();
+        pump (50);
+        area.trimButton().setToggleState (true, juce::sendNotificationSync);
+        check (arr.mode() == ArrangeView::Mode::trim && ! area.automationParamButton().isVisible(), "back to trim hides the automation chip");
+    }
+
     // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다
     {
         auto& arr = main->arrange();

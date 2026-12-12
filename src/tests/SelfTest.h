@@ -625,6 +625,42 @@ inline int runSelfTest()
         check (test::rms (soloKeys) > 0.001f && test::rms (soloBass) > 0.001f, "soloed tracks are audible on their own");
         check (std::abs (test::rms (soloKeys) - test::rms (soloBass)) > 1.0e-4f, "solo actually changes the mix");
 
+        // 오토메이션: 음량 곡선을 그리면 렌더에 그대로 반영된다 (앞은 크게, 뒤는 무음으로)
+        {
+            using AP = Session::AutoParam;
+            auto& t = *tracks[0];
+            session.setSolo (t, true);
+            const auto flat = test::renderToBuffer (session, sr);
+            const auto before = session.automationValueAt (t, AP::volume, 0.0);
+            const auto i1 = session.addAutomationPoint (t, AP::volume, 4.0, before);
+            check (session.automation (t, AP::volume).size() == 2 && i1 == 1, "the first automation point also anchors the start at the current value");
+            const auto i2 = session.addAutomationPoint (t, AP::volume, 8.0, 0.0f);
+            check (i2 == 2 && std::abs (session.automationValueAt (t, AP::volume, 6.0) - before * 0.5f) < 0.02f, "automation interpolates between points (" + juce::String (session.automationValueAt (t, AP::volume, 6.0), 3) + " vs " + juce::String (before * 0.5f, 3) + ")");
+            const auto moved = session.moveAutomationPoint (t, AP::volume, 2, 2.0, 0.0f, true);
+            check (moved == 2 && std::abs (session.automation (t, AP::volume)[2].beat - 4.0) < 1.0e-6, "a point cannot be dragged past its neighbour");
+            session.moveAutomationPoint (t, AP::volume, 2, 8.0, 0.0f, true);
+
+            const auto shaped = test::renderToBuffer (session, sr);
+            const auto beat = (int) (sr * 60.0 / session.bpm());
+            const auto head = test::rms (shaped, 0, beat * 4), headFlat = test::rms (flat, 0, beat * 4);
+            const auto tail = test::rms (shaped, beat * 9, beat * 4), tailFlat = test::rms (flat, beat * 9, beat * 4);
+            check (std::abs (head - headFlat) < headFlat * 0.1f + 1.0e-5f, "before the ramp the level is unchanged");
+            check (tailFlat > 1.0e-4f && tail < tailFlat * 0.05f, "after the ramp to zero the track is silent ("
+                       + juce::String (tail, 5) + " vs " + juce::String (tailFlat, 5) + ")");
+            check (session.automationText (t, AP::volume, 0.0f) == "-inf dB" && session.automationText (t, AP::pan, 0.5f) == "C",
+                   "automation values read as dB and pan positions");
+
+            session.removeAutomationPoint (t, AP::volume, 2);
+            check (session.automation (t, AP::volume).size() == 2, "removing an automation point");
+            session.undoManager().undo();
+            check (session.automation (t, AP::volume).size() == 3, "undo brings the point back");
+            session.clearAutomation (t, AP::volume);
+            check (session.automation (t, AP::volume).empty(), "clearing automation");
+            const auto restored = test::renderToBuffer (session, sr);
+            check (std::abs (test::rms (restored, beat * 9, beat * 4) - tailFlat) < tailFlat * 0.1f + 1.0e-5f, "without automation the fader value applies again");
+            session.setSolo (t, false);
+        }
+
         //======================================================================
         // 프리셋마다 소리가 다르다
         {

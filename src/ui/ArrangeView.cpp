@@ -640,6 +640,9 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
         return;
     }
 
+    if (mode_ == Mode::automation && autoPointerDown (ev))
+        return;
+
     const auto hit = hitTest (ev.pos, ev.kind);
     const auto selectMode = selectMod_ || ev.mods.isShiftDown();
 
@@ -775,6 +778,33 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
                 scrubTo (ev.pos.x);
             break;
 
+        case Drag::autoPoint:
+        {
+            const auto tracks = session_.tracks();
+            for (int i = 0; i < tracks.size(); ++i)
+            {
+                if (tracks[i]->itemID != autoTrackId_ || ! moved_)
+                    continue;
+                // 박은 격자에 붙이고, 값은 손가락 높이 그대로
+                const auto beat = juce::jmax (0.0, std::round (xToBeat (ev.pos.x) / grid) * grid);
+                const auto value = autoYToValue (i, ev.pos.y);
+                autoIndex_ = session_.moveAutomationPoint (*tracks[i], autoParam_, autoIndex_, beat, value, ! autoMovedOnce_);
+                autoMovedOnce_ = true;
+                autoReadout_ = session_.automationText (*tracks[i], autoParam_, value);
+                autoReadoutAt_ = { beatToX (beat), autoValueToY (i, value) };
+                repaint();
+            }
+            break;
+        }
+
+        case Drag::autoPending:
+            // 빈 곳을 끌면: 손가락은 화면 이동, 마우스는 아무 일도 안 한다 (톡해야 점이 찍힌다)
+            if (! moved_ || ev.kind != PointerKind::touch)
+                break;
+            drag_ = Drag::touchPan;
+            panZoom (ev.pos, ev.pos - lastEvent_.pos, 1.0f, 1.0f);
+            break;
+
         case Drag::touchPending:
             if (! moved_)
                 break;
@@ -899,12 +929,35 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
             break;
         }
 
+        case Drag::autoPending:
+        {
+            // 톡 = 그 자리에 점 찍기
+            const auto index = trackIndexAt (ev.pos.y);
+            if (! moved_ && juce::isPositiveAndBelow (index, allTracks.size()))
+            {
+                const auto g = snapGrid();
+                const auto beat = juce::jmax (0.0, std::round (xToBeat (ev.pos.x) / g) * g);
+                session_.addAutomationPoint (*allTracks[index], autoParam_, beat, autoYToValue (index, ev.pos.y));
+                session_.select (allTracks[index], nullptr);
+                haptics::tick();
+                ++editCount_;
+            }
+            break;
+        }
+
+        case Drag::autoPoint:
+            if (autoMovedOnce_)
+                ++editCount_;
+            break;
+
         case Drag::marquee:
         case Drag::touchPan:
         case Drag::done:
             break;
     }
     marquee_ = {};
+    autoReadout_.clear();
+    autoIndex_ = -1;
 
     drag_ = Drag::none;
     dragClipId_ = {};
@@ -936,6 +989,24 @@ void ArrangeView::pointerHover (const PointerEvent& ev)
 
 bool ArrangeView::longPressBegan (const PointerEvent& ev)
 {
+    // 오토메이션: 점을 길게 누르면 지운다. 빈 곳을 길게 누르면 메뉴 (범위 선택은 리전용이라 여기서는 안 쓴다)
+    if (mode_ == Mode::automation && ev.pos.x >= lanesLeft() && ev.pos.y >= rulerHeight)
+    {
+        const auto tracks = session_.tracks();
+        const auto index = trackIndexAt (ev.pos.y);
+        if (drag_ == Drag::autoPoint && ! moved_ && juce::isPositiveAndBelow (index, tracks.size()) && autoIndex_ >= 0)
+        {
+            session_.removeAutomationPoint (*tracks[index], autoParam_, autoIndex_);
+            haptics::tick();
+            ++editCount_;
+            drag_ = Drag::done;
+            autoIndex_ = -1;
+            repaint();
+            return true;
+        }
+        return false;
+    }
+
     // 빈 레인을 길게 누르면 범위 선택: 그대로 끌어 네모 안의 리전을 고른다 (움직이지 않고 떼면 메뉴)
     if (ev.pos.x < lanesLeft() || ev.pos.y < rulerHeight || hitTest (ev.pos, ev.kind).clip != nullptr)
         return false;
@@ -1032,6 +1103,172 @@ void ArrangeView::trackAdded()
     clampView();
     layoutHeaders();
     repaint();
+}
+
+//==============================================================================
+juce::Rectangle<float> ArrangeView::autoLane (int trackIndex) const
+{
+    // 곡선이 움직이는 범위: 레인 위아래를 조금 남긴다 (맨 위·맨 아래 점도 잡을 수 있게)
+    return juce::Rectangle<float> (lanesLeft(), trackTop (trackIndex), (float) getWidth() - lanesLeft(), (float) trackHeight_).reduced (0.0f, 7.0f);
+}
+
+float ArrangeView::autoValueToY (int trackIndex, float value01) const
+{
+    const auto lane = autoLane (trackIndex);
+    return lane.getBottom() - juce::jlimit (0.0f, 1.0f, value01) * lane.getHeight();
+}
+
+float ArrangeView::autoYToValue (int trackIndex, float y) const
+{
+    const auto lane = autoLane (trackIndex);
+    return juce::jlimit (0.0f, 1.0f, (lane.getBottom() - y) / juce::jmax (1.0f, lane.getHeight()));
+}
+
+juce::Point<float> ArrangeView::automationPointPosition (int trackIndex, int pointIndex) const
+{
+    const auto tracks = session_.tracks();
+    if (! juce::isPositiveAndBelow (trackIndex, tracks.size()))
+        return {};
+    const auto points = session_.automation (*tracks[trackIndex], autoParam_);
+    if (! juce::isPositiveAndBelow (pointIndex, (int) points.size()))
+        return {};
+    return { beatToX (points[(size_t) pointIndex].beat), autoValueToY (trackIndex, points[(size_t) pointIndex].value) };
+}
+
+int ArrangeView::autoPointAt (int trackIndex, juce::Point<float> pos, PointerKind kind) const
+{
+    const auto tracks = session_.tracks();
+    if (! juce::isPositiveAndBelow (trackIndex, tracks.size()))
+        return -1;
+    const auto reach = kind == PointerKind::touch ? 24.0f : 10.0f;
+    const auto points = session_.automation (*tracks[trackIndex], autoParam_);
+    int best = -1;
+    auto bestDistance = reach;
+    for (int i = 0; i < (int) points.size(); ++i)
+    {
+        const auto d = pos.getDistanceFrom ({ beatToX (points[(size_t) i].beat), autoValueToY (trackIndex, points[(size_t) i].value) });
+        if (d <= bestDistance)
+        {
+            bestDistance = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+bool ArrangeView::autoPointerDown (const PointerEvent& ev)
+{
+    const auto tracks = session_.tracks();
+    const auto index = trackIndexAt (ev.pos.y);
+    if (! juce::isPositiveAndBelow (index, tracks.size()))
+        return false;
+
+    // 재생헤드 선은 오토메이션 중에도 잡힌다 (아래 일반 처리로 넘긴다)
+    if (std::abs (ev.pos.x - beatToX (session_.positionBeats())) <= playheadGrab (ev.kind) * 0.6f
+        && autoPointAt (index, ev.pos, ev.kind) < 0)
+        return false;
+
+    autoTrackId_ = tracks[index]->itemID;
+    autoMovedOnce_ = false;
+    autoIndex_ = autoPointAt (index, ev.pos, ev.kind);
+    if (autoIndex_ >= 0)
+    {
+        if (ev.clicks >= 2)
+        {
+            // 두 번 톡 = 점 지우기
+            session_.removeAutomationPoint (*tracks[index], autoParam_, autoIndex_);
+            ++editCount_;
+            drag_ = Drag::done;
+            repaint();
+            return true;
+        }
+        drag_ = Drag::autoPoint;
+        const auto p = session_.automation (*tracks[index], autoParam_)[(size_t) autoIndex_];
+        autoReadout_ = session_.automationText (*tracks[index], autoParam_, p.value);
+        autoReadoutAt_ = { beatToX (p.beat), autoValueToY (index, p.value) };
+        haptics::tick();
+        repaint();
+        return true;
+    }
+
+    drag_ = Drag::autoPending;
+    return true;
+}
+
+void ArrangeView::paintAutomation (juce::Graphics& g)
+{
+    const auto tracks = session_.tracks();
+    const auto w = (float) getWidth();
+    const auto left = lanesLeft();
+    g.saveState();
+    g.reduceClipRegion (juce::Rectangle<float> (left, rulerHeight, w - left, (float) getHeight() - rulerHeight).toNearestInt());
+
+    for (int i = 0; i < tracks.size(); ++i)
+    {
+        const auto top = trackTop (i);
+        if (top > (float) getHeight() || top + (float) trackHeight_ < rulerHeight)
+            continue;
+
+        // 리전은 흐리게 (곡선이 주인공)
+        g.setColour (theme::background.withAlpha (0.55f));
+        g.fillRect (left, top, w - left, (float) trackHeight_ - 1.0f);
+
+        const auto colour = tracks[i]->getColour().isTransparent() ? theme::accent : tracks[i]->getColour();
+        const auto points = session_.automation (*tracks[i], autoParam_);
+        juce::Path line;
+        if (points.empty())
+        {
+            // 점이 없으면 지금 값의 가로줄 (점선 느낌으로 흐리게)
+            const auto y = autoValueToY (i, session_.automationValueAt (*tracks[i], autoParam_, 0.0));
+            g.setColour (colour.withAlpha (0.55f));
+            g.fillRect (left, y - 0.75f, w - left, 1.5f);
+            continue;
+        }
+
+        line.startNewSubPath (left, autoValueToY (i, points.front().value));
+        for (auto& p : points)
+            line.lineTo (beatToX (p.beat), autoValueToY (i, p.value));
+        line.lineTo (w, autoValueToY (i, points.back().value));
+
+        // 곡선 아래를 옅게 채운다
+        auto fill = line;
+        const auto bottom = autoLane (i).getBottom();
+        fill.lineTo (w, bottom);
+        fill.lineTo (left, bottom);
+        fill.closeSubPath();
+        g.setColour (colour.withAlpha (0.14f));
+        g.fillPath (fill);
+        g.setColour (colour.brighter (0.25f));
+        g.strokePath (line, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        for (int n = 0; n < (int) points.size(); ++n)
+        {
+            const juce::Point<float> c (beatToX (points[(size_t) n].beat), autoValueToY (i, points[(size_t) n].value));
+            if (c.x < left - 8.0f || c.x > w + 8.0f)
+                continue;
+            const auto held = drag_ == Drag::autoPoint && tracks[i]->itemID == autoTrackId_ && n == autoIndex_;
+            const auto r = held ? 8.0f : 5.5f;
+            g.setColour (theme::background);
+            g.fillEllipse (juce::Rectangle<float> (r * 2.0f + 3.0f, r * 2.0f + 3.0f).withCentre (c));
+            g.setColour (held ? theme::text : colour.brighter (0.4f));
+            g.fillEllipse (juce::Rectangle<float> (r * 2.0f, r * 2.0f).withCentre (c));
+        }
+    }
+
+    // 잡은 점의 값 (손가락에 가리지 않게 위쪽에)
+    if (autoReadout_.isNotEmpty())
+    {
+        g.setFont (theme::font (13.0f, true));
+        const auto tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), autoReadout_) + 20.0f;
+        auto box = juce::Rectangle<float> (tw, 26.0f).withCentre ({ autoReadoutAt_.x, autoReadoutAt_.y - 34.0f });
+        box.setX (juce::jlimit (left + 4.0f, juce::jmax (left + 4.0f, w - tw - 4.0f), box.getX()));
+        box.setY (juce::jmax (rulerHeight + 2.0f, box.getY()));
+        g.setColour (theme::surfaceHigh);
+        g.fillRoundedRectangle (box, 13.0f);
+        g.setColour (theme::text);
+        g.drawText (autoReadout_, box, juce::Justification::centred, false);
+    }
+    g.restoreState();
 }
 
 void ArrangeView::addTrackSoon (const juce::String& name, std::function<void()> add)
@@ -1473,6 +1710,10 @@ void ArrangeView::paint (juce::Graphics& g)
             }
         }
     }
+
+    // 오토메이션 보기: 리전 위에 곡선과 점 (눈금자·재생헤드보다는 아래)
+    if (mode_ == Mode::automation)
+        paintAutomation (g);
 
     // 눈금자
     g.setColour (theme::surface);

@@ -11,7 +11,7 @@ namespace pd
 namespace icons
 {
     enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod,
-                      trimTool, pencilTool, brushTool, velocityTool, splitTool,
+                      trimTool, pencilTool, brushTool, velocityTool, splitTool, automationTool,
                       chevronUp, chevronDown, chevronLeft, chevronRight,
                       home, refresh, popOut, dock };
 
@@ -205,6 +205,18 @@ namespace icons
                 p.addRectangle (0.44f, 0.4f, 0.12f, 0.42f);
                 p.addRectangle (0.68f, 0.2f, 0.12f, 0.62f);
                 break;
+            case Kind::automationTool: // 꺾은선과 점 (오토메이션 곡선)
+            {
+                juce::Path line;
+                line.startNewSubPath (0.14f, 0.7f);
+                line.lineTo (0.38f, 0.34f);
+                line.lineTo (0.62f, 0.6f);
+                line.lineTo (0.86f, 0.26f);
+                juce::PathStrokeType (0.07f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, line);
+                for (auto c : { juce::Point<float> (0.38f, 0.34f), juce::Point<float> (0.62f, 0.6f) })
+                    p.addEllipse (c.x - 0.09f, c.y - 0.09f, 0.18f, 0.18f);
+                break;
+            }
             case Kind::splitTool: // 가위
             {
                 juce::Path blades;

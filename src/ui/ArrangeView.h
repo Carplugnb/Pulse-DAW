@@ -77,7 +77,12 @@ public:
     bool perform (Action) override;
 
     /** 편집 모드 (Logic Tracks 영역의 기능 버튼). Trim: 선택·이동·길이, Split: 톡 누른 자리에서 자르기 */
-    enum class Mode { trim, split };
+    /** trim·split 은 리전을 고치고, automation 은 리전 위에 음량·팬 곡선을 그려 점을 찍고 끈다 (Logic 의 오토메이션 보기). */
+    enum class Mode { trim, split, automation };
+    void setAutomationParam (Session::AutoParam p) { autoParam_ = p; repaint(); }
+    Session::AutoParam automationParam() const { return autoParam_; }
+    /** 오토메이션 점의 화면 자리 (시험용). */
+    juce::Point<float> automationPointPosition (int trackIndex, int pointIndex) const;
     void setMode (Mode m) { mode_ = m; repaint(); }
     Mode mode() const { return mode_; }
     void setSelectModifier (bool on) { selectMod_ = on; }
@@ -150,7 +155,7 @@ public:
     void paintOverChildren (juce::Graphics&) override;
 
 private:
-    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan };
+    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan, autoPoint, autoPending };
 
     struct Hit
     {
@@ -185,6 +190,20 @@ private:
     float beatToX (double beat) const { return lanesLeft() + (float) ((beat - scrollBeats_) * pixelsPerBeat_); }
     double xToBeat (float x) const { return scrollBeats_ + (x - lanesLeft()) / pixelsPerBeat_; }
     juce::String pendingAdd_;
+
+    // ---- 오토메이션 ----
+    Session::AutoParam autoParam_ = Session::AutoParam::volume;
+    te::EditItemID autoTrackId_;
+    int autoIndex_ = -1;
+    bool autoMovedOnce_ = false;
+    juce::String autoReadout_;
+    juce::Point<float> autoReadoutAt_;
+    juce::Rectangle<float> autoLane (int trackIndex) const;
+    float autoValueToY (int trackIndex, float value01) const;
+    float autoYToValue (int trackIndex, float y) const;
+    int autoPointAt (int trackIndex, juce::Point<float>, PointerKind) const;
+    bool autoPointerDown (const PointerEvent&);
+    void paintAutomation (juce::Graphics&);
     float trackTop (int index) const { return rulerHeight + (float) (index * trackHeight_ - scrollY_); }
     int trackIndexAt (float y) const { return (int) std::floor ((y - rulerHeight + scrollY_) / trackHeight_); }
     double snapGrid() const
