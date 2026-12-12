@@ -79,6 +79,7 @@ public:
     MixerView& mixer() { return mixer_; }
     PluginsArea& pluginsArea() { return plugins_; }
     BrowserPanel& browser() { return browser_; }
+    KeyboardPanel& keyboardPanel() { return keyboard_; }
     InspectorPanel& inspector() { return inspector_; }
     ControlBar& controlBar() { return controlBar_; }
     InputModeTracker& inputMode() { return inputMode_; }

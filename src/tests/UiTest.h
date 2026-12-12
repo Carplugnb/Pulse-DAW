@@ -2069,6 +2069,76 @@ inline int runUiTest (const juce::File& outDir)
                "Hangul falls back to Pretendard (" + (hangul.getTypefacePtr() != nullptr ? hangul.getTypefacePtr()->getName() : juce::String ("none")) + ")");
     }
 
+    // 드럼 패드: 건반 패널에서 패드로 바꾸면 4×4 패드가 뜨고, 여러 손가락으로 동시에 칠 수 있다
+    {
+        main->setSize (1280, 820);
+        main->showPanel (MainComponent::Panel::keyboard);
+        pump (100);
+        auto& kp = main->keyboardPanel();
+        check (! kp.padsShown(), "the keyboard panel starts with keys");
+        kp.modeButton().triggerClick();
+        pump (60);
+        auto& pads = kp.pads();
+        check (kp.padsShown() && visibleIn (pads) && pads.getWidth() > 200, "the mode button switches to drum pads");
+
+        std::vector<std::pair<int, int>> on;
+        std::vector<int> off;
+        const auto oldOn = pads.onNoteOn;
+        const auto oldOff = pads.onNoteOff;
+        pads.onNoteOn = [&] (int n, int v) { on.push_back ({ n, v }); };
+        pads.onNoteOff = [&] (int n) { off.push_back (n); };
+
+        const auto kick = pads.padBounds (0), snare = pads.padBounds (2);
+        check (kick.getY() > pads.padBounds (12).getY() && pads.padName (0) == "Kick" && pads.padName (2) == "Snare",
+               "the lowest pad is bottom-left and pads carry GM drum names");
+        pads.press (0, { kick.getCentreX(), kick.getBottom() - 3.0f });
+        pads.press (1, { snare.getCentreX(), snare.getY() + 3.0f });
+        check (on.size() == 2 && on[0].first == 36 && on[1].first == 38 && off.empty(), "two fingers play two pads at once (C1 kick, D1 snare)");
+        check (on[1].second > on[0].second + 30, "hitting the top of a pad plays harder than the bottom");
+        snapshot ("drum-pads");
+        pads.release (0);
+        pads.release (1);
+        check (off.size() == 2, "lifting the fingers ends both notes");
+
+        // 미끄러뜨리면 옆 패드로 넘어간다
+        pads.press (0, kick.getCentre());
+        const auto next = pads.padBounds (1).getCentre();
+        pads.mouseDrag (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), next, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                          &pads, &pads, juce::Time::getCurrentTime(), next, juce::Time::getCurrentTime(), 1, true));
+        check (on.size() == 4 && on.back().first == 37 && off.size() == 3 && off.back() == 36, "sliding onto the next pad retriggers there");
+        pads.allOff();
+        pads.onNoteOn = oldOn;
+        pads.onNoteOff = oldOff;
+
+        kp.modeButton().triggerClick();
+        pump (60);
+        check (! kp.padsShown() && ! pads.isVisible(), "the mode button goes back to keys");
+        main->showPanel (MainComponent::Panel::editor);
+        pump (60);
+
+        // 드럼 킷 트랙을 고르고 건반 패널을 열면 패드가 먼저 뜬다
+        const auto before = session.tracks().size();
+        auto* drumTrack = session.addBuiltInTrack ("drums");
+        if (check (drumTrack != nullptr, "Pulse Drums track for the pads test"))
+        {
+            session.select (drumTrack, nullptr);
+            main->showPanel (MainComponent::Panel::keyboard);
+            pump (80);
+            check (kp.padsShown(), "opening the keyboard panel on a drum kit track shows the pads");
+            main->showPanel (MainComponent::Panel::editor);
+            session.deleteTrack (*drumTrack);
+            pump (80);
+            check (session.tracks().size() == before, "drum test track removed");
+            if (auto* first = session.tracks().getFirst())
+                session.select (first, nullptr);
+            main->showPanel (MainComponent::Panel::keyboard);
+            pump (80);
+            check (! kp.padsShown(), "and a synth track shows the keys again");
+            main->showPanel (MainComponent::Panel::editor);
+            pump (60);
+        }
+    }
+
     // 오토메이션: 도구를 고르면 리전 위에 곡선이 보이고, 톡 = 점 · 끌기 = 옮기기 · 두 번 톡/길게 = 지우기
     {
         using AP = Session::AutoParam;
