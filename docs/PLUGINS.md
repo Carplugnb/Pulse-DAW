@@ -101,6 +101,7 @@ VST3 묶음에 여러 종류가 들어 있으면 이 기기에 가장 빠른 것
 브리지 호스트가 LV2 묶음(.lv2)도 연다 (`JUCE_PLUGINHOST_LV2=1`, JUCE에 든 lilv). 앱은 묶음 경로를 넘기고 호스트가
 묶음을 읽은 뒤 이름으로 고른다. 리눅스 기본 폴더(`~/.lv2`, `/usr/lib/lv2`)와 Wine의 `Common Files/LV2`를 검사한다.
 CLAP은 JUCE에 호스팅이 없어 아직 못 연다.
+
 ### PC 브리지 (iLok·Native Access·Waves 같은 복사 방지 플러그인)
 
 PACE/iLok, NI·Waves의 인증은 폰이나 Wine 안에서 돌지 않게 만들어져 있고, 그것을 우회하는 것은 크랙이라 하지 않는다.
