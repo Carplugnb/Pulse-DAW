@@ -174,14 +174,20 @@ public:
             "Pulse (PocketDAW) — GPL-3.0-or-later\n\n"
             "Tracktion Engine (GPLv3), JUCE (AGPLv3)\n"
             "Dexed (GPLv3), OB-Xf (GPLv3, Surge Synth Team), VitaRM — Vital 소스 기반 포크 (GPLv3, Matt Tytel)\n"
-            "Airwindows 이펙트 (MIT, Chris Johnson)\n"
+            "mda 플러그인 (MIT, Paul Kellett · M.I. Hollemans), Dragonfly 리버브 (GPLv3, Michael Willis) + freeverb3 (GPLv2+)\n"
+            "Neural Amp Modeler Core (MIT, Steven Atkinson) + Eigen (MPL-2.0) + nlohmann json (MIT)\n"
+            "Pulse Orchestra 엔진 sfizz (BSD-2) + Abseil (Apache-2.0) · pugixml · dr_libs · stb_vorbis 등\n"
+            "Airwindows 이펙트 (MIT, Chris Johnson), VST2 헤더 FST (GPLv3)\n"
             "글꼴: Google Sans Flex, Pretendard (SIL OFL 1.1)\n\n"
-            "Vital은 Matt Tytel의 상표이며 Vial은 Vital 소스로 만든 별도 빌드예요. "
+            "샘플 라이브러리 (앱에 들어 있지 않고 받거나 가져와요): VSCO 2 CE (CC0, Versilian Studios), "
+            "Virtual Playing Orchestra (무료, Paul Battersby · 원본 샘플 출처는 Pulse Orchestra 화면의 '고지'). "
+            "쓰인 악기의 고지는 처음 불러올 때와 오디오 내보내기 화면에서도 보여 드려요.\n\n"
+            "Vital은 Matt Tytel의 상표이며 VitaRM은 Vital 소스로 만든 별도 빌드예요. "
             "각 구성 요소의 라이선스 전문은 소스 저장소의 LICENSE 파일에 있어요."));
         addAndMakeVisible (text_);
     }
 
-    int preferredHeight (int) override { return 320; }
+    int preferredHeight (int) override { return 460; }
     void resized() override { text_.setBounds (getLocalBounds().reduced (theme::space::l, theme::space::m)); }
 
 private:

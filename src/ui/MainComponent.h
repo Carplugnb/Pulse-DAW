@@ -17,6 +17,7 @@
 #include "TracksArea.h"
 #include "ViewBar.h"
 #include "FloatingWindow.h"
+#include "LicenceNotices.h"
 
 namespace pd
 {
@@ -181,6 +182,11 @@ public:
     void dockSplice();
     ui::FloatingWindow* spliceWindow() { return spliceWindow_.get(); }
     bool sideShown (Side s) const { return side_ == s; }
+
+    /** 처음 쓰는 악기의 라이선스 고지 (묶음별 한 번, '다시 보지 않기'). 띄웠으면 true. */
+    bool checkFirstUseNotices();
+    juce::StringArray noticesShownThisRun_;
+    bool firstUseNoticesEnabled_ = true; // 시험에서 끄고 따로 시험한다
 
     /** Splice 웹에서 끌어온 샘플: 놓은 자리 (받기가 끝나면 거기 넣는다), 먼저 받아진 파일. */
     struct PendingDrop { int track = -2; double beat = 0.0; double atMs = 0.0; };

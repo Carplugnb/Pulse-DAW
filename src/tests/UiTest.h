@@ -86,6 +86,7 @@ inline int runUiTest (const juce::File& outDir)
     te::EditItemID dexedTrackId;
     // 시험은 마우스 이벤트로 흉내 내므로, 입력 방식 맞추기는 그 시험에서만 켠다
     settings::setAdaptToInput (false);
+    main->firstUseNoticesEnabled_ = false; // 처음 쓰는 악기 고지는 아래에서 따로 시험한다 (다른 시험 중에 시트가 뜨지 않게)
     main->inputMode().setEnabled (false);
     main->inputMode().finishAnimationForTesting();
     main->setSize (1280, 820);
@@ -947,6 +948,16 @@ inline int runUiTest (const juce::File& outDir)
                 exportPage->whatControl().setSelected (2, juce::sendNotification);
                 const auto o = exportPage->options();
                 check (o.format == Session::ExportOptions::Format::ogg && exportPage->stems(), "export page builds the options");
+                // 이 곡에 쓰인 악기 고지 (데모 곡의 Dexed 등)
+                const auto& used = exportPage->usedInstruments();
+                check (! used.empty() && exportPage->noticeButton().isVisible(),
+                       "the export page lists the instruments this song uses with their licences (" + juce::String ((int) used.size()) + ")");
+                exportPage->noticeButton().triggerClick();
+                pump (50);
+                auto* noticePage = dynamic_cast<notices::NoticePage*> (projectsSheet->content());
+                check (noticePage != nullptr && noticePage->text().contains (used.front().licence), "'고지 보기' opens the notices");
+                projectsSheet->back();
+                pump (50);
                 snapshot ("38-export-page");
                 projectsSheet->back();
                 pump (50);
@@ -1205,6 +1216,32 @@ inline int runUiTest (const juce::File& outDir)
         main->showSide (MainComponent::Side::none);
         main->snackbar().setVisible (false);
         pump (50);
+    }
+
+    //==========================================================================
+    // 처음 쓰는 악기 고지: 한 번 뜨고, '다시 보지 않기'면 다음에도 안 뜬다
+    {
+        main->setSize (1280, 800);
+        pump (50);
+        main->firstUseNoticesEnabled_ = true;
+        main->noticesShownThisRun_.clear();
+        for (auto& item : notices::forSession (session))
+            settings::setFlag ("notice." + item.key, false);
+        check (main->checkFirstUseNotices() && main->overlay() != nullptr, "the first time an instrument is used its licence notice shows");
+        if (auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay()))
+        {
+            auto* page = dynamic_cast<notices::NoticePage*> (sheet->content());
+            check (page != nullptr && page->text().contains ("GPLv3"), "the notice names the licence");
+            snapshot ("49-instrument-notice");
+            check (sheet->actionButton().isVisible(), "the notice sheet offers '다시 보지 않기'");
+            sheet->actionButton().triggerClick();
+            pump (400);
+        }
+        bool allSeen = true;
+        for (auto& item : notices::forSession (session))
+            allSeen = allSeen && notices::seen (item.key);
+        check (allSeen && main->overlay() == nullptr && ! main->checkFirstUseNotices(), "'다시 보지 않기' keeps it from showing again");
+        main->firstUseNoticesEnabled_ = false;
     }
 
     //==========================================================================
