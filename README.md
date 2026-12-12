@@ -74,11 +74,12 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
 - **화면 비율**: 폰(20:9·좁은 폰·접는 폰 바깥), 접는 폰 안쪽, 4:3·3:2·16:10 태블릿, 화면 분할, 작은 창, 16:9, 21:9를
   자동 시험으로 확인한다. 폰 가로처럼 낮고 넓은 화면에서는 보기 막대가 왼쪽 세로 레일로 옮겨 위아래 공간을 넓힌다
 - **믹서**: 트랙별 페이더·팬·뮤트·솔로·레벨 미터 + 마스터 / **건반**: 화면 건반(멀티 터치)
-- **내장 이펙트 35종** (전부 앱 안에 컴파일, arm64에서 에뮬레이션 없음)
+- **내장 이펙트 39종** (전부 앱 안에 컴파일, arm64에서 에뮬레이션 없음)
   - Tracktion: EQ, Low/High Pass, Compressor, Reverb, Delay, Chorus, Phaser, Pitch Shift
   - Airwindows(MIT): EQ, Highpass 2, Air, Bass Kit, Pressure 4, ButterComp 2, VariMu, DeEss, PocketVerbs,
     Nonlinear Space, Tape Delay, StarChild, Chorus Ensemble, Tremolo, Vibrato, Wider, Density, Purest Drive,
     Drive, Mojo, Spiral 2, DeRez 2, ToTape 5, IronOxide 5, Console 5 Channel/Buss, Focus
+  - Dragonfly Reverb(GPLv3): Hall·Room(프리셋 25개씩), Plate(8개), Early Reflections(반사 패턴 8개)
 - **프로젝트**: 자동 저장(15초마다·앱이 백그라운드로 갈 때·종료할 때), 목록·열기·새 이름 저장·삭제, WAV 내보내기
 - **외부 MIDI 건반**: USB·블루투스 MIDI 입력이 선택한 트랙으로 자동 연결
 - **엄지 막대**: 태블릿·가로 화면 가장자리에 큰 재생(원형)·녹음·처음으로·사이클·실행 취소. 쥔 손 엄지가 쉬는 높이에 모아
@@ -199,6 +200,7 @@ resources/fonts/            Google Sans Flex·Pretendard 글꼴과 라이선스
 third_party/dexed/          Dexed 소스 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/obxf/           OB-Xf 소스와 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/vital/          Vial(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
+third_party/dragonfly/      Dragonfly Reverb DSP와 freeverb3, 연결 코드 pocketdaw/ (바꾼 점은 POCKETDAW_CHANGES.md)
 bridge/                     브리지 규약(Protocol.h)과 호스트 프로그램 PocketDAWBridge
 tests/plugin/               브리지 검사용 VST3 신스 PDTestSynth
 tools/gen_jucer.py          안드로이드용 PocketDAW.jucer 생성기

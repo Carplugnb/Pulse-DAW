@@ -9,7 +9,8 @@ namespace pd
 /** 브라우저에 보여 주는 내장 이펙트 목록.
     전부 앱 안에 컴파일되어 들어가 있어서 안드로이드(arm64)에서도 에뮬레이션 없이 돈다.
     - Tracktion 기본 이펙트 (GPLv3, Tracktion Engine)
-    - Airwindows (MIT, Chris Johnson) 중 자주 쓰는 것을 골라서 분야별로 정리 */
+    - Airwindows (MIT, Chris Johnson) 중 자주 쓰는 것을 골라서 분야별로 정리
+    - 앱 안에 넣은 오픈소스 이펙트 (Dragonfly Reverb 등): type이 "pocketdaw:<id>"이고 BuiltIns.cpp에 정의돼 있다 */
 struct EffectInfo
 {
     const char* type;      // Tracktion 플러그인 타입 이름 (xmlTypeName)
@@ -42,6 +43,10 @@ inline const std::vector<EffectInfo>& builtInEffects()
         { "delay",                "Delay",               "공간",      "Tracktion" },
         { "airwindows_tapedelay", "Tape Delay",          "공간",      "Airwindows" },
         { "airwindows_starchild", "StarChild",           "공간",      "Airwindows" },
+        { "pocketdaw:dragonfly_hall",  "Dragonfly Hall",  "공간", "Dragonfly" },
+        { "pocketdaw:dragonfly_room",  "Dragonfly Room",  "공간", "Dragonfly" },
+        { "pocketdaw:dragonfly_plate", "Dragonfly Plate", "공간", "Dragonfly" },
+        { "pocketdaw:dragonfly_early", "Dragonfly Early Reflections", "공간", "Dragonfly" },
 
         { "chorus",               "Chorus",              "모듈레이션", "Tracktion" },
         { "phaser",               "Phaser",              "모듈레이션", "Tracktion" },

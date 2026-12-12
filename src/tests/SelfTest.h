@@ -683,6 +683,73 @@ inline int runSelfTest()
         }
 
         //======================================================================
+        // 내장 이펙트 Dragonfly Reverb: 리버브 꼬리가 생기는지, 프리셋을 고를 수 있는지, 상태가 되돌아오는지
+        {
+            auto* t = session.addInstrumentTrack (InstrumentPreset::keys, "Dragonfly test");
+            auto* clip = session.createClip (*t, 0.0, 4.0);
+            clip->getSequence().addNote (60, beatPos (0.0), beatLen (0.5), 100, 0, nullptr);
+            session.setSolo (*t, true);
+            session.setLoopRange (0.0, 4.0);
+
+            const auto dry = test::renderToBuffer (session, sr, true);
+            const int tailStart = dry.getNumSamples() * 6 / 10;
+            const auto dryTail = test::rms (dry, tailStart);
+
+            struct Expect { const char* id; int presets; bool hasTail; };
+            for (const auto& e : { Expect { "dragonfly_hall", 25, true }, Expect { "dragonfly_room", 25, true },
+                                   Expect { "dragonfly_plate", 8, true }, Expect { "dragonfly_early", 8, false } })
+            {
+                const auto name = juce::String (e.id);
+                auto* fx = session.addEffect (*t, "pocketdaw:" + name);
+                if (! check (fx != nullptr && builtInIdOf (*fx) == name, name + " is created as a built-in effect"))
+                    continue;
+
+                auto* wrapped = dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (fx)->getAudioPluginInstance());
+                const auto programs = session.programNames (*fx);
+                check (programs.size() == e.presets, name + " exposes its presets (" + juce::String (programs.size()) + ")");
+
+                // 잔향을 가장 길게 (Decay 최대) 해서 꼬리가 분명히 남게 한다.
+                if (wrapped != nullptr)
+                    for (auto* p : wrapped->inner().getParameters())
+                        if (p->getName (32) == "Decay")
+                            p->setValueNotifyingHost (1.0f);
+
+                const auto wet = test::renderToBuffer (session, sr, true);
+                const auto peak = wet.getNumSamples() > 0 ? wet.getMagnitude (0, wet.getNumSamples()) : 0.0f;
+                const auto wetTail = test::rms (wet, tailStart);
+                check (std::isfinite (peak) && peak > 0.0005f && peak < 4.0f && std::abs (test::rms (wet) - test::rms (dry)) > 1.0e-5f,
+                       name + " changes the sound without blowing up (peak " + juce::String (peak, 4) + ")");
+                if (e.hasTail)
+                    check (wetTail > dryTail * 1.5f + 1.0e-5f, name + " leaves a reverb tail (" + juce::String (dryTail, 5)
+                                                                   + " -> " + juce::String (wetTail, 5) + ")");
+
+                // 프리셋을 고르면 그 프리셋이 현재 프로그램이 되고, 상태 저장으로 되돌아온다.
+                session.setProgram (*fx, 3);
+                const auto afterPreset = test::renderToBuffer (session, sr, true);
+                check (session.currentProgram (*fx) == 3 && std::isfinite (test::rms (afterPreset)), name + " loads preset " + programs[3]);
+
+                if (wrapped != nullptr)
+                {
+                    juce::MemoryBlock state;
+                    wrapped->getStateInformation (state);
+                    const auto before = wrapped->inner().getParameters()[0]->getValue();
+                    session.setProgram (*fx, 0);
+                    wrapped->inner().getParameters()[0]->setValueNotifyingHost (before > 0.5f ? 0.1f : 0.9f);
+                    wrapped->setStateInformation (state.getData(), (int) state.getSize());
+                    check (session.currentProgram (*fx) == 3
+                               && std::abs (wrapped->inner().getParameters()[0]->getValue() - before) < 1.0e-4f,
+                           name + " state restores preset and parameters");
+                }
+
+                session.removePlugin (*fx);
+            }
+
+            session.deleteTrack (*t);
+            session.setLoopRange (0.0, 16.0);
+            session.undoManager().clearUndoHistory();
+        }
+
+        //======================================================================
         // 내장 오픈소스 신스 (Dexed): 트랙 만들기, 소리, 프로그램, 악기 바꾸기 + 되돌리기
         {
             auto* t = session.addBuiltInTrack ("dexed");

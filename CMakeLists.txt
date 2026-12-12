@@ -215,6 +215,21 @@ juce_add_binary_data(VitalResources
     ${VITAL_TUNINGS})
 target_link_libraries(PocketDAW PRIVATE VitalResources juce::juce_opengl)
 
+# ---- 내장 이펙트: Dragonfly Reverb (Hall·Room·Plate·Early Reflections, GPLv3, Michael Willis) ----
+# 원본은 DPF 플러그인이라 DSP와 freeverb3(GPLv2+)만 가져와 pocketdaw/ 연결 코드로 AudioProcessor를 만든다.
+set(DRAGONFLY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dragonfly)
+set(DRAGONFLY_SOURCES
+    ${DRAGONFLY_DIR}/pocketdaw/DragonflyHall.cpp ${DRAGONFLY_DIR}/pocketdaw/DragonflyRoom.cpp
+    ${DRAGONFLY_DIR}/pocketdaw/DragonflyPlate.cpp ${DRAGONFLY_DIR}/pocketdaw/DragonflyEarly.cpp)
+foreach(f allpass biquad comb delay delayline earlyref efilter nrev nrevb progenitor progenitor2 revbase slot strev utils zrev zrev2)
+    list(APPEND DRAGONFLY_SOURCES ${DRAGONFLY_DIR}/common/freeverb/${f}.cpp)
+endforeach()
+target_sources(PocketDAW PRIVATE ${DRAGONFLY_SOURCES})
+set_source_files_properties(${DRAGONFLY_SOURCES} PROPERTIES
+    COMPILE_OPTIONS "-w"
+    INCLUDE_DIRECTORIES "${DRAGONFLY_DIR}/common;${DRAGONFLY_DIR}/pocketdaw;${DRAGONFLY_DIR}/pocketdaw/shim"
+    COMPILE_DEFINITIONS "LIBFV3_FLOAT=1")
+
 # ---- 플러그인 브리지 ----
 # PocketDAWBridge: 플러그인을 대신 띄우는 별도 프로세스. 앱 실행 파일 옆에 둔다.
 add_subdirectory(bridge)

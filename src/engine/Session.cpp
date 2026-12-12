@@ -979,6 +979,13 @@ juce::Array<te::Plugin*> Session::effectsOf (te::AudioTrack& t) const
 
 te::Plugin* Session::addEffect (te::AudioTrack& t, const juce::String& type)
 {
+    // 앱 안에 넣은 오픈소스 이펙트 ("pocketdaw:<id>")는 내장 플러그인 형식으로 만든다.
+    if (type.startsWith ("pocketdaw:"))
+    {
+        auto* info = findBuiltIn (type.fromFirstOccurrenceOf (":", false, false));
+        return info != nullptr && ! info->isInstrument ? addEffectPlugin (t, describe (*info)) : nullptr;
+    }
+
     auto plugin = edit_->getPluginCache().createNewPlugin (type, {});
     if (plugin == nullptr)
         return nullptr;

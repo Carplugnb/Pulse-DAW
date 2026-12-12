@@ -19,6 +19,14 @@ namespace pocketdaw_obxf // third_party/obxf/pocketdaw/ObxfAdapter.cpp (GPLv3)
     void loadProgram (juce::AudioProcessor&, int);
 }
 
+namespace pocketdaw_dragonfly // third_party/dragonfly/pocketdaw/ (GPLv3)
+{
+    std::unique_ptr<juce::AudioProcessor> createHall();
+    std::unique_ptr<juce::AudioProcessor> createRoom();
+    std::unique_ptr<juce::AudioProcessor> createPlate();
+    std::unique_ptr<juce::AudioProcessor> createEarly();
+}
+
 #if JUCE_INTEL
  #include <immintrin.h>
 #endif
@@ -37,6 +45,16 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         { "vial", "Vial", juce::String::fromUTF8 ("스펙트럼 웨이브테이블 신스 · 기본 프리셋 6개"), "Vial", "GPLv3", true, 2,
           [] { return pocketdaw_vial::create(); },
           pocketdaw_vial::programNames, pocketdaw_vial::currentProgram, pocketdaw_vial::loadProgram },
+
+        // 이펙트 (브라우저의 이펙트 목록에는 PluginCatalog.h의 "pocketdaw:<id>" 항목으로 나온다)
+        { "dragonfly_hall", "Dragonfly Hall", juce::String::fromUTF8 ("홀 리버브 · 프리셋 25개"), "Michael Willis", "GPLv3", false, 2,
+          [] { return pocketdaw_dragonfly::createHall(); }, {}, {}, {} },
+        { "dragonfly_room", "Dragonfly Room", juce::String::fromUTF8 ("룸 리버브 · 프리셋 25개"), "Michael Willis", "GPLv3", false, 2,
+          [] { return pocketdaw_dragonfly::createRoom(); }, {}, {}, {} },
+        { "dragonfly_plate", "Dragonfly Plate", juce::String::fromUTF8 ("플레이트 리버브 · 프리셋 8개"), "Michael Willis", "GPLv3", false, 2,
+          [] { return pocketdaw_dragonfly::createPlate(); }, {}, {}, {} },
+        { "dragonfly_early", "Dragonfly Early Reflections", juce::String::fromUTF8 ("초기 반사음 · 패턴 8개"), "Michael Willis", "GPLv3", false, 2,
+          [] { return pocketdaw_dragonfly::createEarly(); }, {}, {}, {} },
     };
     return list;
 }

@@ -54,6 +54,7 @@ PocketDAW는 **모든 악기에 같은 틀의 '간단히' 화면**(프리셋 + �
 | Drum Machine Designer / Drum Kit Designer | 자체 드럼 머신 (#32) + CC0 킷 | 예정 |
 | Studio Strings / Horns / Bass | Sfizz + 무료 라이선스 오케스트라 샘플(VSCO 2 CE: CC0) | 예정 |
 | Drum Synth | 자체 드럼 신스 (단순 합성) | 예정 |
+| ChromaVerb / Space Designer(알고리즘) | Dragonfly Hall·Room·Plate·Early Reflections (GPLv3, freeverb3는 GPLv2+) | 있음 (내장 이펙트, `pocketdaw:dragonfly_*`) |
 
 샘플 라이브러리는 라이선스가 깨끗한 것(CC0·CC BY)만 넣고, 앱과 별도로 내려받게 해 APK 크기를 지킨다.
 

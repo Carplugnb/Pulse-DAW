@@ -27,7 +27,9 @@ juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats",
 tracktion_modules = ["tracktion_core", "tracktion_engine", "tracktion_graph"]
 defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "JUCE_USE_MP3AUDIOFORMAT=1", "TRACKTION_AIR_WINDOWS=1", "TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1", "JUCE_PLUGINHOST_VST3=0",
            # OB-Xf가 쓰는 라이브러리 설정 (OB-Xf 자체 설정은 third_party/obxf/pocketdaw/ObxfConfig.h)
-           "FMT_HEADER_ONLY=1", "SST_COMMAND_CTRL_SAME_KEY=1", "SST_PLUGININFRA_HAS_VERSION_INFORMATION=1", "LINUX=1"]
+           "FMT_HEADER_ONLY=1", "SST_COMMAND_CTRL_SAME_KEY=1", "SST_PLUGININFRA_HAS_VERSION_INFORMATION=1", "LINUX=1",
+           # Dragonfly Reverb의 freeverb3를 float로만 빌드한다
+           "LIBFV3_FLOAT=1"]
 
 header_paths = ";".join("../../" + p for p in [  # Builds/Android 기준 (Projucer가 app 폴더 기준으로 다시 맞춘다)
     "third_party/dexed/shim/android", "third_party/dexed/shim/inc", "third_party/dexed/source",
@@ -41,7 +43,9 @@ header_paths = ";".join("../../" + p for p in [  # Builds/Android 기준 (Projuc
     "third_party/obxf/libs/sst-cpputils/include", "third_party/obxf/libs/sst-plugininfra/include",
     "third_party/obxf/libs/sst-plugininfra/libs/strnatcmp",
     # Vial (Vital 소스): 묶음 빌드 파일(unity_build)만 컴파일하고 나머지는 이 경로들로 포함된다
-    "third_party/vital/pocketdaw/android", "third_party/vital/pocketdaw", "third_party/vital/third_party"]
+    "third_party/vital/pocketdaw/android", "third_party/vital/pocketdaw", "third_party/vital/third_party",
+    # Dragonfly Reverb: freeverb/ 꼴로 포함하는 원본 헤더와 DPF 대신 쓰는 작은 헤더
+    "third_party/dragonfly/common", "third_party/dragonfly/pocketdaw/shim"]
     + ["third_party/vital/source/" + d for d in [
         "common", "common/wavetable", "interface/editor_components", "interface/editor_sections",
         "interface/look_and_feel", "interface/wavetable", "interface/wavetable/editors", "interface/wavetable/overlays",
@@ -111,7 +115,20 @@ vital_assets += sorted((vital / "assets" / "icons").glob("*.svg")) + sorted((vit
 for f in sorted((dexed / "assets" / "ui").iterdir()) + [dexed / "assets" / "builtin_pgm.zip"] + obxf_assets + vital_assets:
     rel = f.relative_to(root).as_posix()
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="0" resource="1" file="{rel}"/>\n'
-x += '    </GROUP>\n  </MAINGROUP>\n  <MODULES>\n'
+x += '    </GROUP>\n'
+
+# 내장 이펙트 Dragonfly Reverb (GPLv3, freeverb3는 GPLv2+): 연결 코드 넷 + 쓰는 freeverb 파일만 컴파일한다.
+# (앞 파일들의 id가 바뀌지 않게 resources 뒤에 둔다)
+dragonfly = root / "third_party" / "dragonfly"
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000B0}" name="dragonfly">\n'
+dragonfly_files = sorted((dragonfly / "pocketdaw").glob("*.cpp")) + [
+    dragonfly / "common" / "freeverb" / (n + ".cpp") for n in
+    ["allpass", "biquad", "comb", "delay", "delayline", "earlyref", "efilter", "nrev", "nrevb", "progenitor",
+     "progenitor2", "revbase", "slot", "strev", "utils", "zrev", "zrev2"]]
+for f in dragonfly_files:
+    x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
+x += '    </GROUP>\n'
+x += '  </MAINGROUP>\n  <MODULES>\n'
 for m in juce_modules + tracktion_modules:
     x += f'    <MODULE id="{m}" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>\n'
 # -ffp-contract=fast: arm64 NEON의 FMA를 문장 사이에서도 쓰게 한다 (신스 DSP가 빨라짐, 결과 차이는 반올림 수준).
