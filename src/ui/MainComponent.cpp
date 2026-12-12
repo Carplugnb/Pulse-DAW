@@ -392,6 +392,7 @@ bool MainComponent::backPressed()
 
 void MainComponent::showOverlay (std::unique_ptr<juce::Component> c)
 {
+    PD_PERF ("main.showOverlay");
     overlay_ = std::move (c);
     if (overlay_ != nullptr)
     {
@@ -645,6 +646,7 @@ void MainComponent::dropGpuIfNeeded()
 
 void MainComponent::updateCovering()
 {
+    PD_PERF ("main.updateCovering");
     dropGpuIfNeeded();
     plugins_.setNativeEditorCovered (coveredNow());
 
@@ -693,6 +695,7 @@ void MainComponent::showSide (Side s)
 
 void MainComponent::updateVisibility()
 {
+    PD_PERF ("main.updateVisibility");
     dropGpuIfNeeded(); // OpenGL 플러그인 화면이 다시 보이기 전에 내려놓는다
     editor_.setVisible (panel_ == Panel::editor);
     plugins_.setVisible (panel_ == Panel::plugins);

@@ -196,6 +196,15 @@ private:
     double xToBeat (float x) const { return scrollBeats_ + (x - lanesLeft()) / pixelsPerBeat_; }
     juce::String pendingAdd_;
 
+    // ---- 마커 (눈금자 위 깃발) ----
+    int markerAt (juce::Point<float>, PointerKind) const;
+    void showMarkerMenu (int index, juce::Point<float> at);
+    void promptMarkerName (int index);
+public:
+    /** 마커 깃발의 화면 자리 (시험용). */
+    juce::Rectangle<float> markerBounds (int index) const;
+private:
+
     // ---- 페이드 손잡이 (고른 오디오 리전의 위쪽 두 모서리) ----
     /** 0 없음 · 1 페이드 인 손잡이 · 2 페이드 아웃 손잡이 */
     int fadeHandleAt (te::Clip&, int trackIndex, juce::Point<float>, PointerKind) const;

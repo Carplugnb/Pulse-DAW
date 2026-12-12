@@ -169,6 +169,18 @@ public:
     float volumeDb (te::AudioTrack&) const;
     float pan (te::AudioTrack&) const;
 
+    // ---- 마커: 곡의 자리에 이름을 붙인다 (Intro · Verse · Chorus…). 프로젝트에 저장되고 되돌릴 수 있다 ----
+    struct Marker { double beat = 0.0; juce::String name; };
+    /** 박 순서로. */
+    std::vector<Marker> markers() const;
+    /** 넣고 그 번호(박 순서)를 돌려준다. 이름을 비우면 "마커 N". */
+    int addMarker (double beat, const juce::String& name = {});
+    void renameMarker (int index, const juce::String& name);
+    void moveMarker (int index, double beat);
+    void removeMarker (int index);
+    /** 재생 위치 앞(direction -1)·뒤(+1)의 가장 가까운 마커로 간다. 없으면 false. */
+    bool seekToMarker (int direction);
+
     // ---- 페이드: 오디오 리전의 앞뒤를 서서히 (박 단위) ----
     double clipFadeInBeats (te::Clip&) const;
     double clipFadeOutBeats (te::Clip&) const;

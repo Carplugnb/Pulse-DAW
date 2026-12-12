@@ -608,6 +608,15 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
     //   톡 = 거기로 이동(뗄 때), 두 번 톡 = 거기서 재생 / 정지
     if (ev.pos.y < rulerHeight)
     {
+        // 마커 깃발을 톡 = 그 자리로
+        if (const auto marker = markerAt (ev.pos, ev.kind); marker >= 0 && ev.clicks < 2)
+        {
+            session_.seek (session_.markers()[(size_t) marker].beat);
+            haptics::tick();
+            drag_ = Drag::done;
+            repaint();
+            return;
+        }
         const auto headX = beatToX (session_.positionBeats());
         const auto nearHead = std::abs (ev.pos.x - headX) <= playheadGrab (ev.kind);
         if (ev.clicks >= 2)
@@ -1075,6 +1084,14 @@ void ArrangeView::selectInMarquee()
 
 void ArrangeView::contextRequested (const PointerEvent& ev)
 {
+    // 눈금자를 길게: 마커 (있는 마커 위면 그 마커의 메뉴, 빈 곳이면 새 마커)
+    if (ev.pos.y < rulerHeight && ev.pos.x >= lanesLeft())
+    {
+        ++menusRequested_;
+        showMarkerMenu (markerAt (ev.pos, ev.kind), ev.pos);
+        return;
+    }
+
     const auto hit = hitTest (ev.pos, ev.kind);
     juce::PopupMenu m;
     ++menusRequested_;
@@ -1138,6 +1155,70 @@ void ArrangeView::trackAdded()
     clampView();
     layoutHeaders();
     repaint();
+}
+
+//==============================================================================
+juce::Rectangle<float> ArrangeView::markerBounds (int index) const
+{
+    const auto all = session_.markers();
+    if (! juce::isPositiveAndBelow (index, (int) all.size()))
+        return {};
+    const auto& m = all[(size_t) index];
+    const auto w = juce::jlimit (34.0f, 120.0f, juce::GlyphArrangement::getStringWidth (theme::small (10.5f, true), m.name) + 14.0f);
+    // 눈금자의 위쪽 줄 (사이클 띠 자리) 에 깃발처럼 붙는다
+    return { beatToX (m.beat), 1.0f, w, juce::jmax (12.0f, rulerHeight * 0.42f - 2.0f) };
+}
+
+int ArrangeView::markerAt (juce::Point<float> p, PointerKind kind) const
+{
+    const auto grow = kind == PointerKind::touch ? 8.0f : 2.0f;
+    const auto count = (int) session_.markers().size();
+    for (int i = count; --i >= 0;)
+        if (markerBounds (i).expanded (grow, grow).contains (p))
+            return i;
+    return -1;
+}
+
+void ArrangeView::promptMarkerName (int index)
+{
+    const auto all = session_.markers();
+    if (! juce::isPositiveAndBelow (index, (int) all.size()))
+        return;
+    auto* w = new juce::AlertWindow (u8 ("마커 이름"), {}, juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor ("name", all[(size_t) index].name);
+    w->addButton (u8 ("확인"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton (u8 ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, index] (int result)
+    {
+        if (result == 1)
+        {
+            session_.renameMarker (index, w->getTextEditorContents ("name"));
+            repaint();
+        }
+    }), true);
+}
+
+void ArrangeView::showMarkerMenu (int index, juce::Point<float> at)
+{
+    juce::PopupMenu m;
+    if (index >= 0)
+    {
+        m.addSectionHeader (session_.markers()[(size_t) index].name);
+        m.addItem (u8 ("이름 바꾸기"), [this, index] { promptMarkerName (index); });
+        m.addItem (u8 ("재생 위치로 옮기기"), [this, index] { session_.moveMarker (index, session_.positionBeats()); repaint(); });
+        m.addItem (u8 ("지우기"), [this, index] { session_.removeMarker (index); ++editCount_; repaint(); });
+    }
+    else
+    {
+        const auto beat = juce::jmax (0.0, session_.floorToBar (xToBeat (at.x)));
+        m.addItem (u8 ("여기에 마커 추가"), [this, beat] { session_.addMarker (beat); ++editCount_; repaint(); });
+        m.addItem (u8 ("재생 위치에 마커 추가"), [this] { session_.addMarker (session_.positionBeats()); ++editCount_; repaint(); });
+        const auto has = ! session_.markers().empty();
+        m.addItem (u8 ("이전 마커로"), has, false, [this] { session_.seekToMarker (-1); repaint(); });
+        m.addItem (u8 ("다음 마커로"), has, false, [this] { session_.seekToMarker (1); repaint(); });
+    }
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
+                         .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> ((int) at.x, (int) at.y, 2, 2))));
 }
 
 //==============================================================================
@@ -1881,6 +1962,26 @@ void ArrangeView::paint (juce::Graphics& g)
             g.setColour (theme::textDim);
             g.fillRect (x, rulerHeight - 8.0f, 1.0f, 8.0f);
             g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, 13.0f, 40.0f, rulerHeight - 15.0f), juce::Justification::centredLeft);
+        }
+
+        // 마커: 눈금자 위쪽 줄의 깃발 + 레인을 가로지르는 옅은 선
+        {
+            const juce::Colour markerColour (0xffe8b84a); // 리전·재생헤드와 겹치지 않는 호박색
+            const auto all = session_.markers();
+            for (int i = 0; i < (int) all.size(); ++i)
+            {
+                const auto flag = markerBounds (i);
+                if (flag.getRight() < left || flag.getX() > w)
+                    continue;
+                g.setColour (markerColour.withAlpha (0.28f));
+                g.fillRect (flag.getX(), rulerHeight, 1.0f, h - rulerHeight);
+                g.setColour (markerColour);
+                g.fillRoundedRectangle (flag, 3.0f);
+                g.fillRect (flag.getX(), flag.getY(), 1.5f, rulerHeight - 2.0f);
+                g.setColour (theme::background);
+                g.setFont (theme::small (10.5f, true));
+                g.drawText (all[(size_t) i].name, flag.reduced (5.0f, 0.0f), juce::Justification::centredLeft, true);
+            }
         }
 
         // 재생 위치: 손가락 화면은 머리를 크게 (잡는 범위는 더 넓다)
