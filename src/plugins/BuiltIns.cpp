@@ -1,5 +1,6 @@
 #include "BuiltIns.h"
 #include "orchestra/OrchestraProcessor.h"
+#include "drums/PulseDrums.h"
 
 // 헤더를 섞지 않으려고 생성·연결 함수만 선언해서 쓴다.
 juce::AudioProcessor* JUCE_CALLTYPE pocketdaw_createDexed(); // third_party/dexed (GPLv3)
@@ -107,6 +108,9 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         { "orchestra", "Pulse Orchestra", juce::String::fromUTF8 ("현악·관악 오케스트라 (VSCO 2 CE · VPO) · 노트마다 주법"), "Semanti Labs",
           "GPLv3 (sfizz BSD-2)", true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<orchestra::OrchestraProcessor>()); }, {}, {}, {} },
+        // 샘플 없이 합성하는 드럼 킷. C1부터 16음이 드럼 패드 16개와 맞는다.
+        { "drums", "Pulse Drums", juce::String::fromUTF8 ("신스 드럼 킷 (808 계열) · 패드 16개 · 킷 5가지"), "Semanti Labs", "GPLv3", true, 2,
+          [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<drums::PulseDrumsProcessor>()); }, {}, {}, {} },
         };
         l.push_back (mda ("mda-epiano", "mda EPiano", "로즈 계열 일렉트릭 피아노 · 프리셋 8개", true, pocketdaw_mda_create_EPiano));
         l.push_back (mda ("mda-piano", "mda Piano", "샘플 기반 어쿠스틱 피아노 (가벼움) · 프리셋 8개", true, pocketdaw_mda_create_Piano));

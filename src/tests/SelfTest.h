@@ -625,6 +625,44 @@ inline int runSelfTest()
         check (test::rms (soloKeys) > 0.001f && test::rms (soloBass) > 0.001f, "soloed tracks are audible on their own");
         check (std::abs (test::rms (soloKeys) - test::rms (soloBass)) > 1.0e-4f, "solo actually changes the mix");
 
+        // Pulse Drums: 샘플 없이 합성하는 드럼 킷. 패드 음(C1~)마다 서로 다른 소리가 난다.
+        {
+            auto* dt = session.addBuiltInTrack ("drums");
+            check (dt != nullptr && session.instrumentOf (*dt) != nullptr, "Pulse Drums loads as a built-in instrument");
+            if (dt != nullptr)
+            {
+                auto* clip = session.createClip (*dt, 0.0, 16.0);
+                const int notes[] = { 36, 38, 42, 46, 39, 49 }; // 킥 스네어 햇 오픈햇 클랩 크래시
+                for (int i = 0; i < 6; ++i)
+                    clip->getSequence().addNote (notes[i], te::BeatPosition::fromBeats (i * 2.0), te::BeatDuration::fromBeats (0.25), 110, 0, nullptr);
+                session.setSolo (*dt, true);
+                const auto audio = test::renderToBuffer (session, sr);
+                const auto beat = (int) (sr * 60.0 / session.bpm());
+                std::vector<float> levels;
+                bool finite = true;
+                for (int i = 0; i < 6; ++i)
+                    levels.push_back (test::rms (audio, i * 2 * beat, beat));
+                for (int c = 0; c < audio.getNumChannels(); ++c)
+                    for (int i = 0; i < audio.getNumSamples(); i += 97)
+                        finite = finite && std::isfinite (audio.getSample (c, i));
+                check (finite && audio.getMagnitude (0, audio.getNumSamples()) < 1.5f, "drum output is finite and not clipping wildly");
+                check (std::all_of (levels.begin(), levels.end(), [] (float l) { return l > 0.003f; }),
+                       "kick, snare, hats, clap and crash are all audible (kick " + juce::String (levels[0], 3) + ", hat " + juce::String (levels[2], 3) + ")");
+                // 킥은 저음, 하이햇은 고음: 부호가 바뀌는 횟수로 본다
+                const auto crossings = [&] (int start)
+                {
+                    int count = 0;
+                    for (int i = start + 1; i < start + beat / 4 && i < audio.getNumSamples(); ++i)
+                        count += (audio.getSample (0, i - 1) < 0.0f) != (audio.getSample (0, i) < 0.0f) ? 1 : 0;
+                    return count;
+                };
+                check (crossings (4 * beat) > crossings (0) * 8, "the hi-hat is far brighter than the kick ("
+                           + juce::String (crossings (0)) + " vs " + juce::String (crossings (4 * beat)) + " zero crossings)");
+                session.setSolo (*dt, false);
+                session.deleteTrack (*dt);
+            }
+        }
+
         // 오토메이션: 음량 곡선을 그리면 렌더에 그대로 반영된다 (앞은 크게, 뒤는 무음으로)
         {
             using AP = Session::AutoParam;
