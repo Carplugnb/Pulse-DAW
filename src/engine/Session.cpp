@@ -1376,10 +1376,21 @@ bool Session::adoptFreezeFile (te::AudioTrack& t, const juce::File& rendered, bo
         return false;
     freezeFile.copyFileTo (freezeFolder().getChildFile (freezeFile.getFileName()));
 
-    // 볼륨·팬 앞의 플러그인(악기·이펙트)은 쉬게 하고, 트랙은 얼었다고 표시한다 (다시 렌더하지 않게 트랙 리스너만 빼고)
+    // 얼림 지점(FreezePoint)을 볼륨·팬 바로 앞에 둔다. Tracktion은 얼린 트랙에 얼림 지점이 없으면 바로 녹여 버린다.
+    int fader = -1;
+    for (int i = 0; i < t.pluginList.size(); ++i)
+        if (dynamic_cast<te::VolumeAndPanPlugin*> (t.pluginList[i]) != nullptr)
+        {
+            fader = i;
+            break;
+        }
+    if (t.pluginList.getPluginsOfType<te::FreezePointPlugin>().isEmpty())
+        t.pluginList.insertPlugin (te::FreezePointPlugin::create(), fader >= 0 ? fader : t.pluginList.size());
+
+    // 얼림 지점 앞의 플러그인(악기·이펙트)은 쉬게 하고, 트랙은 얼었다고 표시한다 (다시 렌더하지 않게 트랙 리스너만 빼고)
     for (auto* p : t.pluginList.getPlugins())
     {
-        if (dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr)
+        if (dynamic_cast<te::FreezePointPlugin*> (p) != nullptr)
             break;
         p->setFrozen (true);
     }
