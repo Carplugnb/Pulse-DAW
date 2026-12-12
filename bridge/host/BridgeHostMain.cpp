@@ -20,6 +20,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cstring>
 #include <thread>
+#include <chrono>
 #include <iostream>
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
@@ -922,7 +923,7 @@ private:
         int childPort = 0;
         for (int i = 0; i < 200 && childPort == 0; ++i)
         {
-            juce::Thread::sleep (50);
+            std::this_thread::sleep_for (std::chrono::milliseconds (50)); // MSVC: Thread는 private 기반이라 이름으로 못 부른다
             childPort = portFile.loadFileAsString().trim().getIntValue();
             if (! child->isRunning())
                 break;
