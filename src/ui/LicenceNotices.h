@@ -16,7 +16,7 @@ namespace pd::notices
 struct Item
 {
     juce::String key;      // "pack:vpo", "engine:sfizz", "builtin:dexed"
-    juce::String title;    // "Pulse Orchestra · VPO"
+    juce::String title;    // juce::String::fromUTF8 ("Pulse Orchestra · VPO")
     juce::String licence;  // "CC0 1.0"
     juce::String text;     // 고지문
     bool sampleLibrary = false;
@@ -24,7 +24,7 @@ struct Item
 
 inline juce::String gplText (const BuiltInPlugin& b)
 {
-    return b.name + juce::String::fromUTF8 (" — ") + b.manufacturer + " · " + b.licence + "\n"
+    return b.name + juce::String::fromUTF8 (" — ") + b.manufacturer + juce::String::fromUTF8 (" · ") + b.licence + "\n"
          + juce::String::fromUTF8 ("이 악기로 만든 소리와 곡은 사용자의 것이에요 (라이선스는 프로그램 코드에만 걸려요). "
                                    "소스 코드는 Pulse 저장소의 third_party 폴더에 있고, 앱 정보의 오픈소스 목록에서 볼 수 있어요.");
 }
@@ -43,7 +43,7 @@ inline std::vector<Item> forPlugin (te::Plugin& p)
     {
         const auto packId = orch->instrument().packId;
         if (auto* pack = orchestra::findPack (packId))
-            out.push_back ({ "pack:" + pack->id, "Pulse Orchestra · " + pack->shortName, pack->licence, pack->notice, true });
+            out.push_back ({ "pack:" + pack->id, juce::String::fromUTF8 ("Pulse Orchestra · ") + pack->shortName, pack->licence, pack->notice, true });
         out.push_back ({ "engine:sfizz", juce::String::fromUTF8 ("Pulse Orchestra 엔진 (sfizz)"), "BSD-2", orchestra::engineNotice(), false });
         return out;
     }
@@ -74,7 +74,7 @@ inline juce::String sampleLine (const std::vector<Item>& items)
     for (auto& i : items)
         if (i.sampleLibrary)
             names.add (i.title.fromLastOccurrenceOf (juce::String::fromUTF8 ("· "), false, false).trim());
-    return names.isEmpty() ? juce::String() : names.joinIntoString (" · ") + juce::String::fromUTF8 (" 샘플이 쓰였어요");
+    return names.isEmpty() ? juce::String() : names.joinIntoString (juce::String::fromUTF8 (" · ")) + juce::String::fromUTF8 (" 샘플이 쓰였어요");
 }
 
 inline juce::String fullText (const std::vector<Item>& items)
