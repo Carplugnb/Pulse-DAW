@@ -126,25 +126,20 @@ public:
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
 
-        const auto narrow = getWidth() < 640;
-        trim_.setButtonText (narrow ? "Trim" : "Trim");
-        pencil_.setButtonText (narrow ? "Pen" : "Pencil");
-        velocity_.setButtonText (narrow ? "Vel" : "Velocity");
-        select_.setButtonText (narrow ? "Sel" : "Select");
-
+        // 도구는 기호로 (꾹 누르면 이름·설명). 글자보다 좁아서 화면을 더 쓴다
         const auto place = [&] (juce::Component& c, int w, int gap = 4) { c.setBounds (bar.removeFromLeft (w)); bar.removeFromLeft (gap); };
-        const auto modeW = narrow ? 50 : 68;
-        place (trim_, modeW);
-        place (pencil_, modeW);
-        place (brush_, modeW);
-        place (velocity_, narrow ? 44 : 76, 12);
-        place (select_, narrow ? 44 : 64);
-        place (copy_, narrow ? 48 : 56, 12);
+        const auto toolW = juce::jmax (theme::size::control + 8, bar.getHeight() + 10);
+        place (trim_, toolW);
+        place (pencil_, toolW);
+        place (brush_, toolW);
+        place (velocity_, toolW, 12);
+        place (select_, toolW);
+        place (copy_, toolW, 12);
 
-        const auto roomForSnap = bar.getWidth() >= 92;
+        const auto roomForSnap = bar.getWidth() >= 76;
         snap_.setVisible (roomForSnap);
         if (roomForSnap)
-            place (snap_, 92);
+            place (snap_, juce::jmin (96, bar.getWidth()));
 
         const auto roomForQ = bar.getWidth() >= 44;
         quantize_.setVisible (roomForQ);
@@ -184,12 +179,12 @@ private:
     Session& session_;
     PianoRoll roll_;
     juce::TextButton octDown_ { juce::String::fromUTF8 ("8▼") }, octUp_ { juce::String::fromUTF8 ("8▲") };
-    ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 노트 선택·이동·길이 조절 (꾹 누르면 소리 듣기)"), 2001 },
-               pencil_ { "Pencil", juce::String::fromUTF8 ("Pencil: 빈 곳을 눌러 노트 추가, 노트를 눌러 삭제"), 2001 },
-               brush_ { "Brush", juce::String::fromUTF8 ("Brush: 문질러서 노트 여러 개 칠하기, 꾹 누르면 삭제"), 2001 },
-               velocity_ { "Velocity", juce::String::fromUTF8 ("Velocity: 노트를 위아래로 끌어 세기 바꾸기"), 2001 };
-    ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 여러 개 고르기 (Shift)") },
-                   copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)") };
+    ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 노트 선택·이동·길이 조절 (꾹 누르면 소리 듣기)"), 2001, icons::Kind::trimTool },
+               pencil_ { "Pencil", juce::String::fromUTF8 ("Pencil: 빈 곳을 눌러 노트 추가, 노트를 눌러 삭제"), 2001, icons::Kind::pencilTool },
+               brush_ { "Brush", juce::String::fromUTF8 ("Brush: 문질러서 노트 여러 개 칠하기, 꾹 누르면 삭제"), 2001, icons::Kind::brushTool },
+               velocity_ { "Velocity", juce::String::fromUTF8 ("Velocity: 노트를 위아래로 끌어 세기 바꾸기"), 2001, icons::Kind::velocityTool };
+    ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 여러 개 고르기 (Shift)"), icons::Kind::selectMod },
+                   copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)"), icons::Kind::copyMod };
     SnapButton snap_ { { { "Off", 0.0 }, { "1/4", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 }, { "1/32", 0.125 }, { "1/8T", 1.0 / 3.0 }, { "1/16T", 1.0 / 6.0 } }, 3 };
     juce::TextButton quantize_ { "Q" };
     juce::Label title_;

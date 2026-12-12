@@ -937,6 +937,17 @@ inline int runUiTest (const juce::File& outDir)
         pump (100);
     }
 
+    // 도구 단추는 기호로 그리고, 꾹 누르면 이름·설명 말풍선
+    {
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        auto& pen = editor.modeButton (PianoRoll::Mode::pencil);
+        const auto hint = pen.holdHint().showNow();
+        pump (50);
+        check (pen.iconShown() && hint.startsWith ("Pencil") && pen.getWidth() < 64,
+               "tool buttons show symbols and a long press explains them (" + hint + ", " + juce::String (pen.getWidth()) + " px)");
+    }
+
     // 폰 세로 믹서: 채널을 가로 줄로 쌓아 긴 세로를 쓴다 (페이더는 폭 거의 전체)
     {
         main->setSize (412, 915);

@@ -93,17 +93,17 @@ public:
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
 
-        const auto narrow = getWidth() < 520;
+        // 도구는 기호로 (꾹 누르면 이름·설명)
         const auto place = [&] (juce::Component& c, int w, int gap = 4) { c.setBounds (bar.removeFromLeft (w)); bar.removeFromLeft (gap); };
+        const auto toolW = juce::jmax (theme::size::control + 8, bar.getHeight() + 10);
         place (add_, bar.getHeight() + 6, 12);
-        place (trim_, narrow ? 52 : 64);
-        place (split_, narrow ? 52 : 64, 12);
-        select_.setButtonText (narrow ? "Sel" : "Select");
-        place (select_, narrow ? 46 : 64);
-        place (copy_, narrow ? 50 : 58, 12);
-        snap_.setVisible (bar.getWidth() >= 92);
+        place (trim_, toolW);
+        place (split_, toolW, 12);
+        place (select_, toolW);
+        place (copy_, toolW, 12);
+        snap_.setVisible (bar.getWidth() >= 76);
         if (snap_.isVisible())
-            snap_.setBounds (bar.removeFromRight (juce::jmin (110, bar.getWidth())));
+            snap_.setBounds (bar.removeFromRight (juce::jmin (96, bar.getWidth())));
     }
 
     /** 폰 가로처럼 낮으면 메뉴 막대를 얇게. */
@@ -115,10 +115,10 @@ private:
     ui::FoldStrip strip_ { juce::String::fromUTF8 ("트랙 도구"), icons::Kind::chevronDown };
     bool toolsFolded_ = false;
     IconButton add_ { "Add track", icons::Kind::plus };
-    ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 클립 선택·이동·길이 조절"), 3001 },
-               split_ { "Split", juce::String::fromUTF8 ("Split: 클립을 누른 자리에서 자르기"), 3001 };
-    ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 클립 여러 개 고르기 (Shift)") },
-                   copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)") };
+    ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 클립 선택·이동·길이 조절"), 3001, icons::Kind::trimTool },
+               split_ { "Split", juce::String::fromUTF8 ("Split: 클립을 누른 자리에서 자르기"), 3001, icons::Kind::splitTool };
+    ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 클립 여러 개 고르기 (Shift)"), icons::Kind::selectMod },
+                   copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)"), icons::Kind::copyMod };
     SnapButton snap_ { { { "Auto", 0.0 }, { "Bar", 4.0 }, { "Beat", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 } }, 0 };
 };
 
