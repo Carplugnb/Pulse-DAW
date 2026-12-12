@@ -174,34 +174,45 @@ inline int runUiTest (const juce::File& outDir)
             tap (arrange.pointer(), arrange.pointFor (1.0, 0), K::touch);
             check (session.selectedClip() == session.tracks()[0]->getClips().getFirst(), "the next tap lands normally");
 
-            // 길게 누른 뒤 끌면 메뉴 없이 옮겨지고, 길게 누르고 그대로 떼면 메뉴
+            // 리전을 길게 누르면 바로 메뉴 (삭제 등), 빈 레인을 길게 누른 채 끌면 범위 선택, 그대로 떼면 메뉴
             auto* first = session.tracks()[0]->getClips().getFirst();
             const auto start = session.clipStartBeat (*first);
             const auto from = arrange.pointFor (start + 0.5, 0);
-            arrange.pointer().down (0, ev (from, K::touch));
-            pump (PointerInput::longPressMs + 150);
             const auto menusBefore = arrange.menusRequestedForTest();
-            check (arrange.pointer().longPressArmed() && arrange.menusRequestedForTest() == menusBefore,
-                   "a long press is felt (haptic) but no menu covers the finger yet");
-            for (int i = 1; i <= 8; ++i)
-                arrange.pointer().drag (0, ev (from + juce::Point<float> ((float) arrange.pixelsPerBeat() * 4.0f * (float) i / 8.0f, 0.0f), K::touch));
-            arrange.pointer().up (0, ev (from + juce::Point<float> ((float) arrange.pixelsPerBeat() * 4.0f, 0.0f), K::touch));
-            pump (50);
-            check (std::abs (session.clipStartBeat (*first) - (start + 4.0)) < 0.01 && arrange.menusRequestedForTest() == menusBefore,
-                   "hold then drag moves the clip instead of opening the menu (" + juce::String (session.clipStartBeat (*first), 2) + ")");
-            main->perform (Action::undo);
-
             arrange.pointer().down (0, ev (from, K::touch));
             pump (PointerInput::longPressMs + 150);
+            check (arrange.menusRequestedForTest() == menusBefore + 1, "holding a region opens its menu while the finger is still down");
             arrange.pointer().up (0, ev (from, K::touch));
-            pump (100);
-            check (arrange.menusRequestedForTest() == menusBefore + 1, "hold and lift opens the clip menu");
             pump (200);
-            const auto dismissed = juce::PopupMenu::dismissAllActiveMenus();
+            juce::PopupMenu::dismissAllActiveMenus();
             pump (300);
-            juce::ignoreUnused (dismissed);
-            check (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0,
-                   "the clip menu closes again (" + juce::String (juce::ModalComponentManager::getInstance()->getNumModalComponents()) + " modal)");
+            check (std::abs (session.clipStartBeat (*first) - start) < 1.0e-6, "the held region did not move");
+
+            // 빈 곳(마지막 트랙 아래쪽 빈 레인)에서 시작해 위로 끌어 여러 리전을 고른다
+            const auto emptyBeat = 40.0;
+            const auto a = arrange.pointFor (emptyBeat, 2);
+            arrange.pointer().down (0, ev (a, K::touch));
+            pump (PointerInput::longPressMs + 150);
+            check (arrange.marqueeActive() && arrange.menusRequestedForTest() == menusBefore + 1,
+                   "holding an empty lane starts a range selection instead of a menu");
+            const auto b = arrange.pointFor (0.5, 0);
+            for (int i = 1; i <= 8; ++i)
+                arrange.pointer().drag (0, ev (a + (b - a) * ((float) i / 8.0f), K::touch));
+            snapshot ("50-marquee");
+            arrange.pointer().up (0, ev (b, K::touch));
+            check ((int) arrange.selectedClips().size() >= 3 && ! arrange.marqueeActive(),
+                   "dragging after the hold selects the regions inside the box (" + juce::String ((int) arrange.selectedClips().size()) + ")");
+
+            arrange.pointer().down (0, ev (a, K::touch));
+            pump (PointerInput::longPressMs + 150);
+            arrange.pointer().up (0, ev (a, K::touch));
+            pump (100);
+            check (arrange.menusRequestedForTest() == menusBefore + 2, "hold and lift on an empty lane opens the track menu");
+            pump (200);
+            juce::PopupMenu::dismissAllActiveMenus();
+            pump (300);
+            check (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "menus close again");
+            session.select (session.tracks()[0], first);
         }
 
         tap (arrange.pointer(), arrange.playheadRowPointFor (9.3), K::mouse);
@@ -1216,6 +1227,71 @@ inline int runUiTest (const juce::File& outDir)
         main->showSide (MainComponent::Side::none);
         main->snackbar().setVisible (false);
         pump (50);
+    }
+
+    //==========================================================================
+    // 이펙트: 브라우저에서 끌어 트랙에 놓기, 타일을 길게 눌러 메뉴·끌어서 순서 바꾸기
+    {
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::browser);
+        main->showPanel (MainComponent::Panel::plugins);
+        main->browser().showInstruments (false);
+        pump (100);
+        auto& br = main->browser();
+        auto& av = main->arrange();
+        int row = -1;
+        for (int i = 0; i < br.numRows(); ++i)
+            if (! br.row (i).header && br.row (i).apply != nullptr)
+            {
+                row = i;
+                break;
+            }
+        auto* target = session.tracks()[1];
+        const auto before = session.effectsOf (*target).size();
+        using SD = juce::DragAndDropTarget::SourceDetails;
+        av.pointer().wheel (av.getLocalBounds().getCentre().toFloat(), {}, 0.0f, 20.0f); // 맨 위로
+        pump (50);
+        const SD drag (sampledrag::describeRow (row, br.rowTitleAt (row)), &br, juce::Point<int> (40, (int) av.trackTopForTest (1) + 20));
+        check (row >= 0 && av.isInterestedInDragSource (drag), "browser effect rows can be dragged onto the tracks");
+        av.itemDragEnter (drag);
+        check (av.dropTarget().track == 1, "the track under the finger (header or lane) is highlighted");
+        av.itemDropped (drag);
+        pump (100);
+        check (session.effectsOf (*target).size() == before + 1 && session.selectedTrack() == target,
+               "dropping an effect on a track adds it there (" + br.rowTitleAt (row) + ")");
+
+        // 하나 더 넣고 (플러그인 영역에 놓기 = 고른 트랙), 타일을 끌어 순서를 바꾼다
+        main->pluginsArea().itemDropped (SD (sampledrag::describeRow (row + 1, br.rowTitleAt (row + 1)), &br, {}));
+        pump (300);
+        auto fx = session.effectsOf (*target);
+        if (check (fx.size() == before + 2, "dropping on the plug-ins area adds to the selected track"))
+        {
+            auto& area = main->pluginsArea();
+            PluginTile* lastTile = area.tile (area.numTiles() - 1);
+            const auto lastId = fx.getLast()->itemID;
+            const auto mk = [&] (juce::Point<float> p, juce::Point<float> down, bool isDown)
+            {
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, isDown ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(),
+                                         1.0f, 0.0f, 0.0f, 0.0f, 0.0f, lastTile, lastTile, juce::Time::getCurrentTime(), down, juce::Time::getCurrentTime(), 1, true);
+            };
+            const juce::Point<float> p0 (30.0f, 12.0f);
+            static_cast<juce::Component*> (lastTile)->mouseDown (mk (p0, p0, true));
+            lastTile->fireHoldForTesting();
+            check (lastTile->lifted(), "holding a plug-in tile lifts it");
+            const auto p1 = p0 - juce::Point<float> ((float) lastTile->getWidth(), 0.0f);
+            static_cast<juce::Component*> (lastTile)->mouseDrag (mk (p1, p0, true));
+            static_cast<juce::Component*> (lastTile)->mouseUp (mk (p1, p0, false));
+            pump (300);
+            fx = session.effectsOf (*target);
+            check (fx.size() >= 2 && fx[fx.size() - 2]->itemID == lastId, "dragging the lifted tile one slot left reorders the effects");
+        }
+        while (session.effectsOf (*target).size() > before)
+            session.removePlugin (*session.effectsOf (*target).getLast());
+        main->browser().showInstruments();
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        main->snackbar().setVisible (false);
+        pump (100);
     }
 
     //==========================================================================

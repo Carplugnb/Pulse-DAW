@@ -1,3 +1,4 @@
+#include "../engine/PerfLog.h"
 #include "ArrangeView.h"
 #include "Haptics.h"
 #include "AppSettings.h"
@@ -361,6 +362,7 @@ void ArrangeView::editReplaced()
 
 void ArrangeView::rebuildHeaders()
 {
+    PD_PERF ("arrange.rebuildHeaders");
     headers_.clear();
     headerIds_.clear();
 
@@ -761,6 +763,12 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
             repaint();
             break;
 
+        case Drag::marquee:
+            marquee_ = juce::Rectangle<float> (downEvent_.pos, ev.pos);
+            selectInMarquee();
+            repaint();
+            break;
+
         case Drag::playhead:
             // 헤드를 잡았으면 바로 따라오고, 다른 곳에서 시작했으면 조금 움직인 뒤부터 (톡과 구분)
             if (scrubGrabbedHead_ || moved_)
@@ -891,10 +899,12 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
             break;
         }
 
+        case Drag::marquee:
         case Drag::touchPan:
         case Drag::done:
             break;
     }
+    marquee_ = {};
 
     drag_ = Drag::none;
     dragClipId_ = {};
@@ -922,6 +932,39 @@ void ArrangeView::pointerHover (const PointerEvent& ev)
     setMouseCursor (hit.clip == nullptr ? juce::MouseCursor::NormalCursor
                     : hit.onRightEdge   ? juce::MouseCursor::LeftRightResizeCursor
                                         : juce::MouseCursor::DraggingHandCursor);
+}
+
+bool ArrangeView::longPressBegan (const PointerEvent& ev)
+{
+    // 빈 레인을 길게 누르면 범위 선택: 그대로 끌어 네모 안의 리전을 고른다 (움직이지 않고 떼면 메뉴)
+    if (ev.pos.x < lanesLeft() || ev.pos.y < rulerHeight || hitTest (ev.pos, ev.kind).clip != nullptr)
+        return false;
+    drag_ = Drag::marquee;
+    marquee_ = { ev.pos.x, ev.pos.y, 0.0f, 0.0f };
+    repaint();
+    return true;
+}
+
+void ArrangeView::selectInMarquee()
+{
+    extraSelection_.clear();
+    te::Clip* first = nullptr;
+    te::AudioTrack* firstTrack = nullptr;
+    const auto tracks = session_.tracks();
+    for (int i = 0; i < tracks.size(); ++i)
+        for (auto* c : tracks[i]->getClips())
+            if (clipBounds (*c, i).intersects (marquee_))
+            {
+                if (first == nullptr)
+                {
+                    first = c;
+                    firstTrack = tracks[i];
+                }
+                else
+                    extraSelection_.insert (c->itemID);
+            }
+    if (first != nullptr ? session_.selectedAnyClip() != first : session_.selectedAnyClip() != nullptr)
+        session_.select (first != nullptr ? firstTrack : session_.selectedTrack(), first);
 }
 
 void ArrangeView::contextRequested (const PointerEvent& ev)
@@ -1248,6 +1291,7 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
 
 void ArrangeView::paint (juce::Graphics& g)
 {
+    PD_PERF ("arrange.paint");
     g.fillAll (theme::background);
 
     const auto w = (float) getWidth();
@@ -1486,6 +1530,15 @@ void ArrangeView::paint (juce::Graphics& g)
         g.drawText (session_.projectName(), juce::Rectangle<float> (12.0f, 0.0f, left - 44.0f, rulerHeight), juce::Justification::centredLeft, true);
     }
 
+    // 범위 선택 네모
+    if (drag_ == Drag::marquee && ! marquee_.isEmpty())
+    {
+        g.setColour (theme::primary.withAlpha (0.16f));
+        g.fillRect (marquee_);
+        g.setColour (theme::primary);
+        g.drawRect (marquee_, 1.5f);
+    }
+
     // 샘플을 끌고 있으면: 놓일 트랙을 칠하고, 놓일 박자에 세로선 + 이름표
     if (drop_.track > -2)
     {
@@ -1497,7 +1550,7 @@ void ArrangeView::paint (juce::Graphics& g)
         g.setColour (theme::primary);
         g.drawRect (lane, 1.5f);
         g.fillRect (x - 1.0f, rulerHeight, 2.0f, h - rulerHeight);
-        const auto label = drop_.track >= 0 ? drop_.name : juce::String::fromUTF8 ("새 오디오 트랙 · ") + drop_.name;
+        const auto label = drop_.track >= 0 ? drop_.name : juce::String::fromUTF8 ("새 트랙 · ") + drop_.name;
         const auto font = theme::font (theme::type::caption, true);
         const auto tw = juce::jmin (lane.getWidth() - 8.0f, juce::GlyphArrangement::getStringWidth (font, label) + 16.0f);
         // 새 트랙 자리가 화면 아래로 벗어나 있어도 이름표는 보이게
@@ -1518,11 +1571,24 @@ void ArrangeView::paint (juce::Graphics& g)
 
 bool ArrangeView::isInterestedInDragSource (const SourceDetails& d)
 {
-    return sampledrag::isSample (d.description);
+    return sampledrag::isSample (d.description) || sampledrag::isRow (d.description);
 }
 
 ArrangeView::DropTarget ArrangeView::dropFor (const SourceDetails& d) const
 {
+    if (sampledrag::isRow (d.description))
+    {
+        // 악기·이펙트: 트랙 머리든 레인이든 그 트랙에 (빈 곳이면 새 트랙). 박자는 상관없다.
+        DropTarget t;
+        const auto p = d.localPosition.toFloat();
+        if (p.y < rulerHeight)
+            return t;
+        const auto index = trackIndexAt (p.y);
+        t.track = juce::isPositiveAndBelow (index, session_.tracks().size()) ? index : -1;
+        t.beat = scrollBeats_;
+        t.name = sampledrag::rowTitleOf (d.description);
+        return t;
+    }
     return dropTargetAt (d.localPosition.toFloat(), sampledrag::fileFrom (d.description).getFileNameWithoutExtension());
 }
 
@@ -1566,6 +1632,13 @@ void ArrangeView::itemDropped (const SourceDetails& d)
     repaint();
     if (t.track < -1)
         return;
+    if (sampledrag::isRow (d.description))
+    {
+        if (onRowDropped)
+            onRowDropped (d.description, t.track);
+        haptics::click();
+        return;
+    }
     const auto file = sampledrag::fileFrom (d.description);
     const auto info = samples::describe (file, file.getParentDirectory());
     const auto tracks = session_.tracks();

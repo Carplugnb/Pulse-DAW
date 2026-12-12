@@ -1,3 +1,4 @@
+#include "../engine/PerfLog.h"
 #include "MainComponent.h"
 #include "../engine/DeviceTuning.h"
 #include "SystemInfo.h"
@@ -69,6 +70,19 @@ MainComponent::MainComponent (Session& s)
     controlBar_.onSettings = [this] { showSettingsMenu(); };
     browser_.onAddPlugins = [this] { showPluginImport(); };
     browser_.onNotice = [this] (const juce::String& t) { notify (t); };
+    arrange().onRowDropped = [this] (const juce::var& d, int trackIndex)
+    {
+        const auto tracks = session_.tracks();
+        if (! browser_.performRowDrop (d, juce::isPositiveAndBelow (trackIndex, tracks.size()) ? tracks[trackIndex] : nullptr))
+            notify (ui::u8 ("여기에는 넣을 수 없어요"));
+        else if (trackIndex < 0)
+            arrange().trackAdded();
+    };
+    plugins_.onRowDropped = [this] (const juce::var& d)
+    {
+        if (! browser_.performRowDrop (d, session_.selectedTrack()))
+            notify (ui::u8 ("트랙을 먼저 골라 주세요"));
+    };
     browser_.splicePane().onPopOut = [this] { popOutSplice(); };
     browser_.splicePane().onWebDrag = [this] (SplicePane::WebDrag phase, juce::Point<int> screen, const juce::String& name)
     {
@@ -424,6 +438,8 @@ void MainComponent::updateTouchDiagnostics()
 
 void MainComponent::timerCallback()
 {
+    perf::Log::get().tick();
+    PD_PERF ("main.timer");
     // 자동 프리즈 (1초마다): 재생을 멈추고 화면을 한동안 안 만졌을 때 무거운 트랙 하나를 얼린다
     // 뒤에서 얼리는 중이면 트랙 머리의 진행률을 자주 고친다
     if (session_.anyFreezing() && freezeTicks_ % 8 == 0)
@@ -552,6 +568,7 @@ void MainComponent::showAudioSettings()
 //==============================================================================
 void MainComponent::showPanel (Panel p)
 {
+    PD_PERF ("main.showPanel");
     if (p != panel_)
         maximized_ = false;
 
@@ -561,6 +578,7 @@ void MainComponent::showPanel (Panel p)
 
 void MainComponent::showSide (Side s)
 {
+    PD_PERF ("main.showSide");
     // 플러그인 화면을 보는 중에 브라우저를 열면 그 플러그인의 프리셋부터 (Logic처럼)
     if (s == Side::browser && side_ != Side::browser && panel_ == Panel::plugins && plugins_.detail() != nullptr)
         browser_.showPresets();
@@ -656,6 +674,7 @@ juce::Rectangle<int> MainComponent::handleArea() const
 
 void MainComponent::resized()
 {
+    PD_PERF ("main.resized");
     theme::density::update (getWidth(), getHeight()); // 큰 화면이면 촘촘하게 (아래 크기 계산이 모두 이것을 본다)
     auto r = getLocalBounds();
     controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));

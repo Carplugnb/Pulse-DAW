@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../engine/PerfLog.h"
+#include "../engine/AppFolders.h"
 #include "../engine/Session.h"
 #include "AppSettings.h"
 #include "AudioSettingsSheet.h"
@@ -188,6 +190,7 @@ public:
     }
 
     int preferredHeight (int) override { return 460; }
+    void setText (const juce::String& t) { text_.setText (t, false); }
     void resized() override { text_.setBounds (getLocalBounds().reduced (theme::space::l, theme::space::m)); }
 
 private:
@@ -332,6 +335,19 @@ public:
         addRow (ui::u8 ("업데이트"), update_, 150);
         addWide (updateMessage_);
         addRow (ui::u8 ("오픈소스 라이선스"), licenses_, 120);
+        perf_.setButtonText (ui::u8 ("보기"));
+        ui::style (perf_, ui::Variant::secondary);
+        perf_.onClick = [this]
+        {
+            const auto text = perf::Log::get().report();
+            juce::SystemClipboard::copyTextToClipboard (text);
+            folders::exports().createDirectory();
+            folders::exports().getChildFile ("pulse-perf.txt").replaceWithText (text);
+            auto page = std::make_unique<LicensesPage>();
+            page->setText (ui::u8 ("(클립보드에 복사했고 Exports/pulse-perf.txt로도 저장했어요)\n\n") + text);
+            sheet_.push (ui::u8 ("성능 기록"), std::move (page));
+        };
+        addRow (ui::u8 ("성능 기록"), perf_, 120, ui::u8 ("느리거나 끊길 때 열어서 붙여넣어 보내 주세요"));
     }
 
     UpdateButton& updateButton() { return update_; }
@@ -358,7 +374,7 @@ private:
     Session& session_;
     ui::Sheet& sheet_;
     std::function<void()> restyle_;
-    juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") };
+    juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_;
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
     ui::Toggle metronome_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_;

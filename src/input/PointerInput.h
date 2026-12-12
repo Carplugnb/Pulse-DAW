@@ -40,11 +40,11 @@ public:
         virtual void pointerHover (const PointerEvent&) {}
         /** 손가락·버튼이 모두 떨어졌을 때 항상 한 번 (길게 누르기 뒤에도). 미리듣기 끄기 등에 쓴다. */
         virtual void pointerFinished() {}
-        /** 길게 누르기. 손을 떼지 않은 채 그대로 그 자리에서 뗐을 때 불린다 (메뉴·삭제 등).
-            누르는 중에 움직이면 불리지 않고 평소 끌기로 이어진다. */
+        /** 길게 누르기 (0.45초, 손은 아직 화면에) 또는 마우스 오른쪽 단추: 메뉴·삭제 등. 이 뒤의 끌기·떼기는 오지 않는다. */
         virtual void contextRequested (const PointerEvent&) {}
-        /** 길게 누르기가 걸린 순간 (손은 아직 화면에). 미리 듣기처럼 누르는 동안의 반응에 쓴다. */
-        virtual void longPressHeld (const PointerEvent&) {}
+        /** 길게 누르기가 걸렸을 때 먼저 묻는다. true를 돌려주면 메뉴를 띄우지 않고 그 손가락으로 계속 끌 수 있다
+            (빈 곳을 길게 눌러 범위 선택 등). 그 뒤 움직이지 않고 떼면 contextRequested가 온다. */
+        virtual bool longPressBegan (const PointerEvent&) { return false; }
         /** deltaPx: 내용이 움직여야 하는 픽셀 양. scale: 1보다 크면 확대. */
         virtual void panZoom (juce::Point<float> /*centre*/, juce::Point<float> /*deltaPx*/, float /*scaleX*/, float /*scaleY*/) {}
     };
@@ -245,10 +245,15 @@ private:
 
         if (touches_.size() == 1 && ! swallowed_)
         {
-            // 길게 누르기가 걸렸다는 손끝 신호. 메뉴는 그대로 뗄 때 연다 (그 사이 움직이면 평소처럼 끌기).
-            longArmed_ = true;
-            haptics::heavy();
-            listener_.longPressHeld (pressStart_);
+            haptics::heavy(); // 길게 누르기가 걸렸다는 손끝 신호
+            if (listener_.longPressBegan (pressStart_))
+            {
+                longArmed_ = true; // 듣는 쪽이 이어서 끈다 (움직이지 않고 떼면 메뉴)
+                return;
+            }
+            swallowed_ = true;
+            listener_.pointerCancel();
+            listener_.contextRequested (pressStart_);
         }
     }
 

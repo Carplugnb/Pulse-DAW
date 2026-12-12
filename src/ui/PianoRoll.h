@@ -109,7 +109,6 @@ private:
     void pointerCancel() override;
     void pointerHover (const PointerEvent&) override;
     void pointerFinished() override { stopPreview(); }
-    void longPressHeld (const PointerEvent&) override;
     void contextRequested (const PointerEvent&) override;
     void panZoom (juce::Point<float>, juce::Point<float>, float, float) override;
 

@@ -1,3 +1,4 @@
+#include "../engine/PerfLog.h"
 #include "PianoRoll.h"
 #include "Haptics.h"
 #include "Theme.h"
@@ -837,25 +838,18 @@ void PianoRoll::contextRequested (const PointerEvent& ev)
 
     if (ev.kind == PointerKind::touch)
     {
-        // 길게 누르고 그대로 떼기: Pencil·Brush는 삭제 (Logic과 같음). Trim·Velocity는 누르는 동안 이미 소리를 들었다.
+        // 길게 누르기: Trim·Velocity는 소리 듣기(손을 뗄 때까지), Pencil·Brush는 삭제 (Logic과 같음)
         if (hit != nullptr)
         {
             if (mode_ == Mode::pencil || mode_ == Mode::brush)
                 deleteNotes ({ hit });
+            else
+                startPreview (hit->getNoteNumber());
             return;
         }
     }
 
     showNoteMenu (ev.pos, hit);
-}
-
-void PianoRoll::longPressHeld (const PointerEvent& ev)
-{
-    // Trim·Velocity: 노트를 길게 누르면 손을 뗄 때까지 소리 듣기 (그대로 끌면 옮기면서 듣는다)
-    if (ev.kind != PointerKind::touch || ev.pos.y < rulerHeight || ev.pos.x < keyWidth || list() == nullptr)
-        return;
-    if (auto* hit = noteAt (ev.pos); hit != nullptr && (mode_ == Mode::trim || mode_ == Mode::velocity))
-        startPreview (hit->getNoteNumber());
 }
 
 void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
@@ -976,6 +970,7 @@ static juce::Colour velocityColour (int velocity)
 
 void PianoRoll::paint (juce::Graphics& g)
 {
+    PD_PERF ("pianoroll.paint");
     g.fillAll (theme::background);
 
     const auto w = (float) getWidth();

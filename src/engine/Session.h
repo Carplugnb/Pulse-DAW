@@ -315,7 +315,7 @@ public:
     // 뒤에서 얼리기: 트랙만 담은 복사본 프로젝트를 다른 스레드에서 렌더하고, 다 되면 다시 렌더하지 않고 그 파일을 끼운다.
     // 그동안 재생·편집은 그대로 된다 (얼리는 동안 소리가 멈추거나 화면이 막히지 않는다).
     /** 얼리기를 시작한다. 이미 얼었거나 얼리는 중이면 그대로 ok. */
-    juce::Result startFreeze (te::AudioTrack&, bool automatic = false);
+    juce::Result startFreeze (te::AudioTrack&, bool automatic = false, int attempt = 0);
     bool isFreezing (te::AudioTrack&) const;
     /** 얼리는 진행률 (0..1). 얼리는 중이 아니면 -1. */
     float freezeProgress (te::AudioTrack&) const;
@@ -334,7 +334,7 @@ public:
 
     struct AutoFreezeRules
     {
-        double idleSeconds = 15.0;      // 화면을 안 만진 시간
+        double idleSeconds = 30.0;      // 화면을 안 만진 시간
         double stoppedSeconds = 20.0;   // 재생을 멈춘 뒤
         double unchangedSeconds = 60.0; // 프로젝트를 고치지 않은 시간
         double minCpu = 0.05;           // 블록 시간의 5% 넘게 쓰는 트랙만
@@ -419,6 +419,7 @@ private:
     std::map<te::EditItemID, double> trackCpu_;
     struct FreezeJob;
     std::map<te::EditItemID, std::unique_ptr<FreezeJob>> freezeJobs_;
+    std::map<te::EditItemID, double> autoFreezeSkipUntilMs_; // 자동 얼림이 안 된 트랙은 한동안 다시 시도하지 않는다 (되풀이 렌더로 기기가 느려지지 않게)
     void cancelAllFreezeJobs();
     bool adoptFreezeFile (te::AudioTrack&, const juce::File& rendered, bool automatic);   // 재생 중 잰 트랙별 CPU (가장 높았던 값, 천천히 내려감)
     double stoppedSinceMs_ = 0.0, lastEditChangeMs_ = 0.0, lastAutoFreezeMs_ = 0.0;
