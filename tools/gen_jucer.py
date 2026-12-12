@@ -163,7 +163,7 @@ x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPO
       '    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="28"\n'
       '                   extraCompilerFlags="-fno-char8_t -include AppConfig.h -fno-math-errno -ffp-contract=fast-honor-pragmas"\n'
       '                   androidScreenOrientation="landscape" androidInternetNeeded="1"\n'
-      '                   androidBluetoothNeeded="1" microphonePermissionNeeded="0"\n'
+      '                   androidBluetoothNeeded="1" microphonePermissionNeeded="1"\n'
       '                   androidVibratePermissionNeeded="1"\n'
       '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"\n'
       '                   androidAdditionalJavaFolders="android/java"\n'

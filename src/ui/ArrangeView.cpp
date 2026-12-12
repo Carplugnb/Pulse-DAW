@@ -1394,6 +1394,11 @@ void ArrangeView::showAddTrackMenu()
             addTrackSoon (name, [this, id] { session_.addBuiltInTrack (id); });
         });
     }
+    m.addSectionHeader (u8 ("오디오"));
+    m.addItem (u8 ("오디오 트랙 - 마이크·인터페이스 녹음"), [this]
+    {
+        addTrackSoon ("Audio", [this] { session_.addAudioTrack(); });
+    });
     m.addSectionHeader (u8 ("파일에서"));
     m.addItem (u8 ("오디오 파일 가져오기…"), [this] { if (onImportAudio) onImportAudio(); });
     m.addItem (u8 ("MIDI 파일 가져오기…"), [this] { if (onImportMidi) onImportMidi(); });

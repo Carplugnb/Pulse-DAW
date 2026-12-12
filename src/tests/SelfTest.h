@@ -2200,7 +2200,68 @@ inline int runSelfTest()
                     check (std::abs (session.clipStartBeat (*clip) - 8.0) < 1.0e-6 && std::abs (session.clipLengthBeats (*clip) - 2.0) < 0.02
                                && clip->getAudioFile().getFile().isAChildOf (session.audioFolder()),
                            "audio clip is 1 s = 2 beats at 120 BPM and lives in the project audio folder");
-                    check (! session.startRecording(), "MIDI recording refuses an audio track");
+                    // 오디오 트랙에서 녹음 버튼 = 소리 녹음. 입력 1초를 흘려 넣으면 그 트랙에 리전이 생긴다.
+                    {
+                        session.setRecordTestInput (true);
+                        session.select (audioTrack, nullptr);
+                        session.seek (4.0);
+                        const auto clipsBefore = audioTrack->getClips().size();
+                        check (session.startRecording() && session.isRecording() && session.isRecordingAudio(),
+                               "the record button on an audio track starts audio recording");
+                        juce::AudioBuffer<float> block (1, 512);
+                        int fed = 0;
+                        while (fed < 44100)
+                        {
+                            for (int i = 0; i < block.getNumSamples(); ++i)
+                                block.setSample (0, i, 0.4f * std::sin (juce::MathConstants<float>::twoPi * 330.0f * (float) (fed + i) / 44100.0f));
+                            session.feedRecordTestInput (block);
+                            fed += block.getNumSamples();
+                        }
+                        check (session.recordInputLevel() > 0.2f, "the input level shows while recording");
+                        check (session.stopRecording() == nullptr && ! session.isRecording() && ! session.isRecordingAudio(), "stopping ends the audio recording");
+                        if (session.isPlaying())
+                            session.togglePlay();
+                        auto* recorded = dynamic_cast<te::WaveAudioClip*> (session.selectedAnyClip());
+                        check (audioTrack->getClips().size() == clipsBefore + 1 && recorded != nullptr && recorded != clip,
+                               "the take lands as a new region on that track" + (session.lastRecordError().isNotEmpty() ? " (" + session.lastRecordError() + ")" : juce::String()));
+                        if (recorded != nullptr)
+                        {
+                            check (std::abs (session.clipLengthBeats (*recorded) - 2.0) < 0.1 && session.clipStartBeat (*recorded) >= 0.0
+                                       && std::abs (session.clipStartBeat (*recorded) - 4.0) < 1.0,
+                                   "the take is as long as what was played (1 s = 2 beats) and sits where recording began ("
+                                       + juce::String (session.clipStartBeat (*recorded), 2) + ", " + juce::String (session.clipLengthBeats (*recorded), 2) + ")");
+                            check (recorded->getAudioFile().getFile().isAChildOf (session.audioFolder())
+                                       && ! session.audioFolder().getChildFile (".recording.wav").existsAsFile(),
+                                   "the take is kept in the project audio folder and the scratch file is gone");
+                            session.undoManager().undo(); // 뒤 시험이 되돌리기 횟수를 세므로 녹음한 리전은 되돌려 둔다
+                            check (audioTrack->getClips().size() == clipsBefore, "undo removes the take");
+                        }
+
+                        // 입력이 안 들어오면 리전을 만들지 않고 알려 준다
+                        check (session.startRecording(), "recording again");
+                        session.stopRecording();
+                        if (session.isPlaying())
+                            session.togglePlay();
+                        check (audioTrack->getClips().size() == clipsBefore && session.lastRecordError().isNotEmpty(), "an empty take leaves nothing behind and says why");
+                        // 빈 오디오 트랙을 만들어 바로 녹음할 수 있다
+                        const auto tracksBefore = session.tracks().size();
+                        auto* empty = session.addAudioTrack();
+                        check (empty != nullptr && session.isAudioTrack (*empty) && session.selectedTrack() == empty && session.instrumentLabel (*empty) == "Audio",
+                               "an empty audio track can be added for recording");
+                        if (empty != nullptr)
+                        {
+                            check (session.startRecording() && session.isRecordingAudio(), "and the record button records audio onto it");
+                            session.stopRecording();
+                            if (session.isPlaying())
+                                session.togglePlay();
+                            session.deleteTrack (*empty);
+                            session.undoManager().undo();
+                            session.undoManager().undo();
+                        }
+                        check (session.tracks().size() == tracksBefore, "the empty audio track is gone again");
+                        session.seek (0.0);
+                        session.select (audioTrack, clip);
+                    }
 
                     for (auto* t : session.tracks())
                         session.setSolo (*t, t == audioTrack);

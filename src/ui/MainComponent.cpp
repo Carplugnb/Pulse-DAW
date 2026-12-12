@@ -461,6 +461,14 @@ void MainComponent::timerCallback()
             PD_PERF ("timer.notices");
             checkFirstUseNotices();
         }
+        // 녹음을 못 시작했거나(권한·장치) 입력이 없었으면 알려 준다
+        if (const auto error = session_.lastRecordError(); error != shownRecordError_)
+        {
+            shownRecordError_ = error;
+            if (error.isNotEmpty())
+                snackbar_.show (error);
+            tracks_.repaint();
+        }
         PD_PERF ("timer.autofreeze");
         const auto lastTouch = juce::Desktop::getInstance().getMainMouseSource().getLastMouseDownTime();
         const auto idle = (juce::Time::getCurrentTime() - lastTouch).inSeconds();

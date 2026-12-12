@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioRecorder.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include "AppFolders.h"
 
@@ -148,6 +149,8 @@ public:
     juce::String instrumentLabel (te::AudioTrack&) const;
     /** 내장 악기(Dexed 등, plugins/BuiltIns.h)로 트랙을 만든다. */
     te::AudioTrack* addBuiltInTrack (const juce::String& builtInId, const juce::String& name = {});
+    /** 빈 오디오 트랙 (녹음하거나 샘플을 올려놓는 트랙). */
+    te::AudioTrack* addAudioTrack (const juce::String& name = {});
     /** 트랙의 악기를 내장 악기로 바꾼다. 실패하면 false (원래 악기는 그대로). */
     bool setBuiltInInstrument (te::AudioTrack&, const juce::String& builtInId);
     /** 엔진 목록의 플러그인(내장·브리지)으로 악기를 바꾼다. 실패하면 false와 lastPluginError(). */
@@ -387,6 +390,20 @@ public:
     /** 녹음을 멈추고 친 노트를 클립으로 만든다 (재생은 그대로). 만든 클립, 친 게 없으면 nullptr. */
     te::MidiClip* stopRecording();
     void toggleRecording() { if (recording_) stopRecording(); else startRecording(); }
+
+    // ---- 오디오 녹음 (고른 트랙이 오디오 트랙일 때 녹음 버튼이 이쪽으로 온다) ----
+    /** 마이크·오디오 인터페이스 입력을 그 트랙에 녹음하기 시작한다. 권한이 없으면 먼저 묻고(허용하면 이어서 시작),
+        장치를 못 열면 false + lastRecordError(). */
+    bool startAudioRecording (te::AudioTrack&);
+    /** 녹음을 끝내고 받은 소리를 리전으로 놓는다 (너무 짧으면 nullptr). */
+    te::WaveAudioClip* stopAudioRecording();
+    bool isRecordingAudio() const { return recAudio_; }
+    /** 녹음 중 입력 크기 0..1 */
+    float recordInputLevel();
+    juce::String lastRecordError() const { return lastRecordError_; }
+    /** 시험용: 실제 입력 장치를 열지 않고, 이 함수로 입력을 흘려 넣는다. */
+    void setRecordTestInput (bool on) { recordTestInput_ = on; }
+    void feedRecordTestInput (const juce::AudioBuffer<float>&);
     te::AudioTrack* recordingTrack() const;
     double recordingStartBeat() const { return recStartBeat_; }
     /** 지금까지 친 노트 (아직 누르고 있는 건 지금 위치까지). 녹음 중 화면 표시용. */
@@ -452,6 +469,10 @@ private:
     };
     double beatAtTime (double timeMs) const;
     bool recording_ = false, recWrapped_ = false;
+    bool recAudio_ = false, recordTestInput_ = false;
+    juce::String lastRecordError_;
+    std::unique_ptr<AudioRecorder> recorder_;
+    std::unique_ptr<juce::AudioDeviceManager> recDeviceManager_;
     bool autoFreeze_ = true;
     std::map<te::EditItemID, double> trackCpu_;
     struct FreezeJob;
