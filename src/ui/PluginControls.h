@@ -276,7 +276,7 @@ namespace preset_ui
     inline void importFile (Session& session, te::Plugin& plugin, std::function<void()> done)
     {
         chooser() = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("프리셋 가져오기 · ") + plugin.getName(),
-                                                         juce::File(), presets::patternsFor (plugin));
+                                                         juce::File(), presets::patternsFor (plugin) + ";*.zip");
         chooser()->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                 [&session, ptr = te::Plugin::Ptr (&plugin), done] (const juce::FileChooser& fc)
         {
@@ -286,6 +286,24 @@ namespace preset_ui
             const auto name = nameOf (url);
             auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
             juce::String error;
+            if (in != nullptr && name.endsWithIgnoreCase (".zip"))
+            {
+                // 무료 프리셋 팩(zip): 받은 그대로 골라 넣으면 읽을 수 있는 것만 풀어 넣는다
+                const auto tmp = folders::cache().getChildFile ("preset-pack").getChildFile (juce::File::createLegalFileName (name));
+                tmp.getParentDirectory().createDirectory();
+                {
+                    juce::FileOutputStream out (tmp);
+                    out.setPosition (0);
+                    out.truncate();
+                    out.writeFromInputStream (*in, -1);
+                }
+                const auto n = presets::importPack (*ptr, tmp, error);
+                tmp.deleteFile();
+                tell (session, n > 0 ? juce::String (n) + juce::String::fromUTF8 ("개 프리셋을 넣었어요 · ") + name.upToLastOccurrenceOf (".", false, false) : error);
+                if (done)
+                    done();
+                return;
+            }
             const auto stored = in != nullptr ? presets::importStream (*ptr, *in, name, error) : juce::File();
             if (in == nullptr)
                 error = juce::String::fromUTF8 ("파일을 열지 못했어요");

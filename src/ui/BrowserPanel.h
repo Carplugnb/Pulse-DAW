@@ -8,6 +8,7 @@
 #include "../engine/PluginCatalog.h"
 #include "../engine/PluginTags.h"
 #include "../engine/Presets.h"
+#include "../engine/PresetCatalog.h"
 #include "../engine/Session.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
@@ -771,8 +772,39 @@ private:
         rows_.push_back ({ true, p->getName() + juce::String::fromUTF8 (" · 내 프리셋"), {}, {}, {} });
         rows_.push_back ({ false, juce::String::fromUTF8 ("지금 소리를 저장…"), juce::String::fromUTF8 ("앱의 프리셋 폴더에"),
                            [this, ptr] { preset_ui_saveAs (*ptr); }, {} });
-        rows_.push_back ({ false, juce::String::fromUTF8 ("파일에서 가져오기…"), presets::patternsFor (*p).replace ("*", ""),
+        rows_.push_back ({ false, juce::String::fromUTF8 ("파일에서 가져오기…"), presets::patternsFor (*p).replace ("*", "") + juce::String::fromUTF8 (" · 프리셋 팩 zip"),
                            [this, ptr] { preset_ui_import (*ptr); }, {} });
+
+        // 무료 프리셋 받는 곳: 만든 이의 페이지를 열고, 받은 zip을 위 '파일에서 가져오기'로 고르면 한 번에 들어간다
+        if (auto* inst = presets::instanceOf (*p))
+            if (auto* wrapped = dynamic_cast<WrappedProcessor*> (inst); wrapped != nullptr && wrapped->info() != nullptr)
+            {
+                const auto sources = presetcatalog::sourcesFor (wrapped->info()->id);
+                const auto downloads = presetcatalog::downloadsFor (wrapped->info()->id);
+                if (! sources.empty() || ! downloads.empty())
+                    rows_.push_back ({ true, juce::String::fromUTF8 ("무료 프리셋 받기"), {}, {}, {} });
+                for (const auto& d : downloads)
+                {
+                    const auto have = presets::folderFor (*p).getChildFile (juce::File::createLegalFileName (d.packName)).isDirectory();
+                    // 기본으로 넣는 묶음: 이 악기의 프리셋을 처음 볼 때 한 번 저절로 받는다 (실패하면 줄을 눌러 다시)
+                    if (! have && download_ == nullptr && ! settings::flag ("autoPack." + d.packName))
+                    {
+                        settings::setFlag ("autoPack." + d.packName, true);
+                        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this), ptr, d]
+                        {
+                            if (safe != nullptr)
+                                safe->startPresetDownload (*ptr, d);
+                        });
+                    }
+                    rows_.push_back ({ false, have ? d.name.replace (juce::String::fromUTF8 ("받기"), juce::String::fromUTF8 ("다시 받기")) : d.name,
+                                       download_ != nullptr ? juce::String::fromUTF8 ("받는 중…") : d.terms,
+                                       [this, ptr, d] { startPresetDownload (*ptr, d); }, {} });
+                    rows_.back().ticked = have;
+                }
+                for (const auto& src : sources)
+                    rows_.push_back ({ false, src.name + juce::String::fromUTF8 (" ↗"), src.terms,
+                                       [url = src.url] { juce::URL (url).launchInDefaultBrowser(); }, {} });
+            }
         for (auto& f : presets::list (*p))
         {
             const auto name = f.getFileNameWithoutExtension();
@@ -805,6 +837,54 @@ private:
                                [this, ptr, i] { session_.setProgram (*ptr, i); rebuildRows(); }, {} });
             rows_.back().ticked = loaded.isEmpty() && i == current;
         }
+    }
+
+    /** 앱이 원래 배포처에서 바로 받아 프리셋 폴더에 풀어 넣는다 (받는 동안 다른 작업 가능). */
+    struct PresetDownload : juce::URL::DownloadTaskListener
+    {
+        std::unique_ptr<juce::URL::DownloadTask> task;
+        std::function<void (bool ok)> onDone;
+        void finished (juce::URL::DownloadTask*, bool ok) override
+        {
+            juce::MessageManager::callAsync ([cb = onDone, ok] { if (cb) cb (ok); });
+        }
+    };
+    std::unique_ptr<PresetDownload> download_;
+
+    void startPresetDownload (te::Plugin& p, const presetcatalog::Download& d)
+    {
+        if (download_ != nullptr)
+            return;
+        const auto zip = folders::cache().getChildFile ("preset-download.zip");
+        zip.getParentDirectory().createDirectory();
+        zip.deleteFile();
+        download_ = std::make_unique<PresetDownload>();
+        const auto ptr = te::Plugin::Ptr (&p);
+        juce::Component::SafePointer<BrowserPanel> safe (this);
+        download_->onDone = [safe, ptr, d, zip] (bool ok)
+        {
+            if (safe == nullptr)
+                return;
+            juce::String error;
+            const auto n = ok ? presets::importPack (*ptr, zip, error, d.skip, d.packName) : 0;
+            zip.deleteFile();
+            if (safe->onNotice)
+                safe->onNotice (n > 0 ? juce::String (n) + juce::String::fromUTF8 ("개 뱅크를 넣었어요 · ") + d.packName
+                                      : (ok ? error : juce::String::fromUTF8 ("받지 못했어요. 인터넷 연결을 확인해 주세요")));
+            safe->download_.reset();
+            safe->rebuildRows();
+        };
+        download_->task = juce::URL (d.url).downloadToFile (zip, juce::URL::DownloadTaskOptions().withListener (download_.get()));
+        if (download_->task == nullptr)
+        {
+            download_.reset();
+            if (onNotice)
+                onNotice (juce::String::fromUTF8 ("받기를 시작하지 못했어요"));
+            return;
+        }
+        if (onNotice)
+            onNotice (juce::String::fromUTF8 ("받는 중… ") + d.packName);
+        rebuildRows();
     }
 
     // 프리셋 저장·가져오기는 PluginControls의 preset_ui를 쓴다 (MainComponent가 이어 준다)

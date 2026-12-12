@@ -15,6 +15,7 @@
 #include "../engine/Presets.h"
 #include "../ui/SystemInfo.h"
 #include "NamTestModel.h"
+#include "../engine/PresetCatalog.h"
 #include "../engine/Articulations.h"
 #include "../plugins/orchestra/OrchestraProcessor.h"
 #include "../plugins/orchestra/OrchestraEditor.h"
@@ -1093,6 +1094,32 @@ inline int runSelfTest()
                     check (stored.existsAsFile() && stored.getParentDirectory() == presets::folderFor (*inst)
                                && names.size() == 32 && names[0].trim() == "PULSE 01" && presets::loadedName (*inst) == "Pulse Cart",
                            "an imported .syx cartridge is kept in the preset folder and becomes the program list (" + names[0] + " " + error + ")");
+
+                    // 무료 프리셋 팩 zip: 읽을 수 있는 파일만 프리셋 폴더/<팩 이름>/ 아래로 (폴더 구조 유지)
+                    {
+                        const auto zipFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Free DX7 Pack.zip");
+                        {
+                            juce::ZipFile::Builder b;
+                            b.addEntry (new juce::MemoryInputStream (syx, true), 0, "Banks/Brass/brass1.syx", juce::Time::getCurrentTime());
+                            b.addEntry (new juce::MemoryInputStream ("readme", 6, true), 0, "README.txt", juce::Time::getCurrentTime());
+                            b.addEntry (new juce::MemoryInputStream (syx, true), 0, "Banks/rom1a.syx", juce::Time::getCurrentTime());
+                            b.addEntry (new juce::MemoryInputStream (syx, true), 0, "__MACOSX/Banks/._brass1.syx", juce::Time::getCurrentTime());
+                            zipFile.deleteFile();
+                            juce::FileOutputStream out (zipFile);
+                            b.writeToStream (out, nullptr);
+                        }
+                        juce::String packError;
+                        const auto skipRoms = presetcatalog::downloadsFor ("dexed").front().skip;
+                        const auto n = presets::importPack (*inst, zipFile, packError, skipRoms);
+                        const auto unpacked = presets::folderFor (*inst).getChildFile ("Free DX7 Pack/Banks/Brass/brass1.syx");
+                        check (n == 1 && unpacked.existsAsFile() && presets::list (*inst).contains (unpacked),
+                               "a free preset pack (zip) unpacks only the files the plug-in reads, without Yamaha's factory ROM banks ("
+                                   + juce::String (n) + " " + packError + ")");
+                        check (! presetcatalog::sourcesFor ("dexed").empty() && ! presetcatalog::sourcesFor ("vial").empty(),
+                               "Dexed and VitaRM list where to get free presets");
+                        presets::folderFor (*inst).getChildFile ("Free DX7 Pack").deleteRecursively();
+                        zipFile.deleteFile();
+                    }
 
                     juce::MemoryInputStream bad ("not a preset", 12, false);
                     juce::String badError;
