@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../engine/PerfLog.h"
 #include "PluginDetailView.h"
 
 namespace pd
@@ -178,8 +179,96 @@ private:
             }, [safe = juce::Component::SafePointer<juce::Component> (this), this] { if (safe != nullptr) updateProgramText(); });
     }
 
+    // 타일(머리·빈 곳)을 길게 누르면 메뉴(빼기 등), 길게 누른 채 옆으로 끌면 순서 바꾸기. 마우스는 바로 끌어도 된다.
+    void showTileMenu()
+    {
+        juce::PopupMenu m;
+        m.addItem (juce::String::fromUTF8 ("열기"), [this] { if (onOpenEditor) onOpenEditor (pluginId_); });
+        m.addItem (power_.getToggleState() ? juce::String::fromUTF8 ("끄기 (바이패스)") : juce::String::fromUTF8 ("켜기"), [this] { power_.triggerClick(); });
+        if (! instrument_)
+        {
+            m.addItem (juce::String::fromUTF8 ("왼쪽으로"), [this] { left_.triggerClick(); });
+            m.addItem (juce::String::fromUTF8 ("오른쪽으로"), [this] { right_.triggerClick(); });
+            m.addSeparator();
+            m.addItem (juce::String::fromUTF8 ("빼기"), [this] { remove_.triggerClick(); });
+        }
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (44));
+    }
+
+    void setLifted (bool on)
+    {
+        lifted_ = on;
+        setAlpha (on ? 0.75f : 1.0f);
+        if (! on)
+            setTransform ({});
+        // 든 동안에는 옆으로 밀어도 목록이 스크롤되지 않게
+        if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+            vp->setScrollOnDragMode (on ? juce::Viewport::ScrollOnDragMode::never : juce::Viewport::ScrollOnDragMode::nonHover);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        holdFired_ = movedWhileLifted_ = false;
+        if (e.mods.isPopupMenu())
+        {
+            holdFired_ = true;
+            showTileMenu();
+            return;
+        }
+        hold_.onFire = [this]
+        {
+            holdFired_ = true;
+            haptics::heavy();
+            setLifted (true);
+        };
+        hold_.startTimer (450);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const auto dx = e.getDistanceFromDragStartX();
+        if (! lifted_)
+        {
+            if (std::abs (dx) > 8 || std::abs (e.getDistanceFromDragStartY()) > 8)
+            {
+                hold_.stopTimer();
+                // 마우스는 길게 누르지 않아도 바로 든다 (손가락은 스크롤과 구분하려고 길게 눌러야 한다)
+                if (! e.source.isTouch() && ! instrument_ && std::abs (dx) > 8)
+                    setLifted (true);
+            }
+            if (! lifted_)
+                return;
+        }
+        if (instrument_)
+            return;
+        movedWhileLifted_ = movedWhileLifted_ || std::abs (dx) > 10;
+        setTransform (juce::AffineTransform::translation ((float) dx, 0.0f));
+        toFront (false);
+    }
+
     void mouseUp (const juce::MouseEvent& e) override
     {
+        hold_.stopTimer();
+        if (lifted_)
+        {
+            const auto steps = instrument_ ? 0 : juce::roundToInt ((float) e.getDistanceFromDragStartX() / (float) juce::jmax (1, getWidth()));
+            const auto wasMoved = movedWhileLifted_;
+            setLifted (false);
+            if (steps != 0)
+            {
+                haptics::click();
+                if (auto* pl = plugin())
+                    for (int i = 0; i < std::abs (steps); ++i)
+                        session_.movePlugin (*pl, steps > 0 ? 1 : -1);
+                if (onChanged)
+                    onChanged();
+            }
+            else if (! wasMoved && holdFired_)
+                showTileMenu(); // 길게 누르고 그대로 뗐다
+            return;
+        }
+        if (holdFired_)
+            return;
         // 타일 머리(이름)를 톡 누르면 플러그인 화면을 연다 (Logic과 같음)
         if (e.mouseWasClicked() && e.getPosition().y < (int) headerHeight + 6 && onOpenNativeEditor != nullptr && onOpenEditor != nullptr)
         {
@@ -194,6 +283,17 @@ private:
     const te::EditItemID trackId_, pluginId_;
     const bool instrument_;
     juce::String name_, source_;
+    struct HoldTimer : juce::Timer
+    {
+        std::function<void()> onFire;
+        void timerCallback() override { stopTimer(); if (onFire) onFire(); }
+    } hold_;
+    bool lifted_ = false, holdFired_ = false, movedWhileLifted_ = false;
+public:
+    bool lifted() const { return lifted_; }
+    /** 시험용: 길게 누른 것처럼 */
+    void fireHoldForTesting() { hold_.stopTimer(); if (hold_.onFire) hold_.onFire(); }
+private:
     juce::OwnedArray<ParamKnob> knobs_;
     IconButton power_ { "Bypass", icons::Kind::power, true };
     IconButton left_ { "Move left", icons::Kind::left }, right_ { "Move right", icons::Kind::right },
@@ -207,9 +307,32 @@ private:
 /** Plug-ins 영역: 선택한 트랙의 악기 + 이펙트 타일을 가로로 늘어놓고, 끝에 '이펙트 추가'.
     타일에서 플러그인을 열면 이 영역 안에 그 플러그인 화면이 붙어서 뜬다 (Logic for iPad처럼).
     위의 트랙·재생은 그대로 쓸 수 있고, 크게 보기를 누르면 아래 영역이 커진다. */
-class PluginsArea : public juce::Component, private Session::Listener, private juce::Timer
+class PluginsArea : public juce::Component, public juce::DragAndDropTarget, private Session::Listener, private juce::Timer
 {
 public:
+    // 브라우저의 이펙트·악기 줄을 여기에 놓으면 고른 트랙에 들어간다
+    std::function<void (const juce::var&)> onRowDropped;
+    bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("pulse-row:"); }
+    void itemDragEnter (const SourceDetails&) override { dropHover_ = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override { dropHover_ = false; repaint(); }
+    void itemDropped (const SourceDetails& d) override
+    {
+        dropHover_ = false;
+        repaint();
+        if (onRowDropped)
+            onRowDropped (d.description);
+    }
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (dropHover_)
+        {
+            g.setColour (theme::primary.withAlpha (0.12f));
+            g.fillRect (getLocalBounds());
+            g.setColour (theme::primary);
+            g.drawRect (getLocalBounds(), 2);
+        }
+    }
+    bool dropHover_ = false;
     explicit PluginsArea (Session& s) : session_ (s)
     {
         setOpaque (true);
@@ -502,6 +625,7 @@ private:
 
     void rebuild()
     {
+    PD_PERF ("plugins.rebuild");
         tiles_.clear();
         shownIds_ = currentIds();
 

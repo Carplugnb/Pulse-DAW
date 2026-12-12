@@ -1,3 +1,4 @@
+#include "../engine/PerfLog.h"
 #include "MixerView.h"
 #include "AppSettings.h"
 #include "Haptics.h"
@@ -325,6 +326,7 @@ void MixerView::timerCallback()
 
 void MixerView::paint (juce::Graphics& g)
 {
+    PD_PERF ("mixer.paint");
     g.fillAll (theme::background);
     if (rows_)
         return;

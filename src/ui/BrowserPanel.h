@@ -1,4 +1,5 @@
 #pragma once
+#include "../engine/PerfLog.h"
 #include "SampleBrowser.h"
 #include "SplicePane.h"
 #include "Haptics.h"
@@ -101,6 +102,34 @@ public:
     bool showingSplice() const { return samplesTab_.getToggleState() && spliceSource_.getToggleState(); }
     juce::Button& spliceSourceButton() { return spliceSource_; }
     juce::Button& mySamplesButton() { return mySamples_; }
+    /** 끌어 온 줄을 트랙에 놓았다: 그 트랙을 고르고 톡 누른 것처럼 넣는다 (target이 없으면 새 트랙). */
+    bool performRowDrop (const juce::var& description, te::AudioTrack* target)
+    {
+        const auto index = sampledrag::rowIndexOf (description);
+        if (! juce::isPositiveAndBelow (index, (int) rows_.size()) || rows_[(size_t) index].title != sampledrag::rowTitleOf (description))
+            return false;
+        const auto r = rows_[(size_t) index]; // 넣으면 목록이 다시 만들어질 수 있어 복사해 둔다
+        if (target != nullptr && r.apply != nullptr)
+        {
+            session_.select (target, nullptr);
+            r.apply();
+            return true;
+        }
+        if (r.addTrack != nullptr)
+        {
+            r.addTrack();
+            return true;
+        }
+        if (r.apply != nullptr && session_.selectedTrack() != nullptr)
+        {
+            r.apply();
+            return true;
+        }
+        return false;
+    }
+    sampledrag::ListDragStarter& rowDragStarter() { return rowDrag_; }
+    juce::String rowTitleAt (int i) const { return juce::isPositiveAndBelow (i, (int) rows_.size()) ? rows_[(size_t) i].title : juce::String(); }
+
     /** Splice가 작은 창으로 나간 뒤 탭을 다시 맞춘다. */
     void refreshTab() { showTab(); }
     /** 작은 창에 가 있던 Splice를 다시 받는다. */
@@ -263,6 +292,7 @@ public:
 private:
     void rebuildRows()
     {
+    PD_PERF ("browser.rebuildRows");
         rows_.clear();
 
         if (instruments_.getToggleState())
@@ -961,6 +991,16 @@ private:
     }
     juce::ListBox list_;
     std::vector<Row> rows_;
+    // 악기·이펙트 줄을 잡아 트랙에 끌어 놓기 (Logic처럼)
+    sampledrag::ListDragStarter rowDrag_ { list_, [this] (int row) -> sampledrag::ListDragStarter::Item
+    {
+        if (! juce::isPositiveAndBelow (row, (int) rows_.size()) || presetsTab_.getToggleState())
+            return {};
+        const auto& r = rows_[(size_t) row];
+        if (r.header || (r.apply == nullptr && r.addTrack == nullptr))
+            return {};
+        return { sampledrag::describeRow (row, r.title), r.title };
+    } };
     int hoverRow_ = -1;
 };
 

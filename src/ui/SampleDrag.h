@@ -11,6 +11,13 @@ inline const juce::String prefix { "pulse-sample:" };
 
 inline juce::var describe (const juce::File& f) { return prefix + f.getFullPathName(); }
 
+/** 브라우저 목록의 줄(악기·이펙트·프리셋)을 끌 때: "pulse-row:<줄 번호>:<이름>" */
+inline const juce::String rowPrefix { "pulse-row:" };
+inline juce::var describeRow (int row, const juce::String& title) { return rowPrefix + juce::String (row) + ":" + title; }
+inline bool isRow (const juce::var& d) { return d.toString().startsWith (rowPrefix); }
+inline int rowIndexOf (const juce::var& d) { return d.toString().substring (rowPrefix.length()).upToFirstOccurrenceOf (":", false, false).getIntValue(); }
+inline juce::String rowTitleOf (const juce::var& d) { return d.toString().substring (rowPrefix.length()).fromFirstOccurrenceOf (":", false, false); }
+
 inline bool isSample (const juce::var& description) { return description.toString().startsWith (prefix); }
 
 inline juce::File fileFrom (const juce::var& description)
@@ -53,6 +60,14 @@ public:
         list_.addMouseListener (this, true);
     }
 
+    /** 파일이 아닌 줄을 끄는 목록 (브라우저의 악기·이펙트): 끌 수 없는 줄은 빈 이름을 돌려준다. */
+    struct Item { juce::var description; juce::String name; };
+    ListDragStarter (juce::ListBox& list, std::function<Item (int row)> itemAt)
+        : list_ (list), itemAt_ (std::move (itemAt))
+    {
+        list_.addMouseListener (this, true);
+    }
+
     ~ListDragStarter() override { list_.removeMouseListener (this); }
 
     bool dragging() const { return started_; }
@@ -61,8 +76,9 @@ public:
     bool start (int row)
     {
         const auto file = fileAt_ != nullptr ? fileAt_ (row) : juce::File();
+        const auto item = itemAt_ != nullptr ? itemAt_ (row) : Item { describe (file), file.existsAsFile() ? file.getFileNameWithoutExtension() : juce::String() };
         auto* container = juce::DragAndDropContainer::findParentDragContainerFor (&list_);
-        if (! file.existsAsFile() || container == nullptr)
+        if (item.name.isEmpty() || container == nullptr)
             return false;
         started_ = true;
         if (auto* vp = list_.getViewport())
@@ -71,8 +87,8 @@ public:
             vp->setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::never);
         }
         haptics::click();
-        const auto image = pill (file.getFileNameWithoutExtension());
-        container->startDragging (describe (file), &list_, juce::ScaledImage (image), false,
+        const auto image = pill (item.name);
+        container->startDragging (item.description, &list_, juce::ScaledImage (image), false,
                                   new juce::Point<int> (-image.getWidth() / 2, -image.getHeight() - 18));
         return true;
     }
@@ -80,20 +96,23 @@ public:
 private:
     void mouseDown (const juce::MouseEvent& e) override
     {
-        started_ = false;
+        started_ = decided_ = false;
         row_ = list_.getRowContainingPosition (e.getEventRelativeTo (&list_).x, e.getEventRelativeTo (&list_).y);
     }
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (started_ || row_ < 0)
+        if (started_ || decided_ || row_ < 0)
             return;
         const auto d = e.getOffsetFromDragStart();
-        const auto dist = d.getDistanceFromOrigin();
+        if (d.getDistanceFromOrigin() <= 8)
+            return;
+        // 처음 움직이기 시작한 순간에 한 번만 정한다: 끌기인지 목록 스크롤인지 (스크롤 도중에 끌기로 바뀌지 않게)
+        decided_ = true;
         const auto touch = e.source.isTouch();
-        const auto sideways = std::abs (d.x) > 14 && std::abs (d.x) > 2 * std::abs (d.y);
-        const auto held = e.getLengthOfMousePress() > 300 && dist > 4;
-        if ((! touch && dist > 6) || (touch && (sideways || held)))
+        const auto sideways = std::abs (d.x) > 2 * std::abs (d.y);
+        const auto held = e.getLengthOfMousePress() >= 400;
+        if (! touch || sideways || held)
             start (row_);
     }
 
@@ -108,8 +127,9 @@ private:
 
     juce::ListBox& list_;
     std::function<juce::File (int)> fileAt_;
+    std::function<Item (int)> itemAt_;
     int row_ = -1;
-    bool started_ = false;
+    bool started_ = false, decided_ = false;
     juce::Viewport::ScrollOnDragMode previousMode_ = juce::Viewport::ScrollOnDragMode::nonHover;
 };
 }

@@ -1,3 +1,4 @@
+#include "PerfLog.h"
 #include "Session.h"
 #include "DeviceTuning.h"
 #include "Articulations.h"
@@ -210,6 +211,7 @@ juce::File Session::defaultProjectsFolder()
 //==============================================================================
 void Session::timerCallback()
 {
+    PD_PERF ("session.timer");
     // 자동 저장: 모바일 앱은 언제든 꺼지거나 죽을 수 있어서 바뀐 게 있으면 조용히 저장한다.
     // 멈춰 있으면 15초마다, 재생 중이면 1분마다 (녹음 중에는 녹음이 끝난 뒤에).
     static int ticks = 0;
@@ -368,6 +370,7 @@ bool Session::open (const juce::File& file)
 
 bool Session::save()
 {
+    PD_PERF ("session.save");
     if (file_ == juce::File())
         return false;
 
@@ -915,6 +918,7 @@ te::Plugin* Session::addEffectPlugin (te::AudioTrack& t, const juce::PluginDescr
 
 te::AudioTrack* Session::addBuiltInTrack (const juce::String& id, const juce::String& name)
 {
+    PD_PERF ("session.addBuiltInTrack");
     auto* info = findBuiltIn (id);
     if (info == nullptr)
         return nullptr;
@@ -980,6 +984,7 @@ te::FourOscPlugin* Session::synthOf (te::AudioTrack& track) const
 
 te::AudioTrack* Session::addInstrumentTrack (InstrumentPreset preset, const juce::String& name)
 {
+    PD_PERF ("session.addInstrumentTrack");
     newTransaction ("Add track");
 
     const auto existing = tracks();
@@ -1172,6 +1177,9 @@ namespace
 
     juce::int64 trackFingerprint (te::AudioTrack& t)
     {
+        // 플러그인의 지금 상태를 트리에 담은 뒤 비교한다 (렌더 시작·끝 둘 다 같은 방법으로)
+        for (auto* p : t.pluginList.getPlugins())
+            p->flushPluginStateToValueTree();
         return t.state.toXmlString().hashCode64();
     }
 }
@@ -1180,6 +1188,7 @@ struct Session::FreezeJob
 {
     te::EditItemID trackId;
     bool automatic = false;
+    int attempt = 0;
     juce::int64 fingerprint = 0;
     juce::File output;
     std::unique_ptr<te::Edit> renderEdit;
@@ -1189,8 +1198,9 @@ struct Session::FreezeJob
     juce::CriticalSection lock;
 };
 
-juce::Result Session::startFreeze (te::AudioTrack& t, bool automatic)
+juce::Result Session::startFreeze (te::AudioTrack& t, bool automatic, int attempt)
 {
+    PD_PERF ("session.startFreeze");
     if (isTrackFrozen (t) || isFreezing (t))
         return juce::Result::ok();
     if (t.getOutput().getDestinationTrack() != nullptr)
@@ -1237,6 +1247,7 @@ juce::Result Session::startFreeze (te::AudioTrack& t, bool automatic)
     auto job = std::make_unique<FreezeJob>();
     job->trackId = id;
     job->automatic = automatic;
+    job->attempt = attempt;
     job->fingerprint = trackFingerprint (t);
     freezeFolder().createDirectory();
     job->output = freezeFolder().getChildFile (".rendering-" + id.toString() + ".wav");
@@ -1344,9 +1355,15 @@ int Session::pollFreezeJobs()
         owned->renderEdit.reset();
         ++done;
 
+        const auto skipForAWhile = [this, &owned]
+        {
+            if (owned->automatic)
+                autoFreezeSkipUntilMs_[owned->trackId] = juce::Time::getMillisecondCounterHiRes() + 600000.0;
+        };
         if (abandon)
         {
             owned->output.deleteFile();
+            skipForAWhile();
             continue;
         }
 
@@ -1354,13 +1371,18 @@ int Session::pollFreezeJobs()
         if (owned->ok && trackFingerprint (*t) != owned->fingerprint)
         {
             owned->output.deleteFile();
-            if (! owned->automatic)
-                startFreeze (*t, false);
+            skipForAWhile();
+            if (! owned->automatic && owned->attempt < 2)
+                startFreeze (*t, false, owned->attempt + 1);
+            else if (! owned->automatic && onFreezeFinished)
+                onFreezeFinished (*t, false, juce::String::fromUTF8 ("트랙이 계속 바뀌어서 얼리지 못했어요"));
             continue;
         }
 
         const auto ok = owned->ok && adoptFreezeFile (*t, owned->output, owned->automatic);
         owned->output.deleteFile();
+        if (! ok)
+            skipForAWhile();
         if (onFreezeFinished)
             onFreezeFinished (*t, ok, ok ? juce::String() : (owned->error.isNotEmpty() ? owned->error : juce::String::fromUTF8 ("얼리지 못했어요")));
     }
@@ -1470,6 +1492,8 @@ te::AudioTrack* Session::autoFreezeTick (double userIdleSeconds, const AutoFreez
     for (auto* t : tracks())
     {
         if (t->itemID == selectedTrackId_ || isTrackFrozen (*t) || isFreezing (*t) || t->getClips().isEmpty())
+            continue;
+        if (const auto skip = autoFreezeSkipUntilMs_.find (t->itemID); skip != autoFreezeSkipUntilMs_.end() && now < skip->second)
             continue;
         const auto cpu = measuredTrackCpu (*t);
         const auto length = t->getLengthIncludingInputTracks().inSeconds();

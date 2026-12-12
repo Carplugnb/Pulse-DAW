@@ -118,6 +118,8 @@ public:
     /** 지금 끌고 있는 샘플이 놓일 곳 (없으면 track == -2). track == -1이면 새 트랙. */
     struct DropTarget { int track = -2; double beat = 0.0; juce::String name; };
     DropTarget dropTarget() const { return drop_; }
+    /** 브라우저의 악기·이펙트 줄을 트랙에 놓았을 때 (trackIndex -1 = 빈 곳: 새 트랙). MainComponent가 브라우저에 넘긴다. */
+    std::function<void (const juce::var& description, int trackIndex)> onRowDropped;
     /** 이 화면 안 한 점에 놓으면 어디로 가는지 (Splice 웹에서 끌어올 때처럼 JUCE 끌기가 아닌 경우). */
     DropTarget dropTargetAt (juce::Point<float> local, const juce::String& name) const;
     /** 놓일 곳 미리 보기 (track == -2면 지운다). */
@@ -132,6 +134,7 @@ public:
     juce::Point<float> loopRowPointFor (double beat) const { return { beatToX (beat), rulerHeight * 0.2f }; }
     float rulerHeightForTest() const { return rulerHeight; }
     bool scrubbing() const { return drag_ == Drag::playhead; }
+    bool marqueeActive() const { return drag_ == Drag::marquee; }
     int menusRequestedForTest() const { return menusRequested_; }
     double pixelsPerBeat() const { return pixelsPerBeat_; }
     double scrollBeats() const { return scrollBeats_; }
@@ -142,7 +145,7 @@ public:
     void trackAdded();
 
 private:
-    enum class Drag { none, done, move, resize, ruler, playhead, touchPending, touchPan };
+    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan };
 
     struct Hit
     {
@@ -159,6 +162,9 @@ private:
     void pointerCancel() override;
     void pointerHover (const PointerEvent&) override;
     void contextRequested (const PointerEvent&) override;
+    bool longPressBegan (const PointerEvent&) override;
+    void selectInMarquee();
+    juce::Rectangle<float> marquee_;
     void panZoom (juce::Point<float>, juce::Point<float>, float, float) override;
 
     // Session::Listener

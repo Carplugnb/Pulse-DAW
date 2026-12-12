@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../engine/PerfLog.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../engine/Session.h"
 #include "../engine/SampleLibrary.h"
@@ -232,6 +233,7 @@ public:
 
     void rescan()
     {
+    PD_PERF ("samples.rescan");
         all_ = samples::scan (session_.samplesFolder());
         applyFilter();
     }
