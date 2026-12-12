@@ -2207,6 +2207,30 @@ inline int runSelfTest()
                     session.setLoopRange (8.0, 10.0);
                     const auto out = test::renderToBuffer (session, sr, true);
                     check (test::rms (out) > 0.05f, "the audio clip plays (rms " + juce::String (test::rms (out), 3) + ")");
+
+                    // 페이드: 앞 1박은 서서히 커지고 뒤 1박은 서서히 작아진다 (가운데는 그대로)
+                    {
+                        session.setClipFades (*clip, 1.0, 1.0, true);
+                        check (std::abs (session.clipFadeInBeats (*clip) - 1.0) < 0.01 && std::abs (session.clipFadeOutBeats (*clip) - 1.0) < 0.01,
+                               "audio clip fades read back in beats");
+                        const auto faded = test::renderToBuffer (session, sr, true);
+                        const auto quarter = (int) (sr * 0.125); // 1/4 박 (120 BPM)
+                        const auto headPlain = test::rms (out, 0, quarter), headFaded = test::rms (faded, 0, quarter);
+                        const auto mid = test::rms (faded, quarter * 3, quarter), midPlain = test::rms (out, quarter * 3, quarter);
+                        const auto tailFaded = test::rms (faded, quarter * 7, quarter - 64), tailPlain = test::rms (out, quarter * 7, quarter - 64);
+                        check (headFaded < headPlain * 0.4f && tailFaded < tailPlain * 0.4f, "the start and end are quieter with fades ("
+                                   + juce::String (headFaded, 3) + " / " + juce::String (tailFaded, 3) + " vs " + juce::String (headPlain, 3) + ")");
+                        check (std::abs (mid - midPlain) < midPlain * 0.6f && mid > headFaded, "and the level rises towards the middle");
+                        session.setClipFades (*clip, 1.5, -1.0, true);
+                        check (session.clipFadeInBeats (*clip) + session.clipFadeOutBeats (*clip) <= session.clipLengthBeats (*clip) + 0.01
+                                   && std::abs (session.clipFadeInBeats (*clip) - 1.5) < 0.01,
+                               "a longer fade-in shortens the fade-out instead of overlapping it");
+                        session.setClipFades (*clip, 0.0, 0.0, true);
+                        check (session.clipFadeInBeats (*clip) < 0.01 && session.clipFadeOutBeats (*clip) < 0.01, "fades can be removed");
+                        for (int i = 0; i < 3; ++i)
+                            session.undoManager().undo(); // 뒤 시험이 되돌리기 횟수를 세므로 페이드 세 번을 되돌려 둔다
+                        check (session.clipFadeInBeats (*clip) < 0.01, "undo steps back through the fade edits");
+                    }
                     for (auto* t : session.tracks())
                         session.setSolo (*t, false);
                     session.setLoopRange (0.0, 16.0);

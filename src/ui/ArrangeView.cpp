@@ -687,6 +687,17 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
             return;
         }
 
+        // 고른 오디오 리전의 위쪽 모서리 손잡이 = 페이드 (Logic 의 페이드 도구처럼 안쪽으로 끈다)
+        if (const auto handle = fadeHandleAt (*hit.clip, hit.trackIndex, ev.pos, ev.kind); handle != 0 && mode_ == Mode::trim)
+        {
+            drag_ = handle == 1 ? Drag::fadeIn : Drag::fadeOut;
+            dragClipId_ = hit.clip->itemID;
+            fadeMovedOnce_ = false;
+            fadeStartBeats_ = handle == 1 ? session_.clipFadeInBeats (*hit.clip) : session_.clipFadeOutBeats (*hit.clip);
+            haptics::tick();
+            return;
+        }
+
         drag_ = hit.onRightEdge ? Drag::resize : Drag::move;
         dragClipId_ = hit.clip->itemID;
 
@@ -776,6 +787,24 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
             // 헤드를 잡았으면 바로 따라오고, 다른 곳에서 시작했으면 조금 움직인 뒤부터 (톡과 구분)
             if (scrubGrabbedHead_ || moved_)
                 scrubTo (ev.pos.x);
+            break;
+
+        case Drag::fadeIn:
+        case Drag::fadeOut:
+            if (auto* clip = te::findClipForID (session_.edit(), dragClipId_); clip != nullptr && moved_)
+            {
+                // 잡은 자리에서 움직인 만큼만 바꾼다 (손잡이를 잡는 순간 값이 튀지 않게), 격자의 절반 단위로
+                const auto step = grid * 0.5;
+                const auto length = session_.clipLengthBeats (*clip);
+                const auto wanted = fadeStartBeats_ + (drag_ == Drag::fadeIn ? dxBeats : -dxBeats);
+                const auto fade = juce::jlimit (0.0, length, std::round (wanted / step) * step);
+                if (drag_ == Drag::fadeIn)
+                    session_.setClipFades (*clip, fade, -1.0, ! fadeMovedOnce_);
+                else
+                    session_.setClipFades (*clip, -1.0, fade, ! fadeMovedOnce_);
+                fadeMovedOnce_ = true;
+                repaint();
+            }
             break;
 
         case Drag::autoPoint:
@@ -950,6 +979,12 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
                 ++editCount_;
             break;
 
+        case Drag::fadeIn:
+        case Drag::fadeOut:
+            if (fadeMovedOnce_)
+                ++editCount_;
+            break;
+
         case Drag::marquee:
         case Drag::touchPan:
         case Drag::done:
@@ -1103,6 +1138,29 @@ void ArrangeView::trackAdded()
     clampView();
     layoutHeaders();
     repaint();
+}
+
+//==============================================================================
+juce::Point<float> ArrangeView::fadeHandlePosition (te::Clip& c, int trackIndex, int which) const
+{
+    const auto b = clipBounds (c, trackIndex);
+    const auto y = b.getY() + juce::jmin (22.0f, b.getHeight() * 0.35f);
+    if (which == 1)
+        return { juce::jmin (b.getRight() - 4.0f, b.getX() + juce::jmax (9.0f, (float) (session_.clipFadeInBeats (c) * pixelsPerBeat_))), y };
+    return { juce::jmax (b.getX() + 4.0f, b.getRight() - juce::jmax (9.0f, (float) (session_.clipFadeOutBeats (c) * pixelsPerBeat_))), y };
+}
+
+int ArrangeView::fadeHandleAt (te::Clip& c, int trackIndex, juce::Point<float> pos, PointerKind kind) const
+{
+    // 고른 오디오 리전에만, 그리고 손잡이 둘이 겹치지 않을 만큼 넓을 때만
+    if (dynamic_cast<te::AudioClipBase*> (&c) == nullptr || session_.selectedAnyClip() != &c || clipBounds (c, trackIndex).getWidth() < 56.0f)
+        return 0;
+    const auto reach = kind == PointerKind::touch ? 22.0f : 10.0f;
+    const auto dIn = pos.getDistanceFrom (fadeHandlePosition (c, trackIndex, 1));
+    const auto dOut = pos.getDistanceFrom (fadeHandlePosition (c, trackIndex, 2));
+    if (juce::jmin (dIn, dOut) > reach)
+        return 0;
+    return dIn <= dOut ? 1 : 2;
 }
 
 //==============================================================================
@@ -1526,6 +1584,41 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
                     g.drawText (u8 ("파형 읽는 중…"), area.toNearestInt(), juce::Justification::centred);
                 }
             }
+        }
+
+        // 페이드: 줄어드는 만큼 어둡게 덮고, 고른 리전에는 손잡이를 보인다
+        if (dynamic_cast<const te::AudioClipBase*> (&c) != nullptr)
+        {
+            auto& clip = const_cast<te::Clip&> (c);
+            const auto body = b.withTrimmedTop (titleHeight);
+            const auto inW = (float) (session_.clipFadeInBeats (clip) * pixelsPerBeat_);
+            const auto outW = (float) (session_.clipFadeOutBeats (clip) * pixelsPerBeat_);
+            g.setColour (theme::background.withAlpha (0.6f));
+            if (inW > 1.0f)
+            {
+                juce::Path p;
+                p.addTriangle (body.getX(), body.getY(), body.getX() + inW, body.getY(), body.getX(), body.getBottom());
+                g.fillPath (p);
+            }
+            if (outW > 1.0f)
+            {
+                juce::Path p;
+                p.addTriangle (body.getRight(), body.getY(), body.getRight() - outW, body.getY(), body.getRight(), body.getBottom());
+                g.fillPath (p);
+            }
+            if (selected && mode_ == Mode::trim && b.getWidth() >= 56.0f)
+                for (int which : { 1, 2 })
+                {
+                    const auto hy = b.getY() + juce::jmin (22.0f, b.getHeight() * 0.35f);
+                    const auto centre = which == 1 ? juce::Point<float> (juce::jmin (b.getRight() - 4.0f, b.getX() + juce::jmax (9.0f, inW)), hy)
+                                                   : juce::Point<float> (juce::jmax (b.getX() + 4.0f, b.getRight() - juce::jmax (9.0f, outW)), hy);
+                    const auto held = (drag_ == Drag::fadeIn && which == 1) || (drag_ == Drag::fadeOut && which == 2);
+                    const auto r = held ? 8.0f : 6.0f;
+                    g.setColour (juce::Colours::black.withAlpha (0.75f));
+                    g.fillEllipse (juce::Rectangle<float> (r * 2.0f + 3.0f, r * 2.0f + 3.0f).withCentre (centre));
+                    g.setColour (juce::Colours::white);
+                    g.fillEllipse (juce::Rectangle<float> (r * 2.0f, r * 2.0f).withCentre (centre));
+                }
         }
 
         // 노트 미리보기

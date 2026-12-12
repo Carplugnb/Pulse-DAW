@@ -164,6 +164,12 @@ public:
     float volumeDb (te::AudioTrack&) const;
     float pan (te::AudioTrack&) const;
 
+    // ---- 페이드: 오디오 리전의 앞뒤를 서서히 (박 단위) ----
+    double clipFadeInBeats (te::Clip&) const;
+    double clipFadeOutBeats (te::Clip&) const;
+    /** 오디오 리전만. 둘을 더해 리전 길이를 넘지 않게 맞춘다. 음수는 그대로 둔다는 뜻. */
+    void setClipFades (te::Clip&, double fadeInBeats, double fadeOutBeats, bool startTransaction);
+
     // ---- 센드: 트랙 소리를 리버브 버스로 나눠 보낸다 (Logic 의 Send → Bus, 리버브 하나를 여러 트랙이 같이 쓴다) ----
     /** 0 = 안 보냄 … 1 = 원음과 같은 크기로 보냄. */
     float reverbSend (te::AudioTrack&) const;
