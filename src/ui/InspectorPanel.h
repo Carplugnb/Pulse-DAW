@@ -85,7 +85,7 @@ public:
         extraA_.onClick = [this] { if (isAudioClip()) pitchAudio (-1); else quantizeClip(); };
         extraB_.onClick = [this] { if (isAudioClip()) pitchAudio (1); else cycleSwing(); };
         extraC_.onClick = [this] { if (isAudioClip()) reverseAudio(); else velocityClip (-10); };
-        extraD_.onClick = [this] { if (! isAudioClip()) velocityClip (10); };
+        extraD_.onClick = [this] { if (isAudioClip()) cycleGainAudio(); else velocityClip (10); };
         shorter_.onClick = [this] { resizeClip (-session_.beatsPerBar()); };
         longer_.onClick = [this] { resizeClip (session_.beatsPerBar()); };
 
@@ -335,6 +335,17 @@ public:
             refreshExtraButtons();
         }
     }
+    /** 리전 게인: 0 → +3 → +6 → -6 → -3 → 0 dB (리전 하나만 크게·작게, 트랙 페이더와 별개) */
+    void cycleGainAudio()
+    {
+        if (auto* audio = dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()))
+        {
+            session_.undoManager().beginNewTransaction ("Region gain");
+            const auto now = juce::roundToInt (audio->getGainDB());
+            audio->setGainDB (now == 0 ? 3.0f : now == 3 ? 6.0f : now == 6 ? -6.0f : now == -6 ? -3.0f : 0.0f);
+            refreshExtraButtons();
+        }
+    }
     void reverseAudio()
     {
         if (auto* audio = dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()))
@@ -358,7 +369,8 @@ private:
             set (extraA_, u8 ("피치 -1"));
             set (extraB_, u8 ("피치 +1") + (p != 0 ? " (" + juce::String (p > 0 ? "+" : "") + juce::String (p) + ")" : juce::String()));
             set (extraC_, audio->getIsReversed() ? u8 ("뒤집힘 ✓") : u8 ("뒤집기"));
-            set (extraD_, {});
+            const auto gain = juce::roundToInt (audio->getGainDB());
+            set (extraD_, u8 ("게인 ") + (gain > 0 ? "+" : "") + juce::String (gain) + " dB");
         }
         else
         {
@@ -367,7 +379,7 @@ private:
             set (extraC_, u8 ("세기 -"));
             set (extraD_, u8 ("세기 +"));
         }
-        extraD_.setEnabled (audio == nullptr);
+        extraD_.setEnabled (true);
     }
     int swing_ = 50;
     juce::TextButton extraA_, extraB_, extraC_, extraD_;
