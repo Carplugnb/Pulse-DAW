@@ -94,6 +94,12 @@ public:
     void octave (int direction);
     double topPitch() const { return topPitch_; }
     double pixelsPerBeat() const { return pixelsPerBeat_; }
+    /** 화면 왼쪽 끝에 보이는 박 (리전 안에서의 박). 컨트롤러 레인이 같은 가로 보기를 쓴다. */
+    double scrollBeats() const { return scrollBeats_; }
+    double clipLengthBeats() const { return clipLength(); }
+    double playheadInClip() const { return localPlayhead(); }
+    /** 컨트롤러 레인에서 두 손가락으로 민 것·핀치를 넘겨받는다 (가로만). */
+    void panZoomFromLane (juce::Point<float> centre, float deltaX, float scaleX) { panZoom ({ centre.x, rulerHeight + 1.0f }, { deltaX, 0.0f }, scaleX, 1.0f); }
     double rowHeight() const { return rowHeight_; }
     juce::Point<float> pointFor (double beat, int pitch) const { return { beatToX (beat), pitchToY (pitch) + (float) rowHeight_ * 0.5f }; }
     juce::Point<float> rulerPointFor (double beat) const { return { beatToX (beat), rulerHeight * 0.5f }; }
@@ -200,5 +206,8 @@ private:
     int previewPitch_ = -1;
     double lastPlayhead_ = -1.0;
 };
+
+/** Logic처럼 세기를 색으로: 약하면 보라·파랑, 중간 초록·노랑, 세면 주황·빨강 (피아노 롤 노트와 세기 레인이 같이 쓴다). */
+juce::Colour velocityColour (int velocity);
 
 } // namespace pd

@@ -2,7 +2,9 @@
 #include "../engine/PerfLog.h"
 
 #include "PianoRoll.h"
+#include "ControllerLane.h"
 #include "StepGrid.h"
+#include "Motion.h"
 #include "Widgets.h"
 #include "Components.h"
 #include "AppSettings.h"
@@ -15,10 +17,22 @@ namespace pd
 class EditorPanel : public juce::Component, private Session::Listener, private juce::Timer
 {
 public:
-    explicit EditorPanel (Session& s) : session_ (s), roll_ (s), steps_ (s)
+    explicit EditorPanel (Session& s) : session_ (s), roll_ (s), lane_ (s, roll_), steps_ (s)
     {
         addAndMakeVisible (roll_);
+        addChildComponent (lane_);
         addChildComponent (steps_);
+
+        // 컨트롤러 레인 (세기·CC·피치 벤드): 피아노 롤 아래에 펴고 접는다
+        addAndMakeVisible (laneToggle_);
+        laneToggle_.setWantsKeyboardFocus (false);
+        laneToggle_.setClickingTogglesState (true);
+        laneToggle_.setTooltip (juce::String::fromUTF8 ("컨트롤러 레인: 세기·모듈레이션·피치 벤드 등을 아래에 그려요"));
+        laneToggle_.onClick = [this] { setLaneShown (laneToggle_.getToggleState()); };
+        laneShown_ = settings::flag ("controllerLane");
+        laneToggle_.setToggleState (laneShown_, juce::dontSendNotification);
+        laneOpen_.snap (laneShown_ ? 1.0f : 0.0f);
+        laneOpen_.onUpdate = [this] { resized(); };
 
         // 피아노 롤 ↔ 스텝 시퀀서 (같은 리전의 노트를 다른 모양으로 본다)
         addAndMakeVisible (stepMode_);
@@ -87,6 +101,18 @@ public:
     ~EditorPanel() override { session_.removeListener (this); }
 
     PianoRoll& roll() { return roll_; }
+    ControllerLane& controllerLane() { return lane_; }
+    juce::TextButton& laneButton() { return laneToggle_; }
+    bool laneShown() const { return laneShown_; }
+    /** 컨트롤러 레인을 펴고 접는다 (밀려 올라오고 내려간다). 기기에 기억한다. */
+    void setLaneShown (bool on)
+    {
+        laneShown_ = on;
+        settings::setFlag ("controllerLane", on);
+        laneToggle_.setToggleState (on, juce::dontSendNotification);
+        laneOpen_.set (on ? 1.0f : 0.0f, on ? 220 : 160);
+        resized();
+    }
     StepGrid& stepGrid() { return steps_; }
     juce::TextButton& stepModeButton() { return stepMode_; }
     bool stepMode() const { return stepMode_on_; }
@@ -141,27 +167,39 @@ public:
                                    (juce::Component*) &octDown_, (juce::Component*) &octUp_, (juce::Component*) &title_, (juce::Component*) &fold_,
                                    (juce::Component*) &art_ };
         strip_.setVisible (toolsFolded_);
+        // 피아노 롤과 그 아래 컨트롤러 레인 (열리는 동안에는 열린 만큼만 올라와 있다)
+        const auto placeEditors = [this] (juce::Rectangle<int> area)
+        {
+            steps_.setBounds (area);
+            // 낮은 화면(폰 가로)에서는 피아노 롤이 쓸 자리가 먼저다: 레인을 펴 두었어도 자리가 생길 때까지 숨는다
+            const auto roomy = area.getHeight() >= 250;
+            const auto open = stepMode_on_ || ! roomy ? 0.0f : laneOpen_.get();
+            const auto full = juce::jlimit (84, 170, area.getHeight() * 30 / 100);
+            const auto shown = juce::roundToInt ((float) full * open);
+            lane_.setVisible (shown > 0);
+            if (shown > 0)
+                lane_.setBounds (area.removeFromBottom (shown).withHeight (full));
+            roll_.setBounds (area);
+            roll_.setVisible (! stepMode_on_);
+            steps_.setVisible (stepMode_on_);
+        };
         if (toolsFolded_)
         {
             for (auto* c : toolButtons)
                 c->setVisible (false);
             stepMode_.setVisible (false);
+            laneToggle_.setVisible (false);
             strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
-            roll_.setBounds (r);
-            steps_.setBounds (r);
-            roll_.setVisible (! stepMode_on_);
-            steps_.setVisible (stepMode_on_);
+            placeEditors (r);
             return;
         }
         for (auto* c : toolButtons)
             c->setVisible (true);
         stepMode_.setVisible (true);
+        laneToggle_.setVisible (! stepMode_on_);
         art_.setVisible (hasArticulations_);
         auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 4 : theme::density::pick (6, 5)).withTrimmedBottom (1);
-        roll_.setBounds (r);
-        steps_.setBounds (r);
-        roll_.setVisible (! stepMode_on_);
-        steps_.setVisible (stepMode_on_);
+        placeEditors (r);
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
         stepMode_.setBounds (bar.removeFromRight (stepMode_on_ ? 84 : 56));
@@ -182,7 +220,8 @@ public:
         place (trim_, toolW);
         place (pencil_, toolW);
         place (brush_, toolW);
-        place (velocity_, toolW, 12);
+        place (velocity_, toolW);
+        place (laneToggle_, toolW, 12);
         place (select_, toolW);
         place (copy_, toolW, 12);
 
@@ -287,6 +326,10 @@ private:
     bool toolsFolded_ = false;
     Session& session_;
     PianoRoll roll_;
+    ControllerLane lane_;
+    juce::TextButton laneToggle_ { "CC" };
+    bool laneShown_ = false;
+    ui::Tween laneOpen_ { 0.0f };
     StepGrid steps_;
     juce::TextButton stepMode_ { juce::String::fromUTF8 ("스텝") };
     bool stepMode_on_ = false;

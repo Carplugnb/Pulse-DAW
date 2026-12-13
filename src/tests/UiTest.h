@@ -21,6 +21,7 @@ inline int runUiTest (const juce::File& outDir)
     // 접어 둔 상태는 기기에 남으므로, 시험은 다 펼친 상태에서 시작한다
     for (auto* key : { "tracksTools", "editorTools", "trackHeaders", "thumb", "inspector.track", "inspector.clip", "mixerNarrow" })
         settings::setFolded (key, false);
+    settings::setFlag ("controllerLane", false); // 컨트롤러 레인도 접힌 상태에서
     outDir.deleteRecursively();
     outDir.createDirectory();
 
@@ -2110,6 +2111,111 @@ inline int runUiTest (const juce::File& outDir)
                 check (! seq.getNote (0)->isMute(), "and unmute them again");
                 session.deleteClip (*clip);
             }
+        }
+
+        // 컨트롤러 레인: 피아노 롤 아래에서 세기·CC·피치 벤드를 손가락으로 그린다
+        {
+            const auto panelWas = main->currentPanel();
+            const auto sideWas = main->currentSide();
+            const auto sizeWas = main->getBounds();
+            main->setSize (1280, 820);
+            main->showSide (MainComponent::Side::none);
+            main->showPanel (MainComponent::Panel::editor);
+            auto& panel = main->editorPanel();
+            auto& roll = panel.roll();
+            auto& lane = panel.controllerLane();
+            panel.setLaneShown (false);
+            pump (60);
+            const auto rollFull = roll.getHeight();
+            check (! lane.isVisible() && panel.laneButton().isVisible(), "the controller lane starts folded, with its button in the editor tools");
+
+            if (auto* clip = session.createClip (*session.tracks()[0], 96.0, 8.0))
+            {
+                auto& seq = clip->getSequence();
+                seq.addNote (60, beatPos (0.0), beatLen (0.5), 100, 0, nullptr);
+                seq.addNote (64, beatPos (1.0), beatLen (0.5), 100, 0, nullptr);
+                seq.addNote (67, beatPos (2.0), beatLen (0.5), 100, 0, nullptr);
+                pump (60);
+
+                panel.laneButton().triggerClick();
+                pump (60);
+                check (lane.isVisible() && lane.getHeight() >= 84 && lane.getY() >= roll.getBottom() - 1 && roll.getHeight() < rollFull,
+                       "the button opens the lane under the piano roll (" + juce::String (lane.getHeight()) + " px)");
+                check (lane.type() == ControllerLane::velocityType && lane.eventCount() == 3, "it opens on note velocities");
+
+                // 세기: 막대 위를 쓸면 그 노트들의 세기가 손가락 높이를 따라간다
+                dragPath (lane.pointer(), lane.pointFor (0.02, 0.25f), lane.pointFor (1.1, 0.25f), K::touch);
+                check (std::abs (seq.getNote (0)->getVelocity() - 32) <= 3 && std::abs (seq.getNote (1)->getVelocity() - 32) <= 3 && seq.getNote (2)->getVelocity() == 100,
+                       "sweeping across two note stems sets their velocity (" + juce::String (seq.getNote (0)->getVelocity()) + ", " + juce::String (seq.getNote (1)->getVelocity()) + ")");
+                session.undoManager().undo();
+                check (seq.getNote (0)->getVelocity() == 100 && seq.getNote (1)->getVelocity() == 100, "one undo takes the whole sweep back");
+
+                // 모듈레이션(CC1): 왼쪽 아래에서 오른쪽 위로 쓸면 값이 계단으로 올라간다
+                lane.setType (1);
+                check (lane.typeChip().getButtonText() == ControllerLane::nameOf (1, true) && lane.eventCount() == 0, "the chip shows the chosen controller");
+                dragPath (lane.pointer(), lane.pointFor (0.0, 0.2f), lane.pointFor (2.0, 0.8f), K::touch);
+                const auto drawn = lane.eventCount();
+                check (drawn >= 4 && lane.valueAt (0.0) > 0.1f && lane.valueAt (0.0) < 0.35f && lane.valueAt (1.99) > 0.65f && lane.valueAt (1.0) > lane.valueAt (0.0),
+                       "drawing a ramp writes rising CC values (" + juce::String (drawn) + " events, " + juce::String (lane.valueAt (0.0), 2) + " -> " + juce::String (lane.valueAt (1.99), 2) + ")");
+                int stored = -1;
+                for (auto* e : seq.getControllerEvents())
+                    if (e->getType() == 1)
+                        stored = juce::jmax (stored, e->getControllerValue());
+                check (stored > 0 && (stored & 0x7f) == 0 && (stored >> 7) <= 127, "CC values are stored the way the engine plays them (7-bit << 7)");
+                snapshot ("42-controller-lane-cc");
+
+                // 같은 자리를 다시 그리면 그 칸의 값이 바뀔 뿐 이벤트가 쌓이지 않는다
+                dragPath (lane.pointer(), lane.pointFor (0.0, 0.5f), lane.pointFor (2.0, 0.5f), K::touch);
+                check (lane.eventCount() == drawn && std::abs (lane.valueAt (1.0) - 0.5f) < 0.03f, "drawing over it replaces the values instead of piling up");
+                session.undoManager().undo();
+                check (std::abs (lane.valueAt (1.99) - 0.8f) < 0.16f, "undo brings the ramp back");
+
+                // 두 번 톡 = 그 칸 지우기
+                const auto before = lane.eventCount();
+                tap (lane.pointer(), lane.pointFor (1.0 + lane.cellBeats() * 0.5, 0.5f), K::touch, 2);
+                check (lane.eventCount() == before - 1, "a double tap erases that cell");
+
+                // 피치 벤드: 가운데 근처는 딱 가운데(0)로 붙는다
+                lane.setType (ControllerLane::pitchBendType);
+                tap (lane.pointer(), lane.pointFor (3.0, 0.51f), K::touch);
+                int bend = -1;
+                for (auto* e : seq.getControllerEvents())
+                    if (e->getType() == ControllerLane::pitchBendType)
+                        bend = e->getControllerValue();
+                check (bend == 8192, "pitch bend snaps to centre near the middle (" + juce::String (bend) + ")");
+                tap (lane.pointer(), lane.pointFor (3.5, 1.0f), K::touch);
+                check (lane.valueAt (3.6) > 0.98f, "and reaches full bend at the top");
+
+                // 서스테인: 켬/끔 두 값뿐
+                lane.setType (64);
+                tap (lane.pointer(), lane.pointFor (4.0, 0.7f), K::touch);
+                tap (lane.pointer(), lane.pointFor (5.0, 0.3f), K::touch);
+                check (lane.valueAt (4.1) > 0.99f && lane.valueAt (5.1) < 0.01f, "the sustain pedal is either down or up");
+
+                // 두 손가락으로 밀면 피아노 롤과 같이 움직인다
+                const auto scrollBefore = roll.scrollBeats();
+                lane.pointer().wheel (lane.pointFor (2.0, 0.5f), juce::ModifierKeys (juce::ModifierKeys::shiftModifier), 0.0f, -0.5f);
+                check (roll.scrollBeats() > scrollBefore, "scrolling the lane scrolls the piano roll with it");
+                lane.pointer().wheel (lane.pointFor (2.0, 0.5f), juce::ModifierKeys (juce::ModifierKeys::shiftModifier), 0.0f, 0.5f);
+
+                // 낮은 화면에서는 펴 두었어도 숨는다 (피아노 롤 자리가 먼저)
+                main->setSize (800, 360);
+                pump (60);
+                check (! lane.isVisible() && panel.laneShown(), "on a short screen the lane steps aside for the piano roll");
+                main->setSize (1280, 820);
+                pump (60);
+                check (lane.isVisible(), "and comes back when there is room");
+
+                panel.laneButton().triggerClick();
+                pump (60);
+                check (! lane.isVisible() && roll.getHeight() == rollFull, "the button folds it away again");
+                lane.setType (ControllerLane::velocityType);
+                session.deleteClip (*clip);
+            }
+            main->setBounds (sizeWas);
+            main->showSide (sideWas);
+            main->showPanel (panelWas);
+            pump (60);
         }
 
         settings::setThumbSide ("right");

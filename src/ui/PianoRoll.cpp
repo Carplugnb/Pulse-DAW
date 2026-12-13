@@ -1030,8 +1030,7 @@ void PianoRoll::timerCallback()
 }
 
 //==============================================================================
-/** Logic처럼 노트 색으로 세기를 보여 준다: 약하면 보라·파랑, 중간 초록·노랑, 세면 주황·빨강. */
-static juce::Colour velocityColour (int velocity)
+juce::Colour velocityColour (int velocity)
 {
     static const juce::Colour stops[] = { juce::Colour (0xff7d5cf0), juce::Colour (0xff3a9cff), juce::Colour (0xff3fd068),
                                           juce::Colour (0xfff4c430), juce::Colour (0xffff8a2a), juce::Colour (0xffff453a) };

@@ -2328,6 +2328,52 @@ inline int runSelfTest()
                 check (ons == first->getSequence().getNumNotes() && mf.getTimeFormat() == 960, "export one clip as MIDI (" + juce::String (ons) + " notes)");
             }
 
+            // 컨트롤러·피치 벤드도 MIDI 파일로 나가고 다시 들어온다
+            if (auto* first = dynamic_cast<te::MidiClip*> (session.tracks()[0]->getClips().getFirst()))
+            {
+                auto& seq = first->getSequence();
+                um.beginNewTransaction ("Controllers for the MIDI file test");
+                seq.addControllerEvent (beatPos (0.0), 1, 30 << 7, &um);
+                seq.addControllerEvent (beatPos (1.0), 1, 90 << 7, &um);
+                seq.addControllerEvent (beatPos (2.0), te::MidiControllerEvent::pitchWheelType, 12000, &um);
+                juce::MemoryOutputStream one;
+                session.exportMidi (one, first);
+                juce::MemoryInputStream in (one.getData(), one.getDataSize(), false);
+                juce::MidiFile mf;
+                mf.readFrom (in);
+                int controllers = 0, bends = 0, bendValue = 0;
+                for (int i = 0; i < mf.getNumTracks(); ++i)
+                    for (auto* e : *mf.getTrack (i))
+                    {
+                        controllers += e->message.isController() && e->message.getControllerNumber() == 1 ? 1 : 0;
+                        if (e->message.isPitchWheel())
+                        {
+                            ++bends;
+                            bendValue = e->message.getPitchWheelValue();
+                        }
+                    }
+                check (controllers == 2 && bends == 1 && bendValue == 12000, "controllers and pitch bend go out in the MIDI file ("
+                           + juce::String (controllers) + " CC, bend " + juce::String (bendValue) + ")");
+
+                const auto tracksBefore = session.tracks().size();
+                juce::MemoryInputStream again (one.getData(), one.getDataSize(), false);
+                check (session.importMidi (again, "cc.mid", 128.0) == 1, "and the file imports back");
+                int importedCc = 0, importedBend = -1;
+                if (session.tracks().size() > tracksBefore)
+                    for (auto* c : session.tracks().getLast()->getClips())
+                        if (auto* m = dynamic_cast<te::MidiClip*> (c))
+                            for (auto* e : m->getSequence().getControllerEvents())
+                            {
+                                importedCc += e->getType() == 1 ? 1 : 0;
+                                if (e->getType() == te::MidiControllerEvent::pitchWheelType)
+                                    importedBend = e->getControllerValue();
+                            }
+                check (importedCc == 2 && importedBend == 12000, "with its controllers (" + juce::String (importedCc) + " CC, bend " + juce::String (importedBend) + ")");
+                um.undo(); // 가져온 것
+                um.undo(); // 넣은 컨트롤러
+                check (session.tracks().size() == tracksBefore && seq.getNumControllerEvents() == 0, "undo leaves the clip as it was");
+            }
+
             // 오디오 가져오기: 1초짜리 440Hz WAV
             {
                 juce::MemoryBlock wavData;

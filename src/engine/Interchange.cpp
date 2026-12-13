@@ -98,15 +98,21 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
         }
 
         // 타입 0 파일은 채널별로 나눠 트랙을 만든다
-        std::vector<std::pair<juce::String, juce::MidiMessageSequence>> parts;
+        struct Part { juce::String label; juce::MidiMessageSequence notes, controllers; };
+        std::vector<Part> parts;
         for (int t = 0; t < file.getNumTracks(); ++t)
         {
             const auto& seq = *file.getTrack (t);
             const auto name = trackNameOf (seq);
-            std::map<int, juce::MidiMessageSequence> byChannel;
+            std::map<int, juce::MidiMessageSequence> byChannel, controllersByChannel;
             for (auto* e : seq)
+            {
                 if (e->message.isNoteOnOrOff())
                     byChannel[e->message.getChannel()].addEvent (e->message);
+                // 컨트롤러·피치 벤드·채널 압력도 같이 가져온다 (같은 채널의 노트 클립에 붙는다)
+                else if (e->message.isController() || e->message.isPitchWheel() || e->message.isChannelPressure())
+                    controllersByChannel[e->message.getChannel()].addEvent (e->message);
+            }
 
             for (auto& [channel, notes] : byChannel)
             {
@@ -115,7 +121,7 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                     label = (channel == 10 ? juce::String ("Drums")
                                            : (name.isNotEmpty() ? name : fileName.upToLastOccurrenceOf (".", false, false)))
                             + (byChannel.size() > 1 && channel != 10 ? " " + juce::String (channel) : juce::String());
-                parts.push_back ({ label, notes });
+                parts.push_back ({ label, notes, controllersByChannel[channel] });
             }
         }
 
@@ -123,8 +129,10 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
         for (auto* t : tracks())
             taken.add (t->getName());
 
-        for (auto& [label, notes] : parts)
+        for (auto& part : parts)
         {
+            auto& label = part.label;
+            auto& notes = part.notes;
             notes.sort();
             notes.updateMatchedPairs();
 
@@ -164,6 +172,21 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                     seq.addNote (e->message.getNoteNumber(), beatPos (atBeat + on - from), beatLen (juce::jmax (1.0 / 64.0, off - on)),
                                  e->message.getVelocity(), 0, &undoManager());
                 }
+
+            // 컨트롤러: 클립 범위 안의 것만. 클립이 시작하기 전의 값은 클립 처음으로 당겨 둔다 (재생하면 그 값에서 시작하게)
+            for (auto* e : part.controllers)
+            {
+                const auto& m = e->message;
+                const auto local = juce::jmax (0.0, atBeat + m.getTimeStamp() / tpq - from);
+                if (local >= to - from)
+                    continue;
+                if (m.isController())
+                    seq.addControllerEvent (beatPos (local), m.getControllerNumber(), m.getControllerValue() << 7, &undoManager());
+                else if (m.isPitchWheel())
+                    seq.addControllerEvent (beatPos (local), te::MidiControllerEvent::pitchWheelType, m.getPitchWheelValue(), &undoManager());
+                else if (m.isChannelPressure())
+                    seq.addControllerEvent (beatPos (local), te::MidiControllerEvent::channelPressureType, m.getChannelPressureValue() << 7, &undoManager());
+            }
             ++created;
         }
     });
@@ -179,9 +202,15 @@ bool Session::exportMidi (juce::OutputStream& out, te::MidiClip* onlyClip)
     // 0번 트랙: 템포·박자
     {
         juce::MidiMessageSequence conductor;
-        auto tempo = juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / bpm()));
-        tempo.setTimeStamp (0);
-        conductor.addEvent (tempo);
+        // 템포 트랙의 변화를 모두 (리전 하나만 내보낼 때는 곡 처음 템포만)
+        for (const auto& point : tempoPoints())
+        {
+            if (onlyClip != nullptr && point.beat > 1.0e-6)
+                break;
+            auto tempo = juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / point.bpm));
+            tempo.setTimeStamp (std::round (point.beat * ticksPerQuarter));
+            conductor.addEvent (tempo);
+        }
         auto sig = juce::MidiMessage::timeSignatureMetaEvent (timeSigNumerator(), timeSigDenominator());
         sig.setTimeStamp (0);
         conductor.addEvent (sig);
@@ -204,6 +233,27 @@ bool Session::exportMidi (juce::OutputStream& out, te::MidiClip* onlyClip)
             off.setTimeStamp (std::round ((end - offsetBeats) * ticksPerQuarter));
             seq.addEvent (on);
             seq.addEvent (off);
+        }
+
+        // 컨트롤러·피치 벤드·채널 압력 (노트별 애프터터치는 주법을 담는 데 쓰므로 내보내지 않는다)
+        for (auto* e : clip.getSequence().getControllerEvents())
+        {
+            const auto beat = clipStart + e->getBeatPosition().inBeats();
+            if (beat < clipStart - 1.0e-9 || beat >= clipEnd - 1.0e-9)
+                continue;
+            const auto type = e->getType();
+            const auto value = e->getControllerValue();
+            juce::MidiMessage m;
+            if (juce::isPositiveAndBelow (type, 128))
+                m = juce::MidiMessage::controllerEvent (channel, type, juce::jlimit (0, 127, value >> 7));
+            else if (type == te::MidiControllerEvent::pitchWheelType)
+                m = juce::MidiMessage::pitchWheel (channel, juce::jlimit (0, 16383, value));
+            else if (type == te::MidiControllerEvent::channelPressureType)
+                m = juce::MidiMessage::channelPressureChange (channel, juce::jlimit (0, 127, value >> 7));
+            else
+                continue;
+            m.setTimeStamp (std::round ((beat - offsetBeats) * ticksPerQuarter));
+            seq.addEvent (m);
         }
     };
 
