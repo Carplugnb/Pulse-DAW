@@ -21,8 +21,9 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
     fader_.setViewportIgnoreDragFlag (true);
     fader_.setSliderSnapsToMousePosition (false); // 페이더를 끌 때 믹서가 옆으로 밀리지 않게
 
-    fader_.onDragStart = [f = faderFirst_] { *f = true; };
-    fader_.onDragEnd = [f = faderFirst_] { *f = true; };
+    // 끌기 시작·끝을 Session 에 알린다 (오토메이션 쓰기 모드에서 재생 중이면 그동안의 움직임이 기록된다)
+    fader_.onDragStart = [this] { *faderFirst_ = true; session_.beginParamGesture (volumeParam()); };
+    fader_.onDragEnd = [this] { *faderFirst_ = true; session_.endParamGesture (volumeParam()); };
     fader_.onValueChange = [this]
     {
         const auto db = (float) fader_.getValue();
@@ -48,8 +49,8 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
     pan_.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
     pan_.setWantsKeyboardFocus (false);
     pan_.setPopupDisplayEnabled (true, true, nullptr);
-    pan_.onDragStart = [f = panFirst_] { *f = true; };
-    pan_.onDragEnd = [f = panFirst_] { *f = true; };
+    pan_.onDragStart = [this] { *panFirst_ = true; session_.beginParamGesture (panParam()); };
+    pan_.onDragEnd = [this] { *panFirst_ = true; session_.endParamGesture (panParam()); };
     pan_.onValueChange = [this]
     {
         const auto p = (float) pan_.getValue();
@@ -98,8 +99,18 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
             sl.textFromValueFunction = [i] (double v) { return juce::String (i == 0 ? "Rev " : "Dly ") + juce::String (juce::roundToInt (v)); };
             sl.setColour (juce::Slider::trackColourId, (i == 0 ? theme::accent : theme::primary).withAlpha (0.55f));
             sl.setTooltip (juce::String::fromUTF8 (i == 0 ? "리버브로 보내기" : "딜레이로 보내기"));
-            sl.onDragStart = [f = sendFirst_[i]] { *f = true; };
-            sl.onDragEnd = [f = sendFirst_[i]] { *f = true; };
+            sl.onDragStart = [this, i]
+            {
+                *sendFirst_[i] = true;
+                if (auto* tr = track())
+                    session_.beginParamGesture (session_.busSendParam (*tr, i == 0 ? Session::Bus::reverb : Session::Bus::delay));
+            };
+            sl.onDragEnd = [this, i]
+            {
+                *sendFirst_[i] = true;
+                if (auto* tr = track())
+                    session_.endParamGesture (session_.busSendParam (*tr, i == 0 ? Session::Bus::reverb : Session::Bus::delay));
+            };
             sl.onValueChange = [this, i]
             {
                 if (auto* tr = track())
@@ -110,6 +121,28 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
 
     addAndMakeVisible (meter_);
     refresh();
+}
+
+te::AutomatableParameter* ChannelStrip::volumeParam() const
+{
+    if (master_)
+    {
+        auto vp = session_.edit().getMasterVolumePlugin();
+        return vp != nullptr ? vp->volParam.get() : nullptr;
+    }
+    auto* tr = track();
+    return tr != nullptr ? session_.volumeOrPanParam (*tr, Session::AutoParam::volume) : nullptr;
+}
+
+te::AutomatableParameter* ChannelStrip::panParam() const
+{
+    if (master_)
+    {
+        auto vp = session_.edit().getMasterVolumePlugin();
+        return vp != nullptr ? vp->panParam.get() : nullptr;
+    }
+    auto* tr = track();
+    return tr != nullptr ? session_.volumeOrPanParam (*tr, Session::AutoParam::pan) : nullptr;
 }
 
 te::AudioTrack* ChannelStrip::track() const

@@ -57,7 +57,8 @@ public:
         reverb_.setRange (0.0, 100.0, 1.0);
         reverb_.setTextValueSuffix (" %");
         reverb_.setDoubleClickReturnValue (true, 0.0);
-        reverb_.onDragStart = [this] { firstReverb_ = true; };
+        reverb_.onDragStart = [this] { firstReverb_ = true; gesture (Target::reverb, true); };
+        reverb_.onDragEnd = [this] { gesture (Target::reverb, false); };
         reverb_.onValueChange = [this]
         {
             if (auto* t = session_.selectedTrack())
@@ -67,14 +68,17 @@ public:
         delay_.setRange (0.0, 100.0, 1.0);
         delay_.setTextValueSuffix (" %");
         delay_.setDoubleClickReturnValue (true, 0.0);
-        delay_.onDragStart = [this] { firstDelay_ = true; };
+        delay_.onDragStart = [this] { firstDelay_ = true; gesture (Target::delay, true); };
+        delay_.onDragEnd = [this] { gesture (Target::delay, false); };
         delay_.onValueChange = [this]
         {
             if (auto* t = session_.selectedTrack())
                 session_.setBusSend (*t, Session::Bus::delay, (float) delay_.getValue() / 100.0f, std::exchange (firstDelay_, false));
         };
-        volume_.onDragStart = [this] { firstVolume_ = true; };
-        pan_.onDragStart = [this] { firstPan_ = true; };
+        volume_.onDragStart = [this] { firstVolume_ = true; gesture (Target::volume, true); };
+        volume_.onDragEnd = [this] { gesture (Target::volume, false); };
+        pan_.onDragStart = [this] { firstPan_ = true; gesture (Target::pan, true); };
+        pan_.onDragEnd = [this] { gesture (Target::pan, false); };
         volume_.onValueChange = [this] { if (auto* t = session_.selectedTrack()) session_.setVolumeDb (*t, (float) volume_.getValue(), std::exchange (firstVolume_, false)); };
         pan_.onValueChange = [this] { if (auto* t = session_.selectedTrack()) session_.setPan (*t, (float) pan_.getValue(), std::exchange (firstPan_, false)); };
 
@@ -476,6 +480,34 @@ private:
     juce::OwnedArray<juce::TextButton> swatches_;
     juce::Slider volume_, pan_, reverb_, delay_;
     bool firstVolume_ = true, firstPan_ = true, firstReverb_ = true, firstDelay_ = true;
+
+    /** 슬라이더를 잡았다·놓았다를 Session 에 알린다 (오토메이션 쓰기용). 잡을 때의 트랙을 기억해 두고 그 트랙으로 놓는다. */
+    enum class Target { volume, pan, reverb, delay };
+    te::AutomatableParameter::Ptr gestureParams_[4];
+    void gesture (Target which, bool begin)
+    {
+        auto& held = gestureParams_[(int) which];
+        if (begin)
+        {
+            held = nullptr;
+            if (auto* t = session_.selectedTrack())
+            {
+                switch (which)
+                {
+                    case Target::volume: held = session_.volumeOrPanParam (*t, Session::AutoParam::volume); break;
+                    case Target::pan:    held = session_.volumeOrPanParam (*t, Session::AutoParam::pan); break;
+                    case Target::reverb: held = session_.busSendParam (*t, Session::Bus::reverb); break;
+                    case Target::delay:  held = session_.busSendParam (*t, Session::Bus::delay); break;
+                }
+            }
+            session_.beginParamGesture (held.get());
+        }
+        else
+        {
+            session_.endParamGesture (held.get());
+            held = nullptr;
+        }
+    }
 public:
     juce::Slider& reverbSlider() { return reverb_; }
     juce::Slider& delaySlider() { return delay_; }

@@ -17,6 +17,8 @@ public:
         : session_ (s), plugin_ (&plugin), trackId_ (track.itemID), colour_ (track.getColour()), name_ (plugin.getName())
     {
         setOpaque (true);
+        // 이 플러그인 화면(자체 GUI 포함)에서 손잡이를 잡고 놓는 것을 오토메이션 쓰기가 알 수 있게
+        session_.watchPluginGestures (plugin);
         native_ = nativeEditor != nullptr;
         canShowNative_ = hasNativeEditor (plugin) && dynamic_cast<bridge::BridgedInstance*> (instanceOf (plugin)) == nullptr;
         isInstrument_ = s.instrumentOf (track) == &plugin;
@@ -92,6 +94,7 @@ public:
     ~PluginDetailView() override
     {
         body_.reset(); // 자체 화면을 플러그인보다 먼저 지운다
+        session_.unwatchPluginGestures (*plugin_);
     }
 
     std::function<void()> onBack, onToggleMaximize;

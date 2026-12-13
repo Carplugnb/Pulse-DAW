@@ -254,6 +254,7 @@ Session::~Session()
     stopTimer();
     if (recording_)
         stopRecording();
+    finishAutomationWrites();
     if (hasUnsavedChanges())
         save();
     folder_.getChildFile (".running").deleteFile(); // 깔끔하게 닫힘
@@ -261,6 +262,7 @@ Session::~Session()
     clearMeters();
     cancelAllFreezeJobs();
     articulationSync_.reset();
+    gestureWatches_.clear();
     edit_->getTransport().stop (false, true);
     edit_.reset();
     engine_.getTemporaryFileManager().getTempDirectory().deleteRecursively();
@@ -324,6 +326,9 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
 {
     if (recording_ && edit_ != nullptr)
         stopRecording(); // 지금 프로젝트에 남기고 바꾼다
+    if (edit_ != nullptr)
+        finishAutomationWrites();
+    gestureWatches_.clear(); // 옛 프로젝트의 플러그인을 붙잡고 있지 않게
     allPreviewNotesOff();
     clearMeters();
 
@@ -1176,7 +1181,8 @@ void Session::setSolo (te::AudioTrack& t, bool s)
 
 void Session::setVolumeDb (te::AudioTrack& t, float db, bool startTransaction)
 {
-    if (startTransaction)
+    // 오토메이션을 쓰는 중이면 그 쓰기 전체가 되돌리기 한 번이 되도록 새로 끊지 않는다
+    if (startTransaction && ! isWritingAutomation (autoParam (t, AutoParam::volume)))
         newTransaction ("Volume");
 
     if (auto* vp = t.getVolumePlugin())
@@ -1437,7 +1443,7 @@ void Session::setBusSend (te::AudioTrack& t, Bus which, float amount01, bool sta
     if (send == nullptr && amount <= 0.001f)
         return; // 안 보내던 트랙을 0으로: 할 일 없음
 
-    if (startTransaction)
+    if (startTransaction && ! isWritingAutomation (send != nullptr ? send->gain.get() : nullptr))
         newTransaction ("Send");
 
     if (send == nullptr)
@@ -1617,6 +1623,276 @@ juce::String Session::automationTextFor (te::AutomatableParameter* p, float valu
     return pct == 0 ? juce::String ("C") : (pct < 0 ? "L" + juce::String (-pct) : "R" + juce::String (pct));
 }
 
+//==============================================================================
+// 오토메이션 실시간 쓰기
+te::AutomatableParameter* Session::busSendParam (te::AudioTrack& t, Bus which) const
+{
+    if (auto* send = busSendPlugin (t, which))
+        return send->gain.get();
+    return nullptr;
+}
+
+/** 점들 사이를 직선으로 이은 값 (0..1). 점이 없으면 fallback. */
+static float valueOnPoints (const std::vector<Session::AutoPoint>& points, double beat, float fallback)
+{
+    if (points.empty())
+        return fallback;
+    if (beat <= points.front().beat)
+        return points.front().value;
+    for (size_t i = 1; i < points.size(); ++i)
+        if (beat <= points[i].beat)
+        {
+            const auto span = points[i].beat - points[i - 1].beat;
+            const auto alpha = span > 1.0e-9 ? (float) ((beat - points[i - 1].beat) / span) : 1.0f;
+            return points[i - 1].value + alpha * (points[i].value - points[i - 1].value);
+        }
+    return points.back().value;
+}
+
+/** (from, to] 안의 점을 지운다 (박 기준). */
+static void removeCurvePointsBetween (te::AutomationCurve& curve, te::TempoSequence& ts, double fromExclusive, double toInclusive, juce::UndoManager* um)
+{
+    for (int i = curve.getNumPoints(); --i >= 0;)
+    {
+        const auto beat = te::toBeats (curve.getPointPosition (i), ts).inBeats();
+        if (beat <= fromExclusive + 1.0e-6)
+            break; // 점은 시간 순서다
+        if (beat <= toInclusive + 1.0e-6)
+            curve.removePoint (i, um);
+    }
+}
+
+static te::EditPosition beatPosition (double beat) { return te::EditPosition (te::BeatPosition::fromBeats (juce::jmax (0.0, beat))); }
+
+void Session::setAutomationWriteMode (AutoWriteMode mode)
+{
+    if (mode == autoWriteMode_)
+        return;
+    if (mode == AutoWriteMode::read)
+        finishAutomationWrites();
+    autoWriteMode_ = mode;
+}
+
+bool Session::isWritingAutomation (const te::AutomatableParameter* p) const
+{
+    if (p != nullptr)
+        for (const auto& w : autoWriters_)
+            if (w.param.get() == p)
+                return true;
+    return false;
+}
+
+void Session::startAutoSegment (AutoWriter& w, double beat)
+{
+    auto& curve = w.param->getCurve();
+    auto& ts = edit_->tempoSequence;
+    auto* um = &undoManager();
+    w.original = automationFor (w.param.get());
+    // 이 자리의 지금까지 값으로 닻을 놓는다: 쓰기 시작한 자리 앞쪽 곡선이 달라지지 않게
+    const auto before = valueOnPoints (w.original, beat, w.originalValue);
+    removeCurvePointsBetween (curve, ts, beat - 2.0e-6, beat, um);
+    curve.addPoint (beatPosition (beat), w.param->valueRange.convertFrom0to1 (before), 0.0f, um);
+    w.lastBeat = beat;
+    w.lastValue = before;
+    w.holdPending = false;
+}
+
+void Session::closeAutoSegment (AutoWriter& w, double endBeat, bool returnToOriginal)
+{
+    auto& curve = w.param->getCurve();
+    auto& ts = edit_->tempoSequence;
+    auto* um = &undoManager();
+    endBeat = juce::jmax (endBeat, w.lastBeat);
+
+    // 마지막 값이 끝까지 이어진다
+    removeCurvePointsBetween (curve, ts, w.lastBeat, endBeat, um);
+    if (endBeat > w.lastBeat + 1.0e-6 || w.holdPending)
+        curve.addPoint (beatPosition (endBeat), w.param->valueRange.convertFrom0to1 (w.lastValue), 0.0f, um);
+
+    if (returnToOriginal)
+    {
+        // 짧은 경사(0.15초)를 두고 원래 곡선으로 돌아간다
+        const auto back = endBeat + 0.15 * bpmAt (endBeat) / 60.0;
+        const auto target = valueOnPoints (w.original, back, w.originalValue);
+        removeCurvePointsBetween (curve, ts, endBeat, back, um);
+        curve.addPoint (beatPosition (back), w.param->valueRange.convertFrom0to1 (target), 0.0f, um);
+    }
+    w.lastBeat = endBeat;
+    w.holdPending = false;
+}
+
+void Session::writeAutoValue (AutoWriter& w, double now)
+{
+    auto& curve = w.param->getCurve();
+    auto& ts = edit_->tempoSequence;
+    auto* um = &undoManager();
+    const auto value = w.param->valueRange.convertTo0to1 (w.param->getCurrentValue());
+
+    // 재생 위치가 건너뛰었다 (루프가 돌았거나 다른 곳으로 옮겼다): 지금까지 쓴 구간을 마무리하고 새 자리에서 이어 쓴다
+    if (now < w.lastBeat - 1.0e-3 || now > w.lastBeat + 8.0)
+    {
+        const auto wrapped = loopEnabled() && now < w.lastBeat && w.lastBeat <= loopEndBeat() + 1.0e-3 && now >= loopStartBeat() - 1.0e-3;
+        closeAutoSegment (w, wrapped ? loopEndBeat() : w.lastBeat, true);
+        startAutoSegment (w, wrapped ? loopStartBeat() : now);
+    }
+
+    removeCurvePointsBetween (curve, ts, w.lastBeat, now, um);
+    if (std::abs (value - w.lastValue) > 1.0e-4f)
+    {
+        // 값이 바뀌었다: 직전까지는 옛 값이었다는 점 하나, 그리고 지금 값
+        if (w.holdPending)
+            curve.addPoint (beatPosition (w.lastBeat), w.param->valueRange.convertFrom0to1 (w.lastValue), 0.0f, um);
+        curve.addPoint (beatPosition (now), w.param->valueRange.convertFrom0to1 (value), 0.0f, um);
+        w.holdPending = false;
+    }
+    else if (now > w.lastBeat + 1.0e-9)
+    {
+        w.holdPending = true; // 같은 값이 이어지는 동안은 점을 찍지 않는다
+    }
+    w.lastBeat = now;
+    w.lastValue = value;
+}
+
+void Session::beginParamGesture (te::AutomatableParameter* p)
+{
+    if (p == nullptr || autoWriteMode_ == AutoWriteMode::read || ! isPlaying())
+        return;
+
+    for (auto& w : autoWriters_)
+        if (w.param.get() == p)
+        {
+            w.touching = true; // 래치로 이어 쓰던 것을 다시 잡았다
+            return;
+        }
+
+    newTransaction ("Write automation");
+    AutoWriter w;
+    w.param = p;
+    w.originalValue = p->valueRange.convertTo0to1 (p->getCurrentValue());
+    autoWriters_.push_back (std::move (w));
+    startAutoSegment (autoWriters_.back(), positionBeats());
+    p->startRecordingStatus(); // 쓰는 동안에는 곡선이 손잡이를 끌고 가지 않는다
+    edit_->markAsChanged();
+
+    if (autoWriteTimer_.fn == nullptr)
+        autoWriteTimer_.fn = [this] { automationWriteTick(); };
+    autoWriteTimer_.startTimerHz (30);
+}
+
+void Session::endParamGesture (te::AutomatableParameter* p)
+{
+    for (size_t i = 0; i < autoWriters_.size(); ++i)
+    {
+        auto& w = autoWriters_[i];
+        if (w.param.get() != p)
+            continue;
+
+        if (autoWriteMode_ != AutoWriteMode::touch)
+        {
+            w.touching = false; // 래치: 놓아도 그 값으로 계속 쓴다
+            return;
+        }
+        // 터치: 놓는 순간까지 적고 원래 곡선으로 돌아간다
+        if (isPlaying())
+            writeAutoValue (w, positionBeats());
+        closeAutoSegment (w, w.lastBeat, true);
+        w.param->resetRecordingStatus();
+        w.param->updateStream();
+        autoWriters_.erase (autoWriters_.begin() + (std::ptrdiff_t) i);
+        edit_->markAsChanged();
+        break;
+    }
+    if (autoWriters_.empty())
+        autoWriteTimer_.stopTimer();
+}
+
+void Session::automationWriteTick()
+{
+    if (autoWriters_.empty())
+    {
+        autoWriteTimer_.stopTimer();
+        return;
+    }
+    if (! isPlaying())
+    {
+        finishAutomationWrites();
+        return;
+    }
+    const auto now = positionBeats();
+    for (auto& w : autoWriters_)
+        writeAutoValue (w, now);
+    edit_->markAsChanged();
+}
+
+void Session::finishAutomationWrites()
+{
+    autoWriteTimer_.stopTimer();
+    if (autoWriters_.empty())
+        return;
+
+    const auto now = positionBeats();
+    for (auto& w : autoWriters_)
+    {
+        // 멈춘 자리까지 (멈추면서 재생 위치가 뒤로 돌아갔으면 마지막으로 본 자리까지)
+        const auto end = now >= w.lastBeat && now <= w.lastBeat + 8.0 ? now : w.lastBeat;
+        // 터치는 언제나 원래로 돌아가고, 래치는 원래 곡선이 있었을 때만 (없었으면 그 값에 머문다)
+        closeAutoSegment (w, end, autoWriteMode_ == AutoWriteMode::touch || ! w.original.empty());
+        w.param->resetRecordingStatus();
+        w.param->updateStream();
+    }
+    autoWriters_.clear();
+    edit_->markAsChanged();
+}
+
+/** 플러그인 하나의 모든 파라미터에 귀를 대고, 그 플러그인 화면에서 손잡이를 잡고 놓는 것을 Session 에 알린다. */
+struct Session::GestureWatch : te::AutomatableParameter::Listener
+{
+    GestureWatch (Session& s, te::Plugin& p) : session (s), plugin (&p)
+    {
+        for (auto* param : p.getAutomatableParameters())
+            if (param != nullptr)
+            {
+                params.add (param);
+                param->addListener (this);
+            }
+    }
+    ~GestureWatch() override
+    {
+        for (auto* param : params)
+            param->removeListener (this);
+    }
+    void curveHasChanged (te::AutomatableParameter&) override {}
+    void parameterChangeGestureBegin (te::AutomatableParameter& p) override { session.beginParamGesture (&p); }
+    void parameterChangeGestureEnd (te::AutomatableParameter& p) override { session.endParamGesture (&p); }
+
+    Session& session;
+    te::Plugin::Ptr plugin;
+    juce::ReferenceCountedArray<te::AutomatableParameter> params;
+    int users = 1;
+};
+
+void Session::watchPluginGestures (te::Plugin& plugin)
+{
+    for (auto& w : gestureWatches_)
+        if (w->plugin.get() == &plugin)
+        {
+            ++w->users;
+            return;
+        }
+    gestureWatches_.push_back (std::make_unique<GestureWatch> (*this, plugin));
+}
+
+void Session::unwatchPluginGestures (te::Plugin& plugin)
+{
+    for (size_t i = 0; i < gestureWatches_.size(); ++i)
+        if (gestureWatches_[i]->plugin.get() == &plugin)
+        {
+            if (--gestureWatches_[i]->users <= 0)
+                gestureWatches_.erase (gestureWatches_.begin() + (std::ptrdiff_t) i);
+            return;
+        }
+}
+
 // 음량·팬은 이름으로도 부를 수 있게 (트랙에서 파라미터를 찾아 위 함수로 넘긴다)
 std::vector<Session::AutoPoint> Session::automation (te::AudioTrack& t, AutoParam which) const { return automationFor (autoParam (t, which)); }
 int Session::addAutomationPoint (te::AudioTrack& t, AutoParam which, double beat, float value01, bool startTransaction) { return addAutomationPointFor (autoParam (t, which), beat, value01, startTransaction); }
@@ -1635,6 +1911,11 @@ std::vector<Session::AutoTarget> Session::automationTargets (te::AudioTrack& t) 
         out.push_back ({ juce::String::fromUTF8 ("음량"), {}, vp->volParam.get() });
         out.push_back ({ juce::String::fromUTF8 ("팬"), {}, vp->panParam.get() });
     }
+    // 센드 (한 번이라도 보낸 적이 있는 버스만: 센드 플러그인이 그때 생긴다)
+    if (auto* param = busSendParam (t, Bus::reverb))
+        out.push_back ({ juce::String::fromUTF8 ("리버브 센드"), juce::String::fromUTF8 ("센드"), param });
+    if (auto* param = busSendParam (t, Bus::delay))
+        out.push_back ({ juce::String::fromUTF8 ("딜레이 센드"), juce::String::fromUTF8 ("센드"), param });
     for (auto* plugin : t.pluginList.getPlugins())
     {
         if (isChannelPlugin (plugin))
@@ -1654,7 +1935,7 @@ std::vector<Session::AutoTarget> Session::automationTargets (te::AudioTrack& t) 
 
 void Session::setPan (te::AudioTrack& t, float p, bool startTransaction)
 {
-    if (startTransaction)
+    if (startTransaction && ! isWritingAutomation (autoParam (t, AutoParam::pan)))
         newTransaction ("Pan");
 
     if (auto* vp = t.getVolumePlugin())
@@ -2444,6 +2725,7 @@ void Session::togglePlay()
         if (recording_)
             stopRecording();
         transport.stop (false, false);
+        finishAutomationWrites();
     }
     else
     {
@@ -2458,6 +2740,7 @@ void Session::stopAndRewind()
 
     auto& transport = edit_->getTransport();
     transport.stop (false, false);
+    finishAutomationWrites();
     transport.setPosition (te::TimePosition::fromSeconds (beatsToSeconds (loopEnabled() ? loopStartBeat() : 0.0)));
 }
 

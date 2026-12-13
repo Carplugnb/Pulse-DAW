@@ -67,6 +67,14 @@ inline juce::Array<te::AutomatableParameter*> mainParameters (te::Plugin& p, int
     return result;
 }
 
+/** 노브를 잡았다(true)·놓았다(false)를 알리는 곳. 화면 맨 위(MainComponent)가 채워 두고 Session 의
+    오토메이션 쓰기로 넘긴다 (노브는 Session 을 모르므로). */
+inline std::function<void (te::AutomatableParameter&, bool)>& paramGestureHook()
+{
+    static std::function<void (te::AutomatableParameter&, bool)> hook;
+    return hook;
+}
+
 /** 파라미터 하나에 붙는 노브. 값은 정규화(0~1)로 주고받는다. */
 class ParamKnob : public juce::Component, private juce::Timer
 {
@@ -91,6 +99,8 @@ public:
                 param_->setNormalisedParameter ((float) slider_.getValue(), juce::sendNotificationSync);
             repaint();
         };
+        slider_.onDragStart = [this] { if (param_ != nullptr && paramGestureHook()) paramGestureHook() (*param_, true); };
+        slider_.onDragEnd = [this] { if (param_ != nullptr && paramGestureHook()) paramGestureHook() (*param_, false); };
 
         name_ = param.getParameterName();
         horizontal_ = horizontal;

@@ -66,13 +66,23 @@ TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.
     volume_.setPopupDisplayEnabled (true, true, nullptr);
 
     auto firstChange = std::make_shared<bool> (true);
-    volume_.onDragStart = [firstChange] { *firstChange = true; };
+    volume_.onDragStart = [this, firstChange]
+    {
+        *firstChange = true;
+        if (auto* tr = track())
+            session_.beginParamGesture (session_.volumeOrPanParam (*tr, Session::AutoParam::volume));
+    };
     volume_.onValueChange = [this, firstChange]
     {
         if (auto* tr = track())
             session_.setVolumeDb (*tr, (float) volume_.getValue(), std::exchange (*firstChange, false));
     };
-    volume_.onDragEnd = [firstChange] { *firstChange = true; };
+    volume_.onDragEnd = [this, firstChange]
+    {
+        *firstChange = true;
+        if (auto* tr = track())
+            session_.endParamGesture (session_.volumeOrPanParam (*tr, Session::AutoParam::volume));
+    };
 
     refresh();
 }
@@ -1815,6 +1825,19 @@ void ArrangeView::timerCallback()
             repaint();
         else
             repaintPlayheadStrip (oldX, beatToX (pos));
+    }
+
+    // 오토메이션을 쓰는 중이면 곡선이 자라는 것이 보이게 다시 그린다 (오토메이션 보기일 때만)
+    if (session_.isWritingAnyAutomation())
+    {
+        if (mode_ == Mode::automation && tick % 2 == 0)
+            repaint();
+        wasWritingAutomation_ = true;
+    }
+    else if (wasWritingAutomation_)
+    {
+        wasWritingAutomation_ = false;
+        repaint();
     }
 
     // 녹음 중이면 녹음하는 트랙 줄만 다시 그린다 (빨간 리전이 자란다)

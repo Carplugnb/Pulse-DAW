@@ -2577,6 +2577,106 @@ inline int runSelfTest()
         }
 
         //======================================================================
+        // 오토메이션 실시간 쓰기 (터치 · 래치). 시험에는 소리 장치가 없어 재생 위치가 저절로 가지 않으므로 seek 으로 시간을 보낸다.
+        {
+            using Mode = Session::AutoWriteMode;
+            const auto volume = Session::AutoParam::volume;
+            auto* track = session.tracks()[0];
+            auto* param = session.volumeOrPanParam (*track, volume);
+            session.clearAutomation (*track, volume);
+            const auto loopWas = session.loopEnabled();
+            session.setLoopEnabled (false);
+            session.setVolumeDb (*track, 0.0f, true);
+            const auto norm = [&] (float db) { return param->valueRange.convertTo0to1 (te::decibelsToVolumeFaderPosition (db)); };
+            const auto at = [&] (double beat) { return session.automationValueAt (*track, volume, beat); };
+            const auto near = [] (float a, float b) { return std::abs (a - b) < 0.01f; };
+
+            session.seek (2.0);
+            session.togglePlay();
+            check (session.isPlaying() && std::abs (session.positionBeats() - 2.0) < 0.05, "transport runs for the automation write test ("
+                       + juce::String (session.positionBeats(), 2) + ")");
+
+            // 읽기 모드: 재생 중에 움직여도 곡선은 그대로
+            session.beginParamGesture (param);
+            session.setVolumeDb (*track, -12.0f, true);
+            session.automationWriteTick();
+            session.endParamGesture (param);
+            check (session.automation (*track, volume).empty() && ! session.isWritingAnyAutomation(), "read mode: moving a fader writes no automation");
+            session.setVolumeDb (*track, 0.0f, true);
+
+            // 터치: 잡고 있는 동안만 쓰고, 놓으면 원래 값으로 돌아간다
+            session.setAutomationWriteMode (Mode::touch);
+            session.seek (4.0);
+            session.beginParamGesture (param);
+            check (session.isWritingAutomation (param) && param->isCurrentlyRecording(), "touch mode: grabbing a fader while playing starts writing");
+            session.setVolumeDb (*track, -6.0f, true);
+            session.seek (5.0);
+            session.automationWriteTick();
+            session.seek (6.0);
+            session.automationWriteTick(); // 같은 값으로 머문다
+            session.setVolumeDb (*track, -12.0f, false);
+            session.seek (7.0);
+            session.automationWriteTick();
+            session.seek (8.0);
+            session.endParamGesture (param);
+            check (! session.isWritingAnyAutomation() && ! param->isCurrentlyRecording(), "letting go ends the write");
+            check (near (at (3.0), norm (0.0f)) && near (at (4.0), norm (0.0f)), "nothing changes before the touch (" + juce::String (at (3.0), 3) + ")");
+            check (near (at (5.0), norm (-6.0f)) && near (at (5.9), norm (-6.0f)), "the held value is written (" + juce::String (at (5.5), 3) + " vs " + juce::String (norm (-6.0f), 3) + ")");
+            check (near (at (7.0), norm (-12.0f)) && near (at (8.0), norm (-12.0f)), "and the next move after it");
+            check (near (at (9.0), norm (0.0f)) && near (at (30.0), norm (0.0f)), "after letting go the curve returns to where it was (" + juce::String (at (9.0), 3) + ")");
+            const auto touchPoints = session.automation (*track, volume).size();
+            check (touchPoints >= 5 && touchPoints <= 7, "a held value costs one point, not one per tick (" + juce::String ((int) touchPoints) + " points)");
+            session.undoManager().undo();
+            check (session.automation (*track, volume).empty(), "one undo takes back the whole write (" + juce::String ((int) session.automation (*track, volume).size()) + " points left)");
+
+            // 이미 곡선이 있는 곳을 터치로 덮어쓰면 그 구간의 옛 점은 사라지고, 놓은 뒤에는 옛 곡선으로 이어진다
+            session.addAutomationPoint (*track, volume, 20.0, norm (-3.0f));
+            session.addAutomationPoint (*track, volume, 22.0, norm (-30.0f));
+            session.addAutomationPoint (*track, volume, 24.0, norm (-3.0f));
+            session.addAutomationPoint (*track, volume, 40.0, norm (-3.0f));
+            session.seek (21.0);
+            session.beginParamGesture (param);
+            session.setVolumeDb (*track, -9.0f, true);
+            session.seek (21.05);
+            session.automationWriteTick();
+            session.seek (23.0);
+            session.automationWriteTick();
+            session.seek (26.0);
+            session.endParamGesture (param);
+            check (near (at (22.0), norm (-9.0f)) && near (at (25.0), norm (-9.0f)), "writing over existing automation replaces it (" + juce::String (at (22.0), 3) + ")");
+            check (near (at (20.5), norm (-3.0f) + 0.25f * (norm (-30.0f) - norm (-3.0f))), "the curve before the touch keeps its shape (" + juce::String (at (20.5), 3) + ")");
+            check (near (at (27.0), norm (-3.0f)) && near (at (35.0), norm (-3.0f)), "and it rejoins the old curve after the touch (" + juce::String (at (27.0), 3) + ")");
+
+            // 래치: 놓아도 그 값으로 계속 쓰다가, 멈추면 끝난다
+            session.setAutomationWriteMode (Mode::latch);
+            session.seek (50.0);
+            session.beginParamGesture (param);
+            session.setVolumeDb (*track, -18.0f, true);
+            session.seek (51.0);
+            session.automationWriteTick();
+            session.endParamGesture (param);
+            check (session.isWritingAutomation (param), "latch mode keeps writing after the fader is released");
+            session.seek (54.0);
+            session.automationWriteTick();
+            session.togglePlay();
+            check (! session.isPlaying() && ! session.isWritingAnyAutomation(), "stopping ends a latched write");
+            check (near (at (51.0), norm (-18.0f)) && near (at (54.0), norm (-18.0f)), "the latched value runs up to where playback stopped (" + juce::String (at (53.0), 3) + ")");
+
+            // 멈춰 있을 때는 쓰지 않는다
+            const auto pointsBefore = session.automation (*track, volume).size();
+            session.beginParamGesture (param);
+            session.setVolumeDb (*track, -1.0f, true);
+            session.endParamGesture (param);
+            check (! session.isWritingAnyAutomation() && session.automation (*track, volume).size() == pointsBefore, "nothing is written while stopped");
+
+            session.setAutomationWriteMode (Mode::read);
+            session.clearAutomation (*track, volume);
+            session.setVolumeDb (*track, 0.0f, true);
+            session.setLoopEnabled (loopWas);
+            session.seek (0.0);
+        }
+
+        //======================================================================
         // 템포 / 루프
         session.setLoopRange (0.0, 16.0);
         session.setBpm (70.0);

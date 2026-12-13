@@ -28,6 +28,14 @@ MainComponent::MainComponent (Session& s)
     addChildComponent (controlBar_.bottomRow()); // 폰 세로: 재생 단추 줄을 엄지 쪽 아래에
     inputMode_.setEnabled (settings::adaptToInput());
     inputMode_.onLayoutChange = [this] { resized(); repaint(); };
+    // 플러그인 노브(ParamKnob)를 잡고 놓는 것을 오토메이션 쓰기로 넘긴다
+    paramGestureHook() = [this] (te::AutomatableParameter& p, bool begin)
+    {
+        if (begin)
+            session_.beginParamGesture (&p);
+        else
+            session_.endParamGesture (&p);
+    };
     addAndMakeVisible (ripple_);
     const auto relayout = [this] { applyShown(); resized(); repaint(); };
     panelOpen_.onUpdate = relayout;
@@ -277,6 +285,7 @@ MainComponent::MainComponent (Session& s)
 
 MainComponent::~MainComponent()
 {
+    paramGestureHook() = nullptr;
     session_.onAudioNotice = nullptr;
     if (touchProbe_ != nullptr)
         juce::Desktop::getInstance().removeGlobalMouseListener (touchProbe_.get());

@@ -273,6 +273,7 @@ private:
     mutable juce::AudioThumbnailCache thumbCache_ { 32 };
     mutable std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbs_;
     bool wasRecording_ = false;
+    bool wasWritingAutomation_ = false;
     void drawClip (juce::Graphics&, const te::Clip&, juce::Rectangle<float>, juce::Colour, bool selected) const;
 
     // 눈금자 높이: 손가락은 44, 촘촘한 화면도 36 (태블릿은 큰 화면이라 촘촘해도 손가락으로 재생헤드를 잡는다)

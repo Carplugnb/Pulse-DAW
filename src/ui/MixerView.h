@@ -69,6 +69,9 @@ public:
     ChannelStrip (Session&, te::AudioTrack* track);
 
     te::AudioTrack* track() const;
+    /** 이 스트립의 음량·팬 파라미터 (마스터면 마스터의 것). */
+    te::AutomatableParameter* volumeParam() const;
+    te::AutomatableParameter* panParam() const;
     bool isMaster() const { return master_; }
     void refresh();
     void updateMeter();

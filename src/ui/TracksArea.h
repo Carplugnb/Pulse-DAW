@@ -34,6 +34,11 @@ public:
         addChildComponent (autoParam_);
         autoParam_.setTooltip (juce::String::fromUTF8 ("오토메이션 대상: 누르면 음량 ↔ 팬"));
         autoParam_.onClick = [this] { showAutomationTargets(); };
+        // 오토메이션 쓰기 모드 칩: 읽기 / 터치 / 래치 (재생 중 손잡이를 움직이면 기록할지)
+        addChildComponent (autoWrite_);
+        autoWrite_.setTooltip (juce::String::fromUTF8 ("오토메이션 쓰기: 재생 중 페이더·노브 움직임을 기록"));
+        autoWrite_.onClick = [this] { showAutomationWriteMenu(); };
+        refreshAutomationWriteChip();
         trim_.setToggleState (true, juce::dontSendNotification);
         trim_.onClick = [this] { if (trim_.getToggleState()) arrange_.setMode (ArrangeView::Mode::trim); resized(); };
         split_.onClick = [this] { if (split_.getToggleState()) arrange_.setMode (ArrangeView::Mode::split); resized(); };
@@ -123,6 +128,37 @@ public:
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (autoParam_).withStandardItemHeight (40));
     }
     juce::TextButton& automationParamButton() { return autoParam_; }
+    juce::TextButton& automationWriteButton() { return autoWrite_; }
+
+    /** 쓰기 모드 칩의 글자와 색을 지금 모드에 맞춘다 (쓰는 모드면 빨갛게: 움직이면 기록된다는 표시). */
+    void refreshAutomationWriteChip()
+    {
+        using Mode = Session::AutoWriteMode;
+        const auto mode = arrange_.session().automationWriteMode();
+        autoWrite_.setButtonText (juce::String::fromUTF8 (mode == Mode::touch ? "터치" : mode == Mode::latch ? "래치" : "읽기"));
+        const auto writing = mode != Mode::read;
+        autoWrite_.setColour (juce::TextButton::buttonColourId, writing ? theme::red.withAlpha (0.85f) : theme::raised);
+        autoWrite_.setColour (juce::TextButton::textColourOffId, writing ? juce::Colours::white : theme::text);
+    }
+
+    void setAutomationWriteMode (Session::AutoWriteMode mode)
+    {
+        arrange_.session().setAutomationWriteMode (mode);
+        refreshAutomationWriteChip();
+        resized();
+    }
+
+    void showAutomationWriteMenu()
+    {
+        using Mode = Session::AutoWriteMode;
+        const auto mode = arrange_.session().automationWriteMode();
+        juce::PopupMenu m;
+        m.addSectionHeader (juce::String::fromUTF8 ("재생 중 손잡이를 움직이면"));
+        m.addItem (juce::String::fromUTF8 ("읽기 - 기록하지 않아요"), true, mode == Mode::read, [this] { setAutomationWriteMode (Mode::read); });
+        m.addItem (juce::String::fromUTF8 ("터치 - 잡고 있는 동안만 기록하고, 놓으면 원래대로"), true, mode == Mode::touch, [this] { setAutomationWriteMode (Mode::touch); });
+        m.addItem (juce::String::fromUTF8 ("래치 - 놓아도 멈출 때까지 그 값으로 기록"), true, mode == Mode::latch, [this] { setAutomationWriteMode (Mode::latch); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (autoWrite_).withStandardItemHeight (44));
+    }
     ModifierButton& selectButton() { return select_; }
     ModifierButton& copyButton() { return copy_; }
 
@@ -157,6 +193,7 @@ public:
             for (auto* c : toolButtons)
                 c->setVisible (false);
             autoParam_.setVisible (false);
+            autoWrite_.setVisible (false);
             strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
             arrange_.setBounds (r);
             return;
@@ -182,7 +219,12 @@ public:
             refreshAutomationChip();
         autoParam_.setVisible (inAuto && bar.getWidth() >= 150);
         if (autoParam_.isVisible())
-            place (autoParam_, juce::jlimit (64, 220, juce::GlyphArrangement::getStringWidthInt (theme::font (14.0f), autoParam_.getButtonText()) + 30), 12);
+            place (autoParam_, juce::jlimit (64, 220, juce::GlyphArrangement::getStringWidthInt (theme::font (14.0f), autoParam_.getButtonText()) + 30), 6);
+        // 쓰기 모드 칩: 오토메이션 도구일 때, 그리고 쓰는 모드가 켜져 있으면 다른 도구에서도 (켜 둔 걸 잊지 않게)
+        const auto writeOn = arrange_.session().automationWriteMode() != Session::AutoWriteMode::read;
+        autoWrite_.setVisible ((inAuto || writeOn) && bar.getWidth() >= 70);
+        if (autoWrite_.isVisible())
+            place (autoWrite_, 64, 12);
         snap_.setVisible (bar.getWidth() >= 76);
         if (snap_.isVisible())
             snap_.setBounds (bar.removeFromRight (juce::jmin (96, bar.getWidth())));
@@ -201,6 +243,7 @@ private:
                split_ { "Split", juce::String::fromUTF8 ("Split: 클립을 누른 자리에서 자르기"), 3001, icons::Kind::splitTool },
                auto_ { "Auto", juce::String::fromUTF8 ("오토메이션: 빈 곳을 톡 = 점 찍기 · 점을 끌어 옮기기 · 길게 누르거나 두 번 톡 = 지우기"), 3001, icons::Kind::automationTool };
     juce::TextButton autoParam_ { juce::String::fromUTF8 ("음량") };
+    juce::TextButton autoWrite_ { juce::String::fromUTF8 ("읽기") };
     ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 클립 여러 개 고르기 (Shift)"), icons::Kind::selectMod },
                    copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)"), icons::Kind::copyMod };
     SnapButton snap_ { { { "Auto", 0.0 }, { "Bar", 4.0 }, { "Beat", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 } }, 0 };

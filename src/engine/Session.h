@@ -236,6 +236,28 @@ public:
     float automationValueAtFor (te::AutomatableParameter*, double beat) const;
     juce::String automationTextFor (te::AutomatableParameter*, float value01) const;
 
+    // ---- 오토메이션 실시간 쓰기: 재생 중에 손잡이를 움직이면 그 움직임이 오토메이션으로 남는다 ----
+    //   읽기  = 쓰지 않는다 (움직여도 곡선은 그대로)
+    //   터치  = 손잡이를 잡고 있는 동안만 쓰고, 놓으면 원래 곡선으로 돌아간다
+    //   래치  = 놓아도 그 값으로 계속 쓰다가 재생을 멈추면 끝난다
+    enum class AutoWriteMode { read, touch, latch };
+    AutoWriteMode automationWriteMode() const { return autoWriteMode_; }
+    void setAutomationWriteMode (AutoWriteMode);
+    /** 손잡이를 잡았다 / 놓았다. 화면이 끌기 시작과 끝에 짝을 맞춰 부른다 (쓰기 모드가 아니거나 멈춰 있으면 아무 일도 없다). */
+    void beginParamGesture (te::AutomatableParameter*);
+    void endParamGesture (te::AutomatableParameter*);
+    bool isWritingAutomation (const te::AutomatableParameter*) const;
+    bool isWritingAnyAutomation() const { return ! autoWriters_.empty(); }
+    /** 쓰고 있는 파라미터들의 지금 값을 지금 위치에 적는다 (타이머가 1초에 30번, 시험에서는 직접 부른다). */
+    void automationWriteTick();
+    /** 쓰던 것을 모두 마무리한다 (재생이 멈출 때 저절로). */
+    void finishAutomationWrites();
+    /** 센드 양 파라미터 (센드를 한 번이라도 쓴 트랙에만 있다). */
+    te::AutomatableParameter* busSendParam (te::AudioTrack&, Bus) const;
+    /** 플러그인 자체 화면(외부 플러그인의 GUI)에서 손잡이를 잡고 놓는 것도 받아 적게 한다. 화면을 띄울 때 부르고 닫을 때 푼다. */
+    void watchPluginGestures (te::Plugin&);
+    void unwatchPluginGestures (te::Plugin&);
+
     //==============================================================================
     // 플러그인 (트랙 신호 순서: 악기 → 이펙트들 → 볼륨·팬 → 미터)
     te::Plugin* instrumentOf (te::AudioTrack&) const;
@@ -572,6 +594,31 @@ private:
     juce::CriticalSection recLock_;
     MidiRecordListener midiRecordListener_ { *this };
     std::vector<std::shared_ptr<te::MidiInputDevice>> recDevices_;
+
+    // 오토메이션 실시간 쓰기
+    struct AutoWriter
+    {
+        te::AutomatableParameter::Ptr param;
+        std::vector<AutoPoint> original;   // 이 구간을 쓰기 시작할 때의 곡선 (놓으면 여기로 돌아간다)
+        float originalValue = 0.0f;        // 곡선이 없던 파라미터의 원래 값 (0..1)
+        double lastBeat = 0.0;             // 마지막으로 본 재생 위치
+        float lastValue = 0.0f;            // 그때의 값 (0..1)
+        bool holdPending = false;          // 같은 값이 이어지는 중 (끝날 때 한 점만 찍는다)
+        bool touching = true;
+    };
+    struct TickTimer : juce::Timer
+    {
+        std::function<void()> fn;
+        void timerCallback() override { if (fn) fn(); }
+    };
+    struct GestureWatch;
+    std::vector<std::unique_ptr<GestureWatch>> gestureWatches_;
+    std::vector<AutoWriter> autoWriters_;
+    AutoWriteMode autoWriteMode_ = AutoWriteMode::read;
+    TickTimer autoWriteTimer_;
+    void startAutoSegment (AutoWriter&, double beat);
+    void closeAutoSegment (AutoWriter&, double endBeat, bool returnToOriginal);
+    void writeAutoValue (AutoWriter&, double nowBeat);
 
     struct MeterClient
     {

@@ -2596,6 +2596,54 @@ inline int runUiTest (const juce::File& outDir)
             area.chooseAutomation (AP::volume);
             check (arr.autoParamFor (t) == session.volumeOrPanParam (t, AP::volume), "choosing volume goes back to the fader for that track too");
         }
+
+        // 쓰기 모드 칩: 읽기 / 터치 / 래치. 터치로 두고 재생 중에 믹서 페이더를 끌면 그 움직임이 곡선으로 남는다
+        {
+            using Mode = Session::AutoWriteMode;
+            session.clearAutomation (t, AP::volume);
+            area.resized();
+            check (area.automationWriteButton().isVisible() && area.automationWriteButton().getButtonText() == juce::String::fromUTF8 ("읽기"),
+                   "automation shows the write-mode chip, on Read to begin with");
+            area.setAutomationWriteMode (Mode::touch);
+            check (session.automationWriteMode() == Mode::touch && area.automationWriteButton().getButtonText() == juce::String::fromUTF8 ("터치"),
+                   "choosing Touch sets the session's write mode");
+
+            const auto loopWas = session.loopEnabled();
+            session.setLoopEnabled (false);
+            session.seek (4.0);
+            session.togglePlay();
+            auto* strip = main->mixer().strip (0);
+            auto& fader = strip->fader();
+            fader.onDragStart();
+            check (session.isWritingAutomation (strip->volumeParam()), "grabbing a mixer fader while playing in Touch starts writing");
+            // 지금 값에서 확실히 다른 값으로 (앞 시험이 남긴 값과 같으면 움직임이 아니므로)
+            const auto target = (float) (fader.getValue() > -20.0 ? fader.getValue() - 12.0 : fader.getValue() + 12.0);
+            const auto beforeMove = session.automationValueAt (t, AP::volume, 5.0);
+            fader.setValue (target, juce::sendNotificationSync);
+            session.seek (4.1);
+            session.automationWriteTick();
+            session.seek (6.0);
+            session.automationWriteTick();
+            fader.onDragEnd();
+            check (! session.isWritingAnyAutomation(), "letting the fader go ends it");
+            const auto written = session.automationValueAt (t, AP::volume, 5.0);
+            const auto expected = strip->volumeParam()->valueRange.convertTo0to1 (te::decibelsToVolumeFaderPosition (target));
+            check (std::abs (written - expected) < 0.01f && std::abs (written - beforeMove) > 0.05f && session.automation (t, AP::volume).size() >= 4
+                       && std::abs (session.automationValueAt (t, AP::volume, 12.0) - beforeMove) < 0.01f,
+                   "the fader move is on the volume curve (" + juce::String (written, 3) + " vs " + juce::String (expected, 3) + ")");
+            snapshot ("automation-written");
+            session.togglePlay();
+            session.seek (0.0);
+            session.setLoopEnabled (loopWas);
+
+            area.trimButton().setToggleState (true, juce::sendNotificationSync);
+            area.resized();
+            check (area.automationWriteButton().isVisible(), "while a write mode is on, the chip stays visible in other tools too");
+            area.setAutomationWriteMode (Mode::read);
+            check (! area.automationWriteButton().isVisible(), "back on Read it hides outside automation");
+            session.clearAutomation (t, AP::volume);
+            area.automationButton().setToggleState (true, juce::sendNotificationSync);
+        }
         area.trimButton().setToggleState (true, juce::sendNotificationSync);
         check (arr.mode() == ArrangeView::Mode::trim && ! area.automationParamButton().isVisible(), "back to trim hides the automation chip");
     }
