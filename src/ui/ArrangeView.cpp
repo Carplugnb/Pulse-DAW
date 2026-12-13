@@ -767,7 +767,7 @@ void ArrangeView::paintMotion (juce::Graphics& g)
         for (const auto& [id, start] : selectFlash_)
         {
             auto* c = te::findClipForID (session_.edit(), id);
-            if (c == nullptr)
+            if (c == nullptr || c->getClipSlot() != nullptr) // Live Loops 칸의 루프는 트랙 화면에 없다
                 continue;
             const auto row = list.indexOf (dynamic_cast<te::AudioTrack*> (c->getTrack()));
             if (row < 0)
@@ -967,7 +967,7 @@ ArrangeView::Hit ArrangeView::hitTest (juce::Point<float> p, PointerKind kind) c
 std::vector<te::Clip*> ArrangeView::selectedClips() const
 {
     std::vector<te::Clip*> result;
-    if (auto* primary = session_.selectedAnyClip())
+    if (auto* primary = session_.selectedAnyClip(); primary != nullptr && primary->getClipSlot() == nullptr) // Live Loops 칸의 루프는 트랙 화면에 없다
         result.push_back (primary);
 
     for (const auto& id : extraSelection_)
@@ -1743,6 +1743,25 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                               }));
             edit.addSubMenu (u8 ("게인 (") + (db > 0 ? "+" : "") + juce::String (db) + " dB)", gain);
             m.addSubMenu (u8 ("오디오 편집"), edit);
+        }
+        // Live Loops: 이 리전을 그 트랙의 칸(장면)에 넣는다
+        {
+            juce::PopupMenu cells;
+            const auto columns = session_.liveLoopColumns();
+            for (int scene = 0; scene < columns; ++scene)
+            {
+                const auto taken = session_.cellClip (*hit.track, scene) != nullptr;
+                cells.addItem (juce::String::fromUTF8 ("장면 ") + juce::String (scene + 1) + (taken ? juce::String::fromUTF8 (" (바꾸기)") : juce::String()),
+                               [this, id, scene]
+                {
+                    if (auto* c = te::findClipForID (session_.edit(), id))
+                        if (auto* t = dynamic_cast<te::AudioTrack*> (c->getTrack()))
+                            if (session_.copyToCell (*c, *t, scene) != nullptr && session_.onAudioNotice)
+                                session_.onAudioNotice (u8 ("Live Loops 장면 ") + juce::String (scene + 1) + u8 (" 칸에 넣었어요"));
+                });
+            }
+            if (! session_.isStack (*hit.track))
+                m.addSubMenu (u8 ("Live Loops 칸에 넣기"), cells);
         }
         // 그 자리에서 오디오로: 악기·이펙트까지 소리 그대로 오디오 리전으로 (CPU 를 아끼거나 오디오로 더 다듬을 때)
         if (! session_.isStack (*hit.track))

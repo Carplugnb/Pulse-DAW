@@ -201,6 +201,7 @@ double Session::roundTripLatencyMs() const
 Session::Session (const juce::File& projectsFolder, bool openLastProject) : folder_ (projectsFolder)
 {
     folder_.createDirectory();
+    liveLoopTimer_.tick = [this] { pollLiveLoops(); };
 
    #if TRACKTION_AIR_WINDOWS
     // Airwindows 이펙트(MIT)는 엔진이 저절로 등록하지 않으므로 직접 등록한다.
@@ -386,6 +387,9 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
     // 박자표를 우리 목록으로 옮기고(예전 프로젝트), 숨은 메트로놈 트랙을 둔다. 막 연 프로젝트라 되돌리기 기록에는 남기지 않는다
     migrateTimeSignature();
     ensureClickTrack();
+    pendingReturn_.clear();
+    for (auto* t : te::getAudioTracks (*edit_))
+        t->playSlotClips = false; // 열면 늘 편곡부터 (Live Loops 칸은 눌러야 돈다)
     edit_->getUndoManager().clearUndoHistory();
     syncMetronome();
     MetronomeBus::shared().recording = false;
@@ -750,6 +754,7 @@ bool Session::exportAudio (const juce::File& file, const ExportOptions& o)
     auto r = exportParameters (*this, engine_, file, o);
     r.tracksToDo.setRange (0, te::getAllTracks (*edit_).size(), true);
     file.deleteFile();
+    ScopedArrangementOnly arrangementOnly (*edit_); // 내보내기는 편곡을 렌더한다
     return te::Renderer::renderToFile ("Export", r).existsAsFile();
 }
 
@@ -772,6 +777,7 @@ juce::Array<juce::File> Session::exportStems (const juce::File& folder, const Ex
     juce::Array<juce::File> made;
     juce::StringArray taken;
     int number = 0;
+    ScopedArrangementOnly arrangementOnly (*edit_);
     for (auto* track : tracks())
     {
         ++number;
@@ -2182,8 +2188,12 @@ juce::Result Session::startFreeze (te::AudioTrack& t, bool automatic, int attemp
     {
         auto child = copy.getChild (i);
         if (child.hasType (te::IDs::TRACK) || child.hasType (te::IDs::FOLDERTRACK))
+        {
             if (te::EditItemID::fromID (child) != id)
                 copy.removeChild (i, nullptr);
+            else
+                child.removeProperty (te::IDs::playSlotClips, nullptr); // 얼리는 것은 편곡의 소리 (Live Loops 칸을 틀고 있어도)
+        }
     }
     auto masterPlugins = copy.getChildWithName (te::IDs::MASTERPLUGINS);
     if (masterPlugins.isValid())
@@ -2811,6 +2821,7 @@ void Session::togglePlay()
             stopRecording();
         transport.stop (false, false);
         finishAutomationWrites();
+        returnToArrangement (true); // 멈추면 Live Loops 칸도 멈추고 트랙은 편곡으로 돌아간다
     }
     else
     {
@@ -2826,6 +2837,7 @@ void Session::stopAndRewind()
     auto& transport = edit_->getTransport();
     transport.stop (false, false);
     finishAutomationWrites();
+    returnToArrangement (true);
     transport.setPosition (te::TimePosition::fromSeconds (beatsToSeconds (loopEnabled() ? loopStartBeat() : 0.0)));
 }
 

@@ -22,6 +22,7 @@ inline int runUiTest (const juce::File& outDir)
     for (auto* key : { "tracksTools", "editorTools", "trackHeaders", "thumb", "inspector.track", "inspector.clip", "mixerNarrow" })
         settings::setFolded (key, false);
     settings::setFlag ("controllerLane", false); // 컨트롤러 레인도 접힌 상태에서
+    settings::setFlag ("liveLoops", false);      // 트랙 화면에서 시작
     outDir.deleteRecursively();
     outDir.createDirectory();
 
@@ -3132,6 +3133,93 @@ inline int runUiTest (const juce::File& outDir)
         main->setSize (1280, 820);
         main->showPanel (MainComponent::Panel::editor);
         pump (150);
+    }
+
+    //==========================================================================
+    // Live Loops: 트랙 화면 ↔ 격자. 빈 칸 두 번 톡 = 빈 루프, 칸 톡 = 틀기/멈추기, 장면 단추, 트랙 멈춤 단추
+    {
+        auto& area = main->tracksArea();
+        auto& ll = area.liveLoops();
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        area.liveLoopsButton().setToggleState (true, juce::sendNotificationSync);
+        pump (250);
+        check (area.liveLoopsShown() && ll.isVisible() && ! main->arrange().isVisible() && settings::flag ("liveLoops")
+                   && area.launchQuantisationButton().isVisible() && area.stopAllCellsButton().isVisible() && ! area.splitButton().isVisible(),
+               "the Live Loops button swaps the tracks area for the loop grid and its own tools");
+        const auto rows = session.liveLoopTracks();
+        int row = -1;
+        for (int i = 0; i < rows.size(); ++i)
+            if (! session.isAudioTrack (*rows[i]))
+            {
+                row = i;
+                break;
+            }
+        check (rows.size() == session.tracks().size() && ll.cellBounds (0, 0).getWidth() >= 80.0f && ll.cellBounds (0, 0).getHeight() >= 56.0f,
+               "every track has a row of finger-sized cells (" + juce::String (ll.cellBounds (0, 0).getWidth(), 0) + "x" + juce::String (ll.cellBounds (0, 0).getHeight(), 0) + ")");
+        if (check (row >= 0, "an instrument track row in the grid"))
+        {
+            auto* t = rows[row];
+            const auto wasSelected = session.selectedAnyClip();
+            tap (ll.pointer(), ll.cellCentre (row, 1), K::touch, 2);
+            auto* loop = dynamic_cast<te::MidiClip*> (session.cellClip (*t, 1));
+            check (loop != nullptr && session.cellState (*t, 1) == Session::CellState::stopped && session.selectedAnyClip() == loop,
+                   "double-tapping an empty cell makes an empty loop and opens it in the editor");
+            if (loop != nullptr)
+            {
+                loop->getSequence().addNote (60, te::BeatPosition(), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+                loop->getSequence().addNote (64, te::BeatPosition::fromBeats (2.0), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+            }
+            pump (60);
+            snapshot ("live-loops-grid");
+
+            tap (ll.pointer(), ll.cellCentre (row, 1), K::touch);
+            const auto launched = session.cellState (*t, 1);
+            check (session.isPlaying() && (launched == Session::CellState::queued || launched == Session::CellState::playing) && session.selectedAnyClip() == loop,
+                   "tapping a loop starts playback, queues it for the next bar and opens it in the editor");
+            check (main->pianoRoll().playheadInClip() >= 0.0 && main->pianoRoll().playheadInClip() < 4.0, "the editor follows the loop, not the arrangement");
+            snapshot ("live-loops-queued");
+            tap (ll.pointer(), ll.cellCentre (row, 1), K::touch);
+            check (session.cellState (*t, 1) == Session::CellState::stopped, "tapping it again before it starts cancels it");
+
+            tap (ll.pointer(), ll.sceneButton (1).getCentre(), K::touch);
+            const auto scene = session.cellState (*t, 1);
+            check (scene == Session::CellState::queued || scene == Session::CellState::playing, "the scene button launches the scene's loops");
+            tap (ll.pointer(), ll.trackStopButton (row).getCentre(), K::touch);
+            check (session.cellState (*t, 1) == Session::CellState::stopped, "the track's stop button stops its loops");
+
+            tap (ll.pointer(), ll.cellCentre (row, 1), K::touch);
+            area.stopAllCellsButton().triggerClick();
+            pump (50);
+            check (session.cellState (*t, 1) == Session::CellState::stopped, "stop all stops every loop");
+            area.backToArrangementButton().triggerClick();
+            pump (60);
+            check (! session.trackFollowsCells (*t), "back to the arrangement hands the tracks back to their regions");
+            if (session.isPlaying())
+                session.togglePlay();
+            pump (30);
+
+            // 끌면 격자가 움직인다 (장면이 많아 화면을 넘을 때)
+            if (loop != nullptr)
+                session.copyCellToCell (*loop, *t, 12);
+            pump (40);
+            const auto before = ll.cellBounds (0, 0);
+            dragPath (ll.pointer(), ll.cellCentre (0, 3), ll.cellCentre (0, 3) - juce::Point<float> (200.0f, 0.0f), K::touch);
+            check (session.liveLoopColumns() >= 14 && ll.cellBounds (0, 0).getX() < before.getX() - 100.0f && session.cellState (*rows[0], 3) == Session::CellState::empty
+                       && ! session.isPlaying(),
+                   "dragging scrolls the grid instead of launching (" + juce::String (before.getX() - ll.cellBounds (0, 0).getX(), 0) + " px)");
+            dragPath (ll.pointer(), ll.cellCentre (0, 1), ll.cellCentre (0, 1) + juce::Point<float> (400.0f, 0.0f), K::touch);
+            check (std::abs (ll.cellBounds (0, 0).getX() - before.getX()) < 0.5f, "and back");
+
+            main->perform (Action::undo);
+            main->perform (Action::undo);
+            check (session.cellClip (*t, 1) == nullptr && session.cellClip (*t, 12) == nullptr, "undo takes the new loops back out");
+            session.select (t, wasSelected);
+        }
+        area.liveLoopsButton().setToggleState (false, juce::sendNotificationSync);
+        pump (200);
+        check (! area.liveLoopsShown() && ! ll.isVisible() && main->arrange().isVisible() && ! settings::flag ("liveLoops") && area.splitButton().isVisible(),
+               "and the same button goes back to the tracks view");
     }
 
     // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다

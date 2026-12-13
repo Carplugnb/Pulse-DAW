@@ -63,6 +63,12 @@ double PianoRoll::clipStart() const
 
 double PianoRoll::localPlayhead() const
 {
+    // Live Loops 칸의 루프는 편곡의 재생 위치와 따로 돈다: 도는 동안 루프 안의 위치, 아니면 루프 맨 앞
+    if (auto* clip = session_.selectedClip(); clip != nullptr && clip->getClipSlot() != nullptr)
+    {
+        const auto at = session_.cellPlayheadBeats (*clip);
+        return at >= 0.0 ? at : clip->getLoopStartBeats().inBeats();
+    }
     return session_.positionBeats() - clipStart();
 }
 

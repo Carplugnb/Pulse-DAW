@@ -171,6 +171,7 @@ te::WaveAudioClip* Session::bounceInPlace (te::Clip& clip)
         r.useMasterPlugins = false;
         r.checkNodesForAudio = false;
         temp.deleteFile();
+        ScopedArrangementOnly arrangementOnly (*edit_);
         te::Renderer::renderToFile ("Bounce", r);
     }
 

@@ -7,6 +7,9 @@
 #include "../engine/Tuner.h"
 #include "../engine/InputMonitor.h"
 #include "../engine/Metronome.h"
+#if JUCE_MODAL_LOOPS_PERMITTED
+ #include <tracktion_engine/testing/tracktion_EnginePlayer.h> // 소리 장치 없이 엔진을 돌려 소리를 확인한다
+#endif
 #include "../engine/PluginCatalog.h"
 #include "../engine/DeviceTuning.h"
 #include "../ui/PluginImport.h"
@@ -27,11 +30,179 @@
 namespace pd
 {
 
+/** Live Loops: 칸 만들기·틀기·멈추기·저장, 그리고 진짜 소리로 편곡 ↔ 칸 바꿈.
+    `PD_SELFTEST_ONLY=liveloops PocketDAW --selftest` 로 이것만 돌릴 수 있다. */
+inline void selfTestLiveLoops (test::Checker& check)
+    {
+        const auto llFolder = test::freshFolder ("live-loops");
+        Session session (llFolder, false);
+        session.newProject (true);
+        session.setBpm (120.0);
+        auto& um = session.undoManager();
+        using Cell = Session::CellState;
+        auto* keys = session.tracks()[1];
+        auto* region = dynamic_cast<te::MidiClip*> (keys->getClips().getFirst());
+        if (check (region != nullptr, "a MIDI region for the Live Loops test"))
+        {
+            const auto regionBeats = session.clipLengthBeats (*region);
+            const auto notes = region->getSequence().getNumNotes();
+            const auto timelineClips = keys->getClips().size();
+            auto* cell = dynamic_cast<te::MidiClip*> (session.copyToCell (*region, *keys, 2));
+            check (cell != nullptr && cell->getClipSlot() != nullptr && session.cellClip (*keys, 2) == cell && session.sceneCount() >= 3
+                       && std::abs (session.cellLengthBeats (*cell) - regionBeats) < 1.0e-6 && cell->getSequence().getNumNotes() == notes
+                       && keys->getClips().size() == timelineClips && session.cellState (*keys, 2) == Cell::stopped,
+                   "copy a region into a Live Loops cell (" + juce::String (session.cellLengthBeats (cell != nullptr ? (te::Clip&) *cell : (te::Clip&) *region), 2) + " beats)");
+            check (session.liveLoopColumns() >= 8 && session.cellClip (*session.tracks()[0], 2) == nullptr && session.cellState (*session.tracks()[0], 2) == Cell::empty,
+                   "the grid shows at least eight scenes and other cells stay empty");
+            um.undo();
+            check (session.cellClip (*keys, 2) == nullptr, "undo takes the loop out of the cell");
+            um.redo();
+            check (session.cellClip (*keys, 2) != nullptr, "redo puts it back");
+
+            // 빈 루프 (악기 트랙만) · 길이 · 다른 칸으로 · 편곡으로
+            auto* bass = session.tracks()[0];
+            auto* loop = session.createCellLoop (*bass, 0, 4.0);
+            check (loop != nullptr && loop->getSequence().getNumNotes() == 0 && std::abs (session.cellLengthBeats (*loop) - 4.0) < 1.0e-6,
+                   "an empty one-bar loop in a cell");
+            session.setCellLength (*loop, 8.0);
+            check (std::abs (session.cellLengthBeats (*session.cellClip (*bass, 0)) - 8.0) < 1.0e-6, "the loop length can change");
+            check (session.copyCellToCell (*session.cellClip (*bass, 0), *bass, 1) != nullptr && session.cellClip (*bass, 1) != nullptr, "copy a loop to the next scene");
+            auto* placed = session.copyCellToArrangement (*keys, 2, 16.0);
+            check (placed != nullptr && placed->getClipSlot() == nullptr && placed->getTrack() == keys && std::abs (session.clipStartBeat (*placed) - 16.0) < 1.0e-6
+                       && std::abs (session.clipLengthBeats (*placed) - regionBeats) < 1.0e-3 && keys->getClips().size() == timelineClips + 1,
+                   "a loop goes back to the arrangement as one region");
+            um.undo();
+
+            // 소리 장치 없이: 틀면 재생이 시작되고 칸이 차례를 기다린다. 멈추면 칸도 멈추고 트랙은 편곡으로
+            session.seek (5.0);
+            check (session.launchCell (*keys, 2) && session.isPlaying() && std::abs (session.positionBeats() - 4.0) < 0.01
+                       && (session.cellState (*keys, 2) == Cell::queued || session.cellState (*keys, 2) == Cell::playing),
+                   "launching a cell while stopped starts playback from the bar");
+            check (! session.launchCell (*bass, 7), "an empty cell does not launch");
+            session.togglePlay();
+            check (! session.isPlaying() && session.cellState (*keys, 2) == Cell::stopped && ! session.trackFollowsCells (*keys),
+                   "stopping playback stops the cells and returns to the arrangement");
+            session.setLaunchQuantisationBars (2.0);
+            check (std::abs (session.launchQuantisationBars() - 2.0) < 1.0e-9, "launch quantisation can be set");
+            session.setLaunchQuantisationBars (1.0);
+
+            // 저장하고 다시 열어도 칸이 남는다
+            check (session.save(), "save a project with loops");
+            const auto file = session.currentFile();
+            session.newProject (false);
+            if (check (session.open (file), "and open it again"))
+            {
+                auto* k = session.tracks()[1];
+                auto* c = dynamic_cast<te::MidiClip*> (session.cellClip (*k, 2));
+                check (c != nullptr && c->getSequence().getNumNotes() == notes && session.cellClip (*session.tracks()[0], 1) != nullptr,
+                       "the cells survive save and load");
+            }
+        }
+
+       #if JUCE_MODAL_LOOPS_PERMITTED
+        // 진짜 소리로: 칸을 틀면 다음 마디부터 그 트랙은 칸의 루프를 틀고(편곡 리전은 쉬고), 편곡으로 돌아가면 다음 마디부터 다시 리전을 튼다.
+        // 편곡에서 길게 누른 노트는 칸으로 바뀌는 자리에서 꺼져야 한다 (걸려 남지 않게)
+        {
+            session.newProject (false); // 악기 트랙 하나 + 빈 리전 (0~16박)
+            session.setBpm (120.0);     // 1박 = 0.5초, 1마디 = 2초
+            session.setLoopEnabled (false);
+            session.setMetronomeEnabled (false);
+            auto* track = session.tracks()[0];
+            auto* arranged = dynamic_cast<te::MidiClip*> (track->getClips().getFirst());
+            if (check (arranged != nullptr, "(a region on an instrument track)"))
+            {
+                auto& seq = arranged->getSequence();
+                seq.addNote (52, te::BeatPosition(), te::BeatDuration::fromBeats (16.0), 100, 0, nullptr); // E3 165 Hz, 길게
+                for (int beat = 0; beat < 16; ++beat)
+                    seq.addNote (57, te::BeatPosition::fromBeats (beat), te::BeatDuration::fromBeats (0.5), 110, 0, nullptr); // A3 220 Hz, 박마다
+                if (auto* loop = session.createCellLoop (*track, 0, 4.0))
+                    for (int beat = 0; beat < 4; ++beat)
+                        loop->getSequence().addNote (72, te::BeatPosition::fromBeats (beat), te::BeatDuration::fromBeats (0.5), 110, 0, nullptr); // C5 523 Hz
+
+                const double rate = 44100.0;
+                te::test_utilities::EnginePlayer player (session.engine(), { .sampleRate = rate, .blockSize = 512, .inputChannels = 0, .outputChannels = 2,
+                                                                                .inputNames = {}, .outputNames = {} });
+                juce::String trace;
+                const auto run = [&] (double seconds)
+                {
+                    // 0.1초씩 돌리며 메시지 루프도 돌린다 (엔진과 앱의 타이머가 칸 상태를 바꾼다)
+                    for (double done = 0.0; done < seconds - 1.0e-9; done += 0.1)
+                    {
+                        player.process ((int) std::round (rate * juce::jmin (0.1, seconds - done)));
+                        juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
+                        trace << juce::String ((int) track->playSlotClips.get()) << (int) session.cellState (*track, 0) << " ";
+                    }
+                };
+                const auto tone = [&] (double from, double to, double hz)
+                {
+                    const auto out = player.getOutput();
+                    const auto a = (juce::int64) (from * rate), b = juce::jmin ((juce::int64) out.getNumFrames(), (juce::int64) (to * rate));
+                    if (b <= a)
+                        return 0.0f;
+                    const auto coeff = 2.0 * std::cos (juce::MathConstants<double>::twoPi * hz / rate);
+                    double s1 = 0.0, s2 = 0.0;
+                    for (auto i = a; i < b; ++i)
+                    {
+                        const auto s0 = out.getSample (0, (choc::buffer::FrameCount) i) + coeff * s1 - s2;
+                        s2 = s1;
+                        s1 = s0;
+                    }
+                    return (float) (2.0 * std::sqrt (juce::jmax (0.0, s1 * s1 + s2 * s2 - coeff * s1 * s2)) / (double) (b - a));
+                };
+
+                session.seek (0.0);
+                session.togglePlay();
+                run (1.0);                                         // 0~1초: 편곡
+                check (session.launchCell (*track, 0), "launch the loop at 1 s (the next bar is at 2 s)");
+                run (2.0);                                         // 2초부터 칸
+                session.returnToArrangement();                     // 다음 마디(4초)에서 돌아간다
+                run (2.0);
+                session.togglePlay();
+
+                const float e1 = tone (0.2, 0.9, 164.81), a1 = tone (0.2, 0.9, 220.0), c1 = tone (0.2, 0.9, 523.25);
+                const float e2 = tone (2.2, 2.9, 164.81), a2 = tone (2.2, 2.9, 220.0), c2 = tone (2.2, 2.9, 523.25);
+                const float a3 = tone (4.2, 4.9, 220.0), c3 = tone (4.2, 4.9, 523.25);
+                const auto text = [] (std::initializer_list<float> values)
+                {
+                    juce::StringArray parts;
+                    for (auto v : values)
+                        parts.add (juce::String (v, 3));
+                    return parts.joinIntoString ("/");
+                };
+                const auto ok1 = check (a1 > 0.004f && e1 > 0.004f && c1 < a1 * 0.2f, "before the launch the arrangement plays (" + text ({ e1, a1, c1 }) + ")");
+                const auto ok2 = check (c2 > 0.004f && a2 < c2 * 0.15f && e2 < c2 * 0.15f,
+                                        "from the next bar only the loop plays, and the held note is let go (" + text ({ e2, a2, c2 }) + ")");
+                const auto ok3 = check (a3 > 0.004f && c3 < a3 * 0.2f, "after returning, the arrangement plays again from the bar (" + text ({ a3, c3 }) + ")");
+                if (! (ok1 && ok2 && ok3))
+                {
+                    juce::String a, c;
+                    for (double at = 1.5; at < 5.0; at += 0.1)
+                    {
+                        a << juce::String (tone (at, at + 0.1, 220.0), 3) << " ";
+                        c << juce::String (tone (at, at + 0.1, 523.25), 3) << " ";
+                    }
+                    check.note ("track follows cells / cell state per 0.1 s: " + trace);
+                    check.note ("A3 per 0.1 s from 1.5 s: " + a);
+                    check.note ("C5 per 0.1 s from 1.5 s: " + c);
+                }
+            }
+        }
+       #endif
+        llFolder.deleteRecursively();
+    }
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "liveloops")
+    {
+        selfTestLiveLoops (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_DUMP_PARAMS", {}) == "1")
     {
@@ -3652,6 +3823,10 @@ inline int runSelfTest()
         }
         editFolder.deleteRecursively();
     }
+
+    //==========================================================================
+    // Live Loops (따로 연 프로젝트에서)
+    selfTestLiveLoops (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:

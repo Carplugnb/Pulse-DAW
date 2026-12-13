@@ -2,6 +2,8 @@
 #include "../engine/PerfLog.h"
 
 #include "ArrangeView.h"
+#include "LiveLoopsView.h"
+#include "Motion.h"
 #include "Widgets.h"
 #include "Components.h"
 #include "AppSettings.h"
@@ -21,6 +23,25 @@ public:
         addAndMakeVisible (add_);
         add_.onClick = [this] { arrange_.showAddTrackMenu(); };
         add_.setTooltip (juce::String::fromUTF8 ("트랙 추가"));
+
+        // Live Loops 격자 ↔ 트랙 화면 (Logic for iPad 의 왼쪽 위 단추처럼)
+        addChildComponent (liveLoops_);
+        addAndMakeVisible (gridToggle_);
+        gridToggle_.setTooltip (juce::String::fromUTF8 ("Live Loops: 장면마다 루프를 틀고 멈추는 격자 ↔ 트랙 화면"));
+        gridToggle_.onClick = [this] { setLiveLoopsShown (gridToggle_.getToggleState()); };
+        liveLoops_.selectedRegion = [this] { return arrange_.session().selectedAnyClip(); };
+        for (auto* b : { &launchQ_, &stopAll_, &backToArrangement_ })
+        {
+            addChildComponent (*b);
+            b->setWantsKeyboardFocus (false);
+        }
+        launchQ_.setTooltip (juce::String::fromUTF8 ("칸을 틀고 멈추는 박자 단위"));
+        launchQ_.onClick = [this] { showLaunchQuantisationMenu(); };
+        stopAll_.setTooltip (juce::String::fromUTF8 ("도는 칸을 모두 멈춰요 (다음 경계에서)"));
+        stopAll_.onClick = [this] { haptics::tick(); arrange_.session().stopAllCells(); };
+        backToArrangement_.setTooltip (juce::String::fromUTF8 ("칸을 멈추고 트랙들이 다시 편곡(트랙 화면)의 리전을 틀어요"));
+        backToArrangement_.onClick = [this] { haptics::tick(); arrange_.session().returnToArrangement(); };
+        refreshLaunchQ();
 
         for (auto* b : { &trim_, &split_, &auto_ })
             addAndMakeVisible (*b);
@@ -60,10 +81,56 @@ public:
         addChildComponent (strip_);
         strip_.onOpen = [this] { setToolsFolded (false); };
         toolsFolded_ = settings::folded ("tracksTools");
+        liveLoopsShown_ = settings::flag ("liveLoops");
+        gridToggle_.setToggleState (liveLoopsShown_, juce::dontSendNotification);
+        gridToggle_.setIcon (liveLoopsShown_ ? icons::Kind::tracksView : icons::Kind::liveLoops);
         snap_.onChange = [this] (double beats) { arrange_.setSnap (beats); };
     }
 
     ArrangeView& arrange() { return arrange_; }
+    LiveLoopsView& liveLoops() { return liveLoops_; }
+    IconButton& liveLoopsButton() { return gridToggle_; }
+    bool liveLoopsShown() const { return liveLoopsShown_; }
+    juce::TextButton& launchQuantisationButton() { return launchQ_; }
+    juce::TextButton& stopAllCellsButton() { return stopAll_; }
+    juce::TextButton& backToArrangementButton() { return backToArrangement_; }
+
+    /** Live Loops 격자를 보이거나 트랙 화면으로 (기기에 기억한다). */
+    void setLiveLoopsShown (bool shown)
+    {
+        haptics::tick();
+        liveLoopsShown_ = shown;
+        gridToggle_.setToggleState (shown, juce::dontSendNotification);
+        gridToggle_.setIcon (shown ? icons::Kind::tracksView : icons::Kind::liveLoops);
+        settings::setFlag ("liveLoops", shown);
+        resized();
+        repaint();
+        if (shown)
+            ui::popIn (liveLoops_, 180);
+    }
+
+    void showLaunchQuantisationMenu()
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader (juce::String::fromUTF8 ("칸을 틀고 멈추는 단위"));
+        const std::pair<double, const char*> options[] = { { 0.0, "바로" }, { 0.25, "한 박" }, { 1.0, "1 마디" }, { 2.0, "2 마디" }, { 4.0, "4 마디" } };
+        auto& session = arrange_.session();
+        for (auto [bars, label] : options)
+            m.addItem (juce::String::fromUTF8 (label), true, std::abs (session.launchQuantisationBars() - bars) < 1.0e-6, [this, bars = bars]
+            {
+                arrange_.session().setLaunchQuantisationBars (bars);
+                refreshLaunchQ();
+            });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (launchQ_).withStandardItemHeight (44));
+    }
+
+    void refreshLaunchQ()
+    {
+        const auto bars = arrange_.session().launchQuantisationBars();
+        launchQ_.setButtonText (bars <= 0.0 ? juce::String::fromUTF8 ("바로")
+                                : bars < 1.0 ? juce::String::fromUTF8 ("한 박")
+                                             : juce::String (juce::roundToInt (bars)) + juce::String::fromUTF8 (" 마디"));
+    }
     ModeButton& trimButton() { return trim_; }
     ModeButton& splitButton() { return split_; }
     ModeButton& automationButton() { return auto_; }
@@ -181,7 +248,8 @@ public:
         if (! toolsFolded_)
         {
             paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::surface);
-            toolPill_.draw (g);
+            if (! liveLoopsShown_)
+                toolPill_.draw (g);
         }
     }
 
@@ -191,16 +259,23 @@ public:
     {
         auto r = getLocalBounds();
         const auto toolButtons = { (juce::Component*) &add_, (juce::Component*) &trim_, (juce::Component*) &split_, (juce::Component*) &auto_,
-                                   (juce::Component*) &select_, (juce::Component*) &copy_, (juce::Component*) &snap_, (juce::Component*) &fold_ };
+                                   (juce::Component*) &select_, (juce::Component*) &copy_, (juce::Component*) &snap_, (juce::Component*) &fold_,
+                                   (juce::Component*) &gridToggle_ };
+        const auto liveButtons = { (juce::Component*) &launchQ_, (juce::Component*) &stopAll_, (juce::Component*) &backToArrangement_ };
+        arrange_.setVisible (! liveLoopsShown_);
+        liveLoops_.setVisible (liveLoopsShown_);
         strip_.setVisible (toolsFolded_);
         if (toolsFolded_)
         {
             for (auto* c : toolButtons)
                 c->setVisible (false);
+            for (auto* c : liveButtons)
+                c->setVisible (false);
             autoParam_.setVisible (false);
             autoWrite_.setVisible (false);
             strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
             arrange_.setBounds (r);
+            liveLoops_.setBounds (r);
             toolPill_.update (false);
             return;
         }
@@ -208,13 +283,34 @@ public:
             c->setVisible (true);
         auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 3 : theme::density::pick (6, 5)).withTrimmedBottom (1);
         arrange_.setBounds (r);
+        liveLoops_.setBounds (r);
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
 
         // 도구는 기호로 (꾹 누르면 이름·설명)
         const auto place = [&] (juce::Component& c, int w, int gap = 4) { c.setBounds (bar.removeFromLeft (w)); bar.removeFromLeft (gap); };
         const auto toolW = juce::jmax (theme::size::control + 8, bar.getHeight() + 10);
-        place (add_, bar.getHeight() + 6, 12);
+        place (add_, bar.getHeight() + 6, 4);
+        place (gridToggle_, bar.getHeight() + 6, 12);
+
+        if (liveLoopsShown_)
+        {
+            // Live Loops 에서는 편곡 도구 대신: 틀고 멈추는 단위 · 모두 멈춤 · 편곡으로 돌아가기
+            for (auto* c : { (juce::Component*) &trim_, (juce::Component*) &split_, (juce::Component*) &auto_, (juce::Component*) &select_,
+                             (juce::Component*) &copy_, (juce::Component*) &snap_, (juce::Component*) &autoParam_, (juce::Component*) &autoWrite_ })
+                c->setVisible (false);
+            for (auto* c : liveButtons)
+                c->setVisible (true);
+            place (launchQ_, 84, 8);
+            place (stopAll_, juce::jmin (112, juce::jmax (60, bar.getWidth() / 3)), 8);
+            backToArrangement_.setVisible (bar.getWidth() >= 90);
+            if (backToArrangement_.isVisible())
+                place (backToArrangement_, juce::jmin (150, bar.getWidth()), 8);
+            toolPill_.update (false);
+            return;
+        }
+        for (auto* c : liveButtons)
+            c->setVisible (false);
         place (trim_, toolW);
         place (split_, toolW);
         place (auto_, toolW, 12);
@@ -255,6 +351,10 @@ private:
                    copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)"), icons::Kind::copyMod };
     SnapButton snap_ { { { "Auto", 0.0 }, { "Bar", 4.0 }, { "Beat", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 } }, 0 };
     ToolPill toolPill_ { *this, { &trim_, &split_, &auto_ } }; // 고른 도구를 따라 미끄러지는 바탕
+    LiveLoopsView liveLoops_ { arrange_.session() };
+    IconButton gridToggle_ { "Live Loops", icons::Kind::liveLoops, true };
+    juce::TextButton launchQ_ { "1" }, stopAll_ { juce::String::fromUTF8 ("■ 모두 멈춤") }, backToArrangement_ { juce::String::fromUTF8 ("편곡으로 돌아가기") };
+    bool liveLoopsShown_ = false;
 };
 
 } // namespace pd

@@ -51,6 +51,7 @@ MainComponent::MainComponent (Session& s)
         addChildComponent (c);
 
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
+    tracks_.liveLoops().onOpenEditor = [this] { showPanel (Panel::editor); };
     tracks_.arrange().onShowTuner = [this] { perform (Action::showTuner); };
     browser_.onEffectAdded = [this] { showPanel (Panel::plugins); };
     plugins_.onBrowseEffects = [this]

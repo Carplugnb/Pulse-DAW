@@ -45,6 +45,17 @@ if(NOT WIN32)
     if(NOT PD_PATCH_RESULT EQUAL 0)
         message(FATAL_ERROR "JUCE 글자 패치를 적용하지 못했어요 (tools/patch_juce_caches.sh)")
     endif()
+    # Tracktion 패치 (Live Loops 의 편곡 ↔ 칸 바꿈에서 MIDI 노트가 걸리지 않게)
+    if(TRACKTION_DIR)
+        set(PD_TRACKTION_MODULES ${TRACKTION_DIR}/modules)
+    else()
+        set(PD_TRACKTION_MODULES ${tracktion_engine_SOURCE_DIR}/modules)
+    endif()
+    execute_process(COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_tracktion.sh ${PD_TRACKTION_MODULES}
+                    RESULT_VARIABLE PD_TE_PATCH_RESULT)
+    if(NOT PD_TE_PATCH_RESULT EQUAL 0)
+        message(FATAL_ERROR "Tracktion 패치를 적용하지 못했어요 (tools/patch_tracktion.sh)")
+    endif()
 endif()
 
 juce_add_gui_app(PocketDAW
@@ -60,6 +71,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/Interchange.cpp
     src/engine/Stacks.cpp
     src/engine/AudioEdit.cpp
+    src/engine/LiveLoops.cpp
     src/plugins/BuiltIns.cpp
     src/bridge/Bridge.cpp
     src/ui/ArrangeView.cpp

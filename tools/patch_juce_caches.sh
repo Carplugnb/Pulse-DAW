@@ -87,3 +87,8 @@ if 'pulseInWindowMenu' not in s:
 PY
 grep -q "pulseInWindowMenu" "$J/juce_gui_basics/menus/juce_PopupMenu.cpp"
 echo "JUCE 화면 안 메뉴 패치 완료"
+
+# JUCE 가 tracktion_engine/modules/juce 안에 있으면 (안드로이드 빌드·TRACKTION_DIR) 엔진 패치도 같이
+if [ -d "$J/../../tracktion_engine/playback" ]; then
+    bash "$(dirname "$0")/patch_tracktion.sh" "$J/../.."
+fi

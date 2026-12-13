@@ -13,7 +13,7 @@ namespace icons
     enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod,
                       trimTool, pencilTool, brushTool, velocityTool, splitTool, automationTool,
                       chevronUp, chevronDown, chevronLeft, chevronRight,
-                      home, refresh, popOut, dock };
+                      home, refresh, popOut, dock, liveLoops, tracksView };
 
     inline juce::Path make (Kind kind)
     {
@@ -29,6 +29,18 @@ namespace icons
                 break;
             case Kind::stop:
                 p.addRoundedRectangle (0.24f, 0.24f, 0.52f, 0.52f, 0.06f);
+                break;
+            case Kind::liveLoops:
+                // Live Loops: 칸 격자 (3 × 3, 둥근 칸)
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 3; ++c)
+                        p.addRoundedRectangle (0.17f + (float) c * 0.23f, 0.17f + (float) r * 0.23f, 0.19f, 0.19f, 0.04f);
+                break;
+            case Kind::tracksView:
+                // 트랙 화면: 가로로 놓인 리전 줄
+                p.addRoundedRectangle (0.14f, 0.2f, 0.5f, 0.15f, 0.04f);
+                p.addRoundedRectangle (0.36f, 0.43f, 0.5f, 0.15f, 0.04f);
+                p.addRoundedRectangle (0.22f, 0.66f, 0.42f, 0.15f, 0.04f);
                 break;
             case Kind::record:
                 p.addEllipse (0.24f, 0.24f, 0.52f, 0.52f);

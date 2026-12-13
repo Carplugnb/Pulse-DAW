@@ -11,6 +11,27 @@ namespace pd
 namespace te = tracktion;
 namespace articulations { class Sync; }
 
+/** 렌더(내보내기·바운스)하는 동안 Live Loops 칸을 틀고 있는 트랙도 편곡의 리전을 소리 내게 한다 (끝나면 되돌린다). */
+struct ScopedArrangementOnly
+{
+    explicit ScopedArrangementOnly (te::Edit& edit)
+    {
+        for (auto* t : te::getAudioTracks (edit))
+            if (t->playSlotClips.get())
+            {
+                tracks.push_back (t);
+                t->playSlotClips = false;
+            }
+    }
+    ~ScopedArrangementOnly()
+    {
+        for (auto& t : tracks)
+            if (t != nullptr)
+                t->playSlotClips = true;
+    }
+    std::vector<te::AudioTrack::Ptr> tracks;
+};
+
 /** 새 트랙을 만들 때 고르는 내장 신스(4OSC) 프리셋. */
 enum class InstrumentPreset
 {
@@ -201,6 +222,46 @@ public:
     void removeMarker (int index);
     /** 재생 위치 앞(direction -1)·뒤(+1)의 가장 가까운 마커로 간다. 없으면 false. */
     bool seekToMarker (int direction);
+
+    // ---- Live Loops: 트랙마다 줄, 장면마다 칸. 칸을 누르면 다음 마디에 맞춰 돌기 시작하고 같은 트랙의 다른 칸은 멈춘다.
+    //      칸이 도는 트랙은 편곡의 리전을 쉰다 ("편곡으로 돌아가기"로 다시). 칸을 만들고 지우는 것만 되돌릴 수 있다 ----
+    enum class CellState { empty, stopped, queued, playing, stopping };
+    int sceneCount() const;
+    /** 화면에 보일 장면 수 (적어도 8, 늘 빈 장면 하나가 더 있다). */
+    int liveLoopColumns() const;
+    /** Live Loops 의 줄 (묶음 트랙은 빼고). */
+    juce::Array<te::AudioTrack*> liveLoopTracks() const;
+    te::Clip* cellClip (te::AudioTrack&, int scene) const;
+    CellState cellState (te::AudioTrack&, int scene) const;
+    /** 도는 칸이 한 바퀴의 어디쯤인지 0..1 (멈춰 있으면 0). */
+    float cellProgress (te::AudioTrack&, int scene) const;
+    double cellLengthBeats (te::Clip&) const;
+    /** 칸의 루프가 도는 중이면 루프 안의 위치(클립 안의 박), 아니면 -1. */
+    double cellPlayheadBeats (te::Clip&) const;
+    /** 편곡의 리전을 그 트랙의 칸에 복사한다 (길이만큼 돈다). */
+    te::Clip* copyToCell (te::Clip& region, te::AudioTrack&, int scene);
+    /** 빈 MIDI 루프 (악기 트랙만). */
+    te::MidiClip* createCellLoop (te::AudioTrack&, int scene, double lengthBeats);
+    void setCellLength (te::Clip&, double lengthBeats);
+    void deleteCell (te::AudioTrack&, int scene);
+    /** 칸의 루프를 같은 트랙의 다른 칸으로 복사한다. */
+    te::Clip* copyCellToCell (te::Clip& cell, te::AudioTrack&, int scene);
+    /** 칸의 루프 한 바퀴를 편곡(트랙 화면)의 그 박에 리전으로 놓는다. */
+    te::Clip* copyCellToArrangement (te::AudioTrack&, int scene, double atBeat);
+    /** 틀고 멈추는 단위 (마디 수): 0 = 바로, 0.25 = 한 박, 1 · 2 · 4 마디. 박자 변화를 따른다. */
+    void setLaunchQuantisationBars (double bars);
+    double launchQuantisationBars() const { return launchBars_; }
+    bool launchCell (te::AudioTrack&, int scene);
+    void stopCell (te::AudioTrack&, int scene);
+    void stopTrackCells (te::AudioTrack&);
+    void launchScene (int scene);
+    void stopAllCells (bool immediately = false);
+    bool anyCellPlaying() const;
+    /** 칸이 돌거나 돌 차례인지. */
+    bool trackPlaysCells (te::AudioTrack&) const;
+    /** 그 트랙이 편곡 대신 칸을 틀고 있는지 (칸을 멈춰도 "편곡으로 돌아가기" 전까지는 리전을 쉰다). */
+    bool trackFollowsCells (te::AudioTrack&) const;
+    void returnToArrangement (bool immediately = false);
 
     // ---- 오디오 리전 편집 (원본 파일은 그대로, 리전의 값만 바꾼다. 모두 되돌리기 한 번) ----
     /** 리전에서 가장 큰 소리가 -0.3 dB 가 되게 리전 게인을 맞춘다. 맞춘 게인(dB), 소리가 없거나 못 읽으면 없음. */
@@ -612,6 +673,17 @@ private:
     void migrateTimeSignature();
     void ensureClickTrack();
     void syncMetronome();
+    te::ClipSlot* cellSlot (te::AudioTrack&, int scene, bool create);
+    std::optional<te::MonotonicBeat> nextLaunchBeat() const;
+    void stopOtherCells (te::AudioTrack&, te::Clip* keep, std::optional<te::MonotonicBeat> at);
+    void pollLiveLoops();
+    double launchBars_ = 1.0;
+    juce::Array<te::EditItemID> pendingReturn_;
+    struct LiveLoopTimer : juce::Timer
+    {
+        std::function<void()> tick;
+        void timerCallback() override { if (tick) tick(); }
+    } liveLoopTimer_;
     /** 트랙을 preceding 바로 다음 자리로 (nullptr 이면 맨 위로). */
     void moveTrackAfter (te::Track& track, te::Track* preceding);
     void tidyStackOrder (te::AudioTrack& stack);
