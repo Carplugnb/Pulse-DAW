@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "engine/Session.h"
 #include "tests/PaintBench.h"
@@ -103,6 +104,15 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+       #if JUCE_ANDROID
+        // 일부 기기(안드로이드 15 에뮬레이터 등)는 HOME 이 비어 있다. 내장 신스(OB-Xf 등)가 HOME 아래에 공장 패치를 풀다가
+        // 예외로 앱이 죽었다 (Firebase Test Lab). 비었거나 쓸 수 없으면 앱 자료 폴더로 둔다.
+        {
+            const auto* home = std::getenv ("HOME");
+            if (home == nullptr || *home == 0 || ! juce::File (juce::String::fromUTF8 (home)).hasWriteAccess())
+                ::setenv ("HOME", juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getFullPathName().toRawUTF8(), 1);
+        }
+       #endif
         // 기본은 Material 3 (자동 시험도 이 모양으로 찍는다). 시험에서는 배경화면 색을 쓰지 않는다.
         theme::setUseDynamicColour (false);
         theme::apply();

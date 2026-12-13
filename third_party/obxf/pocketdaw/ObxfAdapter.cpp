@@ -12,14 +12,21 @@ namespace pocketdaw_obxf
 
 void installFactoryPatches()
 {
-    const auto folder = Utils::getLocalFactoryFolder();
-    if (folder.getChildFile("Patches").isDirectory())
-        return;
+    // 폴더를 정하지 못하는 기기에서도 (HOME 이 없는 등) 죽지 않게: 패치 없이 기본 소리로 연다
+    try
+    {
+        const auto folder = Utils::getLocalFactoryFolder();
+        if (folder.getChildFile("Patches").isDirectory())
+            return;
 
-    folder.createDirectory();
-    juce::MemoryInputStream in(ObxfBinaryData::Patches_zip, (size_t)ObxfBinaryData::Patches_zipSize, false);
-    juce::ZipFile zip(in);
-    zip.uncompressTo(folder, false);
+        folder.createDirectory();
+        juce::MemoryInputStream in(ObxfBinaryData::Patches_zip, (size_t)ObxfBinaryData::Patches_zipSize, false);
+        juce::ZipFile zip(in);
+        zip.uncompressTo(folder, false);
+    }
+    catch (const std::exception &)
+    {
+    }
 }
 
 void loadProgram(juce::AudioProcessor &p, int index);
