@@ -213,6 +213,33 @@ inline int runUiTest (const juce::File& outDir)
             pump (300);
             check (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "menus close again");
 
+            // 움직임: 아래 패널과 옆 칸은 뚝 바뀌지 않고 밀려 열리고 닫힌다
+            {
+                ui::animationsEnabled() = true;
+                main->showPanel (MainComponent::Panel::editor);
+                main->showSide (MainComponent::Side::none);
+                pump (500);
+                const auto fullTracks = main->tracksArea().getHeight();
+                main->showPanel (MainComponent::Panel::none);
+                pump (60);
+                const auto mid = main->tracksArea().getHeight();
+                check (mid > fullTracks && main->editorPanel().isVisible(), "closing the panel slides: part way after 60 ms (" + juce::String (fullTracks) + " -> " + juce::String (mid) + ")");
+                snapshot ("motion-panel-closing");
+                pump (400);
+                check (! main->editorPanel().isVisible() && main->tracksArea().getHeight() > mid, "and it is gone when the slide ends");
+                main->showSide (MainComponent::Side::browser);
+                pump (70);
+                const auto sideMid = main->tracksArea().getX();
+                snapshot ("motion-side-opening");
+                pump (400);
+                check (main->tracksArea().getX() > sideMid, "the browser slides in from the side (" + juce::String (sideMid) + " -> " + juce::String (main->tracksArea().getX()) + ")");
+                main->showSide (MainComponent::Side::none);
+                main->showPanel (MainComponent::Panel::editor);
+                pump (500);
+                check (main->tracksArea().getHeight() == fullTracks, "and everything returns to the same layout");
+                ui::animationsEnabled() = false;
+            }
+
             // 안드로이드처럼 메뉴를 앱 화면 안에 띄울 때도, 뜬 메뉴가 저절로 닫히지 않고 남아 있어야 한다
             {
                 theme::LookAndFeel::menusInsideWindow = true;

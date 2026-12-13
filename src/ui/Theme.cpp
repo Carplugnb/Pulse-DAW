@@ -1,4 +1,5 @@
 #include "Theme.h"
+#include "Motion.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "BinaryData.h"
 #include <map>
@@ -302,6 +303,13 @@ juce::Typeface::Ptr LookAndFeel::getTypefaceForFont (const juce::Font& f)
     }
 
     return LookAndFeel_V4::getTypefaceForFont (f);
+}
+
+void LookAndFeel::preparePopupMenuWindow (juce::Component& window)
+{
+    // 메뉴는 뚝 나타나지 않고 위쪽을 축으로 살짝 커지며 뜬다 (화면 안에 띄울 때만: 따로 뜬 창은 창 관리자가 맡는다)
+    if (window.getParentComponent() != nullptr)
+        ui::popIn (window);
 }
 
 juce::Component* LookAndFeel::getParentComponentForMenuOptions (const juce::PopupMenu::Options& o)

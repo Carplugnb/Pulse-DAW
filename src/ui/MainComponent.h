@@ -18,6 +18,7 @@
 #include "ViewBar.h"
 #include "FloatingWindow.h"
 #include "LicenceNotices.h"
+#include "Motion.h"
 
 namespace pd
 {
@@ -257,6 +258,13 @@ private:
 
     Panel panel_ = Panel::editor;
     Side side_ = Side::none;
+    // 열리고 닫히는 움직임: 0 = 닫힘, 1 = 다 열림. 닫히는 동안에는 직전에 보이던 것을 계속 그린다
+    ui::Tween panelOpen_ { 1.0f }, sideOpen_ { 0.0f }, panelFade_ { 1.0f };
+    Panel shownPanel_ = Panel::editor;
+    Side shownSide_ = Side::none;
+    ui::RippleLayer ripple_;
+    int fullSideWidth() const;
+    void applyShown();
     float panelFraction_ = 0.46f;
     float fractionBeforeDetail_ = 0.0f;
     bool maximized_ = false;

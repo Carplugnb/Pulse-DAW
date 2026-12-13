@@ -26,6 +26,13 @@ MainComponent::MainComponent (Session& s)
     addChildComponent (controlBar_.bottomRow()); // 폰 세로: 재생 단추 줄을 엄지 쪽 아래에
     inputMode_.setEnabled (settings::adaptToInput());
     inputMode_.onLayoutChange = [this] { resized(); repaint(); };
+    addAndMakeVisible (ripple_);
+    const auto relayout = [this] { applyShown(); resized(); repaint(); };
+    panelOpen_.onUpdate = relayout;
+    sideOpen_.onUpdate = relayout;
+    panelOpen_.onFinish = [this] { updateCovering(); };
+    sideOpen_.onFinish = [this] { updateCovering(); };
+    panelFade_.onUpdate = [this] { applyShown(); };
     addAndMakeVisible (viewBar_);
     addChildComponent (thumbBar_);
     addAndMakeVisible (tracks_);
@@ -697,12 +704,24 @@ void MainComponent::updateVisibility()
 {
     PD_PERF ("main.updateVisibility");
     dropGpuIfNeeded(); // OpenGL 플러그인 화면이 다시 보이기 전에 내려놓는다
-    editor_.setVisible (panel_ == Panel::editor);
-    plugins_.setVisible (panel_ == Panel::plugins);
-    mixer_.setVisible (panel_ == Panel::mixer);
-    keyboard_.setVisible (panel_ == Panel::keyboard);
-    browser_.setVisible (side_ == Side::browser);
-    inspector_.setVisible (side_ == Side::inspector);
+
+    // 아래 패널: 열리면 밀려 올라오고 닫히면 내려간다. 다른 패널로 바꾸면 새 패널이 짧게 또렷해진다
+    if (panel_ != Panel::none)
+    {
+        if (panel_ != shownPanel_ && panelOpen_.get() > 0.5f)
+        {
+            panelFade_.snap (0.0f);
+            panelFade_.set (1.0f, theme::motion::fast);
+        }
+        shownPanel_ = panel_;
+    }
+    panelOpen_.set (panel_ != Panel::none ? 1.0f : 0.0f, panel_ != Panel::none ? 240 : 170);
+
+    // 옆 칸(브라우저·인스펙터): 옆에서 밀려 나온다
+    if (side_ != Side::none)
+        shownSide_ = side_;
+    sideOpen_.set (side_ != Side::none ? 1.0f : 0.0f, side_ != Side::none ? 240 : 170);
+    applyShown();
 
     viewBar_.setState (side_ == Side::browser, side_ == Side::inspector, panel_ == Panel::editor,
                        panel_ == Panel::plugins, panel_ == Panel::mixer, panel_ == Panel::keyboard);
@@ -712,13 +731,36 @@ void MainComponent::updateVisibility()
     updateCovering();
 }
 
-int MainComponent::sideWidth() const
+void MainComponent::applyShown()
 {
-    if (side_ == Side::none)
-        return 0;
+    const auto panel = panel_ != Panel::none || panelOpen_.get() > 0.0f ? shownPanel_ : Panel::none;
+    editor_.setVisible (panel == Panel::editor);
+    plugins_.setVisible (panel == Panel::plugins);
+    mixer_.setVisible (panel == Panel::mixer);
+    keyboard_.setVisible (panel == Panel::keyboard);
+    const auto side = side_ != Side::none || sideOpen_.get() > 0.0f ? shownSide_ : Side::none;
+    browser_.setVisible (side == Side::browser);
+    inspector_.setVisible (side == Side::inspector);
 
+    const auto fade = panelFade_.get();
+    for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_, (juce::Component*) &keyboard_ })
+        if (! juce::approximatelyEqual (c->getAlpha(), c->isVisible() ? fade : 1.0f))
+            c->setAlpha (c->isVisible() ? fade : 1.0f);
+}
+
+int MainComponent::fullSideWidth() const
+{
     // 폰 세로처럼 좁으면 트랙 위를 덮고, 넓으면 옆에 붙인다.
     return getWidth() < 700 ? middleArea().getWidth() : juce::jlimit (260, 320, getWidth() / 4);
+}
+
+int MainComponent::sideWidth() const
+{
+    const auto open = side_ != Side::none ? juce::jmax (sideOpen_.get(), 0.001f) : sideOpen_.get();
+    if (open <= 0.0f)
+        return 0;
+
+    return juce::jmax (1, juce::roundToInt ((float) fullSideWidth() * open));
 }
 
 int MainComponent::thumbWidth() const
@@ -764,7 +806,8 @@ juce::Rectangle<int> MainComponent::middleArea() const
 
 juce::Rectangle<int> MainComponent::handleArea() const
 {
-    if (panel_ == Panel::none)
+    const auto open = panel_ != Panel::none ? juce::jmax (panelOpen_.get(), 0.001f) : panelOpen_.get();
+    if (open <= 0.0f)
         return {};
 
     auto r = middleArea();
@@ -777,7 +820,9 @@ juce::Rectangle<int> MainComponent::handleArea() const
     const auto minPanel = getHeight() < 520 ? 140 : 180;
     const auto panelHeight = juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
                                            (int) (available * fraction));
-    return { r.getX(), r.getBottom() - panelHeight - handleHeight(), r.getWidth(), handleHeight() };
+    // 열리는 중이면 그만큼만 올라와 있다 (패널 자체는 제 크기 그대로, 아래로 밀려나 있다)
+    const auto risen = juce::roundToInt ((float) (panelHeight + handleHeight()) * open);
+    return { r.getX(), r.getBottom() - risen, r.getWidth(), handleHeight() };
 }
 
 void MainComponent::resized()
@@ -824,33 +869,52 @@ void MainComponent::resized()
     const auto side = sideWidth();
     if (side > 0)
     {
-        const auto sideBounds = r.withWidth (side);
+        // 열리는 동안에도 안쪽 배치는 다 열린 폭 그대로 두고, 왼쪽 밖에서 밀려 들어오게 한다 (내용이 찌그러지지 않게)
+        const auto full = fullSideWidth();
+        const auto sideBounds = r.withWidth (full).translated (side - full, 0);
         browser_.setBounds (sideBounds);
         inspector_.setBounds (sideBounds);
         if (getWidth() >= 700)
             r.removeFromLeft (side);
     }
 
-    if (panel_ == Panel::none)
+    const auto raiseBars = [this]
+    {
+        // 밀려 들어오는 칸이 가장자리 막대 위로 지나가지 않게 막대를 그 위에 둔다
+        browser_.toFront (false);
+        inspector_.toFront (false);
+        thumbBar_.toFront (false);
+        thumbStrip_.toFront (false);
+        controlBar_.bottomRow().toFront (false);
+        viewBar_.toFront (false);
+        controlBar_.toFront (false);
+        raiseFloating();
+        if (overlay_ != nullptr)
+            overlay_->toFront (false);
+        ripple_.setBounds (getLocalBounds());
+        ripple_.toFront (false);
+    };
+
+    const auto handle = handleArea();
+    if (handle.isEmpty())
     {
         tracks_.setBounds (r);
-        raiseFloating();
+        raiseBars();
         return;
     }
 
-    const auto handle = handleArea();
     tracks_.setBounds (r.withBottom (handle.getY()));
-    const auto panel = r.withTop (handle.getBottom());
+    // 패널은 다 열렸을 때의 높이 그대로: 닫히는 동안에는 아래 막대 뒤로 내려간다
+    const auto panelHeightFull = panelOpen_.get() > 0.0f && panelOpen_.get() < 1.0f
+                                     ? juce::roundToInt ((float) (r.getBottom() - handle.getY()) / panelOpen_.get()) - handle.getHeight()
+                                     : r.getBottom() - handle.getBottom();
+    const auto panel = juce::Rectangle<int> (r.getX(), handle.getBottom(), r.getWidth(), juce::jmax (1, panelHeightFull));
 
     for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_, (juce::Component*) &keyboard_ })
         c->setBounds (panel);
 
     // 좁은 화면에서 옆 칸은 맨 위에 덮는다.
-    browser_.toFront (false);
-    inspector_.toFront (false);
-    raiseFloating();
-    if (overlay_ != nullptr)
-        overlay_->toFront (false);
+    raiseBars();
 }
 
 void MainComponent::handleSpliceWebDrag (SplicePane::WebDrag phase, juce::Point<int> screen, const juce::String& name)
