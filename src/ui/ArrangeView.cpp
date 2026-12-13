@@ -145,6 +145,40 @@ void TrackHeader::paint (juce::Graphics& g)
     g.setColour (theme::separator);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
+    // 트랙 종류 표시: 오디오 = 파형, 드럼 = 패드, 악기(MIDI) = 건반. 이름 앞에서 한눈에 구분된다
+    if (! typeIcon_.isEmpty())
+    {
+        const auto b = typeIcon_.toFloat();
+        const auto audio = session_.isAudioTrack (*tr);
+        g.setColour ((audio ? theme::accent : tr->getColour()).withAlpha (0.95f));
+        if (audio)
+        {
+            static constexpr float heights[] = { 0.35f, 0.8f, 0.5f, 1.0f, 0.45f };
+            const auto w = b.getWidth() / 5.0f;
+            for (int i = 0; i < 5; ++i)
+            {
+                const auto h = b.getHeight() * heights[i];
+                g.fillRoundedRectangle (b.getX() + w * (float) i + 0.75f, b.getCentreY() - h * 0.5f, w - 1.5f, h, 1.0f);
+            }
+        }
+        else if (session_.instrumentLabel (*tr).containsIgnoreCase ("drum"))
+        {
+            const auto c = (b.getWidth() - 2.0f) * 0.5f;
+            for (int i = 0; i < 4; ++i)
+                g.fillRoundedRectangle (b.getX() + (float) (i % 2) * (c + 2.0f), b.getY() + (float) (i / 2) * (c + 2.0f), c, c, 2.0f);
+        }
+        else
+        {
+            g.drawRoundedRectangle (b.reduced (0.75f, 2.0f), 2.0f, 1.5f);
+            const auto w = b.getWidth() / 3.0f;
+            for (int i = 1; i < 3; ++i)
+            {
+                g.fillRect (b.getX() + w * (float) i - 0.5f, b.getY() + 2.0f, 1.0f, b.getHeight() - 4.0f);
+                g.fillRect (b.getX() + w * (float) i - 2.0f, b.getY() + 2.0f, 4.0f, (b.getHeight() - 4.0f) * 0.55f);
+            }
+        }
+    }
+
     const auto frozen = session_.isTrackFrozen (*tr);
     const auto freezing = session_.freezeProgress (*tr);
     if (! compact_ && ! folded_ && getHeight() >= 56)
@@ -172,6 +206,7 @@ void TrackHeader::paint (juce::Graphics& g)
 
 void TrackHeader::resized()
 {
+    typeIcon_ = {};
     if (folded_)
     {
         // 접힌 헤더: 이름만 (두 줄까지), 누르면 고르기·길게 누르면 메뉴는 그대로
@@ -197,6 +232,8 @@ void TrackHeader::resized()
         top.removeFromRight (8); // M·S 사이를 띄워 옆 단추를 잘못 누르지 않게
         mute_.setBounds (top.removeFromRight (buttonSize));
         top.removeFromRight (4);
+        typeIcon_ = top.removeFromLeft (22).withSizeKeepingCentre (18, 18);
+        top.removeFromLeft (4);
         name_.setBounds (top);
 
         auto bottom = r.removeFromBottom (juce::jmin (24, r.getHeight()));
@@ -211,6 +248,8 @@ void TrackHeader::resized()
         row.removeFromRight (4);
         mute_.setBounds (row.removeFromRight (buttonSize));
         row.removeFromRight (4);
+        typeIcon_ = row.removeFromLeft (22).withSizeKeepingCentre (18, 18);
+        row.removeFromLeft (4);
         name_.setBounds (row);
         volume_.setVisible (false);
     }

@@ -54,6 +54,7 @@ private:
     juce::TextButton mute_ { "M" }, solo_ { "S" };
     juce::Slider volume_;
     bool compact_ = false, folded_ = false;
+    juce::Rectangle<int> typeIcon_; // 이름 앞 트랙 종류 아이콘 자리 (접힌 헤더에서는 비어 있다)
     juce::String lastState_;
 };
 

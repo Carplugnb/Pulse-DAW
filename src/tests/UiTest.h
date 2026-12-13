@@ -599,6 +599,13 @@ inline int runUiTest (const juce::File& outDir)
                     if (auto* au = plugins.detail()->auditionBar(); check (au != nullptr && au->isVisible() && au->getHeight() >= 80,
                                                                           "instrument screen has the loop-and-keys bar"))
                     {
+                        {
+                            const auto shown = au->firstShownKeyForTest();
+                            au->shiftOctaveForTest (1);
+                            check (au->firstShownKeyForTest() == shown + 12, "the octave button moves the keys that are shown (" + juce::String (shown) + " -> " + juce::String (au->firstShownKeyForTest()) + ")");
+                            au->shiftOctaveForTest (-1);
+                            check (au->firstShownKeyForTest() == shown && shown >= 36, "and back again, starting around C2 (" + juce::String (shown) + ")");
+                        }
                         if (session.isPlaying())
                             session.togglePlay();
                         au->loopPlayButton().triggerClick();

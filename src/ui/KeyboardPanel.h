@@ -391,6 +391,7 @@ public:
         // 화면이 작으면 건반을 조금 좁혀서 한 옥타브 이상은 보이게 한다.
         keyboard_.setKeyWidth (juce::jlimit (28.0f, 48.0f, (float) r.getWidth() / 15.0f));
         keyboard_.setBounds (r);
+        keyboard_.setAvailableRange (lowestKey_, 127); // 스크롤 버튼을 숨기면 JUCE 가 항상 범위의 첫 건반부터 그린다. 그래서 범위 자체를 옮긴다
         keyboard_.setLowestVisibleKey (lowestKey_); // 크기가 정해진 뒤에 맞춰야 적용된다
     }
 
@@ -487,6 +488,7 @@ private:
         }
         state_.allNotesOff (1);
         lowestKey_ = juce::jlimit (12, 96, lowestKey_ + semitones);
+        keyboard_.setAvailableRange (lowestKey_, 127); // 스크롤 버튼을 숨기면 JUCE 가 항상 범위의 첫 건반부터 그린다. 그래서 범위 자체를 옮긴다
         keyboard_.setLowestVisibleKey (lowestKey_);
         repaint();
     }

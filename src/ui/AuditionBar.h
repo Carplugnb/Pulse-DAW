@@ -126,6 +126,7 @@ public:
         r.removeFromLeft (theme::space::s);
         keyboard_.setBounds (r);
         keyboard_.setKeyWidth (juce::jlimit (22.0f, 40.0f, (float) r.getWidth() / 21.0f)); // 세 옥타브쯤
+        keyboard_.setAvailableRange (lowest_, 127); // 스크롤 버튼을 숨기면 JUCE 가 항상 범위의 첫 건반부터 그린다. 그래서 범위 자체를 옮긴다
         keyboard_.setLowestVisibleKey (lowest_); // 크기가 정해진 뒤에 (크기 0일 때는 잘린다)
     }
 
@@ -174,10 +175,17 @@ private:
         refresh();
     }
 
+public:
+    /** 검사용: 건반 맨 왼쪽에 실제로 보이는 음. */
+    int firstShownKeyForTest() const { return (int) keyboard_.getLowestVisibleKey(); }
+    void shiftOctaveForTest (int dir) { shiftOctave (dir); }
+
+private:
     void shiftOctave (int dir)
     {
         haptics::tick();
         lowest_ = juce::jlimit (0, 96, lowest_ + dir * 12);
+        keyboard_.setAvailableRange (lowest_, 127); // 스크롤 버튼을 숨기면 JUCE 가 항상 범위의 첫 건반부터 그린다. 그래서 범위 자체를 옮긴다
         keyboard_.setLowestVisibleKey (lowest_);
     }
 
