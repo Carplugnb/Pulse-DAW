@@ -206,6 +206,12 @@ public:
                                     int& idealWidth, int& idealHeight) override;
     int getPopupMenuBorderSize() override { return 4; }
     juce::Component* getParentComponentForMenuOptions (const juce::PopupMenu::Options&) override;
+    /** 메뉴를 앱 화면 안의 부품으로 띄울지 (안드로이드·iOS 기본). 검사에서 데스크톱에서도 켠다. */
+   #if JUCE_ANDROID || JUCE_IOS
+    static inline bool menusInsideWindow = true;
+   #else
+    static inline bool menusInsideWindow = false;
+   #endif
 
     juce::Font getAlertWindowMessageFont() override;
     juce::Font getAlertWindowTitleFont() override;

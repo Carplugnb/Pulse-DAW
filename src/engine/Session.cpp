@@ -59,6 +59,53 @@ bool Session::hasUnsavedChanges()
     return edit_->hasChangedSinceSaved();
 }
 
+/** 재생 장치는 출력만 연다.
+    실기기 기록에서, 기본 장치로 열 때 입력(마이크)까지 열려다가 권한이 없어 실패하는 것을 봤다:
+    Pixel 은 다시 시도해 출력만 열렸지만 Galaxy Tab 은 "Failed to create audio session" 으로 끝나 소리가 전혀 나지 않았다.
+    입력은 녹음할 때 따로 여는 장치가 맡으므로(AudioRecorder), 여기서는 입력을 확실히 빼고 다시 연다. */
+void Session::ensureOutputOnlyDevice()
+{
+    auto& dm = engine_.getDeviceManager().deviceManager;
+    auto setup = dm.getAudioDeviceSetup();
+    const auto wantsInput = setup.inputDeviceName.isNotEmpty() || setup.useDefaultInputChannels || setup.inputChannels.countNumberOfSetBits() > 0;
+    juce::String error;
+
+    if (dm.getCurrentAudioDevice() == nullptr || wantsInput)
+    {
+        setup.inputDeviceName = {};
+        setup.useDefaultInputChannels = false;
+        setup.inputChannels.clear();
+        setup.useDefaultOutputChannels = true;
+        error = dm.setAudioDeviceSetup (setup, true);
+
+        // 그래도 장치가 없으면: 기본 출력 장치 이름을 직접 넣어 한 번 더
+        if (dm.getCurrentAudioDevice() == nullptr)
+            if (auto* type = dm.getCurrentDeviceTypeObject())
+            {
+                type->scanForDevices();
+                const auto outputs = type->getDeviceNames (false);
+                if (! outputs.isEmpty())
+                {
+                    setup.outputDeviceName = outputs[juce::jmax (0, type->getDefaultDeviceIndex (false))];
+                    error = dm.setAudioDeviceSetup (setup, true);
+                }
+            }
+    }
+
+    // 진단용: 지금 소리 장치가 어떤 상태인지 (설정 > 정보 > 성능 기록, 안드로이드는 logcat 에도)
+    juce::String info;
+    if (auto* d = dm.getCurrentAudioDevice())
+        info << "audio " << d->getName() << " " << juce::roundToInt (d->getCurrentSampleRate()) << "Hz buffer " << d->getCurrentBufferSizeSamples()
+             << " out " << d->getActiveOutputChannels().countNumberOfSetBits() << " in " << d->getActiveInputChannels().countNumberOfSetBits()
+             << (d->isPlaying() ? " playing" : " NOT PLAYING");
+    else
+        info << "audio NO DEVICE";
+    if (error.isNotEmpty())
+        info << " error: " << error;
+    perf::Log::get().audioInfo = info;
+    perf::Log::get().log (info);
+}
+
 void Session::applyLowLatencyDefaults()
 {
     auto& dm = engine_.getDeviceManager().deviceManager;
@@ -152,6 +199,7 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
     // 저장된 장치 설정이 없으면(처음 켤 때) 모바일 저지연 값으로 연다. 사용자가 바꾼 값은 엔진이 저장해 둔다.
     const auto firstRun = engine_.getPropertyStorage().getXmlProperty (te::SettingID::audio_device_setup) == nullptr;
     engine_.getDeviceManager().initialise (0, 2);
+    ensureOutputOnlyDevice();
    #if JUCE_ANDROID
     if (firstRun)
         applyLowLatencyDefaults();

@@ -17,6 +17,7 @@ struct Log
     juce::StringArray events;      // 느렸던 일 (최근 60개)
     double lastTickMs = 0.0, worstGapMs = 0.0, lastSummaryMs = 0.0, frameStartMs = 0.0;
     int stalls = 0, ticks = 0;
+    juce::String audioInfo; // 소리 장치 상태 (Session 이 채운다)
     juce::String frameTrail;
     int trailCount = 0, frames = 0;
     double lastFrameMs = 0.0, lastGapMs = 0.0;
@@ -129,6 +130,7 @@ struct Log
         juce::String t;
         t << "Pulse perf  " << juce::SystemStats::getDeviceDescription() << juce::String::fromUTF8 (" · ") << juce::SystemStats::getOperatingSystemName()
           << juce::String::fromUTF8 (" · cores ") << juce::SystemStats::getNumCpus() << "\n"
+          << audioInfo << "\n"
           << "stalls " << stalls << " / ticks " << ticks << juce::String::fromUTF8 (" · worst gap ") << juce::String (juce::roundToInt (worstGapMs)) << "ms\n\n"
           << juce::String::fromUTF8 ("name · count · avg ms · max ms · slow(>=24ms)\n");
         std::vector<std::pair<juce::String, Stat>> sorted (stats.begin(), stats.end());

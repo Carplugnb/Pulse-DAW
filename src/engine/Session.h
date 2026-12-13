@@ -62,6 +62,7 @@ public:
     juce::AudioDeviceManager& deviceManager() { return engine_.getDeviceManager().deviceManager; }
     /** 48kHz(있으면)와 10ms 이상인 가장 작은 버퍼로 장치를 다시 연다. 처음 켤 때 저절로 한다. */
     void applyLowLatencyDefaults();
+    void ensureOutputOnlyDevice();
 
     /** 오디오 장치를 꽂고 뺐는지 본다 (타이머가 2초마다). 바뀌면 장치를 옮기고 onAudioNotice로 알린다. */
     void checkAudioDevices();

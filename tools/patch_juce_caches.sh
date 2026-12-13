@@ -65,3 +65,25 @@ if 'pulseStoredFaces' not in s:
 PY
 grep -q "pulseStoredFaces\[key\]" "$J/juce_graphics/fonts/juce_Font.cpp"
 echo "JUCE 메모리 글꼴 재사용 패치 완료"
+
+# 메뉴를 앱 화면 안의 부품으로 띄울 때(안드로이드): 메뉴가 뜨면 뒤 화면이 키보드 포커스를 잃는데,
+# JUCE 는 이것을 "다른 앱으로 넘어갔다"로 보고 메뉴를 0.01초 만에 닫아 버린다 (메뉴가 아예 안 뜨는 것처럼 보임).
+# 화면 안 메뉴에서는 그 검사를 하지 않는다.
+python3 - "$J/juce_gui_basics/menus/juce_PopupMenu.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseInWindowMenu' not in s:
+    a = '''    bool doesAnyJuceCompHaveFocus()
+    {
+'''
+    assert a in s
+    s = s.replace(a, a + '''        // [Pulse] pulseInWindowMenu: 부모 부품 안에 뜬 메뉴는 앱이 앞에 있는 한 포커스와 상관없이 살아 있다
+        if (options.getParentComponent() != nullptr)
+            return true;
+
+''', 1)
+    open(p, 'w').write(s)
+PY
+grep -q "pulseInWindowMenu" "$J/juce_gui_basics/menus/juce_PopupMenu.cpp"
+echo "JUCE 화면 안 메뉴 패치 완료"

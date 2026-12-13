@@ -570,7 +570,9 @@ public:
         back_.onClick = [this] { back(); };
         action_.onClick = [this] { if (! pages_.empty() && pages_.back().action) pages_.back().action(); };
         push (title, std::move (content));
-        setWantsKeyboardFocus (false);
+        // 시트 자신이 포커스를 받는다. 받지 않으면 시트를 띄울 때 포커스가 안의 첫 글자 칸으로 넘어가
+        // 안드로이드 화면 키보드가 저절로 올라와 화면을 가린다 (글자 칸은 직접 눌렀을 때만 키보드가 뜨게).
+        setWantsKeyboardFocus (true);
         startOpening();
     }
 

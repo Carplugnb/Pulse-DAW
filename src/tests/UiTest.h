@@ -212,6 +212,28 @@ inline int runUiTest (const juce::File& outDir)
             juce::PopupMenu::dismissAllActiveMenus();
             pump (300);
             check (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "menus close again");
+
+            // 안드로이드처럼 메뉴를 앱 화면 안에 띄울 때도, 뜬 메뉴가 저절로 닫히지 않고 남아 있어야 한다
+            {
+                theme::LookAndFeel::menusInsideWindow = true;
+                arrange.showAddTrackMenu();
+                pump (700);
+                const auto modal = juce::ModalComponentManager::getInstance()->getNumModalComponents();
+                check (modal > 0, "a menu shown inside the window stays open until something is picked (" + juce::String (modal) + ")");
+                const auto tracksBefore = session.tracks().size();
+                pump (300);
+                check (session.tracks().size() == tracksBefore, "an open menu picks nothing by itself");
+                juce::PopupMenu::dismissAllActiveMenus();
+                pump (300);
+                theme::LookAndFeel::menusInsideWindow = false;
+            }
+            {
+                arrange.showAddTrackMenu();
+                pump (700);
+                check (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0, "a menu in its own window stays open too");
+                juce::PopupMenu::dismissAllActiveMenus();
+                pump (300);
+            }
             session.select (session.tracks()[0], first);
         }
 
