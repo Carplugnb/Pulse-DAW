@@ -235,6 +235,40 @@ inline int runUiTest (const juce::File& outDir)
                 page.removeButtonForTest (1).triggerClick();
                 pump (80);
                 check (page.rowCountForTest() == 1 && session.tempoPoints().size() == 1, "and it can be removed again");
+
+                // 박자 변화: 재생 위치(5마디)부터 3/4, 분자·분모를 고치고, 눈금자에 꼬리표가 보이고, 지운다
+                check (page.sigRowCountForTest() == 1, "the sheet lists the song's time signature");
+                page.addSigButton().triggerClick();
+                pump (80);
+                auto sigs = session.timeSignatures();
+                check (page.sigRowCountForTest() == 2 && sigs.size() == 2 && sigs[1].bar == 4 && sigs[1].numerator == 3 && sigs[1].denominator == 4,
+                       "tempo sheet: add a time signature change at the playhead bar");
+                page.numeratorStepperForTest (1).setValue (7, juce::sendNotification);
+                page.denominatorButtonForTest (1).triggerClick();
+                pump (60);
+                sigs = session.timeSignatures();
+                check (sigs.size() == 2 && sigs[1].numerator == 7 && sigs[1].denominator == 8 && session.beatsPerBarAt (20.0) == 3.5,
+                       "its numerator and denominator can be changed (" + juce::String (sigs[1].numerator) + "/" + juce::String (sigs[1].denominator) + ")");
+                page.sigBarStepperForTest (1).setValue (4, juce::sendNotification); // 4 마디부터 (0부터 세면 3)
+                pump (60);
+                check (session.timeSignatures()[1].bar == 3 && session.timeSignatures()[1].beat == 12.0, "and it can be moved to another bar");
+                main->perform (Action::showTempoTrack);
+                pump (120);
+                snapshot ("05b-time-signature-sheet");
+                main->showOverlay (nullptr);
+                main->showPanel (MainComponent::Panel::none);
+                pump (200);
+                snapshot ("05c-time-signature-ruler");
+                // 눈금자 위쪽(사이클 줄)을 끌면 바뀐 박자의 마디 선에 붙는다: 12박부터 3.5박짜리 마디
+                dragPath (arrange.pointer(), arrange.loopRowPointFor (12.5), arrange.loopRowPointFor (17.0), K::mouse);
+                check (std::abs (session.loopStartBeat() - 12.0) < 1.0e-6 && std::abs (session.loopEndBeat() - 19.0) < 1.0e-6,
+                       "the cycle snaps to the bar lines of the new signature (" + juce::String (session.loopStartBeat(), 2) + "~" + juce::String (session.loopEndBeat(), 2) + ")");
+                main->showPanel (MainComponent::Panel::editor);
+                pump (200);
+                page.sigRemoveButtonForTest (1).triggerClick();
+                pump (80);
+                check (page.sigRowCountForTest() == 1 && session.timeSignatures().size() == 1, "and the change can be removed again");
+                session.setLoopRange (4.0, 12.0);
                 session.seek (0.0);
             }
 

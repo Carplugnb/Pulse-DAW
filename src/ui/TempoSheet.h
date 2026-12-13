@@ -5,8 +5,8 @@
 
 namespace pd
 {
-/** 템포·조 (글로벌 트랙): 곡 처음 템포, 곡 중간의 템포 변화 목록, 프로젝트 조.
-    손가락으로 고치기 쉽게 줄마다 "몇 마디부터 · 몇 BPM" 스테퍼로 둔다. 마디 선에만 놓인다. */
+/** 템포 · 박자 · 조 (글로벌 트랙): 곡 처음 템포와 곡 중간의 템포 변화, 곡 처음 박자표와 박자 변화, 프로젝트 조.
+    손가락으로 고치기 쉽게 줄마다 "몇 마디부터 · 값" 스테퍼로 둔다. 모두 마디 선에만 놓인다. */
 class TempoPage : public juce::Component, public ui::SheetContent
 {
 public:
@@ -21,21 +21,46 @@ public:
         ui::style (add_, ui::Variant::primary);
         add_.onClick = [this]
         {
-            // 재생 위치의 마디에. 이미 그 마디에 있으면 그다음 빈 마디에 넣는다
-            auto beat = session_.floorToBar (session_.positionBeats() + session_.beatsPerBar() * 0.5);
-            const auto taken = [this] (double b)
+            // 재생 위치에 가까운 마디 선에. 이미 그 마디에 있으면 그다음 빈 마디에 넣는다
+            const auto bars = session_.barMap();
+            auto bar = bars.barAt (bars.roundToBar (session_.positionBeats()) + 1.0e-6);
+            const auto taken = [&] (int b)
             {
                 for (const auto& p : session_.tempoPoints())
-                    if (std::abs (p.beat - b) < 1.0e-6)
+                    if (std::abs (p.beat - bars.barStart (b)) < 1.0e-6)
                         return true;
                 return false;
             };
-            while (taken (beat))
-                beat += session_.beatsPerBar();
+            while (taken (bar))
+                ++bar;
+            const auto beat = bars.barStart (bar);
             session_.addTempoPoint (beat, session_.bpmAt (beat));
             rebuild();
         };
         content_.addAndMakeVisible (add_);
+
+        ui::style (addSig_, ui::Variant::primary);
+        addSig_.onClick = [this]
+        {
+            // 재생 위치의 마디부터. 이미 그 마디에 박자 변화가 있으면 그다음 빈 마디에 넣는다
+            const auto bars = session_.barMap();
+            auto bar = juce::jmax (1, bars.barAt (juce::jmax (0.0, session_.positionBeats())));
+            const auto taken = [this] (int b)
+            {
+                for (const auto& sig : session_.timeSignatures())
+                    if (sig.bar == b)
+                        return true;
+                return false;
+            };
+            while (taken (bar))
+                ++bar;
+            // 새 변화는 지금 그 자리의 박자와 다른 것으로 시작한다 (4/4 → 3/4, 그 밖에는 4/4): 넣자마자 눈에 보이게
+            const auto& here = bars.segmentForBar (bar);
+            const auto fourFour = here.numerator == 4 && here.denominator == 4;
+            session_.addTimeSignature (bars.barStart (bar), fourFour ? 3 : 4, 4);
+            rebuild();
+        };
+        content_.addAndMakeVisible (addSig_);
 
         content_.addAndMakeVisible (keyRoot_);
         keyRoot_.onChange = [this] (int v) { session_.setKey (v, session_.keyIsMinor()); refreshKey(); };
@@ -45,7 +70,7 @@ public:
         rebuild();
     }
 
-    int preferredHeight (int) override { return contentHeight() ; }
+    int preferredHeight (int) override { return contentHeight(); }
 
     void resized() override
     {
@@ -58,6 +83,12 @@ public:
     juce::TextButton& addButton() { return add_; }
     ui::Stepper& bpmStepperForTest (int row) { return *rows_[(size_t) row]->bpm; }
     juce::TextButton& removeButtonForTest (int row) { return rows_[(size_t) row]->remove; }
+    int sigRowCountForTest() const { return (int) sigRows_.size(); }
+    juce::TextButton& addSigButton() { return addSig_; }
+    ui::Stepper& numeratorStepperForTest (int row) { return sigRows_[(size_t) row]->numerator; }
+    juce::TextButton& denominatorButtonForTest (int row) { return sigRows_[(size_t) row]->denominator; }
+    ui::Stepper& sigBarStepperForTest (int row) { return sigRows_[(size_t) row]->bar; }
+    juce::TextButton& sigRemoveButtonForTest (int row) { return sigRows_[(size_t) row]->remove; }
 
 private:
     struct Row
@@ -69,6 +100,15 @@ private:
         juce::Label first;
     };
 
+    struct SigRow
+    {
+        SigRow() : bar (2, 9999, [] (int v) { return juce::String (v) + juce::String::fromUTF8 (" 마디부터"); }),
+                   numerator (1, 32, [] (int v) { return juce::String (v); }) {}
+        ui::Stepper bar, numerator;
+        juce::TextButton denominator, remove { juce::String::fromUTF8 ("지우기") };
+        juce::Label first;
+    };
+
     struct Content : juce::Component
     {
         void paint (juce::Graphics& g) override
@@ -76,14 +116,20 @@ private:
             g.setColour (theme::primary);
             g.setFont (theme::font (theme::type::label, true));
             g.drawText (juce::String::fromUTF8 ("템포"), 16, 4, getWidth() - 32, 24, juce::Justification::bottomLeft);
+            g.drawText (juce::String::fromUTF8 ("박자"), 16, sigTitleY, getWidth() - 32, 24, juce::Justification::bottomLeft);
             g.drawText (juce::String::fromUTF8 ("조"), 16, keyTitleY, getWidth() - 32, 24, juce::Justification::bottomLeft);
         }
-        int keyTitleY = 0;
+        int sigTitleY = 0, keyTitleY = 0;
     };
 
     static constexpr int rowH = 52;
 
-    int contentHeight() const { return 32 + (int) rows_.size() * rowH + rowH + 8 + 28 + rowH + 16; }
+    int contentHeight() const
+    {
+        return 32 + (int) rows_.size() * rowH + rowH + 8      // 템포
+               + 28 + (int) sigRows_.size() * rowH + rowH + 8 // 박자
+               + 28 + rowH + 16;                              // 조
+    }
 
     void refreshKey()
     {
@@ -91,16 +137,28 @@ private:
         keyMode_.setButtonText (juce::String::fromUTF8 (session_.keyIsMinor() ? "단조" : "장조"));
     }
 
+    /** 눌린 버튼이 그 줄과 함께 없어질 때는 다음 틱에 다시 만든다. */
+    void later (std::function<void (TempoPage&)> fn)
+    {
+        juce::Component::SafePointer<TempoPage> safe (this);
+        juce::MessageManager::callAsync ([safe, fn = std::move (fn)]
+        {
+            if (safe != nullptr)
+                fn (*safe);
+        });
+    }
+
     void rebuild()
     {
+        const auto bars = session_.barMap();
+
         rows_.clear();
         const auto points = session_.tempoPoints();
         for (int i = 0; i < (int) points.size(); ++i)
         {
             auto row = std::make_unique<Row>();
             auto* r = row.get();
-            const auto bar = (int) std::round (points[(size_t) i].beat / session_.beatsPerBar()) + 1;
-            r->bar.setValue (bar);
+            r->bar.setValue (bars.barAt (points[(size_t) i].beat + 1.0e-6) + 1);
             r->bpm->setValue (juce::roundToInt (points[(size_t) i].bpm));
             r->bpm->onChange = [this, i] (int v)
             {
@@ -122,24 +180,20 @@ private:
                 {
                     const auto now = session_.tempoPoints();
                     if (i < (int) now.size())
-                        session_.setTempoPoint (i, (v - 1) * session_.beatsPerBar(), now[(size_t) i].bpm);
+                        session_.setTempoPoint (i, session_.barStartBeat (v - 1), now[(size_t) i].bpm);
                     // 앞뒤 변화에 막혀 못 간 경우 실제 자리로 되돌려 보여 준다
                     const auto after = session_.tempoPoints();
                     if (i < (int) after.size())
-                        rows_[(size_t) i]->bar.setValue ((int) std::round (after[(size_t) i].beat / session_.beatsPerBar()) + 1);
+                        rows_[(size_t) i]->bar.setValue (session_.barIndexAt (after[(size_t) i].beat + 1.0e-6) + 1);
                 };
                 content_.addAndMakeVisible (r->bar);
                 ui::style (r->remove, ui::Variant::ghost);
                 r->remove.onClick = [this, i]
                 {
-                    // 눌린 버튼이 이 줄과 함께 없어지므로 다음 틱에 다시 만든다
-                    juce::Component::SafePointer<TempoPage> safe (this);
-                    juce::MessageManager::callAsync ([safe, i]
+                    later ([i] (TempoPage& page)
                     {
-                        if (safe == nullptr)
-                            return;
-                        safe->session_.removeTempoPoint (i);
-                        safe->rebuild();
+                        page.session_.removeTempoPoint (i);
+                        page.rebuild();
                     });
                 };
                 content_.addAndMakeVisible (r->remove);
@@ -147,10 +201,89 @@ private:
             rows_.push_back (std::move (row));
         }
         add_.setButtonText (juce::String::fromUTF8 ("+ 재생 위치에 템포 변화 추가"));
+
+        // 박자: 곡 처음의 박자표 + 박자 변화들
+        sigRows_.clear();
+        const auto sigs = session_.timeSignatures();
+        for (int i = 0; i < (int) sigs.size(); ++i)
+        {
+            auto row = std::make_unique<SigRow>();
+            auto* r = row.get();
+            r->numerator.setValue (sigs[(size_t) i].numerator);
+            r->numerator.onChange = [this, i] (int v)
+            {
+                const auto now = session_.timeSignatures();
+                if (i < (int) now.size())
+                    session_.setTimeSignatureAt (i, v, now[(size_t) i].denominator);
+                refreshTempoBars();
+            };
+            content_.addAndMakeVisible (r->numerator);
+
+            ui::style (r->denominator, ui::Variant::secondary);
+            r->denominator.setButtonText ("/ " + juce::String (sigs[(size_t) i].denominator));
+            r->denominator.setTooltip (juce::String::fromUTF8 ("박의 단위: 2분 · 4분 · 8분 · 16분음표"));
+            r->denominator.onClick = [this, i]
+            {
+                const auto now = session_.timeSignatures();
+                if (i >= (int) now.size())
+                    return;
+                const auto d = now[(size_t) i].denominator;
+                const auto next = d == 2 ? 4 : d == 4 ? 8 : d == 8 ? 16 : 2;
+                session_.setTimeSignatureAt (i, now[(size_t) i].numerator, next);
+                sigRows_[(size_t) i]->denominator.setButtonText ("/ " + juce::String (next));
+                refreshTempoBars();
+            };
+            content_.addAndMakeVisible (r->denominator);
+
+            if (i == 0)
+            {
+                r->first.setText (juce::String::fromUTF8 ("곡 처음"), juce::dontSendNotification);
+                r->first.setFont (theme::font (theme::type::body));
+                r->first.setColour (juce::Label::textColourId, theme::text);
+                content_.addAndMakeVisible (r->first);
+            }
+            else
+            {
+                r->bar.setValue (sigs[(size_t) i].bar + 1);
+                r->bar.onChange = [this, i] (int v)
+                {
+                    const auto moved = session_.moveTimeSignature (i, v - 1);
+                    // 다른 변화를 넘어가 순서가 바뀌면 줄을 다시 만든다. 그 마디에 이미 다른 변화가 있어 못 갔으면 실제 자리를 보여 준다
+                    if (moved != i)
+                        return later ([] (TempoPage& page) { page.rebuild(); });
+                    const auto after = session_.timeSignatures();
+                    if (i < (int) after.size())
+                        sigRows_[(size_t) i]->bar.setValue (after[(size_t) i].bar + 1);
+                    refreshTempoBars();
+                };
+                content_.addAndMakeVisible (r->bar);
+                ui::style (r->remove, ui::Variant::ghost);
+                r->remove.onClick = [this, i]
+                {
+                    later ([i] (TempoPage& page)
+                    {
+                        page.session_.removeTimeSignature (i);
+                        page.rebuild();
+                    });
+                };
+                content_.addAndMakeVisible (r->remove);
+            }
+            sigRows_.push_back (std::move (row));
+        }
+        addSig_.setButtonText (juce::String::fromUTF8 ("+ 재생 위치의 마디부터 박자 변화 추가"));
+
         refreshKey();
         layout();
         if (auto* p = getParentComponent())
             p->resized();
+    }
+
+    /** 박자가 바뀌면 마디 번호가 달라진다: 템포 줄의 "몇 마디부터"를 다시 읽는다 (템포 변화의 박 자리는 그대로다). */
+    void refreshTempoBars()
+    {
+        const auto points = session_.tempoPoints();
+        for (size_t i = 0; i < rows_.size() && i < points.size(); ++i)
+            rows_[i]->bar.setValue (session_.barIndexAt (points[i].beat + 1.0e-6) + 1);
     }
 
     void layout()
@@ -171,6 +304,25 @@ private:
         }
         add_.setBounds (juce::Rectangle<int> (16, y, w - 32, rowH).reduced (0, 6));
         y += rowH + 8;
+
+        content_.sigTitleY = y;
+        y += 28;
+        for (auto& r : sigRows_)
+        {
+            auto area = juce::Rectangle<int> (16, y, w - 32, rowH).reduced (0, 6);
+            r->remove.setBounds (area.removeFromRight (72));
+            area.removeFromRight (8);
+            r->denominator.setBounds (area.removeFromRight (64));
+            area.removeFromRight (6);
+            r->numerator.setBounds (area.removeFromRight (juce::jmin (130, area.getWidth() / 2)));
+            area.removeFromRight (8);
+            r->bar.setBounds (area);
+            r->first.setBounds (area);
+            y += rowH;
+        }
+        addSig_.setBounds (juce::Rectangle<int> (16, y, w - 32, rowH).reduced (0, 6));
+        y += rowH + 8;
+
         content_.keyTitleY = y;
         y += 28;
         auto key = juce::Rectangle<int> (16, y, w - 32, rowH).reduced (0, 6);
@@ -184,7 +336,8 @@ private:
     juce::Viewport view_;
     Content content_;
     std::vector<std::unique_ptr<Row>> rows_;
-    juce::TextButton add_, keyMode_;
+    std::vector<std::unique_ptr<SigRow>> sigRows_;
+    juce::TextButton add_, addSig_, keyMode_;
     ui::Stepper keyRoot_ { 0, 11, [] (int v)
     {
         static const char* const names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };

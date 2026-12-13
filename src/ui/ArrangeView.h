@@ -315,8 +315,8 @@ private:
     {
         if (! snapOn_)
             return 1.0 / 64.0;
-        // "Bar"(4.0)와 자동의 마디 칸은 박자표를 따른다
-        const auto bar = session_.beatsPerBar();
+        // "Bar"(4.0)와 자동의 마디 칸은 박자표를 따른다 (박자 변화가 있는 곡은 화면 왼쪽 끝의 박자로)
+        const auto bar = session_.beatsPerBarAt (scrollBeats_);
         if (snap_ >= 4.0)
             return bar;
         return snap_ > 0.0 ? snap_ : (pixelsPerBeat_ >= 16.0 ? 1.0 : bar);

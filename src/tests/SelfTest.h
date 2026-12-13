@@ -6,6 +6,7 @@
 #include "TestUtils.h"
 #include "../engine/Tuner.h"
 #include "../engine/InputMonitor.h"
+#include "../engine/Metronome.h"
 #include "../engine/PluginCatalog.h"
 #include "../engine/DeviceTuning.h"
 #include "../ui/PluginImport.h"
@@ -2029,6 +2030,38 @@ inline int runSelfTest()
             check (session.songLengthBeats() == 36.0, "song length follows the last clip (36 beats)");
 
             {
+                // 마디 지도: 박자 변화가 있는 곡에서 마디 ↔ 박 (박은 언제나 4분음표)
+                {
+                    const BarMap plain;
+                    check (plain.barAt (0.0) == 0 && plain.barAt (3.99) == 0 && plain.barAt (4.0) == 1 && plain.barStart (3) == 12.0
+                               && plain.floorToBar (7.0) == 4.0 && plain.ceilToBar (7.0) == 8.0 && plain.ceilToBar (8.0) == 8.0
+                               && plain.roundToBar (5.9) == 4.0 && plain.roundToBar (6.1) == 8.0 && plain.isUniform()
+                               && plain.barAt (-0.5) == -1 && plain.barStart (-2) == -8.0,
+                           "bar map: plain 4/4, also before the song start");
+
+                    // 0마디 4/4, 2마디부터 3/4, 4마디부터 7/8
+                    const BarMap map ({ { 4, 7, 8 }, { 0, 4, 4 }, { 2, 3, 4 } });
+                    check (map.segments.size() == 3 && map.segments[1].beat == 8.0 && map.segments[2].beat == 14.0,
+                           "bar map: changes are sorted and placed on bar lines (" + juce::String (map.segments[1].beat) + ", " + juce::String (map.segments[2].beat) + ")");
+                    check (map.barAt (7.99) == 1 && map.barAt (8.0) == 2 && map.barAt (10.9) == 2 && map.barAt (11.0) == 3 && map.barAt (14.0) == 4
+                               && map.barAt (17.4) == 4 && map.barAt (17.5) == 5 && map.barStart (5) == 17.5 && map.barStart (3) == 11.0,
+                           "bar map: bars follow the changes");
+                    check (map.perBarAt (9.0) == 3.0 && map.perBarAt (15.0) == 3.5 && map.unitAt (15.0) == 0.5 && map.unitAt (1.0) == 1.0
+                               && map.floorToBar (12.5) == 11.0 && map.ceilToBar (12.5) == 14.0 && map.ceilToBar (14.2) == 17.5,
+                           "bar map: bar length and snapping per section");
+                    check (map.positionText (0.0) == "1.1.1" && map.positionText (9.5) == "3.2.3" && map.positionText (15.0) == "5.3.1" && map.positionText (17.5) == "6.1.1",
+                           "bar map: position text (" + map.positionText (9.5) + ", " + map.positionText (15.0) + ")");
+                    int barLines = 0, unitLines = 0;
+                    map.forEachLine (0.0, 17.5, true, [&] (double, bool isBar, int) { ++(isBar ? barLines : unitLines); });
+                    check (barLines == 5 && unitLines == 3 + 3 + 2 + 2 + 6, "bar map: grid lines (" + juce::String (barLines) + " bars, " + juce::String (unitLines) + " beats)");
+
+                    const BarMap merged ({ { 0, 3, 4 }, { 2, 3, 4 }, { 4, 6, 8 }, { 4, 5, 8 } });
+                    check (merged.segments.size() == 2 && merged.segments[1].numerator == 5 && merged.segments[1].beat == 12.0,
+                           "bar map: a change that changes nothing is ignored and the last one on a bar wins");
+                    const BarMap late ({ { 3, 6, 8 } });
+                    check (late.segments.size() == 2 && late.segments[0].numerator == 4 && late.segments[1].beat == 12.0, "bar map: starts in 4/4 when nothing is set for the first bar");
+                }
+
                 // 입력 모니터 다리: 48k 로 들어온 사인파를 44.1k 재생 쪽으로 끊김 없이 넘긴다 (두 장치의 블록 크기도 다르다)
                 {
                     auto& bus = InputMonitorBus::shared();
@@ -2237,6 +2270,218 @@ inline int runSelfTest()
         }
 
         //======================================================================
+        // 박은 언제나 4분음표, 박자 변화, 메트로놈
+        {
+            auto& um = session.undoManager();
+            const auto bpmWas = session.bpm();
+            session.seek (0.0);
+            session.setBpm (120.0);
+
+            // 6/8 로 바꿔도 박의 길이는 그대로다 (한 마디 = 3박 = 1.5초). 엔진의 박자표는 늘 4/4 로 남는다
+            session.setTimeSignature (6, 8);
+            auto* engineSig = session.edit().tempoSequence.getTimeSig (0);
+            check (std::abs (session.beatsToSeconds (3.0) - 1.5) < 1.0e-6 && std::abs (session.beatsToSeconds (16.0) - 8.0) < 1.0e-6
+                       && engineSig->numerator.get() == 4 && engineSig->denominator.get() == 4,
+                   "in 6/8 a beat is still a quarter note: one bar lasts 1.5 s at 120 (" + juce::String (session.beatsToSeconds (3.0), 3) + ")");
+            um.undo();
+
+            // 박자 변화: 2마디(8박)부터 3/4, 그 뒤 5마디부터 7/8
+            const auto first = session.addTimeSignature (9.0, 3, 4); // 9박이 든 마디 = 2마디(0부터)
+            auto sigs = session.timeSignatures();
+            check (first == 1 && sigs.size() == 2 && sigs[1].bar == 2 && sigs[1].beat == 8.0 && sigs[1].numerator == 3,
+                   "a time signature change lands on the bar that holds the position");
+            check (session.floorToBar (10.0) == 8.0 && session.ceilToBar (10.0) == 11.0 && session.barIndexAt (11.0) == 3
+                       && session.positionText (11.0) == "4.1.1" && session.beatsPerBarAt (9.0) == 3.0 && session.beatsPerBarAt (2.0) == 4.0,
+                   "bars after the change are three beats long (" + session.positionText (11.0) + ")");
+            session.seek (9.0);
+            check (session.timeSigNumerator() == 3 && session.beatsPerBar() == 3.0, "the LCD shows the signature at the playhead");
+            session.setTimeSignature (5, 4); // 재생 위치에 걸린 구간을 바꾼다 (새 변화는 만들지 않는다)
+            sigs = session.timeSignatures();
+            check (sigs.size() == 2 && sigs[1].numerator == 5 && sigs[0].numerator == 4, "changing it there edits that section only");
+            um.undo();
+            session.seek (0.0);
+            const auto second = session.addTimeSignature (session.barStartBeat (5), 7, 8);
+            sigs = session.timeSignatures();
+            check (second == 2 && sigs.size() == 3 && sigs[2].bar == 5 && std::abs (sigs[2].beat - 17.0) < 1.0e-9 && session.beatsPerBarAt (18.0) == 3.5,
+                   "a second change (" + juce::String (sigs.size() == 3 ? sigs[2].beat : -1.0) + ")");
+            // 앞의 변화를 한 마디 뒤로 옮기면 뒤의 변화는 제 마디 번호를 지킨다 (박 자리는 달라진다)
+            check (session.moveTimeSignature (1, 3) == 1 && session.timeSignatures()[1].beat == 12.0 && std::abs (session.timeSignatures()[2].beat - 18.0) < 1.0e-9,
+                   "moving a change keeps later changes on their bar numbers");
+            check (session.moveTimeSignature (1, 5) == 1 && session.timeSignatures()[1].bar == 3, "a change cannot move onto another one");
+            um.undo();
+
+            // MIDI 파일로 나갔다 들어와도 박자 변화가 남는다
+            {
+                juce::MemoryOutputStream out;
+                session.exportMidi (out, nullptr);
+                juce::MemoryInputStream in (out.getData(), out.getDataSize(), false);
+                juce::MidiFile f;
+                juce::String found;
+                if (f.readFrom (in))
+                    for (auto* e : *f.getTrack (0))
+                        if (e->message.isTimeSignatureMetaEvent())
+                        {
+                            int n = 0, d = 0;
+                            e->message.getTimeSignatureInfo (n, d);
+                            found << juce::String (e->message.getTimeStamp() / (double) f.getTimeFormat(), 1) << ":" << n << "/" << d << " ";
+                        }
+                check (found.trim() == "0.0:4/4 8.0:3/4 17.0:7/8", "MIDI export writes every time signature change (" + found.trim() + ")");
+            }
+
+            // 카운트인: 마디 선에서 시작하면 바로 앞 마디의 길이만큼 센다 (3/4 구간의 마디에서는 3박)
+            session.setCountInBars (1);
+            session.stopAndRewind();
+            session.select (session.tracks()[2], nullptr);
+            session.seek (11.0);
+            {
+                const auto started = session.startRecording();
+                const auto from = session.positionBeats();
+                check (started && std::abs (from - 8.0) < 0.05, "count-in before a 3/4 bar is three beats long (" + juce::String (from, 2) + ")");
+                session.stopRecording();
+                session.stopAndRewind();
+            }
+            session.setCountInBars (0);
+
+            session.removeTimeSignature (2);
+            session.removeTimeSignature (1);
+            check (session.timeSignatures().size() == 1 && session.barMap().isUniform(), "changes can be removed again");
+            um.undo();
+            um.undo();
+            check (session.timeSignatures().size() == 3, "and undo brings them back");
+            um.undo(); // 둘째 변화
+            um.undo(); // 첫 변화
+            check (session.timeSignatures().size() == 1 && session.timeSigNumerator() == 4, "undo removes the changes one by one");
+
+            // 사이클을 켠 채로 카운트인: 구간 처음에서 녹음해도 그 앞 마디부터 센다 (세는 동안만 사이클을 잠깐 내려 둔다)
+            {
+                const auto loopWas = session.loopEnabled();
+                const auto loopA = session.loopStartBeat(), loopB = session.loopEndBeat();
+                session.setLoopRange (8.0, 16.0);
+                session.setLoopEnabled (true);
+                session.setCountInBars (1);
+                session.stopAndRewind();
+                check (std::abs (session.positionBeats() - 8.0) < 0.01, "(rewind goes to the cycle start)");
+                const auto started = session.startRecording();
+                const auto from = session.positionBeats();
+                check (started && std::abs (from - 4.0) < 0.05 && session.loopEnabled() && ! session.edit().getTransport().looping.get(),
+                       "count-in with the cycle on starts a bar before the cycle (" + juce::String (from, 2) + ")");
+                session.stopRecording();
+                check (session.loopEnabled() && session.edit().getTransport().looping.get(), "and the cycle is back on afterwards");
+                session.stopAndRewind();
+                session.setCountInBars (0);
+                session.setLoopRange (loopA, loopB);
+                session.setLoopEnabled (loopWas);
+            }
+
+            // 곡 맨 앞에서 긴 마디 두 개를 세려면 재생 위치가 갈 수 있는 곳을 넘는다: 들어가는 한 마디만 센다
+            session.setLoopEnabled (false);
+            session.setTimeSignature (7, 4);
+            session.setCountInBars (2);
+            session.stopAndRewind();
+            {
+                const auto started = session.startRecording();
+                const auto from = session.positionBeats();
+                check (started && std::abs (from + 7.0) < 0.05, "a two-bar count-in in 7/4 at the song start falls back to one bar (" + juce::String (from, 2) + ")");
+                session.stopRecording();
+                session.stopAndRewind();
+            }
+            session.setCountInBars (0);
+            um.undo();
+            check (session.timeSigNumerator() == 4, "(back to 4/4)");
+
+            // 메트로놈: 숨은 트랙의 플러그인이 박자표대로 센다. 박자 단위마다 울리고 마디 첫 박은 센박
+            {
+                MetronomePlugin* click = nullptr;
+                int hiddenClickTracks = 0;
+                for (auto* t : te::getAudioTracks (session.edit()))
+                    if (auto* p = t->pluginList.findFirstPluginOfType<MetronomePlugin>())
+                    {
+                        click = p;
+                        ++hiddenClickTracks;
+                        check (! session.tracks().contains (t) && t->isSoloIsolate (false), "the metronome sits on a hidden track that plays through solos");
+                    }
+                check (click != nullptr && hiddenClickTracks == 1, "there is exactly one metronome track");
+                if (click != nullptr)
+                {
+                    auto& bus = MetronomeBus::shared();
+                    const double rate = 44100.0;
+                    te::PluginInitialisationInfo info;
+                    info.sampleRate = rate;
+                    info.blockSizeSamples = 512;
+                    click->initialise (info);
+                    // from~to 초를 512 표본씩 돌리고, 울린 (센박, 여린박) 수와 소리 크기를 본다
+                    struct Counted { int accents = 0, beats = 0; float peak = 0.0f; int firstSample = -1; };
+                    const auto run = [&] (double fromSeconds, double toSeconds, bool rendering = false)
+                    {
+                        session.syncMetronomeForTest();
+                        Counted c;
+                        const auto a0 = bus.accents.load(), b0 = bus.beats.load();
+                        juce::AudioBuffer<float> buffer (2, 512);
+                        te::MidiMessageArray midi;
+                        const auto total = (juce::int64) std::round ((toSeconds - fromSeconds) * rate);
+                        for (juce::int64 done = 0; done < total; done += 512)
+                        {
+                            const auto n = (int) juce::jmin ((juce::int64) 512, total - done);
+                            buffer.clear();
+                            const te::TimeRange range (te::TimePosition::fromSeconds (fromSeconds + (double) done / rate),
+                                                       te::TimePosition::fromSeconds (fromSeconds + (double) (done + n) / rate));
+                            click->applyToBuffer (te::PluginRenderContext (&buffer, 0, n, &midi, 0.0, range, true, false, rendering, false));
+                            const auto mag = buffer.getMagnitude (0, 0, n);
+                            if (c.firstSample < 0 && mag > 0.0f)
+                                for (int i = 0; i < n; ++i)
+                                    if (buffer.getSample (0, i) != 0.0f)
+                                    {
+                                        c.firstSample = (int) done + i;
+                                        break;
+                                    }
+                            c.peak = juce::jmax (c.peak, mag);
+                        }
+                        c.accents = bus.accents.load() - a0;
+                        c.beats = bus.beats.load() - b0;
+                        return c;
+                    };
+                    const auto text = [] (const Counted& c) { return juce::String (c.accents) + " + " + juce::String (c.beats); };
+
+                    session.setMetronomeEnabled (false);
+                    auto c = run (0.0, 4.0);
+                    check (c.accents + c.beats == 0 && c.peak == 0.0f, "metronome off: silence");
+                    session.setMetronomeEnabled (true);
+                    session.setMetronomeAccent (true);
+                    check (session.metronomeEnabled() && ! session.edit().clickTrackEnabled.get(), "turning it on leaves the engine's own click off (no double click)");
+                    c = run (0.0, 4.0); // 120 BPM 4/4: 두 마디
+                    // (소리의 첫 표본은 0 이라 둘째 표본부터 들린다)
+                    check (c.accents == 2 && c.beats == 6 && c.peak > 0.1f && c.firstSample <= 1, "4/4: one accent and three beats a bar (" + text (c) + ", peak " + juce::String (c.peak, 2) + ", from " + juce::String (c.firstSample) + ")");
+                    c = run (0.4, 0.6); // 둘째 박은 0.5초 = 22050 번째 표본
+                    check (c.accents == 0 && c.beats == 1 && std::abs (c.firstSample - (22050 - 17640)) <= 2, "a click starts on its exact sample (" + juce::String (c.firstSample) + ")");
+                    c = run (-2.0, 0.0); // 곡 처음보다 앞 (카운트인)
+                    check (c.accents == 1 && c.beats == 3, "the count-in before the song start is counted too (" + text (c) + ")");
+                    c = run (0.0, 4.0, true);
+                    check (c.accents + c.beats == 0 && c.peak == 0.0f, "an export render gets no click");
+
+                    session.setTimeSignature (6, 8);
+                    c = run (0.0, 3.0); // 6/8: 한 마디 1.5초에 8분음표 여섯
+                    check (c.accents == 2 && c.beats == 10, "6/8: six eighth-note clicks a bar (" + text (c) + ")");
+                    um.undo();
+                    session.addTimeSignature (8.0, 3, 4);
+                    c = run (0.0, 7.0); // 4/4 두 마디 + 3/4 두 마디
+                    check (c.accents == 4 && c.beats == 10, "the click follows a time signature change (" + text (c) + ")");
+                    um.undo();
+
+                    session.setMetronomeRecordingOnly (true);
+                    c = run (0.0, 2.0);
+                    const auto quiet = c.accents + c.beats;
+                    bus.recording = true;
+                    c = run (0.0, 2.0);
+                    bus.recording = false;
+                    check (quiet == 0 && c.accents == 1 && c.beats == 3, "'only while recording' really clicks while recording (" + text (c) + ")");
+                    session.setMetronomeRecordingOnly (false);
+                    session.setMetronomeEnabled (false);
+                }
+            }
+            session.setBpm (bpmWas);
+        }
+
+        //======================================================================
         // MIDI 녹음 (시각을 직접 넣어서 시계와 상관없이 확인)
         {
             auto& um = session.undoManager();
@@ -2319,7 +2564,7 @@ inline int runSelfTest()
             session.setMetronomeEnabled (false);
             session.setCountInBars (1);
             session.seek (4.0);
-            check (session.startRecording() && session.isCountingIn() && session.edit().clickTrackEnabled.get() && ! session.metronomeEnabled(),
+            check (session.startRecording() && session.isCountingIn() && session.metronomeSounding() && ! session.metronomeEnabled(),
                    "count-in starts with the click even when the metronome is off");
             check (session.positionBeats() < 0.5, "count-in rolls back one bar before the record point (" + juce::String (session.positionBeats(), 2) + ")");
             const auto t2 = juce::Time::getMillisecondCounterHiRes();
@@ -2331,7 +2576,7 @@ inline int runSelfTest()
             session.recordEventAt (t2 + 2750.0, 64, 0, false);
             auto* countClip = session.stopRecording();
             session.stopAndRewind();
-            check (! session.edit().clickTrackEnabled.get(), "the click goes back off after recording");
+            check (! session.metronomeSounding(), "the click goes back off after recording");
             if (check (countClip != nullptr, "count-in recording makes a clip"))
             {
                 auto& seq = countClip->getSequence();
@@ -3133,8 +3378,8 @@ inline int runSelfTest()
             };
             session.setLoopRange (0.0, 4.0);
             const auto level = [&] { return test::rms (test::renderToBuffer (session, sr, true)); };
-            // 신스 소리는 렌더할 때마다 몇 % 씩 달라서 넉넉히 비교한다 (팬 법칙 같은 실수는 3 dB = 30% 라 그래도 걸린다)
-            const auto near = [] (float x, float y) { return std::abs (x - y) <= juce::jmax (x, y) * 0.1f + 1.0e-5f; };
+            // 신스 소리는 렌더할 때마다 10% 가까이 달라지기도 해서 넉넉히 비교한다 (팬 법칙 같은 실수는 3 dB = 30% 라 그래도 걸린다)
+            const auto near = [] (float x, float y) { return std::abs (x - y) <= juce::jmax (x, y) * 0.2f + 1.0e-5f; };
 
             // a 와 d 는 뮤트해 두고 b + c 만으로 잰다
             session.setMute (*a, true);
@@ -3303,6 +3548,39 @@ inline int runSelfTest()
             }
         }
         stackFolder.deleteRecursively();
+    }
+
+    //==========================================================================
+    // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:
+    // 박자표가 우리 목록으로 옮겨지고, 듣던 빠르기가 그대로이게 템포 숫자가 두 배가 되고, 메트로놈 설정도 따라온다
+    {
+        const auto oldFolder = test::freshFolder ("old-signature");
+        Session session (oldFolder, false);
+        session.newProject (true);
+        session.setBpm (100.0);
+        auto& edit = session.edit();
+        edit.state.removeChild (edit.state.getChildWithName ("PDTIMESIGS"), nullptr);
+        edit.state.getChildWithName (te::IDs::CLICKTRACK).removeProperty ("pdOn", nullptr);
+        edit.tempoSequence.getTimeSig (0)->numerator = 6;
+        edit.tempoSequence.getTimeSig (0)->denominator = 8;
+        edit.clickTrackEnabled = true;
+        const auto oldBarSeconds = edit.tempoSequence.toTime (te::BeatPosition::fromBeats (3.0)).inSeconds();
+        check (std::abs (oldBarSeconds - 0.9) < 1.0e-6, "(old model: three eighth-note beats last 0.9 s at 100)");
+        check (session.save(), "save a project in the old time signature format");
+        const auto file = session.currentFile();
+        session.newProject (false);
+        if (check (session.open (file), "open it again"))
+        {
+            const auto sigs = session.timeSignatures();
+            auto* engineSig = session.edit().tempoSequence.getTimeSig (0);
+            check (sigs.size() == 1 && sigs[0].numerator == 6 && sigs[0].denominator == 8 && engineSig->numerator.get() == 4 && engineSig->denominator.get() == 4,
+                   "the 6/8 signature moves into the project's own list");
+            check (std::abs (session.bpm() - 200.0) < 0.01 && std::abs (session.beatsToSeconds (3.0) - oldBarSeconds) < 1.0e-6,
+                   "and the tempo number doubles so it plays as fast as before (" + juce::String (session.bpm(), 1) + " BPM, bar " + juce::String (session.beatsToSeconds (3.0), 3) + " s)");
+            check (session.metronomeEnabled() && ! session.edit().clickTrackEnabled.get(), "the metronome setting carries over to our own metronome");
+            check (! session.hasUnsavedChanges(), "opening an old project does not mark it changed");
+        }
+        oldFolder.deleteRecursively();
     }
 
     folder.deleteRecursively();

@@ -226,7 +226,9 @@ public:
         // 위 줄: 마디.박
         g.setColour (theme::textDim);
         g.setFont (theme::small (11.0f));
-        const auto perBar = juce::jmax (1, juce::roundToInt (session_.beatsPerBar() / stepBeats));
+        // 리전 안에서 세는 마디.박 (리전이 놓인 자리의 박자로)
+        auto* region = clip();
+        const auto perBar = juce::jmax (1, juce::roundToInt (session_.beatsPerBarAt (region != nullptr ? session_.clipStartBeat (*region) : 0.0) / stepBeats));
         for (int local = 0; local < per; local += 4)
         {
             const auto step = page_ * per + local;

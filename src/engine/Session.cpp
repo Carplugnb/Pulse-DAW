@@ -3,6 +3,7 @@
 #include "DeviceTuning.h"
 #include "Articulations.h"
 #include "InputMonitor.h"
+#include "Metronome.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 
@@ -209,6 +210,7 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
     // 앱 안에 넣은 오픈소스 악기 (Dexed 등)
     registerBuiltIns (engine_);
     engine_.getPluginManager().createBuiltInType<InputMonitorPlugin>(); // 입력 모니터링용 내부 플러그인
+    engine_.getPluginManager().createBuiltInType<MetronomePlugin>();    // 메트로놈 (숨은 트랙에 얹는다)
     // 다른 OS용 플러그인(Windows VST3 등)을 별도 프로세스로 띄우는 브리지
     bridge::registerFormat (engine_);
 
@@ -340,6 +342,7 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
 {
     if (recording_ && edit_ != nullptr)
         stopRecording(); // 지금 프로젝트에 남기고 바꾼다
+    resumeSuspendedLoop();
     if (edit_ != nullptr)
         finishAutomationWrites();
     gestureWatches_.clear(); // 옛 프로젝트의 플러그인을 붙잡고 있지 않게
@@ -360,7 +363,11 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
 
     edit_ = std::move (newEdit);
     file_ = file;
-    undoWatch_.onChange = [this] { repairStackRouting(); };
+    undoWatch_.onChange = [this]
+    {
+        repairStackRouting();
+        syncMetronome(); // 되돌리기로 박자표가 바뀌었을 수 있다
+    };
     edit_->getUndoManager().addChangeListener (&undoWatch_);
 
     auto& master = edit_->getMasterPluginList();
@@ -375,6 +382,13 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
             p->deleteFromParent();
         edit_->getUndoManager().clearUndoHistory();
     }
+
+    // 박자표를 우리 목록으로 옮기고(예전 프로젝트), 숨은 메트로놈 트랙을 둔다. 막 연 프로젝트라 되돌리기 기록에는 남기지 않는다
+    migrateTimeSignature();
+    ensureClickTrack();
+    edit_->getUndoManager().clearUndoHistory();
+    syncMetronome();
+    MetronomeBus::shared().recording = false;
 
     // 재생 위치는 곡 처음보다 (카운트인 박 수 + 0.5초)까지만 앞으로 갈 수 있다. 엔진 쪽 카운트인 설정이 "없음"이면
     // 곡 맨 앞에서 카운트인·펀치 프리롤을 시작할 자리가 없어서(0.5초 앞에서 시작해 버려서) 녹음이 밀려 놓인다.
@@ -696,7 +710,7 @@ namespace
     {
         const auto start = o.loopOnly ? s.loopStartBeat() : 0.0;
         const auto end = o.loopOnly ? s.loopEndBeat() : s.songLengthBeats();
-        const auto tail = o.tailSeconds >= 0.0 ? o.tailSeconds : (o.loopOnly ? 0.0 : s.beatsToSeconds (s.beatsPerBar()) - s.beatsToSeconds (0.0));
+        const auto tail = o.tailSeconds >= 0.0 ? o.tailSeconds : (o.loopOnly ? 0.0 : s.beatsToSeconds (s.beatsPerBarAt (0.0)) - s.beatsToSeconds (0.0));
         const te::TimeRange range (te::TimePosition::fromSeconds (s.beatsToSeconds (start)),
                                    te::TimePosition::fromSeconds (s.beatsToSeconds (end) + juce::jmax (0.0, tail)));
 
@@ -2026,7 +2040,7 @@ static bool isChannelPlugin (te::Plugin* p)
 {
     // 얼리기 지점(FreezePointPlugin)도 사용자에게 보이는 이펙트가 아니다
     return dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (p) != nullptr
-        || dynamic_cast<te::FreezePointPlugin*> (p) != nullptr
+        || dynamic_cast<te::FreezePointPlugin*> (p) != nullptr || dynamic_cast<MetronomePlugin*> (p) != nullptr
         || dynamic_cast<te::AuxSendPlugin*> (p) != nullptr || dynamic_cast<te::AuxReturnPlugin*> (p) != nullptr // 센드·리턴은 믹서가 다룬다
         || dynamic_cast<InputMonitorPlugin*> (p) != nullptr; // 입력 모니터는 트랙 헤더의 단추로 켜고 끈다
 }
@@ -2782,7 +2796,8 @@ double Session::songLengthBeats() const
         for (auto* c : t->getClips())
             end = juce::jmax (end, c->getEndBeat().inBeats());
 
-    return juce::jmax (4.0 * beatsPerBar(), ceilToBar (end));
+    const auto bars = barMap();
+    return juce::jmax (bars.barStart (4), bars.ceilToBar (end)); // 적어도 네 마디
 }
 
 //==============================================================================
@@ -2880,7 +2895,7 @@ static void changeTempoMap (Session& s, te::Edit& edit, Fn&& fn)
 
 int Session::addTempoPoint (double beat, double newBpm)
 {
-    beat = juce::jmax (0.0, floorToBar (beat + beatsPerBar() * 0.5));
+    beat = juce::jmax (0.0, barMap().roundToBar (beat));
     newBpm = juce::jlimit (20.0, 400.0, newBpm);
     auto& ts = edit_->tempoSequence;
     for (int i = 0; i < ts.getNumTempos(); ++i)
@@ -2911,9 +2926,12 @@ void Session::setTempoPoint (int index, double beat, double newBpm)
         return;
     }
     // 앞뒤 템포 변화를 넘어가지 않게, 마디 선에 맞춰
-    const auto lo = ts.getTempo (index - 1)->getStartBeat().inBeats() + beatsPerBar();
-    const auto hi = index + 1 < ts.getNumTempos() ? ts.getTempo (index + 1)->getStartBeat().inBeats() - beatsPerBar() : 1.0e9;
-    beat = juce::jlimit (lo, juce::jmax (lo, hi), floorToBar (beat + beatsPerBar() * 0.5));
+    // 앞뒤 템포 변화와 적어도 한 마디는 떨어지게, 마디 선에 맞춘다
+    const auto bars = barMap();
+    const auto lo = bars.barStart (bars.barAt (ts.getTempo (index - 1)->getStartBeat().inBeats()) + 1);
+    const auto hi = index + 1 < ts.getNumTempos() ? bars.barStart (bars.barAt (ts.getTempo (index + 1)->getStartBeat().inBeats() - 1.0e-6)) - 1.0e-6 : 1.0e9;
+    beat = juce::jlimit (lo, juce::jmax (lo, hi), bars.roundToBar (beat));
+    beat = bars.floorToBar (beat + 1.0e-6);
     newTransaction ("Tempo change");
     changeTempoMap (*this, *edit_, [&] { ts.getTempo (index)->set (te::BeatPosition::fromBeats (beat), newBpm, 1.0f, false); });
 }
@@ -2947,12 +2965,42 @@ juce::String Session::keyName() const
 
 bool Session::loopEnabled() const
 {
-    return edit_->getTransport().looping.get();
+    return edit_->getTransport().looping.get() || loopSuspended_;
 }
 
 void Session::setLoopEnabled (bool shouldLoop)
 {
+    if (loopSuspended_)
+    {
+        // 프리롤 동안 잠깐 꺼 둔 상태: 끄라고 하면 다시 켜지 않고, 켜라고 하면 프리롤이 끝날 때 켜진다
+        loopSuspended_ = shouldLoop;
+        return;
+    }
     edit_->getTransport().looping = shouldLoop;
+}
+
+void Session::suspendLoopForPreroll (double prerollMs)
+{
+    // 엔진은 사이클이 켜진 채로 구간 앞에서 재생을 시작하면 곧바로 구간 처음으로 뛴다 (세는 마디가 사라진다).
+    // 그래서 세는 동안만 사이클을 꺼 두었다가, 재생 위치가 구간 안에 들어온 뒤에 다시 켠다.
+    auto& transport = edit_->getTransport();
+    if (! transport.looping.get() || prerollMs <= 0.0)
+        return;
+    transport.looping = false;
+    loopSuspended_ = true;
+    const auto generation = ++loopResumeGeneration_;
+    juce::Timer::callAfterDelay ((int) prerollMs + 60, [this, generation]
+    {
+        if (generation == loopResumeGeneration_)
+            resumeSuspendedLoop();
+    });
+}
+
+void Session::resumeSuspendedLoop()
+{
+    ++loopResumeGeneration_;
+    if (std::exchange (loopSuspended_, false) && edit_ != nullptr)
+        edit_->getTransport().looping = true;
 }
 
 void Session::setLoopRange (double startBeat, double endBeat)
@@ -2973,15 +3021,24 @@ double Session::loopEndBeat() const
     return edit_->tempoSequence.toBeats (edit_->getTransport().getLoopRange().getEnd()).inBeats();
 }
 
+// 메트로놈을 켰는지는 프로젝트의 click 설정 옆에 우리 이름으로 적는다.
+// (엔진의 "active" 값을 켜면 엔진에 딸린 메트로놈이 같이 울리므로 그 값은 늘 꺼 둔다. ensureClickTrack 참고)
+static const juce::Identifier metronomeOnId { "pdOn" };
+
 bool Session::metronomeEnabled() const
 {
-    return edit_->clickTrackEnabled.get() && ! countInForcedClick_;
+    return (bool) edit_->state.getChildWithName (te::IDs::CLICKTRACK).getProperty (metronomeOnId, false);
 }
 
 void Session::setMetronomeEnabled (bool on)
 {
-    edit_->clickTrackEnabled = on;
-    countInForcedClick_ = false;
+    edit_->state.getOrCreateChildWithName (te::IDs::CLICKTRACK, nullptr).setProperty (metronomeOnId, on, nullptr);
+    MetronomeBus::shared().enabled = on;
+}
+
+bool Session::metronomeSounding() const
+{
+    return MetronomeBus::shared().enabled.load() || MetronomeBus::shared().forced.load();
 }
 
 float Session::metronomeVolume() const { return edit_->clickTrackGain.get(); }
@@ -2997,44 +3054,209 @@ bool Session::isCountingIn() const
 }
 
 //==============================================================================
-int Session::timeSigNumerator() const
+// 박자표.
+// 엔진(Tracktion)의 박자표는 늘 4/4 로 둔다: 엔진은 박자표의 분모에 따라 박 하나의 길이를 바꾸고(6/8 이면 박 = 8분음표)
+// 메트로놈도 박자표 하나만 알아서, 우리 화면의 약속(박 = 언제나 4분음표)과 어긋난다.
+// 진짜 박자표와 곡 중간의 박자 변화는 프로젝트 안의 우리 목록(PDTIMESIGS)에 마디 번호로 적어 둔다.
+static const juce::Identifier sigsId { "PDTIMESIGS" }, sigId { "SIG" }, sigBarId { "bar" }, sigNumId { "num" }, sigDenId { "den" };
+
+static int validDenominator (int d) { return d == 2 || d == 8 || d == 16 ? d : 4; }
+
+static std::vector<TimeSig> readTimeSigs (const juce::ValueTree& editState)
 {
-    return juce::jlimit (1, 32, edit_->tempoSequence.getTimeSig (0)->numerator.get());
+    std::vector<TimeSig> sigs;
+    for (const auto& c : editState.getChildWithName (sigsId))
+        if (c.hasType (sigId))
+            sigs.push_back ({ juce::jmax (0, (int) c[sigBarId]), juce::jlimit (1, 32, (int) c[sigNumId]), validDenominator ((int) c[sigDenId]) });
+    std::stable_sort (sigs.begin(), sigs.end(), [] (const TimeSig& x, const TimeSig& y) { return x.bar < y.bar; });
+    if (sigs.empty() || sigs.front().bar != 0)
+        sigs.insert (sigs.begin(), TimeSig {});
+    return sigs;
 }
 
-int Session::timeSigDenominator() const
+/** 저장된 목록에서 마디 순서로 index 번째인 항목 (0마디 항목이 저장돼 있지 않으면 index 0 은 없는 것으로 본다). */
+static juce::ValueTree storedTimeSig (const juce::ValueTree& editState, int index)
 {
-    const auto d = edit_->tempoSequence.getTimeSig (0)->denominator.get();
-    return d == 2 || d == 8 || d == 16 ? d : 4;
+    std::vector<juce::ValueTree> items;
+    for (const auto& c : editState.getChildWithName (sigsId))
+        if (c.hasType (sigId))
+            items.push_back (c);
+    std::stable_sort (items.begin(), items.end(), [] (const juce::ValueTree& x, const juce::ValueTree& y) { return (int) x[sigBarId] < (int) y[sigBarId]; });
+    if (items.empty() || (int) items.front()[sigBarId] != 0)
+        --index; // 목록 맨 앞의 4/4 는 저장된 것이 아니다
+    return juce::isPositiveAndBelow (index, (int) items.size()) ? items[(size_t) index] : juce::ValueTree();
 }
+
+BarMap Session::barMap() const { return BarMap (readTimeSigs (edit_->state)); }
+
+std::vector<Session::TimeSigChange> Session::timeSignatures() const
+{
+    const auto sigs = readTimeSigs (edit_->state);
+    const BarMap map (sigs);
+    std::vector<TimeSigChange> out;
+    for (const auto& sig : sigs)
+        out.push_back ({ sig.bar, map.barStart (sig.bar), sig.numerator, sig.denominator });
+    return out;
+}
+
+void Session::syncMetronome()
+{
+    if (edit_ != nullptr)
+        MetronomeBus::shared().setMap (barMap());
+}
+
+int Session::addTimeSignature (double atBeat, int numerator, int denominator)
+{
+    numerator = juce::jlimit (1, 32, numerator);
+    denominator = validDenominator (denominator);
+    const auto bar = juce::jmax (0, barMap().barAt (juce::jmax (0.0, atBeat)));
+
+    newTransaction ("Time Signature");
+    auto list = edit_->state.getOrCreateChildWithName (sigsId, &undoManager());
+    juce::ValueTree item;
+    for (const auto& c : list)
+        if (c.hasType (sigId) && (int) c[sigBarId] == bar)
+            item = c;
+    if (! item.isValid())
+    {
+        item = juce::ValueTree (sigId);
+        item.setProperty (sigBarId, bar, nullptr);
+        list.addChild (item, -1, &undoManager());
+    }
+    item.setProperty (sigNumId, numerator, &undoManager());
+    item.setProperty (sigDenId, denominator, &undoManager());
+
+    syncMetronome();
+    for (auto* l : listeners_.getListeners()) l->selectionChanged(); // 화면이 눈금을 다시 그리도록
+    const auto all = timeSignatures();
+    for (size_t i = 0; i < all.size(); ++i)
+        if (all[i].bar == bar)
+            return (int) i;
+    return 0;
+}
+
+void Session::setTimeSignatureAt (int index, int numerator, int denominator)
+{
+    const auto all = timeSignatures();
+    if (! juce::isPositiveAndBelow (index, (int) all.size()))
+        return;
+    numerator = juce::jlimit (1, 32, numerator);
+    denominator = validDenominator (denominator);
+    if (all[(size_t) index].numerator == numerator && all[(size_t) index].denominator == denominator)
+        return;
+    addTimeSignature (all[(size_t) index].beat, numerator, denominator); // 그 마디의 항목을 고친다 (0마디 항목이 없었으면 만든다)
+}
+
+int Session::moveTimeSignature (int index, int bar)
+{
+    bar = juce::jmax (1, bar);
+    auto item = index > 0 ? storedTimeSig (edit_->state, index) : juce::ValueTree();
+    if (! item.isValid() || (int) item[sigBarId] == bar)
+        return index;
+    for (const auto& other : timeSignatures())
+        if (other.bar == bar)
+            return index; // 그 마디에는 이미 다른 박자 변화가 있다
+
+    newTransaction ("Time Signature");
+    item.setProperty (sigBarId, bar, &undoManager());
+    syncMetronome();
+    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    const auto all = timeSignatures();
+    for (size_t i = 0; i < all.size(); ++i)
+        if (all[i].bar == bar)
+            return (int) i;
+    return index;
+}
+
+void Session::removeTimeSignature (int index)
+{
+    if (index <= 0)
+        return; // 곡 처음의 박자표는 지울 수 없다
+    auto item = storedTimeSig (edit_->state, index);
+    if (! item.isValid())
+        return;
+    newTransaction ("Time Signature");
+    item.getParent().removeChild (item, &undoManager());
+    syncMetronome();
+    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+}
+
+int Session::timeSigNumerator() const { return barMap().segmentAt (positionBeats()).numerator; }
+int Session::timeSigDenominator() const { return barMap().segmentAt (positionBeats()).denominator; }
 
 void Session::setTimeSignature (int numerator, int denominator)
 {
-    numerator = juce::jlimit (1, 32, numerator);
-    if (denominator != 2 && denominator != 8 && denominator != 16)
-        denominator = 4;
-    if (numerator == timeSigNumerator() && denominator == timeSigDenominator())
-        return;
-
-    const auto loopStart = loopStartBeat(), loopEnd = loopEndBeat();
-    undoManager().beginNewTransaction ("Time Signature");
-    auto* sig = edit_->tempoSequence.getTimeSig (0);
-    sig->numerator = numerator;
-    sig->denominator = denominator;
-    setLoopRange (loopStart, loopEnd);
-    for (auto* l : listeners_.getListeners()) l->selectionChanged(); // 화면이 눈금을 다시 그리도록
+    // 재생 위치에 걸려 있는 박자표 (그 마디나 그 앞에서 시작한 마지막 변화)
+    const auto all = timeSignatures();
+    const auto bar = barMap().barAt (juce::jmax (0.0, positionBeats()));
+    int index = 0;
+    for (size_t i = 0; i < all.size(); ++i)
+        if (all[i].bar <= bar)
+            index = (int) i;
+    setTimeSignatureAt (index, numerator, denominator);
 }
 
-juce::String Session::positionText (double beat) const
+void Session::migrateTimeSignature()
 {
-    beat = juce::jmax (0.0, beat);
-    const auto perBar = beatsPerBar(), unit = beatUnit();
-    const auto bar = (int) std::floor (beat / perBar + 1.0e-9);
-    const auto inBar = juce::jmax (0.0, beat - bar * perBar);
-    const auto beatIndex = juce::jmin ((int) std::floor (inBar / unit + 1.0e-9), timeSigNumerator() - 1);
-    const auto inBeat = juce::jmax (0.0, inBar - beatIndex * unit);
-    const auto div = juce::jlimit (0, 3, (int) std::floor (inBeat / (unit / 4.0) + 1.0e-9));
-    return juce::String (bar + 1) + "." + juce::String (beatIndex + 1) + "." + juce::String (div + 1);
+    auto* sig = edit_->tempoSequence.getTimeSig (0);
+    const auto n = sig->numerator.get(), d = validDenominator (sig->denominator.get());
+
+    if (! edit_->state.getChildWithName (sigsId).isValid())
+    {
+        // 이 목록이 없던 때의 프로젝트: 엔진의 박자표를 우리 목록의 첫 항목으로 옮긴다
+        juce::ValueTree list (sigsId), first (sigId);
+        first.setProperty (sigBarId, 0, nullptr);
+        first.setProperty (sigNumId, juce::jlimit (1, 32, n), nullptr);
+        first.setProperty (sigDenId, d, nullptr);
+        list.addChild (first, -1, nullptr);
+        edit_->state.addChild (list, -1, nullptr);
+
+        // 그때는 분모가 4 가 아니면 박 하나가 그 음표 길이였다 (6/8 → 박 = 8분음표, 그래서 두 배로 빨리 들렸다).
+        // 박을 4분음표로 통일하면서도 듣던 빠르기는 그대로이게 템포 숫자를 맞춘다 (120 이던 6/8 은 240 이 된다).
+        if (d != 4)
+            for (auto* tempo : edit_->tempoSequence.getTempos())
+                tempo->setBpm (juce::jlimit (20.0, 300.0, tempo->getBpm() * d / 4.0));
+    }
+
+    if (sig->numerator.get() != 4 || sig->denominator.get() != 4)
+    {
+        sig->numerator = 4;
+        sig->denominator = 4;
+    }
+}
+
+/** 숨은 메트로놈 트랙 (엔진 메트로놈 대신 우리 것). 다른 트랙을 솔로해도 같이 들리고, 내보내기에는 섞이지 않는다. */
+void Session::ensureClickTrack()
+{
+    te::AudioTrack* click = nullptr;
+    for (auto* t : te::getAudioTracks (*edit_))
+        if (t->state[busId].toString() == "click")
+            click = t;
+
+    if (click == nullptr)
+    {
+        auto track = edit_->insertNewAudioTrack (te::TrackInsertPoint (nullptr, te::getAudioTracks (*edit_).getLast()), nullptr);
+        if (track == nullptr)
+            return;
+        click = track.get();
+        click->state.setProperty (busId, "click", nullptr);
+        click->setName ("Click");
+        click->setSoloIsolate (true);
+    }
+
+    if (click->pluginList.findFirstPluginOfType<MetronomePlugin>() == nullptr)
+        if (auto plugin = edit_->getPluginCache().createNewPlugin (MetronomePlugin::xmlTypeName, {}))
+            click->pluginList.insertPlugin (plugin, 0, nullptr);
+
+    // 엔진에 딸린 메트로놈은 늘 꺼 둔다. 예전 프로젝트에서 켜져 있었으면 우리 설정으로 옮긴다
+    if (edit_->clickTrackEnabled.get())
+    {
+        edit_->state.getOrCreateChildWithName (te::IDs::CLICKTRACK, nullptr).setProperty (metronomeOnId, true, nullptr);
+        edit_->clickTrackEnabled = false;
+    }
+    MetronomeBus::shared().enabled = metronomeEnabled();
+    MetronomeBus::shared().forced = false;
+    countInForcedClick_ = false;
 }
 
 //==============================================================================
@@ -3072,6 +3294,7 @@ bool Session::startRecording()
             recLoop_ = false;
             recBpm_ = bpmAt (recStartBeat_);
             recording_ = true;
+            MetronomeBus::shared().recording = true;
             forceClickFor (punchPrerollMs);
             const auto generation = countInGeneration_;
             juce::Timer::callAfterDelay ((int) (recPunchOutMs_ - juce::Time::getMillisecondCounterHiRes()) + 40, [this, generation]
@@ -3094,13 +3317,15 @@ bool Session::startRecording()
             recBpm_ = bpmAt (recStartBeat_);
             recStartMs_ = juce::Time::getMillisecondCounterHiRes();
             recording_ = true;
+            MetronomeBus::shared().recording = true;
 
             // 카운트인: 멈춰 있을 때만. 그만큼 앞(음수 시간도 된다)에서 재생을 시작하고, 시작점에 닿기 전 입력은 버린다.
             if (countInBars_ > 0 && ! isPlaying())
             {
-                const auto preroll = countInBars_ * beatsPerBar();
+                const auto preroll = prerollBeats (recStartBeat_, countInBars_);
                 const auto prerollMs = (beatsToSeconds (recStartBeat_) - beatsToSeconds (recStartBeat_ - preroll)) * 1000.0;
                 const auto startTime = edit_->tempoSequence.toTime (te::BeatPosition::fromBeats (recStartBeat_ - preroll));
+                suspendLoopForPreroll (prerollMs); // 사이클이 켜져 있어도 구간 앞에서부터 센다
                 edit_->getTransport().setPosition (startTime);
                 recStartMs_ += prerollMs;
                 forceClickFor (prerollMs); // 메트로놈이 꺼져 있어도 세는 동안은 울린다
@@ -3144,6 +3369,27 @@ double Session::beatAtTime (double timeMs) const
     return juce::jmax (0.0, secondsToBeats (seconds));
 }
 
+double Session::prerollBeats (double atBeat, int bars) const
+{
+    if (bars <= 0)
+        return 0.0;
+
+    // 재생 위치는 곡 처음보다 8박(+0.5초)까지만 앞으로 갈 수 있다 (installEdit 참고).
+    // 곡 맨 앞에서 긴 마디(7/4 두 마디 등)를 세려면 넘치므로, 들어가는 마디 수만큼만 센다
+    const auto map = barMap();
+    const auto maxBefore = 8.0;
+    const auto bar = map.barAt (atBeat);
+    const auto onBarLine = atBeat - map.barStart (bar) < 1.0e-6;
+    for (int n = bars; n >= 1; --n)
+    {
+        // 마디 선에서 시작하면 그 앞의 n 마디, 마디 중간이면 그 자리의 박자로 n 마디만큼
+        const auto preroll = onBarLine ? atBeat - map.barStart (bar - n) : n * map.perBarAt (atBeat);
+        if (atBeat - preroll >= -maxBefore - 1.0e-9)
+            return preroll;
+    }
+    return atBeat + maxBefore; // 한 마디도 다 들어가지 않으면 (아주 긴 마디) 갈 수 있는 데까지
+}
+
 double Session::beginPunch()
 {
     recPunch_ = false;
@@ -3153,13 +3399,14 @@ double Session::beginPunch()
         return -1.0;
 
     // 프리롤: 카운트인 마디 수, 꺼 두었으면 한 마디 (들어갈 자리를 듣고 들어가게)
-    const auto preroll = juce::jmax (1, countInBars_) * beatsPerBar();
+    const auto preroll = prerollBeats (in, juce::jmax (1, countInBars_));
+    const auto prerollMs = (beatsToSeconds (in) - beatsToSeconds (in - preroll)) * 1000.0;
     auto& transport = edit_->getTransport();
     if (transport.isPlaying())
         transport.stop (false, false);
+    suspendLoopForPreroll (prerollMs); // 펀치 구간이 곧 사이클 구간이라 사이클이 켜져 있기 쉽다: 그 앞에서부터 재생할 수 있게
     transport.setPosition (edit_->tempoSequence.toTime (te::BeatPosition::fromBeats (in - preroll)));
 
-    const auto prerollMs = (beatsToSeconds (in) - beatsToSeconds (in - preroll)) * 1000.0;
     recStartBeat_ = in;
     recStartMs_ = juce::Time::getMillisecondCounterHiRes() + prerollMs;
     recPunchOutBeat_ = out;
@@ -3173,14 +3420,14 @@ void Session::forceClickFor (double ms)
 {
     if (metronomeEnabled() || ms <= 0.0)
         return;
-    edit_->clickTrackEnabled.setValue (true, nullptr); // 되돌리기 기록에는 남기지 않는다
+    MetronomeBus::shared().forced = true; // 되돌리기 기록에는 남기지 않는다
     countInForcedClick_ = true;
     const auto generation = ++countInGeneration_;
     juce::Timer::callAfterDelay ((int) ms + 30, [this, generation]
     {
         if (generation == countInGeneration_ && countInForcedClick_)
         {
-            edit_->clickTrackEnabled.setValue (false, nullptr);
+            MetronomeBus::shared().forced = false;
             countInForcedClick_ = false;
         }
     });
@@ -3341,7 +3588,7 @@ bool Session::startAudioRecording (te::AudioTrack& track)
             const auto generation = ++countInGeneration_;
             if (! metronomeEnabled())
             {
-                edit_->clickTrackEnabled.setValue (true, nullptr); // 되돌리기 기록에는 남기지 않는다
+                MetronomeBus::shared().forced = true; // 되돌리기 기록에는 남기지 않는다
                 countInForcedClick_ = true;
             }
             juce::Timer::callAfterDelay ((int) prerollMs, [this, generation]
@@ -3352,7 +3599,7 @@ bool Session::startAudioRecording (te::AudioTrack& track)
                     recorder_->setGate (true);
                 if (countInForcedClick_)
                 {
-                    edit_->clickTrackEnabled.setValue (false, nullptr);
+                    MetronomeBus::shared().forced = false;
                     countInForcedClick_ = false;
                 }
             });
@@ -3364,6 +3611,7 @@ bool Session::startAudioRecording (te::AudioTrack& track)
             // 펀치: 사이클 구간에서만 받고, 구간 끝에서 녹음이 저절로 끝난다
             recBpm_ = bpmAt (recStartBeat_);
             recording_ = true;
+            MetronomeBus::shared().recording = true;
             recAudio_ = true;
             const auto generation = gateUntilStart (punchPrerollMs);
             juce::Timer::callAfterDelay ((int) (recPunchOutMs_ - juce::Time::getMillisecondCounterHiRes()) + 40, [this, generation]
@@ -3384,13 +3632,15 @@ bool Session::startAudioRecording (te::AudioTrack& track)
             recBpm_ = bpmAt (recStartBeat_);
             recStartMs_ = juce::Time::getMillisecondCounterHiRes();
             recording_ = true;
+            MetronomeBus::shared().recording = true;
             recAudio_ = true;
 
             // 카운트인 (MIDI 녹음과 같다): 멈춰 있을 때만, 그만큼 앞에서 재생을 시작하고 세는 동안의 입력은 버린다
             if (countInBars_ > 0 && ! isPlaying())
             {
-                const auto preroll = countInBars_ * beatsPerBar();
+                const auto preroll = prerollBeats (recStartBeat_, countInBars_);
                 const auto prerollMs = (beatsToSeconds (recStartBeat_) - beatsToSeconds (recStartBeat_ - preroll)) * 1000.0;
+                suspendLoopForPreroll (prerollMs);
                 edit_->getTransport().setPosition (edit_->tempoSequence.toTime (te::BeatPosition::fromBeats (recStartBeat_ - preroll)));
                 recStartMs_ += prerollMs;
                 gateUntilStart (prerollMs);
@@ -3608,15 +3858,17 @@ te::WaveAudioClip* Session::stopAudioRecording()
     {
         const juce::ScopedLock sl (recLock_);
         recording_ = false;
+        MetronomeBus::shared().recording = false;
         recAudio_ = false;
         recPunch_ = false;
     }
     closeInputDeviceIfUnused(); // 입력 모니터링이 쓰고 있으면 열어 둔다
 
     ++countInGeneration_; // 세는 중에 멈췄으면 예약해 둔 일을 무른다
+    resumeSuspendedLoop();
     if (countInForcedClick_)
     {
-        edit_->clickTrackEnabled.setValue (false, nullptr);
+        MetronomeBus::shared().forced = false;
         countInForcedClick_ = false;
     }
     const auto file = recorder_->file();
@@ -3742,13 +3994,15 @@ te::MidiClip* Session::stopRecording()
     {
         const juce::ScopedLock sl (recLock_);
         recording_ = false;
+        MetronomeBus::shared().recording = false;
         recPunch_ = false;
         recEvents_.clear();
     }
     ++countInGeneration_; // 예약해 둔 일(펀치 자동 정지, 세는 동안의 메트로놈)을 무른다
+    resumeSuspendedLoop();
     if (countInForcedClick_)
     {
-        edit_->clickTrackEnabled.setValue (false, nullptr);
+        MetronomeBus::shared().forced = false;
         countInForcedClick_ = false;
     }
     for (auto& d : recDevices_)
@@ -3760,13 +4014,13 @@ te::MidiClip* Session::stopRecording()
     te::MidiClip* clip = nullptr;
     if (track != nullptr && ! notes.empty())
     {
-        const auto beatsPerBar = this->beatsPerBar();
-        double from = std::floor (recStartBeat_ / beatsPerBar) * beatsPerBar;
-        double to = std::ceil (juce::jmax (endBeat, recStartBeat_ + 0.01) / beatsPerBar) * beatsPerBar;
+        const auto bars = barMap(); // 리전은 마디 선에 맞춘다 (박자 변화를 따라)
+        double from = bars.floorToBar (recStartBeat_);
+        double to = bars.ceilToBar (juce::jmax (endBeat, recStartBeat_ + 0.01));
         for (const auto& n : notes)
         {
-            from = juce::jmin (from, std::floor (n.startBeat / beatsPerBar) * beatsPerBar);
-            to = juce::jmax (to, std::ceil ((n.startBeat + n.lengthBeats) / beatsPerBar) * beatsPerBar);
+            from = juce::jmin (from, bars.floorToBar (n.startBeat));
+            to = juce::jmax (to, bars.ceilToBar (n.startBeat + n.lengthBeats));
         }
         if (recLoop_ && (recWrapped_ || unwrappedEnd >= recLoopEnd_))
         {
@@ -3776,10 +4030,10 @@ te::MidiClip* Session::stopRecording()
         if (punched)
         {
             // 펀치: 리전은 펀치 구간(을 담는 마디)만
-            from = floorToBar (recStartBeat_);
-            to = ceilToBar (recPunchOutBeat_);
+            from = bars.floorToBar (recStartBeat_);
+            to = bars.ceilToBar (recPunchOutBeat_);
         }
-        to = juce::jmax (to, from + beatsPerBar);
+        to = juce::jmax (to, bars.barStart (bars.barAt (from) + 1));
 
         batch ("Record", [&]
         {

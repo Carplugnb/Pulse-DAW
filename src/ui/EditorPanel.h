@@ -259,7 +259,7 @@ private:
     void selectionChanged() override
     {
         auto* clip = session_.selectedClip();
-        title_.setText (clip != nullptr ? clip->getName() + "  " + juce::String (std::floor (session_.clipStartBeat (*clip) / session_.beatsPerBar() + 1.0e-6) + 1.0, 0)
+        title_.setText (clip != nullptr ? clip->getName() + "  " + juce::String (session_.barIndexAt (session_.clipStartBeat (*clip) + 1.0e-6) + 1)
                                               + juce::String::fromUTF8 ("마디~")
                                         : juce::String(),
                         juce::dontSendNotification);

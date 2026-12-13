@@ -17,10 +17,11 @@ inline void showTimeSignatureMenu (Session& session, juce::Component& target, st
     juce::PopupMenu m;
     if (openTempoTrack)
     {
-        m.addItem (juce::String::fromUTF8 ("템포 변화 · 조 (") + session.keyName() + ")…", openTempoTrack);
+        m.addItem (juce::String::fromUTF8 ("템포 · 박자 변화 · 조 (") + session.keyName() + ")…", openTempoTrack);
         m.addSeparator();
     }
-    m.addSectionHeader (juce::String::fromUTF8 ("박자표"));
+    // 곡 중간에 박자가 바뀌는 곡이면 재생 위치에 걸린 박자표를 바꾼다
+    m.addSectionHeader (session.timeSignatures().size() > 1 ? juce::String::fromUTF8 ("박자표 (재생 위치의 구간)") : juce::String::fromUTF8 ("박자표"));
     const std::pair<int, int> sigs[] = { { 2, 4 }, { 3, 4 }, { 4, 4 }, { 5, 4 }, { 6, 4 }, { 7, 4 }, { 3, 8 }, { 5, 8 }, { 6, 8 }, { 7, 8 }, { 9, 8 }, { 12, 8 } };
     for (auto [n, d] : sigs)
     {

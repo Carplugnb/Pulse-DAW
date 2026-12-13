@@ -1066,19 +1066,18 @@ void PianoRoll::paint (juce::Graphics& g)
             g.fillRect (keyWidth, y + rowH - 1.0f, w - keyWidth, 1.0f);
         }
 
+        // 격자: 칸(스냅) 선은 옅게, 박자 단위 선은 조금 진하게, 마디 선은 가장 진하게. 마디는 곡의 박자 변화를 따른다
         const auto unit = grid_ > 0.0 ? grid_ : 0.25;
         const auto showFine = pixelsPerBeat_ * unit >= 10.0;
-        const auto sigUnit = session_.beatUnit(), perBar = session_.beatsPerBar();
-        const auto step = showFine ? unit : sigUnit;
-        const auto onMultiple = [] (double v, double m) { const auto q = v / m; return std::abs (q - std::round (q)) < 1.0e-6; };
-        for (auto beat = std::floor (scrollBeats_); beatToX (beat) < w; beat += step)
+        const auto bars = session_.barMap();
+        const auto viewEnd = scrollBeats_ + (w - keyWidth) / pixelsPerBeat_;
+        if (showFine)
+            for (auto beat = std::floor (scrollBeats_ / unit) * unit; beat < viewEnd; beat += unit)
+                theme::gridLine (g, (float) beatToX (beat), (float) rulerHeight, h, theme::line);
+        bars.forEachLine (clipStart() + scrollBeats_, clipStart() + viewEnd, true, [&] (double absolute, bool isBar, int)
         {
-            const auto absolute = clipStart() + beat;
-            const auto isBeat = onMultiple (absolute, sigUnit);
-            const auto isBar = onMultiple (absolute, perBar);
-            theme::gridLine (g, (float) beatToX (beat), (float) rulerHeight, h,
-                             isBar ? theme::lineStrong : isBeat ? theme::lineMid : theme::line);
-        }
+            theme::gridLine (g, (float) beatToX (absolute - clipStart()), (float) rulerHeight, h, isBar ? theme::lineStrong : theme::lineMid);
+        });
 
         // 클립 끝 바깥은 어둡게
         const auto endX = beatToX (clipLength());
@@ -1170,12 +1169,14 @@ void PianoRoll::paint (juce::Graphics& g)
         }
 
         g.setFont (theme::small (11.0f, true));
-        const auto perBar = session_.beatsPerBar();
-        for (int bar = (int) std::floor ((clipStart() + scrollBeats_) / perBar); beatToX (bar * perBar - clipStart()) < w; ++bar)
+        const auto rulerBars = session_.barMap();
+        const auto perBar = rulerBars.perBarAt (clipStart() + scrollBeats_);
+        const auto rulerEnd = clipStart() + scrollBeats_ + (w - keyWidth) / pixelsPerBeat_;
+        for (int bar = rulerBars.barAt (clipStart() + scrollBeats_); rulerBars.barStart (bar) < rulerEnd; ++bar)
         {
             if (pixelsPerBeat_ * perBar < 36.0 && bar % 2 != 0)
                 continue;
-            const auto x = beatToX (bar * perBar - clipStart());
+            const auto x = beatToX (rulerBars.barStart (bar) - clipStart());
             const auto absoluteBar = bar + 1;
             g.setColour (theme::textDim);
             g.fillRect (x, rulerHeight - 7.0f, 1.0f, 7.0f);

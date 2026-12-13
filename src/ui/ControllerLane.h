@@ -87,18 +87,14 @@ public:
 
             // 격자: 마디는 진하게, 박은 옅게
             const auto ppb = roll_.pixelsPerBeat();
-            const auto perBar = session_.beatsPerBar();
             const auto clipStart = clipStartBeat();
-            const auto firstBeat = std::floor (roll_.scrollBeats());
-            for (double beat = firstBeat; beatToX (beat) < w; beat += 1.0)
+            const auto firstBeat = roll_.scrollBeats();
+            const auto lastBeat = firstBeat + (w - left) / juce::jmax (1.0, ppb);
+            session_.barMap().forEachLine (clipStart + firstBeat, clipStart + lastBeat, ppb >= 14.0, [&] (double absolute, bool onBar, int)
             {
-                const auto absolute = beat + clipStart;
-                const auto onBar = std::abs (absolute / perBar - std::round (absolute / perBar)) < 1.0e-6;
-                if (! onBar && ppb < 14.0)
-                    continue;
                 g.setColour (onBar ? theme::lineStrong : theme::lineMid);
-                g.fillRect (beatToX (beat), 0.0f, 1.0f, h);
-            }
+                g.fillRect (beatToX (absolute - clipStart), 0.0f, 1.0f, h);
+            });
 
             // 가운데 선 (피치 벤드·팬은 가운데가 0)
             if (isCentred())

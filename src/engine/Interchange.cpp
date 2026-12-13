@@ -69,20 +69,17 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
             break;
         }
 
-    // 첫 박자표 (FF 58)
-    int fileSigNum = 0, fileSigDen = 4;
-    for (int t = 0; t < file.getNumTracks() && fileSigNum == 0; ++t)
+    // 박자표 (FF 58): 곡 처음 것과 그 뒤의 박자 변화들
+    struct FileSig { double beat; int n, d; };
+    std::vector<FileSig> fileSigs;
+    for (int t = 0; t < file.getNumTracks() && fileSigs.empty(); ++t)
         for (auto* e : *file.getTrack (t))
             if (e->message.isTimeSignatureMetaEvent())
             {
                 int n = 4, d = 4;
                 e->message.getTimeSignatureInfo (n, d);
                 if (n >= 1 && n <= 32 && (d == 2 || d == 4 || d == 8 || d == 16))
-                {
-                    fileSigNum = n;
-                    fileSigDen = d;
-                }
-                break;
+                    fileSigs.push_back ({ e->message.getTimeStamp() / tpq, n, d });
             }
 
     int created = 0;
@@ -90,11 +87,20 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
     {
         if (emptyProject && fileBpm >= 20.0 && fileBpm <= 400.0)
             setBpm (std::round (fileBpm * 100.0) / 100.0);
-        if (emptyProject && fileSigNum > 0)
+        if (emptyProject && ! fileSigs.empty())
         {
-            auto* sig = edit_->tempoSequence.getTimeSig (0);
-            sig->numerator = fileSigNum;
-            sig->denominator = fileSigDen;
+            // 파일의 박자표를 그대로 옮긴다 (있던 박자 변화는 지우고)
+            for (int i = (int) timeSignatures().size(); --i >= 1;)
+                removeTimeSignature (i);
+            if (fileSigs.front().beat > 0.01)
+                setTimeSignatureAt (0, 4, 4);
+            for (const auto& sig : fileSigs)
+            {
+                if (sig.beat <= 0.01)
+                    setTimeSignatureAt (0, sig.n, sig.d);
+                else
+                    addTimeSignature (sig.beat + 0.01, sig.n, sig.d); // 그 박이 든 마디부터
+            }
         }
 
         // 타입 0 파일은 채널별로 나눠 트랙을 만든다
@@ -211,9 +217,23 @@ bool Session::exportMidi (juce::OutputStream& out, te::MidiClip* onlyClip)
             tempo.setTimeStamp (std::round (point.beat * ticksPerQuarter));
             conductor.addEvent (tempo);
         }
-        auto sig = juce::MidiMessage::timeSignatureMetaEvent (timeSigNumerator(), timeSigDenominator());
-        sig.setTimeStamp (0);
-        conductor.addEvent (sig);
+        // 박자표와 박자 변화 (리전 하나만 내보낼 때는 그 리전 자리의 박자표 하나)
+        if (onlyClip != nullptr)
+        {
+            const auto& here = barMap().segmentAt (clipStartBeat (*onlyClip));
+            auto sig = juce::MidiMessage::timeSignatureMetaEvent (here.numerator, here.denominator);
+            sig.setTimeStamp (0);
+            conductor.addEvent (sig);
+        }
+        else
+        {
+            for (const auto& segment : barMap().segments)
+            {
+                auto sig = juce::MidiMessage::timeSignatureMetaEvent (segment.numerator, segment.denominator);
+                sig.setTimeStamp (std::round (segment.beat * ticksPerQuarter));
+                conductor.addEvent (sig);
+            }
+        }
         file.addTrack (conductor);
     }
 
@@ -686,8 +706,8 @@ bool Session::exportDawProject (juce::OutputStream& out)
     tempo->setAttribute ("max", "400");
     auto* sig = transport->createNewChildElement ("TimeSignature");
     sig->setAttribute ("id", id());
-    sig->setAttribute ("numerator", timeSigNumerator());
-    sig->setAttribute ("denominator", timeSigDenominator());
+    sig->setAttribute ("numerator", barMap().segments.front().numerator); // 곡 처음의 박자표
+    sig->setAttribute ("denominator", barMap().segments.front().denominator);
 
     auto* structure = project.createNewChildElement ("Structure");
     const auto masterChannelId = "master";
@@ -842,7 +862,7 @@ bool Session::exportReaperProject (juce::OutputStream& out)
     const auto q = [] (const juce::String& s) { return "\"" + s.replace ("\"", "'") + "\""; };
 
     rpp << "<REAPER_PROJECT 0.1 \"6.0/PocketDAW\" 0" << nl;
-    rpp << "  TEMPO " << num (bpm()) << " " << timeSigNumerator() << " " << timeSigDenominator() << nl;
+    rpp << "  TEMPO " << num (bpm()) << " " << barMap().segments.front().numerator << " " << barMap().segments.front().denominator << nl;
     rpp << "  SAMPLERATE 48000 0 0" << nl;
 
     for (auto* t : tracks())

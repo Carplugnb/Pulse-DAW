@@ -142,8 +142,9 @@ private:
         // 루프가 비었거나 너무 짧으면 지금 위치에서 2마디
         if (session_.loopEndBeat() - session_.loopStartBeat() < 1.0)
         {
-            const auto start = session_.floorToBar (session_.positionBeats());
-            session_.setLoopRange (start, start + 2.0 * session_.beatsPerBar());
+            const auto bars = session_.barMap();
+            const auto bar = bars.barAt (session_.positionBeats());
+            session_.setLoopRange (bars.barStart (bar), bars.barStart (bar + 2));
         }
         session_.setLoopEnabled (true);
         session_.seek (session_.loopStartBeat());
@@ -154,11 +155,12 @@ private:
     void showRangeMenu()
     {
         juce::PopupMenu m;
-        const auto bar = session_.beatsPerBar();
-        const auto here = session_.floorToBar (session_.positionBeats());
-        m.addItem (juce::String::fromUTF8 ("지금 마디부터 1마디"), [this, here, bar] { setRange (here, here + bar); });
-        m.addItem (juce::String::fromUTF8 ("지금 마디부터 2마디"), [this, here, bar] { setRange (here, here + 2 * bar); });
-        m.addItem (juce::String::fromUTF8 ("지금 마디부터 4마디"), [this, here, bar] { setRange (here, here + 4 * bar); });
+        const auto bars = session_.barMap();
+        const auto bar = bars.barAt (session_.positionBeats());
+        const auto here = bars.barStart (bar);
+        m.addItem (juce::String::fromUTF8 ("지금 마디부터 1마디"), [this, here, end = bars.barStart (bar + 1)] { setRange (here, end); });
+        m.addItem (juce::String::fromUTF8 ("지금 마디부터 2마디"), [this, here, end = bars.barStart (bar + 2)] { setRange (here, end); });
+        m.addItem (juce::String::fromUTF8 ("지금 마디부터 4마디"), [this, here, end = bars.barStart (bar + 4)] { setRange (here, end); });
         if (auto* clip = session_.selectedAnyClip())
         {
             const auto a = session_.clipStartBeat (*clip), b = a + session_.clipLengthBeats (*clip);
@@ -193,9 +195,9 @@ private:
     {
         loopPlay_.setIcon (session_.isPlaying() ? icons::Kind::pause : icons::Kind::play);
         loopPlay_.setToggleState (session_.isPlaying(), juce::dontSendNotification);
-        const auto bar = session_.beatsPerBar();
-        const auto a = (int) std::floor (session_.loopStartBeat() / bar + 1.0e-6) + 1;
-        const auto b = (int) std::ceil (session_.loopEndBeat() / bar - 1.0e-6);
+        const auto bars = session_.barMap();
+        const auto a = bars.barAt (session_.loopStartBeat() + 1.0e-6) + 1;
+        const auto b = bars.barAt (session_.loopEndBeat() - 1.0e-6) + 1; // 구간의 마지막 마디
         const auto text = (session_.loopEnabled() ? juce::String::fromUTF8 ("루프 ") : juce::String::fromUTF8 ("(꺼짐) "))
                           + juce::String (a) + (b > a ? juce::String::fromUTF8 ("–") + juce::String (b) : juce::String()) + juce::String::fromUTF8 ("마디");
         if (range_.getButtonText() != text)

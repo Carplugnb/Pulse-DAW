@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioRecorder.h"
+#include "BarMap.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include "AppFolders.h"
 
@@ -410,22 +411,45 @@ public:
     double loopEndBeat() const;
     bool metronomeEnabled() const;
     void setMetronomeEnabled (bool);
+    /** 지금 메트로놈이 울리는 상태인지: 켜져 있거나, 카운트인·펀치 프리롤이라 잠깐 울리게 했거나. */
+    bool metronomeSounding() const;
 
     //==============================================================================
-    // 박자표 (프로젝트 하나에 하나). 박(beat)은 언제나 4분음표 하나다.
+    // 박자표: 곡 처음의 박자표 + 마디 선에서 바뀌는 박자 변화들. 박(beat)은 언제나 4분음표 하나다
+    // (6/8 의 한 마디는 3박, 7/8 은 3.5박). 템포는 4분음표가 1분에 몇 번인지다.
+    /** 박자 변화 목록 (마디 순서). 0번은 곡 처음의 박자표로, 지울 수 없다. */
+    struct TimeSigChange { int bar = 0; double beat = 0.0; int numerator = 4, denominator = 4; };
+    std::vector<TimeSigChange> timeSignatures() const;
+    /** 곡의 마디 지도 (마디 ↔ 박). 화면은 그릴 때 한 번 받아 여러 번 묻는다. */
+    BarMap barMap() const;
+    /** 그 박이 든 마디부터 박자를 바꾼다 (이미 그 마디에 있으면 값을 바꾼다). 들어간 자리의 번호. 되돌리기 한 번.
+        리전과 노트는 박 자리를 지키므로, 그 뒤 마디 선이 리전을 가로지르게 될 수 있다. */
+    int addTimeSignature (double atBeat, int numerator, int denominator);
+    void setTimeSignatureAt (int index, int numerator, int denominator);
+    /** 박자 변화를 다른 마디로 옮긴다 (0번과 이미 다른 변화가 있는 마디는 안 된다). 옮긴 뒤의 번호. */
+    int moveTimeSignature (int index, int bar);
+    void removeTimeSignature (int index);
+    /** 재생 위치에서의 박자표. */
     int timeSigNumerator() const;
     int timeSigDenominator() const;
-    /** 박자표를 바꾼다 (되돌리기 한 번). 분모는 2·4·8·16. */
+    /** 재생 위치에 걸려 있는 박자표를 바꾼다 (새 변화를 만들지는 않는다. 되돌리기 한 번). 분모는 2·4·8·16. */
     void setTimeSignature (int numerator, int denominator);
-    /** 한 마디의 길이 (4분음표 박 단위): 4/4 → 4, 3/4 → 3, 6/8 → 3, 7/8 → 3.5. */
-    double beatsPerBar() const { return timeSigNumerator() * 4.0 / timeSigDenominator(); }
+    /** 한 마디의 길이 (4분음표 박 단위): 4/4 → 4, 3/4 → 3, 6/8 → 3, 7/8 → 3.5. 자리를 주지 않으면 재생 위치에서. */
+    double beatsPerBar() const { return beatsPerBarAt (positionBeats()); }
+    double beatsPerBarAt (double beat) const { return barMap().perBarAt (beat); }
     /** 박자표의 한 칸 (4분음표 박 단위): 4/4 → 1, 6/8 → 0.5. */
-    double beatUnit() const { return 4.0 / timeSigDenominator(); }
-    /** 박 위치를 마디 경계로 내림/올림. */
-    double floorToBar (double beat) const { const auto b = beatsPerBar(); return std::floor (beat / b + 1.0e-9) * b; }
-    double ceilToBar (double beat) const { const auto b = beatsPerBar(); return std::ceil (beat / b - 1.0e-9) * b; }
+    double beatUnit() const { return beatUnitAt (positionBeats()); }
+    double beatUnitAt (double beat) const { return barMap().unitAt (beat); }
+    /** 박 위치를 마디 경계로 내림/올림 (박자 변화를 따라간다). */
+    double floorToBar (double beat) const { return barMap().floorToBar (beat); }
+    double ceilToBar (double beat) const { return barMap().ceilToBar (beat); }
+    /** 그 박이 든 마디 번호 (0부터). */
+    int barIndexAt (double beat) const { return barMap().barAt (beat); }
+    double barStartBeat (int bar) const { return barMap().barStart (bar); }
     /** LCD 표기 "마디.박.분할" (1부터). */
-    juce::String positionText (double beat) const;
+    juce::String positionText (double beat) const { return barMap().positionText (beat); }
+    /** 시험용: 메트로놈에 지금 박자 지도를 바로 넘긴다 (평소에는 바뀔 때마다 저절로). */
+    void syncMetronomeForTest() { syncMetronome(); }
 
     //==============================================================================
     // 메트로놈·카운트인 (기기 설정. 앱이 시작할 때 설정 파일 값으로 맞춘다)
@@ -562,6 +586,16 @@ private:
     juce::File uniqueProjectFile (const juce::String& baseName) const;
     void notifySelection();
     void newTransaction (const char* name);
+    /** 카운트인·펀치 프리롤 동안 사이클을 잠깐 꺼 둔다 (구간 앞에서 재생을 시작할 수 있게). 끝나면 저절로 다시 켠다. */
+    void suspendLoopForPreroll (double prerollMs);
+    void resumeSuspendedLoop();
+    bool loopSuspended_ = false;
+    int loopResumeGeneration_ = 0;
+    /** 카운트인·펀치 프리롤의 길이 (박): 녹음 자리에서 그 마디 수만큼 앞. */
+    double prerollBeats (double atBeat, int bars) const;
+    void migrateTimeSignature();
+    void ensureClickTrack();
+    void syncMetronome();
     /** 트랙을 preceding 바로 다음 자리로 (nullptr 이면 맨 위로). */
     void moveTrackAfter (te::Track& track, te::Track* preceding);
     void tidyStackOrder (te::AudioTrack& stack);

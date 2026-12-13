@@ -100,8 +100,8 @@ public:
         extraB_.onClick = [this] { if (isAudioClip()) pitchAudio (1); else cycleSwing(); };
         extraC_.onClick = [this] { if (isAudioClip()) reverseAudio(); else velocityClip (-10); };
         extraD_.onClick = [this] { if (isAudioClip()) cycleGainAudio(); else velocityClip (10); };
-        shorter_.onClick = [this] { resizeClip (-session_.beatsPerBar()); };
-        longer_.onClick = [this] { resizeClip (session_.beatsPerBar()); };
+        shorter_.onClick = [this] { resizeClip (-1); };
+        longer_.onClick = [this] { resizeClip (1); };
 
         session_.addListener (this);
         refresh();
@@ -153,8 +153,12 @@ public:
             g.drawText (clip->getName(), info.removeFromTop (22), juce::Justification::centredLeft, true);
             g.setFont (theme::small (11.0f));
             g.setColour (theme::textDim);
-            const auto perBar = session_.beatsPerBar();
-            juce::String detail = "BAR " + juce::String (session_.clipStartBeat (*clip) / perBar + 1.0, 2) + "  LEN "
+            // 마디 번호는 곡의 박자 변화를 따른다. 길이는 그 리전이 시작하는 자리의 마디 길이로 센다
+            const auto bars = session_.barMap();
+            const auto start = session_.clipStartBeat (*clip);
+            const auto bar = bars.barAt (start + 1.0e-6);
+            const auto perBar = bars.perBarAt (start);
+            juce::String detail = "BAR " + juce::String (bar + 1.0 + (start - bars.barStart (bar)) / perBar, 2) + "  LEN "
                                   + juce::String (session_.clipLengthBeats (*clip) / perBar, 2) + " BAR  ";
             if (auto* midi = dynamic_cast<te::MidiClip*> (clip))
                 detail << "NOTES " << midi->getSequence().getNumNotes();
@@ -409,10 +413,17 @@ private:
 
     bool isAudioClip() const { return dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()) != nullptr; }
 
-    void resizeClip (double delta)
+    /** 리전을 한 마디 늘이거나(+1) 줄인다(-1). 마디 길이는 리전 끝이 있는 자리의 박자를 따르고, 적어도 한 마디는 남긴다. */
+    void resizeClip (int bars)
     {
         if (auto* clip = session_.selectedAnyClip())
-            session_.resizeClip (*clip, juce::jmax (session_.beatsPerBar(), session_.clipLengthBeats (*clip) + delta));
+        {
+            const auto map = session_.barMap();
+            const auto start = session_.clipStartBeat (*clip);
+            const auto length = session_.clipLengthBeats (*clip);
+            const auto step = map.perBarAt (start + length + (bars > 0 ? 1.0e-6 : -1.0e-6));
+            session_.resizeClip (*clip, juce::jmax (map.perBarAt (start), length + bars * step));
+        }
         repaint();
     }
 

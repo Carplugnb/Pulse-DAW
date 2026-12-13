@@ -255,8 +255,11 @@ private:
         double target;
         if (magnet_.getToggleState())
         {
-            const auto bar = session_.beatsPerBar();
-            target = direction > 0 ? std::floor (pos / bar + 1.0e-6) * bar + bar : std::ceil (pos / bar - 1.0e-6) * bar - bar;
+            // 다음·앞 마디 선으로 (박자 변화를 따라)
+            const auto bars = session_.barMap();
+            target = direction > 0 ? bars.barStart (bars.barAt (pos + 1.0e-6) + 1) : bars.barStart (bars.barAt (pos - 1.0e-6));
+            if (direction < 0 && pos - bars.floorToBar (pos) < 1.0e-6)
+                target = bars.barStart (bars.barAt (pos + 1.0e-6) - 1);
         }
         else
             target = pos + direction;

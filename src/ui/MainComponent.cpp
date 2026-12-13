@@ -450,7 +450,7 @@ void MainComponent::report (bool ok, const juce::String& message)
 
 void MainComponent::showTempoTrack()
 {
-    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("템포 · 조"), std::make_unique<TempoPage> (session_)));
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("템포 · 박자 · 조"), std::make_unique<TempoPage> (session_)));
 }
 
 void MainComponent::showSettingsMenu()
@@ -528,10 +528,13 @@ void MainComponent::timerCallback()
     st.active = settings::metronomeHaptics() && session_.isPlaying() && clicking && allowed;
     if (st.active)
     {
-        st.beat = session_.positionBeats();
-        st.bpm = session_.bpm();
-        st.unit = session_.beatUnit();
-        st.perBar = session_.beatsPerBar();
+        // 재생 위치의 박자 구간 기준으로 (박자 변화가 있으면 구간마다 다시 센다)
+        const auto pos = session_.positionBeats();
+        const auto segment = session_.barMap().segmentAt (pos);
+        st.beat = pos - segment.beat;
+        st.bpm = session_.bpmAt (pos);
+        st.unit = segment.unit();
+        st.perBar = segment.perBar();
         // 출력 지연은 1초에 한 번만 묻는다 (기기에 따라 오디오 장치에 묻는 것이 느리다)
         if (hapticLatencyMs_ < 0.0 || freezeTicks_ % 30 == 1)
         {

@@ -971,7 +971,7 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
             drag_ = Drag::playhead;
             scrubGrabbedHead_ = nearHead;
             scrubOffset_ = nearHead ? headX - ev.pos.x : 0.0f;
-            scrubLastBar_ = (int) std::floor (session_.positionBeats() / session_.beatsPerBar());
+            scrubLastBar_ = session_.barIndexAt (session_.positionBeats());
             if (nearHead)
                 haptics::tick(); // 잡혔다는 느낌
             repaint();
@@ -1057,7 +1057,7 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
     if (hit.track != nullptr && ev.clicks >= 2)
     {
         const auto start = session_.floorToBar (xToBeat (ev.pos.x));
-        if (session_.createClip (*hit.track, start, session_.beatsPerBar()) == nullptr)
+        if (session_.createClip (*hit.track, start, session_.beatsPerBarAt (start)) == nullptr)
             session_.select (hit.track, nullptr); // 묶음 트랙에는 리전이 생기지 않는다: 트랙만 고른다
         extraSelection_.clear();
         ++editCount_;
@@ -1074,7 +1074,7 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
             drag_ = Drag::playhead;
             scrubGrabbedHead_ = true;
             scrubOffset_ = headX - ev.pos.x;
-            scrubLastBar_ = (int) std::floor (session_.positionBeats() / session_.beatsPerBar());
+            scrubLastBar_ = session_.barIndexAt (session_.positionBeats());
             haptics::tick();
             repaint();
             return;
@@ -1097,7 +1097,7 @@ void ArrangeView::scrubTo (float x)
 
     const auto beat = juce::jmax (0.0, xToBeat (x + scrubOffset_));
     session_.seek (beat);
-    const auto bar = (int) std::floor (beat / session_.beatsPerBar());
+    const auto bar = session_.barIndexAt (beat);
     if (bar != scrubLastBar_)
     {
         scrubLastBar_ = bar;
@@ -1242,7 +1242,7 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
             if (moved_)
             {
                 const auto start = session_.floorToBar (juce::jmin (a, b));
-                const auto end = juce::jmax (start + session_.beatsPerBar(), session_.ceilToBar (juce::jmax (a, b)));
+                const auto end = juce::jmax (start + session_.beatsPerBarAt (start), session_.ceilToBar (juce::jmax (a, b)));
                 session_.setLoopRange (start, end);
                 session_.setLoopEnabled (true);
             }
@@ -1554,7 +1554,7 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
             m.addItem (u8 ("여기에 새 클립"), [this, trackId, start]
             {
                 if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId)))
-                    session_.createClip (*t, start, session_.beatsPerBar());
+                    session_.createClip (*t, start, session_.beatsPerBarAt (start));
             });
         m.addItem (u8 ("트랙 메뉴…"), [this, index = hit.trackIndex]
         {
@@ -2271,22 +2271,18 @@ void ArrangeView::paint (juce::Graphics& g)
     }
 
     // 격자
+    // (박자 변화가 있으면 마디 길이가 구간마다 다르다: 마디 지도를 따라 그린다)
+    const auto bars = session_.barMap();
+    const auto viewEndBeat = xToBeat (w);
     const auto beatsVisible = pixelsPerBeat_ >= 10.0;
-    const auto perBar = session_.beatsPerBar(), sigUnit = session_.beatUnit();
+    const auto perBar = bars.perBarAt (scrollBeats_);
     const auto barStep = pixelsPerBeat_ * perBar >= 40.0 ? 1 : (pixelsPerBeat_ * perBar >= 20.0 ? 2 : 4);
-    for (auto beat = std::floor (scrollBeats_ / sigUnit) * sigUnit; beatToX (beat) < w; beat += sigUnit)
+    bars.forEachLine (scrollBeats_, viewEndBeat, beatsVisible, [&] (double beat, bool isBar, int)
     {
         const auto x = beatToX (beat);
-        if (x < left)
-            continue;
-
-        const auto q = beat / perBar;
-        const auto isBar = std::abs (q - std::round (q)) < 1.0e-6;
-        if (! isBar && ! beatsVisible)
-            continue;
-
-        theme::gridLine (g, x, (float) rulerHeight, (float) h, isBar ? theme::lineMid : theme::line);
-    }
+        if (x >= left)
+            theme::gridLine (g, x, (float) rulerHeight, (float) h, isBar ? theme::lineMid : theme::line);
+    });
 
     // 루프 구간 (레인 위로 은은하게)
     const auto loopX1 = beatToX (session_.loopStartBeat());
@@ -2436,7 +2432,7 @@ void ArrangeView::paint (juce::Graphics& g)
             const auto a = xToBeat (downEvent_.pos.x), b = xToBeat (lastEvent_.pos.x);
             const auto start = session_.floorToBar (juce::jmin (a, b));
             loopA = beatToX (start);
-            loopB = beatToX (juce::jmax (start + perBar, session_.ceilToBar (juce::jmax (a, b))));
+            loopB = beatToX (juce::jmax (bars.barStart (bars.barAt (start) + 1), bars.ceilToBar (juce::jmax (a, b))));
         }
 
         // 사이클 구간: Logic처럼 눈금자 위쪽의 노란 띠 (꺼져 있으면 회색)
@@ -2451,16 +2447,33 @@ void ArrangeView::paint (juce::Graphics& g)
         }
 
         g.setFont (theme::small (11.0f, true));
-        for (int bar = (int) std::floor (scrollBeats_ / perBar); beatToX (bar * perBar) < w; ++bar)
+        bars.forEachLine (scrollBeats_, viewEndBeat, false, [&] (double beat, bool, int bar)
         {
             if (bar % barStep != 0)
-                continue;
-
-            const auto x = beatToX (bar * perBar);
+                return;
+            const auto x = beatToX (beat);
             g.setColour (theme::textDim);
             g.fillRect (x, rulerHeight - 8.0f, 1.0f, 8.0f);
             g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, 13.0f, 40.0f, rulerHeight - 15.0f), juce::Justification::centredLeft);
+        });
+
+        // 박자 변화: 그 마디 선에 박자표 꼬리표. 마디 번호를 가리지 않게 번호 오른쪽에 붙인다 (템포 꼬리표는 아래 줄)
+        for (size_t i = 1; i < bars.segments.size(); ++i)
+        {
+            const auto& segment = bars.segments[i];
+            const auto x = beatToX (segment.beat);
+            if (x < left - 80.0f || x > w)
+                continue;
+            const auto numberWidth = juce::GlyphArrangement::getStringWidth (theme::small (11.0f, true), juce::String (segment.bar + 1));
+            const auto tag = juce::Rectangle<float> (x + 4.0f + numberWidth + 4.0f, 14.0f, 30.0f, 13.0f);
+            g.setColour (theme::primary.withAlpha (0.95f));
+            g.fillRoundedRectangle (tag, 3.0f);
+            g.fillRect (x, 2.0f, 1.5f, rulerHeight - 2.0f); // 마디 선을 눈금자 위까지 진하게
+            g.setColour (theme::onPrimary);
+            g.setFont (theme::small (9.5f, true));
+            g.drawText (juce::String (segment.numerator) + "/" + juce::String (segment.denominator), tag, juce::Justification::centred, false);
         }
+        g.setFont (theme::small (11.0f, true));
 
         // 템포 변화: 눈금자 아래쪽에 작은 숫자 꼬리표
         {
@@ -2526,9 +2539,7 @@ void ArrangeView::paint (juce::Graphics& g)
         if (scrub)
         {
             // 끄는 동안 위치 (마디.박) 이름표: 손가락에 가리지 않게 헤드 옆 레인 위쪽에
-            const auto beat = session_.positionBeats();
-            const auto perBarNow = session_.beatsPerBar();
-            const auto label = juce::String ((int) std::floor (beat / perBarNow) + 1) + "." + juce::String ((int) std::floor (std::fmod (beat, perBarNow)) + 1);
+            const auto label = session_.positionText (session_.positionBeats()).upToLastOccurrenceOf (".", false, false);
             const auto font = theme::font (theme::type::label, true);
             const auto tw = juce::GlyphArrangement::getStringWidth (font, label) + 20.0f;
             auto tag = juce::Rectangle<float> (px + 8.0f, rulerHeight + 6.0f, tw, 26.0f);
