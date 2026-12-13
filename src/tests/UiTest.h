@@ -213,6 +213,26 @@ inline int runUiTest (const juce::File& outDir)
             pump (300);
             check (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "menus close again");
 
+            // 트랙 헤더를 길게 눌러 집어 든 뒤 끌면 순서가 바뀐다 (되돌리기 한 번)
+            {
+                const auto firstName = session.tracks()[0]->getName();
+                const auto secondName = session.tracks()[1]->getName();
+                auto* header = arrange.headerForTest (0);
+                const juce::Point<float> grab (30.0f, 20.0f);
+                header->pointer().down (0, ev (grab, K::touch));
+                pump (PointerInput::longPressMs + 150);
+                check (header->lifted(), "holding a track header picks it up");
+                header->pointer().drag (0, ev (grab.translated (0.0f, (float) header->getHeight() * 1.1f), K::touch));
+                pump (30);
+                header->pointer().up (0, ev (grab.translated (0.0f, (float) header->getHeight() * 1.1f), K::touch));
+                pump (150);
+                check (session.tracks()[0]->getName() == secondName && session.tracks()[1]->getName() == firstName,
+                       "dragging it one row down swaps the two tracks (" + session.tracks()[0]->getName() + ", " + session.tracks()[1]->getName() + ")");
+                session.undoManager().undo();
+                pump (150);
+                check (session.tracks()[0]->getName() == firstName, "one undo puts the track back");
+            }
+
             // 움직임: 아래 패널과 옆 칸은 뚝 바뀌지 않고 밀려 열리고 닫힌다
             {
                 ui::animationsEnabled() = true;

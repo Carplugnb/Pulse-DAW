@@ -37,12 +37,27 @@ public:
     /** 헤더를 위아래로 끌면 트랙 목록이 스크롤된다 (픽셀). */
     std::function<void (float dy)> onScroll;
     PointerInput& pointer() { return pointer_; }
+    /** 길게 눌러 집어 든 뒤 위아래로 끌면 트랙 순서를 바꾼다. dy: 집은 자리에서 움직인 픽셀, phase: 0 집음 · 1 끄는 중 · 2 놓음 */
+    std::function<void (TrackHeader&, float dy, int phase)> onReorder;
+    bool lifted() const { return lifted_; }
 
 private:
+    bool longPressBegan (const PointerEvent&) override;
+    bool lifted_ = false, liftMoved_ = false;
     void pointerDown (const PointerEvent&) override;
     void pointerDrag (const PointerEvent&) override;
     void pointerUp (const PointerEvent&) override;
-    void contextRequested (const PointerEvent&) override { showMenu(); }
+    void contextRequested (const PointerEvent&) override
+    {
+        if (lifted_)
+        {
+            // 집어 들었다가 움직이지 않고 뗐다: 제자리에 내려놓고 메뉴
+            lifted_ = false;
+            if (onReorder != nullptr)
+                onReorder (*this, 0.0f, 2);
+        }
+        showMenu();
+    }
 
     juce::Point<float> downPos_, lastPos_;
     bool scrolled_ = false;
@@ -146,6 +161,7 @@ public:
     float rulerHeightForTest() const { return rulerHeight; }
     bool scrubbing() const { return drag_ == Drag::playhead; }
     bool marqueeActive() const { return drag_ == Drag::marquee; }
+    TrackHeader* headerForTest (int index) { return headers_[index]; }
     int menusRequestedForTest() const { return menusRequested_; }
     double pixelsPerBeat() const { return pixelsPerBeat_; }
     double scrollBeats() const { return scrollBeats_; }
@@ -189,6 +205,8 @@ private:
 
     void timerCallback() override;
     void rebuildHeaders();
+    void reorderDrag (TrackHeader&, float dy, int phase);
+    int reorderFrom_ = -1, reorderTo_ = -1;
     void layoutHeaders();
     void clampView();
 

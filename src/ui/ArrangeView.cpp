@@ -1,3 +1,4 @@
+#include "Motion.h"
 #include "../engine/PerfLog.h"
 #include "ArrangeView.h"
 #include "Haptics.h"
@@ -263,8 +264,28 @@ void TrackHeader::pointerDown (const PointerEvent& ev)
     scrolled_ = false;
 }
 
-void TrackHeader::pointerDrag (const PointerEvent& ev)
+bool TrackHeader::longPressBegan (const PointerEvent&)
 {
+    // 길게 누르면 헤더를 집어 든다: 그대로 끌면 순서 바꾸기, 움직이지 않고 떼면 메뉴
+    if (onReorder == nullptr || track() == nullptr)
+        return false;
+    lifted_ = true;
+    liftMoved_ = false;
+    haptics::tick();
+    onReorder (*this, 0.0f, 0);
+    return true;
+}
+
+void TrackHeader::pointerDrag (const PointerEvent& ev)
+{    if (lifted_)
+    {
+        liftMoved_ = liftMoved_ || std::abs (ev.pos.y - downPos_.y) > 6.0f;
+        if (onReorder != nullptr)
+            onReorder (*this, ev.pos.y - downPos_.y, 1);
+        return;
+    }
+
+
     // 손가락으로 헤더를 위아래로 밀면 트랙 목록을 스크롤한다 (Logic for iPad와 같음)
     if (! scrolled_ && std::abs (ev.pos.y - downPos_.y) > 8.0f)
         scrolled_ = true;
@@ -276,7 +297,14 @@ void TrackHeader::pointerDrag (const PointerEvent& ev)
 }
 
 void TrackHeader::pointerUp (const PointerEvent& ev)
-{
+{    if (lifted_)
+    {
+        lifted_ = false;
+        if (onReorder != nullptr)
+            onReorder (*this, ev.pos.y - downPos_.y, 2);
+        return;
+    }
+
     auto* tr = track();
     if (tr == nullptr || scrolled_)
         return;
@@ -410,6 +438,7 @@ void ArrangeView::editReplaced()
 void ArrangeView::rebuildHeaders()
 {
     PD_PERF ("arrange.rebuildHeaders");
+    const auto before = headerIds_;
     headers_.clear();
     headerIds_.clear();
 
@@ -417,11 +446,57 @@ void ArrangeView::rebuildHeaders()
     {
         auto* h = headers_.add (new TrackHeader (session_, *t));
         h->onScroll = [this] (float dy) { panZoom ({}, { 0.0f, dy }, 1.0f, 1.0f); };
+        h->onReorder = [this] (TrackHeader& header, float dy, int phase) { reorderDrag (header, dy, phase); };
         addAndMakeVisible (h);
         headerIds_.add (t->itemID);
     }
 
     layoutHeaders();
+    // 새로 생긴 트랙의 헤더는 살짝 커지며 나타난다 (처음 화면을 만들 때는 빼고)
+    if (! before.isEmpty())
+        for (int i = 0; i < headers_.size(); ++i)
+            if (! before.contains (headerIds_[i]))
+                ui::popIn (*headers_[i], 240);
+}
+
+void ArrangeView::reorderDrag (TrackHeader& header, float dy, int phase)
+{
+    const auto from = headers_.indexOf (&header);
+    if (from < 0)
+        return;
+
+    // 놓일 자리: 집은 헤더의 가운데가 지나간 줄 수만큼
+    const auto steps = juce::roundToInt (dy / (float) trackHeight_);
+    const auto to = juce::jlimit (0, headers_.size() - 1, from + steps);
+
+    if (phase == 2)
+    {
+        reorderFrom_ = reorderTo_ = -1;
+        header.setTransform ({});
+        header.setAlpha (1.0f);
+        const auto id = headerIds_[from];
+        if (to != from)
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), id)))
+            {
+                session_.moveTrack (*t, to - from);
+                haptics::tick();
+                ++editCount_;
+            }
+        layoutHeaders();
+        repaint();
+        return;
+    }
+
+    if (to != reorderTo_ && phase == 1)
+        haptics::tick(); // 한 줄 넘어갈 때마다 톡
+    reorderFrom_ = from;
+    reorderTo_ = to;
+    header.toFront (false);
+    header.setAlpha (0.86f);
+    // 집어 든 헤더는 손가락을 따라가고 살짝 커진다
+    const auto c = header.getBounds().toFloat().getCentre();
+    header.setTransform (juce::AffineTransform::scale (1.03f, 1.03f, c.x, c.y).translated (0.0f, dy));
+    repaint();
 }
 
 void ArrangeView::layoutHeaders()
@@ -1593,6 +1668,14 @@ void ArrangeView::addTrackSoon (const juce::String& name, std::function<void()> 
 
 void ArrangeView::paintOverChildren (juce::Graphics& g)
 {
+    // 트랙 순서 바꾸는 중: 놓일 자리에 굵은 선
+    if (reorderFrom_ >= 0 && reorderTo_ >= 0 && reorderTo_ != reorderFrom_)
+    {
+        const auto y = trackTop (reorderTo_ > reorderFrom_ ? reorderTo_ + 1 : reorderTo_);
+        g.setColour (theme::accent);
+        g.fillRoundedRectangle (4.0f, y - 2.0f, (float) getWidth() - 8.0f, 4.0f, 2.0f);
+    }
+
     if (pendingAdd_.isEmpty())
         return;
 
