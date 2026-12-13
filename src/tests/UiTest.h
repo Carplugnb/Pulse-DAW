@@ -4,6 +4,7 @@
 #include "../ui/MainComponent.h"
 #include "../ui/ChordSheet.h"
 #include "../ui/MidiLearnUi.h"
+#include "../ui/PluginDetailView.h"
 #include "../ui/TempoSheet.h"
 #include "../ui/SettingsSheet.h"
 #include "../engine/Articulations.h"
@@ -3342,6 +3343,30 @@ inline int runUiTest (const juce::File& outDir)
         check (session.midiMappings().empty(), "undo takes back the turn and then the assignment");
         main->perform (Action::undo); // 페이더
         check (std::abs (first->getVolumePlugin()->volParam->getCurrentNormalisedValue() - before) < 0.01f, "(and the fader)");
+    }
+
+    //==========================================================================
+    // 사이드체인: 컴프레서 화면의 머리줄에 "사이드체인" 칩, 고르면 "SC: 트랙"
+    {
+        auto* target = session.tracks()[0];
+        auto* source = session.tracks()[1];
+        if (auto* comp = session.addEffect (*target, te::CompressorPlugin::xmlTypeName))
+        {
+            PluginDetailView view (session, *target, *comp, nullptr);
+            view.setSize (900, 520);
+            pump (40);
+            check (view.sidechainButton().isVisible() && view.sidechainButton().getWidth() >= 90 && view.sidechainButton().getButtonText() == ui::u8 ("사이드체인"),
+                   "a compressor shows a sidechain chip in its header");
+            session.setSidechainSource (*comp, source);
+            pump (400);
+            check (view.sidechainButton().getButtonText() == ui::u8 ("SC: ") + source->getName(), "and it names the source track once chosen");
+            main->perform (Action::undo);
+            main->perform (Action::undo);
+            pump (400);
+            check (session.sidechainSource (*comp) == nullptr, "(undone)");
+        }
+        else
+            check (false, "(a compressor on the first track)");
     }
 
     // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다

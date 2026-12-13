@@ -591,11 +591,115 @@ inline void selfTestMidiLearn (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 사이드체인: 킥(뮤트한 트랙)이 칠 때만 패드가 눌린다 (진짜 소리로).
+    `PD_SELFTEST_ONLY=sidechain PocketDAW --selftest` 로 이것만 돌릴 수 있다. */
+inline void selfTestSidechain (test::Checker& check)
+{
+   #if JUCE_MODAL_LOOPS_PERMITTED
+    const auto folder = test::freshFolder ("sidechain");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    session.setLoopEnabled (false);
+    session.setMetronomeEnabled (false);
+    const double rate = 44100.0;
+    const auto writeWav = [rate] (const juce::File& f, double seconds, double hz, float amp, bool bursts)
+    {
+        f.deleteFile();
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (f);
+        auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (2).withBitsPerSample (16));
+        juce::AudioBuffer<float> b (2, (int) (rate * seconds));
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const auto t = i / rate;
+            const auto on = ! bursts || std::fmod (t, 2.0) < 1.0;
+            const auto v = on ? amp * (float) std::sin (juce::MathConstants<double>::twoPi * hz * t) : 0.0f;
+            b.setSample (0, i, v);
+            b.setSample (1, i, v);
+        }
+        return writer != nullptr && writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    };
+    const auto padFile = folder.getChildFile ("pad.wav"), kickFile = folder.getChildFile ("kick.wav");
+    writeWav (padFile, 6.0, 220.0, 0.3f, false);
+    writeWav (kickFile, 6.0, 880.0, 0.9f, true);
+    juce::FileInputStream padIn (padFile), kickIn (kickFile);
+    auto* padClip = session.importAudio (padIn, "pad.wav", 0.0, nullptr);
+    auto* kickClip = session.importAudio (kickIn, "kick.wav", 0.0, nullptr);
+    auto* pad = padClip != nullptr ? dynamic_cast<te::AudioTrack*> (padClip->getTrack()) : nullptr;
+    auto* kick = kickClip != nullptr ? dynamic_cast<te::AudioTrack*> (kickClip->getTrack()) : nullptr;
+    if (! check (pad != nullptr && kick != nullptr && pad != kick, "(a pad track and a kick track)"))
+        return;
+    session.setClipFollowsTempo (*padClip, false);
+    session.setClipFollowsTempo (*kickClip, false);
+    auto* comp = dynamic_cast<te::CompressorPlugin*> (session.addEffect (*pad, te::CompressorPlugin::xmlTypeName));
+    if (! check (comp != nullptr && session.canSidechain (*comp) && session.sidechainSource (*comp) == nullptr, "a compressor can take a sidechain"))
+        return;
+    comp->thresholdGain.getParameter().setParameter (0.03f, juce::sendNotificationSync);
+    comp->ratio.getParameter().setParameter (0.05f, juce::sendNotificationSync);
+    comp->attackMs.getParameter().setParameter (1.0f, juce::sendNotificationSync);
+    comp->releaseMs.getParameter().setParameter (40.0f, juce::sendNotificationSync);
+    session.setSidechainSource (*comp, kick);
+    check (session.sidechainSource (*comp) == kick && comp->useSidechainTrigger.get(), "the kick drives the pad's compressor");
+    kick->setMute (true); // 킥은 들리지 않아도 사이드체인으로는 보낸다
+
+    const auto measure = [&] (double& onLevel, double& offLevel)
+    {
+        te::test_utilities::EnginePlayer player (session.engine(), { .sampleRate = rate, .blockSize = 512, .inputChannels = 0, .outputChannels = 2,
+                                                                        .inputNames = {}, .outputNames = {} });
+        const auto run = [&] (double seconds)
+        {
+            for (double done = 0.0; done < seconds - 1.0e-9; done += 0.1)
+            {
+                player.process ((int) std::round (rate * 0.1));
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (3);
+            }
+        };
+        run (1.0); // 데우기
+        session.seek (0.0);
+        session.togglePlay();
+        run (4.0);
+        session.togglePlay();
+        const auto out = player.getOutput();
+        const auto rms = [&] (double from, double to)
+        {
+            double sum = 0.0;
+            const auto a = (juce::int64) ((1.0 + from) * rate), b = (juce::int64) ((1.0 + to) * rate);
+            for (auto i = a; i < b; ++i)
+                sum += out.getSample (0, (choc::buffer::FrameCount) i) * out.getSample (0, (choc::buffer::FrameCount) i);
+            return std::sqrt (sum / (double) juce::jmax ((juce::int64) 1, b - a));
+        };
+        onLevel = rms (2.2, 2.9);  // 킥이 울리는 동안
+        offLevel = rms (3.2, 3.9); // 킥이 쉬는 동안
+    };
+    double on = 0, off = 0;
+    measure (on, off);
+    check (off > 0.05 && on < off * 0.5, "the pad ducks only while the kick plays (" + juce::String (on, 3) + " vs " + juce::String (off, 3) + ")");
+    session.undo(); // 뮤트
+    session.undo(); // 사이드체인
+    kick->setMute (true);
+    check (session.sidechainSource (*comp) == nullptr && ! comp->useSidechainTrigger.get(), "undo removes the sidechain");
+    double on2 = 0, off2 = 0;
+    measure (on2, off2);
+    check (std::abs (on2 - off2) < off2 * 0.15, "without it the compressor only hears the pad (" + juce::String (on2, 3) + " vs " + juce::String (off2, 3) + ")");
+    folder.deleteRecursively();
+   #else
+    juce::ignoreUnused (check);
+   #endif
+}
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "sidechain")
+    {
+        selfTestSidechain (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "midilearn")
     {
@@ -4249,6 +4353,10 @@ inline int runSelfTest()
     //==========================================================================
     // MIDI 배우기 (따로 연 프로젝트에서)
     selfTestMidiLearn (check);
+
+    //==========================================================================
+    // 사이드체인 (따로 연 프로젝트에서, 진짜 소리로)
+    selfTestSidechain (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:

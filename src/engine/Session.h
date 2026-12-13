@@ -369,6 +369,11 @@ public:
     juce::Array<te::Plugin*> effectsOf (te::AudioTrack&) const;
     /** 내장 이펙트를 체인 끝(볼륨 앞)에 넣는다. 실패하면 nullptr. */
     te::Plugin* addEffect (te::AudioTrack&, const juce::String& type);
+    /** 사이드체인: 다른 트랙의 소리로 이 플러그인(컴프레서 등)을 움직인다. 못 받는 플러그인이면 false. */
+    bool canSidechain (te::Plugin&) const;
+    te::AudioTrack* sidechainSource (te::Plugin&) const;
+    /** nullptr = 끄기. 되돌리기 한 번. 소스 트랙은 뮤트해도 사이드체인으로는 계속 소리를 보낸다. */
+    void setSidechainSource (te::Plugin&, te::AudioTrack* source);
     void removePlugin (te::Plugin&);
     /** 이펙트 순서를 앞(-1)이나 뒤(+1)로 옮긴다. */
     void movePlugin (te::Plugin&, int delta);
