@@ -146,19 +146,21 @@ namespace pd::stems
 {
 namespace
 {
- #define JNI_CLASS_MEMBERS(METHOD, STATICMETHOD, FIELD, STATICFIELD, CALLBACK) \
-     METHOD (open, "open", "(Ljava/lang/String;)Ljava/io/InputStream;")
-DECLARE_JNI_CLASS (PulseAssetManager, "android/content/res/AssetManager")
- #undef JNI_CLASS_MEMBERS
-
-/** APK 에셋을 파일로 꺼낸다 (크기가 같으면 이미 꺼낸 것). */
+/** APK 에셋을 파일로 꺼낸다 (.part 에 쓰고 다 쓰면 이름을 바꾼다: 중간에 꺼져도 깨진 모델이 남지 않게). */
 bool extractAsset (const juce::String& asset, const juce::File& to)
 {
     auto* env = juce::getEnv();
     const juce::LocalRef<jobject> manager { env->CallObjectMethod (juce::getAppContext().get(), juce::AndroidContext.getAssets) };
     if (manager == nullptr)
         return false;
-    const juce::LocalRef<jobject> stream { env->CallObjectMethod (manager, PulseAssetManager.open, juce::javaString (asset).get()) };
+    const juce::LocalRef<jclass> managerClass { env->GetObjectClass (manager) };
+    const auto open = env->GetMethodID (managerClass, "open", "(Ljava/lang/String;)Ljava/io/InputStream;");
+    if (open == nullptr)
+    {
+        juce::jniCheckHasExceptionOccurredAndClear();
+        return false;
+    }
+    const juce::LocalRef<jobject> stream { env->CallObjectMethod (manager, open, juce::javaString (asset).get()) };
     juce::jniCheckHasExceptionOccurredAndClear();
     if (stream == nullptr)
         return false;
