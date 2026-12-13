@@ -127,6 +127,8 @@ void TrackHeader::refresh()
 
     if (! name_.isBeingEdited() && name_.getText() != tr->getName())
         name_.setText (tr->getName(), juce::dontSendNotification);
+    lastName_ = tr->getName();
+    lastColour_ = tr->getColour();
 
     mute_.setToggleState (tr->isMuted (false), juce::dontSendNotification);
     solo_.setToggleState (tr->isSolo (false), juce::dontSendNotification);
@@ -584,6 +586,7 @@ ArrangeView::ArrangeView (Session& s) : session_ (s)
 
     session_.addListener (this);
     rebuildHeaders();
+    motion_.tick = [this] { motionTick(); };
     startTimerHz (30);
 }
 
@@ -597,14 +600,38 @@ void ArrangeView::editReplaced()
     scrollBeats_ = 0.0;
     scrollY_ = 0.0;
     drag_ = Drag::none;
+    // 다른 프로젝트: 옛 프로젝트의 리전·트랙이 사라지는 움직임은 보이지 않는다
+    drawnClips_.clear();
+    clipGhosts_.clear();
+    headerGhosts_.clear();
+    selectFlash_.clear();
+    lastSelectedIds_.clear();
+    lastClipCount_ = -1;
+    rowRemain_ = 0.0f;
     rebuildHeaders();
     repaint();
 }
 
-void ArrangeView::rebuildHeaders()
+void ArrangeView::rebuildHeaders (bool animate)
 {
     PD_PERF ("arrange.rebuildHeaders");
     const auto before = headerIds_;
+
+    // 움직임: 줄마다 지금 보이는 자리를 기억해 두었다가 새 자리로 미끄러지게 하고, 없어지는 헤더는 그 자리에서 사라지게 한다
+    std::map<te::EditItemID, float> oldTops;
+    if (animate && ui::animationsEnabled())
+    {
+        for (int i = 0; i < headers_.size(); ++i)
+            oldTops[headerIds_[i]] = trackTop (i);
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        juce::Array<te::EditItemID> remaining;
+        for (auto* t : rows())
+            remaining.add (t->itemID);
+        for (int i = 0; i < headers_.size(); ++i)
+            if (! remaining.contains (headerIds_[i]) && headers_[i]->isVisible())
+                headerGhosts_.push_back ({ headers_[i]->getBounds().toFloat(), headers_[i]->lastName(), headers_[i]->lastColour(), now });
+    }
+
     headers_.clear();
     headerIds_.clear();
 
@@ -617,12 +644,141 @@ void ArrangeView::rebuildHeaders()
         headerIds_.add (t->itemID);
     }
 
+    // 남은 줄들은 옛 자리에서 새 자리로 미끄러진다
+    rowFrom_.assign ((size_t) headerIds_.size(), 0.0f);
+    rowRemain_ = 0.0f;
+    bool anyMoved = false;
+    for (int i = 0; i < headerIds_.size(); ++i)
+        if (const auto old = oldTops.find (headerIds_[i]); old != oldTops.end())
+        {
+            rowFrom_[(size_t) i] = old->second - (rulerHeight + (float) (i * trackHeight_ - scrollY_));
+            anyMoved = anyMoved || std::abs (rowFrom_[(size_t) i]) > 0.5f;
+        }
+    if (anyMoved)
+    {
+        rowRemain_ = 1.0f;
+        rowStartMs_ = juce::Time::getMillisecondCounterHiRes();
+    }
+    if (anyMoved || ! headerGhosts_.empty())
+        startMotion();
+
     layoutHeaders();
     // 새로 생긴 트랙의 헤더는 살짝 커지며 나타난다 (처음 화면을 만들 때는 빼고)
-    if (! before.isEmpty())
+    if (! before.isEmpty() && animate)
         for (int i = 0; i < headers_.size(); ++i)
             if (! before.contains (headerIds_[i]))
                 ui::popIn (*headers_[i], 240);
+}
+
+//==============================================================================
+// 움직임
+void ArrangeView::startMotion()
+{
+    if (ui::animationsEnabled() && ! motion_.isTimerRunning())
+        motion_.startTimer (7);
+}
+
+void ArrangeView::motionTick()
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    bool busy = false;
+
+    if (rowRemain_ > 0.0f)
+    {
+        const auto t = (float) ((now - rowStartMs_) / 240.0);
+        rowRemain_ = 1.0f - theme::motion::ease (t);
+        if (t >= 1.0f)
+            rowRemain_ = 0.0f;
+        layoutHeaders();
+        busy = busy || rowRemain_ > 0.0f;
+    }
+
+    const auto expired = [now] (double start, double ms) { return now - start > ms; };
+    headerGhosts_.erase (std::remove_if (headerGhosts_.begin(), headerGhosts_.end(), [&] (const HeaderGhost& g) { return expired (g.startMs, 200.0); }), headerGhosts_.end());
+    clipGhosts_.erase (std::remove_if (clipGhosts_.begin(), clipGhosts_.end(), [&] (const ClipGhost& g) { return expired (g.startMs, 180.0); }), clipGhosts_.end());
+    selectFlash_.erase (std::remove_if (selectFlash_.begin(), selectFlash_.end(), [&] (const auto& f) { return expired (f.second, 260.0); }), selectFlash_.end());
+    busy = busy || ! headerGhosts_.empty() || ! clipGhosts_.empty() || ! selectFlash_.empty();
+
+    repaint();
+    if (! busy)
+        motion_.stopTimer();
+}
+
+void ArrangeView::detectRemovedClips()
+{
+    // 리전 수가 줄었을 때만 따져 본다 (지운 리전은 그 자리에서 살짝 줄며 사라진다)
+    int count = 0;
+    for (auto* t : session_.tracks())
+        count += t->getClips().size();
+    const auto shrank = lastClipCount_ >= 0 && count < lastClipCount_;
+    lastClipCount_ = count;
+    if (! shrank || ! ui::animationsEnabled())
+        return;
+
+    std::set<juce::uint64> existing;
+    for (auto* t : session_.tracks())
+        for (auto* c : t->getClips())
+            existing.insert (c->itemID.getRawID());
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    for (const auto& d : drawnClips_)
+        if (existing.count (d.id.getRawID()) == 0)
+            clipGhosts_.push_back ({ d.bounds, d.colour, now });
+    if (! clipGhosts_.empty())
+        startMotion();
+}
+
+void ArrangeView::noteSelection()
+{
+    std::vector<te::EditItemID> now;
+    for (auto* c : selectedClips())
+        now.push_back (c->itemID);
+    if (now == lastSelectedIds_)
+        return;
+    if (ui::animationsEnabled())
+    {
+        const auto ms = juce::Time::getMillisecondCounterHiRes();
+        for (const auto& id : now)
+            if (std::find (lastSelectedIds_.begin(), lastSelectedIds_.end(), id) == lastSelectedIds_.end())
+                selectFlash_.push_back ({ id, ms });
+        if (! selectFlash_.empty())
+            startMotion();
+    }
+    lastSelectedIds_ = std::move (now);
+}
+
+void ArrangeView::paintMotion (juce::Graphics& g)
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+
+    // 지운 리전: 그 자리에서 살짝 줄며 흐려진다
+    for (const auto& ghost : clipGhosts_)
+    {
+        const auto t = juce::jlimit (0.0f, 1.0f, (float) ((now - ghost.startMs) / 180.0));
+        const auto k = theme::motion::ease (t);
+        const auto b = ghost.bounds.withSizeKeepingCentre (ghost.bounds.getWidth() * (1.0f - 0.08f * k), ghost.bounds.getHeight() * (1.0f - 0.3f * k));
+        g.setColour (ghost.colour.withMultipliedAlpha (0.85f * (1.0f - k)));
+        g.fillRoundedRectangle (b, 4.0f);
+    }
+
+    // 새로 고른 리전: 테두리가 한 번 밖으로 퍼지며 사라진다
+    if (! selectFlash_.empty())
+    {
+        const auto list = rows();
+        for (const auto& [id, start] : selectFlash_)
+        {
+            auto* c = te::findClipForID (session_.edit(), id);
+            if (c == nullptr)
+                continue;
+            const auto row = list.indexOf (dynamic_cast<te::AudioTrack*> (c->getTrack()));
+            if (row < 0)
+                continue;
+            const auto t = juce::jlimit (0.0f, 1.0f, (float) ((now - start) / 260.0));
+            const auto k = theme::motion::ease (t);
+            const auto b = clipBounds (*c, row).expanded (1.0f + 5.0f * k);
+            g.setColour (theme::text.withAlpha (0.55f * (1.0f - t)));
+            g.drawRoundedRectangle (b, 5.0f + 3.0f * k, 2.0f);
+        }
+    }
 }
 
 void ArrangeView::reorderDrag (TrackHeader& header, float dy, int phase)
@@ -2001,10 +2157,11 @@ void ArrangeView::timerCallback()
 
     if (ids != headerIds_)
     {
-        rebuildHeaders();
+        rebuildHeaders (true);
         clampView();
         repaint();
     }
+    detectRemovedClips();
 
     static int tick = 0;
     if (++tick % 4 == 0)
@@ -2250,6 +2407,28 @@ void ArrangeView::paint (juce::Graphics& g)
 {
     PD_PERF ("arrange.paint");
     g.fillAll (theme::background);
+    noteSelection(); // 새로 고른 리전이 있으면 반짝이게
+
+    // 지운 트랙의 헤더: 그 자리에서 납작해지며 사라진다 (아래 줄들이 미끄러져 올라와 덮는다)
+    if (! headerGhosts_.empty())
+    {
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        for (const auto& ghost : headerGhosts_)
+        {
+            const auto t = juce::jlimit (0.0f, 1.0f, (float) ((now - ghost.startMs) / 200.0));
+            const auto k = theme::motion::ease (t);
+            const auto b = ghost.bounds.withHeight (ghost.bounds.getHeight() * (1.0f - 0.6f * k));
+            juce::Graphics::ScopedSaveState save (g);
+            g.setOpacity (1.0f - k);
+            g.setColour (theme::surface);
+            g.fillRect (b);
+            g.setColour (ghost.colour);
+            g.fillRect (b.withWidth (4.0f));
+            g.setColour (theme::text);
+            g.setFont (theme::font (15.0f, true));
+            g.drawFittedText (ghost.name, b.withTrimmedLeft (44.0f).withTrimmedRight (8.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.7f);
+        }
+    }
 
     const auto w = (float) getWidth();
     const auto h = (float) getHeight();
@@ -2298,6 +2477,7 @@ void ArrangeView::paint (juce::Graphics& g)
     {
         juce::Graphics::ScopedSaveState s (g);
         g.reduceClipRegion (juce::Rectangle<float> (left, rulerHeight, w - left, h - rulerHeight).toNearestInt());
+        drawnClips_.clear();
 
         for (int i = 0; i < allTracks.size(); ++i)
         {
@@ -2341,8 +2521,14 @@ void ArrangeView::paint (juce::Graphics& g)
                 auto b = clipBounds (*c, i);
                 drawClip (g, *c, b, allTracks[i]->getColour().withMultipliedAlpha (dragging && ! copying ? 0.3f : 1.0f),
                           isSelected (c) && ! dragging);
+                if (b.getRight() >= left && b.getX() <= w && b.getBottom() >= rulerHeight && b.getY() <= h)
+                {
+                    auto own = session_.clipColour (*c);
+                    drawnClips_.push_back ({ c->itemID, b, own.isTransparent() ? allTracks[i]->getColour() : own });
+                }
             }
         }
+        paintMotion (g);
 
         // 녹음 중: 녹음하는 트랙에 빨간 리전과 지금까지 친 노트 (Logic처럼)
         if (session_.isRecording())

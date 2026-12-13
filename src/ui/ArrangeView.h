@@ -89,6 +89,9 @@ public:
     void toggleInputMonitor();
     /** 묶음 트랙의 접기 단추 (묶음 트랙이 아니면 숨어 있다). */
     IconButton& foldButton() { return fold_; }
+    /** 트랙이 지워진 뒤에도 남아 있는 마지막 이름·색 (사라지는 헤더를 그릴 때). */
+    juce::String lastName() const { return lastName_; }
+    juce::Colour lastColour() const { return lastColour_; }
     /** 길게 눌러 집어 든 뒤 위아래로 끌면 트랙 순서를 바꾼다. dy: 집은 자리에서 움직인 픽셀, phase: 0 집음 · 1 끄는 중 · 2 놓음 */
     std::function<void (TrackHeader&, float dy, int phase)> onReorder;
     bool lifted() const { return lifted_; }
@@ -127,6 +130,8 @@ private:
     bool compact_ = false, folded_ = false, monitorSlot_ = false; // monitorSlot_: 지금 배치에 "입력" 단추 자리가 있는지
     bool stack_ = false, member_ = false; // 묶음 트랙인지 · 묶음에 든 트랙인지 (배치가 달라진다)
     juce::Rectangle<int> typeIcon_; // 이름 앞 트랙 종류 아이콘 자리 (접힌 헤더에서는 비어 있다)
+    juce::String lastName_;
+    juce::Colour lastColour_;
     juce::String lastState_;
 };
 
@@ -260,10 +265,11 @@ private:
 
     // Session::Listener
     void editReplaced() override;
-    void selectionChanged() override { repaint(); for (auto* h : headers_) h->refresh(); }
+    void selectionChanged() override { noteSelection(); repaint(); for (auto* h : headers_) h->refresh(); }
 
     void timerCallback() override;
-    void rebuildHeaders();
+    /** animate: 트랙이 생기고 지워질 때 줄을 미끄러지게 (프로젝트를 바꿀 때는 아니다). */
+    void rebuildHeaders (bool animate = false);
     void reorderDrag (TrackHeader&, float dy, int phase);
     int reorderFrom_ = -1, reorderTo_ = -1;
     void layoutHeaders();
@@ -309,7 +315,12 @@ private:
     void paintAutomation (juce::Graphics&);
     /** 화면에 줄로 보이는 트랙 (접힌 묶음의 구성원은 빠진다). 줄 번호는 모두 이 목록의 번호다. */
     juce::Array<te::AudioTrack*> rows() const { return session_.visibleTracks(); }
-    float trackTop (int index) const { return rulerHeight + (float) (index * trackHeight_ - scrollY_); }
+    float trackTop (int index) const
+    {
+        // 트랙이 생기고 지워지고 순서가 바뀔 때 줄들이 새 자리로 미끄러진다 (rowRemain_ 가 1 → 0)
+        const auto shift = rowRemain_ > 0.0f && juce::isPositiveAndBelow (index, (int) rowFrom_.size()) ? rowFrom_[(size_t) index] * rowRemain_ : 0.0f;
+        return rulerHeight + (float) (index * trackHeight_ - scrollY_) + shift;
+    }
     int trackIndexAt (float y) const { return (int) std::floor ((y - rulerHeight + scrollY_) / trackHeight_); }
     double snapGrid() const
     {
@@ -349,6 +360,38 @@ private:
     PointerInput pointer_ { *this };
     juce::OwnedArray<TrackHeader> headers_;
     juce::Array<te::EditItemID> headerIds_;
+
+    // ---- 움직임: 줄 미끄러지기, 지운 트랙 헤더·리전이 사라지기, 고른 리전 반짝임 ----
+    std::vector<float> rowFrom_;   // 줄마다 옛 자리와의 거리 (픽셀)
+    float rowRemain_ = 0.0f;       // 1 → 0
+    double rowStartMs_ = 0.0;
+    struct HeaderGhost { juce::Rectangle<float> bounds; juce::String name; juce::Colour colour; double startMs; };
+    std::vector<HeaderGhost> headerGhosts_;
+    struct DrawnClip { te::EditItemID id; juce::Rectangle<float> bounds; juce::Colour colour; };
+    std::vector<DrawnClip> drawnClips_;  // 지난번에 그린 리전 (지워진 것을 알아채고 그 자리에서 사라지게)
+    struct ClipGhost { juce::Rectangle<float> bounds; juce::Colour colour; double startMs; };
+    std::vector<ClipGhost> clipGhosts_;
+    int lastClipCount_ = -1;
+    std::vector<te::EditItemID> lastSelectedIds_;
+    std::vector<std::pair<te::EditItemID, double>> selectFlash_; // 새로 고른 리전과 고른 시각
+    struct MotionTimer : juce::Timer
+    {
+        std::function<void()> tick;
+        void timerCallback() override { tick(); }
+    } motion_;
+    void motionTick();
+    void startMotion();
+    void detectRemovedClips();
+    void noteSelection();
+    void paintMotion (juce::Graphics&);
+public:
+    /** 시험용. */
+    int clipGhostCountForTest() const { return (int) clipGhosts_.size(); }
+    int headerGhostCountForTest() const { return (int) headerGhosts_.size(); }
+    int selectFlashCountForTest() const { return (int) selectFlash_.size(); }
+    float rowShiftForTest (int row) const { return trackTop (row) - (rulerHeight + (float) (row * trackHeight_ - scrollY_)); }
+    void finishMotionForTest() { rowRemain_ = 0.0f; clipGhosts_.clear(); headerGhosts_.clear(); selectFlash_.clear(); motion_.stopTimer(); layoutHeaders(); }
+private:
 
     double pixelsPerBeat_ = 22.0;
     double scrollBeats_ = 0.0;

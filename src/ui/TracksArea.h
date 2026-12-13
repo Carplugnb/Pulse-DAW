@@ -179,8 +179,13 @@ public:
     {
         PD_PERF ("tracks.paint");
         if (! toolsFolded_)
+        {
             paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::surface);
+            toolPill_.draw (g);
+        }
     }
+
+    ToolPill& toolPill() { return toolPill_; }
 
     void resized() override
     {
@@ -196,6 +201,7 @@ public:
             autoWrite_.setVisible (false);
             strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
             arrange_.setBounds (r);
+            toolPill_.update (false);
             return;
         }
         for (auto* c : toolButtons)
@@ -228,6 +234,7 @@ public:
         snap_.setVisible (bar.getWidth() >= 76);
         if (snap_.isVisible())
             snap_.setBounds (bar.removeFromRight (juce::jmin (96, bar.getWidth())));
+        toolPill_.update (false);
     }
 
     /** 폰 가로처럼 낮으면 메뉴 막대를 얇게. */
@@ -247,6 +254,7 @@ private:
     ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 클립 여러 개 고르기 (Shift)"), icons::Kind::selectMod },
                    copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)"), icons::Kind::copyMod };
     SnapButton snap_ { { { "Auto", 0.0 }, { "Bar", 4.0 }, { "Beat", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 } }, 0 };
+    ToolPill toolPill_ { *this, { &trim_, &split_, &auto_ } }; // 고른 도구를 따라 미끄러지는 바탕
 };
 
 } // namespace pd

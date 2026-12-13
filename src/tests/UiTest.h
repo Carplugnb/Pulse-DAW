@@ -465,6 +465,98 @@ inline int runUiTest (const juce::File& outDir)
                 session.select (session.tracks()[0], first);
             }
 
+            // 움직임: 스위치 · 고르기 칸 · 아이콘 단추 · 도구 바탕 · 리전 고르기·지우기 · 트랙 지우기
+            {
+                ui::animationsEnabled() = true;
+
+                ui::Toggle toggle;
+                toggle.setSize (60, 40);
+                toggle.setToggleState (true, juce::sendNotification);
+                pump (60);
+                const auto mid = toggle.knobPositionForTest();
+                pump (300);
+                check (mid > 0.05f && mid < 0.95f && toggle.knobPositionForTest() == 1.0f,
+                       "a switch knob slides across (" + juce::String (mid, 2) + " after 60 ms)");
+
+                ui::Segmented seg ({ "A", "B", "C" });
+                seg.setSize (240, 40);
+                seg.setSelected (2);
+                pump (60);
+                const auto segMid = seg.slidePositionForTest();
+                pump (320);
+                check (segMid > 0.1f && segMid < 1.95f && seg.slidePositionForTest() == 2.0f,
+                       "a segmented control slides its selection (" + juce::String (segMid, 2) + ")");
+
+                IconButton icon ("t", icons::Kind::cycle, true);
+                icon.setSize (40, 40);
+                icon.setToggleState (true, juce::dontSendNotification);
+                pump (50);
+                const auto iconMid = icon.onAmountForTest();
+                pump (250);
+                check (iconMid > 0.05f && iconMid < 0.98f && icon.onAmountForTest() == 1.0f, "an icon button's fill grows in (" + juce::String (iconMid, 2) + ")");
+
+                // 도구 바탕: Trim → Split 으로 미끄러진다
+                auto& tools = main->tracksArea();
+                auto& pill = tools.toolPill();
+                const auto trimArea = tools.getLocalArea (&tools.trimButton(), tools.trimButton().getLocalBounds()).toFloat();
+                const auto splitArea = tools.getLocalArea (&tools.splitButton(), tools.splitButton().getLocalBounds()).toFloat();
+                check (pill.current() == trimArea, "the tool pill sits behind the chosen tool");
+                tools.splitButton().triggerClick();
+                pump (70);
+                const auto pillMid = pill.current();
+                pump (300);
+                check (pill.moving() == false && pill.current() == splitArea && pillMid.getX() > trimArea.getX() + 1.0f && pillMid.getX() < splitArea.getX() - 1.0f,
+                       "and slides to the next tool (" + juce::String (pillMid.getX(), 1) + " between " + juce::String (trimArea.getX(), 1) + " and " + juce::String (splitArea.getX(), 1) + ")");
+                tools.trimButton().triggerClick();
+                pump (300);
+
+                // 리전·트랙 움직임은 복제한 트랙으로 본다 (다른 시험이 잡고 있는 트랙·리전은 지우지 않는다)
+                arrange.finishMotionForTest();
+                const auto trackCount = session.tracks().size();
+                auto* temp = session.duplicateTrack (*session.tracks()[0]); // 첫 트랙 바로 아래에 생긴다
+                pump (450);
+                if (check (temp != nullptr && session.tracks()[1] == temp && temp->getClips().size() > 0, "(a copy of the first track to play with)"))
+                {
+                    // 리전을 고르면 테두리가 한 번 퍼지고, 지우면 그 자리에서 사라진다
+                    arrange.finishMotionForTest();
+                    session.select (temp, temp->getClips().getFirst());
+                    pump (20);
+                    check (arrange.selectFlashCountForTest() == 1, "choosing a region flashes it");
+                    snapshot ("53-region-flash");
+                    pump (400);
+                    check (arrange.selectFlashCountForTest() == 0, "and the flash is gone after a moment");
+
+                    const auto clipsBefore = temp->getClips().size();
+                    main->createComponentSnapshot (main->getLocalBounds()); // 그려 두어야 지운 리전의 자리를 안다
+                    session.deleteClip (*temp->getClips().getFirst());
+                    pump (80);
+                    check (temp->getClips().size() == clipsBefore - 1 && arrange.clipGhostCountForTest() >= 1, "a deleted region fades out where it was");
+                    pump (300);
+                    check (arrange.clipGhostCountForTest() == 0, "and is gone");
+
+                    // 트랙을 지우면 그 헤더는 사라지고 아래 줄들이 미끄러져 올라온다. 되돌리면 다시 내려간다
+                    arrange.finishMotionForTest();
+                    session.deleteTrack (*temp);
+                    pump (70);
+                    const auto shift = arrange.rowShiftForTest (1);
+                    check (arrange.numHeaders() == trackCount && arrange.headerGhostCountForTest() == 1 && shift > 1.0f,
+                           "deleting a track: its header fades and the rows below slide up (" + juce::String (shift, 1) + " px to go)");
+                    snapshot ("54-track-delete-motion");
+                    pump (400);
+                    check (std::abs (arrange.rowShiftForTest (1)) < 0.01f && arrange.headerGhostCountForTest() == 0, "and they settle");
+                    session.undoManager().undo(); // 트랙 지우기를 되돌린다
+                    pump (70);
+                    check (arrange.numHeaders() == trackCount + 1 && arrange.rowShiftForTest (2) < -1.0f, "undo slides them back down");
+                    pump (400);
+                    session.undoManager().undo(); // 리전 지우기
+                    session.undoManager().undo(); // 트랙 복제
+                    pump (450);
+                    check (session.tracks().size() == trackCount, "(the copy is gone again)");
+                    main->snackbar().setVisible (false);
+                }
+                ui::animationsEnabled() = false;
+            }
+
             // 움직임: 아래 패널과 옆 칸은 뚝 바뀌지 않고 밀려 열리고 닫힌다
             {
                 ui::animationsEnabled() = true;

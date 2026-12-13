@@ -398,6 +398,15 @@ public:
     }
     juce::Colour badge() const { return badge_; }
 
+    void buttonStateChanged() override
+    {
+        // 켜지면 바탕이 가운데서 커지며 나타나고, 꺼지면 줄며 사라진다
+        on_.set (getToggleState() ? 1.0f : 0.0f, 160);
+    }
+
+    /** 검사용: 켜짐 바탕이 얼마나 나와 있는지 (0..1). */
+    float onAmountForTest() const { return on_.get(); }
+
     void mouseDown (const juce::MouseEvent& e) override
     {
         held_ = false;
@@ -462,19 +471,26 @@ public:
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
         // M3 아이콘 버튼: 평소엔 바탕 없이 아이콘만, 켜지면 tonal 바탕, 누르면 상태 레이어.
-        const auto on = getToggleState();
+        // 켜고 꺼질 때 바탕은 가운데서 커지거나 줄고, 아이콘 색은 그사이를 지난다
+        const auto k = on_.get();
         auto fill = juce::Colours::transparentBlack;
-        auto iconColour = offIcon_;
+        const auto iconColour = offIcon_.interpolatedWith (tintOnly_ ? theme::primary : onIcon_, k);
 
-        if (on)
-        {
-            fill = tintOnly_ ? juce::Colours::transparentBlack : onFill_;
-            iconColour = tintOnly_ ? theme::primary : onIcon_;
-        }
+        if (k > 0.0f && ! tintOnly_)
+            fill = onFill_;
 
         auto r = getLocalBounds().toFloat();
         if (! fill.isTransparent())
-            theme::drawButtonShape (g, r, fill, down, isEnabled());
+        {
+            const auto scale = 0.7f + 0.3f * k;
+            const auto grown = r.withSizeKeepingCentre (r.getWidth() * scale, r.getHeight() * scale);
+            if (k < 1.0f && (down || (highlighted && isEnabled())))
+            {
+                g.setColour (iconColour.withAlpha (down ? 0.10f : 0.08f));
+                g.fillRoundedRectangle (r.reduced (1.0f), r.getHeight() * 0.5f - 1.0f);
+            }
+            theme::drawButtonShape (g, grown, fill.withMultipliedAlpha (juce::jmin (1.0f, k * 1.4f)), down, isEnabled());
+        }
         else if (down || (highlighted && isEnabled()))
         {
             // M3 아이콘 버튼: 바탕 없이 상태 레이어만 (원)
@@ -520,6 +536,7 @@ private:
     }
 
     icons::Kind kind_;
+    ui::Glide on_ { *this };
     bool tintOnly_ = false, held_ = false, pressed_ = false;
     juce::Colour onFill_ = theme::selected, onIcon_ = theme::onSelected, offIcon_ = theme::text, badge_;
 };

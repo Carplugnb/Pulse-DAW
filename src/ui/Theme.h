@@ -225,3 +225,68 @@ public:
 };
 
 } // namespace pd::theme
+
+namespace pd::ui
+{
+/** 움직임을 끌지 (자동 시험은 끈다). */
+inline bool& animationsEnabled()
+{
+    static bool on = true;
+    return on;
+}
+
+/** 부품 안의 작은 움직임 (스위치 손잡이, 버튼 바탕, 고른 칸): 0..1 값을 감속 곡선으로 옮기며 주인을 다시 그린다.
+    움직임이 꺼져 있으면 바로 그 값이 된다. */
+class Glide : private juce::Timer
+{
+public:
+    explicit Glide (juce::Component& owner, float initial = 0.0f) : owner_ (owner), value_ (initial), from_ (initial), to_ (initial) {}
+    ~Glide() override { stopTimer(); }
+
+    float get() const { return value_; }
+    float target() const { return to_; }
+    bool running() const { return isTimerRunning(); }
+
+    void snap (float v)
+    {
+        stopTimer();
+        value_ = from_ = to_ = v;
+    }
+
+    void set (float target, int durationMs = theme::motion::normal)
+    {
+        if (juce::approximatelyEqual (target, to_))
+            return;
+        if (! animationsEnabled() || durationMs <= 0)
+        {
+            snap (target);
+            owner_.repaint();
+            return;
+        }
+        from_ = value_;
+        to_ = target;
+        durationMs_ = durationMs;
+        startMs_ = juce::Time::getMillisecondCounterHiRes();
+        startTimer (7);
+    }
+
+private:
+    void timerCallback() override
+    {
+        const auto t = (float) ((juce::Time::getMillisecondCounterHiRes() - startMs_) / (double) durationMs_);
+        value_ = from_ + (to_ - from_) * theme::motion::ease (t);
+        if (t >= 1.0f)
+        {
+            value_ = to_;
+            stopTimer();
+        }
+        owner_.repaint();
+    }
+
+    juce::Component& owner_;
+    float value_, from_, to_;
+    int durationMs_ = theme::motion::normal;
+    double startMs_ = 0.0;
+};
+} // namespace pd::ui
+

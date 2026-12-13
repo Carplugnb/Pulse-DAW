@@ -25,12 +25,7 @@ public:
 namespace pd::ui
 {
 
-/** 움직임을 끌지 (자동 시험은 끈다). */
-inline bool& animationsEnabled()
-{
-    static bool on = true;
-    return on;
-}
+// animationsEnabled() 와 Glide 는 Theme.h 에 있다 (아이콘 버튼도 쓴다)
 
 //==============================================================================
 enum class Variant { primary, secondary, ghost, destructive };
@@ -69,30 +64,40 @@ class Toggle : public juce::Button
 public:
     Toggle() : juce::Button ({}) { setClickingTogglesState (true); setWantsKeyboardFocus (false); }
 
+    /** 검사용: 손잡이가 얼마나 켜짐 쪽에 가 있는지 (0..1). */
+    float knobPositionForTest() const { return on_.get(); }
+
+    void buttonStateChanged() override
+    {
+        // M3 스위치: 손잡이가 미끄러지며 커지고 트랙 색이 바뀐다
+        on_.set (getToggleState() ? 1.0f : 0.0f, 200);
+    }
+
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
         const auto on = getToggleState();
+        const auto k = on_.get();
         // M3 스위치: 트랙 52×32. 꺼짐 = 테두리 + 작은 손잡이 16, 켜짐 = primary 트랙 + 큰 손잡이 24, 누르면 28
         auto track = getLocalBounds().toFloat().withSizeKeepingCentre (52.0f, 32.0f);
         const auto alpha = isEnabled() ? 1.0f : 0.38f;
-        g.setColour ((on ? theme::primary : theme::surfaceHighest).withMultipliedAlpha (alpha));
+        g.setColour (theme::surfaceHighest.interpolatedWith (theme::primary, k).withMultipliedAlpha (alpha));
         g.fillRoundedRectangle (track, 16.0f);
-        if (! on)
+        if (k < 1.0f)
         {
-            g.setColour (theme::outline.withMultipliedAlpha (alpha));
+            g.setColour (theme::outline.withMultipliedAlpha (alpha * (1.0f - k)));
             g.drawRoundedRectangle (track.reduced (1.0f), 15.0f, 2.0f);
         }
-        const auto d = down ? 28.0f : (on ? 24.0f : 16.0f);
-        const auto cx = on ? track.getRight() - 16.0f : track.getX() + 16.0f;
+        const auto d = down ? 28.0f : 16.0f + 8.0f * k;
+        const auto cx = track.getX() + 16.0f + (track.getWidth() - 32.0f) * k;
         const auto knob = juce::Rectangle<float> (d, d).withCentre ({ cx, track.getCentreY() });
         if (highlighted || down)
         {
             g.setColour ((on ? theme::primary : theme::text).withAlpha (down ? 0.10f : 0.08f));
             g.fillEllipse (juce::Rectangle<float> (40.0f, 40.0f).withCentre (knob.getCentre()));
         }
-        g.setColour ((on ? theme::onPrimary : theme::outline).withMultipliedAlpha (alpha));
+        g.setColour (theme::outline.interpolatedWith (theme::onPrimary, k).withMultipliedAlpha (alpha));
         g.fillEllipse (knob);
-        if (on)
+        if (on && k > 0.6f)
         {
             // 켜짐 손잡이 안의 체크 (M3 아이콘 스위치)
             auto box = knob.withSizeKeepingCentre (12.0f, 12.0f);
@@ -100,10 +105,13 @@ public:
             tick.startNewSubPath (box.getX(), box.getCentreY());
             tick.lineTo (box.getX() + 4.5f, box.getBottom() - 1.5f);
             tick.lineTo (box.getRight(), box.getY() + 1.5f);
-            g.setColour (theme::onPrimaryContainer.interpolatedWith (theme::primaryContainer, 0.7f));
+            g.setColour (theme::onPrimaryContainer.interpolatedWith (theme::primaryContainer, 0.7f).withMultipliedAlpha ((k - 0.6f) / 0.4f));
             g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
     }
+
+private:
+    Glide on_ { *this };
 };
 
 //==============================================================================
@@ -121,10 +129,13 @@ public:
         if (i == selected_)
             return;
         selected_ = i;
+        slide_.set ((float) i, 220); // 고른 칸의 바탕이 새 칸으로 미끄러진다
         repaint();
         if (n != juce::dontSendNotification && onChange)
             onChange (i);
     }
+    /** 검사용: 고른 칸 바탕이 지금 있는 자리 (칸 번호, 움직이는 중이면 사이 값). */
+    float slidePositionForTest() const { return slide_.get(); }
     int selected() const { return selected_; }
     int numOptions() const { return options_.size(); }
 
@@ -137,21 +148,24 @@ public:
         const auto alpha = isEnabled() ? 1.0f : 0.38f;
         const auto w = box.getWidth() / (float) juce::jmax (1, options_.size());
         g.setFont (theme::font (theme::type::label, true));
+        {
+            // 고른 칸 바탕 (움직이는 중이면 두 칸 사이). 알약 테두리 안으로 잘라 양 끝 칸도 둥글게
+            juce::Graphics::ScopedSaveState save (g);
+            juce::Path outline;
+            outline.addRoundedRectangle (box, rad);
+            g.reduceClipRegion (outline);
+            g.setColour (theme::secondaryContainer.withMultipliedAlpha (alpha));
+            g.fillRect (juce::Rectangle<float> (box.getX() + w * slide_.get(), box.getY(), w, box.getHeight()));
+        }
         for (int i = 0; i < options_.size(); ++i)
         {
             auto cell = juce::Rectangle<float> (box.getX() + w * (float) i, box.getY(), w, box.getHeight());
-            if (i == selected_)
-            {
-                juce::Path p;
-                p.addRoundedRectangle (cell.getX(), cell.getY(), cell.getWidth(), cell.getHeight(), rad, rad,
-                                       i == 0, i == options_.size() - 1, i == 0, i == options_.size() - 1);
-                g.setColour (theme::secondaryContainer.withMultipliedAlpha (alpha));
-                g.fillPath (p);
-            }
-            g.setColour ((i == selected_ ? theme::onSecondaryContainer : theme::text).withMultipliedAlpha (alpha));
+            // 글자색은 바탕이 그 칸에 얼마나 와 있는지에 따라
+            const auto cover = juce::jlimit (0.0f, 1.0f, 1.0f - std::abs (slide_.get() - (float) i));
+            g.setColour (theme::text.interpolatedWith (theme::onSecondaryContainer, cover).withMultipliedAlpha (alpha));
             auto label = cell.reduced (6.0f, 0.0f);
             const auto textW = juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label, true), options_[i]);
-            if (i == selected_ && textW + 22.0f < label.getWidth())
+            if (i == selected_ && ! slide_.running() && textW + 22.0f < label.getWidth())
             {
                 // 체크 + 글자를 가운데로
                 const auto total = textW + 22.0f;
@@ -184,6 +198,7 @@ public:
 private:
     juce::StringArray options_;
     int selected_ = 0;
+    Glide slide_ { *this, 0.0f };
 };
 
 //==============================================================================

@@ -80,13 +80,145 @@ public:
 
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
+        if (pillByParent_)
+        {
+            // 켜진 바탕은 부모의 ToolPill 이 그린다 (고른 도구를 따라 미끄러지게). 여기서는 상태 레이어와 기호만
+            if ((down || highlighted) && isEnabled())
+            {
+                g.setColour (theme::text.withAlpha (down ? 0.10f : 0.06f));
+                const auto r = getLocalBounds().toFloat().reduced (1.0f);
+                g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+            }
+            const auto colour = findColour (getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId);
+            if (iconShown())
+            {
+                const auto size = (float) juce::jmin (getHeight(), getWidth()) * 0.62f;
+                icons::draw (g, *icon_, getLocalBounds().toFloat().withSizeKeepingCentre (size, size), colour);
+            }
+            else
+                getLookAndFeel().drawButtonText (g, *this, highlighted, down);
+            return;
+        }
         paintToolButton (*this, iconShown() ? icon_ : std::nullopt, g, highlighted, down);
+    }
+
+    /** 켜진 바탕을 부모가 그릴지 (ToolPill). */
+    void setPillDrawnByParent (bool b) { pillByParent_ = b; repaint(); }
+    /** 켜짐·꺼짐이 바뀔 때 (무리의 다른 단추가 켜져 꺼질 때도). */
+    std::function<void()> onToggleChanged;
+
+    void buttonStateChanged() override
+    {
+        if (getToggleState() != lastOn_)
+        {
+            lastOn_ = getToggleState();
+            if (onToggleChanged)
+                onToggleChanged();
+        }
     }
 
 private:
     std::optional<icons::Kind> icon_;
-    bool showIcon_ = true;
+    bool showIcon_ = true, pillByParent_ = false, lastOn_ = false;
     HoldHint hint_ { *this };
+};
+
+/** 한 무리의 도구 단추(ModeButton) 뒤에서 고른 단추를 따라 미끄러지는 바탕 (Logic for iPad 의 도구 고르기처럼).
+    부모는 paint 에서 draw 를 부르고, 단추 자리가 바뀌면(resized) update (false) 를 부른다. */
+class ToolPill : private juce::Timer
+{
+public:
+    ToolPill (juce::Component& owner, std::vector<ModeButton*> buttons) : owner_ (owner), buttons_ (std::move (buttons))
+    {
+        for (auto* b : buttons_)
+        {
+            b->setPillDrawnByParent (true);
+            b->onToggleChanged = [this] { update (true); };
+        }
+    }
+
+    ~ToolPill() override
+    {
+        stopTimer();
+        for (auto* b : buttons_)
+            b->onToggleChanged = nullptr;
+    }
+
+    /** 고른 단추 자리로. 고른 단추가 바뀌었으면 미끄러지고, 같은 단추가 자리만 옮겼으면(화면 크기가 바뀌어) 바로 간다. */
+    void update (bool /*animateHint*/ = true)
+    {
+        ModeButton* on = nullptr;
+        for (auto* b : buttons_)
+            if (b->getToggleState() && b->isVisible())
+                on = b;
+        // 무리 안에서 단추를 바꾸는 동안 잠깐 아무것도 켜져 있지 않다 (앞의 것이 먼저 꺼진다): 그 사이에는 그대로 둔다
+        if (on == nullptr)
+            return;
+        const auto target = owner_.getLocalArea (on, on->getLocalBounds()).toFloat();
+        colour_ = on->findColour (juce::TextButton::buttonOnColourId);
+        const auto animate = on != onButton_;
+        onButton_ = on;
+        if (target == to_)
+            return;
+        const auto wasEmpty = current().isEmpty();
+        from_ = current();
+        to_ = target;
+        if (! animate || wasEmpty || target.isEmpty() || ! ui::animationsEnabled())
+        {
+            from_ = to_;
+            stopTimer();
+            owner_.repaint();
+            return;
+        }
+        startMs_ = juce::Time::getMillisecondCounterHiRes();
+        startTimer (7);
+    }
+
+    juce::Rectangle<float> current() const
+    {
+        if (! isTimerRunning())
+            return to_;
+        const auto t = (float) ((juce::Time::getMillisecondCounterHiRes() - startMs_) / 200.0);
+        const auto k = theme::motion::ease (t);
+        // 가는 쪽 끝이 먼저 나가고 뒤쪽 끝이 따라온다: 잠깐 늘어났다가 줄어드는 M3 느낌
+        const auto lead = theme::motion::ease (juce::jmin (1.0f, t * 1.35f));
+        const auto right = to_.getRight() > from_.getRight();
+        const auto x1 = from_.getX() + (to_.getX() - from_.getX()) * (right ? k : lead);
+        const auto x2 = from_.getRight() + (to_.getRight() - from_.getRight()) * (right ? lead : k);
+        const auto y1 = from_.getY() + (to_.getY() - from_.getY()) * k;
+        const auto y2 = from_.getBottom() + (to_.getBottom() - from_.getBottom()) * k;
+        return juce::Rectangle<float>::leftTopRightBottom (x1, y1, x2, y2);
+    }
+
+    bool moving() const { return isTimerRunning(); }
+
+    void draw (juce::Graphics& g) const
+    {
+        const auto r = current();
+        if (r.isEmpty())
+            return;
+        theme::drawButtonShape (g, r, colour_, false, true);
+    }
+
+private:
+    void timerCallback() override
+    {
+        const auto t = (juce::Time::getMillisecondCounterHiRes() - startMs_) / 200.0;
+        owner_.repaint (from_.getUnion (to_).expanded (2.0f).toNearestInt());
+        if (t >= 1.0)
+        {
+            stopTimer();
+            from_ = to_;
+            owner_.repaint (to_.expanded (2.0f).toNearestInt());
+        }
+    }
+
+    juce::Component& owner_;
+    std::vector<ModeButton*> buttons_;
+    ModeButton* onButton_ = nullptr;
+    juce::Rectangle<float> from_, to_;
+    juce::Colour colour_;
+    double startMs_ = 0.0;
 };
 
 /** Select · Copy 같은 보조 버튼 (Logic의 modifier button).

@@ -156,8 +156,13 @@ public:
     {
         PD_PERF ("editor.paint");
         if (! toolsFolded_)
+        {
             paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::surface);
+            toolPill_.draw (g);
+        }
     }
+
+    ToolPill& toolPill() { return toolPill_; }
 
     void resized() override
     {
@@ -191,6 +196,7 @@ public:
             laneToggle_.setVisible (false);
             strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
             placeEditors (r);
+            toolPill_.update (false);
             return;
         }
         for (auto* c : toolButtons)
@@ -211,6 +217,7 @@ public:
                 if (c != &title_ && c != &fold_)
                     c->setVisible (false);
             title_.setBounds (bar);
+            toolPill_.update (false);
             return;
         }
 
@@ -251,6 +258,7 @@ public:
 
         title_.setBounds (bar);
         title_.setVisible (bar.getWidth() > 80);
+        toolPill_.update (false);
     }
 
     static int barHeightFor (int panelHeight) { return panelHeight < 260 ? 40 : theme::density::pick (50, 45); }
@@ -340,6 +348,7 @@ private:
                velocity_ { "Velocity", juce::String::fromUTF8 ("Velocity: 노트를 위아래로 끌어 세기 바꾸기"), 2001, icons::Kind::velocityTool };
     ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 여러 개 고르기 (Shift)"), icons::Kind::selectMod },
                    copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)"), icons::Kind::copyMod };
+    ToolPill toolPill_ { *this, { &trim_, &pencil_, &brush_, &velocity_ } }; // 고른 도구를 따라 미끄러지는 바탕
     SnapButton snap_ { { { "Off", 0.0 }, { "1/4", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 }, { "1/32", 0.125 }, { "1/8T", 1.0 / 3.0 }, { "1/16T", 1.0 / 6.0 } }, 3 };
     juce::TextButton quantize_ { "Q" };
     juce::TextButton art_ { juce::String::fromUTF8 ("주법") };
