@@ -150,6 +150,9 @@ inline void selfTestLiveLoops (test::Checker& check)
                     return (float) (2.0 * std::sqrt (juce::jmax (0.0, s1 * s1 + s2 * s2 - coeff * s1 * s2)) / (double) (b - a));
                 };
 
+                // 먼저 멈춘 채로 1초 돌려 그래프·악기를 데운다 (느린 기계에서 첫 소리가 늦게 나도 재는 구간에 걸리지 않게)
+                run (1.0);
+                const double t0 = 1.0;
                 session.seek (0.0);
                 session.togglePlay();
                 run (1.0);                                         // 0~1초: 편곡
@@ -159,9 +162,9 @@ inline void selfTestLiveLoops (test::Checker& check)
                 run (2.0);
                 session.togglePlay();
 
-                const float e1 = tone (0.2, 0.9, 164.81), a1 = tone (0.2, 0.9, 220.0), c1 = tone (0.2, 0.9, 523.25);
-                const float e2 = tone (2.2, 2.9, 164.81), a2 = tone (2.2, 2.9, 220.0), c2 = tone (2.2, 2.9, 523.25);
-                const float a3 = tone (4.2, 4.9, 220.0), c3 = tone (4.2, 4.9, 523.25);
+                const float e1 = tone (t0 + 0.2, t0 + 0.9, 164.81), a1 = tone (t0 + 0.2, t0 + 0.9, 220.0), c1 = tone (t0 + 0.2, t0 + 0.9, 523.25);
+                const float e2 = tone (t0 + 2.2, t0 + 2.9, 164.81), a2 = tone (t0 + 2.2, t0 + 2.9, 220.0), c2 = tone (t0 + 2.2, t0 + 2.9, 523.25);
+                const float a3 = tone (t0 + 4.2, t0 + 4.9, 220.0), c3 = tone (t0 + 4.2, t0 + 4.9, 523.25);
                 const auto text = [] (std::initializer_list<float> values)
                 {
                     juce::StringArray parts;
@@ -176,10 +179,10 @@ inline void selfTestLiveLoops (test::Checker& check)
                 if (! (ok1 && ok2 && ok3))
                 {
                     juce::String a, c;
-                    for (double at = 1.5; at < 5.0; at += 0.1)
+                    for (double at = 0.0; at < 5.0; at += 0.1)
                     {
-                        a << juce::String (tone (at, at + 0.1, 220.0), 3) << " ";
-                        c << juce::String (tone (at, at + 0.1, 523.25), 3) << " ";
+                        a << juce::String (tone (t0 + at, t0 + at + 0.1, 220.0), 3) << " ";
+                        c << juce::String (tone (t0 + at, t0 + at + 0.1, 523.25), 3) << " ";
                     }
                     check.note ("track follows cells / cell state per 0.1 s: " + trace);
                     check.note ("A3 per 0.1 s from 1.5 s: " + a);
