@@ -31,6 +31,7 @@ enum class Action
     octaveUp,
     octaveDown,
     toggleLoop,
+    togglePunch,
     toggleMetronome,
     toggleEditor,
     toggleMixer,

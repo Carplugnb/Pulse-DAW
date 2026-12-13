@@ -493,6 +493,23 @@ public:
     /** 녹음 중 입력 크기 0..1 */
     float recordInputLevel();
     juce::String lastRecordError() const { return lastRecordError_; }
+    // ---- 입력 모니터링: 오디오 트랙에 들어오는 소리를 그 트랙의 이펙트(앰프·리버브…)를 거쳐 바로 듣는다 ----
+    /** 그 트랙에 입력을 물린다 (nullptr 이면 끈다). 한 번에 한 트랙. 권한이 없으면 먼저 묻고(허용하면 이어서 켠다),
+        장치를 못 열면 false + lastRecordError(). 켜고 끄는 것은 되돌릴 수 있다. */
+    bool setInputMonitor (te::AudioTrack*);
+    te::AudioTrack* inputMonitorTrack() const;
+    bool isInputMonitoring (te::AudioTrack& t) const { return inputMonitorTrack() == &t; }
+    /** 모니터 중 입력 크기 0..1 */
+    float inputMonitorLevel();
+    /** 되돌리기 등으로 모니터가 사라졌으면 입력 장치도 닫는다 (타이머가 1초마다, 시험에서는 직접). */
+    void pollInputMonitor();
+
+    // ---- 펀치 녹음: 사이클 구간에서만 녹음한다. 그 앞(카운트인 마디 수, 없으면 한 마디)부터 재생하고, 구간 끝에서 녹음이 저절로 끝난다 ----
+    bool punchEnabled() const { return punch_; }
+    void setPunchEnabled (bool on) { punch_ = on; }
+    /** 지금 녹음이 펀치 녹음인지. */
+    bool isPunchRecording() const { return recording_ && recPunch_; }
+
     /** 시험용: 실제 입력 장치를 열지 않고, 이 함수로 입력을 흘려 넣는다. */
     void setRecordTestInput (bool on) { recordTestInput_ = on; }
     void feedRecordTestInput (const juce::AudioBuffer<float>&);
@@ -590,6 +607,15 @@ private:
     bool recLoop_ = false;
     bool recAudioLoop_ = false;
     double recAudioLoopStart_ = 0.0, recAudioLoopEnd_ = 0.0;
+    bool punch_ = false, recPunch_ = false;
+    double recPunchOutMs_ = 0.0, recPunchOutBeat_ = 0.0;
+    /** 펀치 녹음이면 준비한다: 재생 위치를 프리롤 앞으로 옮기고 시작·끝 시각을 정한다. 프리롤 길이(ms), 펀치가 아니면 -1. */
+    double beginPunch();
+    /** 프리롤 동안: 메트로놈이 꺼져 있어도 울리게 하고, 끝나면 되돌린다. */
+    void forceClickFor (double ms);
+    double unwrappedBeatAtTime (double timeMs) const;
+    bool openInputDevice();
+    void closeInputDeviceIfUnused();
     std::vector<RecEvent> recEvents_;
     juce::CriticalSection recLock_;
     MidiRecordListener midiRecordListener_ { *this };

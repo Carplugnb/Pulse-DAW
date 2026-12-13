@@ -258,6 +258,103 @@ inline int runUiTest (const juce::File& outDir)
                 check (session.tracks()[0]->getName() == firstName, "one undo puts the track back");
             }
 
+            // 펀치 녹음: 사이클 단추를 길게 누르면 메뉴가 뜨고 (그 누름은 클릭으로 치지 않는다), 켜면 단추에 빨간 점
+            {
+                auto& cycle = main->controlBar().cycleButton();
+                const auto loopWas = session.loopEnabled();
+                const auto mouse = [&] (juce::Point<float> p, juce::ModifierKeys mods = juce::ModifierKeys::leftButtonModifier)
+                {
+                    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                             &cycle, &cycle, juce::Time::getCurrentTime(), p, juce::Time::getCurrentTime(), 1, false);
+                };
+                const juce::Point<float> centre (cycle.getWidth() * 0.5f, cycle.getHeight() * 0.5f);
+                // 메뉴는 안드로이드처럼 앱 화면 안에 띄운다 (창 관리자가 없는 시험 화면에서는 따로 뜬 메뉴 창이 포커스를 잃고 닫히기도 한다)
+                theme::LookAndFeel::menusInsideWindow = true;
+                cycle.mouseDown (mouse (centre));
+                pump (IconButton::holdMs + 250);
+                check (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0, "holding the cycle button opens its menu");
+                cycle.mouseUp (mouse (centre));
+                pump (60);
+                check (session.loopEnabled() == loopWas, "and that press does not toggle the cycle");
+                juce::PopupMenu::dismissAllActiveMenus();
+                pump (250);
+
+                // 짧게 눌렀다 떼면 메뉴는 뜨지 않는다
+                cycle.mouseDown (mouse (centre));
+                pump (120);
+                cycle.mouseUp (mouse (centre));
+                pump (IconButton::holdMs + 150);
+                check (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "a short press opens no menu");
+                theme::LookAndFeel::menusInsideWindow = false;
+                session.setLoopEnabled (loopWas);
+
+                // 메뉴의 "펀치 녹음"
+                auto menu = main->controlBar().cycleMenu();
+                juce::PopupMenu::MenuItemIterator it (menu);
+                int items = 0;
+                bool punchTicked = false;
+                std::function<void()> punchAction;
+                while (it.next())
+                {
+                    ++items;
+                    if (items == 2)
+                    {
+                        punchTicked = it.getItem().isTicked;
+                        punchAction = it.getItem().action;
+                    }
+                }
+                check (items == 2 && ! punchTicked && punchAction != nullptr, "the menu offers cycle and punch recording");
+                if (punchAction != nullptr)
+                    punchAction();
+                pump (120);
+                check (session.punchEnabled() && cycle.badge() == theme::red, "punch on: the cycle button gets a red dot");
+                snapshot ("49-punch-on");
+                main->perform (Action::togglePunch);
+                pump (120);
+                check (! session.punchEnabled() && cycle.badge().isTransparent(), "and off again");
+                main->snackbar().setVisible (false);
+            }
+
+            // 입력 듣기: 오디오 트랙 헤더의 "입력" 단추 (악기 트랙에는 없다)
+            {
+                session.setRecordTestInput (true); // 실제 입력 장치는 열지 않는다
+                auto* audio = session.addAudioTrack();
+                pump (250);
+                TrackHeader* header = nullptr;
+                for (int i = 0; i < arrange.numHeaders(); ++i)
+                    if (arrange.headerForTest (i)->track() == audio)
+                        header = arrange.headerForTest (i);
+                if (check (header != nullptr && audio != nullptr, "the new audio track has a header"))
+                {
+                    main->showPanel (MainComponent::Panel::none); // 다섯째 트랙까지 화면에 보이게
+                    pump (200);
+                    auto& button = header->monitorButton();
+                    check (button.isVisible() && button.getWidth() >= 44 && button.getHeight() >= 28 && ! button.getToggleState(),
+                           "an audio track header shows the input button, big enough for a finger (" + button.getBounds().toString() + ")");
+                    check (! arrange.headerForTest (0)->monitorButton().isVisible(), "instrument tracks have no input button");
+                    button.triggerClick();
+                    pump (200);
+                    check (session.isInputMonitoring (*audio) && button.getToggleState(), "tapping it turns input monitoring on");
+                    juce::AudioBuffer<float> block (1, 512);
+                    for (int i = 0; i < 512; ++i)
+                        block.setSample (0, i, 0.6f * std::sin ((float) i * 0.05f));
+                    session.feedRecordTestInput (block);
+                    pump (400);
+                    check (button.level() > 0.05f, "and the button shows the input level (" + juce::String (button.level(), 2) + ")");
+                    snapshot ("50-input-monitor");
+                    main->snackbar().setVisible (false);
+                    button.triggerClick();
+                    pump (200);
+                    check (! session.isInputMonitoring (*audio) && ! button.getToggleState(), "tapping again turns it off");
+                }
+                if (audio != nullptr)
+                    session.deleteTrack (*audio);
+                session.setRecordTestInput (false);
+                main->showPanel (MainComponent::Panel::editor);
+                pump (250);
+                check (arrange.numHeaders() == 4, "the test track is gone again");
+            }
+
             // 움직임: 아래 패널과 옆 칸은 뚝 바뀌지 않고 밀려 열리고 닫힌다
             {
                 ui::animationsEnabled() = true;

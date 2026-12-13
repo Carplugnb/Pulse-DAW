@@ -54,6 +54,9 @@ TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.
         refresh();
     };
 
+    addChildComponent (monitor_);
+    monitor_.onClick = [this] { toggleInputMonitor(); };
+
     addAndMakeVisible (volume_);
     volume_.setSliderStyle (juce::Slider::LinearHorizontal);
     volume_.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -92,6 +95,19 @@ te::AudioTrack* TrackHeader::track() const
     return dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), id_));
 }
 
+void TrackHeader::toggleInputMonitor()
+{
+    auto* tr = track();
+    if (tr == nullptr || ! session_.isAudioTrack (*tr))
+        return;
+    haptics::tick();
+    const auto turnOn = ! session_.isInputMonitoring (*tr);
+    // 권한을 먼저 물어야 하면 false 가 오고, 허용하면 저절로 이어서 켜진다. 못 열면 까닭이 알림으로 뜬다
+    if (session_.setInputMonitor (turnOn ? tr : nullptr) && turnOn && session_.onAudioNotice)
+        session_.onAudioNotice (u8 ("입력 듣기 켬 — 스피커로 들으면 소리가 돌 수 있으니 이어폰으로 들어 주세요"));
+    refresh();
+}
+
 void TrackHeader::refresh()
 {
     auto* tr = track();
@@ -110,8 +126,19 @@ void TrackHeader::refresh()
     if (! volume_.isMouseButtonDown() && std::abs (volume_.getValue() - db) > 1.0e-3)
         volume_.setValue (db, juce::dontSendNotification);
 
+    const auto monitoring = session_.isInputMonitoring (*tr);
+    monitor_.setToggleState (monitoring, juce::dontSendNotification);
+    monitor_.setLevel (monitoring ? session_.inputMonitorLevel() : 0.0f);
+    // 얼리는 중·얼린 트랙은 그 자리에 상태 글자를 보여 준다 (입력 듣기는 메뉴에서)
+    const auto wantMonitor = monitorSlot_ && session_.isAudioTrack (*tr) && ! session_.isTrackFrozen (*tr) && session_.freezeProgress (*tr) < 0.0f;
+    if (monitor_.isVisible() != wantMonitor)
+    {
+        monitor_.setVisible (wantMonitor);
+        repaint();
+    }
+
     // 주기적으로 불리므로, 보이는 것이 바뀐 때만 다시 그린다.
-    const auto state = tr->getColour().toString() + juce::String ((int) (session_.selectedTrack() == tr))
+    const auto state = tr->getColour().toString() + juce::String ((int) (session_.selectedTrack() == tr)) + juce::String ((int) monitoring)
                        + session_.instrumentLabel (*tr);
     if (state != lastState_)
     {
@@ -163,7 +190,8 @@ void TrackHeader::paint (juce::Graphics& g)
     {
         const auto b = typeIcon_.toFloat();
         const auto audio = session_.isAudioTrack (*tr);
-        g.setColour ((audio ? theme::accent : tr->getColour()).withAlpha (0.95f));
+        // 입력을 듣고 있는 트랙은 파형 아이콘이 주황색 ("입력" 단추가 안 보이는 좁은 헤더에서도 알 수 있게)
+        g.setColour ((audio ? (session_.isInputMonitoring (*tr) ? theme::orange : theme::accent) : tr->getColour()).withAlpha (0.95f));
         if (audio)
         {
             static constexpr float heights[] = { 0.35f, 0.8f, 0.5f, 1.0f, 0.45f };
@@ -194,7 +222,7 @@ void TrackHeader::paint (juce::Graphics& g)
 
     const auto frozen = session_.isTrackFrozen (*tr);
     const auto freezing = session_.freezeProgress (*tr);
-    if (! compact_ && ! folded_ && getHeight() >= 56)
+    if (! compact_ && ! folded_ && getHeight() >= 56 && ! monitor_.isVisible())
     {
         g.setColour (frozen || freezing >= 0.0f ? theme::primary : theme::textDim);
         g.setFont (theme::small (11.0f, frozen));
@@ -220,12 +248,14 @@ void TrackHeader::paint (juce::Graphics& g)
 void TrackHeader::resized()
 {
     typeIcon_ = {};
+    monitorSlot_ = false;
     if (folded_)
     {
         // 접힌 헤더: 이름만 (두 줄까지), 누르면 고르기·길게 누르면 메뉴는 그대로
         mute_.setVisible (false);
         solo_.setVisible (false);
         volume_.setVisible (false);
+        monitor_.setVisible (false);
         name_.setBounds (getLocalBounds().withTrimmedLeft (8).reduced (2, 4));
         name_.setMinimumHorizontalScale (0.6f);
         return;
@@ -252,10 +282,18 @@ void TrackHeader::resized()
         auto bottom = r.removeFromBottom (juce::jmin (24, r.getHeight()));
         volume_.setVisible (! compact_);
         if (! compact_)
+        {
             volume_.setBounds (bottom.withTrimmedLeft (56));
+            // 볼륨 왼쪽 자리(악기 이름이 적히던 곳): 오디오 트랙은 "입력" 단추. 손가락이 닿게 위아래로 조금 넉넉히
+            monitorSlot_ = true;
+            monitor_.setBounds (juce::Rectangle<int> (12, bottom.getCentreY() - 15, 54, 30).getIntersection (getLocalBounds()));
+        }
+        else
+            monitor_.setVisible (false);
     }
     else
     {
+        monitor_.setVisible (false);
         auto row = r.withSizeKeepingCentre (r.getWidth(), buttonSize);
         solo_.setBounds (row.removeFromRight (buttonSize));
         row.removeFromRight (4);
@@ -266,6 +304,7 @@ void TrackHeader::resized()
         name_.setBounds (row);
         volume_.setVisible (false);
     }
+    refresh(); // "입력" 단추를 보일지는 트랙 상태에 달렸다
 }
 
 void TrackHeader::pointerDown (const PointerEvent& ev)
@@ -370,11 +409,14 @@ void TrackHeader::showMenu()
     m.addSectionHeader (tr->getName());
     m.addItem (u8 ("이름 바꾸기"), [this] { name_.showEditor(); });
     if (auto* tr = track(); tr != nullptr && session_.isAudioTrack (*tr))
+    {
+        m.addItem (u8 ("입력 듣기 (이펙트를 거쳐 바로 듣기)"), true, session_.isInputMonitoring (*tr), [this] { toggleInputMonitor(); });
         m.addItem (u8 ("튜너…"), [this]
         {
             if (auto* av = findParentComponentOfClass<ArrangeView>(); av != nullptr && av->onShowTuner)
                 av->onShowTuner();
         });
+    }
     if (auto* tr = track())
         m.addSubMenu (u8 ("색"), colourMenu (tr->getColour(), false, [&session = session_, id = id_] (juce::Colour colour)
         {
@@ -2081,9 +2123,10 @@ void ArrangeView::paint (juce::Graphics& g)
     // 루프 구간 (레인 위로 은은하게)
     const auto loopX1 = beatToX (session_.loopStartBeat());
     const auto loopX2 = beatToX (session_.loopEndBeat());
-    if (session_.loopEnabled())
+    if (session_.loopEnabled() || session_.punchEnabled())
     {
-        g.setColour (theme::yellow.withAlpha (0.06f));
+        // 펀치를 켜 두면 그 구간이 녹음될 자리라는 뜻으로 붉게
+        g.setColour ((session_.punchEnabled() ? theme::red : theme::yellow).withAlpha (0.06f));
         g.fillRect (juce::jmax (left, loopX1), rulerHeight, juce::jmax (0.0f, loopX2 - juce::jmax (left, loopX1)), h - rulerHeight);
     }
 
@@ -2204,9 +2247,15 @@ void ArrangeView::paint (juce::Graphics& g)
         }
 
         // 사이클 구간: Logic처럼 눈금자 위쪽의 노란 띠 (꺼져 있으면 회색)
+        // 펀치 녹음을 켜 두면 아래쪽 절반이 빨간 띠 (Logic 의 오토펀치 구간처럼): 녹음은 이 구간에서만 된다
         const auto loopRect = juce::Rectangle<float> (loopA, 2.0f, loopB - loopA, 10.0f);
         g.setColour (session_.loopEnabled() || drag_ == Drag::ruler ? theme::yellow : theme::raisedHi);
         g.fillRoundedRectangle (loopRect, 2.5f);
+        if (session_.punchEnabled())
+        {
+            g.setColour (theme::red);
+            g.fillRoundedRectangle (loopRect.withTrimmedTop (5.0f), 2.5f);
+        }
 
         g.setFont (theme::small (11.0f, true));
         for (int bar = (int) std::floor (scrollBeats_ / perBar); beatToX (bar * perBar) < w; ++bar)

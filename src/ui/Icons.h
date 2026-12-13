@@ -370,8 +370,9 @@ namespace icons
     }
 }
 
-/** 아이콘 하나짜리 버튼. 토글이면 켜졌을 때 포인트 컬러로 칠한다. */
-class IconButton : public juce::Button
+/** 아이콘 하나짜리 버튼. 토글이면 켜졌을 때 포인트 컬러로 칠한다.
+    onHold 를 주면 길게 누르거나(0.45초) 마우스 오른쪽 단추로 누를 때 그것을 부르고, 그 누름은 클릭으로 치지 않는다. */
+class IconButton : public juce::Button, private juce::Timer
 {
 public:
     IconButton (const juce::String& name, icons::Kind kind, bool isToggle = false)
@@ -380,6 +381,61 @@ public:
         setClickingTogglesState (isToggle);
         setTooltip (name);
         setWantsKeyboardFocus (false);
+    }
+
+    /** 길게 누르기 · 오른쪽 클릭 (더 많은 선택지 메뉴 등). */
+    std::function<void()> onHold;
+    static constexpr int holdMs = 450;
+
+    /** 오른쪽 위 작은 점 (딸린 모드가 켜져 있다는 표시). 투명색이면 없음. */
+    void setBadge (juce::Colour c)
+    {
+        if (c != badge_)
+        {
+            badge_ = c;
+            repaint();
+        }
+    }
+    juce::Colour badge() const { return badge_; }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        held_ = false;
+        if (onHold != nullptr && e.mods.isPopupMenu())
+        {
+            held_ = true;
+            onHold();
+            return;
+        }
+        juce::Button::mouseDown (e);
+        if (onHold != nullptr && ! getTriggeredOnMouseDown())
+        {
+            pressed_ = true;
+            startTimer (holdMs);
+        }
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (held_)
+            return;
+        if (isTimerRunning() && (e.getDistanceFromDragStart() > 12 || ! getLocalBounds().expanded (8).contains (e.getPosition())))
+            stopTimer(); // 밀고 있거나 단추 밖으로 나갔으면 길게 누르기가 아니다
+        juce::Button::mouseDrag (e);
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        stopTimer();
+        pressed_ = false;
+        if (held_)
+        {
+            // 길게 눌러 메뉴를 띄웠으면 손을 뗄 때 클릭이 따라 나가지 않게
+            held_ = false;
+            setState (buttonNormal);
+            return;
+        }
+        juce::Button::mouseUp (e);
     }
 
     void setIcon (icons::Kind kind)
@@ -440,12 +496,32 @@ public:
 
         g.setColour (isEnabled() ? iconColour : theme::textDim.withAlpha (0.5f));
         g.fillPath (path);
+
+        if (! badge_.isTransparent())
+        {
+            const auto d = juce::jlimit (6.0f, 9.0f, body.getHeight() * 0.2f);
+            const auto dot = juce::Rectangle<float> (d, d).withCentre ({ iconArea.getRight() + d * 0.3f, iconArea.getY() - d * 0.1f });
+            g.setColour (theme::surface);
+            g.fillEllipse (dot.expanded (1.5f));
+            g.setColour (badge_);
+            g.fillEllipse (dot);
+        }
     }
 
 private:
+    void timerCallback() override
+    {
+        stopTimer();
+        if (onHold == nullptr || ! pressed_)
+            return;
+        held_ = true;
+        setState (buttonNormal);
+        onHold();
+    }
+
     icons::Kind kind_;
-    bool tintOnly_ = false;
-    juce::Colour onFill_ = theme::selected, onIcon_ = theme::onSelected, offIcon_ = theme::text;
+    bool tintOnly_ = false, held_ = false, pressed_ = false;
+    juce::Colour onFill_ = theme::selected, onIcon_ = theme::onSelected, offIcon_ = theme::text, badge_;
 };
 
 } // namespace pd

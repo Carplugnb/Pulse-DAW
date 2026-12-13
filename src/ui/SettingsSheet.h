@@ -216,6 +216,15 @@ public:
         countIn_.setSelected (session_.countInBars());
         countIn_.onChange = [this] (int i) { session_.setCountInBars (i); settings::setCountInBars (i); };
         addRow (ui::u8 ("카운트인"), countIn_, 220, ui::u8 ("멈춘 상태에서 녹음을 누르면 먼저 세고 시작해요"));
+        punch_.setToggleState (session_.punchEnabled(), juce::dontSendNotification);
+        punch_.onClick = [this]
+        {
+            session_.setPunchEnabled (punch_.getToggleState());
+            if (onLayoutChanged)
+                onLayoutChanged(); // 눈금자의 구간 색을 바로 바꾼다
+        };
+        addRow (ui::u8 ("펀치 녹음"), punch_, 60,
+                ui::u8 ("사이클 구간에서만 녹음해요. 한 마디 앞에서 재생을 시작하고 구간 끝에서 저절로 멈춰요 (사이클 단추를 길게 눌러도 켜져요)"));
         clickVolume_.setValue (juce::roundToInt (session_.metronomeVolume() * 10.0f));
         clickVolume_.onChange = [this] (int v) { session_.setMetronomeVolume ((float) v / 10.0f); };
         addRow (ui::u8 ("메트로놈 음량"), clickVolume_, 160);
@@ -377,7 +386,7 @@ private:
     juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_;
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
-    ui::Toggle metronome_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_;
+    ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_;
     ui::Segmented countIn_ { juce::StringArray { juce::String::fromUTF8 ("없음"), juce::String::fromUTF8 ("1마디"), juce::String::fromUTF8 ("2마디") } };
     ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
     juce::TextButton signature_;

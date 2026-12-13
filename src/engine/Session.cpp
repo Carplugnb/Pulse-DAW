@@ -2,6 +2,7 @@
 #include "Session.h"
 #include "DeviceTuning.h"
 #include "Articulations.h"
+#include "InputMonitor.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 
@@ -207,6 +208,7 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
 
     // 앱 안에 넣은 오픈소스 악기 (Dexed 등)
     registerBuiltIns (engine_);
+    engine_.getPluginManager().createBuiltInType<InputMonitorPlugin>(); // 입력 모니터링용 내부 플러그인
     // 다른 OS용 플러그인(Windows VST3 등)을 별도 프로세스로 띄우는 브리지
     bridge::registerFormat (engine_);
 
@@ -263,6 +265,13 @@ Session::~Session()
     cancelAllFreezeJobs();
     articulationSync_.reset();
     gestureWatches_.clear();
+    InputMonitorBus::shared().setActive (0);
+    if (recDeviceManager_ != nullptr)
+    {
+        recDeviceManager_->removeAudioCallback (&InputMonitorBus::shared());
+        recDeviceManager_->closeAudioDevice();
+        recDeviceManager_.reset();
+    }
     edit_->getTransport().stop (false, true);
     edit_.reset();
     engine_.getTemporaryFileManager().getTempDirectory().deleteRecursively();
@@ -273,6 +282,8 @@ juce::File Session::defaultProjectsFolder()
     // 안드로이드에서는 앱 전용 저장소(/data/data/.../files)로 잡힌다.
     return folders::projects();
 }
+
+static juce::Array<te::Plugin*> monitorPluginsIn (te::Edit&);
 
 //==============================================================================
 void Session::timerCallback()
@@ -294,6 +305,7 @@ void Session::timerCallback()
 
     sampleTrackCpu();
     pollFreezeJobs();
+    pollInputMonitor();
 
     // USB 오디오 인터페이스를 꽂거나 뺐을 때 (2초마다)
     if (ticks % 2 == 0)
@@ -329,6 +341,11 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
     if (edit_ != nullptr)
         finishAutomationWrites();
     gestureWatches_.clear(); // 옛 프로젝트의 플러그인을 붙잡고 있지 않게
+    // 입력 모니터링은 프로젝트를 바꾸면 끈다
+    InputMonitorBus::shared().setActive (0);
+    if (recDeviceManager_ != nullptr)
+        recDeviceManager_->removeAudioCallback (&InputMonitorBus::shared());
+    closeInputDeviceIfUnused();
     allPreviewNotesOff();
     clearMeters();
 
@@ -343,6 +360,20 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
     if (master.findFirstPluginOfType<te::LevelMeterPlugin>() == nullptr)
         if (auto meter = edit_->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {}))
             master.insertPlugin (meter, -1, nullptr);
+
+    // 저장할 때 모니터가 켜져 있었으면 그 플러그인이 파일에 남아 있다: 지우고 시작한다 (이제 막 연 프로젝트라 되돌리기 기록은 비어 있다)
+    if (const auto stale = monitorPluginsIn (*edit_); ! stale.isEmpty())
+    {
+        for (auto* p : stale)
+            p->deleteFromParent();
+        edit_->getUndoManager().clearUndoHistory();
+    }
+
+    // 재생 위치는 곡 처음보다 (카운트인 박 수 + 0.5초)까지만 앞으로 갈 수 있다. 엔진 쪽 카운트인 설정이 "없음"이면
+    // 곡 맨 앞에서 카운트인·펀치 프리롤을 시작할 자리가 없어서(0.5초 앞에서 시작해 버려서) 녹음이 밀려 놓인다.
+    // 엔진의 녹음 기능은 쓰지 않으므로 이 설정은 그 한계를 두 마디로 넓히는 데만 쓰인다.
+    if (edit_->getCountInMode() != te::Edit::CountIn::twoBar)
+        edit_->setCountInMode (te::Edit::CountIn::twoBar);
 
     prepareFreezeFolder();
     trackCpu_.clear();
@@ -1969,7 +2000,8 @@ static bool isChannelPlugin (te::Plugin* p)
     // 얼리기 지점(FreezePointPlugin)도 사용자에게 보이는 이펙트가 아니다
     return dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (p) != nullptr
         || dynamic_cast<te::FreezePointPlugin*> (p) != nullptr
-        || dynamic_cast<te::AuxSendPlugin*> (p) != nullptr || dynamic_cast<te::AuxReturnPlugin*> (p) != nullptr; // 센드·리턴은 믹서가 다룬다
+        || dynamic_cast<te::AuxSendPlugin*> (p) != nullptr || dynamic_cast<te::AuxReturnPlugin*> (p) != nullptr // 센드·리턴은 믹서가 다룬다
+        || dynamic_cast<InputMonitorPlugin*> (p) != nullptr; // 입력 모니터는 트랙 헤더의 단추로 켜고 끈다
 }
 
 //==============================================================================
@@ -2022,6 +2054,8 @@ juce::Result Session::setTrackFrozen (te::AudioTrack& t, bool frozen, bool autom
 
     if (frozen)
     {
+        if (inputMonitorTrack() == &t)
+            setInputMonitor (nullptr); // 얼리면 이펙트를 거치지 않으니 입력 듣기는 끈다
         if (isPlaying() || recording_)
             edit_->getTransport().stop (false, true);
         allPreviewNotesOff();
@@ -2088,6 +2122,12 @@ juce::Result Session::startFreeze (te::AudioTrack& t, bool automatic, int attemp
     PD_PERF ("session.startFreeze");
     if (isTrackFrozen (t) || isFreezing (t))
         return juce::Result::ok();
+    if (inputMonitorTrack() == &t)
+    {
+        if (automatic)
+            return juce::Result::fail (juce::String::fromUTF8 ("입력을 듣고 있는 트랙은 얼리지 않아요"));
+        setInputMonitor (nullptr);
+    }
     if (t.getOutput().getDestinationTrack() != nullptr)
         return juce::Result::fail (juce::String::fromUTF8 ("다른 트랙으로 보내는 트랙은 얼릴 수 없어요"));
     if (t.getClips().isEmpty())
@@ -2371,12 +2411,13 @@ te::AudioTrack* Session::autoFreezeTick (double userIdleSeconds, const AutoFreez
         || (lastAutoFreezeMs_ > 0.0 && secondsSince (lastAutoFreezeMs_) < 10.0))
         return nullptr;
 
-    // 가장 무거운 트랙 하나 (고른 트랙·이미 얼린 트랙·렌더가 오래 걸릴 트랙은 빼고)
+    // 가장 무거운 트랙 하나 (고른 트랙·이미 얼린 트랙·입력을 듣고 있는 트랙·렌더가 오래 걸릴 트랙은 빼고)
     te::AudioTrack* best = nullptr;
     double bestCpu = 0.0;
+    auto* monitored = inputMonitorTrack();
     for (auto* t : tracks())
     {
-        if (t->itemID == selectedTrackId_ || isTrackFrozen (*t) || isFreezing (*t) || t->getClips().isEmpty())
+        if (t->itemID == selectedTrackId_ || t == monitored || isTrackFrozen (*t) || isFreezing (*t) || t->getClips().isEmpty())
             continue;
         if (const auto skip = autoFreezeSkipUntilMs_.find (t->itemID); skip != autoFreezeSkipUntilMs_.end() && now < skip->second)
             continue;
@@ -2987,42 +3028,46 @@ bool Session::startRecording()
         const juce::ScopedLock sl (recLock_);
         recEvents_.clear();
         recTrackId_ = track->itemID;
-        recBpm_ = bpm();
-        recLoop_ = loopEnabled() && loopEndBeat() - loopStartBeat() > 0.25;
-        recLoopStart_ = loopStartBeat();
-        recLoopEnd_ = loopEndBeat();
         recWrapped_ = false;
 
-        // 루프 녹음인데 재생 위치가 루프 밖이면 루프 처음부터
-        if (recLoop_ && ! isPlaying() && (positionBeats() < recLoopStart_ || positionBeats() >= recLoopEnd_))
-            seek (recLoopStart_);
-
-        recStartBeat_ = positionBeats();
-        recStartMs_ = juce::Time::getMillisecondCounterHiRes();
-        recording_ = true;
-
-        // 카운트인: 멈춰 있을 때만. 그만큼 앞(음수 시간도 된다)에서 재생을 시작하고, 시작점에 닿기 전 입력은 버린다.
-        if (countInBars_ > 0 && ! isPlaying())
+        if (const auto punchPrerollMs = beginPunch(); punchPrerollMs >= 0.0)
         {
-            const auto preroll = countInBars_ * beatsPerBar();
-            const auto startTime = edit_->tempoSequence.toTime (te::BeatPosition::fromBeats (recStartBeat_ - preroll));
-            edit_->getTransport().setPosition (startTime);
-            recStartMs_ += preroll * 60.0 / recBpm_ * 1000.0;
-
-            // 메트로놈이 꺼져 있어도 세는 동안은 울린다
-            if (! metronomeEnabled())
+            // 펀치: 사이클 구간에서만 받는다. 구간 끝에서 녹음이 저절로 끝난다 (재생은 그대로)
+            recLoop_ = false;
+            recBpm_ = bpmAt (recStartBeat_);
+            recording_ = true;
+            forceClickFor (punchPrerollMs);
+            const auto generation = countInGeneration_;
+            juce::Timer::callAfterDelay ((int) (recPunchOutMs_ - juce::Time::getMillisecondCounterHiRes()) + 40, [this, generation]
             {
-                edit_->clickTrackEnabled = true;
-                countInForcedClick_ = true;
-                const auto generation = ++countInGeneration_;
-                juce::Timer::callAfterDelay ((int) (preroll * 60.0 / recBpm_ * 1000.0) + 30, [this, generation]
-                {
-                    if (generation == countInGeneration_ && countInForcedClick_)
-                    {
-                        edit_->clickTrackEnabled = false;
-                        countInForcedClick_ = false;
-                    }
-                });
+                if (generation == countInGeneration_ && recording_ && recPunch_ && ! recAudio_)
+                    stopRecording();
+            });
+        }
+        else
+        {
+            recLoop_ = loopEnabled() && loopEndBeat() - loopStartBeat() > 0.25;
+            recLoopStart_ = loopStartBeat();
+            recLoopEnd_ = loopEndBeat();
+
+            // 루프 녹음인데 재생 위치가 루프 밖이면 루프 처음부터
+            if (recLoop_ && ! isPlaying() && (positionBeats() < recLoopStart_ || positionBeats() >= recLoopEnd_))
+                seek (recLoopStart_);
+
+            recStartBeat_ = positionBeats();
+            recBpm_ = bpmAt (recStartBeat_);
+            recStartMs_ = juce::Time::getMillisecondCounterHiRes();
+            recording_ = true;
+
+            // 카운트인: 멈춰 있을 때만. 그만큼 앞(음수 시간도 된다)에서 재생을 시작하고, 시작점에 닿기 전 입력은 버린다.
+            if (countInBars_ > 0 && ! isPlaying())
+            {
+                const auto preroll = countInBars_ * beatsPerBar();
+                const auto prerollMs = (beatsToSeconds (recStartBeat_) - beatsToSeconds (recStartBeat_ - preroll)) * 1000.0;
+                const auto startTime = edit_->tempoSequence.toTime (te::BeatPosition::fromBeats (recStartBeat_ - preroll));
+                edit_->getTransport().setPosition (startTime);
+                recStartMs_ += prerollMs;
+                forceClickFor (prerollMs); // 메트로놈이 꺼져 있어도 세는 동안은 울린다
             }
         }
     }
@@ -3040,17 +3085,69 @@ bool Session::startRecording()
     return true;
 }
 
+/** 녹음을 시작한 박에서 그만큼 시간이 흐른 뒤의 박 (템포 트랙을 따라간다. 루프는 접지 않는다). */
+double Session::unwrappedBeatAtTime (double timeMs) const
+{
+    return secondsToBeats (beatsToSeconds (recStartBeat_) + (timeMs - recStartMs_) / 1000.0);
+}
+
 double Session::beatAtTime (double timeMs) const
 {
-    auto beat = recStartBeat_ + (timeMs - recStartMs_) / 1000.0 * recBpm_ / 60.0;
-    if (recLoop_ && beat >= recLoopEnd_)
+    auto seconds = beatsToSeconds (recStartBeat_) + (timeMs - recStartMs_) / 1000.0;
+    if (recLoop_)
     {
-        // fmod 대신 floor: x86의 x87 상태에 기대지 않게
-        const auto len = recLoopEnd_ - recLoopStart_;
-        const auto over = beat - recLoopEnd_;
-        beat = recLoopStart_ + (over - len * std::floor (over / len));
+        // 루프가 돌면 재생도 루프 처음으로 돌아간다: 시간으로 접은 뒤 박으로 바꾼다 (fmod 대신 floor: x86의 x87 상태에 기대지 않게)
+        const auto loopStart = beatsToSeconds (recLoopStart_), loopEnd = beatsToSeconds (recLoopEnd_);
+        const auto len = loopEnd - loopStart;
+        if (seconds >= loopEnd && len > 1.0e-6)
+        {
+            const auto over = seconds - loopEnd;
+            seconds = loopStart + (over - len * std::floor (over / len));
+        }
     }
-    return juce::jmax (0.0, beat);
+    return juce::jmax (0.0, secondsToBeats (seconds));
+}
+
+double Session::beginPunch()
+{
+    recPunch_ = false;
+    recPunchOutMs_ = 0.0;
+    const auto in = loopStartBeat(), out = loopEndBeat();
+    if (! punch_ || out - in <= 0.25)
+        return -1.0;
+
+    // 프리롤: 카운트인 마디 수, 꺼 두었으면 한 마디 (들어갈 자리를 듣고 들어가게)
+    const auto preroll = juce::jmax (1, countInBars_) * beatsPerBar();
+    auto& transport = edit_->getTransport();
+    if (transport.isPlaying())
+        transport.stop (false, false);
+    transport.setPosition (edit_->tempoSequence.toTime (te::BeatPosition::fromBeats (in - preroll)));
+
+    const auto prerollMs = (beatsToSeconds (in) - beatsToSeconds (in - preroll)) * 1000.0;
+    recStartBeat_ = in;
+    recStartMs_ = juce::Time::getMillisecondCounterHiRes() + prerollMs;
+    recPunchOutBeat_ = out;
+    recPunchOutMs_ = recStartMs_ + (beatsToSeconds (out) - beatsToSeconds (in)) * 1000.0;
+    recPunch_ = true;
+    ++countInGeneration_; // 앞서 예약해 둔 것(지난 녹음의 자동 정지 등)은 무른다
+    return prerollMs;
+}
+
+void Session::forceClickFor (double ms)
+{
+    if (metronomeEnabled() || ms <= 0.0)
+        return;
+    edit_->clickTrackEnabled.setValue (true, nullptr); // 되돌리기 기록에는 남기지 않는다
+    countInForcedClick_ = true;
+    const auto generation = ++countInGeneration_;
+    juce::Timer::callAfterDelay ((int) ms + 30, [this, generation]
+    {
+        if (generation == countInGeneration_ && countInForcedClick_)
+        {
+            edit_->clickTrackEnabled.setValue (false, nullptr);
+            countInForcedClick_ = false;
+        }
+    });
 }
 
 double Session::recordingNowBeat() const
@@ -3063,6 +3160,14 @@ void Session::recordEventAt (double timeMs, int pitch, int velocity, bool noteOn
     const juce::ScopedLock sl (recLock_);
     if (! recording_)
         return;
+
+    // 펀치 구간이 끝난 뒤: 새로 누른 것은 버리고, 누르고 있던 것을 뗀 것은 구간 끝에서 끊는다
+    if (recPunch_ && timeMs >= recPunchOutMs_)
+    {
+        if (noteOn && velocity > 0)
+            return;
+        timeMs = recPunchOutMs_;
+    }
 
     // 카운트인 중 입력: 시작 직전(1/8박 안)에 누른 건 시작점으로 당기고, 그 앞은 버린다
     if (timeMs < recStartMs_)
@@ -3088,7 +3193,7 @@ void Session::recordEventAt (double timeMs, int pitch, int velocity, bool noteOn
         }
     }
     recEvents_.push_back ({ timeMs, juce::jlimit (0, 127, pitch), velocity, noteOn });
-    if (recLoop_ && recStartBeat_ + (timeMs - recStartMs_) / 1000.0 * recBpm_ / 60.0 >= recLoopEnd_)
+    if (recLoop_ && unwrappedBeatAtTime (timeMs) >= recLoopEnd_)
         recWrapped_ = true;
 }
 
@@ -3105,6 +3210,8 @@ std::vector<Session::RecordedNote> Session::recordedSoFar() const
         const juce::ScopedLock sl (recLock_);
         events = recEvents_;
         nowMs = juce::Time::getMillisecondCounterHiRes();
+        if (recPunch_)
+            nowMs = juce::jmin (nowMs, recPunchOutMs_); // 아직 누르고 있는 노트도 펀치 구간 끝에서 끊는다
     }
 
     // 노트 켬·끔을 짝지어 (박 단위) 노트로. 루프를 넘어간 노트는 루프 끝에서 자른다.
@@ -3113,7 +3220,7 @@ std::vector<Session::RecordedNote> Session::recordedSoFar() const
     const auto finish = [&] (int pitch, double onMs, int vel, double offMs)
     {
         const auto start = beatAtTime (onMs);
-        auto length = (offMs - onMs) / 1000.0 * recBpm_ / 60.0;
+        auto length = unwrappedBeatAtTime (offMs) - unwrappedBeatAtTime (onMs);
         if (recLoop_ && start + length > recLoopEnd_)
             length = recLoopEnd_ - start;
         notes.push_back ({ start, juce::jmax (1.0 / 64.0, length), pitch, vel });
@@ -3173,15 +3280,9 @@ bool Session::startAudioRecording (te::AudioTrack& track)
         recorder_->open (44100.0, 1);
     else
     {
-        // 입력 전용 장치를 따로 연다 (재생 쪽 장치는 건드리지 않는다)
-        recDeviceManager_ = std::make_unique<juce::AudioDeviceManager>();
-        auto error = recDeviceManager_->initialise (2, 0, nullptr, true);
-        if (error.isNotEmpty() || recDeviceManager_->getCurrentAudioDevice() == nullptr)
-            error = recDeviceManager_->initialise (1, 0, nullptr, true);
-        if (error.isNotEmpty() || recDeviceManager_->getCurrentAudioDevice() == nullptr)
+        // 입력 전용 장치 (재생 쪽 장치는 건드리지 않는다). 입력 모니터링이 이미 열어 두었으면 같이 쓴다
+        if (! openInputDevice())
         {
-            lastRecordError_ = juce::String::fromUTF8 ("오디오 입력을 열 수 없어요") + (error.isNotEmpty() ? " (" + error + ")" : juce::String());
-            recDeviceManager_.reset();
             recorder_.reset();
             notify();
             return false;
@@ -3193,27 +3294,13 @@ bool Session::startAudioRecording (te::AudioTrack& track)
         const juce::ScopedLock sl (recLock_);
         recEvents_.clear();
         recTrackId_ = track.itemID;
-        recBpm_ = bpm();
         recLoop_ = false;
         recWrapped_ = false;
-        // 루프를 켜고 녹음하면 바퀴마다 한 테이크. 재생 위치가 루프 밖이면 루프 처음부터 시작한다
-        recAudioLoop_ = loopEnabled() && loopEndBeat() - loopStartBeat() > 0.25;
-        recAudioLoopStart_ = loopStartBeat();
-        recAudioLoopEnd_ = loopEndBeat();
-        if (recAudioLoop_ && ! isPlaying() && (positionBeats() < recAudioLoopStart_ || positionBeats() >= recAudioLoopEnd_))
-            seek (recAudioLoopStart_);
-        recStartBeat_ = positionBeats();
-        recStartMs_ = juce::Time::getMillisecondCounterHiRes();
-        recording_ = true;
-        recAudio_ = true;
+        recAudioLoop_ = false;
 
-        // 카운트인 (MIDI 녹음과 같다): 멈춰 있을 때만, 그만큼 앞에서 재생을 시작하고 세는 동안의 입력은 버린다
-        if (countInBars_ > 0 && ! isPlaying())
+        // 프리롤(카운트인·펀치 앞 구간) 동안 들어온 소리는 버리고, 시작점에서 받기 시작한다
+        const auto gateUntilStart = [this] (double prerollMs)
         {
-            const auto preroll = countInBars_ * beatsPerBar();
-            const auto prerollMs = preroll * 60.0 / recBpm_ * 1000.0;
-            edit_->getTransport().setPosition (edit_->tempoSequence.toTime (te::BeatPosition::fromBeats (recStartBeat_ - preroll)));
-            recStartMs_ += prerollMs;
             recorder_->setGate (false);
             const auto generation = ++countInGeneration_;
             if (! metronomeEnabled())
@@ -3233,6 +3320,45 @@ bool Session::startAudioRecording (te::AudioTrack& track)
                     countInForcedClick_ = false;
                 }
             });
+            return generation;
+        };
+
+        if (const auto punchPrerollMs = beginPunch(); punchPrerollMs >= 0.0)
+        {
+            // 펀치: 사이클 구간에서만 받고, 구간 끝에서 녹음이 저절로 끝난다
+            recBpm_ = bpmAt (recStartBeat_);
+            recording_ = true;
+            recAudio_ = true;
+            const auto generation = gateUntilStart (punchPrerollMs);
+            juce::Timer::callAfterDelay ((int) (recPunchOutMs_ - juce::Time::getMillisecondCounterHiRes()) + 40, [this, generation]
+            {
+                if (generation == countInGeneration_ && recording_ && recPunch_ && recAudio_)
+                    stopAudioRecording();
+            });
+        }
+        else
+        {
+            // 루프를 켜고 녹음하면 바퀴마다 한 테이크. 재생 위치가 루프 밖이면 루프 처음부터 시작한다
+            recAudioLoop_ = loopEnabled() && loopEndBeat() - loopStartBeat() > 0.25;
+            recAudioLoopStart_ = loopStartBeat();
+            recAudioLoopEnd_ = loopEndBeat();
+            if (recAudioLoop_ && ! isPlaying() && (positionBeats() < recAudioLoopStart_ || positionBeats() >= recAudioLoopEnd_))
+                seek (recAudioLoopStart_);
+            recStartBeat_ = positionBeats();
+            recBpm_ = bpmAt (recStartBeat_);
+            recStartMs_ = juce::Time::getMillisecondCounterHiRes();
+            recording_ = true;
+            recAudio_ = true;
+
+            // 카운트인 (MIDI 녹음과 같다): 멈춰 있을 때만, 그만큼 앞에서 재생을 시작하고 세는 동안의 입력은 버린다
+            if (countInBars_ > 0 && ! isPlaying())
+            {
+                const auto preroll = countInBars_ * beatsPerBar();
+                const auto prerollMs = (beatsToSeconds (recStartBeat_) - beatsToSeconds (recStartBeat_ - preroll)) * 1000.0;
+                edit_->getTransport().setPosition (edit_->tempoSequence.toTime (te::BeatPosition::fromBeats (recStartBeat_ - preroll)));
+                recStartMs_ += prerollMs;
+                gateUntilStart (prerollMs);
+            }
         }
     }
 
@@ -3244,10 +3370,175 @@ bool Session::startAudioRecording (te::AudioTrack& track)
 
 void Session::feedRecordTestInput (const juce::AudioBuffer<float>& buffer)
 {
-    if (recorder_ == nullptr || ! recordTestInput_)
+    if (! recordTestInput_)
         return;
     const float* in[2] = { buffer.getReadPointer (0), buffer.getNumChannels() > 1 ? buffer.getReadPointer (1) : nullptr };
-    recorder_->audioDeviceIOCallbackWithContext (in, juce::jmin (2, buffer.getNumChannels()), nullptr, 0, buffer.getNumSamples(), {});
+    if (recorder_ != nullptr)
+        recorder_->audioDeviceIOCallbackWithContext (in, juce::jmin (2, buffer.getNumChannels()), nullptr, 0, buffer.getNumSamples(), {});
+    // 입력 모니터링도 같은 입력을 받는다
+    InputMonitorBus::shared().push (in[0], in[1] != nullptr ? in[1] : in[0], buffer.getNumSamples(), 44100.0);
+}
+
+//==============================================================================
+// 입력 장치 (녹음과 입력 모니터링이 같이 쓴다)
+bool Session::openInputDevice()
+{
+    if (recordTestInput_ || recDeviceManager_ != nullptr)
+        return true;
+
+    // 입력 전용 장치를 따로 연다 (재생 쪽 장치는 건드리지 않는다)
+    auto manager = std::make_unique<juce::AudioDeviceManager>();
+    auto error = manager->initialise (2, 0, nullptr, true);
+    if (error.isNotEmpty() || manager->getCurrentAudioDevice() == nullptr)
+        error = manager->initialise (1, 0, nullptr, true);
+    if (error.isNotEmpty() || manager->getCurrentAudioDevice() == nullptr)
+    {
+        lastRecordError_ = juce::String::fromUTF8 ("오디오 입력을 열 수 없어요") + (error.isNotEmpty() ? " (" + error + ")" : juce::String());
+        return false;
+    }
+    recDeviceManager_ = std::move (manager);
+    return true;
+}
+
+void Session::closeInputDeviceIfUnused()
+{
+    if (recDeviceManager_ == nullptr || recAudio_ || InputMonitorBus::shared().activeId() != 0)
+        return;
+    recDeviceManager_->closeAudioDevice();
+    recDeviceManager_.reset();
+}
+
+//==============================================================================
+// 입력 모니터링
+static juce::Array<te::Plugin*> monitorPluginsIn (te::Edit& edit)
+{
+    juce::Array<te::Plugin*> found;
+    for (auto* t : te::getAudioTracks (edit))
+        for (auto* p : t->pluginList.getPlugins())
+            if (dynamic_cast<InputMonitorPlugin*> (p) != nullptr)
+                found.add (p);
+    return found;
+}
+
+te::AudioTrack* Session::inputMonitorTrack() const
+{
+    const auto active = InputMonitorBus::shared().activeId();
+    if (active == 0 || edit_ == nullptr)
+        return nullptr;
+    for (auto* p : monitorPluginsIn (*edit_))
+        if (p->itemID.getRawID() == active)
+            return dynamic_cast<te::AudioTrack*> (p->getOwnerTrack());
+    return nullptr;
+}
+
+float Session::inputMonitorLevel()
+{
+    return InputMonitorBus::shared().activeId() != 0 ? InputMonitorBus::shared().level() : 0.0f;
+}
+
+bool Session::setInputMonitor (te::AudioTrack* track)
+{
+    lastRecordError_.clear();
+    auto& bus = InputMonitorBus::shared();
+    const auto notify = [this] { for (auto* l : listeners_.getListeners()) l->selectionChanged(); };
+
+    if (track == nullptr)
+    {
+        const auto stale = monitorPluginsIn (*edit_);
+        if (bus.activeId() == 0 && stale.isEmpty())
+            return true;
+        bus.setActive (0);
+        if (recDeviceManager_ != nullptr)
+            recDeviceManager_->removeAudioCallback (&bus);
+        if (! stale.isEmpty())
+        {
+            newTransaction ("Input monitoring off");
+            for (auto* p : stale)
+                p->deleteFromParent();
+        }
+        closeInputDeviceIfUnused();
+        notify();
+        return true;
+    }
+
+    if (! isAudioTrack (*track))
+        return false;
+    if (inputMonitorTrack() == track)
+        return true;
+
+    if (! recordTestInput_ && ! juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio))
+    {
+        // 처음 한 번: 권한을 묻고, 허용하면 이어서 켠다
+        const auto id = track->itemID;
+        juce::RuntimePermissions::request (juce::RuntimePermissions::recordAudio, [this, id, notify] (bool granted)
+        {
+            auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, id));
+            if (granted && t != nullptr)
+                setInputMonitor (t);
+            else if (! granted)
+            {
+                lastRecordError_ = juce::String::fromUTF8 ("마이크 권한이 없어서 입력을 들을 수 없어요. 설정에서 권한을 허용해 주세요.");
+                notify();
+            }
+        });
+        return false;
+    }
+
+    if (! openInputDevice())
+    {
+        notify();
+        return false;
+    }
+
+    // 얼린 트랙은 렌더해 둔 소리만 나오므로 녹여서 이펙트를 다시 살린다
+    if (isFreezing (*track))
+        cancelFreeze (*track);
+    if (isTrackFrozen (*track))
+        setTrackFrozen (*track, false);
+
+    newTransaction ("Input monitoring");
+    for (auto* p : monitorPluginsIn (*edit_))
+        p->deleteFromParent(); // 다른 트랙에 물려 있던 것, 되돌리기·복제로 남은 것
+
+    auto plugin = edit_->getPluginCache().createNewPlugin (InputMonitorPlugin::xmlTypeName, {});
+    if (plugin == nullptr)
+    {
+        closeInputDeviceIfUnused();
+        return false;
+    }
+    track->pluginList.insertPlugin (plugin, 0, nullptr); // 맨 앞: 뒤의 이펙트를 모두 거친다
+    bus.reset();
+    bus.setActive (plugin->itemID.getRawID());
+    if (recDeviceManager_ != nullptr)
+    {
+        recDeviceManager_->removeAudioCallback (&bus);
+        recDeviceManager_->addAudioCallback (&bus);
+    }
+    notify();
+    return true;
+}
+
+void Session::pollInputMonitor()
+{
+    auto& bus = InputMonitorBus::shared();
+    if (bus.activeId() == 0 || edit_ == nullptr || inputMonitorTrack() != nullptr)
+        return;
+
+    // 켜 두었던 모니터 플러그인이 사라졌다 (되돌리기·트랙 삭제).
+    // 되돌리기로 앞서 듣던 트랙의 것이 돌아와 있으면 그쪽으로 옮겨 듣고, 아무것도 없으면 입력도 닫는다
+    if (const auto left = monitorPluginsIn (*edit_); ! left.isEmpty())
+    {
+        bus.reset();
+        bus.setActive (left.getFirst()->itemID.getRawID());
+    }
+    else
+    {
+        bus.setActive (0);
+        if (recDeviceManager_ != nullptr)
+            recDeviceManager_->removeAudioCallback (&bus);
+        closeInputDeviceIfUnused();
+    }
+    for (auto* l : listeners_.getListeners()) l->selectionChanged();
 }
 
 float Session::recordInputLevel()
@@ -3266,8 +3557,6 @@ te::WaveAudioClip* Session::stopAudioRecording()
         if (auto* d = recDeviceManager_->getCurrentAudioDevice())
             inputLatencyMs = 1000.0 * d->getInputLatencyInSamples() / juce::jmax (1.0, d->getCurrentSampleRate());
         recDeviceManager_->removeAudioCallback (recorder_.get());
-        recDeviceManager_->closeAudioDevice();
-        recDeviceManager_.reset();
     }
 
     double outputLatencyMs = 0.0;
@@ -3278,11 +3567,15 @@ te::WaveAudioClip* Session::stopAudioRecording()
     const auto startMs = recStartMs_;
     const auto bpmAtStart = recBpm_;
     const auto trackId = recTrackId_;
+    const auto punched = recPunch_;
+    const auto punchOutBeat = recPunchOutBeat_;
     {
         const juce::ScopedLock sl (recLock_);
         recording_ = false;
         recAudio_ = false;
+        recPunch_ = false;
     }
+    closeInputDeviceIfUnused(); // 입력 모니터링이 쓰고 있으면 열어 둔다
 
     ++countInGeneration_; // 세는 중에 멈췄으면 예약해 둔 일을 무른다
     if (countInForcedClick_)
@@ -3313,11 +3606,33 @@ te::WaveAudioClip* Session::stopAudioRecording()
     const auto at = juce::jmax (0.0, startBeat + offsetMs / 1000.0 * bpmAtStart / 60.0);
 
     te::WaveAudioClip* clip = nullptr;
+    batch (punched ? "Punch record" : "Record audio", [&]
     {
+        if (punched)
+        {
+            // 펀치: 그 구간에 있던 소리는 새 녹음으로 바뀐다 (겹쳐서 같이 들리지 않게 그 구간만 도려낸다)
+            const te::TimeRange range (te::TimePosition::fromSeconds (beatsToSeconds (startBeat)),
+                                       te::TimePosition::fromSeconds (beatsToSeconds (punchOutBeat)));
+            juce::Array<te::Clip*> under;
+            for (auto* c : track->getClips())
+                if (dynamic_cast<te::WaveAudioClip*> (c) != nullptr && c->getEditTimeRange().intersects (range))
+                    under.add (c);
+            for (auto* c : under)
+                te::deleteRegionOfClip (*c, range);
+        }
+
         juce::FileInputStream in (file);
         if (in.openedOk())
             clip = importAudio (in, "Rec " + juce::Time::getCurrentTime().formatted ("%H.%M.%S") + ".wav", at, track);
-    }
+
+        // 펀치 구간을 넘겨 받은 꼬리(자동 정지가 조금 늦게 걸린 만큼)는 잘라 구간에 딱 맞춘다
+        if (clip != nullptr && punched)
+        {
+            const auto end = juce::jmin (clipStartBeat (*clip) + clipLengthBeats (*clip), punchOutBeat);
+            if (end > clipStartBeat (*clip) + 0.01)
+                clip->setEnd (te::TimePosition::fromSeconds (beatsToSeconds (end)), true);
+        }
+    });
     file.deleteFile();
 
     // 루프 녹음: 파일에는 여러 바퀴가 이어져 있다. 리전을 루프 구간에 맞추고 마지막으로 끝까지 돈 바퀴를 들려준다
@@ -3385,16 +3700,19 @@ te::MidiClip* Session::stopRecording()
         return nullptr;
 
     const auto notes = recordedSoFar();
-    const auto endBeat = recordingNowBeat();
-    const auto unwrappedEnd = recStartBeat_ + (juce::Time::getMillisecondCounterHiRes() - recStartMs_) / 1000.0 * recBpm_ / 60.0;
+    const auto punched = recPunch_;
+    const auto endBeat = punched ? juce::jmin (recordingNowBeat(), recPunchOutBeat_) : recordingNowBeat();
+    const auto unwrappedEnd = unwrappedBeatAtTime (juce::Time::getMillisecondCounterHiRes());
     {
         const juce::ScopedLock sl (recLock_);
         recording_ = false;
+        recPunch_ = false;
         recEvents_.clear();
     }
+    ++countInGeneration_; // 예약해 둔 일(펀치 자동 정지, 세는 동안의 메트로놈)을 무른다
     if (countInForcedClick_)
     {
-        edit_->clickTrackEnabled = false;
+        edit_->clickTrackEnabled.setValue (false, nullptr);
         countInForcedClick_ = false;
     }
     for (auto& d : recDevices_)
@@ -3418,6 +3736,12 @@ te::MidiClip* Session::stopRecording()
         {
             from = juce::jmin (from, recLoopStart_);
             to = juce::jmax (recLoopEnd_, juce::jmin (to, recLoopEnd_));
+        }
+        if (punched)
+        {
+            // 펀치: 리전은 펀치 구간(을 담는 마디)만
+            from = floorToBar (recStartBeat_);
+            to = ceilToBar (recPunchOutBeat_);
         }
         to = juce::jmax (to, from + beatsPerBar);
 

@@ -324,6 +324,11 @@ bool MainComponent::perform (Action action)
             tracks_.repaint();
             return true;
         case Action::toggleLoop:      session_.setLoopEnabled (! session_.loopEnabled()); tracks_.repaint(); return true;
+        case Action::togglePunch:
+            session_.setPunchEnabled (! session_.punchEnabled());
+            tracks_.repaint();
+            snackbar_.show (session_.punchEnabled() ? ui::u8 ("펀치 녹음 켬 — 사이클 구간에서만 녹음해요 (눈금자의 빨간 띠)") : ui::u8 ("펀치 녹음 끔"));
+            return true;
         case Action::toggleMetronome: session_.setMetronomeEnabled (! session_.metronomeEnabled()); return true;
         case Action::save:            session_.save(); return true;
 

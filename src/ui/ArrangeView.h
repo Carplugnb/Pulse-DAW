@@ -12,6 +12,53 @@ namespace pd
 {
 
 /** 트랙 헤더 한 줄: 색, 이름, 악기, 뮤트·솔로, 볼륨. */
+/** 오디오 트랙 헤더의 "입력" 단추 (입력 모니터링): 들어오는 소리를 그 트랙의 이펙트를 거쳐 바로 듣는다.
+    켜면 주황색, 안쪽 아래에 지금 들어오는 소리 크기. */
+class MonitorButton : public juce::Button
+{
+public:
+    MonitorButton() : juce::Button ("Input monitoring")
+    {
+        setWantsKeyboardFocus (false);
+        setTooltip (juce::String::fromUTF8 ("입력 듣기 — 마이크·기타 소리를 이 트랙의 이펙트를 거쳐 바로 들어요 (이어폰 권장)"));
+    }
+
+    void setLevel (float level)
+    {
+        level = juce::jlimit (0.0f, 1.0f, level);
+        if (std::abs (level - level_) > 0.01f)
+        {
+            level_ = level;
+            repaint();
+        }
+    }
+    float level() const { return level_; }
+
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        const auto on = getToggleState();
+        const auto r = getLocalBounds().toFloat().withSizeKeepingCentre (juce::jmin (46.0f, (float) getWidth()), juce::jmin (22.0f, (float) getHeight()));
+        g.setColour (on ? theme::orange.withMultipliedBrightness (down ? 0.85f : 1.0f) : (down || over ? theme::raisedHi : theme::raised));
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        if (on && level_ > 0.0f)
+        {
+            // 입력 크기: 알약 아래쪽에 얇은 막대
+            juce::Graphics::ScopedSaveState s (g);
+            juce::Path pill;
+            pill.addRoundedRectangle (r, r.getHeight() * 0.5f);
+            g.reduceClipRegion (pill);
+            g.setColour (theme::onOrange.withAlpha (0.55f));
+            g.fillRect (r.getX(), r.getBottom() - 4.0f, r.getWidth() * std::sqrt (level_), 4.0f);
+        }
+        g.setColour (on ? theme::onOrange : theme::textDim);
+        g.setFont (theme::small (11.0f, true));
+        g.drawText (juce::String::fromUTF8 ("입력"), r.withTrimmedBottom (on ? 2.0f : 0.0f), juce::Justification::centred, false);
+    }
+
+private:
+    float level_ = 0.0f;
+};
+
 class TrackHeader : public juce::Component, private PointerInput::Listener
 {
 public:
@@ -37,6 +84,9 @@ public:
     /** 헤더를 위아래로 끌면 트랙 목록이 스크롤된다 (픽셀). */
     std::function<void (float dy)> onScroll;
     PointerInput& pointer() { return pointer_; }
+    /** 오디오 트랙의 "입력" 단추 (입력 모니터링). 좁은 헤더에서는 숨는다 (메뉴에는 늘 있다). */
+    MonitorButton& monitorButton() { return monitor_; }
+    void toggleInputMonitor();
     /** 길게 눌러 집어 든 뒤 위아래로 끌면 트랙 순서를 바꾼다. dy: 집은 자리에서 움직인 픽셀, phase: 0 집음 · 1 끄는 중 · 2 놓음 */
     std::function<void (TrackHeader&, float dy, int phase)> onReorder;
     bool lifted() const { return lifted_; }
@@ -67,8 +117,9 @@ private:
     PointerInput pointer_ { *this };
     juce::Label name_;
     juce::TextButton mute_ { "M" }, solo_ { "S" };
+    MonitorButton monitor_;
     juce::Slider volume_;
-    bool compact_ = false, folded_ = false;
+    bool compact_ = false, folded_ = false, monitorSlot_ = false; // monitorSlot_: 지금 배치에 "입력" 단추 자리가 있는지
     juce::Rectangle<int> typeIcon_; // 이름 앞 트랙 종류 아이콘 자리 (접힌 헤더에서는 비어 있다)
     juce::String lastState_;
 };

@@ -155,6 +155,7 @@ public:
         connect (record_, Action::toggleRecord);
         connect (cycle_, Action::toggleLoop);
         connect (click_, Action::toggleMetronome);
+        cycle_.onHold = [this] { showCycleMenu(); };
         rewind_.onClick = [this] { session_.seek (0.0); };
         settings_.onClick = [this] { if (onSettings) onSettings(); };
 
@@ -173,7 +174,7 @@ public:
         stop_.setTooltip (juce::String::fromUTF8 ("정지 (Enter)"));
         play_.setTooltip (juce::String::fromUTF8 ("재생 (Space)"));
         record_.setTooltip (juce::String::fromUTF8 ("녹음 (R) — 선택한 트랙에 화면 건반·MIDI 건반으로 친 것을 남겨요"));
-        cycle_.setTooltip (juce::String::fromUTF8 ("루프 (C)"));
+        cycle_.setTooltip (juce::String::fromUTF8 ("루프 (C) — 길게 누르면 펀치 녹음"));
         click_.setTooltip (juce::String::fromUTF8 ("메트로놈 (K)"));
         settings_.setTooltip (juce::String::fromUTF8 ("설정"));
 
@@ -182,6 +183,29 @@ public:
 
     std::function<void()> onSettings;
     juce::Component& settingsButton() { return settings_; }
+    IconButton& cycleButton() { return cycle_; }
+
+    /** 사이클 단추를 길게 누르면: 사이클 · 펀치 녹음. */
+    juce::PopupMenu cycleMenu()
+    {
+        juce::PopupMenu m;
+        m.addItem (juce::String::fromUTF8 ("사이클 (구간 반복)"), true, session_.loopEnabled(), [this]
+        {
+            target_.perform (Action::toggleLoop);
+            timerCallback();
+        });
+        m.addItem (juce::String::fromUTF8 ("펀치 녹음 (구간에서만 녹음)"), true, session_.punchEnabled(), [this]
+        {
+            target_.perform (Action::togglePunch);
+            timerCallback();
+        });
+        return m;
+    }
+    void showCycleMenu()
+    {
+        haptics::tick();
+        cycleMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (cycle_).withStandardItemHeight (44));
+    }
 
     /** 폰 세로 화면처럼 좁으면 위에는 메뉴·되돌리기·LCD·설정만 두고, 재생 단추 줄은 엄지가 닿는 아래로 내린다
         (bottomRow, 보기 막대 바로 위). 폰 가로처럼 낮으면 얇게. */
@@ -355,6 +379,7 @@ private:
         play_.setIcon (session_.isPlaying() ? icons::Kind::pause : icons::Kind::play);
         play_.setToggleState (session_.isPlaying(), juce::dontSendNotification);
         cycle_.setToggleState (session_.loopEnabled(), juce::dontSendNotification);
+        cycle_.setBadge (session_.punchEnabled() ? theme::red : juce::Colour());
         record_.setToggleState (session_.isRecording(), juce::dontSendNotification);
         click_.setToggleState (session_.metronomeEnabled(), juce::dontSendNotification);
         undo_.setEnabled (session_.undoManager().canUndo());

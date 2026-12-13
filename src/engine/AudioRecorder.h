@@ -119,7 +119,7 @@ public:
             error_ = "cannot write WAV";
             return false;
         }
-        auto threaded = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (writer.release(), thread_, 1 << 16);
+        auto threaded = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (writer.release(), thread_, 1 << 18); // 저장소가 잠깐 멈칫해도(5초쯤) 소리를 잃지 않게
         const juce::SpinLock::ScopedLockType sl (lock_);
         writer_ = std::move (threaded);
         return true;

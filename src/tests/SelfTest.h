@@ -5,6 +5,7 @@
 
 #include "TestUtils.h"
 #include "../engine/Tuner.h"
+#include "../engine/InputMonitor.h"
 #include "../engine/PluginCatalog.h"
 #include "../engine/DeviceTuning.h"
 #include "../ui/PluginImport.h"
@@ -2028,6 +2029,78 @@ inline int runSelfTest()
             check (session.songLengthBeats() == 36.0, "song length follows the last clip (36 beats)");
 
             {
+                // 입력 모니터 다리: 48k 로 들어온 사인파를 44.1k 재생 쪽으로 끊김 없이 넘긴다 (두 장치의 블록 크기도 다르다)
+                {
+                    auto& bus = InputMonitorBus::shared();
+                    bus.setActive (1);
+                    bus.reset();
+                    const double inRate = 48000.0, outRate = 44100.0, freq = 440.0;
+                    std::vector<float> in (480), out;
+                    juce::int64 inPos = 0;
+                    double tIn = 0.0, tOut = 0.0;
+                    while (tOut < 3.0)
+                    {
+                        if (tIn <= tOut)
+                        {
+                            for (size_t i = 0; i < in.size(); ++i)
+                                in[i] = 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * freq * (double) (inPos + (juce::int64) i) / inRate);
+                            inPos += (juce::int64) in.size();
+                            bus.push (in.data(), in.data(), (int) in.size(), inRate);
+                            tIn += in.size() / inRate;
+                        }
+                        else
+                        {
+                            float block[512] = {};
+                            bus.pull (block, nullptr, 512, outRate);
+                            out.insert (out.end(), block, block + 512);
+                            tOut += 512 / outRate;
+                        }
+                    }
+                    size_t first = 0;
+                    while (first < out.size() && out[first] == 0.0f)
+                        ++first;
+                    // 소리가 나기 시작하고 조금 뒤부터 1초를 본다
+                    const auto from = first + 4096, to = from + (size_t) outRate;
+                    float peak = 0.0f, maxStep = 0.0f;
+                    int crossings = 0;
+                    if (to < out.size())
+                        for (size_t i = from; i < to; ++i)
+                        {
+                            peak = juce::jmax (peak, std::abs (out[i]));
+                            maxStep = juce::jmax (maxStep, std::abs (out[i + 1] - out[i]));
+                            if (out[i] < 0.0f && out[i + 1] >= 0.0f)
+                                ++crossings;
+                        }
+                    const auto smooth = 0.5f * (float) (juce::MathConstants<double>::twoPi * freq / outRate) * 1.25f;
+                    check (to < out.size() && first > 0 && first < 4096 && peak > 0.48f && peak < 0.51f && maxStep < smooth
+                               && std::abs (crossings - 440) <= 3 && bus.underruns() == 0,
+                           "the input monitor bridge resamples 48k input to 44.1k without gaps or clicks (starts after "
+                               + juce::String ((int) first) + " samples, " + juce::String (crossings) + " Hz, step "
+                               + juce::String (maxStep / smooth, 2) + ", peak " + juce::String (peak, 3) + ")");
+
+                    // 입력이 끊기면 조용해졌다가, 다시 들어오면 이어진다 (바닥날 때마다 여유를 늘린다)
+                    float gap[512] = {};
+                    for (int i = 0; i < 8; ++i)
+                        bus.pull (gap, nullptr, 512, outRate);
+                    std::fill (std::begin (gap), std::end (gap), 0.0f);
+                    bus.pull (gap, nullptr, 512, outRate);
+                    float gapPeak = 0.0f;
+                    for (auto v : gap)
+                        gapPeak = juce::jmax (gapPeak, std::abs (v));
+                    float after = 0.0f;
+                    for (int i = 0; i < 40; ++i)
+                    {
+                        bus.push (in.data(), in.data(), (int) in.size(), inRate);
+                        float block[441] = {};
+                        bus.pull (block, nullptr, 441, outRate);
+                        for (auto v : block)
+                            after = juce::jmax (after, std::abs (v));
+                    }
+                    check (gapPeak == 0.0f && bus.underruns() >= 1 && after > 0.4f, "it goes quiet when the input stops and picks up again");
+                    bus.setActive (0);
+                    bus.reset();
+                }
+
                 // 튜너: 사인파의 음높이를 1센트 안쪽으로 잰다 (배음이 섞여도 기본음을 잡는다)
                 Tuner tuner;
                 const auto feedTone = [&] (double hz, double rate, bool harmonics)
@@ -2269,8 +2342,92 @@ inline int runSelfTest()
                 check (ok, "count-in drops early notes and keeps the take aligned to the record point");
                 um.undo();
             }
+            // 곡 맨 처음에서도 카운트인이 한 마디를 다 센다 (재생 위치가 곡 시작보다 한 마디 앞에서 출발한다)
+            session.stopAndRewind();
+            {
+                const auto started = session.startRecording();
+                const auto from = session.positionBeats();
+                check (started && std::abs (from + 4.0) < 0.05, "count-in at the very start of the song rolls back a whole bar (" + juce::String (from, 2) + ")");
+                session.stopRecording();
+                session.stopAndRewind();
+                session.setCountInBars (2);
+                const auto startedTwo = session.startRecording();
+                const auto fromTwo = session.positionBeats();
+                check (startedTwo && std::abs (fromTwo + 8.0) < 0.05, "and two bars when set to two (" + juce::String (fromTwo, 2) + ")");
+                session.stopRecording();
+            }
             session.setCountInBars (0);
             session.stopAndRewind();
+
+            // 펀치 녹음: 사이클 구간(4~8박)에서만 받는다. 그 한 마디 앞에서 재생을 시작하고, 구간 앞뒤로 친 것은 버린다
+            session.setLoopEnabled (false);
+            session.setLoopRange (4.0, 8.0);
+            session.setPunchEnabled (true);
+            session.seek (12.0);
+            check (session.startRecording() && session.isPunchRecording() && session.isCountingIn(), "punch recording starts with a pre-roll");
+            check (std::abs (session.positionBeats()) < 0.1 && std::abs (session.recordingStartBeat() - 4.0) < 1.0e-6,
+                   "playback starts one bar before the punch-in point (" + juce::String (session.positionBeats(), 2) + ")");
+            const auto t3 = juce::Time::getMillisecondCounterHiRes(); // 프리롤 4박 = 2000ms 뒤가 펀치 인, 4000ms 뒤가 펀치 아웃
+            session.recordEventAt (t3 + 1000.0, 50, 100, true);  // 들어가기 전 → 버림
+            session.recordEventAt (t3 + 1200.0, 50, 0, false);
+            session.recordEventAt (t3 + 2500.0, 60, 100, true);  // 구간 안 (5박)
+            session.recordEventAt (t3 + 3000.0, 60, 0, false);
+            session.recordEventAt (t3 + 3750.0, 64, 100, true);  // 7.5박에 눌러 구간 뒤에 뗌 → 8박에서 끊긴다
+            session.recordEventAt (t3 + 4500.0, 64, 0, false);
+            session.recordEventAt (t3 + 4600.0, 67, 100, true);  // 구간 뒤 → 버림
+            session.recordEventAt (t3 + 4800.0, 67, 0, false);
+            auto* punchClip = session.stopRecording();
+            session.stopAndRewind();
+            if (check (punchClip != nullptr && ! session.isPunchRecording(), "punch recording makes a clip"))
+            {
+                auto& seq = punchClip->getSequence();
+                bool ok = seq.getNumNotes() == 2 && std::abs (session.clipStartBeat (*punchClip) - 4.0) < 1.0e-6
+                          && std::abs (session.clipLengthBeats (*punchClip) - 4.0) < 1.0e-6;
+                juce::String desc;
+                for (auto* n : seq.getNotes())
+                {
+                    desc << n->getNoteNumber() << "@" << juce::String (n->getStartBeat().inBeats(), 2) << "+" << juce::String (n->getLengthBeats().inBeats(), 2) << " ";
+                    if (n->getNoteNumber() == 60)
+                        ok = ok && std::abs (n->getStartBeat().inBeats() - 1.0) < 0.02 && std::abs (n->getLengthBeats().inBeats() - 1.0) < 0.02;
+                    else
+                        ok = ok && n->getNoteNumber() == 64 && std::abs (n->getStartBeat().inBeats() - 3.5) < 0.02 && std::abs (n->getLengthBeats().inBeats() - 0.5) < 0.03;
+                }
+                check (ok, "only what was played inside the punch range is kept, cut at the punch-out (" + desc + ")");
+                um.undo();
+            }
+            session.setPunchEnabled (false);
+
+            // 템포가 바뀌는 곳을 지나며 녹음해도 노트가 제 박에 놓인다 (0~4박 120, 4박부터 240)
+            session.setLoopRange (0.0, 16.0);
+            session.addTempoPoint (4.0, 240.0);
+            session.seek (0.0);
+            check (session.startRecording(), "recording across a tempo change");
+            const auto t4 = juce::Time::getMillisecondCounterHiRes();
+            session.recordEventAt (t4 + 1000.0, 60, 100, true);  // 2박 (120에서 1초)
+            session.recordEventAt (t4 + 1500.0, 60, 0, false);
+            session.recordEventAt (t4 + 2500.0, 64, 100, true);  // 2초에 4박, 그 뒤 0.5초 = 240에서 2박 → 6박
+            session.recordEventAt (t4 + 2750.0, 64, 0, false);   // 0.25초 = 1박
+            auto* tempoClip = session.stopRecording();
+            session.stopAndRewind();
+            if (check (tempoClip != nullptr, "it makes a clip"))
+            {
+                bool ok = tempoClip->getSequence().getNumNotes() == 2;
+                juce::String desc;
+                for (auto* n : tempoClip->getSequence().getNotes())
+                {
+                    const auto beat = session.clipStartBeat (*tempoClip) + n->getStartBeat().inBeats();
+                    desc << n->getNoteNumber() << "@" << juce::String (beat, 2) << "+" << juce::String (n->getLengthBeats().inBeats(), 2) << " ";
+                    ok = ok && (n->getNoteNumber() == 60 ? std::abs (beat - 2.0) < 0.03 && std::abs (n->getLengthBeats().inBeats() - 1.0) < 0.03
+                                                         : std::abs (beat - 6.0) < 0.03 && std::abs (n->getLengthBeats().inBeats() - 1.0) < 0.03);
+                }
+                check (ok, "notes follow the tempo map (" + desc + ")");
+                um.undo();
+            }
+            session.removeTempoPoint (1);
+            um.undo(); // 템포 변화 넣은 것과 지운 것을 되돌리기 기록에서도 정리
+            um.undo();
+            check (session.tempoPoints().size() == 1, "the tempo change is gone again");
+
             session.setLoopEnabled (false);
             session.setLoopRange (0.0, 16.0);
             session.setBpm (140.0);
@@ -2550,6 +2707,8 @@ inline int runSelfTest()
                             for (int i = 0; i < block.getNumSamples(); ++i)
                                 block.setSample (0, i, 0.4f * std::sin (juce::MathConstants<float>::twoPi * 330.0f * (float) (done + i) / 44100.0f));
                             session.feedRecordTestInput (block);
+                            if ((done / block.getNumSamples()) % 16 == 15)
+                                juce::Thread::sleep (4); // 파일에 쓰는 쪽이 따라올 틈 (실제 입력보다 훨씬 빨리 넣으므로)
                         }
                     };
                     session.setCountInBars (1);
@@ -2601,9 +2760,145 @@ inline int runSelfTest()
                         }
                         session.setLoopEnabled (false);
                     }
+
+                    // 오디오 펀치: 바탕 테이크(0~8박) 위에 2~4박만 다시 녹음한다.
+                    // 그 구간의 옛 소리는 도려내고, 들어가기 전에 낸 소리는 버리고, 구간 끝에서 녹음이 저절로 끝난다
+                    {
+                        session.seek (0.0);
+                        session.select (recTrack, nullptr);
+                        for (auto* c : juce::Array<te::Clip*> (recTrack->getClips()))
+                            session.deleteClip (*c);
+                        check (session.startRecording(), "base take for the punch test");
+                        feed (44100 * 4);
+                        session.stopRecording();
+                        if (session.isPlaying())
+                            session.togglePlay();
+                        const auto waveClips = [&]
+                        {
+                            juce::String d;
+                            for (auto* c : recTrack->getClips())
+                                d << juce::String (session.clipStartBeat (*c), 2) << "~" << juce::String (session.clipStartBeat (*c) + session.clipLengthBeats (*c), 2) << " ";
+                            return d;
+                        };
+                        check (recTrack->getClips().size() == 1 && std::abs (session.clipLengthBeats (*recTrack->getClips()[0]) - 8.0) < 0.1,
+                               "the base take is 8 beats long (" + waveClips() + ")");
+
+                        session.setLoopRange (2.0, 4.0);
+                        session.setPunchEnabled (true);
+                        session.select (recTrack, nullptr);
+                        session.seek (6.0);
+                        const auto punchStarted = session.startRecording() && session.isPunchRecording();
+                        const auto punchFrom = session.positionBeats();
+                        check (punchStarted && std::abs (punchFrom + 2.0) < 0.1, "audio punch starts a bar before the range (" + juce::String (punchFrom, 2) + ")");
+                        feed (22050); // 들어가기 전에 낸 소리 → 버린다
+                        juce::MessageManager::getInstance()->runDispatchLoopUntil (2100); // 프리롤 한 마디 = 2초
+                        feed (44100 * 2); // 구간은 1초인데 2초를 흘려 넣는다 → 넘친 만큼은 잘린다
+                        juce::MessageManager::getInstance()->runDispatchLoopUntil (1200);
+                        check (! session.isRecording() && ! session.isPunchRecording(), "recording stops by itself at the punch-out");
+                        if (session.isPlaying())
+                            session.togglePlay();
+
+                        auto* punched = dynamic_cast<te::WaveAudioClip*> (session.selectedAnyClip());
+                        bool left = false, right = false, overlap = false;
+                        for (auto* c : recTrack->getClips())
+                        {
+                            const auto a = session.clipStartBeat (*c), b = a + session.clipLengthBeats (*c);
+                            if (c == punched)
+                                continue;
+                            left = left || (std::abs (a) < 0.05 && std::abs (b - 2.0) < 0.01);
+                            right = right || (std::abs (a - 4.0) < 0.01 && std::abs (b - 8.0) < 0.1);
+                            overlap = overlap || (a < 4.0 - 0.01 && b > 2.0 + 0.01);
+                        }
+                        check (punched != nullptr && recTrack->getClips().size() == 3 && left && right && ! overlap,
+                               "the old audio inside the range is cut out, the rest stays (" + waveClips() + ")");
+                        if (punched != nullptr)
+                        {
+                            const auto a = session.clipStartBeat (*punched), b = a + session.clipLengthBeats (*punched);
+                            check (a >= 2.0 - 0.01 && a < 2.6 && std::abs (b - 4.0) < 0.01,
+                                   "the new take sits inside the range and ends at the punch-out (" + juce::String (a, 2) + "~" + juce::String (b, 2) + ")");
+                        }
+                        um.undo();
+                        check (recTrack->getClips().size() == 1 && std::abs (session.clipLengthBeats (*recTrack->getClips()[0]) - 8.0) < 0.1,
+                               "one undo brings the whole base take back (" + waveClips() + ")");
+                        session.setPunchEnabled (false);
+                        session.setLoopRange (0.0, 16.0);
+                    }
+
+                    // 입력 모니터링: 들어오는 소리를 그 트랙의 이펙트를 거쳐 바로 듣는다
+                    {
+                        auto& bus = InputMonitorBus::shared();
+                        const auto monitorOn = [] (te::AudioTrack& t) -> te::Plugin*
+                        {
+                            for (auto* p : t.pluginList.getPlugins())
+                                if (dynamic_cast<InputMonitorPlugin*> (p) != nullptr)
+                                    return p;
+                            return nullptr;
+                        };
+                        auto* other = session.addAudioTrack();
+                        const auto effectsBefore = session.effectsOf (*recTrack).size();
+                        check (session.setInputMonitor (recTrack) && session.inputMonitorTrack() == recTrack && session.isInputMonitoring (*recTrack),
+                               "input monitoring turns on for an audio track");
+                        auto* plugin = monitorOn (*recTrack);
+                        check (plugin != nullptr && recTrack->pluginList.getPlugins().getFirst().get() == plugin
+                                   && session.effectsOf (*recTrack).size() == effectsBefore && bus.activeId() == plugin->itemID.getRawID(),
+                               "the monitor sits first in the chain and stays out of the effect list");
+
+                        // 들어온 소리가 그 플러그인을 지나 트랙으로 나온다 (모으는 동안은 조용하고, 그 뒤로 이어진다)
+                        juce::AudioBuffer<float> out (2, 512);
+                        float peak = 0.0f;
+                        if (plugin != nullptr)
+                        {
+                            for (int i = 0; i < 12; ++i)
+                            {
+                                feed (512);
+                                out.clear();
+                                te::MidiMessageArray midi;
+                                plugin->applyToBuffer (te::PluginRenderContext (&out, 0, 512, &midi, 0.0, {}, true, false, false, false));
+                                peak = juce::jmax (peak, out.getMagnitude (0, 512));
+                            }
+                        }
+                        check (peak > 0.3f && peak < 0.45f && session.inputMonitorLevel() > 0.3f,
+                               "the input comes out of the track and its level shows (" + juce::String (peak, 2) + ")");
+
+                        // 오프라인 렌더(내보내기·얼리기)에는 섞이지 않는다
+                        if (plugin != nullptr)
+                        {
+                            feed (2048);
+                            out.clear();
+                            te::MidiMessageArray midi;
+                            plugin->applyToBuffer (te::PluginRenderContext (&out, 0, 512, &midi, 0.0, {}, true, false, true, false));
+                            check (out.getMagnitude (0, 512) == 0.0f, "an export or freeze render does not pick up the live input");
+                        }
+
+                        // 다른 트랙으로 옮기면 하나만 남는다
+                        check (other != nullptr && session.setInputMonitor (other) && session.inputMonitorTrack() == other
+                                   && monitorOn (*recTrack) == nullptr && monitorOn (*other) != nullptr,
+                               "moving it to another track leaves only one");
+                        // 되돌리면 앞서 듣던 트랙으로 돌아간다
+                        um.undo();
+                        session.pollInputMonitor();
+                        check (session.inputMonitorTrack() == recTrack && monitorOn (*other) == nullptr, "undo moves the monitor back");
+                        // 한 번 더 되돌리면 꺼진다
+                        um.undo();
+                        session.pollInputMonitor();
+                        check (session.inputMonitorTrack() == nullptr && bus.activeId() == 0 && monitorOn (*recTrack) == nullptr, "undoing the first one turns it off");
+
+                        // 끄기, 트랙을 지우면 저절로 꺼지기
+                        check (session.setInputMonitor (recTrack) && session.setInputMonitor (nullptr) && session.inputMonitorTrack() == nullptr
+                                   && monitorOn (*recTrack) == nullptr,
+                               "it turns off again");
+                        if (other != nullptr)
+                        {
+                            session.setInputMonitor (other);
+                            session.deleteTrack (*other);
+                            session.pollInputMonitor();
+                            check (session.inputMonitorTrack() == nullptr && bus.activeId() == 0, "deleting the monitored track turns it off");
+                        }
+                    }
                     session.seek (0.0);
                     session.deleteTrack (*recTrack);
                 }
+                session.setRecordTestInput (false);
             }
            #endif
 

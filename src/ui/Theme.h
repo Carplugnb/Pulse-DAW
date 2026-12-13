@@ -62,6 +62,8 @@ inline juce::Colour outlineVariant { 0xff444746 };
 inline juce::Colour onBlue   { 0xffffffff }; // blue 위 글자
 inline juce::Colour onYellow { 0xff1c1c1e }; // yellow 위 글자
 inline juce::Colour onRed    { 0xffffffff }; // red 위 글자
+inline juce::Colour orange   { 0xffff9f0a }; // 입력 듣기 (모니터링)
+inline juce::Colour onOrange { 0xff1c1c1e };
 
 constexpr float radius = 7.0f;
 
