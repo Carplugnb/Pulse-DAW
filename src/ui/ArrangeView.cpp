@@ -12,6 +12,8 @@ namespace pd
 static juce::String u8 (const char* text) { return juce::String::fromUTF8 (text); }
 
 //==============================================================================
+juce::PopupMenu colourMenu (juce::Colour current, bool allowFollow, std::function<void (juce::Colour)> pick);
+
 TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.itemID)
 {
     addAndMakeVisible (name_);
@@ -329,6 +331,12 @@ void TrackHeader::showMenu()
     juce::PopupMenu m;
     m.addSectionHeader (tr->getName());
     m.addItem (u8 ("이름 바꾸기"), [this] { name_.showEditor(); });
+    if (auto* tr = track())
+        m.addSubMenu (u8 ("색"), colourMenu (tr->getColour(), false, [&session = session_, id = id_] (juce::Colour colour)
+        {
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+                session.setTrackColour (*t, colour);
+        }));
     if (! session_.isAudioTrack (*tr))
         m.addSubMenu (u8 ("악기"), presets);
     const auto index = session_.tracks().indexOf (tr);
@@ -1121,6 +1129,61 @@ void ArrangeView::selectInMarquee()
         session_.select (first != nullptr ? firstTrack : session_.selectedTrack(), first);
 }
 
+juce::PopupMenu colourMenu (juce::Colour current, bool allowFollow, std::function<void (juce::Colour)> pick)
+{
+    struct Swatch : juce::PopupMenu::CustomComponent
+    {
+        Swatch (juce::Colour c, juce::String n, bool on) : colour (c), name (std::move (n)), ticked (on) {}
+        void getIdealSize (int& w, int& h) override { w = 180; h = 40; }
+        void paint (juce::Graphics& g) override
+        {
+            if (isItemHighlighted())
+                g.fillAll (theme::text.withAlpha (0.08f));
+            auto r = getLocalBounds().reduced (12, 8);
+            const auto dot = r.removeFromLeft (24).toFloat();
+            if (colour.isTransparent())
+            {
+                g.setColour (theme::textDim);
+                g.drawEllipse (dot.reduced (1.0f), 1.5f);
+            }
+            else
+            {
+                g.setColour (colour);
+                g.fillEllipse (dot);
+            }
+            g.setColour (theme::text);
+            g.setFont (theme::font (14.0f, ticked));
+            g.drawText (name, r.withTrimmedLeft (10), juce::Justification::centredLeft, true);
+        }
+        juce::Colour colour;
+        juce::String name;
+        bool ticked;
+    };
+
+    static const char* const names[] = { "초록", "파랑", "노랑", "청록", "빨강", "보라", "주황", "분홍", "연두", "남색", "회색", "모래" };
+    juce::PopupMenu m;
+    if (allowFollow)
+    {
+        juce::PopupMenu::Item item;
+        item.itemID = 999;
+        item.customComponent = new Swatch (juce::Colour(), u8 ("트랙 색 따르기"), current.isTransparent());
+        item.action = [pick] { pick (juce::Colour()); };
+        m.addItem (std::move (item));
+        m.addSeparator();
+    }
+    int i = 0;
+    for (const auto c : Session::palette())
+    {
+        juce::PopupMenu::Item item;
+        item.itemID = 1000 + i;
+        item.customComponent = new Swatch (c, juce::String::fromUTF8 (names[i]), c == current);
+        item.action = [pick, c] { pick (c); };
+        m.addItem (std::move (item));
+        ++i;
+    }
+    return m;
+}
+
 void ArrangeView::contextRequested (const PointerEvent& ev)
 {
     // 눈금자를 길게: 마커 (있는 마커 위면 그 마커의 메뉴, 빈 곳이면 새 마커)
@@ -1150,6 +1213,28 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
         });
         m.addItem (u8 ("복사"), [this] { perform (Action::copy); });
         m.addItem (u8 ("이름 바꾸기…"), [this, id] { renameClip (id); });
+        m.addItem (session_.isClipMuted (*hit.clip) ? u8 ("음소거 풀기") : u8 ("음소거"), [this, id]
+        {
+            if (auto* c = te::findClipForID (session_.edit(), id))
+                session_.setClipMuted (*c, ! session_.isClipMuted (*c));
+            repaint();
+        });
+        {
+            juce::PopupMenu repeat;
+            for (const auto n : { 1, 2, 3, 4, 8, 16 })
+                repeat.addItem (juce::String (n) + u8 ("번"), [this, id, n]
+                {
+                    if (auto* c = te::findClipForID (session_.edit(), id))
+                        session_.repeatClip (*c, n);
+                });
+            m.addSubMenu (u8 ("반복"), repeat);
+        }
+        m.addSubMenu (u8 ("색"), colourMenu (session_.clipColour (*hit.clip), true, [this, id] (juce::Colour colour)
+        {
+            if (auto* c = te::findClipForID (session_.edit(), id))
+                session_.setClipColour (*c, colour);
+            repaint();
+        }));
         if (isMidi)
             m.addItem (u8 ("MIDI 파일로 내보내기…"), [this] { if (onExportClipMidi) onExportClipMidi(); });
         m.addSeparator();
@@ -1705,6 +1790,13 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
 {
     if (b.getRight() < lanesLeft() || b.getX() > (float) getWidth())
         return;
+
+    // 리전에 따로 정한 색이 있으면 그 색, 음소거한 리전은 빛바랜 색
+    if (const auto own = session_.clipColour (c); ! own.isTransparent())
+        colour = own.withAlpha (colour.getAlpha());
+    const auto muted = session_.isClipMuted (c);
+    if (muted)
+        colour = colour.withMultipliedSaturation (0.12f).withMultipliedBrightness (0.7f).withMultipliedAlpha (0.6f);
 
     // Logic 리전: 트랙 색 몸통 + 조금 진한 머리띠, 노트는 어두운 선. 선택되면 밝아지고 흰 테두리.
     const auto corner = 4.0f;

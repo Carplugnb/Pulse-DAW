@@ -305,6 +305,18 @@ public:
     bool hasClipboard() const { return ! clipboard_.empty(); }
     /** 클립보드 클립들을 targetTrack(첫 클립 기준, 나머지는 원래 트랙 간격대로)의 atBeat에 붙인다. 붙인 클립들. */
     std::vector<te::Clip*> pasteClips (te::AudioTrack& targetTrack, double atBeat);
+    /** 리전 음소거: 자리와 내용은 그대로, 소리만 안 난다. */
+    void setClipMuted (te::Clip&, bool);
+    bool isClipMuted (const te::Clip&) const;
+    /** 리전 색. 투명이면 트랙 색을 따른다. */
+    void setClipColour (te::Clip&, juce::Colour);
+    juce::Colour clipColour (const te::Clip&) const;
+    /** 리전을 바로 뒤에 times 번 이어 붙인다 (Logic의 "반복"). 마지막 복사본을 돌려준다. */
+    te::Clip* repeatClip (te::Clip&, int times);
+    /** 트랙 색. */
+    void setTrackColour (te::AudioTrack&, juce::Colour);
+    /** 고를 수 있는 색 (트랙·리전 공통). */
+    static const juce::Array<juce::Colour>& palette();
     /** 트랙 순서를 위(-1)·아래(+1)로 옮긴다. */
     void moveTrack (te::AudioTrack&, int delta);
     /** 클립 이름 바꾸기. */

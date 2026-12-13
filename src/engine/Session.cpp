@@ -2345,6 +2345,71 @@ te::Clip* Session::duplicateClip (te::Clip& clip)
     return copy.get();
 }
 
+void Session::setClipMuted (te::Clip& clip, bool muted)
+{
+    if (clip.isMuted() == muted)
+        return;
+    newTransaction (muted ? "Mute region" : "Unmute region");
+    clip.setMuted (muted);
+}
+
+bool Session::isClipMuted (const te::Clip& clip) const { return clip.isMuted(); }
+
+void Session::setClipColour (te::Clip& clip, juce::Colour colour)
+{
+    newTransaction ("Region colour");
+    if (colour.isTransparent())
+        clip.state.removeProperty ("pdColour", &edit_->getUndoManager());
+    else
+        clip.state.setProperty ("pdColour", colour.toString(), &edit_->getUndoManager());
+}
+
+juce::Colour Session::clipColour (const te::Clip& clip) const
+{
+    const auto v = clip.state["pdColour"].toString();
+    return v.isEmpty() ? juce::Colour() : juce::Colour::fromString (v);
+}
+
+te::Clip* Session::repeatClip (te::Clip& clip, int times)
+{
+    te::Clip* last = nullptr;
+    const auto id = clip.itemID;
+    batch ("Repeat region", [&]
+    {
+        auto end = clipStartBeat (clip) + clipLengthBeats (clip);
+        const auto length = clipLengthBeats (clip);
+        for (int i = 0; i < juce::jlimit (1, 64, times); ++i)
+        {
+            auto* source = te::findClipForID (*edit_, id);
+            if (source == nullptr)
+                break;
+            auto copy = te::duplicateClip (*source);
+            if (copy == nullptr)
+                break;
+            copy->setStart (te::TimePosition::fromSeconds (beatsToSeconds (end)), false, true);
+            end += length;
+            last = copy.get();
+        }
+    });
+    return last;
+}
+
+void Session::setTrackColour (te::AudioTrack& track, juce::Colour colour)
+{
+    newTransaction ("Track colour");
+    track.setColour (colour);
+}
+
+const juce::Array<juce::Colour>& Session::palette()
+{
+    static const juce::Array<juce::Colour> colours {
+        juce::Colour (0xff4fc36b), juce::Colour (0xff3f9be0), juce::Colour (0xffe8b530), juce::Colour (0xff2fc4c0),
+        juce::Colour (0xffe0605c), juce::Colour (0xffb07be8), juce::Colour (0xffef8b3a), juce::Colour (0xffe36fa8),
+        juce::Colour (0xff8fc94a), juce::Colour (0xff6f7ff0), juce::Colour (0xff9aa3ad), juce::Colour (0xffc9a26b)
+    };
+    return colours;
+}
+
 void Session::deleteClip (te::Clip& clip)
 {
     newTransaction ("Delete clip");

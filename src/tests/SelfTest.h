@@ -2026,6 +2026,30 @@ inline int runSelfTest()
                    "duplicate clip lands right after the original with its notes");
             check (session.songLengthBeats() == 36.0, "song length follows the last clip (36 beats)");
 
+            {
+                // 리전 반복·음소거·색: 모두 되돌리기 한 번으로 돌아온다
+                const auto clipsBefore = keys->getClips().size();
+                auto* last = session.repeatClip (*copy, 3);
+                check (last != nullptr && keys->getClips().size() == clipsBefore + 3
+                           && std::abs (session.clipStartBeat (*last) - (28.0 + 8.0 * 3.0)) < 1.0e-6 && dynamic_cast<te::MidiClip*> (last)->getSequence().getNumNotes() == 1,
+                       "repeat a region three times: copies follow one another with their notes");
+                um.undo();
+                check (keys->getClips().size() == clipsBefore, "one undo removes all the repeats");
+
+                session.setClipMuted (*copy, true);
+                check (session.isClipMuted (*copy), "mute a region");
+                um.undo();
+                check (! session.isClipMuted (*copy), "undo unmutes it");
+
+                check (session.clipColour (*copy).isTransparent(), "a region follows its track colour by default");
+                session.setClipColour (*copy, Session::palette()[4]);
+                check (session.clipColour (*copy) == Session::palette()[4], "give a region its own colour");
+                session.setClipColour (*copy, {});
+                check (session.clipColour (*copy).isTransparent(), "and let it follow the track again");
+                um.undo();
+                um.undo();
+            }
+
             auto* tail = session.splitClip (*clip, 22.0);
             check (tail != nullptr && keys->getClips().size() == 4 && std::abs (session.clipStartBeat (*tail) - 22.0) < 1.0e-6,
                    "split a clip at a beat");
