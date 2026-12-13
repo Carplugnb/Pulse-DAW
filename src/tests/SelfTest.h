@@ -2521,6 +2521,40 @@ inline int runSelfTest()
                                + (take != nullptr ? juce::String (session.clipStartBeat (*take), 2) + ", " + juce::String (session.clipLengthBeats (*take), 2) : juce::String ("no take")) + ")");
                     check (! session.metronomeEnabled(), "the count-in click goes back off");
                     session.setCountInBars (0);
+
+                    // 루프 녹음 = 테이크: 2박 루프를 세 바퀴 녹음하면 리전 하나에 테이크 셋, 마지막 것이 들린다
+                    {
+                        session.setLoopRange (8.0, 10.0);
+                        session.setLoopEnabled (true);
+                        session.seek (0.0);
+                        const auto before = recTrack->getClips().size();
+                        check (session.startRecording() && std::abs (session.positionBeats() - 8.0) < 0.3, "loop recording starts at the loop start");
+                        feed (44100 * 3); // 120 BPM: 2박 = 1초, 세 바퀴
+                        session.stopRecording();
+                        if (session.isPlaying())
+                            session.togglePlay();
+                        auto* takes = dynamic_cast<te::WaveAudioClip*> (session.selectedAnyClip());
+                        if (check (takes != nullptr && recTrack->getClips().size() == before + 1, "it lands as one region"))
+                        {
+                            check (session.clipTakeCount (*takes) == 3 && session.clipTake (*takes) == 2,
+                                   "with three takes, the last one chosen (" + juce::String (session.clipTakeCount (*takes)) + ", " + juce::String (session.clipTake (*takes)) + ")");
+                            check (std::abs (session.clipStartBeat (*takes) - 8.0) < 1.0e-6 && std::abs (session.clipLengthBeats (*takes) - 2.0) < 1.0e-6,
+                                   "the region covers exactly the loop");
+                            const auto offsetLast = takes->getPosition().getOffset().inSeconds();
+                            session.setClipTake (*takes, 0);
+                            check (session.clipTake (*takes) == 0 && std::abs (offsetLast - takes->getPosition().getOffset().inSeconds() - 2.0) < 0.05,
+                                   "choosing take 1 plays the first pass (2 s earlier in the file)");
+                            auto* tail = session.splitClip (*takes, 9.0);
+                            if (check (tail != nullptr && session.clipTakeCount (*tail) == 3, "a split piece keeps its takes"))
+                            {
+                                session.setClipTake (*tail, 1);
+                                check (session.clipTake (*tail) == 1 && session.clipTake (*takes) == 0
+                                           && std::abs (tail->getPosition().getOffset().inSeconds() - (takes->getPosition().getOffset().inSeconds() + 0.5 + 1.0)) < 0.05,
+                                       "each piece can play a different take (comping)");
+                            }
+                        }
+                        session.setLoopEnabled (false);
+                    }
                     session.seek (0.0);
                     session.deleteTrack (*recTrack);
                 }

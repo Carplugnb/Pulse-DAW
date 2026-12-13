@@ -2913,6 +2913,12 @@ bool Session::startAudioRecording (te::AudioTrack& track)
         recBpm_ = bpm();
         recLoop_ = false;
         recWrapped_ = false;
+        // 루프를 켜고 녹음하면 바퀴마다 한 테이크. 재생 위치가 루프 밖이면 루프 처음부터 시작한다
+        recAudioLoop_ = loopEnabled() && loopEndBeat() - loopStartBeat() > 0.25;
+        recAudioLoopStart_ = loopStartBeat();
+        recAudioLoopEnd_ = loopEndBeat();
+        if (recAudioLoop_ && ! isPlaying() && (positionBeats() < recAudioLoopStart_ || positionBeats() >= recAudioLoopEnd_))
+            seek (recAudioLoopStart_);
         recStartBeat_ = positionBeats();
         recStartMs_ = juce::Time::getMillisecondCounterHiRes();
         recording_ = true;
@@ -3030,10 +3036,59 @@ te::WaveAudioClip* Session::stopAudioRecording()
             clip = importAudio (in, "Rec " + juce::Time::getCurrentTime().formatted ("%H.%M.%S") + ".wav", at, track);
     }
     file.deleteFile();
+
+    // 루프 녹음: 파일에는 여러 바퀴가 이어져 있다. 리전을 루프 구간에 맞추고 마지막으로 끝까지 돈 바퀴를 들려준다
+    if (clip != nullptr && recAudioLoop_)
+    {
+        const auto loopLen = recAudioLoopEnd_ - recAudioLoopStart_;
+        const auto total = samples / rate * bpmAtStart / 60.0;      // 녹음한 길이 (박)
+        const auto lead = at - recAudioLoopStart_;   // 루프 처음보다 늦게(+) 또는 지연 보정으로 조금 이르게(-) 놓인 만큼
+        const auto firstPass = recAudioLoopEnd_ - at;                 // 첫 바퀴에서 녹음된 길이
+        // 테이크 0 = 첫 바퀴(루프 처음에서 시작했을 때만), 그 뒤로 한 바퀴씩. 절반도 못 돈 마지막 바퀴는 버린다
+        const auto firstIsWhole = lead < 0.25; // 지연 보정으로 조금 어긋난 것은 온전한 첫 바퀴로 본다
+        const auto later = (int) std::floor ((total - firstPass) / loopLen + 0.5);
+        const auto count = (firstIsWhole ? 1 : 0) + juce::jmax (0, later);
+        if (total > firstPass + loopLen * 0.5 && count >= 1)
+        {
+            const auto secondsPerBeat = 60.0 / bpmAtStart;
+            // 파일 안에서 "루프 처음"에 해당하는 자리 (테이크 0 기준). 첫 바퀴를 버리면 둘째 바퀴가 테이크 0
+            const auto base = (firstIsWhole ? -lead : firstPass) * secondsPerBeat;
+            clip->state.setProperty ("pdTakeBase", base, &undoManager());
+            clip->state.setProperty ("pdTakeLen", loopLen * secondsPerBeat, &undoManager());
+            clip->state.setProperty ("pdTakeCount", count, &undoManager());
+            const auto last = count - 1;
+            clip->state.setProperty ("pdTake", last, &undoManager());
+            const auto start = te::TimePosition::fromSeconds (beatsToSeconds (recAudioLoopStart_));
+            const auto end = te::TimePosition::fromSeconds (beatsToSeconds (recAudioLoopEnd_));
+            clip->setPosition ({ { start, end }, te::TimeDuration::fromSeconds (juce::jmax (0.0, base + last * loopLen * secondsPerBeat)) });
+        }
+    }
+    recAudioLoop_ = false;
     if (clip != nullptr)
         select (track, clip);
     notify();
     return clip;
+}
+
+int Session::clipTakeCount (const te::Clip& clip) const { return juce::jmax (0, (int) clip.state.getProperty ("pdTakeCount", 0)); }
+int Session::clipTake (const te::Clip& clip) const { return (int) clip.state.getProperty ("pdTake", 0); }
+
+void Session::setClipTake (te::Clip& clip, int take)
+{
+    const auto count = clipTakeCount (clip);
+    if (count < 2)
+        return;
+    take = juce::jlimit (0, count - 1, take);
+    const auto current = clipTake (clip);
+    if (take == current)
+        return;
+    newTransaction ("Choose take");
+    // 잘라 낸 조각도 제 자리의 소리를 유지하도록, 지금 오프셋에서 테이크 길이의 배수만큼만 옮긴다
+    const auto len = (double) clip.state.getProperty ("pdTakeLen", 0.0);
+    auto pos = clip.getPosition();
+    pos.offset = te::TimeDuration::fromSeconds (juce::jmax (0.0, pos.getOffset().inSeconds() + (take - current) * len));
+    clip.setPosition (pos);
+    clip.state.setProperty ("pdTake", take, &undoManager());
 }
 
 te::MidiClip* Session::stopRecording()

@@ -313,6 +313,12 @@ public:
     juce::Colour clipColour (const te::Clip&) const;
     /** 리전을 바로 뒤에 times 번 이어 붙인다 (Logic의 "반복"). 마지막 복사본을 돌려준다. */
     te::Clip* repeatClip (te::Clip&, int times);
+    /** 테이크: 루프를 켜고 오디오를 녹음하면 바퀴마다 한 테이크가 된다. 리전은 그중 하나를 들려준다.
+        리전을 잘라 조각마다 다른 테이크를 고르면 컴핑이 된다. */
+    int clipTakeCount (const te::Clip&) const;
+    int clipTake (const te::Clip&) const;
+    void setClipTake (te::Clip&, int take);
+
     /** 트랙 색. */
     void setTrackColour (te::AudioTrack&, juce::Colour);
     /** 고를 수 있는 색 (트랙·리전 공통). */
@@ -560,6 +566,8 @@ private:
     te::EditItemID recTrackId_;
     double recStartBeat_ = 0, recStartMs_ = 0, recBpm_ = 120, recLoopStart_ = 0, recLoopEnd_ = 0;
     bool recLoop_ = false;
+    bool recAudioLoop_ = false;
+    double recAudioLoopStart_ = 0.0, recAudioLoopEnd_ = 0.0;
     std::vector<RecEvent> recEvents_;
     juce::CriticalSection recLock_;
     MidiRecordListener midiRecordListener_ { *this };

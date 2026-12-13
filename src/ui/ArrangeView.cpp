@@ -1300,6 +1300,19 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                 session_.setClipMuted (*c, ! session_.isClipMuted (*c));
             repaint();
         });
+        if (const auto takes = session_.clipTakeCount (*hit.clip); takes >= 2)
+        {
+            juce::PopupMenu menu;
+            const auto current = session_.clipTake (*hit.clip);
+            for (int i = 0; i < takes; ++i)
+                menu.addItem (u8 ("테이크 ") + juce::String (i + 1), true, i == current, [this, id, i]
+                {
+                    if (auto* c = te::findClipForID (session_.edit(), id))
+                        session_.setClipTake (*c, i);
+                    repaint();
+                });
+            m.addSubMenu (u8 ("테이크 (") + juce::String (current + 1) + "/" + juce::String (takes) + ")", menu);
+        }
         {
             juce::PopupMenu repeat;
             for (const auto n : { 1, 2, 3, 4, 8, 16 })
