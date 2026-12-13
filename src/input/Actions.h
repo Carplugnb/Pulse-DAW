@@ -38,6 +38,7 @@ enum class Action
     save,
     showProjects,
     showTempoTrack,
+    showTuner,
     quantize,
     toggleBrowser,
     toggleInspector,

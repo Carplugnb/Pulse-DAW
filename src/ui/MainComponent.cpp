@@ -1,4 +1,5 @@
 #include "TempoSheet.h"
+#include "TunerSheet.h"
 #include "../engine/PerfLog.h"
 #if defined (__ANDROID__)
  #include <sys/resource.h>
@@ -42,6 +43,7 @@ MainComponent::MainComponent (Session& s)
         addChildComponent (c);
 
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
+    tracks_.arrange().onShowTuner = [this] { perform (Action::showTuner); };
     browser_.onEffectAdded = [this] { showPanel (Panel::plugins); };
     plugins_.onBrowseEffects = [this]
     {
@@ -335,6 +337,10 @@ bool MainComponent::perform (Action action)
 
         case Action::showTempoTrack:
             showTempoTrack();
+            return true;
+
+        case Action::showTuner:
+            showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("튜너"), std::make_unique<TunerPage>()));
             return true;
 
         case Action::undo:

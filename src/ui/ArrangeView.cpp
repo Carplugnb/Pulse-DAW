@@ -359,6 +359,12 @@ void TrackHeader::showMenu()
     juce::PopupMenu m;
     m.addSectionHeader (tr->getName());
     m.addItem (u8 ("이름 바꾸기"), [this] { name_.showEditor(); });
+    if (auto* tr = track(); tr != nullptr && session_.isAudioTrack (*tr))
+        m.addItem (u8 ("튜너…"), [this]
+        {
+            if (auto* av = findParentComponentOfClass<ArrangeView>(); av != nullptr && av->onShowTuner)
+                av->onShowTuner();
+        });
     if (auto* tr = track())
         m.addSubMenu (u8 ("색"), colourMenu (tr->getColour(), false, [&session = session_, id = id_] (juce::Colour colour)
         {

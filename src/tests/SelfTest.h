@@ -4,6 +4,7 @@
 #include "../bridge/Bridge.h"
 
 #include "TestUtils.h"
+#include "../engine/Tuner.h"
 #include "../engine/PluginCatalog.h"
 #include "../engine/DeviceTuning.h"
 #include "../ui/PluginImport.h"
@@ -2025,6 +2026,32 @@ inline int runSelfTest()
                        && copy->getSequence().getNumNotes() == 1,
                    "duplicate clip lands right after the original with its notes");
             check (session.songLengthBeats() == 36.0, "song length follows the last clip (36 beats)");
+
+            {
+                // 튜너: 사인파의 음높이를 1센트 안쪽으로 잰다 (배음이 섞여도 기본음을 잡는다)
+                Tuner tuner;
+                const auto feedTone = [&] (double hz, double rate, bool harmonics)
+                {
+                    std::vector<float> buf (8192);
+                    for (size_t i = 0; i < buf.size(); ++i)
+                    {
+                        const auto t = (double) i / rate;
+                        auto v = std::sin (juce::MathConstants<double>::twoPi * hz * t);
+                        if (harmonics)
+                            v = 0.6 * v + 0.3 * std::sin (juce::MathConstants<double>::twoPi * hz * 2.0 * t) + 0.2 * std::sin (juce::MathConstants<double>::twoPi * hz * 3.0 * t);
+                        buf[i] = (float) (0.5 * v);
+                    }
+                    tuner.feed (buf.data(), (int) buf.size(), rate);
+                    return tuner.read();
+                };
+                auto r = feedTone (440.0, 48000.0, false);
+                check (r.valid && r.midiNote == 69 && std::abs (r.cents) < 1.0, "tuner reads A 440 (" + juce::String (r.hz, 2) + " Hz, " + juce::String (r.cents, 2) + " cents)");
+                r = feedTone (82.41 * std::pow (2.0, 20.0 / 1200.0), 44100.0, true);
+                check (r.valid && r.midiNote == 40 && std::abs (r.cents - 20.0) < 2.0, "a low E string 20 cents sharp, with overtones (" + juce::String (r.cents, 1) + ")");
+                std::vector<float> quiet (8192, 0.0f);
+                tuner.feed (quiet.data(), (int) quiet.size(), 44100.0);
+                check (! tuner.read().valid, "silence gives no reading");
+            }
 
             {
                 // 템포 트랙: 곡 중간에 템포를 바꿔도 리전은 박 자리를 지키고, 그 뒤 구간만 길이(초)가 달라진다

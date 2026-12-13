@@ -121,6 +121,8 @@ public:
 
     /** 클립을 두 번 눌렀을 때 (에디터 열기). */
     std::function<void()> onOpenEditor;
+    /** 트랙 메뉴의 "튜너"를 누르면. */
+    std::function<void()> onShowTuner;
     /** 클립 메뉴의 'MIDI 파일로 내보내기'. */
     std::function<void()> onExportClipMidi, onImportAudio, onImportMidi;
 
