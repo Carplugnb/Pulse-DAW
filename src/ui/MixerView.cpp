@@ -2,6 +2,7 @@
 #include "MixerView.h"
 #include "AppSettings.h"
 #include "Haptics.h"
+#include "../input/PointerInput.h"
 
 namespace pd
 {
@@ -302,6 +303,11 @@ void ChannelStrip::resized()
         return;
     }
 
+    {
+        // 아래쪽 이름표 (paint 와 같은 자리): 길게 누르면 트랙 메뉴
+        const auto card = getLocalBounds().toFloat().reduced (4.0f).withTrimmedRight (4.0f).withTrimmedBottom (4.0f);
+        nameArea_ = card.withTop (card.getBottom() - 30.0f).toNearestInt();
+    }
     auto r = getLocalBounds().reduced (4).withTrimmedRight (4).withTrimmedBottom (4).reduced (6).withTrimmedTop (10).withTrimmedBottom (24);
 
     pan_.setBounds (r.removeFromTop (44).withSizeKeepingCentre (44, 44));
@@ -343,8 +349,44 @@ void ChannelStrip::resized()
     fader_.setBounds (r);
 }
 
+void ChannelStrip::mouseDown (const juce::MouseEvent& e)
+{
+    menuShown_ = false;
+    downAt_ = e.position;
+    if (track() == nullptr || ! nameArea_.contains (e.getPosition()))
+        return;
+    if (e.mods.isPopupMenu())
+    {
+        menuShown_ = true;
+        if (onTrackMenu)
+            onTrackMenu (*track(), *this);
+        return;
+    }
+    startTimer (PointerInput::longPressMs);
+}
+
+void ChannelStrip::mouseDrag (const juce::MouseEvent& e)
+{
+    if (e.position.getDistanceFrom (downAt_) > 10.0f)
+        stopTimer();
+}
+
+void ChannelStrip::timerCallback()
+{
+    stopTimer();
+    if (auto* tr = track(); tr != nullptr && onTrackMenu != nullptr)
+    {
+        menuShown_ = true;
+        haptics::heavy();
+        onTrackMenu (*tr, *this);
+    }
+}
+
 void ChannelStrip::mouseUp (const juce::MouseEvent&)
 {
+    stopTimer();
+    if (menuShown_)
+        return;
     if (auto* tr = track())
     {
         auto* clip = session_.selectedClip();
@@ -401,6 +443,7 @@ void MixerView::rebuild()
     for (auto* t : session_.tracks())
     {
         auto* strip = strips_.add (new ChannelStrip (session_, t));
+        strip->onTrackMenu = [this] (te::AudioTrack& tr, juce::Component& target) { if (onTrackMenu) onTrackMenu (tr, target); };
         content_.addAndMakeVisible (strip);
         ids_.add (t->itemID);
     }

@@ -90,6 +90,7 @@ public:
     ArrangeView& arrange() { return arrange_; }
     LiveLoopsView& liveLoops() { return liveLoops_; }
     IconButton& liveLoopsButton() { return gridToggle_; }
+    IconButton& addButton() { return add_; }
     bool liveLoopsShown() const { return liveLoopsShown_; }
     juce::TextButton& launchQuantisationButton() { return launchQ_; }
     juce::TextButton& stopAllCellsButton() { return stopAll_; }
@@ -121,7 +122,7 @@ public:
                 arrange_.session().setLaunchQuantisationBars (bars);
                 refreshLaunchQ();
             });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (launchQ_).withStandardItemHeight (44));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (launchQ_).withStandardItemHeight (44));
     }
 
     void refreshLaunchQ()
@@ -192,7 +193,7 @@ public:
             for (auto& name : order)
                 m.addSubMenu (name, byPlugin[name]);
         }
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (autoParam_).withStandardItemHeight (40));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (autoParam_).withStandardItemHeight (40));
     }
     juce::TextButton& automationParamButton() { return autoParam_; }
     juce::TextButton& automationWriteButton() { return autoWrite_; }
@@ -224,7 +225,7 @@ public:
         m.addItem (juce::String::fromUTF8 ("읽기 - 기록하지 않아요"), true, mode == Mode::read, [this] { setAutomationWriteMode (Mode::read); });
         m.addItem (juce::String::fromUTF8 ("터치 - 잡고 있는 동안만 기록하고, 놓으면 원래대로"), true, mode == Mode::touch, [this] { setAutomationWriteMode (Mode::touch); });
         m.addItem (juce::String::fromUTF8 ("래치 - 놓아도 멈출 때까지 그 값으로 기록"), true, mode == Mode::latch, [this] { setAutomationWriteMode (Mode::latch); });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (autoWrite_).withStandardItemHeight (44));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (autoWrite_).withStandardItemHeight (44));
     }
     ModifierButton& selectButton() { return select_; }
     ModifierButton& copyButton() { return copy_; }

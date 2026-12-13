@@ -511,7 +511,7 @@ private:
                 name << juce::String::fromUTF8 ("  •"); // 이미 그려 둔 것이 있다
             m.addItem (name, true, t == type_, [this, t] { setType (t); });
         }
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
                              .withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (screenPos)));
     }
 

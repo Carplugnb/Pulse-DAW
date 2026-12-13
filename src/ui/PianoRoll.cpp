@@ -907,20 +907,27 @@ void PianoRoll::contextRequested (const PointerEvent& ev)
 
     auto* hit = noteAt (ev.pos);
 
-    if (ev.kind == PointerKind::touch)
+    if (ev.kind == PointerKind::touch && hit != nullptr && (mode_ == Mode::pencil || mode_ == Mode::brush))
     {
-        // 길게 누르기: Trim·Velocity는 소리 듣기(손을 뗄 때까지), Pencil·Brush는 삭제 (Logic과 같음)
-        if (hit != nullptr)
-        {
-            if (mode_ == Mode::pencil || mode_ == Mode::brush)
-                deleteNotes ({ hit });
-            else
-                startPreview (hit->getNoteNumber());
-            return;
-        }
+        deleteNotes ({ hit }); // Pencil·Brush: 길게 누르면 삭제 (Logic과 같음)
+        return;
     }
 
+    stopPreview();
     showNoteMenu (ev.pos, hit);
+}
+
+/** Trim·Velocity 에서 노트를 길게: 누르고 있는 동안 소리를 듣고, 그대로 떼면 노트 메뉴 (삭제·복제·퀀타이즈…), 이어서 끌면 그냥 옮기기. */
+bool PianoRoll::longPressBegan (const PointerEvent& ev)
+{
+    if (ev.kind != PointerKind::touch || mode_ == Mode::pencil || mode_ == Mode::brush
+        || ev.pos.y < rulerHeight || ev.pos.x < keyWidth || list() == nullptr)
+        return false;
+    auto* hit = noteAt (ev.pos);
+    if (hit == nullptr)
+        return false;
+    startPreview (hit->getNoteNumber());
+    return true;
 }
 
 void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
@@ -984,7 +991,7 @@ void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
     m.addItem (u8 ("모두 레가토"), [this] { selection_.clear(); legatoSelection(); });
     m.addItem (u8 ("모든 겹침 줄이기"), [this] { selection_.clear(); trimOverlaps(); });
 
-    m.showMenuAsync (juce::PopupMenu::Options()
+    ui::showMenu (m, juce::PopupMenu::Options()
                          .withTargetComponent (this)
                          .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (1, 1).withPosition (pos.toInt()))));
 }

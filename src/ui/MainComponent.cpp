@@ -54,6 +54,14 @@ MainComponent::MainComponent (Session& s)
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
     tracks_.liveLoops().onOpenEditor = [this] { showPanel (Panel::editor); };
     tracks_.arrange().onEditChord = [this] (double beat, int index) { showChordSheet (beat, index); };
+    // 믹서 스트립을 길게: 트랙 화면 헤더와 같은 트랙 메뉴를 그 스트립 자리에
+    mixer_.onTrackMenu = [this] (te::AudioTrack& t, juce::Component& target)
+    {
+        auto& arrange = tracks_.arrange();
+        const auto index = session_.visibleTracks().indexOf (&t);
+        if (auto* header = index >= 0 ? arrange.header (index) : nullptr)
+            header->showMenu (&target);
+    };
     tracks_.arrange().onShowTuner = [this] { perform (Action::showTuner); };
     browser_.onEffectAdded = [this] { showPanel (Panel::plugins); };
     plugins_.onBrowseEffects = [this]

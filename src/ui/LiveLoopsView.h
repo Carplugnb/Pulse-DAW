@@ -477,7 +477,7 @@ private:
         else
             return;
         haptics::tick();
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (44)
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (44)
                              .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (1, 1).withPosition (ev.pos.toInt()))));
     }
 

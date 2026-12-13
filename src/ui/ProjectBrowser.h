@@ -409,7 +409,7 @@ private:
         });
         m.addSeparator();
         m.addItem (ui::u8 ("삭제…"), f != session_.currentFile(), false, [this, f] { confirmDelete (f); });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&card.moreButton()).withStandardItemHeight (theme::size::row));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&card.moreButton()).withStandardItemHeight (theme::size::row));
     }
 
     void showExportPage()
@@ -478,7 +478,7 @@ private:
         {
             transfer_.importAudio (session_.positionBeats(), [this] (bool, const juce::String& msg) { done (msg); });
         });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&import_).withStandardItemHeight (theme::size::row));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&import_).withStandardItemHeight (theme::size::row));
     }
 
     void showExportMenu()
@@ -493,7 +493,7 @@ private:
         {
             showExportPage();
         });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&export_).withStandardItemHeight (theme::size::row));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&export_).withStandardItemHeight (theme::size::row));
     }
 
     /** 이름 바꾸기 페이지: 입력칸 하나. */

@@ -192,7 +192,7 @@ private:
             m.addSeparator();
             m.addItem (juce::String::fromUTF8 ("빼기"), [this] { remove_.triggerClick(); });
         }
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (44));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (44));
     }
 
     void setLifted (bool on)
@@ -427,7 +427,7 @@ public:
         for (const auto& cat : order)
             menu.addSubMenu (cat, byCategory[cat]);
 
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add_).withStandardItemHeight (40));
+        ui::showMenu (menu, juce::PopupMenu::Options().withTargetComponent (&add_).withStandardItemHeight (40));
     }
 
     int numTiles() const { return tiles_.size(); }

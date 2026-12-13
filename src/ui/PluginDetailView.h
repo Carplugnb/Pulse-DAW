@@ -235,7 +235,7 @@ public:
                         session_.setSidechainSource (*plugin_, track);
                     refreshSidechain();
                 });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (sidechain_).withStandardItemHeight (44));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (sidechain_).withStandardItemHeight (44));
     }
 
     static constexpr int headerHeight = 52;

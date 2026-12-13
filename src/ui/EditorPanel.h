@@ -326,7 +326,7 @@ private:
             m.addSeparator();
             m.addItem (juce::String::fromUTF8 ("정하지 않음 (악기의 현재 주법을 따름)"), true, common == 0, [this] { roll_.setSelectionArticulation (0); timerCallback(); });
         }
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&art_));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&art_));
     }
 
     IconButton fold_ { "Fold tools", icons::Kind::chevronUp };

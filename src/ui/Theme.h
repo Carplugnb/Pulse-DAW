@@ -228,6 +228,18 @@ public:
 
 namespace pd::ui
 {
+/** 모든 길게 누르기·메뉴는 이것으로 띄운다. 시험이 어떤 메뉴가 떴는지(항목·동작)를 보고 고를 수 있게. */
+struct MenuSpy
+{
+    static inline std::function<void (const juce::PopupMenu&)> onShow;
+};
+inline void showMenu (juce::PopupMenu m, const juce::PopupMenu::Options& options)
+{
+    if (MenuSpy::onShow)
+        MenuSpy::onShow (m);
+    m.showMenuAsync (options);
+}
+
 /** 움직임을 끌지 (자동 시험은 끈다). */
 inline bool& animationsEnabled()
 {

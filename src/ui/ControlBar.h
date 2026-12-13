@@ -33,7 +33,7 @@ inline void showTimeSignatureMenu (Session& session, juce::Component& target, st
                 after();
         });
     }
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target));
+    ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&target));
 }
 
 /** 가운데 LCD: 마디.박.16분 위치와 템포. 템포는 좌우로 끌거나 두 번 눌러 입력한다. */
@@ -205,7 +205,7 @@ public:
     void showCycleMenu()
     {
         haptics::tick();
-        cycleMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (cycle_).withStandardItemHeight (44));
+        ui::showMenu (cycleMenu(), juce::PopupMenu::Options().withTargetComponent (cycle_).withStandardItemHeight (44));
     }
 
     /** 폰 세로 화면처럼 좁으면 위에는 메뉴·되돌리기·LCD·설정만 두고, 재생 단추 줄은 엄지가 닿는 아래로 내린다

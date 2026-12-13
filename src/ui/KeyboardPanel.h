@@ -473,7 +473,7 @@ public:
         }
         m.addSubMenu (juce::String::fromUTF8 ("장조"), major);
         m.addSubMenu (juce::String::fromUTF8 ("단조"), minor);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (key_).withStandardItemHeight (40));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (key_).withStandardItemHeight (40));
     }
 
 private:

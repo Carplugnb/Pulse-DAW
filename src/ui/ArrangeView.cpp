@@ -421,7 +421,7 @@ void TrackHeader::pointerUp (const PointerEvent& ev)
         name_.showEditor();
 }
 
-void TrackHeader::showMenu()
+void TrackHeader::showMenu (juce::Component* target)
 {
     auto* tr = track();
     if (tr == nullptr)
@@ -575,7 +575,7 @@ void TrackHeader::showMenu()
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
             session.deleteTrack (*t);
     });
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this));
+    ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (target != nullptr ? target : this).withStandardItemHeight (44));
 }
 
 //==============================================================================
@@ -1895,7 +1895,7 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
         return;
     }
 
-    m.showMenuAsync (juce::PopupMenu::Options()
+    ui::showMenu (m, juce::PopupMenu::Options()
                          .withTargetComponent (this)
                          .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (1, 1).withPosition (ev.pos.toInt()))));
 }
@@ -2098,7 +2098,7 @@ void ArrangeView::showChordLaneMenu (int index, double beat, juce::Point<float> 
     m.addSeparator();
     m.addItem (u8 ("코드 트랙 숨기기"), [this] { session_.setChordTrackShown (false); });
     haptics::tick();
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
+    ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
                          .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (1, 1).withPosition (at.toInt()))));
 }
 
@@ -2121,7 +2121,7 @@ void ArrangeView::showMarkerMenu (int index, juce::Point<float> at)
         m.addItem (u8 ("이전 마커로"), has, false, [this] { session_.seekToMarker (-1); repaint(); });
         m.addItem (u8 ("다음 마커로"), has, false, [this] { session_.seekToMarker (1); repaint(); });
     }
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
+    ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
                          .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> ((int) at.x, (int) at.y, 2, 2))));
 }
 
@@ -2449,7 +2449,7 @@ void ArrangeView::showAddTrackMenu()
     m.addSectionHeader (u8 ("파일에서"));
     m.addItem (u8 ("오디오 파일 가져오기…"), [this] { if (onImportAudio) onImportAudio(); });
     m.addItem (u8 ("MIDI 파일 가져오기…"), [this] { if (onImportMidi) onImportMidi(); });
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
+    ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
                          .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (8, 4, 40, 1))));
 }
 

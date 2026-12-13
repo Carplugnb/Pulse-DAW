@@ -79,7 +79,7 @@ public:
     void mouseUp (const juce::MouseEvent& e) override { pointer_.mouseUp (e); }
 
     /** 이름 바꾸기 · 악기 변경 · 삭제 메뉴. */
-    void showMenu();
+    void showMenu (juce::Component* target = nullptr);
 
     /** 헤더를 위아래로 끌면 트랙 목록이 스크롤된다 (픽셀). */
     std::function<void (float dy)> onScroll;
@@ -235,6 +235,7 @@ public:
     int menusRequestedForTest() const { return menusRequested_; }
     double pixelsPerBeat() const { return pixelsPerBeat_; }
     double scrollBeats() const { return scrollBeats_; }
+    void setScrollBeatsForTest (double b) { scrollBeats_ = b; clampView(); layoutHeaders(); repaint(); }
     int numHeaders() const { return headers_.size(); }
     TrackHeader* header (int i) { return headers_[i]; }
     float trackTopForTest (int index) const { return trackTop (index); }

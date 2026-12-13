@@ -35,6 +35,41 @@ inline int runUiTest (const juce::File& outDir)
     main->setVisible (true);
 
     const auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+
+    // 메뉴 엿보기: 시험 내내 뜬 메뉴를 모두 모아, 눌러도 아무 일도 안 하는 항목이 없는지 끝에서 본다
+    struct SeenMenu { juce::PopupMenu menu; };
+    std::vector<SeenMenu> seenMenus;
+    ui::MenuSpy::onShow = [&seenMenus] (const juce::PopupMenu& m)
+    {
+        seenMenus.push_back ({ m });
+    };
+    struct MenuEntry { juce::String text; bool enabled = false; std::function<void()> action; bool hasSub = false, custom = false; };
+    const auto entriesOf = [] (const juce::PopupMenu& menu)
+    {
+        std::vector<MenuEntry> out;
+        for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+        {
+            const auto& item = it.getItem();
+            if (item.isSeparator || item.isSectionHeader)
+                continue;
+            out.push_back ({ item.text, item.isEnabled, item.action, item.subMenu != nullptr, item.customComponent != nullptr });
+        }
+        return out;
+    };
+    const auto lastMenu = [&seenMenus] { return seenMenus.empty() ? juce::PopupMenu() : seenMenus.back().menu; };
+    /** 마지막으로 뜬 메뉴에서 text 가 들어간 항목을 고른다 (메뉴는 닫는다). */
+    const auto pickFromMenu = [&] (const juce::String& text)
+    {
+        auto menu = lastMenu();
+        juce::PopupMenu::dismissAllActiveMenus();
+        for (auto& e : entriesOf (menu))
+            if (e.text.contains (text) && e.enabled && e.action != nullptr)
+            {
+                e.action();
+                return true;
+            }
+        return false;
+    };
     const auto snapshot = [&] (const juce::String& name)
     {
         pump (80);
@@ -3369,6 +3404,272 @@ inline int runUiTest (const juce::File& outDir)
             check (false, "(a compressor on the first track)");
     }
 
+    //==========================================================================
+    // 흐름 점검: 사람이 손가락으로 하는 그대로 — + 로 트랙 추가, 헤더·리전·빈 레인·노트·칸·코드를 길게 눌러 메뉴에서 지우기,
+    // 패널·시트를 들어갔다 뒤로 가기로 나오기. 하나하나 되돌리기까지.
+    {
+        auto& area = main->tracksArea();
+        auto& arr = main->arrange();
+        main->showPanel (MainComponent::Panel::editor);
+        pump (150);
+        const auto hold = [&] (PointerInput& in, juce::Point<float> p)
+        {
+            in.down (0, ev (p, K::touch));
+            pump (PointerInput::longPressMs + 120);
+            in.up (0, ev (p, K::touch));
+            pump (60);
+        };
+        const auto menusNow = [&] { return (int) seenMenus.size(); };
+
+        // + 단추: 폴더(묶음)가 아니라 새 트랙 메뉴가 뜨고, 고르면 트랙이 하나 생긴다
+        {
+            const auto before = session.tracks().size();
+            const auto shown = menusNow();
+            area.addButton().triggerClick();
+            pump (80);
+            auto entries = entriesOf (lastMenu());
+            check (menusNow() == shown + 1 && ! entries.empty() && entries.front().text == presetName (InstrumentPreset::bass),
+                   "+ opens the new-track menu, first a plain instrument track (" + (entries.empty() ? juce::String ("-") : entries.front().text) + ")");
+            check (pickFromMenu (presetName (InstrumentPreset::keys)), "(pick Keys)");
+            pump (300);
+            check (session.tracks().size() == before + 1 && ! session.isStack (*session.tracks().getLast()), "and it adds one ordinary track, not a folder");
+            main->perform (Action::undo);
+            pump (200);
+            check (session.tracks().size() == before, "undo takes it away");
+        }
+
+        // 트랙 헤더를 길게: 메뉴 → 트랙 삭제 → 되돌리기
+        {
+            auto* t = session.duplicateTrack (*session.tracks()[0]); // 다른 시험이 붙잡은 트랙은 건드리지 않게 복제본으로
+            pump (300);
+            const auto rows = session.visibleTracks();
+            const auto index = rows.indexOf (t);
+            auto* header = index >= 0 ? arr.header (index) : nullptr;
+            if (check (header != nullptr, "(a duplicated track's header)"))
+            {
+                const auto before = session.tracks().size();
+                const auto shown = menusNow();
+                hold (header->pointer(), header->getLocalBounds().toFloat().getCentre().withX (30.0f));
+                check (menusNow() == shown + 1, "holding a track header opens its menu");
+                check (pickFromMenu (ui::u8 ("트랙 삭제")), "the menu has 'delete track'");
+                pump (300);
+                check (session.tracks().size() == before - 1, "and it deletes the track");
+                main->perform (Action::undo);
+                pump (300);
+                check (session.tracks().size() == before, "undo brings it back");
+                if (auto* again = session.tracks().getLast())
+                    session.deleteTrack (*again);
+                pump (300);
+            }
+        }
+
+        // 화면에 보이는 줄 하나 (앞 시험이 위아래로 굴려 두었을 수 있다)
+        int visibleRow = -1;
+        {
+            const auto rows = session.visibleTracks();
+            for (int i = 0; i < rows.size() && visibleRow < 0; ++i)
+                if (! session.isStack (*rows[i]) && ! session.isAudioTrack (*rows[i]) && arr.trackTopForTest (i) > arr.rulerHeightForTest() + 4.0f
+                    && arr.trackTopForTest (i) + 40.0f < (float) arr.getHeight())
+                    visibleRow = i;
+        }
+
+        // 리전을 길게: 메뉴 → 삭제 → 되돌리기
+        if (check (visibleRow >= 0, "(a track row on screen)"))
+        {
+            auto* t = session.visibleTracks()[visibleRow];
+            const auto viewStart = arr.scrollBeats();
+            auto* c = session.createClip (*t, std::ceil (viewStart) + 1.0, 2.0);
+            pump (60);
+            arr.finishMotionForTest();
+            if (check (c != nullptr, "(a region in view)"))
+            {
+                const auto before = t->getClips().size();
+                const auto shown = menusNow();
+                hold (arr.pointer(), arr.pointFor (session.clipStartBeat (*c) + 0.5, visibleRow));
+                check (menusNow() == shown + 1, "holding a region opens its menu");
+                juce::StringArray texts;
+                for (auto& e : entriesOf (lastMenu()))
+                    texts.add (e.text);
+                check (texts.contains (ui::u8 ("삭제")) && texts.contains (ui::u8 ("이름 바꾸기…")), "the region menu offers rename and delete (" + juce::String (texts.size()) + " items)");
+                check (pickFromMenu (ui::u8 ("삭제")), "(pick delete)");
+                pump (100);
+                check (t->getClips().size() == before - 1, "and it deletes the region");
+                main->perform (Action::undo);
+                pump (100);
+                check (t->getClips().size() == before, "undo brings it back");
+                main->perform (Action::undo); // 만든 리전도
+                pump (60);
+            }
+
+            // 빈 레인을 길게 눌렀다 떼면: 트랙 메뉴 → 여기에 새 클립
+            const auto before = t->getClips().size();
+            const auto shown = menusNow();
+            const auto emptyAt = arr.pointFor (0.0, visibleRow).withX ((float) arr.getWidth() - 30.0f); // 화면 오른쪽 끝 (곡이 끝난 뒤)
+            arr.setScrollBeatsForTest (session.songLengthBeats() + 4.0);
+            pump (40);
+            hold (arr.pointer(), emptyAt);
+            juce::StringArray texts;
+            for (auto& e : entriesOf (lastMenu()))
+                texts.add (e.text);
+            if (menusNow() == shown + 1 && texts.contains (ui::u8 ("삭제")))
+                check (false, "(the empty-lane hold landed on a region)");
+            else
+            {
+                check (menusNow() == shown + 1 && pickFromMenu (ui::u8 ("여기에 새 클립")),
+                       "holding an empty lane offers a new region there (" + texts.joinIntoString (" | ") + ")");
+                pump (100);
+                check (t->getClips().size() == before + 1, "and makes one");
+                main->perform (Action::undo);
+                pump (100);
+            }
+        }
+
+        // 피아노 롤의 노트를 길게: 메뉴 → 삭제
+        {
+            auto* t = session.tracks()[1];
+            auto* clip = dynamic_cast<te::MidiClip*> (t->getClips().getFirst());
+            if (check (clip != nullptr && clip->getSequence().getNumNotes() > 0, "(a region with notes in the editor)"))
+            {
+                session.select (t, clip);
+                main->showPanel (MainComponent::Panel::editor);
+                pump (200);
+                auto* n = clip->getSequence().getNotes().getFirst();
+                const auto notes = clip->getSequence().getNumNotes();
+                const auto shown = menusNow();
+                hold (roll.pointer(), roll.pointFor (n->getStartBeat().inBeats() + n->getLengthBeats().inBeats() * 0.4, n->getNoteNumber()));
+                check (menusNow() == shown + 1, "holding a note opens its menu");
+                check (pickFromMenu (ui::u8 ("삭제")) && clip->getSequence().getNumNotes() == notes - 1, "and delete there removes the note");
+                main->perform (Action::undo);
+                check (clip->getSequence().getNumNotes() == notes, "undo puts it back");
+            }
+        }
+
+        // Live Loops 칸을 길게: 메뉴 → 지우기, 그리고 트랙 화면으로 나오기
+        {
+            area.liveLoopsButton().setToggleState (true, juce::sendNotificationSync);
+            pump (200);
+            auto& ll = area.liveLoops();
+            const auto rows = session.liveLoopTracks();
+            int row = -1;
+            for (int i = 0; i < rows.size() && row < 0; ++i)
+                if (! session.isAudioTrack (*rows[i]))
+                    row = i;
+            if (check (row >= 0, "(an instrument row in the grid)"))
+            {
+                session.createCellLoop (*rows[row], 2, 4.0);
+                pump (60);
+                const auto shown = menusNow();
+                hold (ll.pointer(), ll.cellCentre (row, 2));
+                check (menusNow() == shown + 1 && pickFromMenu (ui::u8 ("지우기")) && session.cellClip (*rows[row], 2) == nullptr,
+                       "holding a loop cell offers delete and it works");
+                main->perform (Action::undo);
+                check (session.cellClip (*rows[row], 2) != nullptr, "undo puts the loop back");
+                main->perform (Action::undo);
+            }
+            area.liveLoopsButton().setToggleState (false, juce::sendNotificationSync);
+            pump (200);
+            check (arr.isVisible() && ! ll.isVisible(), "and the tracks view comes back");
+        }
+
+        // 코드 줄의 코드를 길게: 메뉴 → 지우기
+        {
+            session.setChord (0.0, *chords::parse ("C"));
+            pump (80);
+            const auto shown = menusNow();
+            hold (arr.pointer(), arr.chordLanePointFor (0.5));
+            check (menusNow() == shown + 1 && pickFromMenu (ui::u8 ("지우기")) && session.chordEvents().empty(), "holding a chord offers delete and it works");
+            main->perform (Action::undo);
+            session.clearChords (0.0, 1.0e9);
+            session.setChordTrackShown (false);
+            pump (80);
+        }
+
+        // 믹서 스트립 이름을 길게: 트랙 메뉴 (삭제까지)
+        {
+            main->showPanel (MainComponent::Panel::mixer);
+            pump (300);
+            auto& mixer = main->mixer();
+            auto* strip = mixer.numStrips() > 0 ? mixer.strip (0) : nullptr;
+            if (check (strip != nullptr, "(a mixer strip)"))
+            {
+                const auto shown = menusNow();
+                const auto p = strip->nameArea().getCentre().toFloat();
+                const auto me = [&] (juce::Point<float> at)
+                {
+                    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                             strip, strip, juce::Time::getCurrentTime(), at, juce::Time::getCurrentTime(), 1, false);
+                };
+                strip->mouseDown (me (p));
+                pump (PointerInput::longPressMs + 150);
+                strip->mouseUp (me (p));
+                juce::StringArray texts;
+                for (auto& e : entriesOf (lastMenu()))
+                    texts.add (e.text);
+                check (menusNow() == shown + 1 && texts.contains (ui::u8 ("트랙 삭제")) && texts.contains (ui::u8 ("트랙 복제")),
+                       "holding a mixer strip's name opens the track menu (" + juce::String (menusNow() - shown) + ": " + texts.joinIntoString (" | ") + ")");
+                juce::PopupMenu::dismissAllActiveMenus();
+                pump (100);
+            }
+        }
+
+        // 패널·옆 칸: 들어갔다가 뒤로 가기로 하나씩 나오면 처음 화면
+        {
+            while (main->backPressed())
+                pump (250);
+            const auto fullTracks = main->tracksArea().getBounds();
+            for (auto panel : { MainComponent::Panel::editor, MainComponent::Panel::plugins, MainComponent::Panel::mixer, MainComponent::Panel::keyboard })
+            {
+                main->showPanel (panel);
+                pump (300);
+                const auto opened = main->currentPanel() == panel;
+                main->backPressed();
+                pump (350);
+                check (opened && main->currentPanel() == MainComponent::Panel::none && main->tracksArea().getBounds() == fullTracks,
+                       "panel " + juce::String ((int) panel) + " opens and back closes it, leaving the same layout");
+            }
+            for (auto side : { MainComponent::Side::browser, MainComponent::Side::inspector })
+            {
+                main->showSide (side);
+                pump (300);
+                main->backPressed();
+                pump (350);
+                check (main->tracksArea().getBounds() == fullTracks, "side " + juce::String ((int) side) + " opens and back closes it");
+            }
+        }
+
+        // 시트: 설정 → 안쪽 페이지 → 뒤로 → 뒤로 = 닫힘. 코드 고르기·템포 시트도
+        {
+            main->showSettingsMenu();
+            pump (250);
+            if (auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay()))
+            {
+                sheet->push ("MIDI", std::make_unique<MidiAssignmentsPage> (session, [sheet] { sheet->close(); }));
+                pump (150);
+                main->backPressed();
+                pump (250);
+                check (main->overlay() != nullptr && dynamic_cast<MidiAssignmentsPage*> (sheet->content()) == nullptr, "back from an inner settings page returns to settings");
+                main->backPressed();
+                pump (400);
+            }
+            check (main->overlay() == nullptr, "and back again closes settings");
+            for (int which = 0; which < 2; ++which)
+            {
+                if (which == 0)
+                    main->showTempoTrack();
+                else
+                    main->showChordSheet (0.0, -1);
+                pump (250);
+                const auto opened = main->overlay() != nullptr;
+                main->backPressed();
+                pump (400);
+                check (opened && main->overlay() == nullptr && session.chordEvents().empty(),
+                       juce::String (which == 0 ? "tempo" : "chord") + " sheet opens and back closes it without changing anything");
+            }
+        }
+        main->showPanel (MainComponent::Panel::editor);
+        pump (200);
+    }
+
     // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다
     {
         auto& arr = main->arrange();
@@ -3386,6 +3687,18 @@ inline int runUiTest (const juce::File& outDir)
         }
         pump (200);
         check (! arr.isAddingTrack() && session.tracks().size() == before + 1, "the track is added right after (double taps add one)");
+    }
+
+    // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)
+    {
+        juce::StringArray dead;
+        for (auto& seen : seenMenus)
+            for (auto& e : entriesOf (seen.menu))
+                if (! e.custom && ((e.enabled && e.action == nullptr && ! e.hasSub) || e.text.trim().isEmpty()))
+                    dead.addIfNotAlreadyThere (e.text.isEmpty() ? juce::String ("(no text)") : e.text);
+        check (dead.isEmpty(), "every item in the " + juce::String ((int) seenMenus.size()) + " menus shown does something ("
+                                   + dead.joinIntoString (" | ") + ")");
+        ui::MenuSpy::onShow = nullptr;
     }
 
     main.reset();

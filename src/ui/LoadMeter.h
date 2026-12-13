@@ -134,7 +134,7 @@ private:
         }
         if (heavy.isEmpty())
             m.addItem (juce::String::fromUTF8 ("한 번 재생하면 트랙마다 부하를 재요"), false, false, [] {});
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40));
     }
 
     Session& session_;

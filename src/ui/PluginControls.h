@@ -448,8 +448,8 @@ inline void showProgramMenu (Session& session, te::Plugin& p, juce::Component& t
                              std::function<void()> changed = {})
 {
     const auto many = session.programNames (p).size() > 40 && presets::list (p).size() < 20;
-    programMenu (session, p, target, std::move (choose), std::move (changed))
-        .showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target)
+    ui::showMenu (programMenu (session, p, target, std::move (choose), std::move (changed)),
+                  juce::PopupMenu::Options().withTargetComponent (&target)
                             .withStandardItemHeight (40)
                             .withMaximumNumColumns (many ? 2 : 1));
 }

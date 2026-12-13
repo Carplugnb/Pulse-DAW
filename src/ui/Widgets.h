@@ -341,7 +341,7 @@ private:
         juce::PopupMenu m;
         for (int i = 0; i < (int) choices_.size(); ++i)
             m.addItem (choices_[(size_t) i].label, true, i == index_, [this, i] { setIndex (i); });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this));
     }
 
     std::vector<Choice> choices_;

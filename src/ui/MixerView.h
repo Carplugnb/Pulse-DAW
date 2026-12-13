@@ -63,10 +63,13 @@ private:
 };
 
 /** 채널 스트립 하나. track이 없으면 마스터. */
-class ChannelStrip : public juce::Component
+class ChannelStrip : public juce::Component, private juce::Timer
 {
 public:
     ChannelStrip (Session&, te::AudioTrack* track);
+    /** 이름 칸을 길게 누르거나 오른쪽 클릭: 트랙 메뉴 (이름·색·악기·복제·삭제…, 트랙 화면 헤더와 같은 메뉴). */
+    std::function<void (te::AudioTrack&, juce::Component& target)> onTrackMenu;
+    juce::Rectangle<int> nameArea() const { return nameArea_; }
 
     te::AudioTrack* track() const;
     /** 이 스트립의 음량·팬 파라미터 (마스터면 마스터의 것). */
@@ -89,8 +92,13 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
 
 private:
+    void timerCallback() override;
+    bool menuShown_ = false;
+    juce::Point<float> downAt_;
     juce::String lastState_;
     Session& session_;
     const te::EditItemID id_;
@@ -121,6 +129,8 @@ public:
     int numStrips() const { return strips_.size(); }
     ChannelStrip* strip (int i) { return strips_[i]; }
     ChannelStrip& masterStrip() { return *master_; }
+    /** 스트립의 트랙 메뉴 (MainComponent 가 트랙 화면 헤더의 메뉴를 이 스트립 자리에 띄운다). */
+    std::function<void (te::AudioTrack&, juce::Component& target)> onTrackMenu;
     /** 리버브 버스 스트립 (센드를 한 번이라도 쓰면 마스터 옆에 생긴다). 없으면 nullptr. */
     ChannelStrip* busStrip() { return buses_.getFirst(); }
     int numBusStrips() const { return buses_.size(); }

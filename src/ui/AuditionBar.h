@@ -167,7 +167,7 @@ private:
             m.addItem (juce::String::fromUTF8 ("고른 클립"), [this, a, b] { setRange (a, b); });
         }
         m.addItem (juce::String::fromUTF8 ("곡 전체"), [this] { setRange (0.0, session_.songLengthBeats()); });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&range_));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&range_));
     }
 
     void setRange (double a, double b)

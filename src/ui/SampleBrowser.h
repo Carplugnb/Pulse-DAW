@@ -337,7 +337,7 @@ private:
                 count += c == samples::Category::all || s.category == c ? 1 : 0;
             m.addItem (samples::categoryName (c) + "  (" + juce::String (count) + ")", true, c == category(), [this, c] { setCategory (c); });
         }
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&category_));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&category_));
     }
 
     void applyFilter()
@@ -449,7 +449,7 @@ private:
             juce::PopupMenu m;
             m.addItem (juce::String::fromUTF8 ("트랙에 넣기 (오디오 리전)"), [this, row] { insert (row); });
             m.addItem (juce::String::fromUTF8 ("악기로 연주하기 (샘플러 트랙)"), [this, row] { makeInstrument (row); });
-            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (list_).withStandardItemHeight (44)
+            ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (list_).withStandardItemHeight (44)
                                  .withTargetScreenArea (juce::Rectangle<int> (e.getScreenX() - 4, e.getScreenY() - 4, 8, 8)));
             return;
         }
