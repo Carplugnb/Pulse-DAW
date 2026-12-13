@@ -185,6 +185,8 @@ public:
     static juce::Typeface::Ptr semiboldTypeface();
 
     juce::Typeface::Ptr getTypefaceForFont (const juce::Font&) override;
+    /** 메뉴 제목: JUCE 기본은 메뉴 글꼴을 굵게(boldened) 해서 기기에서 없는 글꼴 스타일을 찾느라 멈춘다. 우리 SemiBold 로. */
+    void drawPopupMenuSectionHeader (juce::Graphics&, const juce::Rectangle<int>&, const juce::String&) override;
 
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour& background,
                                bool highlighted, bool down) override;

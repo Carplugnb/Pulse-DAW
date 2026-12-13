@@ -467,6 +467,14 @@ juce::Font LookAndFeel::getPopupMenuFont()
     return font (15.0f);
 }
 
+void LookAndFeel::drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& name)
+{
+    g.setFont (font (13.0f, true));
+    g.setColour (textDim);
+    g.drawFittedText (name, area.getX() + 16, area.getY(), area.getWidth() - 24, (int) ((float) area.getHeight() * 0.85f),
+                      juce::Justification::bottomLeft, 1);
+}
+
 void LookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
 {
     g.fillAll (surfaceHigh); // M3 메뉴: surface container, 모서리 4

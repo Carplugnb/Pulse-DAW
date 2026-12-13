@@ -66,6 +66,37 @@ PY
 grep -q "pulseStoredFaces\[key\]" "$J/juce_graphics/fonts/juce_Font.cpp"
 echo "JUCE 메모리 글꼴 재사용 패치 완료"
 
+# 메모리 글꼴을 없는 스타일로 찾을 때 (예: JUCE 가 메뉴 제목을 굵게 하려고 "Pretendard Bold" 를 찾는다):
+# 원래 코드는 기기의 글꼴 파일을 모두 뒤져(수십 MB 를 읽는다) 1~1.5초 멈추고 결국 못 찾는다.
+# 같은 이름으로 넣어 둔 글꼴 중 가까운 스타일(굵게 → SemiBold, 아니면 Regular)을 쓴다.
+python3 - "$J/juce_graphics/fonts/juce_Font.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseStyleFallback' not in s:
+    a = """                else if ((typeface = TypefaceUtils::StoredMemoryFonts::get().find (key.first, key.second)) != nullptr)
+                    tc.pulseStoredFaces[key] = typeface;
+"""
+    assert a in s
+    s = s.replace(a, """                else if ((typeface = TypefaceUtils::StoredMemoryFonts::get().find (key.first, key.second)) != nullptr)
+                    tc.pulseStoredFaces[key] = typeface;
+                else
+                {
+                    // pulseStyleFallback: 같은 이름의 다른 스타일
+                    auto& stored = TypefaceUtils::StoredMemoryFonts::get();
+                    const auto bold = key.second.containsIgnoreCase ("bold") || key.second.containsIgnoreCase ("black") || key.second.containsIgnoreCase ("heavy");
+                    for (auto* style : { bold ? "SemiBold" : "Regular", bold ? "Semibold" : "Book", bold ? "Bold" : "Medium", "Regular" })
+                        if ((typeface = stored.find (key.first, style)) != nullptr)
+                            break;
+                    if (typeface != nullptr)
+                        tc.pulseStoredFaces[key] = typeface;
+                }
+""", 1)
+    open(p, 'w').write(s)
+PY
+grep -q "pulseStyleFallback" "$J/juce_graphics/fonts/juce_Font.cpp"
+echo "JUCE 글꼴 스타일 대체 패치 완료"
+
 # 메뉴를 앱 화면 안의 부품으로 띄울 때(안드로이드): 메뉴가 뜨면 뒤 화면이 키보드 포커스를 잃는데,
 # JUCE 는 이것을 "다른 앱으로 넘어갔다"로 보고 메뉴를 0.01초 만에 닫아 버린다 (메뉴가 아예 안 뜨는 것처럼 보임).
 # 화면 안 메뉴에서는 그 검사를 하지 않는다.
