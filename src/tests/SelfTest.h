@@ -240,6 +240,38 @@ inline void selfTestLiveLoops (test::Checker& check)
             session.togglePlay();
             session.undo();
             check (session.cellClip (*track, 1) == nullptr && track->getClips().size() == regionsBefore, "one undo takes the recorded loop away");
+
+            // 오디오 트랙도: 마이크 소리를 1마디 녹음하면 그 칸의 오디오 루프가 된다 (앞뒤는 잘린다)
+            auto* audioTrack = session.addAudioTrack();
+            if (check (audioTrack != nullptr, "(an audio track)"))
+            {
+                session.setRecordTestInput (true);
+                session.seek (0.0);
+                check (session.recordIntoCell (*audioTrack, 0, 1) && session.isRecordingAudio(), "recording sound into a cell starts");
+                int fed = 0;
+                runRealtime (2.6, [&] (double t)
+                {
+                    juce::AudioBuffer<float> block (1, 512);
+                    while (fed < (int) ((t + 0.05) * 44100.0))
+                    {
+                        for (int i = 0; i < 512; ++i)
+                            block.setSample (0, i, 0.4f * std::sin (juce::MathConstants<float>::twoPi * 330.0f * (float) (fed + i) / 44100.0f));
+                        session.feedRecordTestInput (block);
+                        fed += 512;
+                    }
+                });
+                auto* loop = dynamic_cast<te::WaveAudioClip*> (session.cellClip (*audioTrack, 0));
+                const auto astate = session.cellState (*audioTrack, 0);
+                check (loop != nullptr && ! session.isRecording() && audioTrack->getClips().isEmpty()
+                           && std::abs (session.cellLengthBeats (*loop) - 4.0) < 0.1
+                           && (astate == Session::CellState::playing || astate == Session::CellState::queued),
+                       "the sound take becomes a one-bar audio loop in the cell and plays on ("
+                           + (loop != nullptr ? juce::String (session.cellLengthBeats (*loop), 2) : juce::String ("-")) + " beats, "
+                           + juce::String (audioTrack->getClips().size()) + " regions left" + (session.lastRecordError().isNotEmpty() ? ", " + session.lastRecordError() : juce::String()) + ")");
+                if (session.isPlaying())
+                    session.togglePlay();
+                session.setRecordTestInput (false);
+            }
         }
        #endif
         llFolder.deleteRecursively();

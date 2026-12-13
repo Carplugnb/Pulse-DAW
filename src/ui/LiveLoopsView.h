@@ -458,7 +458,6 @@ private:
                     if (auto* r = selectedRegion ? selectedRegion() : nullptr)
                         session_.copyToCell (*r, t, scene);
                 }));
-                if (! session_.isAudioTrack (*track))
                 {
                     juce::PopupMenu record;
                     for (const auto bars : { 1, 2, 4, 8 })
@@ -467,7 +466,10 @@ private:
                             if (session_.recordIntoCell (t, scene, bars))
                                 haptics::click();
                         }));
-                    m.addSubMenu (juce::String::fromUTF8 ("여기에 녹음 (다음 마디부터)"), record, ! session_.isRecording());
+                    m.addSubMenu (session_.isAudioTrack (*track) ? juce::String::fromUTF8 ("여기에 소리 녹음 (다음 마디부터)")
+                                                                 : juce::String::fromUTF8 ("여기에 녹음 (다음 마디부터)"),
+                                  record, ! session_.isRecording());
+                    if (! session_.isAudioTrack (*track))
                     for (const auto bars : { 1, 2, 4 })
                         m.addItem (juce::String::fromUTF8 ("빈 ") + juce::String (bars) + juce::String::fromUTF8 ("마디 루프 만들기"),
                                    withTrack ([this, scene, bars] (te::AudioTrack& t) { session_.createCellLoop (t, scene, bars * session_.barMap().perBarAt (0.0)); }));

@@ -409,7 +409,7 @@ void Session::returnToArrangement (bool immediately)
 
 bool Session::recordIntoCell (te::AudioTrack& track, int scene, int bars)
 {
-    if (isStack (track) || isAudioTrack (track) || recording_ || scene < 0 || bars < 1)
+    if (isStack (track) || recording_ || scene < 0 || bars < 1)
         return false;
     select (&track, nullptr); // 녹음은 고른 트랙으로 간다
     const auto map = barMap();
@@ -445,6 +445,39 @@ void Session::finishCellRecording()
     const auto rec = cellRecord_;
     cellRecord_.active = false;
     auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, rec.track));
+    if (recAudio_)
+    {
+        // 오디오: 받은 테이크에서 녹음할 마디만 잘라 칸에 넣는다 (앞뒤는 버린다)
+        auto* take = stopAudioRecording();
+        if (track == nullptr || take == nullptr)
+            return;
+        const auto takeId = take->itemID;
+        {
+            ScopedSameTransaction same (*this);
+            batch ("Record loop", [&]
+            {
+                std::vector<te::EditItemID> pieces { takeId };
+                te::Clip* middle = te::findClipForID (*edit_, takeId);
+                if (middle != nullptr && clipStartBeat (*middle) < rec.start - 1.0e-6)
+                    if (auto* right = splitClip (*middle, rec.start))
+                    {
+                        pieces.push_back (right->itemID);
+                        middle = right;
+                    }
+                if (middle != nullptr && clipStartBeat (*middle) + clipLengthBeats (*middle) > rec.end + 1.0e-6)
+                    if (auto* right = splitClip (*middle, rec.end))
+                        pieces.push_back (right->itemID);
+                if (middle != nullptr)
+                    copyToCell (*middle, *track, rec.scene);
+                for (auto id : pieces)
+                    if (auto* c = te::findClipForID (*edit_, id); c != nullptr && c->getClipSlot() == nullptr)
+                        c->removeFromParent();
+            });
+        }
+        launchCell (*track, rec.scene);
+        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        return;
+    }
     auto* recorded = stopRecording();
     if (track == nullptr)
         return;
