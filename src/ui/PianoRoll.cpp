@@ -350,6 +350,73 @@ void PianoRoll::quantizeSelection()
     repaint();
 }
 
+void PianoRoll::legatoSelection()
+{
+    pruneSelection();
+    auto targets = selection_.empty() ? std::set<te::MidiNote*> (noteArray().begin(), noteArray().end()) : selection_;
+    if (targets.size() < 2)
+        return;
+
+    // 시작이 다른 노트들 중 바로 다음에 시작하는 노트까지 (화음은 함께 늘어난다)
+    std::vector<double> starts;
+    for (auto* n : targets)
+        starts.push_back (startOf (*n));
+    std::sort (starts.begin(), starts.end());
+
+    auto& um = session_.undoManager();
+    um.beginNewTransaction ("Force legato");
+    ++editCount_;
+    for (auto* n : targets)
+    {
+        const auto next = std::upper_bound (starts.begin(), starts.end(), startOf (*n) + 1.0e-6);
+        if (next != starts.end())
+            n->setStartAndLength (n->getStartBeat(), beatLen (*next - startOf (*n)), &um);
+    }
+    repaint();
+}
+
+void PianoRoll::trimOverlaps()
+{
+    pruneSelection();
+    const auto targets = selection_.empty() ? std::set<te::MidiNote*> (noteArray().begin(), noteArray().end()) : selection_;
+    auto& um = session_.undoManager();
+    bool opened = false;
+    for (auto* n : targets)
+    {
+        auto end = startOf (*n) + lengthOf (*n);
+        for (auto* other : noteArray())
+            if (other != n && other->getNoteNumber() == n->getNoteNumber() && startOf (*other) > startOf (*n) + 1.0e-6 && startOf (*other) < end - 1.0e-6)
+                end = startOf (*other);
+        if (end < startOf (*n) + lengthOf (*n) - 1.0e-6)
+        {
+            if (! opened)
+            {
+                um.beginNewTransaction ("Trim overlaps");
+                ++editCount_;
+                opened = true;
+            }
+            n->setStartAndLength (n->getStartBeat(), beatLen (end - startOf (*n)), &um);
+        }
+    }
+    repaint();
+}
+
+void PianoRoll::toggleMuteSelection()
+{
+    pruneSelection();
+    if (selection_.empty())
+        return;
+    bool anyAudible = false;
+    for (auto* n : selection_)
+        anyAudible = anyAudible || ! n->isMute();
+    auto& um = session_.undoManager();
+    um.beginNewTransaction (anyAudible ? "Mute notes" : "Unmute notes");
+    ++editCount_;
+    for (auto* n : selection_)
+        n->setMute (anyAudible, &um);
+    repaint();
+}
+
 void PianoRoll::rememberOriginals()
 {
     originals_.clear();
@@ -879,6 +946,9 @@ void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
         m.addItem (u8 ("삭제"), withChosen ([this] { perform (Action::deleteSelection); }));
         m.addItem (u8 ("복제"), withChosen ([this] { perform (Action::duplicateSelection); }));
         m.addItem (u8 ("퀀타이즈"), withChosen ([this] { quantizeSelection(); }));
+        m.addItem (u8 ("음소거 켜기/끄기"), withChosen ([this] { toggleMuteSelection(); }));
+        m.addItem (u8 ("레가토 (다음 노트까지 늘이기)"), withChosen ([this] { legatoSelection(); }));
+        m.addItem (u8 ("겹침 줄이기"), withChosen ([this] { trimOverlaps(); }));
         m.addItem (u8 ("한 옥타브 위로"), withChosen ([this] { nudge (0.0, 12); }));
         m.addItem (u8 ("한 옥타브 아래로"), withChosen ([this] { nudge (0.0, -12); }));
         m.addItem (u8 ("반음 위로"), withChosen ([this] { nudge (0.0, 1); }));
@@ -907,6 +977,8 @@ void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
     }
     m.addItem (u8 ("모두 선택"), [this] { perform (Action::selectAll); });
     m.addItem (u8 ("모두 퀀타이즈"), [this] { selection_.clear(); quantizeSelection(); });
+    m.addItem (u8 ("모두 레가토"), [this] { selection_.clear(); legatoSelection(); });
+    m.addItem (u8 ("모든 겹침 줄이기"), [this] { selection_.clear(); trimOverlaps(); });
 
     m.showMenuAsync (juce::PopupMenu::Options()
                          .withTargetComponent (this)
@@ -1031,7 +1103,7 @@ void PianoRoll::paint (juce::Graphics& g)
 
             const auto selected = selection_.count (n) > 0;
             const auto velocity = (float) n->getVelocity() / 127.0f;
-            auto c = velocityColour (n->getVelocity());
+            auto c = n->isMute() ? theme::textDim.withAlpha (0.45f) : velocityColour (n->getVelocity()); // 음소거한 노트는 회색
             if (selected)
                 c = c.interpolatedWith (juce::Colours::white, 0.55f);
             else if (n == hovered_)

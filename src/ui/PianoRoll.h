@@ -52,6 +52,12 @@ public:
     void setSnapEnabled (bool on) { snapOn_ = on; }
     bool snapEnabled() const { return snapOn_; }
     void quantizeSelection();
+    /** 강제 레가토: 고른 노트(없으면 전부)를 같은 음높이와 상관없이 다음 노트가 시작할 때까지 늘인다. */
+    void legatoSelection();
+    /** 겹침 줄이기: 같은 음높이에서 뒤 노트와 겹치는 앞 노트를 뒤 노트 시작에서 끊는다. */
+    void trimOverlaps();
+    /** 노트 음소거 켜고 끄기 (자리는 그대로, 소리만 안 난다). */
+    void toggleMuteSelection();
 
     /** 주법: 고른 노트에 번호를 붙인다 (1부터, 0 = 정하지 않음). 되돌리기 한 번. */
     void setSelectionArticulation (int articulation);

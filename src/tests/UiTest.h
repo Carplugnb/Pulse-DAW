@@ -2024,6 +2024,34 @@ inline int runUiTest (const juce::File& outDir)
             roll.octave (-1);
             check (std::abs (roll.topPitch() - (top - 12.0)) < 0.01 || roll.topPitch() < top, "piano roll octave button scrolls the view without a selection");
             roll.octave (1);
+
+            // 레가토 · 겹침 줄이기 · 노트 음소거
+            if (auto* clip = session.createClip (*session.tracks()[0], 64.0, 8.0))
+            {
+                auto& seq = clip->getSequence();
+                seq.addNote (60, beatPos (0.0), beatLen (0.5), 100, 0, nullptr);
+                seq.addNote (64, beatPos (2.0), beatLen (0.5), 100, 0, nullptr);
+                seq.addNote (67, beatPos (3.0), beatLen (0.5), 100, 0, nullptr);
+                pump (50);
+                roll.legatoSelection();
+                check (std::abs (seq.getNote (0)->getLengthBeats().inBeats() - 2.0) < 1.0e-6
+                           && std::abs (seq.getNote (1)->getLengthBeats().inBeats() - 1.0) < 1.0e-6
+                           && std::abs (seq.getNote (2)->getLengthBeats().inBeats() - 0.5) < 1.0e-6,
+                       "legato stretches each note to the next one and leaves the last alone");
+                session.undoManager().undo();
+                check (std::abs (seq.getNote (0)->getLengthBeats().inBeats() - 0.5) < 1.0e-6, "one undo restores the lengths");
+
+                seq.addNote (60, beatPos (0.25), beatLen (1.0), 100, 0, nullptr);
+                roll.trimOverlaps();
+                check (std::abs (seq.getNote (0)->getLengthBeats().inBeats() - 0.25) < 1.0e-6, "trimming overlaps cuts the earlier note where the later one of the same pitch starts");
+
+                roll.perform (Action::selectAll);
+                roll.toggleMuteSelection();
+                check (seq.getNote (0)->isMute() && seq.getNote (1)->isMute(), "mute the chosen notes");
+                roll.toggleMuteSelection();
+                check (! seq.getNote (0)->isMute(), "and unmute them again");
+                session.deleteClip (*clip);
+            }
         }
 
         settings::setThumbSide ("right");
