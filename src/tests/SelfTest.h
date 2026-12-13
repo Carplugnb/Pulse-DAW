@@ -511,6 +511,35 @@ inline void selfTestChords (test::Checker& check)
             session.setLoopEnabled (false);
         }
     }
+    // MIDI 파일의 템포 변화 (마디 중간이어도 그 박 그대로): 빈 프로젝트로 가져오면 템포 지도가 따라온다
+    {
+        session.newProject (false);
+        if (auto* c = session.tracks()[0]->getClips().getFirst())
+            session.deleteClip (*c);
+        juce::MidiMessageSequence conductor, notes;
+        conductor.addEvent (juce::MidiMessage::tempoMetaEvent (500000)); // 120
+        auto slower = juce::MidiMessage::tempoMetaEvent (666667);       // 90
+        slower.setTimeStamp (6.0 * 480.0);
+        conductor.addEvent (slower);
+        auto on = juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), off = juce::MidiMessage::noteOff (1, 60);
+        off.setTimeStamp (480.0);
+        notes.addEvent (on);
+        notes.addEvent (off);
+        juce::MidiFile file;
+        file.setTicksPerQuarterNote (480);
+        file.addTrack (conductor);
+        file.addTrack (notes);
+        juce::MemoryOutputStream out;
+        file.writeTo (out);
+        juce::MemoryInputStream in (out.getData(), out.getDataSize(), false);
+        session.importMidi (in, "tempo.mid");
+        const auto points = session.tempoPoints();
+        juce::StringArray text;
+        for (const auto& p : points)
+            text.add (juce::String (p.beat, 1) + ":" + juce::String (p.bpm, 0));
+        check (points.size() == 2 && std::abs (points[1].beat - 6.0) < 1.0e-6 && std::abs (points[1].bpm - 90.0) < 0.1,
+               "a MIDI file's tempo changes come in where they are (" + text.joinIntoString (" ") + ")");
+    }
     folder.deleteRecursively();
 }
 

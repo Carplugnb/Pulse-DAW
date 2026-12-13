@@ -86,7 +86,25 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
     batch ("Import MIDI", [&]
     {
         if (emptyProject && fileBpm >= 20.0 && fileBpm <= 400.0)
+        {
             setBpm (std::round (fileBpm * 100.0) / 100.0);
+            // 곡 중간의 템포 변화도 그 박 자리 그대로 (빈 프로젝트일 때만: 있던 곡의 템포는 건드리지 않는다)
+            auto& ts = edit_->tempoSequence;
+            for (auto* e : tempos)
+            {
+                if (! e->message.isTempoMetaEvent())
+                    continue;
+                const auto beat = e->message.getTimeStamp() / tpq + atBeat;
+                const auto bpm = 60.0 / e->message.getTempoSecondsPerQuarterNote();
+                if (beat < 0.001 || bpm < 20.0 || bpm > 400.0)
+                    continue;
+                bool taken = false;
+                for (int i = 0; i < ts.getNumTempos(); ++i)
+                    taken = taken || std::abs (ts.getTempo (i)->getStartBeat().inBeats() - beat) < 1.0e-6;
+                if (! taken)
+                    ts.insertTempo (te::BeatPosition::fromBeats (beat), std::round (bpm * 100.0) / 100.0, 1.0f);
+            }
+        }
         if (emptyProject && ! fileSigs.empty())
         {
             // 파일의 박자표를 그대로 옮긴다 (있던 박자 변화는 지우고)
