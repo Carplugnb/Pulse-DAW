@@ -2822,6 +2822,9 @@ void Session::resizeClip (te::Clip& clip, double lengthBeats)
     const auto start = clipStartBeat (clip);
     const auto end = start + juce::jmax (1.0, lengthBeats);
     clip.setLength (te::TimeDuration::fromSeconds (beatsToSeconds (end) - beatsToSeconds (start)), true);
+    // Session Player 리전은 늘린 만큼 이어서 연주한다
+    if (auto* midi = dynamic_cast<te::MidiClip*> (&clip); midi != nullptr && isSessionPlayer (clip))
+        regeneratePlayer (*midi);
 }
 
 te::Clip* Session::duplicateClip (te::Clip& clip)

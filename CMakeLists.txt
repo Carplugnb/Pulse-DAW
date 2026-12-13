@@ -77,6 +77,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/MidiLearn.cpp
     src/engine/Sidechain.cpp
     src/engine/Flex.cpp
+    src/engine/SessionPlayer.cpp
     src/plugins/BuiltIns.cpp
     src/bridge/Bridge.cpp
     src/ui/ArrangeView.cpp

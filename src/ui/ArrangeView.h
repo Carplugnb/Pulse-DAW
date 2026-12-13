@@ -187,6 +187,8 @@ public:
     std::function<void()> onShowTuner;
     /** 클립 메뉴의 'MIDI 파일로 내보내기'. */
     std::function<void()> onExportClipMidi, onImportAudio, onImportMidi;
+    /** Session Player 리전의 설정 화면을 열 때 (만든 직후 · 리전 메뉴). */
+    std::function<void (te::MidiClip&)> onShowPlayer;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -236,6 +238,7 @@ public:
     double pixelsPerBeat() const { return pixelsPerBeat_; }
     double scrollBeats() const { return scrollBeats_; }
     void setScrollBeatsForTest (double b) { scrollBeats_ = b; clampView(); layoutHeaders(); repaint(); }
+    void scrollToTrackForTest (int row) { scrollY_ = juce::jmax (0.0, row * trackHeight_ - trackHeight_); clampView(); layoutHeaders(); repaint(); }
     int numHeaders() const { return headers_.size(); }
     TrackHeader* header (int i) { return headers_[i]; }
     float trackTopForTest (int index) const { return trackTop (index); }

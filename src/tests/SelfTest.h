@@ -993,11 +993,152 @@ inline void selfTestFlex (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** Session Player: 드러머·베이스·건반이 스타일·복잡도·세기에 맞게 연주하고, 코드를 따르고, 설정을 바꾸면 다시 연주한다.
+    `PD_SELFTEST_ONLY=players PocketDAW --selftest` 로 이것만 돌릴 수 있다. */
+inline void selfTestPlayers (test::Checker& check)
+{
+    const auto folder = test::freshFolder ("players");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (100.0);
+    session.setLoopEnabled (false);
+    for (int i = 0; i < 4; ++i)
+        session.setChord (i * 8.0, *chords::parse (i == 0 ? "C" : i == 1 ? "Am" : i == 2 ? "F" : "G")); // 두 마디씩
+    auto* drumsTrack = session.addBuiltInTrack ("drums");
+    auto* bassTrack = session.addInstrumentTrack (InstrumentPreset::bass);
+    auto* keysTrack = session.addInstrumentTrack (InstrumentPreset::keys);
+    if (! check (drumsTrack != nullptr && bassTrack != nullptr && keysTrack != nullptr, "(drum, bass and keys tracks)"))
+        return;
+    const auto count = [] (te::MidiClip* c, std::function<bool (te::MidiNote&)> pred)
+    {
+        int n = 0;
+        if (c != nullptr)
+            for (auto* note : c->getSequence().getNotes())
+                n += pred (*note) ? 1 : 0;
+        return n;
+    };
+    const auto all = [] (te::MidiNote&) { return true; };
+
+    Session::PlayerSettings d;
+    d.kind = Session::PlayerKind::drums;
+    auto* drummer = session.createSessionPlayer (*drumsTrack, d);
+    if (! check (drummer != nullptr && session.isSessionPlayer (*drummer) && std::abs (session.clipLengthBeats (*drummer) - session.chordEndBeat (3)) < 1.0e-6,
+                 "a drummer region covers the chord progression"
+                     + (drummer != nullptr ? " (" + juce::String (session.clipStartBeat (*drummer), 2) + "+" + juce::String (session.clipLengthBeats (*drummer), 2) + ")" : juce::String())))
+        return;
+    const auto kicks = count (drummer, [] (te::MidiNote& n) { return n.getNoteNumber() == 36; });
+    const auto snaresOnTwoFour = count (drummer, [] (te::MidiNote& n)
+    {
+        const auto b = std::fmod (n.getStartBeat().inBeats() + 0.02, 4.0);
+        return n.getNoteNumber() == 38 && (std::abs (b - 1.02) < 0.03 || std::abs (b - 3.02) < 0.03);
+    });
+    const auto fillToms = count (drummer, [] (te::MidiNote& n) { return n.getNoteNumber() == 41 || n.getNoteNumber() == 45 || n.getNoteNumber() == 48; });
+    check (kicks >= 14 && snaresOnTwoFour >= 12 && fillToms >= 2,
+           "it plays kick, backbeat snare on 2 and 4, and fills (" + juce::String (kicks) + " kicks, " + juce::String (snaresOnTwoFour) + " backbeats, "
+               + juce::String (fillToms) + " toms)");
+    juce::Array<int> velocities;
+    for (auto* n : drummer->getSequence().getNotes())
+        velocities.addIfNotAlreadyThere (n->getVelocity());
+    check (velocities.size() > 10, "velocities vary like a person (" + juce::String (velocities.size()) + " different)");
+
+    // 복잡도 ↑ = 음이 많아진다, 세기 ↓ = 여려진다, 같은 설정 = 같은 연주
+    const auto notesAt = [&] (float complexity, float intensity, int seed)
+    {
+        auto s = d;
+        s.complexity = complexity;
+        s.intensity = intensity;
+        s.seed = seed;
+        session.setPlayerSettings (*drummer, s);
+        double velocity = 0.0;
+        for (auto* n : drummer->getSequence().getNotes())
+            velocity += n->getVelocity();
+        return std::pair<int, double> { drummer->getSequence().getNumNotes(), velocity / juce::jmax (1, drummer->getSequence().getNumNotes()) };
+    };
+    const auto simple = notesAt (0.1f, 0.5f, 1), busy = notesAt (0.95f, 0.5f, 1), soft = notesAt (0.5f, 0.1f, 1), hard = notesAt (0.5f, 1.0f, 1);
+    const auto again = notesAt (0.5f, 1.0f, 1), other = notesAt (0.5f, 1.0f, 2);
+    check (busy.first > simple.first * 1.3 && hard.second > soft.second + 12.0 && again == hard,
+           "complexity adds notes, intensity adds force, and the same settings play the same (" + juce::String (simple.first) + " → " + juce::String (busy.first)
+               + " notes, vel " + juce::String (soft.second, 0) + " → " + juce::String (hard.second, 0) + ")");
+    check (other.first != again.first || std::abs (other.second - again.second) > 0.01, "a new seed plays it differently");
+    session.undo();
+    check (session.playerSettings (*drummer)->seed == 1, "changing the player is one undo step");
+
+    // 베이스: 코드의 베이스 음을 따른다 (각 코드의 첫 음)
+    Session::PlayerSettings b;
+    b.kind = Session::PlayerKind::bass;
+    auto* bass = session.createSessionPlayer (*bassTrack, b);
+    bool follows = bass != nullptr;
+    const int roots[] = { 0, 9, 5, 7 };
+    for (int i = 0; i < 4 && follows; ++i)
+    {
+        te::MidiNote* first = nullptr;
+        for (auto* n : bass->getSequence().getNotes())
+            if (std::abs (n->getStartBeat().inBeats() - i * 8.0) < 0.03)
+                first = n;
+        follows = first != nullptr && first->getNoteNumber() % 12 == roots[i] && first->getNoteNumber() < 48;
+    }
+    check (follows, "the bass player lands on each chord's root, low");
+    for (int style = 0; style < Session::playerStyles (Session::PlayerKind::bass).size(); ++style)
+    {
+        auto s = b;
+        s.style = style;
+        session.setPlayerSettings (*bass, s);
+        if (bass->getSequence().getNumNotes() < 8)
+            follows = false;
+    }
+    check (follows, "every bass style plays");
+
+    // 건반: 소리는 코드 음만 (스타일마다)
+    Session::PlayerSettings k;
+    k.kind = Session::PlayerKind::keys;
+    auto* keys = session.createSessionPlayer (*keysTrack, k);
+    bool inChord = keys != nullptr;
+    juce::StringArray styleNotes;
+    for (int style = 0; style < Session::playerStyles (Session::PlayerKind::keys).size() && inChord; ++style)
+    {
+        auto s = k;
+        s.style = style;
+        s.complexity = 0.3f;
+        session.setPlayerSettings (*keys, s);
+        styleNotes.add (juce::String (keys->getSequence().getNumNotes()));
+        for (auto* n : keys->getSequence().getNotes())
+        {
+            const auto index = session.chordIndexAt (session.clipStartBeat (*keys) + n->getStartBeat().inBeats() + 0.02);
+            const auto pcs = chords::pitchClasses (session.chordEvents()[(size_t) juce::jmax (0, index)].chord);
+            if (std::find (pcs.begin(), pcs.end(), n->getNoteNumber() % 12) == pcs.end())
+                inChord = false;
+        }
+        inChord = inChord && keys->getSequence().getNumNotes() > 4;
+    }
+    check (inChord, "the keyboard player only plays chord tones in every style (" + styleNotes.joinIntoString (" ") + " notes)");
+
+    // 저장하고 다시 열어도 설정이 남는다
+    check (session.save(), "save with players");
+    const auto file = session.currentFile();
+    session.newProject (false);
+    if (check (session.open (file), "open it again"))
+    {
+        int players = 0;
+        for (auto* t : session.tracks())
+            for (auto* c : t->getClips())
+                players += session.isSessionPlayer (*c) ? 1 : 0;
+        check (players == 3, "the player regions keep their settings");
+    }
+    folder.deleteRecursively();
+}
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "players")
+    {
+        selfTestPlayers (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "flex")
     {
@@ -4684,6 +4825,10 @@ inline int runSelfTest()
     //==========================================================================
     // Flex (따로 연 프로젝트에서, 렌더해서)
     selfTestFlex (check);
+
+    //==========================================================================
+    // Session Player (따로 연 프로젝트에서)
+    selfTestPlayers (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:

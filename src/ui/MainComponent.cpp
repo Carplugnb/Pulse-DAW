@@ -1,6 +1,7 @@
 #include "TempoSheet.h"
 #include "ChordSheet.h"
 #include "BusSendsSheet.h"
+#include "SessionPlayerSheet.h"
 #include "TunerSheet.h"
 #include "../engine/PerfLog.h"
 #if defined (__ANDROID__)
@@ -310,6 +311,7 @@ MainComponent::MainComponent (Session& s)
     {
         transfer_.importMidi (0.0, [this] (bool ok, const juce::String& m) { report (ok, m); });
     };
+    tracks_.arrange().onShowPlayer = [this] (te::MidiClip& c) { showSessionPlayer (c); };
     tracks_.arrange().onExportClipMidi = [this]
     {
         if (auto* clip = session_.selectedClip())
@@ -503,6 +505,15 @@ void MainComponent::showChordSheet (double beat, int index)
     auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("코드"), nullptr);
     auto* raw = sheet.get();
     sheet->setContent (std::make_unique<ChordPage> (session_, beat, index, [raw] { raw->close(); }));
+    showOverlay (std::move (sheet));
+}
+
+void MainComponent::showSessionPlayer (te::MidiClip& clip)
+{
+    if (! session_.isSessionPlayer (clip))
+        return;
+    auto sheet = std::make_unique<ui::Sheet> (clip.getName(), nullptr);
+    sheet->setContent (std::make_unique<SessionPlayerPage> (session_, clip));
     showOverlay (std::move (sheet));
 }
 

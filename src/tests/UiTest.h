@@ -4,6 +4,7 @@
 #include "../ui/MainComponent.h"
 #include "../ui/ChordSheet.h"
 #include "../ui/BusSendsSheet.h"
+#include "../ui/SessionPlayerSheet.h"
 #include "../ui/MidiLearnUi.h"
 #include "../ui/PluginDetailView.h"
 #include "../ui/TempoSheet.h"
@@ -3732,6 +3733,98 @@ inline int runUiTest (const juce::File& outDir)
         main->showPanel (MainComponent::Panel::editor);
         main->showSide (MainComponent::Side::none);
         pump (250);
+    }
+
+    //==========================================================================
+    // Session Player: + → Drummer 를 고르면 드럼 트랙과 연주한 리전이 생기고 설정 시트가 열린다.
+    // 스타일 · 복잡도 · 필인 · 다르게 연주가 리전을 바로 바꾸고, 리전 메뉴에서 다시 열린다
+    {
+        main->showPanel (MainComponent::Panel::editor);
+        pump (200);
+        auto& area = main->tracksArea();
+        const auto tracksBefore = session.tracks().size();
+        const auto shown = (int) seenMenus.size();
+        area.addButton().triggerClick();
+        pump (80);
+        bool pickedDrummer = false;
+        if ((int) seenMenus.size() == shown + 1)
+        {
+            auto menu = lastMenu();
+            juce::PopupMenu::dismissAllActiveMenus();
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next() && ! pickedDrummer;)
+                if (it.getItem().text.contains ("Session Player") && it.getItem().subMenu != nullptr)
+                    for (juce::PopupMenu::MenuItemIterator sub (*it.getItem().subMenu); sub.next();)
+                        if (sub.getItem().text.startsWith ("Drummer") && sub.getItem().action != nullptr)
+                        {
+                            sub.getItem().action();
+                            pickedDrummer = true;
+                            break;
+                        }
+        }
+        check (pickedDrummer, "the + menu has a Session Player submenu with a Drummer");
+        pump (700);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        auto* page = sheet != nullptr ? dynamic_cast<SessionPlayerPage*> (sheet->content()) : nullptr;
+        te::MidiClip* clip = nullptr;
+        if (session.tracks().size() == tracksBefore + 1)
+            for (auto* c : session.tracks().getLast()->getClips())
+                if (session.isSessionPlayer (*c))
+                    clip = dynamic_cast<te::MidiClip*> (c);
+        if (check (page != nullptr && clip != nullptr && clip->getSequence().getNumNotes() > 20,
+                   "it adds a drum track with a played region and opens the player sheet"))
+        {
+            snapshot ("session-player");
+            const auto notes = [&] { return clip->getSequence().getNumNotes(); };
+            const auto simpleCount = [&] { page->complexitySlider().setValue (0.1, juce::sendNotificationSync); return notes(); }();
+            page->complexitySlider().setValue (0.95, juce::sendNotificationSync);
+            check (notes() > simpleCount, "the complexity slider plays more notes (" + juce::String (simpleCount) + " → " + juce::String (notes()) + ")");
+            page->styleControl().setSelected (4, juce::sendNotification);
+            pump (100);
+            check (session.playerSettings (*clip)->style == 4 && clip->getName().contains ("House"), "picking a style replays it in that style");
+            const auto before = session.playerSettings (*clip)->seed;
+            page->againButton().triggerClick();
+            pump (100);
+            check (session.playerSettings (*clip)->seed != before, "play differently changes the take");
+            page->fillsToggle().triggerClick();
+            pump (100);
+            check (! session.playerSettings (*clip)->fills, "the fills switch turns fills off");
+            main->perform (Action::undo);
+            pump (500);
+            check (session.playerSettings (*clip)->fills && page->fillsToggle().getToggleState(), "undo turns them back on and the sheet follows");
+            main->backPressed();
+            pump (400);
+
+            // 리전을 길게 누른 메뉴에서 다시 연다
+            const auto menus = (int) seenMenus.size();
+            auto& arrange = main->arrange();
+            const auto row = session.visibleTracks().indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
+            arrange.setScrollBeatsForTest (juce::jmax (0.0, session.clipStartBeat (*clip) - 1.0));
+            arrange.scrollToTrackForTest (row);
+            pump (100);
+            arrange.finishMotionForTest();
+            {
+                const auto p = arrange.pointFor (session.clipStartBeat (*clip) + 1.5, row);
+                arrange.pointer().down (0, ev (p, K::touch));
+                pump (PointerInput::longPressMs + 120);
+                arrange.pointer().up (0, ev (p, K::touch));
+                pump (100);
+            }
+            check ((int) seenMenus.size() == menus + 1 && pickFromMenu (ui::u8 ("플레이어 설정")), "the region menu has player settings");
+            pump (300);
+            sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+            check (sheet != nullptr && dynamic_cast<SessionPlayerPage*> (sheet->content()) != nullptr, "which opens the sheet again");
+            main->backPressed();
+            pump (400);
+
+            // 리전을 늘리면 이어서 연주한다
+            const auto len = session.clipLengthBeats (*clip);
+            const auto beforeNotes = notes();
+            session.resizeClip (*clip, len + 8.0);
+            check (notes() > beforeNotes, "lengthening the region plays on into the new bars");
+        }
+        while (session.tracks().size() > tracksBefore)
+            session.deleteTrack (*session.tracks().getLast());
+        pump (300);
     }
 
     //==========================================================================

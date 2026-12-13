@@ -1716,6 +1716,13 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
         session_.select (hit.track, hit.clip);
         const auto id = hit.clip->itemID;
 
+        if (isMidi && session_.isSessionPlayer (*hit.clip))
+            m.addItem (u8 ("플레이어 설정 - 스타일 · 복잡도 · 세기"), [this, id]
+            {
+                if (auto* c = dynamic_cast<te::MidiClip*> (te::findClipForID (session_.edit(), id)))
+                    if (onShowPlayer)
+                        onShowPlayer (*c);
+            });
         if (isMidi)
             m.addItem (u8 ("에디터에서 열기"), [this] { if (onOpenEditor) onOpenEditor(); });
         m.addItem (u8 ("복제"), [this, id]
@@ -2422,6 +2429,45 @@ void ArrangeView::showAddTrackMenu()
         {
             addTrackSoon (name, [this, id] { session_.addBuiltInTrack (id); });
         });
+    }
+    // Session Player: 사람처럼 연주하는 드러머 · 베이스 · 건반 (코드 트랙을 따른다)
+    {
+        juce::PopupMenu playerMenu;
+        const std::tuple<Session::PlayerKind, const char*, const char*> players[] = {
+            { Session::PlayerKind::drums, "Drummer - 스타일 · 복잡도 · 필인", "Drummer" },
+            { Session::PlayerKind::bass, "Bass Player - 근음 · 워킹 · 펑크", "Bass Player" },
+            { Session::PlayerKind::keys, "Keyboard Player - 컴핑 · 패드 · 아르페지오", "Keyboard Player" } };
+        for (const auto& [kind, label, trackName] : players)
+            playerMenu.addItem (u8 (label), [this, kind = kind, trackName = trackName]
+            {
+                addTrackSoon (trackName, [this, kind, trackName]
+                {
+                    te::MidiClip* made = nullptr;
+                    session_.batch ("Session Player", [&]
+                    {
+                        auto* t = kind == Session::PlayerKind::drums ? session_.addBuiltInTrack ("drums")
+                                : session_.addInstrumentTrack (kind == Session::PlayerKind::bass ? InstrumentPreset::bass : InstrumentPreset::keys);
+                        if (t == nullptr)
+                            return;
+                        t->setName (trackName);
+                        Session::PlayerSettings settings;
+                        settings.kind = kind;
+                        made = session_.createSessionPlayer (*t, settings);
+                    });
+                    if (made != nullptr && onShowPlayer)
+                    {
+                        const auto id = made->itemID;
+                        // 트랙이 들어온 뒤 설정 화면을 연다
+                        juce::Timer::callAfterDelay (60, [safe = juce::Component::SafePointer<ArrangeView> (this), id]
+                        {
+                            if (safe != nullptr && safe->onShowPlayer)
+                                if (auto* c = dynamic_cast<te::MidiClip*> (te::findClipForID (safe->session_.edit(), id)))
+                                    safe->onShowPlayer (*c);
+                        });
+                    }
+                });
+            });
+            m.addSubMenu (u8 ("Session Player - 코드를 따라 치는 드러머 · 베이스 · 건반"), playerMenu);
     }
     m.addSectionHeader (u8 ("오디오"));
     m.addItem (u8 ("오디오 트랙 - 마이크·인터페이스 녹음"), [this]

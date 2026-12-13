@@ -647,6 +647,34 @@ public:
     /** 소리 데이터(모노)에서 음높이 무게와 가장 낮은 음을 잰다 (Chord ID 의 오디오 쪽, 시험에서도 쓴다). */
     static std::pair<std::array<double, 12>, int> chromaOf (const float* samples, int numSamples, double sampleRate);
 
+    // ---- Session Player (Logic 의 Session Players · Drummer): 스타일 · 복잡도 · 세기를 고르면 그에 맞게 연주하는 리전.
+    // 베이스·건반은 코드 트랙을 따른다 (코드가 없으면 프로젝트 조의 으뜸 화음). 설정은 리전에 남아, 바꾸면 다시 연주한다.
+    enum class PlayerKind { drums = 0, bass = 1, keys = 2 };
+    struct PlayerSettings
+    {
+        PlayerKind kind = PlayerKind::drums;
+        int style = 0;            // 종류마다 스타일 이름은 playerStyles()
+        float complexity = 0.5f;  // 단순 ↔ 복잡 (음 수, 당김음, 경과음)
+        float intensity = 0.5f;   // 부드럽게 ↔ 세게 (세기, 심벌, 음역)
+        float swing = 0.0f;       // 0 곧게 … 1 셔플
+        bool fills = true;        // 드럼: 4마디마다 필인
+        int seed = 1;             // 같은 설정이면 같은 연주 ("다르게 연주" 는 seed 를 바꾼다)
+        bool operator== (const PlayerSettings& o) const
+        {
+            return kind == o.kind && style == o.style && std::abs (complexity - o.complexity) < 1.0e-4f && std::abs (intensity - o.intensity) < 1.0e-4f
+                   && std::abs (swing - o.swing) < 1.0e-4f && fills == o.fills && seed == o.seed;
+        }
+    };
+    static juce::StringArray playerStyles (PlayerKind);
+    /** 새 플레이어 리전 (사이클이 켜져 있으면 사이클 구간, 아니면 코드 전체, 코드도 없으면 8마디). */
+    te::MidiClip* createSessionPlayer (te::AudioTrack&, const PlayerSettings&);
+    bool isSessionPlayer (const te::Clip&) const;
+    std::optional<PlayerSettings> playerSettings (const te::Clip&) const;
+    /** 설정을 바꾸고 리전을 다시 연주한다 (되돌리기 한 번). */
+    void setPlayerSettings (te::MidiClip&, const PlayerSettings&);
+    /** 리전 길이나 코드가 바뀐 뒤 같은 설정으로 다시 연주한다. */
+    void regeneratePlayer (te::MidiClip&);
+
     /** 코드 트랙으로 리전을 만드는 방식 (Session Player 처럼 단순하게). */
     enum class ChordStyle { pad, rhythm, arpeggio, bass, bassFifth };
     /** 코드 트랙을 따라 연주하는 MIDI 리전을 그 트랙에 만든다 (사이클이 켜져 있으면 사이클 구간, 아니면 코드 전체). */
