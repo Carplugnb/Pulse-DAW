@@ -168,6 +168,18 @@ private:
         juce::ignoreUnused (row);
         const auto state = session_.cellState (track, scene);
         const auto selected = selRow_ == row && selScene_ == scene;
+        if (session_.isRecordingCell (track, scene))
+        {
+            // 녹음 중인 칸: 빨간 바탕이 숨 쉬고, 녹음이 들어갈 마디까지 남은 만큼 채워진다
+            g.setColour (theme::red.withAlpha (0.25f + 0.35f * pulse));
+            g.fillRoundedRectangle (b, 8.0f);
+            g.setColour (theme::red);
+            g.drawRoundedRectangle (b.reduced (1.0f), 8.0f, 2.5f);
+            g.setColour (theme::text);
+            g.setFont (theme::small (11.0f, true));
+            g.drawText (juce::String::fromUTF8 ("● 녹음"), b.reduced (8.0f, 4.0f), juce::Justification::topLeft, false);
+            return;
+        }
         if (state == Session::CellState::empty)
         {
             // 빈 칸: 점선 테두리
@@ -447,9 +459,19 @@ private:
                         session_.copyToCell (*r, t, scene);
                 }));
                 if (! session_.isAudioTrack (*track))
+                {
+                    juce::PopupMenu record;
+                    for (const auto bars : { 1, 2, 4, 8 })
+                        record.addItem (juce::String (bars) + juce::String::fromUTF8 (" 마디"), withTrack ([this, scene, bars] (te::AudioTrack& t)
+                        {
+                            if (session_.recordIntoCell (t, scene, bars))
+                                haptics::click();
+                        }));
+                    m.addSubMenu (juce::String::fromUTF8 ("여기에 녹음 (다음 마디부터)"), record, ! session_.isRecording());
                     for (const auto bars : { 1, 2, 4 })
                         m.addItem (juce::String::fromUTF8 ("빈 ") + juce::String (bars) + juce::String::fromUTF8 ("마디 루프 만들기"),
                                    withTrack ([this, scene, bars] (te::AudioTrack& t) { session_.createCellLoop (t, scene, bars * session_.barMap().perBarAt (0.0)); }));
+                }
             }
         }
         else

@@ -190,6 +190,57 @@ inline void selfTestLiveLoops (test::Checker& check)
                 }
             }
         }
+
+        // 칸에 바로 녹음: 1마디를 녹음하면 그 칸의 루프가 되고 (편곡에는 남지 않는다) 곧바로 이어 돈다. 실제 시간대로 흘린다
+        {
+            session.newProject (false);
+            session.setBpm (120.0);
+            session.setLoopEnabled (false);
+            session.setMetronomeEnabled (false);
+            session.setCountInBars (0);
+            auto* track = session.tracks()[0];
+            const auto regionsBefore = track->getClips().size();
+            const double rate = 44100.0;
+            te::test_utilities::EnginePlayer player (session.engine(), { .sampleRate = rate, .blockSize = 512, .inputChannels = 0, .outputChannels = 2,
+                                                                            .inputNames = {}, .outputNames = {} });
+            const auto runRealtime = [&] (double seconds, std::function<void (double)> atTime = {})
+            {
+                const auto startMs = juce::Time::getMillisecondCounterHiRes();
+                for (double done = 0.0; done < seconds - 1.0e-9; done += 0.05)
+                {
+                    player.process ((int) std::round (rate * 0.05));
+                    if (atTime)
+                        atTime (done);
+                    const auto due = startMs + (done + 0.05) * 1000.0;
+                    while (juce::Time::getMillisecondCounterHiRes() < due)
+                        juce::MessageManager::getInstance()->runDispatchLoopUntil (2);
+                }
+            };
+            runRealtime (0.5);
+            session.seek (0.0);
+            check (session.recordIntoCell (*track, 1, 1) && session.isRecording() && session.isRecordingCell (*track, 1),
+                   "recording into a cell starts at the bar");
+            bool played1 = false, played2 = false, released1 = false, released2 = false;
+            runRealtime (2.6, [&] (double t)
+            {
+                if (! played1 && t >= 0.25) { session.previewNoteOn (60, 100); played1 = true; }
+                if (! released1 && t >= 0.7) { session.previewNoteOff (60); released1 = true; }
+                if (! played2 && t >= 1.25) { session.previewNoteOn (67, 100); played2 = true; }
+                if (! released2 && t >= 1.7) { session.previewNoteOff (67); released2 = true; }
+            });
+            auto* loop = dynamic_cast<te::MidiClip*> (session.cellClip (*track, 1));
+            juce::StringArray notes;
+            if (loop != nullptr)
+                for (auto* n : loop->getSequence().getNotes())
+                    notes.add (juce::String (n->getNoteNumber()) + "@" + juce::String (n->getStartBeat().inBeats(), 1));
+            const auto state = session.cellState (*track, 1);
+            check (loop != nullptr && ! session.isRecording() && notes.size() == 2 && std::abs (session.cellLengthBeats (*loop) - 4.0) < 1.0e-6
+                       && track->getClips().size() == regionsBefore && (state == Session::CellState::playing || state == Session::CellState::queued),
+                   "after the bar the take becomes the cell's loop and keeps playing (" + notes.joinIntoString (" ") + ")");
+            session.togglePlay();
+            session.undo();
+            check (session.cellClip (*track, 1) == nullptr && track->getClips().size() == regionsBefore, "one undo takes the recorded loop away");
+        }
        #endif
         llFolder.deleteRecursively();
     }

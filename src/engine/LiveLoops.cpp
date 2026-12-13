@@ -407,8 +407,83 @@ void Session::returnToArrangement (bool immediately)
     for (auto* l : listeners_.getListeners()) l->selectionChanged();
 }
 
+bool Session::recordIntoCell (te::AudioTrack& track, int scene, int bars)
+{
+    if (isStack (track) || isAudioTrack (track) || recording_ || scene < 0 || bars < 1)
+        return false;
+    select (&track, nullptr); // 녹음은 고른 트랙으로 간다
+    const auto map = barMap();
+    double start;
+    if (isPlaying())
+    {
+        const auto now = positionBeats();
+        start = map.barStart (map.barAt (now - 0.06) + 1); // 다음 마디 (방금 지난 마디선에 아주 가까우면 그 마디)
+        if (now - map.floorToBar (now) < 0.06)
+            start = map.floorToBar (now);
+    }
+    else
+    {
+        start = map.floorToBar (juce::jmax (0.0, positionBeats()));
+        seek (start);
+    }
+    const auto end = map.barStart (map.barAt (start + 1.0e-6) + bars);
+    if (! startRecording())
+        return false;
+    cellRecord_ = { track.itemID, scene, start, end, true };
+    liveLoopTimer_.startTimer (25);
+    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    return true;
+}
+
+bool Session::isRecordingCell (te::AudioTrack& track, int scene) const
+{
+    return cellRecord_.active && recording_ && cellRecord_.track == track.itemID && cellRecord_.scene == scene;
+}
+
+void Session::finishCellRecording()
+{
+    const auto rec = cellRecord_;
+    cellRecord_.active = false;
+    auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, rec.track));
+    auto* recorded = stopRecording();
+    if (track == nullptr)
+        return;
+    {
+        ScopedSameTransaction same (*this); // 녹음과 칸으로 옮기는 것을 되돌리기 한 번으로
+        batch ("Record loop", [&]
+        {
+            auto* loop = createCellLoop (*track, rec.scene, rec.end - rec.start);
+            if (loop == nullptr)
+                return;
+            if (recorded != nullptr)
+            {
+                const auto clipStart = clipStartBeat (*recorded);
+                const auto offset = recorded->getOffsetInBeats().inBeats();
+                for (auto* n : recorded->getSequence().getNotes())
+                {
+                    const auto beat = clipStart + n->getStartBeat().inBeats() - offset;
+                    if (beat >= rec.start - 0.05 && beat < rec.end - 1.0e-6)
+                        loop->getSequence().addNote (n->getNoteNumber(), te::BeatPosition::fromBeats (juce::jmax (0.0, beat - rec.start)),
+                                                     te::BeatDuration::fromBeats (juce::jmin (n->getLengthBeats().inBeats(), rec.end - juce::jmax (beat, rec.start))),
+                                                     n->getVelocity(), 0, &undoManager());
+                }
+                recorded->removeFromParent();
+            }
+        });
+    }
+    launchCell (*track, rec.scene); // 녹음이 끝난 마디선에서 바로 이어 돈다
+    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+}
+
 void Session::pollLiveLoops()
 {
+    if (cellRecord_.active)
+    {
+        if (! recording_)
+            cellRecord_.active = false; // 사람이 먼저 멈췄다: 보통 녹음처럼 편곡에 남는다
+        else if (positionBeats() >= cellRecord_.end - 0.02)
+            finishCellRecording();
+    }
     for (int i = pendingReturn_.size(); --i >= 0;)
     {
         auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, pendingReturn_[i]));
@@ -423,7 +498,7 @@ void Session::pollLiveLoops()
             pendingReturn_.remove (i);
         }
     }
-    if (pendingReturn_.isEmpty())
+    if (pendingReturn_.isEmpty() && ! cellRecord_.active)
         liveLoopTimer_.stopTimer();
 }
 

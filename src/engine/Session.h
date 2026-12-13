@@ -251,6 +251,10 @@ public:
     void deleteCell (te::AudioTrack&, int scene);
     /** 칸의 루프를 같은 트랙의 다른 칸으로 복사한다. */
     te::Clip* copyCellToCell (te::Clip& cell, te::AudioTrack&, int scene);
+    /** 칸에 바로 녹음 (악기 트랙): 다음 마디(멈춰 있으면 지금 마디)부터 bars 마디를 녹음하고, 끝나면 그 칸의 루프로 만들어
+        곧바로 이어서 돈다. 녹음은 편곡에 남지 않는다. 중간에 녹음을 멈추면 보통 녹음처럼 편곡에 남는다. */
+    bool recordIntoCell (te::AudioTrack&, int scene, int bars);
+    bool isRecordingCell (te::AudioTrack&, int scene) const;
     /** 칸의 루프 한 바퀴를 편곡(트랙 화면)의 그 박에 리전으로 놓는다. */
     te::Clip* copyCellToArrangement (te::AudioTrack&, int scene, double atBeat);
     /** 틀고 멈추는 단위 (마디 수): 0 = 바로, 0.25 = 한 박, 1 · 2 · 4 마디. 박자 변화를 따른다. */
@@ -754,6 +758,8 @@ private:
     void pollLiveLoops();
     double launchBars_ = 1.0;
     juce::Array<te::EditItemID> pendingReturn_;
+    struct CellRecord { te::EditItemID track; int scene = -1; double start = 0.0, end = 0.0; bool active = false; } cellRecord_;
+    void finishCellRecording();
     struct LiveLoopTimer : juce::Timer
     {
         std::function<void()> tick;
