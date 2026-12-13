@@ -104,6 +104,21 @@ void Session::ensureOutputOnlyDevice()
         info << " error: " << error;
     perf::Log::get().audioInfo = info;
     perf::Log::get().log (info);
+    perf::Log::get().liveInfo = [this]
+    {
+        juce::String t;
+        if (auto* d = engine_.getDeviceManager().deviceManager.getCurrentAudioDevice())
+            t << d->getName() << " " << juce::roundToInt (d->getCurrentSampleRate()) << "Hz buffer " << d->getCurrentBufferSizeSamples()
+              << " out " << d->getActiveOutputChannels().countNumberOfSetBits() << " in " << d->getActiveInputChannels().countNumberOfSetBits()
+              << (d->isPlaying() ? " playing" : " NOT PLAYING") << " xruns " << d->getXRunCount();
+        else
+            t << "NO DEVICE";
+        t << " | tracks " << tracks().size() << " | cpu " << juce::String (engine_.getDeviceManager().getCpuUsage() * 100.0f, 0) << "%"
+          << " | mic " << (juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio) ? "granted" : "not granted");
+        if (lastRecordError().isNotEmpty())
+            t << " | record error: " << lastRecordError();
+        return t;
+    };
 }
 
 void Session::applyLowLatencyDefaults()
@@ -235,6 +250,7 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
 
 Session::~Session()
 {
+    perf::Log::get().liveInfo = nullptr;
     stopTimer();
     if (recording_)
         stopRecording();
