@@ -4,6 +4,7 @@
 #include "tests/PaintBench.h"
 #include "tests/SelfTest.h"
 #include "tests/UiTest.h"
+#include "tests/DeviceScenario.h"
 #include "ui/AppSettings.h"
 #include "ui/MainComponent.h"
 #include "ui/Theme.h"
@@ -155,10 +156,25 @@ public:
 
         session_ = std::make_unique<Session> (Session::defaultProjectsFolder(), true);
         window_ = std::make_unique<MainWindow> ("Pulse", *session_); // 보이는 이름 (내부 이름·데이터 폴더는 PocketDAW 그대로)
+
+        // 실기기 조작성 시나리오: Test Lab 게임 루프(안드로이드) 또는 --scenario (PC)
+        if (commandLine.contains ("--scenario") || DeviceScenario::launchedAsTestLoop())
+            scenario_ = std::make_unique<DeviceScenario> (*session_, window_->main(), DeviceScenario::defaultOutputFolder(), [this]
+            {
+                juce::MessageManager::callAsync ([this]
+                {
+                    scenario_.reset();
+                    if (session_ != nullptr)
+                        session_->save();
+                    DeviceScenario::finishActivity();
+                    quit();
+                });
+            });
     }
 
     void shutdown() override
     {
+        scenario_.reset();
         window_.reset();
         session_.reset(); // 바뀐 게 있으면 여기서 저장된다
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
@@ -185,6 +201,7 @@ public:
 private:
     theme::LookAndFeel lookAndFeel_;
     std::unique_ptr<Session> session_;
+    std::unique_ptr<DeviceScenario> scenario_;
     std::unique_ptr<MainWindow> window_;
 };
 

@@ -1,0 +1,737 @@
+#define JUCE_CORE_INCLUDE_JNI_HELPERS 1
+#include <juce_core/juce_core.h>
+#include "DeviceScenario.h"
+#include "../ui/SessionPlayerSheet.h"
+#include "../ui/StemSplitSheet.h"
+
+namespace pd
+{
+
+namespace
+{
+const juce::String tag ("PulseScenario");
+
+/** 30초짜리 시험 곡 (킥 · 하이햇 · 베이스 · 화음 · 모음 같은 노래) */
+void writeSong (const juce::File& file)
+{
+    constexpr double sr = 44100.0;
+    const int n = (int) (sr * 30.0);
+    juce::AudioBuffer<float> b (2, n);
+    b.clear();
+    juce::Random rng (3);
+    double bassPhase = 0.0, voicePhase = 0.0;
+    const float bassHz[] = { 55.0f, 55.0f, 73.4f, 65.4f }, voiceHz[] = { 440.0f, 392.0f, 349.2f, 392.0f };
+    for (int i = 0; i < n; ++i)
+    {
+        const auto t = (double) i / sr;
+        const auto beat = std::fmod (t, 0.5);
+        float v = 0.6f * (float) (std::sin (juce::MathConstants<double>::twoPi * (50.0 * beat + 1.1 * (1.0 - std::exp (-beat / 0.0136)))) * std::exp (-beat / 0.09));
+        const auto off = std::fmod (t + 0.25, 0.5);
+        v += 0.12f * (rng.nextFloat() * 2.0f - 1.0f) * (float) std::exp (-off / 0.01);
+        const auto bar = (int) (t / 2.0) % 4;
+        bassPhase += bassHz[bar] / sr;
+        v += 0.25f * (float) std::sin (juce::MathConstants<double>::twoPi * bassPhase);
+        for (auto f : { 261.6, 329.6, 392.0 })
+            v += 0.04f * (std::sin (juce::MathConstants<double>::twoPi * f * t) > 0.0 ? 1.0f : -1.0f);
+        const auto hz = voiceHz[bar] * (1.0 + 0.01 * std::sin (juce::MathConstants<double>::twoPi * 5.0 * t));
+        voicePhase += hz / sr;
+        float voice = 0.0f;
+        for (int h = 1; h < 14; ++h)
+            voice += (float) (0.5 / h * std::sin (juce::MathConstants<double>::twoPi * h * voicePhase) * std::exp (-std::pow ((h * hz - 700.0) / 400.0, 2.0)));
+        v += 0.5f * voice;
+        b.setSample (0, i, v * 0.8f);
+        b.setSample (1, i, v * 0.75f);
+    }
+    file.deleteFile();
+    juce::WavAudioFormat format;
+    std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
+    if (auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (2).withBitsPerSample (16)))
+        writer->writeFromAudioSampleBuffer (b, 0, n);
+}
+
+juce::String describe (juce::Component& c)
+{
+    juce::String s;
+    if (auto* b = dynamic_cast<juce::Button*> (&c))
+        s = b->getButtonText();
+    if (s.isEmpty())
+        s = c.getTitle();
+    if (s.isEmpty())
+        if (auto* tip = dynamic_cast<juce::SettableTooltipClient*> (&c))
+            s = tip->getTooltip();
+    if (s.isEmpty())
+        s = c.getName();
+    if (s.isEmpty())
+        if (auto* parent = c.getParentComponent())
+            s = juce::String ("(") + typeid (c).name() + " in " + typeid (*parent).name() + ")";
+    return s.substring (0, 40);
+}
+} // namespace
+
+//==============================================================================
+#if JUCE_ANDROID
+static juce::LocalRef<jobject> activityIntent()
+{
+    auto* env = juce::getEnv();
+    auto activity = juce::getMainActivity();
+    if (activity == nullptr)
+        return juce::LocalRef<jobject> (nullptr);
+    const juce::LocalRef<jclass> cls { env->GetObjectClass (activity.get()) };
+    const auto getIntent = env->GetMethodID (cls, "getIntent", "()Landroid/content/Intent;");
+    if (getIntent == nullptr)
+    {
+        juce::jniCheckHasExceptionOccurredAndClear();
+        return juce::LocalRef<jobject> (nullptr);
+    }
+    return juce::LocalRef<jobject> (env->CallObjectMethod (activity.get(), getIntent));
+}
+#endif
+
+bool DeviceScenario::launchedAsTestLoop()
+{
+#if JUCE_ANDROID
+    auto* env = juce::getEnv();
+    auto intent = activityIntent();
+    if (intent == nullptr)
+        return false;
+    const juce::LocalRef<jclass> cls { env->GetObjectClass (intent.get()) };
+    const auto getAction = env->GetMethodID (cls, "getAction", "()Ljava/lang/String;");
+    if (getAction == nullptr)
+    {
+        juce::jniCheckHasExceptionOccurredAndClear();
+        return false;
+    }
+    const juce::LocalRef<jstring> action { (jstring) env->CallObjectMethod (intent.get(), getAction) };
+    return action != nullptr && juce::juceString (action.get()) == "com.google.intent.action.TEST_LOOP";
+#else
+    return false;
+#endif
+}
+
+juce::File DeviceScenario::defaultOutputFolder()
+{
+#if JUCE_ANDROID
+    auto* env = juce::getEnv();
+    const auto& context = juce::getAppContext();
+    const juce::LocalRef<jclass> cls { env->GetObjectClass (context.get()) };
+    const auto getDir = env->GetMethodID (cls, "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;");
+    if (getDir != nullptr)
+    {
+        const juce::LocalRef<jobject> dir { env->CallObjectMethod (context.get(), getDir, nullptr) };
+        if (dir != nullptr)
+        {
+            const juce::LocalRef<jclass> fileCls { env->GetObjectClass (dir.get()) };
+            const auto getPath = env->GetMethodID (fileCls, "getAbsolutePath", "()Ljava/lang/String;");
+            const juce::LocalRef<jstring> path { (jstring) env->CallObjectMethod (dir.get(), getPath) };
+            if (path != nullptr)
+                return juce::File (juce::juceString (path.get())).getChildFile ("scenario");
+        }
+    }
+    juce::jniCheckHasExceptionOccurredAndClear();
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("scenario");
+#else
+    return juce::File::getCurrentWorkingDirectory().getChildFile ("scenario-output");
+#endif
+}
+
+void DeviceScenario::finishActivity()
+{
+#if JUCE_ANDROID
+    auto* env = juce::getEnv();
+    auto activity = juce::getMainActivity();
+    if (activity == nullptr)
+        return;
+    const juce::LocalRef<jclass> cls { env->GetObjectClass (activity.get()) };
+    if (const auto finish = env->GetMethodID (cls, "finish", "()V"))
+        env->CallVoidMethod (activity.get(), finish);
+    juce::jniCheckHasExceptionOccurredAndClear();
+#endif
+}
+
+//==============================================================================
+DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir, std::function<void()> onFinished)
+    : session_ (s), main_ (m), out_ (std::move (outDir)), onFinished_ (std::move (onFinished))
+{
+    out_.deleteRecursively();
+    out_.createDirectory();
+    startedAt_ = juce::Time::currentTimeMillis();
+    ui::MenuSpy::onShow = [this] (const juce::PopupMenu& m)
+    {
+        ++menus_;
+        lastMenu_ = m;
+    };
+    main_.firstUseNoticesEnabled_ = false;
+    build();
+    log ("start, output " + out_.getFullPathName());
+    startTimer (4000); // 앱이 다 뜰 때까지
+}
+
+DeviceScenario::~DeviceScenario()
+{
+    ui::MenuSpy::onShow = nullptr;
+}
+
+void DeviceScenario::timerCallback()
+{
+    stopTimer();
+    // 단계마다: delayMs 만큼 기다린 뒤 run. until 이 있으면 참이 될 때까지 100ms 마다 본다.
+    // 단계 안에서 넣은 터치(누르기 → 떼기 등)는 큐 앞에 들어가 다음 단계보다 먼저 돈다.
+    while (! steps_.empty())
+    {
+        auto& step = steps_.front();
+        if (step.until)
+        {
+            if (stepStarted_ == 0)
+                stepStarted_ = juce::Time::getMillisecondCounter();
+            const auto waited = (int) (juce::Time::getMillisecondCounter() - stepStarted_);
+            bool done = false;
+            try { done = step.until(); } catch (...) { done = true; }
+            if (! done && waited < step.timeoutMs)
+            {
+                startTimer (100);
+                return;
+            }
+            if (! done)
+                log ("timeout: " + step.name + " (" + juce::String (waited) + " ms)");
+            stepStarted_ = 0;
+            steps_.pop_front();
+            continue;
+        }
+        if (! waited_ && step.delayMs > 0)
+        {
+            waited_ = true;
+            startTimer (step.delayMs);
+            return;
+        }
+        waited_ = false;
+        auto run = std::move (step.run);
+        steps_.pop_front();
+        try
+        {
+            if (run)
+                run();
+        }
+        catch (const std::exception& e)
+        {
+            check (false, juce::String ("step threw ") + e.what());
+        }
+    }
+    // 끝
+    report_.insert (0, "Pulse device scenario: " + juce::String (ok_) + " ok, " + juce::String (failed_) + " failed, "
+                           + juce::String ((juce::Time::currentTimeMillis() - startedAt_) / 1000) + " s");
+    out_.getChildFile ("summary.txt").replaceWithText (report_.joinIntoString ("\n"));
+    log (failed_ == 0 ? "SCENARIO PASSED" : "SCENARIO FAILED");
+    if (onFinished_)
+        onFinished_();
+}
+
+//==============================================================================
+/** 안드로이드는 손가락(터치), PC 는 터치 입력이 없어 마우스로 (두 손가락은 안드로이드에서만) */
+static juce::MouseInputSource::InputSourceType sourceType()
+{
+#if JUCE_ANDROID
+    return juce::MouseInputSource::InputSourceType::touch;
+#else
+    return juce::MouseInputSource::InputSourceType::mouse;
+#endif
+}
+
+juce::ComponentPeer* DeviceScenario::peer() const { return top().getPeer(); }
+
+/** 위치는 화면 좌표. 그 자리의 맨 위 창(메뉴가 따로 뜬 PC 창 포함)으로 보낸다. */
+juce::Point<float> DeviceScenario::toPeer (juce::Component& c, juce::Point<float> local) const { return c.localPointToGlobal (local); }
+
+static juce::ComponentPeer* peerAt (juce::Point<float> screen)
+{
+    for (int i = juce::ComponentPeer::getNumPeers(); --i >= 0;)
+        if (auto* p = juce::ComponentPeer::getPeer (i); p != nullptr && p->getComponent().isShowing()
+                                                         && p->getComponent().getScreenBounds().toFloat().contains (screen))
+            return p;
+    return nullptr;
+}
+
+void DeviceScenario::touch (juce::Point<float> screen, bool down, int index)
+{
+    send (screen, down, index, juce::ModifierKeys::leftButtonModifier);
+}
+
+void DeviceScenario::send (juce::Point<float> screen, bool down, int index, int button)
+{
+    auto* p = peerAt (screen);
+    if (p == nullptr)
+        p = peer();
+    if (p == nullptr)
+        return;
+    const auto pos = p->globalToLocal (screen);
+    const auto mods = down ? juce::ModifierKeys (button) : juce::ModifierKeys();
+    juce::ModifierKeys::currentModifiers = mods;
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SCENARIO_DEBUG", {}).isNotEmpty())
+    {
+        auto* hit = p->getComponent().getComponentAt (pos.toInt());
+        log (juce::String (down ? "down " : "up ") + screen.toString() + " -> " + (hit != nullptr ? describe (*hit) : juce::String ("nothing")));
+    }
+    p->handleMouseEvent (sourceType(), pos, mods, down ? 1.0f : juce::MouseInputSource::defaultPressure,
+                         juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, index);
+}
+
+void DeviceScenario::move (juce::Point<float> screen, int index)
+{
+    auto* p = peerAt (screen);
+    if (p == nullptr)
+        p = peer();
+    if (p == nullptr)
+        return;
+    const auto mods = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
+    juce::ModifierKeys::currentModifiers = mods;
+    p->handleMouseEvent (sourceType(), p->globalToLocal (screen), mods, 1.0f, juce::MouseInputSource::defaultOrientation,
+                         juce::Time::currentTimeMillis(), {}, index);
+}
+
+void DeviceScenario::tapAt (juce::Point<float> pos)
+{
+    touch (pos, true);
+    steps_.push_front ({ 80, [this, pos] { touch (pos, false); }, {}, 0, {} });
+}
+
+void DeviceScenario::tapOn (juce::Component& c) { tapAt (toPeer (c, c.getLocalBounds().getCentre().toFloat())); }
+
+void DeviceScenario::pressOn (juce::Component& c, int ms)
+{
+    const auto pos = toPeer (c, c.getLocalBounds().getCentre().toFloat());
+    touch (pos, true);
+    steps_.push_front ({ ms, [this, pos] { touch (pos, false); }, {}, 0, {} });
+    steps_.push_front ({ ms / 2, [this, pos] { move (pos.translated (1.0f, 0.0f)); }, {}, 0, {} });
+}
+
+void DeviceScenario::holdAt (juce::Point<float> pos)
+{
+#if JUCE_ANDROID
+    touch (pos, true);
+    steps_.push_front ({ 750, [this, pos] { touch (pos, false); }, {}, 0, {} });
+#else
+    // PC 는 길게 누르기 대신 오른쪽 클릭이 같은 메뉴를 연다
+    send (pos, true, 0, juce::ModifierKeys::rightButtonModifier);
+    steps_.push_front ({ 80, [this, pos] { send (pos, false, 0, juce::ModifierKeys::rightButtonModifier); }, {}, 0, {} });
+#endif
+}
+
+void DeviceScenario::dragAt (juce::Point<float> from, juce::Point<float> to, int ms)
+{
+    touch (from, true);
+    std::vector<Step> seq;
+    constexpr int parts = 12;
+    for (int i = 1; i <= parts; ++i)
+        seq.push_back ({ ms / parts, [this, from, to, i] { move (from + (to - from) * ((float) i / (float) parts)); }, {}, 0, {} });
+    seq.push_back ({ 0, [this, to] { touch (to, false); }, {}, 0, {} });
+    for (auto it = seq.rbegin(); it != seq.rend(); ++it)
+        steps_.push_front (*it);
+}
+
+juce::Component* DeviceScenario::findByTitle (const juce::String& text, bool exact) const
+{
+    juce::Component* found = nullptr;
+    std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+    {
+        if (found != nullptr || ! c.isShowing())
+            return;
+        juce::String title;
+        if (auto* h = c.getAccessibilityHandler())
+            title = h->getTitle();
+        if (title.isEmpty())
+            if (auto* b = dynamic_cast<juce::Button*> (&c))
+                title = b->getButtonText();
+        if (title.isNotEmpty() && (exact ? title == text : title.contains (text)))
+        {
+            found = &c;
+            return;
+        }
+        for (auto* child : c.getChildren())
+            walk (*child);
+    };
+    walk (top());
+    // 창 밖에 뜬 메뉴 (데스크톱)
+    for (int i = 0; found == nullptr && i < juce::Desktop::getInstance().getNumComponents(); ++i)
+        if (auto* d = juce::Desktop::getInstance().getComponent (i); d != &top())
+            walk (*d);
+    return found;
+}
+
+juce::Component* DeviceScenario::findByTooltip (const juce::String& prefix) const
+{
+    juce::Component* found = nullptr;
+    std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+    {
+        if (found != nullptr || ! c.isShowing())
+            return;
+        if (auto* tip = dynamic_cast<juce::SettableTooltipClient*> (&c); tip != nullptr && tip->getTooltip().startsWith (prefix))
+        {
+            found = &c;
+            return;
+        }
+        for (auto* child : c.getChildren())
+            walk (*child);
+    };
+    walk (top());
+    return found;
+}
+
+bool DeviceScenario::invokeMenuItem (const juce::String& text)
+{
+    std::function<bool (const juce::PopupMenu&)> walk = [&] (const juce::PopupMenu& m)
+    {
+        for (juce::PopupMenu::MenuItemIterator it (m); it.next();)
+        {
+            auto& item = it.getItem();
+            if (item.subMenu != nullptr && walk (*item.subMenu))
+                return true;
+            if (item.text.startsWith (text) && item.isEnabled && item.action != nullptr)
+            {
+                item.action();
+                return true;
+            }
+        }
+        return false;
+    };
+    return walk (lastMenu_);
+}
+
+//==============================================================================
+void DeviceScenario::check (bool ok, const juce::String& what)
+{
+    (ok ? ok_ : failed_)++;
+    log ((ok ? "[ok]   " : "[FAIL] ") + what);
+}
+
+void DeviceScenario::log (const juce::String& line)
+{
+    report_.add (line);
+    juce::Logger::writeToLog (tag + ": " + line);
+}
+
+void DeviceScenario::snap (const juce::String& name)
+{
+    auto& t = top();
+    const auto image = t.createComponentSnapshot (t.getLocalBounds(), true, 1.0f);
+    const auto file = out_.getChildFile (name + ".png");
+    file.deleteFile();
+    juce::FileOutputStream out (file);
+    if (out.openedOk())
+        juce::PNGImageFormat().writeImageToStream (image, out);
+    log ("screenshot " + file.getFileName());
+}
+
+double DeviceScenario::mmPerPixel() const
+{
+    // JUCE 논리 픽셀 → 실제 mm (Display::dpi 는 물리 화소 기준, scale 은 논리 1px 의 물리 화소 수)
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay(); d != nullptr && d->dpi > 1.0)
+        return 25.4 * d->scale / d->dpi;
+    return 25.4 / 160.0;
+}
+
+juce::int64 DeviceScenario::peakMemoryKb()
+{
+    const auto status = juce::File ("/proc/self/status").loadFileAsString();
+    for (auto line : juce::StringArray::fromLines (status))
+        if (line.startsWith ("VmHWM:"))
+            return line.fromFirstOccurrenceOf (":", false, false).trim().getLargeIntValue();
+    return 0;
+}
+
+/** 지금 화면에서 누를 수 있는 것들의 크기 (mm). 7mm(약 44dp) 보다 작은 것을 적는다. */
+void DeviceScenario::auditTouchTargets (const juce::String& screen)
+{
+    const auto mm = mmPerPixel();
+    int total = 0;
+    juce::StringArray small;
+    std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+    {
+        if (! c.isShowing())
+            return;
+        const auto interactive = (dynamic_cast<juce::Button*> (&c) != nullptr || dynamic_cast<juce::Slider*> (&c) != nullptr
+                                  || dynamic_cast<juce::ComboBox*> (&c) != nullptr || dynamic_cast<ui::Segmented*> (&c) != nullptr)
+                                 && c.isEnabled() && ! c.getBounds().isEmpty();
+        if (interactive)
+        {
+            ++total;
+            auto w = (double) c.getWidth() * mm, h = (double) c.getHeight() * mm;
+            if (auto* seg = dynamic_cast<ui::Segmented*> (&c))
+                w /= juce::jmax (1, seg->numOptions());
+            if (juce::jmin (w, h) < 7.0)
+                small.add (describe (c) + " " + juce::String (w, 1) + "x" + juce::String (h, 1) + "mm");
+        }
+        for (auto* child : c.getChildren())
+            walk (*child);
+    };
+    walk (top());
+    log ("touch targets on " + screen + ": " + juce::String (total) + " controls, " + juce::String (small.size()) + " under 7 mm");
+    for (auto& s : small)
+        log ("  small: " + s);
+}
+
+//==============================================================================
+void DeviceScenario::build()
+{
+    // 0. 기기 · 화면 · 오디오 정보
+    then (500, [this]
+    {
+        const auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+        log ("device " + juce::SystemStats::getDeviceManufacturer() + " " + juce::SystemStats::getDeviceDescription() + ", " + juce::SystemStats::getOperatingSystemName()
+             + ", cores " + juce::String (juce::SystemStats::getNumCpus()) + ", RAM " + juce::String (juce::SystemStats::getMemorySizeInMegabytes()) + " MB");
+        if (d != nullptr)
+            log ("screen " + d->totalArea.toString() + " logical, scale " + juce::String (d->scale, 2) + ", dpi " + juce::String (d->dpi, 0) + ", window "
+                 + top().getBounds().toString() + " = " + juce::String (top().getWidth() * mmPerPixel(), 0) + "x"
+                 + juce::String (top().getHeight() * mmPerPixel(), 0) + " mm");
+        if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+        {
+            log ("audio " + dev->getTypeName() + " / " + dev->getName() + ", " + juce::String (dev->getCurrentSampleRate(), 0) + " Hz, buffer "
+                 + juce::String (dev->getCurrentBufferSizeSamples()) + ", output latency " + juce::String (session_.outputLatencyMs(), 1) + " ms");
+            xruns0_ = dev->getXRunCount();
+        }
+        else
+            check (false, "an audio output device is open");
+        check (peer() != nullptr, "the app window is on screen");
+        snap ("01-start");
+        auditTouchTargets ("start");
+    });
+
+    // 1. 재생 5초: 재생 위치가 실제 시간만큼 가고, 마스터에 소리가 나오고, 끊김(xrun)이 없는지
+    then (300, [this]
+    {
+        if (session_.isPlaying())
+            session_.togglePlay();
+        session_.seek (0.0);
+        if (auto* play = findByTooltip (juce::String::fromUTF8 ("재생")))
+        {
+            log ("tap play (" + describe (*play) + ")");
+            tapOn (*play);
+        }
+        else
+        {
+            log ("no play button found, using the action");
+            main_.perform (Action::togglePlay);
+        }
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        beat0_ = session_.positionBeats();
+        peak_ = -100.0f;
+    });
+    waitUntil ("playback", 5000, [this]
+    {
+        peak_ = juce::jmax (peak_, session_.takePeakDb (nullptr));
+        if (juce::Time::getMillisecondCounterHiRes() - t0_ > 2500.0 && juce::Time::getMillisecondCounterHiRes() - t0_ < 2700.0)
+            snap ("02-playing");
+        return false;
+    });
+    then (0, [this]
+    {
+        const auto seconds = (juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0;
+        const auto beats = session_.positionBeats() - beat0_;
+        const auto expected = seconds * session_.bpm() / 60.0;
+        check (session_.isPlaying(), "the play button starts playback");
+        check (std::abs (beats - expected) < expected * 0.1 + 0.5,
+               "the playhead moves in real time (" + juce::String (beats, 2) + " beats in " + juce::String (seconds, 1) + " s, expected " + juce::String (expected, 2) + ")");
+        check (peak_ > -60.0f, "sound reaches the master output (peak " + juce::String (peak_, 1) + " dB)");
+        if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+            check (dev->getXRunCount() - xruns0_ <= 2, "no audio dropouts while playing (" + juce::String (dev->getXRunCount() - xruns0_) + " xruns)");
+        main_.perform (Action::togglePlay);
+    });
+
+    // 2. + 단추 → 메뉴 → Session Player → Drummer (진짜 메뉴를 손가락으로)
+    then (600, [this]
+    {
+        tracksBefore_ = session_.tracks().size();
+        menus_ = 0;
+        tapOn (main_.tracksArea().addButton());
+    });
+    then (700, [this]
+    {
+        check (menus_ == 1, "+ opens the new-track menu");
+        snap ("03-add-menu");
+        if (auto* item = findByTitle ("Session Player"))
+            pressOn (*item, 300); // 메뉴는 손가락이 잠깐 머물러야 하위 메뉴를 연다
+        else
+            check (false, "the menu shows Session Player");
+    });
+    then (700, [this]
+    {
+        snap ("04-player-submenu");
+        if (auto* item = findByTitle ("Drummer"))
+        {
+            check (true, "tapping Session Player opens its submenu");
+            pressOn (*item, 200);
+        }
+        else
+        {
+            check (false, "tapping Session Player opens its submenu (going on through the menu itself)");
+            juce::PopupMenu::dismissAllActiveMenus();
+            invokeMenuItem ("Drummer");
+        }
+    });
+    waitUntil ("player sheet", 4000, [this] { return dynamic_cast<ui::Sheet*> (main_.overlay()) != nullptr; });
+    then (800, [this]
+    {
+        check (session_.tracks().size() == tracksBefore_ + 1, "picking Drummer adds a track");
+        auto* sheet = dynamic_cast<ui::Sheet*> (main_.overlay());
+        auto* page = sheet != nullptr ? dynamic_cast<SessionPlayerPage*> (sheet->content()) : nullptr;
+        check (page != nullptr, "the player sheet opens");
+        snap ("05-player-sheet");
+        auditTouchTargets ("player sheet");
+        if (page != nullptr)
+        {
+            auto& slider = page->complexitySlider();
+            sliderBefore_ = slider.getValue();
+            dragAt (toPeer (slider, { slider.getWidth() * 0.5f, slider.getHeight() * 0.5f }), toPeer (slider, { slider.getWidth() * 0.9f, slider.getHeight() * 0.5f }), 400);
+        }
+    });
+    then (600, [this]
+    {
+        auto* sheet = dynamic_cast<ui::Sheet*> (main_.overlay());
+        if (auto* page = sheet != nullptr ? dynamic_cast<SessionPlayerPage*> (sheet->content()) : nullptr)
+            check (page->complexitySlider().getValue() > sliderBefore_ + 0.1, "dragging the complexity slider with a finger moves it ("
+                                                                             + juce::String (sliderBefore_, 2) + " -> " + juce::String (page->complexitySlider().getValue(), 2) + ")");
+        main_.backPressed();
+    });
+
+    // 3. 리전을 길게 → 메뉴
+    then (800, [this]
+    {
+        auto& arrange = main_.arrange();
+        te::Clip* clip = nullptr;
+        int row = -1;
+        const auto rows = session_.visibleTracks();
+        for (int i = 0; i < rows.size() && clip == nullptr; ++i)
+            if (auto* c = rows[i]->getClips().getFirst())
+                clip = c, row = i;
+        if (clip == nullptr)
+        {
+            check (false, "a region to hold");
+            return;
+        }
+        arrange.setScrollBeatsForTest (juce::jmax (0.0, session_.clipStartBeat (*clip) - 1.0));
+        arrange.scrollToTrackForTest (row);
+        arrange.finishMotionForTest();
+        menus_ = 0;
+        const auto p = arrange.pointFor (session_.clipStartBeat (*clip) + juce::jmin (1.0, session_.clipLengthBeats (*clip) * 0.5), row);
+        holdAt (toPeer (arrange, p));
+    });
+    then (700, [this]
+    {
+        check (menus_ == 1, "holding a region with a finger opens its menu");
+        snap ("06-region-menu");
+        juce::PopupMenu::dismissAllActiveMenus();
+    });
+
+    // 4. 두 손가락 벌려 확대
+    then (500, [this]
+    {
+        auto& arrange = main_.arrange();
+        pinchCentre_ = toPeer (arrange, arrange.getLocalBounds().getCentre().toFloat());
+        zoomBefore_ = arrange.pixelsPerBeat();
+        touch (pinchCentre_.translated (-60.0f, 0.0f), true, 0);
+        touch (pinchCentre_.translated (60.0f, 0.0f), true, 1);
+    });
+    for (int i = 1; i <= 10; ++i)
+        then (30, [this, i]
+        {
+            move (pinchCentre_.translated (-60.0f - 12.0f * (float) i, 0.0f), 0);
+            move (pinchCentre_.translated (60.0f + 12.0f * (float) i, 0.0f), 1);
+        });
+    then (100, [this]
+    {
+        touch (pinchCentre_.translated (-180.0f, 0.0f), false, 0);
+        touch (pinchCentre_.translated (180.0f, 0.0f), false, 1);
+    });
+    then (400, [this]
+    {
+        const auto after = main_.arrange().pixelsPerBeat();
+       #if ! JUCE_ANDROID
+        return log ("(two-finger zoom only on a touch screen)");
+       #endif
+        check (after > zoomBefore_ * 1.3, "spreading two fingers zooms in (" + juce::String (zoomBefore_, 1) + " -> " + juce::String (after, 1) + " px/beat)");
+        snap ("07-zoomed");
+    });
+
+    // 5. 오디오 녹음 3초 (권한 · 입력 장치 · 녹음된 리전)
+    then (600, [this]
+    {
+        log (juce::String ("mic permission ") + (juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio) ? "granted" : "NOT granted"));
+        auto* t = session_.addAudioTrack();
+        if (t != nullptr)
+            session_.select (t, nullptr);
+        tracksBefore_ = t != nullptr ? t->getClips().size() : 0;
+        session_.seek (0.0);
+        if (auto* rec = findByTooltip (juce::String::fromUTF8 ("녹음")))
+            tapOn (*rec);
+        else
+            main_.perform (Action::toggleRecord);
+    });
+    then (4500, [this] { snap ("08-recording"); });
+    then (500, [this]
+    {
+        check (session_.isRecording(), "the record button starts recording");
+        main_.perform (Action::toggleRecord);
+    });
+    then (1500, [this]
+    {
+        auto* t = session_.selectedTrack();
+        const auto clips = t != nullptr ? t->getClips().size() : 0;
+        check (clips > tracksBefore_, "recording leaves an audio region (" + juce::String (clips) + ")");
+    });
+
+    // 6. Stem Splitter: 30초 곡을 넣고, 리전을 길게 → Stem Splitter → 나누기 → 끝날 때까지
+    then (300, [this]
+    {
+        const auto song = out_.getChildFile ("scenario-song.wav");
+        writeSong (song);
+        juce::FileInputStream in (song);
+        session_.seek (0.0);
+        auto* clip = session_.importAudio (in, "Scenario Song.wav", 0.0, nullptr);
+        check (clip != nullptr, "a 30 s song is imported");
+        if (clip == nullptr)
+            return;
+        songClip_ = clip->itemID;
+        tracksBefore_ = session_.tracks().size();
+        auto& arrange = main_.arrange();
+        const auto row = session_.visibleTracks().indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
+        arrange.setScrollBeatsForTest (0.0);
+        arrange.scrollToTrackForTest (row);
+        arrange.finishMotionForTest();
+        menus_ = 0;
+        holdAt (toPeer (arrange, arrange.pointFor (2.0, row)));
+    });
+    then (700, [this]
+    {
+        check (menus_ == 1, "holding the song region opens its menu");
+        if (auto* item = findByTitle ("Stem Splitter"))
+            pressOn (*item, 200);
+        else
+            check (false, "the menu shows Stem Splitter");
+    });
+    then (1000, [this]
+    {
+        auto* sheet = dynamic_cast<ui::Sheet*> (main_.overlay());
+        auto* page = sheet != nullptr ? dynamic_cast<StemSplitPage*> (sheet->content()) : nullptr;
+        check (page != nullptr && page->splitButton().isEnabled(), "the Stem Splitter sheet opens and can split");
+        snap ("09-stem-sheet");
+        auditTouchTargets ("stem sheet");
+        if (page != nullptr)
+            tapOn (page->splitButton());
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+    });
+    then (8000, [this] { snap ("10-stem-progress"); });
+    waitUntil ("stem split", 300000, [this] { return session_.stemSplitProgress() < 0.0f; });
+    then (1500, [this]
+    {
+        const auto seconds = (juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0 - 1.5;
+        check (session_.tracks().size() == tracksBefore_ + 4,
+               "30 s of audio splits into four tracks (" + juce::String (seconds, 1) + " s, peak memory " + juce::String (peakMemoryKb() / 1024) + " MB)");
+        snap ("11-stems-done");
+        main_.perform (Action::undo);
+    });
+    then (800, [this]
+    {
+        check (session_.tracks().size() == tracksBefore_, "one undo removes the stems");
+        log ("peak memory " + juce::String (peakMemoryKb() / 1024) + " MB");
+    });
+}
+
+} // namespace pd

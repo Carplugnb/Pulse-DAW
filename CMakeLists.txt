@@ -80,6 +80,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/SessionPlayer.cpp
     src/engine/StemSplitter.cpp
     src/engine/Stems.cpp
+    src/tests/DeviceScenario.cpp
     src/plugins/BuiltIns.cpp
     src/bridge/Bridge.cpp
     src/ui/ArrangeView.cpp
