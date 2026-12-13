@@ -2178,6 +2178,24 @@ void ArrangeView::paint (juce::Graphics& g)
             g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, 13.0f, 40.0f, rulerHeight - 15.0f), juce::Justification::centredLeft);
         }
 
+        // 템포 변화: 눈금자 아래쪽에 작은 숫자 꼬리표
+        {
+            const auto tempos = session_.tempoPoints();
+            for (size_t i = 1; i < tempos.size(); ++i)
+            {
+                const auto x = beatToX (tempos[i].beat);
+                if (x < left - 60.0f || x > w)
+                    continue;
+                const auto tag = juce::Rectangle<float> (x, rulerHeight - 15.0f, 44.0f, 13.0f);
+                g.setColour (theme::accent.withAlpha (0.9f));
+                g.fillRoundedRectangle (tag, 3.0f);
+                g.fillRect (x, rulerHeight - 15.0f, 1.5f, 15.0f);
+                g.setColour (theme::background);
+                g.setFont (theme::small (9.5f, true));
+                g.drawText (juce::String (juce::roundToInt (tempos[i].bpm)), tag, juce::Justification::centred, false);
+            }
+        }
+
         // 마커: 눈금자 위쪽 줄의 깃발 + 레인을 가로지르는 옅은 선
         {
             const juce::Colour markerColour (0xffe8b84a); // 리전·재생헤드와 겹치지 않는 호박색

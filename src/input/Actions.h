@@ -37,6 +37,7 @@ enum class Action
     toggleKeyboard,
     save,
     showProjects,
+    showTempoTrack,
     quantize,
     toggleBrowser,
     toggleInspector,

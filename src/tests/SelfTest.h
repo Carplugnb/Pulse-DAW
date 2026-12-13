@@ -2027,6 +2027,39 @@ inline int runSelfTest()
             check (session.songLengthBeats() == 36.0, "song length follows the last clip (36 beats)");
 
             {
+                // 템포 트랙: 곡 중간에 템포를 바꿔도 리전은 박 자리를 지키고, 그 뒤 구간만 길이(초)가 달라진다
+                const auto startBeat = session.clipStartBeat (*copy), lengthBeats = session.clipLengthBeats (*copy);
+                const auto baseBpm = session.bpm();
+                const auto secondsBefore = session.beatsToSeconds (32.0) - session.beatsToSeconds (16.0);
+                const auto index = session.addTempoPoint (16.0, baseBpm * 2.0);
+                check (index == 1 && session.tempoPoints().size() == 2 && std::abs (session.bpmAt (20.0) - baseBpm * 2.0) < 1.0e-6
+                           && std::abs (session.bpmAt (8.0) - baseBpm) < 1.0e-6,
+                       "add a tempo change at bar 5: the tempo doubles from there on");
+                check (std::abs (session.clipStartBeat (*copy) - startBeat) < 1.0e-6 && std::abs (session.clipLengthBeats (*copy) - lengthBeats) < 1.0e-6,
+                       "regions keep their bar positions when the tempo map changes");
+                const auto secondsAfter = session.beatsToSeconds (32.0) - session.beatsToSeconds (16.0);
+                check (std::abs (secondsAfter - secondsBefore * 0.5) < 1.0e-3, "bars after the change take half as long ("
+                           + juce::String (secondsBefore, 3) + " -> " + juce::String (secondsAfter, 3) + " s)");
+                session.setTempoPoint (index, 24.0, baseBpm * 2.0);
+                check (std::abs (session.tempoPoints()[1].beat - 24.0) < 1.0e-6 && std::abs (session.clipStartBeat (*copy) - startBeat) < 1.0e-6,
+                       "move the tempo change to bar 7");
+                session.removeTempoPoint (index);
+                check (session.tempoPoints().size() == 1 && std::abs (session.clipStartBeat (*copy) - startBeat) < 1.0e-6
+                           && std::abs ((session.beatsToSeconds (32.0) - session.beatsToSeconds (16.0)) - secondsBefore) < 1.0e-3,
+                       "remove it: timing and regions are back");
+                session.removeTempoPoint (0);
+                check (session.tempoPoints().size() == 1, "the first tempo cannot be removed");
+                um.undo();
+                um.undo();
+                um.undo();
+
+                session.setKey (9, true);
+                check (session.keyName() == "Am", "set the project key (Am)");
+                um.undo();
+                check (session.keyName() == "C", "undo returns to C");
+            }
+
+            {
                 // 리전 반복·음소거·색: 모두 되돌리기 한 번으로 돌아온다
                 const auto clipsBefore = keys->getClips().size();
                 auto* last = session.repeatClip (*copy, 3);

@@ -340,6 +340,22 @@ public:
     double positionBeats() const;
     void setBpm (double);
     double bpm() const;
+
+    //==============================================================================
+    // 템포 트랙: 곡 중간의 템포 변화. 0번은 곡 처음 템포(지울 수 없다). 리전은 박 자리를 지킨다.
+    struct TempoPoint { double beat = 0.0; double bpm = 120.0; };
+    std::vector<TempoPoint> tempoPoints() const;
+    /** 그 박(마디 선에 맞춘다)에 템포 변화를 넣는다. 이미 있으면 값을 바꾼다. 들어간 자리의 번호. */
+    int addTempoPoint (double beat, double bpm);
+    void setTempoPoint (int index, double beat, double bpm);
+    void removeTempoPoint (int index);
+    double bpmAt (double beat) const;
+
+    // 조: 0 = C … 11 = B, minor 면 단조. 표시와 코드·스케일 도우미가 쓴다.
+    void setKey (int root, bool minor);
+    int keyRoot() const;
+    bool keyIsMinor() const;
+    juce::String keyName() const;
     bool loopEnabled() const;
     void setLoopEnabled (bool);
     void setLoopRange (double startBeat, double endBeat);

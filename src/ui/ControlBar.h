@@ -12,9 +12,14 @@ namespace pd
 {
 
 /** 박자표 고르기 메뉴 (LCD·설정에서). */
-inline void showTimeSignatureMenu (Session& session, juce::Component& target, std::function<void()> after = {})
+inline void showTimeSignatureMenu (Session& session, juce::Component& target, std::function<void()> after = {}, std::function<void()> openTempoTrack = {})
 {
     juce::PopupMenu m;
+    if (openTempoTrack)
+    {
+        m.addItem (juce::String::fromUTF8 ("템포 변화 · 조 (") + session.keyName() + ")…", openTempoTrack);
+        m.addSeparator();
+    }
     m.addSectionHeader (juce::String::fromUTF8 ("박자표"));
     const std::pair<int, int> sigs[] = { { 2, 4 }, { 3, 4 }, { 4, 4 }, { 5, 4 }, { 6, 4 }, { 7, 4 }, { 3, 8 }, { 5, 8 }, { 6, 8 }, { 7, 8 }, { 9, 8 }, { 12, 8 } };
     for (auto [n, d] : sigs)
@@ -55,13 +60,14 @@ public:
         sig_.setColour (juce::TextButton::textColourOffId, theme::lcdText);
         sig_.setWantsKeyboardFocus (false);
         sig_.setTooltip (juce::String::fromUTF8 ("박자표"));
-        sig_.onClick = [this] { showTimeSignatureMenu (session_, sig_, [this] { refresh(); }); };
+        sig_.onClick = [this] { showTimeSignatureMenu (session_, sig_, [this] { refresh(); }, onTempoTrack); };
     }
 
     void refresh()
     {
+        // 템포 변화가 있는 곡은 지금 위치의 템포를 보여 준다 (끌어서 바꾸는 것은 곡 처음 템포)
         if (! bpm_.isMouseButtonDown())
-            bpm_.setValue (session_.bpm(), juce::dontSendNotification);
+            bpm_.setValue (session_.bpmAt (session_.positionBeats()), juce::dontSendNotification);
 
         const auto sigText = juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator());
         if (sig_.getButtonText() != sigText)
@@ -113,6 +119,8 @@ public:
         }
     }
 
+    /** 박자표 메뉴의 "템포 변화 · 조"를 누르면. */
+    std::function<void()> onTempoTrack;
     juce::Slider& bpmSlider() { return bpm_; }
     juce::TextButton& signatureButton() { return sig_; }
     const juce::String& positionShown() const { return position_; }
@@ -135,6 +143,7 @@ public:
         for (auto* b : allButtons())
             addAndMakeVisible (b);
         addAndMakeVisible (lcd_);
+        lcd_.onTempoTrack = [this] { target_.perform (Action::showTempoTrack); };
 
         connect (menu_, Action::showProjects);
         connect (title_, Action::showProjects);

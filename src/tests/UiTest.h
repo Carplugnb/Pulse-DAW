@@ -2,6 +2,7 @@
 
 #include "TestUtils.h"
 #include "../ui/MainComponent.h"
+#include "../ui/TempoSheet.h"
 #include "../ui/SettingsSheet.h"
 #include "../engine/Articulations.h"
 #include "../plugins/orchestra/OrchestraProcessor.h"
@@ -212,6 +213,29 @@ inline int runUiTest (const juce::File& outDir)
             juce::PopupMenu::dismissAllActiveMenus();
             pump (300);
             check (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "menus close again");
+
+            // 템포 · 조 시트: 재생 위치에 템포 변화를 넣고, BPM을 고치고, 지운다
+            {
+                TempoPage page (session);
+                page.setSize (520, 400);
+                session.seek (16.0);
+                page.addButton().triggerClick();
+                pump (60);
+                check (page.rowCountForTest() == 2 && session.tempoPoints().size() == 2 && std::abs (session.tempoPoints()[1].beat - 16.0) < 1.0e-6,
+                       "tempo sheet: add a change at the playhead bar");
+                page.bpmStepperForTest (1).setValue (90, juce::sendNotification);
+                check (std::abs (session.bpmAt (20.0) - 90.0) < 1.0e-6 && std::abs (session.bpmAt (4.0) - session.bpm()) < 1.0e-6,
+                       "its BPM applies from that bar only");
+                main->perform (Action::showTempoTrack);
+                pump (120);
+                snapshot ("05-tempo-sheet");
+                main->showOverlay (nullptr);
+                pump (120);
+                page.removeButtonForTest (1).triggerClick();
+                pump (80);
+                check (page.rowCountForTest() == 1 && session.tempoPoints().size() == 1, "and it can be removed again");
+                session.seek (0.0);
+            }
 
             // 트랙 헤더를 길게 눌러 집어 든 뒤 끌면 순서가 바뀐다 (되돌리기 한 번)
             {

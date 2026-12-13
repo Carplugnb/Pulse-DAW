@@ -2496,6 +2496,102 @@ double Session::bpm() const
     return edit_->tempoSequence.getTempo (0)->getBpm();
 }
 
+std::vector<Session::TempoPoint> Session::tempoPoints() const
+{
+    std::vector<TempoPoint> out;
+    auto& ts = edit_->tempoSequence;
+    for (int i = 0; i < ts.getNumTempos(); ++i)
+        out.push_back ({ ts.getTempo (i)->getStartBeat().inBeats(), ts.getTempo (i)->getBpm() });
+    return out;
+}
+
+double Session::bpmAt (double beat) const
+{
+    return edit_->tempoSequence.getTempoAt (te::BeatPosition::fromBeats (juce::jmax (0.0, beat))).getBpm();
+}
+
+/** 템포 구조를 바꾸는 동안 리전·루프·재생 위치가 박 자리를 지키게 한다. */
+template <typename Fn>
+static void changeTempoMap (Session& s, te::Edit& edit, Fn&& fn)
+{
+    const auto loopStart = s.loopStartBeat(), loopEnd = s.loopEndBeat(), pos = s.positionBeats();
+    te::EditTimecodeRemapperSnapshot snapshot;
+    snapshot.savePreChangeState (edit);
+    fn();
+    snapshot.remapEdit (edit);
+    edit.getTransport().setLoopRange ({ te::TimePosition::fromSeconds (s.beatsToSeconds (loopStart)),
+                                        te::TimePosition::fromSeconds (s.beatsToSeconds (loopEnd)) });
+    if (! s.isPlaying())
+        s.seek (pos);
+}
+
+int Session::addTempoPoint (double beat, double newBpm)
+{
+    beat = juce::jmax (0.0, floorToBar (beat + beatsPerBar() * 0.5));
+    newBpm = juce::jlimit (20.0, 400.0, newBpm);
+    auto& ts = edit_->tempoSequence;
+    for (int i = 0; i < ts.getNumTempos(); ++i)
+        if (std::abs (ts.getTempo (i)->getStartBeat().inBeats() - beat) < 1.0e-6)
+        {
+            setTempoPoint (i, beat, newBpm);
+            return i;
+        }
+
+    newTransaction ("Add tempo change");
+    changeTempoMap (*this, *edit_, [&] { ts.insertTempo (te::BeatPosition::fromBeats (beat), newBpm, 1.0f); });
+    for (int i = 0; i < ts.getNumTempos(); ++i)
+        if (std::abs (ts.getTempo (i)->getStartBeat().inBeats() - beat) < 1.0e-6)
+            return i;
+    return -1;
+}
+
+void Session::setTempoPoint (int index, double beat, double newBpm)
+{
+    auto& ts = edit_->tempoSequence;
+    if (! juce::isPositiveAndBelow (index, ts.getNumTempos()))
+        return;
+    newBpm = juce::jlimit (20.0, 400.0, newBpm);
+    if (index == 0)
+    {
+        newTransaction ("Tempo");
+        setBpm (newBpm);
+        return;
+    }
+    // 앞뒤 템포 변화를 넘어가지 않게, 마디 선에 맞춰
+    const auto lo = ts.getTempo (index - 1)->getStartBeat().inBeats() + beatsPerBar();
+    const auto hi = index + 1 < ts.getNumTempos() ? ts.getTempo (index + 1)->getStartBeat().inBeats() - beatsPerBar() : 1.0e9;
+    beat = juce::jlimit (lo, juce::jmax (lo, hi), floorToBar (beat + beatsPerBar() * 0.5));
+    newTransaction ("Tempo change");
+    changeTempoMap (*this, *edit_, [&] { ts.getTempo (index)->set (te::BeatPosition::fromBeats (beat), newBpm, 1.0f, false); });
+}
+
+void Session::removeTempoPoint (int index)
+{
+    auto& ts = edit_->tempoSequence;
+    if (index <= 0 || index >= ts.getNumTempos())
+        return;
+    newTransaction ("Remove tempo change");
+    changeTempoMap (*this, *edit_, [&] { ts.removeTempo (index, false); });
+}
+
+static const juce::Identifier keyRootId { "pdKeyRoot" }, keyMinorId { "pdKeyMinor" };
+
+void Session::setKey (int root, bool minor)
+{
+    newTransaction ("Key");
+    edit_->state.setProperty (keyRootId, juce::jlimit (0, 11, root), &undoManager());
+    edit_->state.setProperty (keyMinorId, minor, &undoManager());
+}
+
+int Session::keyRoot() const { return juce::jlimit (0, 11, (int) edit_->state.getProperty (keyRootId, 0)); }
+bool Session::keyIsMinor() const { return (bool) edit_->state.getProperty (keyMinorId, false); }
+
+juce::String Session::keyName() const
+{
+    static const char* const names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+    return juce::String (names[keyRoot()]) + (keyIsMinor() ? "m" : "");
+}
+
 bool Session::loopEnabled() const
 {
     return edit_->getTransport().looping.get();

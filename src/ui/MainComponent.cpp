@@ -1,3 +1,4 @@
+#include "TempoSheet.h"
 #include "../engine/PerfLog.h"
 #if defined (__ANDROID__)
  #include <sys/resource.h>
@@ -332,6 +333,10 @@ bool MainComponent::perform (Action action)
             showProjects();
             return true;
 
+        case Action::showTempoTrack:
+            showTempoTrack();
+            return true;
+
         case Action::undo:
         case Action::redo:
         {
@@ -420,6 +425,11 @@ void MainComponent::report (bool ok, const juce::String& message)
     tracks_.repaint();
     if (! ok)
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Pulse", message);
+}
+
+void MainComponent::showTempoTrack()
+{
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("템포 · 조"), std::make_unique<TempoPage> (session_)));
 }
 
 void MainComponent::showSettingsMenu()

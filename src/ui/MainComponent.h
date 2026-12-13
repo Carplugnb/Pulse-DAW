@@ -89,6 +89,8 @@ public:
 
     /** 프로젝트 시트 (목록·새로·열기·저장·가져오기·내보내기). */
     void showProjects();
+    /** 템포 변화 목록과 프로젝트 조 (글로벌 트랙). */
+    void showTempoTrack();
     /** 플러그인 추가 시트 (파일을 앱 안으로 받기). */
     void showPluginImport();
     /** PC 브리지 (iLok 등 PC에서 돌리기) */
