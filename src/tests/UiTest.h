@@ -2,6 +2,7 @@
 
 #include "TestUtils.h"
 #include "../ui/MainComponent.h"
+#include "../ui/ChordSheet.h"
 #include "../ui/TempoSheet.h"
 #include "../ui/SettingsSheet.h"
 #include "../engine/Articulations.h"
@@ -3220,6 +3221,85 @@ inline int runUiTest (const juce::File& outDir)
         pump (200);
         check (! area.liveLoopsShown() && ! ll.isVisible() && main->arrange().isVisible() && ! settings::flag ("liveLoops") && area.splitButton().isVisible(),
                "and the same button goes back to the tracks view");
+    }
+
+    //==========================================================================
+    // 코드 트랙: 눈금자 아래 줄. 빈 곳 톡 = 코드 고르기 시트, 코드 끌기 = 옮기기, 코드 톡 = 바꾸기·지우기
+    {
+        auto& arr = main->arrange();
+        session.clearChords (0.0, 1.0e9);
+        const auto top = arr.trackTopForTest (0);
+        session.setChordTrackShown (true);
+        pump (60);
+        const auto laneH = arr.trackTopForTest (0) - top;
+        check (arr.chordLaneVisible() && laneH >= 26.0f && arr.rulerHeightForTest() >= 30.0f,
+               "the chord track shows as a lane under the ruler (" + juce::String (laneH, 0) + " px) and the tracks move down");
+
+        tap (arr.pointer(), arr.chordLanePointFor (4.3), K::touch);
+        pump (120);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        auto* page = sheet != nullptr ? dynamic_cast<ChordPage*> (sheet->content()) : nullptr;
+        if (check (page != nullptr, "tapping the empty lane opens the chord picker"))
+        {
+            page->rootButton (9).triggerClick();
+            page->kindButton (chords::Quality::min7).triggerClick();
+            page->bassButton (7).triggerClick();
+            pump (40);
+            const auto events = session.chordEvents();
+            check (events.size() == 1 && std::abs (events[0].beat - 4.0) < 1.0e-6 && session.chordName (events[0].chord) == "Am7/G"
+                       && page->soundingNotesForTest() >= 4,
+                   "picking the root, kind and bass writes the chord at once and plays it (" + (events.empty() ? juce::String ("-") : session.chordName (events[0].chord)) + ")");
+            page->rootBassButton().triggerClick();
+            pump (20);
+            snapshot ("chord-picker");
+            page->doneButton().triggerClick();
+            pump (400);
+            check (main->overlay() == nullptr && session.chordEvents().size() == 1 && session.chordName (session.chordEvents()[0].chord) == "Am7", "done closes the picker");
+            main->perform (Action::undo);
+            check (session.chordEvents().empty(), "one undo takes back everything picked in that sheet");
+            main->perform (Action::redo);
+        }
+
+        session.setChord (0.0, *chords::parse ("C"));
+        session.setChord (8.0, *chords::parse ("F"));
+        pump (40);
+        snapshot ("chord-track");
+
+        // 끌어서 옮기기
+        dragPath (arr.pointer(), arr.chordLanePointFor (4.5), arr.chordLanePointFor (12.5), K::touch);
+        pump (30);
+        auto events = session.chordEvents();
+        check (events.size() == 3 && std::abs (events[2].beat - 12.0) < 1.0e-6 && session.chordName (events[2].chord) == "Am7"
+                   && session.chordName (events[1].chord) == "F",
+               "dragging a chord moves it along the bars");
+        main->perform (Action::undo);
+
+        // 코드를 톡 = 바꾸기 시트 (지우기 단추가 있다)
+        tap (arr.pointer(), arr.chordLanePointFor (0.5), K::touch);
+        pump (120);
+        sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        page = sheet != nullptr ? dynamic_cast<ChordPage*> (sheet->content()) : nullptr;
+        if (check (page != nullptr && page->removeButton().isVisible() && page->chord() == *chords::parse ("C"), "tapping a chord opens it for changes"))
+        {
+            page->removeButton().triggerClick();
+            pump (400);
+            check (main->overlay() == nullptr && session.chordEvents().size() == 2 && session.chordIndexAt (0.5) == -1, "and it can be deleted there");
+            main->perform (Action::undo);
+        }
+
+        // 길게 누르면 코드 트랙 메뉴
+        const auto menus = arr.menusRequestedForTest();
+        arr.pointer().down (0, ev (arr.chordLanePointFor (8.5), K::mouse, 1, juce::ModifierKeys (juce::ModifierKeys::popupMenuClickModifier)));
+        arr.pointer().up (0, ev (arr.chordLanePointFor (8.5), K::mouse, 1, juce::ModifierKeys (juce::ModifierKeys::popupMenuClickModifier)));
+        pump (60);
+        check (arr.menusRequestedForTest() == menus + 1, "a long press on the lane opens the chord track menu");
+        juce::PopupMenu::dismissAllActiveMenus();
+        pump (60);
+
+        session.clearChords (0.0, 1.0e9);
+        session.setChordTrackShown (false);
+        pump (60);
+        check (! arr.chordLaneVisible() && std::abs (arr.trackTopForTest (0) - top) < 0.5f, "hiding the chord track gives the space back");
     }
 
     // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다

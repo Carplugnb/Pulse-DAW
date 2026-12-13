@@ -1,4 +1,5 @@
 #include "TempoSheet.h"
+#include "ChordSheet.h"
 #include "TunerSheet.h"
 #include "../engine/PerfLog.h"
 #if defined (__ANDROID__)
@@ -52,6 +53,7 @@ MainComponent::MainComponent (Session& s)
 
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
     tracks_.liveLoops().onOpenEditor = [this] { showPanel (Panel::editor); };
+    tracks_.arrange().onEditChord = [this] (double beat, int index) { showChordSheet (beat, index); };
     tracks_.arrange().onShowTuner = [this] { perform (Action::showTuner); };
     browser_.onEffectAdded = [this] { showPanel (Panel::plugins); };
     plugins_.onBrowseEffects = [this]
@@ -452,6 +454,14 @@ void MainComponent::report (bool ok, const juce::String& message)
 void MainComponent::showTempoTrack()
 {
     showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("템포 · 박자 · 조"), std::make_unique<TempoPage> (session_)));
+}
+
+void MainComponent::showChordSheet (double beat, int index)
+{
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("코드"), nullptr);
+    auto* raw = sheet.get();
+    sheet->setContent (std::make_unique<ChordPage> (session_, beat, index, [raw] { raw->close(); }));
+    showOverlay (std::move (sheet));
 }
 
 void MainComponent::showSettingsMenu()

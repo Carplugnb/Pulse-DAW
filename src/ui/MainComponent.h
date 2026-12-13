@@ -91,6 +91,8 @@ public:
     void showProjects();
     /** 템포 변화 목록과 프로젝트 조 (글로벌 트랙). */
     void showTempoTrack();
+    /** 코드 트랙의 코드 고르기 시트 (index -1 = 그 박에 새 코드). */
+    void showChordSheet (double beat, int index);
     /** 플러그인 추가 시트 (파일을 앱 안으로 받기). */
     void showPluginImport();
     /** PC 브리지 (iLok 등 PC에서 돌리기) */

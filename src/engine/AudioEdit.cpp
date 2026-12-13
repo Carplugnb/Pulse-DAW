@@ -125,21 +125,16 @@ void Session::setClipFollowsTempo (te::AudioClipBase& clip, bool follow)
 }
 
 //==============================================================================
-te::WaveAudioClip* Session::bounceInPlace (te::Clip& clip)
+juce::File Session::renderClipToTempFile (te::Clip& clip, bool usePlugins, double tailSeconds)
 {
-    lastImportError_.clear();
     auto* track = dynamic_cast<te::AudioTrack*> (clip.getTrack());
-    if (track == nullptr || isStack (*track))
-        return nullptr;
-    if (isPlaying())
-        togglePlay();
-
+    const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pulse-render-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()) + ".wav");
+    if (track == nullptr || clip.getClipSlot() != nullptr)
+        return temp;
     const auto startBeat = clipStartBeat (clip), lengthBeats = clipLengthBeats (clip);
-    const auto clipId = clip.itemID;
-    const auto trackId = track->itemID;
     const auto stack = stackOf (*track);
 
-    // 렌더하는 동안만 (되돌리기 기록 없이): 이 트랙을 마스터로 바로 내보내고(묶음 효과는 새 트랙이 다시 거친다), 뮤트·솔로를 푼다
+    // 렌더하는 동안만 (되돌리기 기록 없이): 이 트랙을 마스터로 바로 내보내고(묶음 효과는 따로), 뮤트·솔로를 푼다
     auto device = track->state.getChildWithName (te::IDs::OUTPUTDEVICES).getChildWithName (te::IDs::DEVICE);
     const auto oldOutput = device.isValid() ? device[te::IDs::name].toString() : juce::String();
     if (stack != nullptr && device.isValid())
@@ -154,8 +149,6 @@ te::WaveAudioClip* Session::bounceInPlace (te::Clip& clip)
             t->state.setProperty (te::IDs::solo, false, nullptr);
         }
 
-    // 리전 하나만, 이 트랙의 악기·이펙트·볼륨을 거쳐서. 악기 소리가 끝까지 울리게 2초를 더 받아 둔다 (리전 길이는 그대로)
-    const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pulse-bounce-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()) + ".wav");
     {
         te::Renderer::Parameters r (*edit_);
         r.destFile = temp;
@@ -164,15 +157,15 @@ te::WaveAudioClip* Session::bounceInPlace (te::Clip& clip)
         const auto deviceRate = engine_.getDeviceManager().getSampleRate();
         r.sampleRateForAudio = deviceRate > 7000.0 ? deviceRate : 44100.0;
         r.blockSizeForAudio = 512;
-        r.time = { te::TimePosition::fromSeconds (beatsToSeconds (startBeat)), te::TimePosition::fromSeconds (beatsToSeconds (startBeat + lengthBeats) + 2.0) };
+        r.time = { te::TimePosition::fromSeconds (beatsToSeconds (startBeat)), te::TimePosition::fromSeconds (beatsToSeconds (startBeat + lengthBeats) + tailSeconds) };
         r.tracksToDo.setBit (te::getAllTracks (*edit_).indexOf (track));
         r.allowedClips.add (&clip);
-        r.usePlugins = true;
+        r.usePlugins = usePlugins;
         r.useMasterPlugins = false;
         r.checkNodesForAudio = false;
         temp.deleteFile();
         ScopedArrangementOnly arrangementOnly (*edit_);
-        te::Renderer::renderToFile ("Bounce", r);
+        te::Renderer::renderToFile ("Render", r);
     }
 
     for (auto& [t, on] : soloed)
@@ -181,6 +174,25 @@ te::WaveAudioClip* Session::bounceInPlace (te::Clip& clip)
     if (stack != nullptr && device.isValid())
         device.setProperty (te::IDs::name, oldOutput, nullptr);
     edit_->restartPlayback();
+    return temp;
+}
+
+te::WaveAudioClip* Session::bounceInPlace (te::Clip& clip)
+{
+    lastImportError_.clear();
+    auto* track = dynamic_cast<te::AudioTrack*> (clip.getTrack());
+    if (track == nullptr || isStack (*track))
+        return nullptr;
+    if (isPlaying())
+        togglePlay();
+
+    const auto startBeat = clipStartBeat (clip), lengthBeats = clipLengthBeats (clip);
+    const auto clipId = clip.itemID;
+    const auto trackId = track->itemID;
+    const auto stack = stackOf (*track);
+
+    // 리전 하나만, 이 트랙의 악기·이펙트·볼륨을 거쳐서. 악기 소리가 끝까지 울리게 2초를 더 받아 둔다 (리전 길이는 그대로)
+    const auto temp = renderClipToTempFile (clip, true, 2.0);
 
     if (! temp.existsAsFile() || temp.getSize() < 100)
     {

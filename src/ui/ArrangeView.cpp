@@ -904,9 +904,21 @@ void ArrangeView::resized()
     // 사용자가 핀치로 바꾸기 전에는 화면 밀도에 맞춘 기본 높이 (큰 화면은 트랙이 더 많이 보이게)
     if (! trackHeightChosen_)
         trackHeight_ = theme::density::pick (76.0, 64.0);
-    rulerHeight = theme::density::pick (44.0f, 36.0f);
+    rulerBand_ = theme::density::pick (44.0f, 36.0f);
+    rulerHeight = rulerBand_ + chordLaneHeightNow();
     clampView();
     layoutHeaders();
+}
+
+void ArrangeView::syncChordLane()
+{
+    const auto wanted = rulerBand_ + chordLaneHeightNow();
+    if (std::abs (wanted - rulerHeight) < 0.5f)
+        return;
+    rulerHeight = wanted;
+    clampView();
+    layoutHeaders();
+    repaint();
 }
 
 void ArrangeView::clampView()
@@ -1087,15 +1099,27 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
 
     if (ev.pos.x < lanesLeft())
     {
-        // 왼쪽 위 칸을 톡 = 트랙 헤더 접기 ↔ 펴기
+        // 왼쪽 위 칸을 톡 = 트랙 헤더 접기 ↔ 펴기, 코드 트랙 머리 칸 = 코드 트랙 메뉴
         if (cornerArea().contains (ev.pos))
             setHeadersFolded (! headersFolded_);
+        else if (chordLaneVisible() && chordHeaderArea().contains (ev.pos))
+        {
+            drag_ = Drag::done;
+            showChordLaneMenu (-1, session_.floorToBar (juce::jmax (0.0, session_.positionBeats())), ev.pos);
+        }
+        return;
+    }
+
+    // 코드 트랙 줄: 코드를 끌면 옮기고, 톡 = 고치기 (빈 곳 = 새 코드)
+    if (chordLaneVisible() && ev.pos.y >= rulerBand_ && ev.pos.y < rulerHeight)
+    {
+        chordLaneDown (ev);
         return;
     }
 
     // 눈금자 (Logic iPad처럼): 아래쪽 줄·재생헤드 근처 = 재생헤드 잡고 끌기, 위쪽 노란 띠 줄 = 사이클 구간 끌기,
     //   톡 = 거기로 이동(뗄 때), 두 번 톡 = 거기서 재생 / 정지
-    if (ev.pos.y < rulerHeight)
+    if (ev.pos.y < rulerBand_)
     {
         // 마커 깃발을 톡 = 그 자리로
         if (const auto marker = markerAt (ev.pos, ev.kind); marker >= 0 && ev.clicks < 2)
@@ -1121,7 +1145,7 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
             return;
         }
 
-        const auto loopRow = ev.pos.y < rulerHeight * 0.42f;
+        const auto loopRow = ev.pos.y < rulerBand_ * 0.42f;
         if (nearHead || ! loopRow)
         {
             drag_ = Drag::playhead;
@@ -1276,6 +1300,21 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
             repaint();
             break;
 
+        case Drag::chord:
+            if (moved_)
+            {
+                // 격자에 맞춰 옮긴다 (잡은 자리와 코드 처음 사이를 지킨다)
+                const auto wanted = juce::jmax (0.0, xToBeat (ev.pos.x) - chordGrabOffset_);
+                const auto snapped = juce::jmax (0.0, std::round (wanted / grid) * grid);
+                if (std::abs (snapped - chordDragBeat_) > 1.0e-9)
+                {
+                    chordDragBeat_ = snapped;
+                    haptics::tick();
+                }
+                repaint();
+            }
+            break;
+
         case Drag::marquee:
             marquee_ = juce::Rectangle<float> (downEvent_.pos, ev.pos);
             selectInMarquee();
@@ -1391,6 +1430,22 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
 
     switch (drag_)
     {
+        case Drag::chord:
+        {
+            const auto index = chordDragIndex_;
+            chordDragIndex_ = -1;
+            if (moved_ && index >= 0)
+                session_.moveChord (index, chordDragBeat_);
+            else if (! moved_ && onEditChord)
+            {
+                const auto events = session_.chordEvents();
+                const auto beat = index >= 0 && index < (int) events.size() ? events[(size_t) index].beat
+                                                                             : juce::jmax (0.0, std::floor (xToBeat (ev.pos.x) / snapGrid()) * snapGrid());
+                onEditChord (beat, index);
+            }
+            break;
+        }
+
         case Drag::ruler:
         {
             const auto a = xToBeat (downEvent_.pos.x);
@@ -1501,6 +1556,7 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
 
 void ArrangeView::pointerCancel()
 {
+    chordDragIndex_ = -1;
     drag_ = Drag::none;
     dragClipId_ = {};
     originals_.clear();
@@ -1629,8 +1685,21 @@ juce::PopupMenu colourMenu (juce::Colour current, bool allowFollow, std::functio
 
 void ArrangeView::contextRequested (const PointerEvent& ev)
 {
+    // 코드 트랙 줄을 길게: 코드 메뉴
+    if (chordLaneVisible() && ev.pos.y >= rulerBand_ && ev.pos.y < rulerHeight)
+    {
+        ++menusRequested_;
+        chordDragIndex_ = -1;
+        drag_ = Drag::done;
+        const auto index = ev.pos.x >= lanesLeft() ? chordAt (ev.pos) : -1;
+        const auto events = session_.chordEvents();
+        const auto beat = index >= 0 ? events[(size_t) index].beat : juce::jmax (0.0, std::floor (xToBeat (ev.pos.x) / snapGrid()) * snapGrid());
+        showChordLaneMenu (index, ev.pos.x >= lanesLeft() ? beat : session_.floorToBar (juce::jmax (0.0, session_.positionBeats())), ev.pos);
+        return;
+    }
+
     // 눈금자를 길게: 마커 (있는 마커 위면 그 마커의 메뉴, 빈 곳이면 새 마커)
-    if (ev.pos.y < rulerHeight && ev.pos.x >= lanesLeft())
+    if (ev.pos.y < rulerBand_ && ev.pos.x >= lanesLeft())
     {
         ++menusRequested_;
         showMarkerMenu (markerAt (ev.pos, ev.kind), ev.pos);
@@ -1763,6 +1832,19 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
             if (! session_.isStack (*hit.track))
                 m.addSubMenu (u8 ("Live Loops 칸에 넣기"), cells);
         }
+        // Chord ID: 리전의 코드를 찾아 코드 트랙에 적는다
+        if (! session_.isStack (*hit.track))
+            m.addItem (u8 ("코드 찾기 (코드 트랙에 적기)"), [this, id]
+            {
+                if (auto* c = te::findClipForID (session_.edit(), id))
+                {
+                    const auto found = session_.detectChords (*c);
+                    if (session_.onAudioNotice)
+                        session_.onAudioNotice (found > 0 ? u8 ("코드 ") + juce::String (found) + u8 ("개를 코드 트랙에 적었어요")
+                                                          : u8 ("이 리전에서는 코드를 찾지 못했어요"));
+                }
+                repaint();
+            });
         // 그 자리에서 오디오로: 악기·이펙트까지 소리 그대로 오디오 리전으로 (CPU 를 아끼거나 오디오로 더 다듬을 때)
         if (! session_.isStack (*hit.track))
             m.addItem (u8 ("그 자리에서 오디오로 (바운스)"), [this, id]
@@ -1836,7 +1918,7 @@ juce::Rectangle<float> ArrangeView::markerBounds (int index) const
     const auto& m = all[(size_t) index];
     const auto w = juce::jlimit (34.0f, 120.0f, juce::GlyphArrangement::getStringWidth (theme::small (10.5f, true), m.name) + 14.0f);
     // 눈금자의 위쪽 줄 (사이클 띠 자리) 에 깃발처럼 붙는다
-    return { beatToX (m.beat), 1.0f, w, juce::jmax (12.0f, rulerHeight * 0.42f - 2.0f) };
+    return { beatToX (m.beat), 1.0f, w, juce::jmax (12.0f, rulerBand_ * 0.42f - 2.0f) };
 }
 
 int ArrangeView::markerAt (juce::Point<float> p, PointerKind kind) const
@@ -1866,6 +1948,158 @@ void ArrangeView::promptMarkerName (int index)
             repaint();
         }
     }), true);
+}
+
+//==============================================================================
+// 코드 트랙 줄
+
+juce::Rectangle<float> ArrangeView::chordBounds (int index) const
+{
+    const auto events = session_.chordEvents();
+    if (! chordLaneVisible() || ! juce::isPositiveAndBelow (index, (int) events.size()))
+        return {};
+    const auto x0 = beatToX (events[(size_t) index].beat), x1 = beatToX (session_.chordEndBeat (index));
+    return { x0, rulerBand_ + 3.0f, juce::jmax (22.0f, x1 - x0), rulerHeight - rulerBand_ - 7.0f };
+}
+
+int ArrangeView::chordAt (juce::Point<float> p) const
+{
+    const auto count = (int) session_.chordEvents().size();
+    for (int i = count; --i >= 0;)
+        if (chordBounds (i).withY (rulerBand_).withHeight (rulerHeight - rulerBand_).contains (p))
+            return i;
+    return -1;
+}
+
+void ArrangeView::chordLaneDown (const PointerEvent& ev)
+{
+    drag_ = Drag::chord;
+    chordDragIndex_ = chordAt (ev.pos);
+    if (chordDragIndex_ >= 0)
+    {
+        const auto beat = session_.chordEvents()[(size_t) chordDragIndex_].beat;
+        chordGrabOffset_ = xToBeat (ev.pos.x) - beat;
+        chordDragBeat_ = beat;
+    }
+}
+
+void ArrangeView::paintChordLane (juce::Graphics& g)
+{
+    const auto left = lanesLeft(), w = (float) getWidth();
+    const auto lane = juce::Rectangle<float> (left, rulerBand_, w - left, rulerHeight - rulerBand_);
+    g.setColour (theme::background.interpolatedWith (theme::surface, 0.55f));
+    g.fillRect (lane);
+
+    juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (lane.toNearestInt());
+    const auto events = session_.chordEvents();
+    const auto playing = session_.chordIndexAt (session_.positionBeats());
+    const auto font = theme::font (13.0f, true);
+    const auto draw = [&] (juce::Rectangle<float> b, const juce::String& name, bool current, float alpha)
+    {
+        g.setColour ((current ? theme::primary : theme::raisedHi).withAlpha (alpha));
+        g.fillRoundedRectangle (b.reduced (1.0f, 0.0f), 6.0f);
+        g.setColour ((current ? theme::onPrimary : theme::text).withAlpha (alpha));
+        g.setFont (font);
+        g.drawText (name, b.reduced (8.0f, 0.0f), juce::Justification::centredLeft, true);
+    };
+    const auto dragging = drag_ == Drag::chord && moved_ && juce::isPositiveAndBelow (chordDragIndex_, (int) events.size());
+    for (int i = 0; i < (int) events.size(); ++i)
+    {
+        const auto b = chordBounds (i);
+        if (b.getRight() < left || b.getX() > w)
+            continue;
+        draw (b, session_.chordName (events[(size_t) i].chord), i == playing, dragging && i == chordDragIndex_ ? 0.3f : 1.0f);
+    }
+    if (dragging)
+    {
+        // 끄는 동안: 놓일 자리에 같은 너비로
+        const auto b = chordBounds (chordDragIndex_);
+        draw (b.withX (beatToX (chordDragBeat_)), session_.chordName (events[(size_t) chordDragIndex_].chord), true, 0.95f);
+    }
+    if (events.empty())
+    {
+        g.setColour (theme::textDim);
+        g.setFont (theme::small (12.0f));
+        g.drawText (u8 ("톡 해서 코드를 넣어요 · 리전을 길게 눌러 \"코드 찾기\"로 리전의 코드를 적어요"), lane.withTrimmedLeft (12.0f),
+                    juce::Justification::centredLeft, true);
+    }
+}
+
+void ArrangeView::showChordLaneMenu (int index, double beat, juce::Point<float> at)
+{
+    juce::PopupMenu m;
+    const auto events = session_.chordEvents();
+    if (juce::isPositiveAndBelow (index, (int) events.size()))
+    {
+        m.addSectionHeader (session_.chordName (events[(size_t) index].chord));
+        m.addItem (u8 ("바꾸기…"), [this, beat, index] { if (onEditChord) onEditChord (beat, index); });
+        m.addItem (u8 ("다음 마디에 복제"), [this, index]
+        {
+            const auto all = session_.chordEvents();
+            if (juce::isPositiveAndBelow (index, (int) all.size()))
+            {
+                const auto next = session_.barStartBeat (session_.barIndexAt (all[(size_t) index].beat) + 1);
+                session_.setChord (next, all[(size_t) index].chord);
+            }
+        });
+        m.addItem (u8 ("지우기"), [this, index] { session_.removeChord (index); });
+        m.addSeparator();
+    }
+    else
+        m.addItem (u8 ("여기에 코드 넣기…"), [this, beat] { if (onEditChord) onEditChord (beat, -1); });
+
+    // 자주 쓰는 코드 진행 (프로젝트 조로, 이 마디부터 마디마다)
+    {
+        juce::PopupMenu progressions;
+        const auto minor = session_.keyIsMinor();
+        const auto& all = chords::progressions (minor);
+        for (size_t i = 0; i < all.size(); ++i)
+        {
+            const auto list = chords::chordsOf (all[i], session_.keyRoot());
+            juce::StringArray names;
+            for (const auto& c : list)
+                names.add (session_.chordName (c));
+            if (names.size() > 6)
+                names.removeRange (6, names.size()), names.add (u8 ("…"));
+            progressions.addItem (juce::String (all[i].name) + "   (" + names.joinIntoString (" ") + ")", [this, list, beat]
+            {
+                session_.addChordsPerBar (beat, list);
+            });
+        }
+        m.addSubMenu (u8 ("코드 진행 넣기 (") + session_.keyName() + u8 (", 이 마디부터)"), progressions);
+    }
+
+    // 코드를 따라 연주하는 새 트랙 (Session Player 처럼 단순하게)
+    juce::PopupMenu players;
+    const std::tuple<Session::ChordStyle, InstrumentPreset, const char*, const char*> styles[] = {
+        { Session::ChordStyle::pad, InstrumentPreset::pad, "패드 - 코드를 길게", "코드 패드" },
+        { Session::ChordStyle::rhythm, InstrumentPreset::keys, "리듬 - 8분음표로 코드를", "코드 리듬" },
+        { Session::ChordStyle::arpeggio, InstrumentPreset::pluck, "아르페지오 - 16분음표로 한 음씩", "코드 아르페지오" },
+        { Session::ChordStyle::bass, InstrumentPreset::bass, "베이스 - 박마다 근음", "코드 베이스" },
+        { Session::ChordStyle::bassFifth, InstrumentPreset::bass, "베이스 - 근음 · 5도 · 옥타브", "코드 베이스 2" } };
+    for (const auto& [style, preset, label, trackName] : styles)
+        players.addItem (u8 (label), ! events.empty(), false, [this, style = style, preset = preset, trackName = trackName]
+        {
+            addTrackSoon (u8 (trackName), [this, style, preset, trackName]
+            {
+                session_.batch ("Chord player", [&]
+                {
+                    if (auto* t = session_.addInstrumentTrack (preset))
+                    {
+                        t->setName (u8 (trackName));
+                        session_.createClipFromChords (*t, style);
+                    }
+                });
+            });
+        });
+    m.addSubMenu (u8 ("코드를 따라 연주하는 트랙 만들기"), players, ! events.empty());
+    m.addItem (u8 ("코드 모두 지우기"), ! events.empty(), false, [this] { session_.clearChords (0.0, 1.0e9); });
+    m.addSeparator();
+    m.addItem (u8 ("코드 트랙 숨기기"), [this] { session_.setChordTrackShown (false); });
+    haptics::tick();
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
+                         .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (1, 1).withPosition (at.toInt()))));
 }
 
 void ArrangeView::showMarkerMenu (int index, juce::Point<float> at)
@@ -2207,6 +2441,11 @@ void ArrangeView::showAddTrackMenu()
                     ++editCount_;
         });
     }
+    m.addSectionHeader (u8 ("전역 트랙"));
+    m.addItem (session_.chordTrackShown() ? u8 ("코드 트랙 숨기기") : u8 ("코드 트랙 보기 - 코드 진행을 적고 따라 연주"), [this]
+    {
+        session_.setChordTrackShown (! session_.chordTrackShown());
+    });
     m.addSectionHeader (u8 ("파일에서"));
     m.addItem (u8 ("오디오 파일 가져오기…"), [this] { if (onImportAudio) onImportAudio(); });
     m.addItem (u8 ("MIDI 파일 가져오기…"), [this] { if (onImportMidi) onImportMidi(); });
@@ -2281,6 +2520,17 @@ void ArrangeView::timerCallback()
             repaint();
         else
             repaintPlayheadStrip (oldX, beatToX (pos));
+
+        // 코드 트랙: 지금 울리는 코드가 바뀌면 그 줄만 다시 (울리는 코드를 칠한다)
+        if (chordLaneVisible())
+        {
+            const auto current = session_.chordIndexAt (pos);
+            if (current != lastChordIndex_)
+            {
+                lastChordIndex_ = current;
+                repaint (juce::Rectangle<float> (0.0f, rulerBand_, (float) getWidth(), rulerHeight - rulerBand_).toNearestInt());
+            }
+        }
     }
 
     // 오토메이션을 쓰는 중이면 곡선이 자라는 것이 보이게 다시 그린다 (오토메이션 보기일 때만)
@@ -2695,11 +2945,11 @@ void ArrangeView::paint (juce::Graphics& g)
 
     // 눈금자
     g.setColour (theme::surface);
-    g.fillRect (0.0f, 0.0f, w, rulerHeight);
+    g.fillRect (0.0f, 0.0f, w, rulerBand_);
 
     {
         juce::Graphics::ScopedSaveState s (g);
-        g.reduceClipRegion (juce::Rectangle<float> (left, 0.0f, w - left, rulerHeight).toNearestInt());
+        g.reduceClipRegion (juce::Rectangle<float> (left, 0.0f, w - left, rulerBand_).toNearestInt());
 
         auto loopA = loopX1, loopB = loopX2;
         if (drag_ == Drag::ruler && moved_)
@@ -2728,8 +2978,8 @@ void ArrangeView::paint (juce::Graphics& g)
                 return;
             const auto x = beatToX (beat);
             g.setColour (theme::textDim);
-            g.fillRect (x, rulerHeight - 8.0f, 1.0f, 8.0f);
-            g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, 13.0f, 40.0f, rulerHeight - 15.0f), juce::Justification::centredLeft);
+            g.fillRect (x, rulerBand_ - 8.0f, 1.0f, 8.0f);
+            g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, 13.0f, 40.0f, rulerBand_ - 15.0f), juce::Justification::centredLeft);
         });
 
         // 박자 변화: 그 마디 선에 박자표 꼬리표. 마디 번호를 가리지 않게 번호 오른쪽에 붙인다 (템포 꼬리표는 아래 줄)
@@ -2743,7 +2993,7 @@ void ArrangeView::paint (juce::Graphics& g)
             const auto tag = juce::Rectangle<float> (x + 4.0f + numberWidth + 4.0f, 14.0f, 30.0f, 13.0f);
             g.setColour (theme::primary.withAlpha (0.95f));
             g.fillRoundedRectangle (tag, 3.0f);
-            g.fillRect (x, 2.0f, 1.5f, rulerHeight - 2.0f); // 마디 선을 눈금자 위까지 진하게
+            g.fillRect (x, 2.0f, 1.5f, rulerBand_ - 2.0f); // 마디 선을 눈금자 위까지 진하게
             g.setColour (theme::onPrimary);
             g.setFont (theme::small (9.5f, true));
             g.drawText (juce::String (segment.numerator) + "/" + juce::String (segment.denominator), tag, juce::Justification::centred, false);
@@ -2758,10 +3008,10 @@ void ArrangeView::paint (juce::Graphics& g)
                 const auto x = beatToX (tempos[i].beat);
                 if (x < left - 60.0f || x > w)
                     continue;
-                const auto tag = juce::Rectangle<float> (x, rulerHeight - 15.0f, 44.0f, 13.0f);
+                const auto tag = juce::Rectangle<float> (x, rulerBand_ - 15.0f, 44.0f, 13.0f);
                 g.setColour (theme::accent.withAlpha (0.9f));
                 g.fillRoundedRectangle (tag, 3.0f);
-                g.fillRect (x, rulerHeight - 15.0f, 1.5f, 15.0f);
+                g.fillRect (x, rulerBand_ - 15.0f, 1.5f, 15.0f);
                 g.setColour (theme::background);
                 g.setFont (theme::small (9.5f, true));
                 g.drawText (juce::String (juce::roundToInt (tempos[i].bpm)), tag, juce::Justification::centred, false);
@@ -2778,10 +3028,10 @@ void ArrangeView::paint (juce::Graphics& g)
                 if (flag.getRight() < left || flag.getX() > w)
                     continue;
                 g.setColour (markerColour.withAlpha (0.28f));
-                g.fillRect (flag.getX(), rulerHeight, 1.0f, h - rulerHeight);
+                g.fillRect (flag.getX(), rulerBand_, 1.0f, h - rulerBand_);
                 g.setColour (markerColour);
                 g.fillRoundedRectangle (flag, 3.0f);
-                g.fillRect (flag.getX(), flag.getY(), 1.5f, rulerHeight - 2.0f);
+                g.fillRect (flag.getX(), flag.getY(), 1.5f, rulerBand_ - 2.0f);
                 g.setColour (theme::background);
                 g.setFont (theme::small (10.5f, true));
                 g.drawText (all[(size_t) i].name, flag.reduced (5.0f, 0.0f), juce::Justification::centredLeft, true);
@@ -2792,25 +3042,31 @@ void ArrangeView::paint (juce::Graphics& g)
         const auto px = beatToX (session_.positionBeats());
         const auto headW = theme::density::pick (20.0f, 14.0f), headH = theme::density::pick (16.0f, 11.0f);
         juce::Path head;
-        head.startNewSubPath (px - headW * 0.5f, rulerHeight - headH - 1.0f);
-        head.lineTo (px + headW * 0.5f, rulerHeight - headH - 1.0f);
-        head.lineTo (px + headW * 0.5f, rulerHeight - headH * 0.55f);
-        head.lineTo (px, rulerHeight - 1.0f);
-        head.lineTo (px - headW * 0.5f, rulerHeight - headH * 0.55f);
+        head.startNewSubPath (px - headW * 0.5f, rulerBand_ - headH - 1.0f);
+        head.lineTo (px + headW * 0.5f, rulerBand_ - headH - 1.0f);
+        head.lineTo (px + headW * 0.5f, rulerBand_ - headH * 0.55f);
+        head.lineTo (px, rulerBand_ - 1.0f);
+        head.lineTo (px - headW * 0.5f, rulerBand_ - headH * 0.55f);
         head.closeSubPath();
         g.setColour (drag_ == Drag::playhead ? theme::primary : theme::playhead);
         g.fillPath (head);
     }
 
     g.setColour (theme::separator);
-    g.fillRect (0.0f, rulerHeight - 1.0f, w, 1.0f);
+    g.fillRect (0.0f, rulerBand_ - 1.0f, w, 1.0f);
+    if (chordLaneVisible())
+    {
+        paintChordLane (g);
+        g.setColour (theme::separator);
+        g.fillRect (0.0f, rulerHeight - 1.0f, w, 1.0f);
+    }
 
     const auto px = beatToX (session_.positionBeats());
     if (px >= left)
     {
         const auto scrub = drag_ == Drag::playhead;
         g.setColour (scrub ? theme::primary : theme::playhead);
-        g.fillRect (px - (scrub ? 1.0f : 0.5f), rulerHeight, scrub ? 2.0f : 1.0f, h - rulerHeight);
+        g.fillRect (px - (scrub ? 1.0f : 0.5f), rulerBand_, scrub ? 2.0f : 1.0f, h - rulerBand_);
         if (scrub)
         {
             // 끄는 동안 위치 (마디.박) 이름표: 손가락에 가리지 않게 헤드 옆 레인 위쪽에
@@ -2839,12 +3095,25 @@ void ArrangeView::paint (juce::Graphics& g)
 
     // 왼쪽 위 칸: 프로젝트 이름 + 헤더 접기 꺾쇠 (‹ 접기 / › 펴기)
     icons::draw (g, headersFolded_ ? icons::Kind::chevronRight : icons::Kind::chevronLeft,
-                 juce::Rectangle<float> (left - 28.0f, 0.0f, 24.0f, rulerHeight).withSizeKeepingCentre (20.0f, 20.0f), theme::textDim);
+                 juce::Rectangle<float> (left - 28.0f, 0.0f, 24.0f, rulerBand_).withSizeKeepingCentre (20.0f, 20.0f), theme::textDim);
     if (! headersFolded_)
     {
         g.setColour (theme::text);
         g.setFont (theme::font (13.0f, true));
-        g.drawText (session_.projectName(), juce::Rectangle<float> (12.0f, 0.0f, left - 44.0f, rulerHeight), juce::Justification::centredLeft, true);
+        g.drawText (session_.projectName(), juce::Rectangle<float> (12.0f, 0.0f, left - 44.0f, rulerBand_), juce::Justification::centredLeft, true);
+    }
+    if (chordLaneVisible())
+    {
+        // 코드 트랙 머리 칸: 이름과 메뉴 표시 (톡 = 코드 트랙 메뉴)
+        const auto head = chordHeaderArea();
+        g.setColour (theme::separator);
+        g.fillRect (0.0f, head.getY() - 1.0f, left, 1.0f);
+        g.setColour (theme::primary);
+        g.fillRect (head.withWidth (4.0f).reduced (0.0f, 3.0f));
+        g.setColour (theme::textDim);
+        g.setFont (theme::small (12.0f, true));
+        g.drawText (headersFolded_ ? u8 ("코드") : u8 ("코드 트랙"), head.withTrimmedLeft (12.0f).withTrimmedRight (30.0f), juce::Justification::centredLeft, true);
+        icons::draw (g, icons::Kind::more, head.withLeft (head.getRight() - 30.0f).withSizeKeepingCentre (18.0f, 18.0f), theme::textDim);
     }
 
     // 범위 선택 네모

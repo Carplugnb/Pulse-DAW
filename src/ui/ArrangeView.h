@@ -218,11 +218,17 @@ public:
     // ---- 테스트용 ----
     PointerInput& pointer() { return pointer_; }
     juce::Point<float> pointFor (double beat, int trackIndex) const;
-    juce::Point<float> rulerPointFor (double beat) const { return { beatToX (beat), rulerHeight * 0.5f }; }
+    juce::Point<float> rulerPointFor (double beat) const { return { beatToX (beat), rulerBand_ * 0.5f }; }
     /** 눈금자 아래쪽(재생헤드 줄) 점 · 위쪽(사이클 띠) 점. */
-    juce::Point<float> playheadRowPointFor (double beat) const { return { beatToX (beat), rulerHeight * 0.75f }; }
-    juce::Point<float> loopRowPointFor (double beat) const { return { beatToX (beat), rulerHeight * 0.2f }; }
-    float rulerHeightForTest() const { return rulerHeight; }
+    juce::Point<float> playheadRowPointFor (double beat) const { return { beatToX (beat), rulerBand_ * 0.75f }; }
+    juce::Point<float> loopRowPointFor (double beat) const { return { beatToX (beat), rulerBand_ * 0.2f }; }
+    float rulerHeightForTest() const { return rulerBand_; }
+    /** 코드 트랙 줄 (보일 때만 높이가 있다)의 그 박 자리 · 코드 상자. */
+    juce::Point<float> chordLanePointFor (double beat) const { return { beatToX (beat), rulerBand_ + (rulerHeight - rulerBand_) * 0.5f }; }
+    juce::Rectangle<float> chordBounds (int index) const;
+    bool chordLaneVisible() const { return rulerHeight > rulerBand_ + 1.0f; }
+    /** 코드 줄을 톡 했을 때 (index -1 = 빈 곳에 새 코드). 화면이 코드 고르기 시트를 연다. */
+    std::function<void (double beat, int index)> onEditChord;
     bool scrubbing() const { return drag_ == Drag::playhead; }
     bool marqueeActive() const { return drag_ == Drag::marquee; }
     TrackHeader* headerForTest (int index) { return headers_[index]; }
@@ -241,7 +247,7 @@ public:
     void paintOverChildren (juce::Graphics&) override;
 
 private:
-    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan, autoPoint, autoPending, fadeIn, fadeOut };
+    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan, autoPoint, autoPending, fadeIn, fadeOut, chord };
 
     struct Hit
     {
@@ -265,7 +271,7 @@ private:
 
     // Session::Listener
     void editReplaced() override;
-    void selectionChanged() override { noteSelection(); repaint(); for (auto* h : headers_) h->refresh(); }
+    void selectionChanged() override { syncChordLane(); noteSelection(); repaint(); for (auto* h : headers_) h->refresh(); }
 
     void timerCallback() override;
     /** animate: 트랙이 생기고 지워질 때 줄을 미끄러지게 (프로젝트를 바꿀 때는 아니다). */
@@ -347,7 +353,20 @@ private:
     void drawClip (juce::Graphics&, const te::Clip&, juce::Rectangle<float>, juce::Colour, bool selected) const;
 
     // 눈금자 높이: 손가락은 44, 촘촘한 화면도 36 (태블릿은 큰 화면이라 촘촘해도 손가락으로 재생헤드를 잡는다)
+    // rulerBand_ 는 눈금자 자체, rulerHeight 는 트랙 줄이 시작하는 자리 (= 눈금자 + 보이면 코드 트랙 줄)
+    float rulerBand_ = 30.0f;
     float rulerHeight = 30.0f;
+
+    // ---- 코드 트랙 줄 (눈금자 바로 아래, Logic 의 Chord Track 처럼) ----
+    float chordLaneHeightNow() const { return session_.chordTrackShown() ? theme::density::pick (34.0f, 28.0f) : 0.0f; }
+    /** 코드 트랙을 보이고 숨긴 것을 배치에 반영한다. */
+    void syncChordLane();
+    int chordAt (juce::Point<float>) const;
+    void chordLaneDown (const PointerEvent&);
+    void showChordLaneMenu (int index, double beat, juce::Point<float> at);
+    void paintChordLane (juce::Graphics&);
+    int chordDragIndex_ = -1, lastChordIndex_ = -2;
+    double chordGrabOffset_ = 0.0, chordDragBeat_ = 0.0;
     /** 재생헤드를 잡을 수 있는 거리 (손가락은 넓게). */
     static float playheadGrab (PointerKind k) { return k == PointerKind::touch ? 28.0f : 10.0f; }
     /** 재생헤드 끌기: 잡은 자리와 헤드 사이 거리 (헤드를 잡으면 튀지 않게), 지나간 마디 (진동). */
@@ -405,7 +424,9 @@ public:
     void setHeadersFolded (bool);
     bool headersFolded() const { return headersFolded_; }
     /** 왼쪽 위 칸 (프로젝트 이름 + 접기 꺾쇠). */
-    juce::Rectangle<float> cornerArea() const { return { 0.0f, 0.0f, lanesLeft(), rulerHeight }; }
+    juce::Rectangle<float> cornerArea() const { return { 0.0f, 0.0f, lanesLeft(), rulerBand_ }; }
+    /** 코드 트랙 줄의 왼쪽 머리 칸 (톡 = 코드 트랙 메뉴). */
+    juce::Rectangle<float> chordHeaderArea() const { return { 0.0f, rulerBand_, lanesLeft(), rulerHeight - rulerBand_ }; }
 private:
 
     Drag drag_ = Drag::none;

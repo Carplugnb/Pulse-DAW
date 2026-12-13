@@ -191,11 +191,287 @@ inline void selfTestLiveLoops (test::Checker& check)
         llFolder.deleteRecursively();
     }
 
+/** 코드 트랙: 코드 이름·읽기, Chord ID (MIDI·오디오), 코드 트랙 고치기·저장, 코드로 리전 만들기.
+    `PD_SELFTEST_ONLY=chords PocketDAW --selftest` 로 이것만 돌릴 수 있다. */
+inline void selfTestChords (test::Checker& check)
+{
+    using namespace chords;
+    // 이름과 읽기
+    {
+        const std::pair<const char*, bool> names[] = { { "C", false }, { "Am7", false }, { "F#m7b5", false }, { "C/G", false }, { "Bbmaj7", true },
+                                                       { "Dsus4", false }, { "Ebm", true }, { "G7sus4", false }, { "Cadd9", false }, { "Caug", false },
+                                                       { "Bdim7", false }, { "Fm6", false }, { "A9", false }, { "Dm9", false }, { "EmMaj7", false }, { "C6", false } };
+        juce::StringArray wrong;
+        for (const auto& [text, flats] : names)
+            if (const auto c = parse (text); ! c || name (*c, flats) != text)
+                wrong.add (text);
+        check (wrong.isEmpty(), "chord names read and write back the same (" + wrong.joinIntoString (" ") + ")");
+        const auto as = [] (const char* text) { const auto c = parse (text); return c ? name (*c) : juce::String ("-"); };
+        check (as ("CM7") == "Cmaj7" && as ("C-7") == "Cm7" && as ("Co7") == "Cdim7" && as ("C+") == "Caug" && as ("C/C") == "C" && as ("Dsus") == "Dsus4"
+                   && as ("H7") == "-" && as ("") == "-" && as ("C/X") == "-",
+               "other ways of writing chords are understood");
+        check (keyPrefersFlats (5, false) && keyPrefersFlats (2, true) && ! keyPrefersFlats (7, false) && ! keyPrefersFlats (9, true), "keys with flats");
+    }
+
+    // Chord ID: 음높이 무게로
+    {
+        const auto weights = [] (const std::vector<int>& pcs)
+        {
+            std::array<double, 12> w {};
+            for (auto p : pcs)
+                w[(size_t) (p % 12)] += 1.0;
+            return w;
+        };
+        const auto found = [&] (std::array<double, 12> w, int lowest)
+        {
+            const auto c = detect (w, lowest);
+            return c ? name (*c, true) : juce::String ("-");
+        };
+        juce::StringArray results;
+        const std::tuple<std::vector<int>, int, const char*> cases[] = {
+            { { 0, 4, 7 }, 0, "C" }, { { 9, 0, 4 }, 9, "Am" }, { { 9, 0, 4, 7 }, 9, "Am7" }, { { 0, 4, 7, 9 }, 0, "C6" }, { { 7, 11, 2, 5 }, 7, "G7" },
+            { { 5, 9, 0 }, 0, "F/C" }, { { 11, 2, 5, 9 }, 11, "Bm7b5" }, { { 0, 5, 7 }, 0, "Csus4" }, { { 2, 6, 9, 0 }, 2, "D7" }, { { 0, 4, 7, 11 }, -1, "Cmaj7" },
+            { { 3, 6, 9 }, 3, "Ebdim" }, { { 0, 4, 8 }, 0, "Caug" }, { { 2, 5, 9 }, -1, "Dm" } };
+        bool all = true;
+        for (const auto& [pcs, lowest, expected] : cases)
+        {
+            const auto got = found (weights (pcs), lowest);
+            results.add (got);
+            all = all && got == expected;
+        }
+        check (all, "Chord ID names chords from their notes (" + results.joinIntoString (" ") + ")");
+        auto passing = weights ({ 0, 4, 7 });
+        passing[2] = 0.15; // 지나가는 음
+        check (found (passing, 0) == "C" && found ({}, -1) == "-", "a passing note does not change the chord, and silence has none");
+    }
+
+    // 화음 소리 (성부 진행)
+    {
+        const auto c = voicing (*parse ("C"), 62);
+        const auto f = voicing (*parse ("F"), 62, { 60, 64, 67 });
+        const auto g = voicing (*parse ("G"), 62, { 60, 64, 67 });
+        const auto text = [] (const std::vector<int>& v) { juce::StringArray a; for (auto n : v) a.add (juce::String (n)); return a.joinIntoString (","); };
+        check (c.size() == 3 && std::abs ((c[0] + c[1] + c[2]) / 3.0 - 62.0) < 6.0 && f == std::vector<int> { 60, 65, 69 } && g == std::vector<int> { 59, 62, 67 },
+               "chord voicings move by the smallest steps (" + text (c) + " | " + text (f) + " | " + text (g) + ")");
+        check (bassNote (*parse ("F/C"), 36) == 36 && bassNote (*parse ("A"), 36) == 45 && voicing (*parse ("G9"), 62).size() == 4, "bass notes and four-note hands");
+    }
+
+    const auto folder = test::freshFolder ("chords");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    const auto undo = [&session] { session.undoManager().undo(); }; // 프로젝트를 새로 열면 되돌리기 기록도 새것이다
+    const auto redo = [&session] { session.undoManager().redo(); };
+
+    // 코드 트랙 고치기
+    {
+        check (! session.chordTrackShown() && session.chordEvents().empty() && session.chordIndexAt (0.0) == -1, "a new project has no chords");
+        session.setChord (0.0, *parse ("C"));
+        session.setChord (4.0, *parse ("Am"));
+        session.setChord (8.0, *parse ("F"));
+        session.setChord (12.0, *parse ("G"));
+        auto all = session.chordEvents();
+        check (all.size() == 4 && session.chordTrackShown() && session.chordIndexAt (5.0) == 1 && session.chordIndexAt (15.9) == 3 && session.chordIndexAt (16.0) == -1
+                   && std::abs (session.chordEndBeat (3) - 16.0) < 1.0e-9 && std::abs (session.chordEndBeat (0) - 4.0) < 1.0e-9,
+               "chords go on the chord track and last until the next one (the last one to the end of its bar)");
+        session.setChord (4.0, *parse ("Am7"));
+        check (session.chordEvents().size() == 4 && session.chordName (session.chordEvents()[1].chord) == "Am7", "a chord in the same place is replaced");
+        check (session.moveChord (1, 6.0) == 1 && session.chordIndexAt (5.0) == 0 && std::abs (session.chordEvents()[1].beat - 6.0) < 1.0e-9, "a chord moves");
+        undo();
+        check (std::abs (session.chordEvents()[1].beat - 4.0) < 1.0e-9, "undo moves it back");
+        session.removeChord (3);
+        check (session.chordEvents().size() == 3, "a chord is deleted");
+        undo();
+        check (session.clearChords (4.0, 12.0) == 2 && session.chordEvents().size() == 2, "chords in a range are cleared");
+        undo();
+        check (session.chordEvents().size() == 4, "and undo brings them back");
+        session.setKey (5, false); // F 장조: 내림표로
+        session.setChord (16.0, *parse ("Bb"));
+        check (session.chordName (session.chordEvents().back().chord) == "Bb", "chord names follow the project key (flats in F)");
+        undo();
+        session.setKey (0, false);
+
+        check (session.save(), "save a project with chords");
+        const auto file = session.currentFile();
+        session.newProject (false);
+        check (session.chordEvents().empty(), "(another project)");
+        if (check (session.open (file), "open it again"))
+        {
+            all = session.chordEvents();
+            check (all.size() == 4 && session.chordName (all[1].chord) == "Am7" && session.chordTrackShown(), "the chord track survives save and load");
+        }
+    }
+
+    // Chord ID: MIDI 리전에서 (마디마다, 반 마디에서 바뀌는 것도)
+    {
+        session.newProject (false);
+        session.setBpm (120.0);
+        auto* track = session.tracks()[0];
+        auto* region = dynamic_cast<te::MidiClip*> (track->getClips().getFirst());
+        if (check (region != nullptr, "(a MIDI region)"))
+        {
+            session.resizeClip (*region, 24.0);
+            auto& seq = region->getSequence();
+            const auto chordAt = [&] (double beat, double length, std::initializer_list<int> notes)
+            {
+                for (auto n : notes)
+                    seq.addNote (n, te::BeatPosition::fromBeats (beat), te::BeatDuration::fromBeats (length * 0.95), 96, 0, nullptr);
+            };
+            chordAt (0.0, 4.0, { 48, 60, 64, 67 });   // C
+            chordAt (4.0, 4.0, { 45, 57, 60, 64 });   // Am
+            chordAt (8.0, 4.0, { 48, 53, 57, 60 });   // F/C
+            chordAt (12.0, 4.0, { 43, 55, 59, 62, 65 }); // G7
+            chordAt (16.0, 2.0, { 50, 62, 65, 69 });  // Dm
+            chordAt (18.0, 2.0, { 43, 59, 62, 67 });  // G
+            seq.addNote (62, te::BeatPosition::fromBeats (1.0), te::BeatDuration::fromBeats (0.25), 70, 0, nullptr); // 지나가는 음
+            const auto count = session.detectChords (*region);
+            juce::StringArray got;
+            for (const auto& e : session.chordEvents())
+                got.add (juce::String (e.beat, 1) + ":" + session.chordName (e.chord));
+            check (count == 6 && got.joinIntoString (" ") == "0.0:C 4.0:Am 8.0:F/C 12.0:G7 16.0:Dm 18.0:G",
+                   "Chord ID writes the chords of a MIDI region onto the chord track (" + got.joinIntoString (" ") + ")");
+            undo();
+            check (session.chordEvents().empty(), "undo takes them off again");
+            redo();
+        }
+    }
+
+    // Chord ID: 오디오 리전에서 (사인파로 만든 화음)
+    {
+        const auto wav = folder.getChildFile ("chords.wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+            const auto section = [] (std::initializer_list<double> hz, double seconds)
+            {
+                juce::AudioBuffer<float> b (1, (int) (44100.0 * seconds));
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                {
+                    double v = 0.0;
+                    for (auto f : hz)
+                        v += 0.2 * std::sin (juce::MathConstants<double>::twoPi * f * i / 44100.0);
+                    b.setSample (0, i, (float) v);
+                }
+                return b;
+            };
+            if (writer != nullptr)
+            {
+                auto am = section ({ 110.0, 220.0, 261.63, 329.63 }, 4.0); // A2 A3 C4 E4: 2마디 (120 BPM)
+                auto f = section ({ 87.31, 174.61, 220.0, 261.63 }, 4.0);   // F2 F3 A3 C4
+                writer->writeFromAudioSampleBuffer (am, 0, am.getNumSamples());
+                writer->writeFromAudioSampleBuffer (f, 0, f.getNumSamples());
+            }
+        }
+        session.clearChords (0.0, 1000.0);
+        juce::FileInputStream in (wav);
+        auto* audio = in.openedOk() ? session.importAudio (in, "chords.wav", 0.0, nullptr) : nullptr;
+        if (check (audio != nullptr, "(an audio region of chords)"))
+        {
+            session.setClipFollowsTempo (*audio, false);
+            const auto count = session.detectChords (*audio);
+            juce::StringArray got;
+            for (const auto& e : session.chordEvents())
+                got.add (juce::String (e.beat, 1) + ":" + session.chordName (e.chord));
+            check (count == 2 && got.joinIntoString (" ") == "0.0:Am 8.0:F", "Chord ID hears the chords of an audio region (" + got.joinIntoString (" ") + ")");
+        }
+    }
+
+    // 코드 진행 넣기 (조에 맞춰 마디마다)
+    {
+        session.clearChords (0.0, 1000.0);
+        const auto names = [&]
+        {
+            juce::StringArray out;
+            for (const auto& e : session.chordEvents())
+                out.add (juce::String (e.beat, 0) + ":" + session.chordName (e.chord));
+            return out.joinIntoString (" ");
+        };
+        session.addChordsPerBar (1.0, chordsOf (progressions (false)[0], 0)); // C 장조, 첫 마디부터 (1박을 눌러도 그 마디)
+        const auto major = names();
+        undo();
+        session.setKey (9, true);                                            // A 단조
+        session.addChordsPerBar (8.0, chordsOf (progressions (true)[0], 9));
+        const auto minor = names();
+        undo();
+        session.setKey (0, false);
+        check (major == "0:C 4:G 8:Am 12:F" && minor == "8:Am 12:F 16:C 20:G" && session.chordEvents().empty(),
+               "progressions in the project key, one chord per bar (" + major + " | " + minor + ")");
+    }
+
+    // 코드 트랙으로 리전 만들기 (패드 · 리듬 · 아르페지오 · 베이스 · 근음-5도)
+    {
+        session.clearChords (0.0, 1000.0);
+        session.setChord (0.0, *parse ("C"));
+        session.setChord (4.0, *parse ("Am"));
+        session.setChord (8.0, *parse ("F"));
+        session.setChord (12.0, *parse ("G"));
+        auto* track = session.addInstrumentTrack (InstrumentPreset::keys);
+        const auto describe = [&] (te::MidiClip* clip)
+        {
+            if (clip == nullptr)
+                return juce::String ("none");
+            return juce::String (session.clipStartBeat (*clip), 1) + "+" + juce::String (session.clipLengthBeats (*clip), 1) + " notes "
+                   + juce::String (clip->getSequence().getNumNotes());
+        };
+        const auto chordTonesOnly = [&] (te::MidiClip& clip)
+        {
+            for (auto* n : clip.getSequence().getNotes())
+            {
+                const auto beat = session.clipStartBeat (clip) + n->getStartBeat().inBeats();
+                const auto index = session.chordIndexAt (beat);
+                if (index < 0)
+                    return false;
+                const auto pcs = pitchClasses (session.chordEvents()[(size_t) index].chord);
+                if (std::find (pcs.begin(), pcs.end(), n->getNoteNumber() % 12) == pcs.end())
+                    return false;
+            }
+            return true;
+        };
+        if (check (track != nullptr, "(a track to play the chords)"))
+        {
+            juce::StringArray made;
+            bool ok = true;
+            const std::pair<Session::ChordStyle, int> styles[] = { { Session::ChordStyle::pad, 12 }, { Session::ChordStyle::rhythm, 96 },
+                                                                   { Session::ChordStyle::arpeggio, 64 }, { Session::ChordStyle::bass, 16 },
+                                                                   { Session::ChordStyle::bassFifth, 16 } };
+            for (const auto& [style, notes] : styles)
+            {
+                auto* clip = session.createClipFromChords (*track, style);
+                made.add (describe (clip));
+                ok = ok && clip != nullptr && clip->getSequence().getNumNotes() == notes && std::abs (session.clipLengthBeats (*clip) - 16.0) < 1.0e-6
+                     && chordTonesOnly (*clip);
+                if (style == Session::ChordStyle::bass && clip != nullptr)
+                    for (auto* n : clip->getSequence().getNotes())
+                        ok = ok && n->getNoteNumber() >= 36 && n->getNoteNumber() < 48;
+                undo();
+            }
+            check (ok && track->getClips().isEmpty(), "regions that play the chord track in five styles (" + made.joinIntoString (" | ") + ")");
+
+            session.setLoopRange (4.0, 12.0);
+            session.setLoopEnabled (true);
+            auto* cycled = session.createClipFromChords (*track, Session::ChordStyle::pad);
+            check (cycled != nullptr && std::abs (session.clipStartBeat (*cycled) - 4.0) < 1.0e-6 && std::abs (session.clipLengthBeats (*cycled) - 8.0) < 1.0e-6
+                       && cycled->getSequence().getNumNotes() == 6,
+                   "with the cycle on, only the cycle range (" + describe (cycled) + ")");
+            session.setLoopEnabled (false);
+        }
+    }
+    folder.deleteRecursively();
+}
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "chords")
+    {
+        selfTestChords (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "liveloops")
     {
@@ -3827,6 +4103,10 @@ inline int runSelfTest()
     //==========================================================================
     // Live Loops (따로 연 프로젝트에서)
     selfTestLiveLoops (check);
+
+    //==========================================================================
+    // 코드 트랙 (따로 연 프로젝트에서)
+    selfTestChords (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:

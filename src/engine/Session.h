@@ -2,6 +2,7 @@
 
 #include "AudioRecorder.h"
 #include "BarMap.h"
+#include "Chords.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include "AppFolders.h"
 
@@ -278,6 +279,8 @@ public:
     /** 그 자리에서 오디오로 (Bounce in Place): 리전 하나를 그 트랙의 악기·이펙트·볼륨을 거쳐 오디오로 렌더해,
         바로 아래 새 오디오 트랙의 같은 자리에 놓고 원래 리전은 음소거한다. 실패하면 nullptr 과 lastImportError(). */
     te::WaveAudioClip* bounceInPlace (te::Clip&);
+    /** 리전 하나만 그 트랙을 거쳐(usePlugins) 임시 WAV 로 렌더한다 (뮤트·솔로·묶음 출력은 잠깐 풀었다 되돌린다). 만들지 못하면 없는 파일. */
+    juce::File renderClipToTempFile (te::Clip&, bool usePlugins, double tailSeconds);
 
     // ---- 페이드: 오디오 리전의 앞뒤를 서서히 (박 단위) ----
     double clipFadeInBeats (te::Clip&) const;
@@ -451,6 +454,13 @@ public:
 
     /** 여러 동작을 되돌리기 한 번으로 묶는다. */
     void batch (const char* name, const std::function<void()>& fn);
+    /** 이 동안의 고침은 바로 앞 되돌리기 단계에 합친다 (코드 고르기처럼 여러 번 누르는 것을 한 단계로). */
+    struct ScopedSameTransaction
+    {
+        explicit ScopedSameTransaction (Session& s) : session (s) { ++session.batchDepth_; }
+        ~ScopedSameTransaction() { --session.batchDepth_; }
+        Session& session;
+    };
     double clipStartBeat (const te::Clip&) const;
     double clipLengthBeats (const te::Clip&) const;
     /** 클립들이 끝나는 지점을 마디 단위로 올림한 값. 최소 4마디. */
@@ -527,6 +537,43 @@ public:
     juce::String positionText (double beat) const { return barMap().positionText (beat); }
     /** 시험용: 메트로놈에 지금 박자 지도를 바로 넘긴다 (평소에는 바뀔 때마다 저절로). */
     void syncMetronomeForTest() { syncMetronome(); }
+
+    //==============================================================================
+    // 코드 트랙 (Logic 의 Chord Track 처럼): 곡 위에 놓는 코드 진행. 코드는 다음 코드까지 (마지막은 그 마디 끝까지) 이어진다.
+    // 프로젝트 안에 박 자리로 적어 둔다 (템포를 바꿔도 마디를 따라간다). 고치는 것은 모두 되돌릴 수 있다.
+    struct ChordEvent { double beat = 0.0; chords::Chord chord; };
+    /** 박 순서의 코드 목록. */
+    std::vector<ChordEvent> chordEvents() const;
+    /** 그 박에 울리는 코드의 번호 (-1 = 없음). */
+    int chordIndexAt (double beat) const;
+    /** index 번째 코드가 끝나는 박 (다음 코드, 마지막은 그 코드가 든 마디의 끝). */
+    double chordEndBeat (int index) const;
+    /** 그 박에 코드를 놓는다 (같은 자리에 있으면 바꾼다). 들어간 자리의 번호. */
+    int setChord (double beat, const chords::Chord&);
+    /** 코드를 다른 박으로 옮긴다 (그 자리의 다른 코드는 덮는다). 옮긴 뒤의 번호. */
+    int moveChord (int index, double toBeat);
+    void removeChord (int index);
+    /** [from, to) 의 코드를 지운다. 지운 개수. */
+    int clearChords (double from, double to);
+    /** 코드들을 그 박이 든 마디부터 마디마다 하나씩 놓는다 (그 마디들에 있던 코드는 바꾼다). 되돌리기 한 번. 놓은 수. */
+    int addChordsPerBar (double startBeat, const std::vector<chords::Chord>&);
+    /** 코드 트랙을 화면에 보이는지 (프로젝트마다). 코드를 넣으면 저절로 보인다. */
+    bool chordTrackShown() const;
+    void setChordTrackShown (bool);
+    /** 코드 이름을 내림표로 쓸지 (프로젝트 조를 따라). */
+    bool chordsUseFlats() const;
+    juce::String chordName (const chords::Chord& c) const { return chords::name (c, chordsUseFlats()); }
+
+    /** Chord ID: 리전(MIDI 는 노트, 오디오는 소리)을 듣고 코드를 찾아 코드 트랙에 적는다 (리전 구간의 코드는 바꾼다).
+        unitBeats: 찾는 간격 (0 = 반 마디마다 보고 같으면 합친다). 찾은 코드 수. 되돌리기 한 번. */
+    int detectChords (te::Clip&, double unitBeats = 0.0);
+    /** 소리 데이터(모노)에서 음높이 무게와 가장 낮은 음을 잰다 (Chord ID 의 오디오 쪽, 시험에서도 쓴다). */
+    static std::pair<std::array<double, 12>, int> chromaOf (const float* samples, int numSamples, double sampleRate);
+
+    /** 코드 트랙으로 리전을 만드는 방식 (Session Player 처럼 단순하게). */
+    enum class ChordStyle { pad, rhythm, arpeggio, bass, bassFifth };
+    /** 코드 트랙을 따라 연주하는 MIDI 리전을 그 트랙에 만든다 (사이클이 켜져 있으면 사이클 구간, 아니면 코드 전체). */
+    te::MidiClip* createClipFromChords (te::AudioTrack&, ChordStyle);
 
     //==============================================================================
     // 메트로놈·카운트인 (기기 설정. 앱이 시작할 때 설정 파일 값으로 맞춘다)
