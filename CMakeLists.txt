@@ -58,6 +58,7 @@ target_sources(PocketDAW PRIVATE
     src/Main.cpp
     src/engine/Session.cpp
     src/engine/Interchange.cpp
+    src/engine/Stacks.cpp
     src/plugins/BuiltIns.cpp
     src/bridge/Bridge.cpp
     src/ui/ArrangeView.cpp

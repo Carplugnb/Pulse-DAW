@@ -87,6 +87,8 @@ public:
     /** 오디오 트랙의 "입력" 단추 (입력 모니터링). 좁은 헤더에서는 숨는다 (메뉴에는 늘 있다). */
     MonitorButton& monitorButton() { return monitor_; }
     void toggleInputMonitor();
+    /** 묶음 트랙의 접기 단추 (묶음 트랙이 아니면 숨어 있다). */
+    IconButton& foldButton() { return fold_; }
     /** 길게 눌러 집어 든 뒤 위아래로 끌면 트랙 순서를 바꾼다. dy: 집은 자리에서 움직인 픽셀, phase: 0 집음 · 1 끄는 중 · 2 놓음 */
     std::function<void (TrackHeader&, float dy, int phase)> onReorder;
     bool lifted() const { return lifted_; }
@@ -118,8 +120,12 @@ private:
     juce::Label name_;
     juce::TextButton mute_ { "M" }, solo_ { "S" };
     MonitorButton monitor_;
+    IconButton fold_ { "Fold stack", icons::Kind::chevronDown }; // 묶음 트랙만: 구성원 줄을 접고 편다
     juce::Slider volume_;
+    void placeTypeIcon (juce::Rectangle<int>& row);
+    static constexpr int memberIndent = 5; // 묶음에 든 트랙은 묶음 색 띠 옆에 제 색 띠가 하나 더 있어서 이만큼 들여 쓴다
     bool compact_ = false, folded_ = false, monitorSlot_ = false; // monitorSlot_: 지금 배치에 "입력" 단추 자리가 있는지
+    bool stack_ = false, member_ = false; // 묶음 트랙인지 · 묶음에 든 트랙인지 (배치가 달라진다)
     juce::Rectangle<int> typeIcon_; // 이름 앞 트랙 종류 아이콘 자리 (접힌 헤더에서는 비어 있다)
     juce::String lastState_;
 };
@@ -301,6 +307,8 @@ private:
     int autoPointAt (int trackIndex, juce::Point<float>, PointerKind) const;
     bool autoPointerDown (const PointerEvent&);
     void paintAutomation (juce::Graphics&);
+    /** 화면에 줄로 보이는 트랙 (접힌 묶음의 구성원은 빠진다). 줄 번호는 모두 이 목록의 번호다. */
+    juce::Array<te::AudioTrack*> rows() const { return session_.visibleTracks(); }
     float trackTop (int index) const { return rulerHeight + (float) (index * trackHeight_ - scrollY_); }
     int trackIndexAt (float y) const { return (int) std::floor ((y - rulerHeight + scrollY_) / trackHeight_); }
     double snapGrid() const

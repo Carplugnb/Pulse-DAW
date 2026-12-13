@@ -355,6 +355,82 @@ inline int runUiTest (const juce::File& outDir)
                 check (arrange.numHeaders() == 4, "the test track is gone again");
             }
 
+            // 트랙 스택 (묶음): 묶음 트랙 헤더의 접기 단추, 접으면 구성원 줄이 사라지고 줄 번호가 당겨진다
+            {
+                const auto before = session.tracks();
+                main->showPanel (MainComponent::Panel::none);
+                auto* stack = session.createStack ({ before[1], before[2] }, "Group");
+                pump (300);
+                const auto headerOf = [&] (te::AudioTrack* t) -> TrackHeader*
+                {
+                    for (int i = 0; i < arrange.numHeaders(); ++i)
+                        if (arrange.headerForTest (i)->track() == t)
+                            return arrange.headerForTest (i);
+                    return nullptr;
+                };
+                if (check (stack != nullptr && arrange.numHeaders() == 5 && headerOf (stack) == arrange.headerForTest (1), "a new stack shows as a row above its members"))
+                {
+                    auto* sh = headerOf (stack);
+                    auto* mh = headerOf (before[1]);
+                    check (sh->foldButton().isVisible() && sh->foldButton().getWidth() >= 30 && ! mh->foldButton().isVisible()
+                               && ! arrange.headerForTest (0)->foldButton().isVisible(),
+                           "only the stack header has the fold button (" + sh->foldButton().getBounds().toString() + ")");
+                    snapshot ("51-stack-open");
+
+                    sh->foldButton().triggerClick();
+                    pump (300);
+                    check (session.stackFolded (*stack) && arrange.numHeaders() == 3 && headerOf (before[1]) == nullptr && headerOf (before[3]) == arrange.headerForTest (2),
+                           "folding hides the member rows (" + juce::String (arrange.numHeaders()) + " rows)");
+                    snapshot ("52-stack-folded");
+                    // 줄 번호는 보이는 줄 기준: 셋째 줄을 누르면 넷째 트랙(Lead)이 골라진다
+                    tap (arrange.pointer(), arrange.pointFor (30.0, 2), K::mouse);
+                    check (session.selectedTrack() == before[3], "rows below a folded stack still map to the right track");
+                    // 묶음 줄을 두 번 눌러도 리전이 생기지 않는다
+                    tap (arrange.pointer(), arrange.pointFor (30.0, 1), K::mouse, 2);
+                    pump (60);
+                    check (stack->getClips().isEmpty() && session.selectedTrack() == stack, "double-tapping the stack row selects it but makes no region");
+
+                    headerOf (stack)->foldButton().triggerClick();
+                    pump (300);
+                    check (! session.stackFolded (*stack) && arrange.numHeaders() == 5, "unfolding brings the rows back");
+
+                    // 맨 위 트랙을 한 줄 조금 넘게 끌어 내리면 묶음 한가운데가 아니라 묶음 전체를 넘어간다
+                    auto* header = arrange.headerForTest (0);
+                    const juce::Point<float> grab (30.0f, 20.0f);
+                    const auto dy = (float) header->getHeight() * 1.2f;
+                    header->pointer().down (0, ev (grab, K::touch));
+                    pump (PointerInput::longPressMs + 150);
+                    header->pointer().drag (0, ev (grab.translated (0.0f, dy), K::touch));
+                    pump (30);
+                    header->pointer().up (0, ev (grab.translated (0.0f, dy), K::touch));
+                    pump (300);
+                    const auto now = session.tracks();
+                    check (now.size() == 5 && now[0] == stack && now[1] == before[1] && now[2] == before[2] && now[3] == before[0] && now[4] == before[3],
+                           "a track dragged onto a stack jumps over the whole stack");
+                    session.undoManager().undo();
+                    pump (300);
+                    check (session.tracks()[0] == before[0] && session.tracks()[1] == stack, "undo puts it back above the stack");
+
+                    // 구성원은 제 묶음 안에서만: 둘째 구성원을 한참 아래로 끌어도 묶음 맨 아래까지만 간다 (이미 맨 아래라 그대로)
+                    auto* last = headerOf (before[2]);
+                    last->pointer().down (0, ev (grab, K::touch));
+                    pump (PointerInput::longPressMs + 150);
+                    last->pointer().drag (0, ev (grab.translated (0.0f, dy * 2.0f), K::touch));
+                    pump (30);
+                    last->pointer().up (0, ev (grab.translated (0.0f, dy * 2.0f), K::touch));
+                    pump (300);
+                    check (session.tracks()[3] == before[2] && session.stackOf (*before[2]) == stack, "a member cannot be dragged out of its stack");
+
+                    session.dissolveStack (*stack);
+                    pump (300);
+                    check (arrange.numHeaders() == 4 && session.tracks() == before, "dissolving the stack leaves the four tracks as they were");
+                }
+                main->snackbar().setVisible (false);
+                main->showPanel (MainComponent::Panel::editor);
+                pump (250);
+                session.select (session.tracks()[0], first);
+            }
+
             // 움직임: 아래 패널과 옆 칸은 뚝 바뀌지 않고 밀려 열리고 닫힌다
             {
                 ui::animationsEnabled() = true;

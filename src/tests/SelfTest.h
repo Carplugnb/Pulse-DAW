@@ -3108,6 +3108,203 @@ inline int runSelfTest()
         check (std::abs (again.bpm() - 133.0) < 0.01, "changes are saved on exit and the last project reopens");
     }
 
+    //==========================================================================
+    // 트랙 스택 (묶음): 따로 연 프로젝트에서 (위 시험들의 되돌리기 횟수와 섞이지 않게)
+    {
+        const auto stackFolder = test::freshFolder ("stacks");
+        Session session (stackFolder, false);
+        session.newProject (true);
+        auto& um = session.undoManager();
+        double sr = 44100.0;
+        const auto all = session.tracks();
+        if (check (all.size() == 4, "demo project for the stack test"))
+        {
+            auto* a = all[0];
+            auto* b = all[1];
+            auto* c = all[2];
+            auto* d = all[3];
+            const auto order = [&]
+            {
+                juce::String text;
+                for (auto* t : session.tracks())
+                    text << (t == a ? "a" : t == b ? "b" : t == c ? "c" : t == d ? "d" : session.isStack (*t) ? "S" : "?")
+                         << (session.stackOf (*t) != nullptr ? "'" : "") << " ";
+                return text.trim();
+            };
+            session.setLoopRange (0.0, 4.0);
+            const auto level = [&] { return test::rms (test::renderToBuffer (session, sr, true)); };
+            // 신스 소리는 렌더할 때마다 몇 % 씩 달라서 넉넉히 비교한다 (팬 법칙 같은 실수는 3 dB = 30% 라 그래도 걸린다)
+            const auto near = [] (float x, float y) { return std::abs (x - y) <= juce::jmax (x, y) * 0.1f + 1.0e-5f; };
+
+            // a 와 d 는 뮤트해 두고 b + c 만으로 잰다
+            session.setMute (*a, true);
+            session.setMute (*d, true);
+            const auto bc = level();
+            check (bc > 0.005f, "the two tracks to group are audible (" + juce::String (bc, 4) + ")");
+
+            // 묶기
+            auto* stack = session.createStack ({ b, c }, "Group");
+            if (check (stack != nullptr && session.isStack (*stack) && order() == "a S b' c' d"
+                           && session.stackOf (*b) == stack && session.stackOf (*c) == stack && session.stackOf (*a) == nullptr
+                           && session.stackMembers (*stack).size() == 2
+                           && b->getOutput().getDestinationTrack() == stack && c->getOutput().getDestinationTrack() == stack
+                           && stack->getClips().isEmpty() && session.instrumentLabel (*stack) == "Stack",
+                       "create a stack: the stack track sits above its members and they play into it (" + order() + ")"))
+            {
+                const auto grouped = level();
+                check (near (grouped, bc), "grouping alone does not change the level (" + juce::String (grouped, 5) + " vs " + juce::String (bc, 5) + ")");
+                um.undo();
+                check (order() == "a b c d" && b->getOutput().getDestinationTrack() == nullptr && session.stackOf (*b) == nullptr, "one undo removes the stack (" + order() + ")");
+                um.redo();
+                stack = nullptr;
+                for (auto* t : session.tracks())
+                    if (session.isStack (*t))
+                        stack = t;
+                session.repairStackRouting();
+                check (stack != nullptr && order() == "a S b' c' d" && b->getOutput().getDestinationTrack() == stack, "redo brings it back (" + order() + ")");
+            }
+
+            if (stack != nullptr)
+            {
+                // 묶음 트랙의 뮤트 · 볼륨 · 솔로가 구성원 모두에 걸린다
+                session.setMute (*stack, true);
+                const auto stackMuted = level();
+                check (stackMuted < 1.0e-5f, "muting the stack silences its members (" + juce::String (stackMuted, 6) + ")");
+                session.setMute (*stack, false);
+                session.setVolumeDb (*stack, -40.0f, true);
+                const auto turnedDown = level();
+                check (turnedDown > bc * 0.003f && turnedDown < bc * 0.03f,
+                       "the stack fader turns its members down together (" + juce::String (turnedDown / bc, 4) + " of the level at -40 dB)");
+                session.setVolumeDb (*stack, 0.0f, true);
+                session.setMute (*a, false);
+                session.setMute (*d, false);
+                const auto everything = level();
+                session.setSolo (*stack, true);
+                const auto stackSolo = level();
+                check (near (stackSolo, bc) && everything > bc * 1.3f,
+                       "soloing the stack plays just its members (" + juce::String (stackSolo, 5) + " vs " + juce::String (bc, 5) + ", all " + juce::String (everything, 5) + ")");
+                session.setSolo (*stack, false);
+                session.setSolo (*b, true);
+                const auto soloMember = level();
+                session.setSolo (*b, false);
+                check (soloMember > 0.002f && soloMember < everything * 0.9f, "a soloed member still reaches the output through its stack (" + juce::String (soloMember, 5) + ")");
+                check (session.createClip (*stack, 0.0, 4.0) == nullptr && stack->getClips().isEmpty(), "a stack track takes no regions");
+                session.select (stack, nullptr);
+                check (! session.startRecording() && ! session.isRecording() && session.lastRecordError().isNotEmpty(), "and cannot be recorded on");
+
+                // 접기: 구성원 줄이 숨고, 숨은 트랙을 고르고 있었으면 묶음 트랙을 고른다
+                session.select (b, nullptr);
+                session.setStackFolded (*stack, true);
+                check (session.stackFolded (*stack) && session.visibleTracks().size() == 3 && ! session.visibleTracks().contains (b)
+                           && session.selectedTrack() == stack && session.tracks().size() == 5,
+                       "folding hides the member rows and selects the stack");
+                session.setStackFolded (*stack, false);
+                check (session.visibleTracks().size() == 5, "unfolding shows them again");
+
+                // 순서 바꾸기: 묶음은 한 덩어리
+                session.moveTrack (*a, 1);
+                check (order() == "S b' c' a d", "a track moved down jumps over the whole stack (" + order() + ")");
+                um.undo();
+                session.moveTrack (*stack, 1);
+                check (order() == "a d S b' c'" && b->getOutput().getDestinationTrack() == stack, "moving the stack takes its members along (" + order() + ")");
+                um.undo();
+                session.moveTrack (*b, 1);
+                check (order() == "a S c' b' d", "a member moves inside its stack (" + order() + ")");
+                session.moveTrack (*b, 1);
+                check (order() == "a S c' b' d", "but not out of it");
+                um.undo();
+                check (order() == "a S b' c' d", "undo restores the order (" + order() + ")");
+
+                // 넣고 빼기
+                check (session.addToStack (*d, *stack) && order() == "a S b' c' d'" && d->getOutput().getDestinationTrack() == stack, "add a track to the stack (" + order() + ")");
+                session.removeFromStack (*b);
+                check (order() == "a S c' d' b" && b->getOutput().getDestinationTrack() == nullptr && session.stackOf (*b) == nullptr,
+                       "take a track out: it lands right below the stack and plays to the master again (" + order() + ")");
+                um.undo();
+                um.undo();
+                check (order() == "a S b' c' d" && d->getOutput().getDestinationTrack() == nullptr && b->getOutput().getDestinationTrack() == stack,
+                       "undo both (" + order() + ")");
+
+                // 복제: 구성원의 사본은 같은 묶음으로, 묶음을 복제하면 구성원까지 통째로
+                auto* copy = session.duplicateTrack (*c);
+                check (copy != nullptr && session.stackOf (*copy) == stack && copy->getOutput().getDestinationTrack() == stack
+                           && session.tracks().indexOf (copy) == session.tracks().indexOf (c) + 1,
+                       "a duplicated member stays in the stack");
+                um.undo();
+                auto* stackCopy = session.duplicateTrack (*stack);
+                bool copiesRouted = stackCopy != nullptr && session.isStack (*stackCopy) && stackCopy != stack;
+                if (copiesRouted)
+                {
+                    const auto copies = session.stackMembers (*stackCopy);
+                    copiesRouted = copies.size() == 2 && session.tracks().indexOf (stackCopy) == 4 && session.tracks().size() == 8
+                                   && session.stackMembers (*stack).size() == 2;
+                    for (auto* m : copies)
+                        copiesRouted = copiesRouted && m->getOutput().getDestinationTrack() == stackCopy && m->getClips().size() > 0;
+                }
+                check (copiesRouted, "duplicating a stack copies its members too, wired to the new stack");
+                um.undo();
+                check (session.tracks().size() == 5 && order() == "a S b' c' d", "undo the stack copy (" + order() + ")");
+
+                // 출력 이름이 어긋나면 (되돌리기가 트랙 순서와 따로 되돌린 경우) 묶음 정보대로 바로잡는다
+                b->state.getChildWithName (te::IDs::OUTPUTDEVICES).getChildWithName (te::IDs::DEVICE).setProperty (te::IDs::name, "track 1", nullptr);
+                check (b->getOutput().getDestinationTrack() == a, "(a wrong output is in place)");
+                session.repairStackRouting();
+                check (b->getOutput().getDestinationTrack() == stack, "a member's output is repaired from the stack information");
+
+                // 저장하고 다시 열어도 그대로 (트랙 순서를 바꾼 뒤에도)
+                // 새 프로젝트에서는 첫 트랙이 프로젝트의 첫 자식이다: 그래도 맨 위로 올라가야 한다
+                session.moveTrack (*stack, -1);
+                check (order() == "S b' c' a d", "a stack moves to the very top with its members (" + order() + ")");
+                session.moveTrack (*d, -1);
+                session.moveTrack (*d, -1);
+                check (order() == "d S b' c' a", "and a plain track moves to the very top of a new project (" + order() + ")");
+                um.undo();
+                um.undo();
+                check (order() == "S b' c' a d", "undo puts it back (" + order() + ")");
+                check (session.save(), "save a project with a stack");
+                const auto file = session.currentFile();
+                session.newProject (false);
+                if (check (session.open (file), "reopen it"))
+                {
+                    const auto reopened = session.tracks();
+                    bool ok = reopened.size() == 5 && session.isStack (*reopened[0]);
+                    if (ok)
+                    {
+                        const auto members = session.stackMembers (*reopened[0]);
+                        ok = members.size() == 2 && members[0] == reopened[1] && members[1] == reopened[2]
+                             && reopened[1]->getOutput().getDestinationTrack() == reopened[0]
+                             && reopened[2]->getOutput().getDestinationTrack() == reopened[0]
+                             && reopened[3]->getOutput().getDestinationTrack() == nullptr;
+                    }
+                    check (ok, "the stack and its routing survive save/load");
+                    session.setLoopRange (0.0, 4.0);
+                    session.setMute (*reopened[3], true);
+                    session.setMute (*reopened[4], true);
+                    const auto after = level();
+                    check (near (after, bc), "and it sounds the same (" + juce::String (after, 5) + " vs " + juce::String (bc, 5) + ")");
+
+                    // 묶음 트랙을 지우면 묶음만 풀린다
+                    if (ok)
+                    {
+                        auto* first = reopened[1];
+                        session.deleteTrack (*reopened[0]);
+                        check (session.tracks().size() == 4 && ! session.isStack (*session.tracks()[0]) && session.tracks()[0] == first
+                                   && first->getOutput().getDestinationTrack() == nullptr && session.stackOf (*first) == nullptr,
+                               "deleting the stack track only dissolves the stack");
+                        const auto dissolved = level();
+                        check (near (dissolved, bc), "and the tracks still play (" + juce::String (dissolved, 5) + ")");
+                        session.undoManager().undo();
+                        session.repairStackRouting();
+                        check (session.tracks().size() == 5 && session.isStack (*session.tracks()[0])
+                                   && session.tracks()[1]->getOutput().getDestinationTrack() == session.tracks()[0],
+                               "undo brings the stack back");
+                    }
+                }
+            }
+        }
+        stackFolder.deleteRecursively();
+    }
+
     folder.deleteRecursively();
     return check.finish ("SELFTEST");
 }

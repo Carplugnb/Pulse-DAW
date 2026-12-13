@@ -95,7 +95,7 @@ MainComponent::MainComponent (Session& s)
     browser_.onNotice = [this] (const juce::String& t) { notify (t); };
     arrange().onRowDropped = [this] (const juce::var& d, int trackIndex)
     {
-        const auto tracks = session_.tracks();
+        const auto tracks = session_.visibleTracks(); // 트랙 화면의 줄 번호 (접힌 묶음의 구성원은 줄이 없다)
         if (! browser_.performRowDrop (d, juce::isPositiveAndBelow (trackIndex, tracks.size()) ? tracks[trackIndex] : nullptr))
             notify (ui::u8 ("여기에는 넣을 수 없어요"));
         else if (trackIndex < 0)
@@ -1010,7 +1010,7 @@ void MainComponent::handleSpliceWebDrag (SplicePane::WebDrag phase, juce::Point<
 void MainComponent::placeSpliceSample (const juce::File& f, const PendingDrop& drop)
 {
     const auto info = samples::describe (f, f.getParentDirectory());
-    const auto tracks = session_.tracks();
+    const auto tracks = session_.visibleTracks(); // 트랙 화면의 줄 번호
     auto* into = juce::isPositiveAndBelow (drop.track, tracks.size()) ? tracks[drop.track] : nullptr;
     if (into == nullptr)
         session_.select (nullptr, nullptr); // 새 오디오 트랙으로

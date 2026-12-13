@@ -170,6 +170,25 @@ public:
     float volumeDb (te::AudioTrack&) const;
     float pan (te::AudioTrack&) const;
 
+    // ---- 트랙 스택 (묶음): 여러 트랙의 소리를 묶음 트랙 하나로 모아 볼륨·팬·이펙트·센드를 한꺼번에 건다 (Logic 의 서밍 스택).
+    //      화면에서는 묶음을 접어 구성원을 숨길 수 있다. 묶음 안에 묶음은 넣지 않는다 ----
+    bool isStack (const te::AudioTrack&) const;
+    /** 그 트랙이 든 묶음 트랙 (묶음에 들지 않았으면 nullptr). */
+    te::AudioTrack* stackOf (const te::AudioTrack&) const;
+    juce::Array<te::AudioTrack*> stackMembers (const te::AudioTrack& stack) const;
+    /** 그 트랙들을 새 묶음으로 묶는다 (묶음 트랙은 첫 구성원 바로 위에 생긴다). 이미 묶음에 든 트랙·묶음 트랙은 건너뛴다. */
+    te::AudioTrack* createStack (const juce::Array<te::AudioTrack*>& members, const juce::String& name = {});
+    bool addToStack (te::AudioTrack& track, te::AudioTrack& stack);
+    void removeFromStack (te::AudioTrack& track);
+    /** 묶음을 푼다: 구성원은 남기고(다시 마스터로 나간다) 묶음 트랙만 지운다. */
+    void dissolveStack (te::AudioTrack& stack);
+    bool stackFolded (const te::AudioTrack& stack) const;
+    void setStackFolded (te::AudioTrack& stack, bool folded);
+    /** 트랙 화면에 줄로 보이는 트랙 (접힌 묶음의 구성원은 뺀다). */
+    juce::Array<te::AudioTrack*> visibleTracks() const;
+    /** 구성원의 출력이 제 묶음으로 가고 있는지 보고 어긋난 것을 바로잡는다 (되돌리기 뒤에, 타이머가 1초마다). */
+    void repairStackRouting();
+
     // ---- 마커: 곡의 자리에 이름을 붙인다 (Intro · Verse · Chorus…). 프로젝트에 저장되고 되돌릴 수 있다 ----
     struct Marker { double beat = 0.0; juce::String name; };
     /** 박 순서로. */
@@ -543,6 +562,11 @@ private:
     juce::File uniqueProjectFile (const juce::String& baseName) const;
     void notifySelection();
     void newTransaction (const char* name);
+    /** 트랙을 preceding 바로 다음 자리로 (nullptr 이면 맨 위로). */
+    void moveTrackAfter (te::Track& track, te::Track* preceding);
+    void tidyStackOrder (te::AudioTrack& stack);
+    void adoptCopiedTrack (te::AudioTrack& copy, te::AudioTrack* stack);
+    te::AudioTrack* duplicateStack (te::AudioTrack& stack);
     te::AutomatableParameter* autoParam (te::AudioTrack&, AutoParam) const;
     te::AuxSendPlugin* busSendPlugin (te::AudioTrack&, Bus) const;
     te::AudioTrack* ensureBus (Bus);
@@ -637,6 +661,13 @@ private:
         std::function<void()> fn;
         void timerCallback() override { if (fn) fn(); }
     };
+    /** 되돌리기 · 다시 실행 뒤에 묶음(트랙 스택)의 출력 연결을 바로 살핀다. */
+    struct UndoWatch : juce::ChangeListener
+    {
+        std::function<void()> onChange;
+        void changeListenerCallback (juce::ChangeBroadcaster*) override { if (onChange) onChange(); }
+    };
+    UndoWatch undoWatch_;
     struct GestureWatch;
     std::vector<std::unique_ptr<GestureWatch>> gestureWatches_;
     std::vector<AutoWriter> autoWriters_;

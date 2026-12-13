@@ -331,7 +331,7 @@ std::vector<te::Clip*> Session::pasteClips (te::AudioTrack& target, double atBea
         for (const auto& item : clipboard_)
         {
             auto* track = all[juce::jlimit (0, all.size() - 1, base + item.trackOffset)];
-            if (track == nullptr)
+            if (track == nullptr || isStack (*track)) // 묶음 트랙에는 리전을 두지 않는다
                 continue;
 
             auto n = item.state.createCopy();
@@ -348,18 +348,75 @@ std::vector<te::Clip*> Session::pasteClips (te::AudioTrack& target, double atBea
     return pasted;
 }
 
+void Session::moveTrackAfter (te::Track& track, te::Track* preceding)
+{
+    if (preceding != nullptr)
+    {
+        edit_->moveTrack (&track, te::TrackInsertPoint (nullptr, preceding));
+        return;
+    }
+
+    // 맨 위로: 첫 트랙의 자리로 옮긴다. 엔진의 moveTrack 은 "앞 트랙 없음"을 "프로젝트의 첫 자식 다음"으로 여기는데,
+    // 새로 만든 프로젝트는 첫 자식이 곧 첫 트랙이라서 그대로 맡기면 둘째 자리에서 더 올라가지 못한다.
+    const auto all = tracks();
+    if (all.isEmpty() || all.getFirst() == &track)
+        return;
+    auto parent = track.state.getParent();
+    const auto from = parent.indexOf (track.state);
+    const auto to = parent.indexOf (all.getFirst()->state);
+    if (from >= 0 && to >= 0 && from != to && all.getFirst()->state.getParent() == parent)
+        parent.moveChild (from, to, &undoManager());
+}
+
 void Session::moveTrack (te::AudioTrack& track, int delta)
 {
-    const auto all = tracks();
-    const auto index = all.indexOf (&track);
-    const auto target = index + delta;
-    if (index < 0 || delta == 0 || ! juce::isPositiveAndBelow (target, all.size()))
+    if (delta == 0)
+        return;
+
+    // 묶음의 구성원은 그 묶음 안에서만 자리를 바꾼다 (묶음 밖으로 빼는 것은 "묶음에서 빼기")
+    if (auto* stack = stackOf (track))
+    {
+        const auto members = stackMembers (*stack);
+        const auto index = members.indexOf (&track);
+        const auto target = juce::jlimit (0, members.size() - 1, index + delta);
+        if (index < 0 || target == index)
+            return;
+        newTransaction ("Move track");
+        te::Track* preceding = target < index ? (target > 0 ? (te::Track*) members[target - 1] : (te::Track*) stack) : (te::Track*) members[target];
+        moveTrackAfter (track, preceding);
+        notifySelection();
+        return;
+    }
+
+    // 그 밖의 트랙은 "덩어리" 단위로 움직인다: 묶음은 구성원까지 한 덩어리라서, 묶음 한가운데에 끼어들지 않고 통째로 넘어간다
+    struct Unit { te::AudioTrack* head = nullptr; te::Track* last = nullptr; };
+    std::vector<Unit> units;
+    for (auto* t : tracks())
+    {
+        if (stackOf (*t) != nullptr && ! units.empty())
+            units.back().last = t;
+        else
+            units.push_back ({ t, t });
+    }
+    int index = -1;
+    for (size_t i = 0; i < units.size(); ++i)
+        if (units[i].head == &track)
+            index = (int) i;
+    const auto target = juce::jlimit (0, (int) units.size() - 1, index + delta);
+    if (index < 0 || target == index)
         return;
 
     newTransaction ("Move track");
-    // 앞에 올 트랙: 위로 가면 target-1, 아래로 가면 target 자리의 트랙
-    te::Track* preceding = delta < 0 ? (target > 0 ? all[target - 1] : nullptr) : all[target];
-    edit_->moveTrack (&track, te::TrackInsertPoint (nullptr, preceding));
+    // 앞에 올 트랙: 위로 가면 target-1 덩어리의 끝, 아래로 가면 target 덩어리의 끝
+    te::Track* preceding = target < index ? (target > 0 ? units[(size_t) target - 1].last : nullptr) : units[(size_t) target].last;
+    const auto members = isStack (track) ? stackMembers (track) : juce::Array<te::AudioTrack*>();
+    moveTrackAfter (track, preceding);
+    te::Track* previous = &track;
+    for (auto* m : members)
+    {
+        moveTrackAfter (*m, previous);
+        previous = m;
+    }
     notifySelection();
 }
 
@@ -373,6 +430,9 @@ void Session::setClipName (te::Clip& clip, const juce::String& name)
 
 te::AudioTrack* Session::duplicateTrack (te::AudioTrack& source)
 {
+    if (isStack (source))
+        return duplicateStack (source); // 묶음은 구성원까지 통째로
+
     te::AudioTrack* result = nullptr;
     batch ("Duplicate track", [&]
     {
@@ -387,6 +447,7 @@ te::AudioTrack* Session::duplicateTrack (te::AudioTrack& source)
                 if (t != result)
                     taken.add (t->getName());
             result->setName (uniqueName (source.getName(), taken));
+            adoptCopiedTrack (*result, stackOf (source)); // 묶음 안의 트랙을 복제하면 사본도 같은 묶음으로 나간다
             select (result, nullptr);
         }
     });
@@ -531,7 +592,7 @@ te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::Stri
     te::WaveAudioClip* result = nullptr;
     batch ("Import audio", [&]
     {
-        auto* track = into;
+        auto* track = into != nullptr && isStack (*into) ? nullptr : into; // 묶음 트랙 위에 놓으면 새 트랙을 만든다
         if (track == nullptr)
         {
             const auto existing = tracks();

@@ -272,6 +272,7 @@ Session::~Session()
         recDeviceManager_->closeAudioDevice();
         recDeviceManager_.reset();
     }
+    edit_->getUndoManager().removeChangeListener (&undoWatch_);
     edit_->getTransport().stop (false, true);
     edit_.reset();
     engine_.getTemporaryFileManager().getTempDirectory().deleteRecursively();
@@ -306,6 +307,7 @@ void Session::timerCallback()
     sampleTrackCpu();
     pollFreezeJobs();
     pollInputMonitor();
+    repairStackRouting();
 
     // USB 오디오 인터페이스를 꽂거나 뺐을 때 (2초마다)
     if (ticks % 2 == 0)
@@ -350,11 +352,16 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
     clearMeters();
 
     if (edit_ != nullptr)
+    {
         edit_->getTransport().stop (false, true);
+        edit_->getUndoManager().removeChangeListener (&undoWatch_);
+    }
     cancelAllFreezeJobs();
 
     edit_ = std::move (newEdit);
     file_ = file;
+    undoWatch_.onChange = [this] { repairStackRouting(); };
+    edit_->getUndoManager().addChangeListener (&undoWatch_);
 
     auto& master = edit_->getMasterPluginList();
     if (master.findFirstPluginOfType<te::LevelMeterPlugin>() == nullptr)
@@ -754,7 +761,7 @@ juce::Array<juce::File> Session::exportStems (const juce::File& folder, const Ex
     for (auto* track : tracks())
     {
         ++number;
-        if (track->isMuted (false))
+        if (track->isMuted (true)) // 제 묶음이 뮤트돼 있어도 건너뛴다
             continue;
         auto name = juce::File::createLegalFileName (juce::String (number).paddedLeft ('0', 2) + " " + track->getName());
         while (taken.contains (name))
@@ -764,6 +771,12 @@ juce::Array<juce::File> Session::exportStems (const juce::File& folder, const Ex
         const auto file = folder.getChildFile (name + extensionFor (o.format));
         auto r = exportParameters (*this, engine_, file, o);
         r.tracksToDo.setBit (all.indexOf (track));
+        // 묶음에 든 트랙은 묶음 트랙을 거쳐 나가고, 묶음 트랙의 스템은 구성원을 모두 모은 소리다
+        if (auto* stack = stackOf (*track))
+            r.tracksToDo.setBit (all.indexOf (stack));
+        if (isStack (*track))
+            for (auto* m : stackMembers (*track))
+                r.tracksToDo.setBit (all.indexOf (m));
         // 폴더 트랙 안이면 부모도
         for (auto* p = track->getParentFolderTrack(); p != nullptr; p = p->getParentFolderTrack())
             r.tracksToDo.setBit (all.indexOf (p));
@@ -1130,6 +1143,8 @@ void Session::setProgram (te::Plugin& p, int index)
 
 juce::String Session::instrumentLabel (te::AudioTrack& track) const
 {
+    if (isStack (track))
+        return "Stack";
     if (isAudioTrack (track))
         return "Audio";
 
@@ -1171,6 +1186,18 @@ te::AudioTrack* Session::addInstrumentTrack (InstrumentPreset preset, const juce
 
 void Session::deleteTrack (te::AudioTrack& track)
 {
+    if (isStack (track))
+    {
+        // 묶음 트랙을 지우면 묶음만 풀린다 (안의 트랙과 리전은 남는다)
+        allPreviewNotesOff();
+        const auto members = stackMembers (track).size();
+        if (onRemoved)
+            onRemoved (track.getName() + (members > 0 ? juce::String::fromUTF8 (" 묶음을 풀었어요 (안의 트랙은 그대로 있어요)")
+                                                      : juce::String::fromUTF8 (" 묶음을 지웠어요")));
+        dissolveStack (track);
+        return;
+    }
+
     newTransaction ("Delete track");
     allPreviewNotesOff();
     if (onRemoved)
@@ -2606,6 +2633,8 @@ void Session::routeMidiInputsToSelectedTrack()
 //==============================================================================
 te::MidiClip* Session::createClip (te::AudioTrack& track, double startBeat, double lengthBeats)
 {
+    if (isStack (track))
+        return nullptr; // 묶음 트랙은 소리를 모으기만 한다 (리전을 두지 않는다)
     newTransaction ("Create clip");
 
     startBeat = juce::jmax (0.0, startBeat);
@@ -2635,7 +2664,7 @@ void Session::moveClip (te::Clip& clip, double startBeat, te::AudioTrack* target
 {
     newTransaction ("Move clip");
 
-    if (target != nullptr && target != clip.getTrack())
+    if (target != nullptr && target != clip.getTrack() && ! isStack (*target)) // 묶음 트랙 위에 놓으면 제 트랙에 남는다
         clip.moveTo (*target);
 
     clip.setStart (te::TimePosition::fromSeconds (beatsToSeconds (juce::jmax (0.0, startBeat))), false, true);
@@ -3019,6 +3048,13 @@ juce::String Session::positionText (double beat) const
 bool Session::startRecording()
 {
     auto* track = selectedTrack();
+    if (track != nullptr && ! recording_ && isStack (*track))
+    {
+        // 묶음 트랙은 소리를 모으기만 한다
+        lastRecordError_ = juce::String::fromUTF8 ("묶음 트랙에는 녹음할 수 없어요. 안의 트랙을 골라 주세요.");
+        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        return false;
+    }
     if (track != nullptr && ! recording_ && isAudioTrack (*track))
         return startAudioRecording (*track); // 오디오 트랙이면 소리를 녹음한다
     if (track == nullptr || recording_)

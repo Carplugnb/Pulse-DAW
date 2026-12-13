@@ -241,6 +241,15 @@ void ChannelStrip::paint (juce::Graphics& g)
         g.setFont (theme::font (12.5f, true));
         const auto name = master_ ? juce::String ("Stereo Out") : (tr != nullptr ? tr->getName() : juce::String());
         g.drawFittedText (name, nameArea.toNearestInt().reduced (8, 0), juce::Justification::centredLeft, 1, 0.7f);
+        if (tr != nullptr && ! master_)
+        {
+            auto* owner = session_.stackOf (*tr);
+            if (owner != nullptr || session_.isStack (*tr))
+            {
+                g.setColour ((owner != nullptr ? owner : tr)->getColour());
+                g.fillRoundedRectangle (card.withWidth (3.0f), 1.5f);
+            }
+        }
         return;
     }
 
@@ -256,6 +265,17 @@ void ChannelStrip::paint (juce::Graphics& g)
     g.setFont (theme::font (12.5f, true));
     const auto name = master_ ? juce::String ("Stereo Out") : (tr != nullptr ? tr->getName() : juce::String());
     g.drawFittedText (name, nameArea.toNearestInt().reduced (4, 0), juce::Justification::centred, 1, 0.7f);
+
+    // 묶음(트랙 스택): 묶음 트랙과 그 안의 트랙들은 위쪽에 같은 색 띠를 둘러 한 무리로 보인다
+    if (tr != nullptr && ! master_)
+    {
+        auto* owner = session_.stackOf (*tr);
+        if (owner != nullptr || session_.isStack (*tr))
+        {
+            g.setColour ((owner != nullptr ? owner : tr)->getColour());
+            g.fillRoundedRectangle (card.withHeight (3.0f), 1.5f);
+        }
+    }
 }
 
 void ChannelStrip::resized()

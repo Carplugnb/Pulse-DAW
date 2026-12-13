@@ -57,6 +57,17 @@ TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.
     addChildComponent (monitor_);
     monitor_.onClick = [this] { toggleInputMonitor(); };
 
+    addChildComponent (fold_);
+    fold_.setTooltip (u8 ("묶음 접기 · 펴기"));
+    fold_.onClick = [this]
+    {
+        if (auto* tr = track(); tr != nullptr && session_.isStack (*tr))
+        {
+            haptics::tick();
+            session_.setStackFolded (*tr, ! session_.stackFolded (*tr));
+        }
+    };
+
     addAndMakeVisible (volume_);
     volume_.setSliderStyle (juce::Slider::LinearHorizontal);
     volume_.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -126,11 +137,23 @@ void TrackHeader::refresh()
     if (! volume_.isMouseButtonDown() && std::abs (volume_.getValue() - db) > 1.0e-3)
         volume_.setValue (db, juce::dontSendNotification);
 
+    const auto stack = session_.isStack (*tr);
+    const auto member = session_.stackOf (*tr) != nullptr;
+    const auto stackFolded = stack && session_.stackFolded (*tr);
+    fold_.setIcon (stackFolded ? icons::Kind::chevronRight : icons::Kind::chevronDown);
+    if (stack != stack_ || member != member_)
+    {
+        stack_ = stack;
+        member_ = member;
+        resized();
+        return; // resized 가 다시 refresh 를 부른다
+    }
+
     const auto monitoring = session_.isInputMonitoring (*tr);
     monitor_.setToggleState (monitoring, juce::dontSendNotification);
     monitor_.setLevel (monitoring ? session_.inputMonitorLevel() : 0.0f);
     // 얼리는 중·얼린 트랙은 그 자리에 상태 글자를 보여 준다 (입력 듣기는 메뉴에서)
-    const auto wantMonitor = monitorSlot_ && session_.isAudioTrack (*tr) && ! session_.isTrackFrozen (*tr) && session_.freezeProgress (*tr) < 0.0f;
+    const auto wantMonitor = monitorSlot_ && ! stack && session_.isAudioTrack (*tr) && ! session_.isTrackFrozen (*tr) && session_.freezeProgress (*tr) < 0.0f;
     if (monitor_.isVisible() != wantMonitor)
     {
         monitor_.setVisible (wantMonitor);
@@ -138,8 +161,10 @@ void TrackHeader::refresh()
     }
 
     // 주기적으로 불리므로, 보이는 것이 바뀐 때만 다시 그린다.
+    auto* owner = session_.stackOf (*tr);
     const auto state = tr->getColour().toString() + juce::String ((int) (session_.selectedTrack() == tr)) + juce::String ((int) monitoring)
-                       + session_.instrumentLabel (*tr);
+                       + session_.instrumentLabel (*tr) + (stack ? juce::String (session_.stackMembers (*tr).size()) + (stackFolded ? "f" : "o") : juce::String())
+                       + (owner != nullptr ? owner->getColour().toString() : juce::String());
     if (state != lastState_)
     {
         lastState_ = state;
@@ -178,9 +203,19 @@ void TrackHeader::paint (juce::Graphics& g)
     if (tr == nullptr)
         return;
 
-    // Logic: 왼쪽 가장자리에 트랙 색 띠
-    g.setColour (tr->getColour());
-    g.fillRect (0, 0, 4, getHeight());
+    // Logic: 왼쪽 가장자리에 트랙 색 띠. 묶음에 든 트랙은 묶음 색 띠가 이어져 내려오고, 제 색 띠는 한 칸 안쪽에 있다
+    if (auto* owner = session_.stackOf (*tr))
+    {
+        g.setColour (owner->getColour());
+        g.fillRect (0, 0, 4, getHeight());
+        g.setColour (tr->getColour());
+        g.fillRect (5, 0, 4, getHeight() - 1);
+    }
+    else
+    {
+        g.setColour (tr->getColour());
+        g.fillRect (0, 0, 4, getHeight());
+    }
 
     g.setColour (theme::separator);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
@@ -227,8 +262,10 @@ void TrackHeader::paint (juce::Graphics& g)
         g.setColour (frozen || freezing >= 0.0f ? theme::primary : theme::textDim);
         g.setFont (theme::small (11.0f, frozen));
         const auto label = freezing >= 0.0f ? u8 ("얼리는 중 ") + juce::String (juce::roundToInt (freezing * 100.0f)) + "%"
-                         : frozen ? (session_.isAutoFrozen (*tr) ? u8 ("자동 얼림") : u8 ("얼림")) : session_.instrumentLabel (*tr).toUpperCase();
-        g.drawFittedText (label, 16, getHeight() - 30, 48, 20, juce::Justification::centredLeft, 1, 0.7f);
+                         : frozen ? (session_.isAutoFrozen (*tr) ? u8 ("자동 얼림") : u8 ("얼림"))
+                         : session_.isStack (*tr) ? u8 ("묶음 ") + juce::String (session_.stackMembers (*tr).size())
+                         : session_.instrumentLabel (*tr).toUpperCase();
+        g.drawFittedText (label, 16 + (member_ ? memberIndent : 0), getHeight() - 30, 48, 20, juce::Justification::centredLeft, 1, 0.7f);
     }
     if (freezing >= 0.0f)
     {
@@ -256,6 +293,7 @@ void TrackHeader::resized()
         solo_.setVisible (false);
         volume_.setVisible (false);
         monitor_.setVisible (false);
+        fold_.setVisible (false);
         name_.setBounds (getLocalBounds().withTrimmedLeft (8).reduced (2, 4));
         name_.setMinimumHorizontalScale (0.6f);
         return;
@@ -263,7 +301,8 @@ void TrackHeader::resized()
     mute_.setVisible (true);
     solo_.setVisible (true);
     const auto dense = theme::density::dense();
-    auto r = getLocalBounds().withTrimmedLeft (16).withTrimmedBottom (2).reduced (0, dense ? 4 : 6).withTrimmedRight (8);
+    const auto indent = member_ ? memberIndent : 0;
+    auto r = getLocalBounds().withTrimmedLeft (16 + indent).withTrimmedBottom (2).reduced (0, dense ? 4 : 6).withTrimmedRight (8);
     const auto twoRows = getHeight() >= 56;
     // 촘촘한 화면: 줄은 낮추되 M·S는 손가락으로 누를 수 있는 34px을 지킨다
     const auto buttonSize = dense ? juce::jlimit (26, 34, getHeight() - 30) : juce::jlimit (26, 36, getHeight() / 2 - 4);
@@ -275,8 +314,7 @@ void TrackHeader::resized()
         top.removeFromRight (8); // M·S 사이를 띄워 옆 단추를 잘못 누르지 않게
         mute_.setBounds (top.removeFromRight (buttonSize));
         top.removeFromRight (4);
-        typeIcon_ = top.removeFromLeft (22).withSizeKeepingCentre (18, 18);
-        top.removeFromLeft (4);
+        placeTypeIcon (top);
         name_.setBounds (top);
 
         auto bottom = r.removeFromBottom (juce::jmin (24, r.getHeight()));
@@ -286,7 +324,7 @@ void TrackHeader::resized()
             volume_.setBounds (bottom.withTrimmedLeft (56));
             // 볼륨 왼쪽 자리(악기 이름이 적히던 곳): 오디오 트랙은 "입력" 단추. 손가락이 닿게 위아래로 조금 넉넉히
             monitorSlot_ = true;
-            monitor_.setBounds (juce::Rectangle<int> (12, bottom.getCentreY() - 15, 54, 30).getIntersection (getLocalBounds()));
+            monitor_.setBounds (juce::Rectangle<int> (12 + indent, bottom.getCentreY() - 15, 54, 30).getIntersection (getLocalBounds()));
         }
         else
             monitor_.setVisible (false);
@@ -299,12 +337,28 @@ void TrackHeader::resized()
         row.removeFromRight (4);
         mute_.setBounds (row.removeFromRight (buttonSize));
         row.removeFromRight (4);
-        typeIcon_ = row.removeFromLeft (22).withSizeKeepingCentre (18, 18);
-        row.removeFromLeft (4);
+        placeTypeIcon (row);
         name_.setBounds (row);
         volume_.setVisible (false);
     }
     refresh(); // "입력" 단추를 보일지는 트랙 상태에 달렸다
+}
+
+void TrackHeader::placeTypeIcon (juce::Rectangle<int>& row)
+{
+    if (stack_)
+    {
+        // 묶음 트랙: 종류 아이콘 자리에 접기 단추. 이름 자리를 줄이지 않게 왼쪽 여백까지 써서 손가락이 닿는 크기로 만든다
+        typeIcon_ = {};
+        fold_.setVisible (true);
+        const auto slot = row.removeFromLeft (22);
+        row.removeFromLeft (4);
+        fold_.setBounds (juce::Rectangle<int>::leftTopRightBottom (4, slot.getY() - 2, slot.getRight() + 4, slot.getBottom() + 2));
+        return;
+    }
+    fold_.setVisible (false);
+    typeIcon_ = row.removeFromLeft (22).withSizeKeepingCentre (18, 18);
+    row.removeFromLeft (4);
 }
 
 void TrackHeader::pointerDown (const PointerEvent& ev)
@@ -423,29 +477,83 @@ void TrackHeader::showMenu()
             if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
                 session.setTrackColour (*t, colour);
         }));
-    if (! session_.isAudioTrack (*tr))
+    const auto isStack = session_.isStack (*tr);
+    auto* owner = session_.stackOf (*tr);
+    if (! session_.isAudioTrack (*tr) && ! isStack)
         m.addSubMenu (u8 ("악기"), presets);
-    const auto index = session_.tracks().indexOf (tr);
+
+    // 묶음 (트랙 스택): 여러 트랙을 한 트랙으로 모아 볼륨·이펙트를 한꺼번에 건다
+    const auto withTrack = [&session = session_, id = id_] (std::function<void (te::AudioTrack&)> fn)
+    {
+        return [&session, id, fn = std::move (fn)]
+        {
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+                fn (*t);
+        };
+    };
+    if (isStack)
+    {
+        const auto folded = session_.stackFolded (*tr);
+        m.addItem (folded ? u8 ("묶음 펴기") : u8 ("묶음 접기"), withTrack ([&session = session_, folded] (te::AudioTrack& t) { session.setStackFolded (t, ! folded); }));
+        m.addItem (u8 ("묶음 풀기 (안의 트랙은 남겨요)"), withTrack ([&session = session_] (te::AudioTrack& t) { session.dissolveStack (t); }));
+    }
+    else if (owner != nullptr)
+    {
+        m.addItem (u8 ("묶음에서 빼기"), withTrack ([&session = session_] (te::AudioTrack& t) { session.removeFromStack (t); }));
+    }
+    else
+    {
+        juce::PopupMenu stacks;
+        stacks.addItem (u8 ("새 묶음 만들기"), withTrack ([&session = session_] (te::AudioTrack& t) { session.createStack ({ &t }); }));
+        bool any = false;
+        for (auto* other : session_.tracks())
+        {
+            if (! session_.isStack (*other))
+                continue;
+            if (! any)
+                stacks.addSeparator();
+            any = true;
+            stacks.addItem (other->getName() + u8 (" 에 넣기"), [&session = session_, id = id_, stackId = other->itemID]
+            {
+                auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id));
+                auto* st = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), stackId));
+                if (t != nullptr && st != nullptr)
+                    session.addToStack (*t, *st);
+            });
+        }
+        m.addSubMenu (u8 ("묶음 (트랙 스택)"), stacks);
+    }
+
+    // 순서: 묶음에 든 트랙은 그 묶음 안에서, 그 밖의 트랙은 묶음을 한 덩어리로 넘어 다닌다
+    juce::Array<te::AudioTrack*> peers;
+    if (owner != nullptr)
+        peers = session_.stackMembers (*owner);
+    else
+        for (auto* t : session_.tracks())
+            if (session_.stackOf (*t) == nullptr)
+                peers.add (t);
+    const auto index = peers.indexOf (tr);
     m.addItem (u8 ("위로 옮기기"), index > 0, false, [&session = session_, id = id_]
     {
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
             session.moveTrack (*t, -1);
     });
-    m.addItem (u8 ("아래로 옮기기"), index < session_.tracks().size() - 1, false, [&session = session_, id = id_]
+    m.addItem (u8 ("아래로 옮기기"), index < peers.size() - 1, false, [&session = session_, id = id_]
     {
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
             session.moveTrack (*t, 1);
     });
-    m.addItem (u8 ("트랙 복제"), [&session = session_, id = id_]
+    m.addItem (isStack ? u8 ("묶음 복제 (안의 트랙까지)") : u8 ("트랙 복제"), [&session = session_, id = id_]
     {
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
             session.duplicateTrack (*t);
     });
-    // 얼리기: 미리 오디오로 렌더해 두고 악기·이펙트를 쉬게 한다 (폰에서 CPU·배터리 아끼기)
+    // 얼리기: 미리 오디오로 렌더해 두고 악기·이펙트를 쉬게 한다 (폰에서 CPU·배터리 아끼기). 묶음 트랙은 리전이 없어 얼릴 것이 없다
     const auto frozen = session_.isTrackFrozen (*tr);
     const auto freezing = session_.isFreezing (*tr);
-    m.addItem (freezing ? u8 ("얼리기 그만두기") : frozen ? u8 ("녹이기 (다시 실시간으로)") : u8 ("얼리기 (뒤에서 오디오로 미리 렌더)"),
-               [&session = session_, id = id_, frozen, freezing]
+    if (! isStack)
+        m.addItem (freezing ? u8 ("얼리기 그만두기") : frozen ? u8 ("녹이기 (다시 실시간으로)") : u8 ("얼리기 (뒤에서 오디오로 미리 렌더)"),
+                   [&session = session_, id = id_, frozen, freezing]
     {
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
         {
@@ -460,7 +568,7 @@ void TrackHeader::showMenu()
     m.addSeparator();
 
     // 삭제하면 이 헤더도 곧 없어지므로 필요한 것만 복사해서 넘긴다.
-    m.addItem (u8 ("트랙 삭제"), [&session = session_, id = id_]
+    m.addItem (isStack ? u8 ("묶음 트랙 삭제 (안의 트랙은 남겨요)") : u8 ("트랙 삭제"), [&session = session_, id = id_]
     {
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
             session.deleteTrack (*t);
@@ -500,7 +608,7 @@ void ArrangeView::rebuildHeaders()
     headers_.clear();
     headerIds_.clear();
 
-    for (auto* t : session_.tracks())
+    for (auto* t : rows())
     {
         auto* h = headers_.add (new TrackHeader (session_, *t));
         h->onScroll = [this] (float dy) { panZoom ({}, { 0.0f, dy }, 1.0f, 1.0f); };
@@ -525,7 +633,52 @@ void ArrangeView::reorderDrag (TrackHeader& header, float dy, int phase)
 
     // 놓일 자리: 집은 헤더의 가운데가 지나간 줄 수만큼
     const auto steps = juce::roundToInt (dy / (float) trackHeight_);
-    const auto to = juce::jlimit (0, headers_.size() - 1, from + steps);
+    auto to = juce::jlimit (0, headers_.size() - 1, from + steps);
+
+    // 묶음(트랙 스택)은 한 덩어리다: 묶음에 든 트랙은 제 묶음 안에서만 움직이고,
+    // 그 밖의 트랙은 남의 묶음 한가운데에 놓이지 않고 그 묶음의 위나 아래 끝으로 간다
+    int unitDelta = 0;
+    const auto list = rows();
+    if (list.size() == headers_.size() && juce::isPositiveAndBelow (from, list.size()))
+    {
+        const auto unitOf = [&] (int row)
+        {
+            auto* owner = session_.stackOf (*list[row]);
+            return owner != nullptr ? owner : list[row];
+        };
+        auto* dragged = list[from];
+        if (auto* owner = session_.stackOf (*dragged))
+        {
+            int first = from, last = from;
+            while (first > 0 && session_.stackOf (*list[first - 1]) == owner)
+                --first;
+            while (last < list.size() - 1 && session_.stackOf (*list[last + 1]) == owner)
+                ++last;
+            to = juce::jlimit (first, last, to);
+            unitDelta = to - from;
+        }
+        else
+        {
+            if (unitOf (to) == dragged)
+                to = from; // 제 묶음 안에서는 움직인 것이 아니다
+            else if (to > from)
+                while (to < list.size() - 1 && unitOf (to + 1) == unitOf (to))
+                    ++to;
+            else
+                while (to > 0 && unitOf (to - 1) == unitOf (to))
+                    --to;
+
+            te::AudioTrack* previous = nullptr;
+            for (int row = juce::jmin (from, to); row <= juce::jmax (from, to); ++row)
+                if (auto* unit = unitOf (row); unit != dragged && unit != previous)
+                {
+                    ++unitDelta;
+                    previous = unit;
+                }
+            if (to < from)
+                unitDelta = -unitDelta;
+        }
+    }
 
     if (phase == 2)
     {
@@ -533,10 +686,10 @@ void ArrangeView::reorderDrag (TrackHeader& header, float dy, int phase)
         header.setTransform ({});
         header.setAlpha (1.0f);
         const auto id = headerIds_[from];
-        if (to != from)
+        if (unitDelta != 0)
             if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), id)))
             {
-                session_.moveTrack (*t, to - from);
+                session_.moveTrack (*t, unitDelta);
                 haptics::tick();
                 ++editCount_;
             }
@@ -630,7 +783,7 @@ ArrangeView::Hit ArrangeView::hitTest (juce::Point<float> p, PointerKind kind) c
     if (p.x < lanesLeft() || p.y < rulerHeight)
         return hit;
 
-    const auto allTracks = session_.tracks();
+    const auto allTracks = rows();
     const auto index = trackIndexAt (p.y);
     if (! juce::isPositiveAndBelow (index, allTracks.size()))
         return hit;
@@ -678,7 +831,7 @@ bool ArrangeView::perform (Action action)
 {
     const auto clips = selectedClips();
     auto* clip = session_.selectedAnyClip();
-    const auto allTracks = session_.tracks();
+    const auto allTracks = rows();
 
     switch (action)
     {
@@ -890,7 +1043,7 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
         drag_ = hit.onRightEdge ? Drag::resize : Drag::move;
         dragClipId_ = hit.clip->itemID;
 
-        const auto allTracks = session_.tracks();
+        const auto allTracks = rows();
         for (auto* c : selectedClips())
             originals_.push_back ({ c->itemID, session_.clipStartBeat (*c), session_.clipLengthBeats (*c),
                                     allTracks.indexOf (dynamic_cast<te::AudioTrack*> (c->getTrack())) });
@@ -904,7 +1057,8 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
     if (hit.track != nullptr && ev.clicks >= 2)
     {
         const auto start = session_.floorToBar (xToBeat (ev.pos.x));
-        session_.createClip (*hit.track, start, session_.beatsPerBar());
+        if (session_.createClip (*hit.track, start, session_.beatsPerBar()) == nullptr)
+            session_.select (hit.track, nullptr); // 묶음 트랙에는 리전이 생기지 않는다: 트랙만 고른다
         extraSelection_.clear();
         ++editCount_;
         drag_ = Drag::done;
@@ -998,7 +1152,7 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
 
         case Drag::autoPoint:
         {
-            const auto tracks = session_.tracks();
+            const auto tracks = rows();
             for (int i = 0; i < tracks.size(); ++i)
             {
                 if (tracks[i]->itemID != autoTrackId_ || ! moved_)
@@ -1038,7 +1192,7 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
             {
                 auto delta = std::round (dxBeats / grid) * grid;
                 auto dTracks = trackIndexAt (ev.pos.y) - trackIndexAt (downEvent_.pos.y);
-                const auto numTracks = session_.tracks().size();
+                const auto numTracks = rows().size();
                 for (const auto& o : originals_)
                 {
                     delta = juce::jmax (delta, -o.start);
@@ -1076,7 +1230,7 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
 
 void ArrangeView::pointerUp (const PointerEvent& ev)
 {
-    const auto allTracks = session_.tracks();
+    const auto allTracks = rows();
     auto* clip = te::findClipForID (session_.edit(), dragClipId_);
 
     switch (drag_)
@@ -1216,7 +1370,7 @@ bool ArrangeView::longPressBegan (const PointerEvent& ev)
     // 오토메이션: 점을 길게 누르면 지운다. 빈 곳을 길게 누르면 메뉴 (범위 선택은 리전용이라 여기서는 안 쓴다)
     if (mode_ == Mode::automation && ev.pos.x >= lanesLeft() && ev.pos.y >= rulerHeight)
     {
-        const auto tracks = session_.tracks();
+        const auto tracks = rows();
         const auto index = trackIndexAt (ev.pos.y);
         if (drag_ == Drag::autoPoint && ! moved_ && juce::isPositiveAndBelow (index, tracks.size()) && autoIndex_ >= 0)
         {
@@ -1245,7 +1399,7 @@ void ArrangeView::selectInMarquee()
     extraSelection_.clear();
     te::Clip* first = nullptr;
     te::AudioTrack* firstTrack = nullptr;
-    const auto tracks = session_.tracks();
+    const auto tracks = rows();
     for (int i = 0; i < tracks.size(); ++i)
         for (auto* c : tracks[i]->getClips())
             if (clipBounds (*c, i).intersects (marquee_))
@@ -1396,11 +1550,12 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
         const auto start = session_.floorToBar (xToBeat (ev.pos.x));
         session_.select (hit.track, nullptr);
 
-        m.addItem (u8 ("여기에 새 클립"), [this, trackId, start]
-        {
-            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId)))
-                session_.createClip (*t, start, session_.beatsPerBar());
-        });
+        if (! session_.isStack (*hit.track))
+            m.addItem (u8 ("여기에 새 클립"), [this, trackId, start]
+            {
+                if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId)))
+                    session_.createClip (*t, start, session_.beatsPerBar());
+            });
         m.addItem (u8 ("트랙 메뉴…"), [this, index = hit.trackIndex]
         {
             if (auto* h = headers_[index])
@@ -1564,7 +1719,7 @@ float ArrangeView::autoYToValue (int trackIndex, float y) const
 
 juce::Point<float> ArrangeView::automationPointPosition (int trackIndex, int pointIndex) const
 {
-    const auto tracks = session_.tracks();
+    const auto tracks = rows();
     if (! juce::isPositiveAndBelow (trackIndex, tracks.size()))
         return {};
     const auto points = session_.automationFor (autoParamFor (*tracks[trackIndex]));
@@ -1575,7 +1730,7 @@ juce::Point<float> ArrangeView::automationPointPosition (int trackIndex, int poi
 
 int ArrangeView::autoPointAt (int trackIndex, juce::Point<float> pos, PointerKind kind) const
 {
-    const auto tracks = session_.tracks();
+    const auto tracks = rows();
     if (! juce::isPositiveAndBelow (trackIndex, tracks.size()))
         return -1;
     const auto reach = kind == PointerKind::touch ? 24.0f : 10.0f;
@@ -1596,7 +1751,7 @@ int ArrangeView::autoPointAt (int trackIndex, juce::Point<float> pos, PointerKin
 
 bool ArrangeView::autoPointerDown (const PointerEvent& ev)
 {
-    const auto tracks = session_.tracks();
+    const auto tracks = rows();
     const auto index = trackIndexAt (ev.pos.y);
     if (! juce::isPositiveAndBelow (index, tracks.size()))
         return false;
@@ -1635,7 +1790,7 @@ bool ArrangeView::autoPointerDown (const PointerEvent& ev)
 
 void ArrangeView::paintAutomation (juce::Graphics& g)
 {
-    const auto tracks = session_.tracks();
+    const auto tracks = rows();
     const auto w = (float) getWidth();
     const auto left = lanesLeft();
     g.saveState();
@@ -1751,7 +1906,7 @@ void ArrangeView::paintOverChildren (juce::Graphics& g)
         return;
 
     // 새 트랙이 들어올 자리에 흐린 줄
-    const auto n = session_.tracks().size();
+    const auto n = rows().size();
     auto row = juce::Rectangle<float> (0.0f, trackTop (n), (float) getWidth(), (float) trackHeight_);
     if (row.getBottom() > (float) getHeight())
         row.setY ((float) getHeight() - row.getHeight());
@@ -1794,6 +1949,19 @@ void ArrangeView::showAddTrackMenu()
     {
         addTrackSoon ("Audio", [this] { session_.addAudioTrack(); });
     });
+    // 묶음 (트랙 스택): 고른 트랙을 새 묶음에 넣는다. 다른 트랙은 그 트랙 메뉴의 "묶음"에서 넣는다
+    m.addSectionHeader (u8 ("묶음 (트랙 스택)"));
+    {
+        auto* selected = session_.selectedTrack();
+        const auto can = selected != nullptr && ! session_.isStack (*selected) && session_.stackOf (*selected) == nullptr;
+        m.addItem (can ? u8 ("\"") + selected->getName() + u8 ("\" 트랙으로 새 묶음 - 여러 트랙을 한꺼번에 조절") : u8 ("고른 트랙으로 새 묶음"), can, false,
+                   [this, id = selected != nullptr ? selected->itemID : te::EditItemID()]
+        {
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), id)))
+                if (session_.createStack ({ t }) != nullptr)
+                    ++editCount_;
+        });
+    }
     m.addSectionHeader (u8 ("파일에서"));
     m.addItem (u8 ("오디오 파일 가져오기…"), [this] { if (onImportAudio) onImportAudio(); });
     m.addItem (u8 ("MIDI 파일 가져오기…"), [this] { if (onImportMidi) onImportMidi(); });
@@ -1828,7 +1996,7 @@ void ArrangeView::panZoom (juce::Point<float> centre, juce::Point<float> deltaPx
 void ArrangeView::timerCallback()
 {
     juce::Array<te::EditItemID> ids;
-    for (auto* t : session_.tracks())
+    for (auto* t : rows())
         ids.add (t->itemID);
 
     if (ids != headerIds_)
@@ -1887,7 +2055,7 @@ void ArrangeView::timerCallback()
     {
         if (auto* rt = session_.recordingTrack())
         {
-            const auto index = session_.tracks().indexOf (rt);
+            const auto index = rows().indexOf (rt);
             if (index >= 0)
                 repaint (juce::Rectangle<float> (lanesLeft(), trackTop (index), (float) getWidth() - lanesLeft(), (float) trackHeight_).toNearestInt());
         }
@@ -2086,7 +2254,7 @@ void ArrangeView::paint (juce::Graphics& g)
     const auto w = (float) getWidth();
     const auto h = (float) getHeight();
     const auto left = lanesLeft();
-    const auto allTracks = session_.tracks();
+    const auto allTracks = rows();
     auto* selTrack = session_.selectedTrack();
 
     // 레인
@@ -2140,6 +2308,31 @@ void ArrangeView::paint (juce::Graphics& g)
             const auto top = trackTop (i);
             if (top > h || top + trackHeight_ < rulerHeight)
                 continue;
+
+            // 묶음 트랙의 줄: 안에 든 트랙들의 리전을 얇은 띠로 겹쳐 보여 준다 (접어 두어도 어디에 무엇이 있는지 보이게)
+            if (session_.isStack (*allTracks[i]))
+            {
+                const auto members = session_.stackMembers (*allTracks[i]);
+                const auto area = juce::Rectangle<float> (left, top + 6.0f, w - left, (float) trackHeight_ - 15.0f);
+                const auto each = juce::jlimit (3.0f, 12.0f, area.getHeight() / (float) juce::jmax (1, members.size()));
+                for (int m = 0; m < members.size(); ++m)
+                {
+                    const auto y = area.getY() + (float) m * juce::jmin (each + 2.0f, area.getHeight() / (float) members.size());
+                    for (auto* c : members[m]->getClips())
+                    {
+                        const auto x1 = beatToX (session_.clipStartBeat (*c));
+                        const auto x2 = beatToX (session_.clipStartBeat (*c) + session_.clipLengthBeats (*c));
+                        if (x2 < left || x1 > w)
+                            continue;
+                        auto colour = session_.clipColour (*c);
+                        if (colour.isTransparent())
+                            colour = members[m]->getColour();
+                        g.setColour (colour.withAlpha (session_.isClipMuted (*c) ? 0.25f : 0.7f));
+                        g.fillRoundedRectangle (x1 + 0.5f, y, juce::jmax (2.0f, x2 - x1 - 1.0f), each, 2.0f);
+                    }
+                }
+                continue;
+            }
 
             for (auto* c : allTracks[i]->getClips())
             {
@@ -2422,7 +2615,7 @@ ArrangeView::DropTarget ArrangeView::dropFor (const SourceDetails& d) const
         if (p.y < rulerHeight)
             return t;
         const auto index = trackIndexAt (p.y);
-        t.track = juce::isPositiveAndBelow (index, session_.tracks().size()) ? index : -1;
+        t.track = juce::isPositiveAndBelow (index, rows().size()) ? index : -1;
         t.beat = scrollBeats_;
         t.name = sampledrag::rowTitleOf (d.description);
         return t;
@@ -2438,7 +2631,7 @@ ArrangeView::DropTarget ArrangeView::dropTargetAt (juce::Point<float> p, const j
     t.name = name;
     const auto grid = snapGrid();
     t.beat = juce::jmax (0.0, std::round (xToBeat (p.x) / grid) * grid);
-    const auto tracks = session_.tracks();
+    const auto tracks = rows();
     const auto index = trackIndexAt (p.y);
     // 오디오 트랙 위면 그 트랙, 악기 트랙이나 빈 곳이면 새 오디오 트랙
     t.track = juce::isPositiveAndBelow (index, tracks.size()) && session_.isAudioTrack (*tracks[index]) ? index : -1;
@@ -2479,7 +2672,7 @@ void ArrangeView::itemDropped (const SourceDetails& d)
     }
     const auto file = sampledrag::fileFrom (d.description);
     const auto info = samples::describe (file, file.getParentDirectory());
-    const auto tracks = session_.tracks();
+    const auto tracks = rows();
     auto* into = t.track >= 0 ? tracks[t.track] : nullptr;
     // 새 트랙으로 갈 때는 고른 트랙에 들어가지 않게 고른 것을 비운다
     if (into == nullptr)
