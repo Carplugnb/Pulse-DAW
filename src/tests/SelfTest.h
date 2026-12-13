@@ -894,11 +894,117 @@ inline void selfTestBuses (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** Flex: 트랜지언트를 찾고, 마커를 넣어 옮기면 그 박이 옮긴 자리에서 들린다 (리전만 렌더해서 확인).
+    `PD_SELFTEST_ONLY=flex PocketDAW --selftest` 로 이것만 돌릴 수 있다. */
+inline void selfTestFlex (test::Checker& check)
+{
+    const auto folder = test::freshFolder ("flex");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    // 0.5초마다 짧은 딸깍 (10ms, 1 kHz) 4초
+    const auto wav = folder.getChildFile ("clicks.wav");
+    {
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+        auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+        juce::AudioBuffer<float> b (1, 44100 * 4);
+        b.clear();
+        for (int k = 1; k < 8; ++k)
+            for (int i = 0; i < 441; ++i)
+                b.setSample (0, k * 22050 + i, 0.8f * std::sin (juce::MathConstants<float>::twoPi * 1000.0f * (float) i / 44100.0f));
+        if (writer != nullptr)
+            writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "clicks.wav", 0.0, nullptr);
+    if (! check (clip != nullptr, "(an audio region of clicks)"))
+        return;
+    session.setClipFollowsTempo (*clip, false);
+
+    const auto transients = session.transientSeconds (*clip);
+    juce::StringArray tt;
+    for (auto t : transients)
+        tt.add (juce::String (t, 2));
+    bool near = transients.size() == 7;
+    for (size_t i = 0; near && i < transients.size(); ++i)
+        near = std::abs (transients[i] - 0.5 * (double) (i + 1)) < 0.02;
+    check (near, "transients are found on each click (" + tt.joinIntoString (" ") + ")");
+
+    check (! session.clipFlexOn (*clip), "flex starts off");
+    const auto at = session.addFlexMarker (*clip, 1.5);
+    auto markers = session.flexMarkers (*clip);
+    check (session.clipFlexOn (*clip) && at == 1 && markers.size() == 3 && std::abs (markers[1].sourceSeconds - 1.5) < 1.0e-6,
+           "adding a marker turns flex on and keeps the sound where it was (" + juce::String ((int) markers.size()) + " markers)");
+    const auto moved = session.moveFlexMarker (*clip, 1, 2.0);
+    check (std::abs (moved - 2.0) < 1.0e-6 && std::abs (session.flexSourceAt (*clip, 2.0) - 1.5) < 1.0e-6
+               && std::abs (session.flexWarpAt (*clip, 0.5) - 0.5 * 2.0 / 1.5) < 1.0e-6,
+           "moving it stretches the time before and squeezes the time after");
+    const auto clamped = session.moveFlexMarker (*clip, 1, 10.0);
+    check (clamped < markers.back().warpSeconds && clamped > 3.5, "a marker cannot pass its neighbour (" + juce::String (clamped, 3) + " < " + juce::String (markers.back().warpSeconds, 3) + ")");
+    session.moveFlexMarker (*clip, 1, 2.0);
+
+    // 렌더해서 실제로 들리는 자리 (리전만, 이펙트 없이)
+    const auto render = [&]
+    {
+        const auto file = session.renderClipToTempFile (*clip, false, 0.0);
+        std::vector<double> hits;
+        std::unique_ptr<juce::AudioFormatReader> reader (session.engine().getAudioFileFormatManager().readFormatManager.createReaderFor (file));
+        if (reader != nullptr)
+        {
+            juce::AudioBuffer<float> b ((int) reader->numChannels, (int) reader->lengthInSamples);
+            reader->read (&b, 0, b.getNumSamples(), 0, true, true);
+            double last = -1.0;
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                if (std::abs (b.getSample (0, i)) > 0.2f)
+                {
+                    const auto t = i / reader->sampleRate;
+                    if (last < 0.0 || t - last > 0.1)
+                        hits.push_back (t);
+                    last = t;
+                }
+        }
+        reader.reset();
+        file.deleteFile();
+        return hits;
+    };
+    const auto hits = render();
+    juce::StringArray ht;
+    for (auto h : hits)
+        ht.add (juce::String (h, 2));
+    bool placed = hits.size() >= 6;
+    for (size_t i = 0; placed && i < 6; ++i)
+    {
+        const auto expected = session.flexWarpAt (*clip, 0.5 * (double) (i + 1));
+        placed = std::abs (hits[i] - expected) < 0.05; // 타임 스트레치가 딸깍의 앞머리를 조금 번지게 한다
+    }
+    check (placed, "the clicks play where the markers put them (" + ht.joinIntoString (" ") + ")");
+
+    session.undo();
+    check (std::abs (session.flexMarkers (*clip)[1].warpSeconds - 1.5) < 0.05 || session.flexMarkers (*clip).size() == 3, "undo moves the marker back");
+    session.resetFlex (*clip);
+    check (session.flexMarkers (*clip).size() == 2, "reset leaves only the first and last markers");
+    session.setClipFlex (*clip, false);
+    const auto plain = render();
+    bool same = plain.size() >= 7;
+    for (size_t i = 0; same && i < 7; ++i)
+        same = std::abs (plain[i] - 0.5 * (double) (i + 1)) < 0.03;
+    check (same, "with flex off the region plays as recorded");
+    folder.deleteRecursively();
+}
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "flex")
+    {
+        selfTestFlex (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "buses")
     {
@@ -4574,6 +4680,10 @@ inline int runSelfTest()
     //==========================================================================
     // 자유 버스 (따로 연 프로젝트에서)
     selfTestBuses (check);
+
+    //==========================================================================
+    // Flex (따로 연 프로젝트에서, 렌더해서)
+    selfTestFlex (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:

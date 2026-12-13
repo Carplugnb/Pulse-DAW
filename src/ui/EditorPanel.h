@@ -4,6 +4,7 @@
 #include "PianoRoll.h"
 #include "ControllerLane.h"
 #include "StepGrid.h"
+#include "AudioRegionEditor.h"
 #include "Motion.h"
 #include "Widgets.h"
 #include "Components.h"
@@ -17,9 +18,10 @@ namespace pd
 class EditorPanel : public juce::Component, private Session::Listener, private juce::Timer
 {
 public:
-    explicit EditorPanel (Session& s) : session_ (s), roll_ (s), lane_ (s, roll_), steps_ (s)
+    explicit EditorPanel (Session& s) : session_ (s), roll_ (s), lane_ (s, roll_), steps_ (s), audio_ (s)
     {
         addAndMakeVisible (roll_);
+        addChildComponent (audio_);
         addChildComponent (lane_);
         addChildComponent (steps_);
 
@@ -155,7 +157,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         PD_PERF ("editor.paint");
-        if (! toolsFolded_)
+        if (! toolsFolded_ && ! audioMode_)
         {
             paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::surface);
             toolPill_.draw (g);
@@ -172,6 +174,21 @@ public:
                                    (juce::Component*) &octDown_, (juce::Component*) &octUp_, (juce::Component*) &title_, (juce::Component*) &fold_,
                                    (juce::Component*) &art_ };
         strip_.setVisible (toolsFolded_);
+        audio_.setVisible (audioMode_);
+        if (audioMode_)
+        {
+            // 오디오 리전: 파형 편집기가 자리를 다 쓴다 (자기 도구 줄이 있다)
+            for (auto* c : toolButtons)
+                c->setVisible (false);
+            for (juce::Component* c : { (juce::Component*) &roll_, (juce::Component*) &lane_, (juce::Component*) &steps_,
+                                        (juce::Component*) &stepMode_, (juce::Component*) &laneToggle_ })
+                c->setVisible (false);
+            if (toolsFolded_)
+                strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
+            audio_.setBounds (r);
+            toolPill_.update (false);
+            return;
+        }
         // 피아노 롤과 그 아래 컨트롤러 레인 (열리는 동안에는 열린 만큼만 올라와 있다)
         const auto placeEditors = [this] (juce::Rectangle<int> area)
         {
@@ -266,6 +283,13 @@ public:
 private:
     void selectionChanged() override
     {
+        const auto audio = dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()) != nullptr;
+        if (audio != audioMode_)
+        {
+            audioMode_ = audio;
+            resized();
+            repaint();
+        }
         auto* clip = session_.selectedClip();
         title_.setText (clip != nullptr ? clip->getName() + "  " + juce::String (session_.barIndexAt (session_.clipStartBeat (*clip) + 1.0e-6) + 1)
                                               + juce::String::fromUTF8 ("마디~")
@@ -339,6 +363,12 @@ private:
     bool laneShown_ = false;
     ui::Tween laneOpen_ { 0.0f };
     StepGrid steps_;
+    AudioRegionEditor audio_;
+    bool audioMode_ = false;
+public:
+    AudioRegionEditor& audioEditor() { return audio_; }
+    bool audioMode() const { return audioMode_; }
+private:
     juce::TextButton stepMode_ { juce::String::fromUTF8 ("스텝") };
     bool stepMode_on_ = false;
     juce::TextButton octDown_ { juce::String::fromUTF8 ("8▼") }, octUp_ { juce::String::fromUTF8 ("8▲") };

@@ -280,6 +280,29 @@ public:
     void setClipPitch (te::AudioClipBase&, float semitones);
     /** 속도: 0.5 = 반 속도 (리전이 두 배 길어진다), 2 = 두 배 속도. 음높이는 그대로 (타임 스트레치). */
     void setClipSpeed (te::AudioClipBase&, double ratio);
+
+    // ---- Flex (Logic 의 Flex Time): 오디오 리전 안의 박(트랜지언트)을 옮겨, 그 사이를 늘이고 줄인다 (음높이는 그대로) ----
+    // 마커는 리전 안의 소리 시각(초, 파일 기준)과 들리는 시각(초)의 짝. 처음과 끝 마커는 늘 있다.
+    struct FlexMarker { double sourceSeconds = 0.0, warpSeconds = 0.0; };
+    bool clipFlexOn (const te::AudioClipBase&) const;
+    /** 켜면 처음·끝 마커가 생기고 소리는 그대로다. 끄면 마커는 남지만 듣지 않는다. 되돌리기 한 번. */
+    void setClipFlex (te::AudioClipBase&, bool on);
+    std::vector<FlexMarker> flexMarkers (te::AudioClipBase&) const;
+    /** 들리는 시각(초) 에 마커를 넣는다 (그 자리의 소리 그대로, 소리는 안 바뀐다). 넣은 번호. */
+    int addFlexMarker (te::AudioClipBase&, double warpSeconds);
+    /** 마커의 들리는 시각을 옮긴다 (이웃 마커 사이로 제한). 옮긴 시각. 첫·끝 마커는 안 옮긴다. */
+    double moveFlexMarker (te::AudioClipBase&, int index, double warpSeconds, bool startTransaction = true);
+    void removeFlexMarker (te::AudioClipBase&, int index);
+    /** 모든 마커를 지운다 (처음·끝만 남기고 원래대로). */
+    void resetFlex (te::AudioClipBase&);
+    /** 들리는 시각 → 파일의 소리 시각 (마커 사이를 곧게). Flex 가 꺼져 있으면 그대로. */
+    double flexSourceAt (te::AudioClipBase&, double warpSeconds) const;
+    double flexWarpAt (te::AudioClipBase&, double sourceSeconds) const;
+    /** 파일의 트랜지언트(소리가 갑자기 커지는 자리) 시각들 (초). 한 번 재면 기억한다. */
+    std::vector<double> transientSeconds (te::AudioClipBase&);
+    /** 리전의 박 위치 ↔ 리전 안 들리는 시각 (초). */
+    double clipSecondsAtBeat (const te::AudioClipBase&, double beat) const;
+    double beatAtClipSeconds (const te::AudioClipBase&, double seconds) const;
     double clipSpeed (const te::AudioClipBase&) const;
     /** 템포 따라가기: 켜면 프로젝트 템포가 바뀌어도 리전이 박 자리·박 길이를 지키며 늘었다 줄었다 한다. */
     void setClipFollowsTempo (te::AudioClipBase&, bool);
@@ -815,6 +838,7 @@ private:
     /** (채널·CC) → 조절기. 매핑이나 되돌리기가 바뀌면 다시 만든다. */
     std::map<std::pair<int, int>, std::vector<te::AutomatableParameter::Ptr>> mappingCache_;
     bool mappingCacheDirty_ = true;
+    std::map<juce::String, std::vector<double>> transientCache_;
     int lastControllerKey_ = -1;
     double lastControllerMs_ = 0.0;
     void rebuildMappingCache();

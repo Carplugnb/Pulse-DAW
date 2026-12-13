@@ -3734,6 +3734,65 @@ inline int runUiTest (const juce::File& outDir)
         pump (250);
     }
 
+    //==========================================================================
+    // 오디오 리전 편집기 + Flex: 오디오 리전을 고르면 에디터가 파형으로 바뀌고, Flex 를 켜고 트랜지언트를 끌면 옮겨진다
+    {
+        const auto wav = folder.getChildFile ("ui-clicks.wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (1, 44100 * 4);
+            b.clear();
+            for (int k = 1; k < 8; ++k)
+                for (int i = 0; i < 441; ++i)
+                    b.setSample (0, k * 22050 + i, 0.8f * std::sin (juce::MathConstants<float>::twoPi * 1000.0f * (float) i / 44100.0f));
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::FileInputStream in (wav);
+        auto* clip = session.importAudio (in, "ui-clicks.wav", 0.0, nullptr);
+        if (check (clip != nullptr, "(an audio region of clicks)"))
+        {
+            session.setClipFollowsTempo (*clip, false);
+            session.select (dynamic_cast<te::AudioTrack*> (clip->getTrack()), clip);
+            main->showPanel (MainComponent::Panel::editor);
+            pump (300);
+            auto& ep = main->editorPanel();
+            auto& ae = ep.audioEditor();
+            check (ep.audioMode() && ae.isVisible() && ! main->pianoRoll().isVisible() && ae.clip() == clip,
+                   "selecting an audio region turns the editor into its waveform");
+            snapshot ("audio-editor");
+            ae.flexButton().triggerClick();
+            pump (60);
+            check (session.clipFlexOn (*clip), "the Flex button turns flex on");
+            const auto from = ae.transientPoint (2); // 1.5초의 딸깍
+            const auto to = from.translated (60.0f, 0.0f);
+            dragPath (ae.pointer(), from, to, K::touch);
+            pump (60);
+            const auto markers = session.flexMarkers (*clip);
+            check (markers.size() == 3 && std::abs (markers[1].sourceSeconds - 1.5) < 0.02 && markers[1].warpSeconds > 1.6,
+                   "dragging a transient makes a marker and moves it ("
+                       + (markers.size() == 3 ? juce::String (markers[1].sourceSeconds, 2) + " -> " + juce::String (markers[1].warpSeconds, 2) : juce::String ((int) markers.size())) + ")");
+            snapshot ("audio-editor-flex");
+            main->perform (Action::undo);
+            check (session.flexMarkers (*clip).size() == 2, "one undo takes the drag and the new marker back");
+            tap (ae.pointer(), ae.transientPoint (4).translated (5.0f, 0.0f), K::touch);
+            check (session.flexMarkers (*clip).size() == 3 && std::abs (session.flexMarkers (*clip)[1].warpSeconds - 2.5) < 0.02,
+                   "tapping near a transient puts a marker right on it");
+            const auto shown = (int) seenMenus.size();
+            const auto handle = ae.markerHandle (1);
+            ae.pointer().down (0, ev (handle, K::touch));
+            pump (PointerInput::longPressMs + 120);
+            ae.pointer().up (0, ev (handle, K::touch));
+            check ((int) seenMenus.size() == shown + 1 && pickFromMenu (ui::u8 ("마커 지우기")) && session.flexMarkers (*clip).size() == 2,
+                   "holding a marker offers delete");
+            session.deleteClip (*clip);
+            pump (200);
+            check (! ep.audioMode(), "and the editor goes back to the piano roll");
+        }
+    }
+
     // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다
     {
         auto& arr = main->arrange();
