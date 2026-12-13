@@ -202,6 +202,22 @@ public:
     /** 재생 위치 앞(direction -1)·뒤(+1)의 가장 가까운 마커로 간다. 없으면 false. */
     bool seekToMarker (int direction);
 
+    // ---- 오디오 리전 편집 (원본 파일은 그대로, 리전의 값만 바꾼다. 모두 되돌리기 한 번) ----
+    /** 리전에서 가장 큰 소리가 -0.3 dB 가 되게 리전 게인을 맞춘다. 맞춘 게인(dB), 소리가 없거나 못 읽으면 없음. */
+    std::optional<float> normaliseClip (te::AudioClipBase&);
+    void setClipReversed (te::AudioClipBase&, bool);
+    /** 음높이 (반음, -24~24). 길이는 그대로. */
+    void setClipPitch (te::AudioClipBase&, float semitones);
+    /** 속도: 0.5 = 반 속도 (리전이 두 배 길어진다), 2 = 두 배 속도. 음높이는 그대로 (타임 스트레치). */
+    void setClipSpeed (te::AudioClipBase&, double ratio);
+    double clipSpeed (const te::AudioClipBase&) const;
+    /** 템포 따라가기: 켜면 프로젝트 템포가 바뀌어도 리전이 박 자리·박 길이를 지키며 늘었다 줄었다 한다. */
+    void setClipFollowsTempo (te::AudioClipBase&, bool);
+    bool clipFollowsTempo (const te::AudioClipBase&) const;
+    /** 그 자리에서 오디오로 (Bounce in Place): 리전 하나를 그 트랙의 악기·이펙트·볼륨을 거쳐 오디오로 렌더해,
+        바로 아래 새 오디오 트랙의 같은 자리에 놓고 원래 리전은 음소거한다. 실패하면 nullptr 과 lastImportError(). */
+    te::WaveAudioClip* bounceInPlace (te::Clip&);
+
     // ---- 페이드: 오디오 리전의 앞뒤를 서서히 (박 단위) ----
     double clipFadeInBeats (te::Clip&) const;
     double clipFadeOutBeats (te::Clip&) const;

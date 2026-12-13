@@ -347,11 +347,7 @@ public:
     {
         if (auto* audio = dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()))
         {
-            session_.undoManager().beginNewTransaction ("Region pitch");
-            // 피치를 바꾸려면 타임스트레치가 켜져 있어야 한다
-            if (audio->getTimeStretchMode() == te::TimeStretcher::disabled)
-                audio->setTimeStretchMode (te::TimeStretcher::checkModeIsAvailable (te::TimeStretcher::defaultMode));
-            audio->setPitchChange (juce::jlimit (-24.0f, 24.0f, audio->getPitchChange() + (float) semitones));
+            session_.setClipPitch (*audio, audio->getPitchChange() + (float) semitones);
             refreshExtraButtons();
         }
     }
@@ -370,8 +366,7 @@ public:
     {
         if (auto* audio = dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()))
         {
-            session_.undoManager().beginNewTransaction ("Reverse region");
-            audio->setIsReversed (! audio->getIsReversed());
+            session_.setClipReversed (*audio, ! audio->getIsReversed());
             refreshExtraButtons();
         }
     }

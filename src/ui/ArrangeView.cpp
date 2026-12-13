@@ -1691,6 +1691,76 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                 session_.setClipColour (*c, colour);
             repaint();
         }));
+        // 오디오 리전: 노멀라이즈 · 뒤집기 · 음높이 · 속도 · 템포 따라가기 · 게인 (원본 파일은 그대로)
+        if (auto* audio = dynamic_cast<te::AudioClipBase*> (hit.clip))
+        {
+            const auto withAudio = [this, id] (std::function<void (te::AudioClipBase&)> fn)
+            {
+                return [this, id, fn = std::move (fn)]
+                {
+                    if (auto* c = dynamic_cast<te::AudioClipBase*> (te::findClipForID (session_.edit(), id)))
+                        fn (*c);
+                    ++editCount_;
+                    repaint();
+                };
+            };
+            juce::PopupMenu edit;
+            edit.addItem (u8 ("노멀라이즈 (가장 큰 소리를 -0.3 dB 로)"), withAudio ([this] (te::AudioClipBase& c)
+            {
+                if (! session_.normaliseClip (c) && session_.onAudioNotice)
+                    session_.onAudioNotice (u8 ("소리가 없거나 파일을 읽지 못해서 노멀라이즈하지 못했어요"));
+            }));
+            edit.addItem (u8 ("뒤집기 (거꾸로 재생)"), true, audio->getIsReversed(),
+                          withAudio ([this] (te::AudioClipBase& c) { session_.setClipReversed (c, ! c.getIsReversed()); }));
+            edit.addItem (u8 ("템포 따라가기"), true, session_.clipFollowsTempo (*audio),
+                          withAudio ([this] (te::AudioClipBase& c) { session_.setClipFollowsTempo (c, ! session_.clipFollowsTempo (c)); }));
+
+            juce::PopupMenu pitch;
+            const auto semis = juce::roundToInt (audio->getPitchChange());
+            for (const auto step : { -12, -1, 1, 12 })
+                pitch.addItem ((step > 0 ? "+" : "") + juce::String (step) + u8 (step == 12 || step == -12 ? " (옥타브)" : ""),
+                               withAudio ([this, step] (te::AudioClipBase& c) { session_.setClipPitch (c, c.getPitchChange() + (float) step); }));
+            pitch.addItem (u8 ("원래 음높이"), semis != 0, false, withAudio ([this] (te::AudioClipBase& c) { session_.setClipPitch (c, 0.0f); }));
+            edit.addSubMenu (u8 ("음높이 (") + (semis > 0 ? "+" : "") + juce::String (semis) + ")", pitch);
+
+            juce::PopupMenu speed;
+            const auto now = session_.clipSpeed (*audio);
+            const std::pair<double, const char*> speeds[] = { { 0.5, "반 속도 (길이 두 배)" }, { 0.75, "3/4 속도" }, { 1.0, "원래 속도" },
+                                                               { 1.5, "1.5배 속도" }, { 2.0, "두 배 속도 (길이 절반)" } };
+            for (auto [ratio, label] : speeds)
+                speed.addItem (u8 (label), true, std::abs (now - ratio) < 1.0e-3,
+                               withAudio ([this, ratio = ratio] (te::AudioClipBase& c) { session_.setClipSpeed (c, ratio); }));
+            edit.addSubMenu (u8 ("속도 (음높이는 그대로)"), speed);
+
+            juce::PopupMenu gain;
+            const auto db = juce::roundToInt (audio->getGainDB());
+            for (const auto g : { -12, -6, -3, 0, 3, 6, 12 })
+                gain.addItem ((g > 0 ? "+" : "") + juce::String (g) + " dB", true, db == g,
+                              withAudio ([this, g] (te::AudioClipBase& c)
+                              {
+                                  session_.undoManager().beginNewTransaction ("Region gain");
+                                  c.setGainDB ((float) g);
+                              }));
+            edit.addSubMenu (u8 ("게인 (") + (db > 0 ? "+" : "") + juce::String (db) + " dB)", gain);
+            m.addSubMenu (u8 ("오디오 편집"), edit);
+        }
+        // 그 자리에서 오디오로: 악기·이펙트까지 소리 그대로 오디오 리전으로 (CPU 를 아끼거나 오디오로 더 다듬을 때)
+        if (! session_.isStack (*hit.track))
+            m.addItem (u8 ("그 자리에서 오디오로 (바운스)"), [this, id]
+            {
+                if (auto* c = te::findClipForID (session_.edit(), id))
+                {
+                    if (session_.bounceInPlace (*c) != nullptr)
+                    {
+                        ++editCount_;
+                        if (session_.onAudioNotice)
+                            session_.onAudioNotice (u8 ("오디오로 만들어 아래 새 트랙에 놓았어요 (원래 리전은 음소거)"));
+                    }
+                    else if (session_.onAudioNotice)
+                        session_.onAudioNotice (session_.lastImportError());
+                }
+                repaint();
+            });
         if (isMidi)
             m.addItem (u8 ("MIDI 파일로 내보내기…"), [this] { if (onExportClipMidi) onExportClipMidi(); });
         m.addSeparator();

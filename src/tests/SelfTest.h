@@ -3551,6 +3551,109 @@ inline int runSelfTest()
     }
 
     //==========================================================================
+    // 오디오 리전 편집과 그 자리에서 오디오로 (따로 연 프로젝트에서)
+    {
+        const auto editFolder = test::freshFolder ("audio-edit");
+        Session session (editFolder, false);
+        session.newProject (true);
+        auto& um = session.undoManager();
+        session.setBpm (120.0);
+        session.setLoopEnabled (false);
+        const auto wav = editFolder.getChildFile ("sine.wav");
+        test::writeSineWav (wav, 2.0, 440.0); // 진폭 0.5 (16비트)
+        juce::FileInputStream in (wav);
+        auto* clip = session.importAudio (in, "sine.wav", 4.0);
+        if (check (clip != nullptr, "an audio region to edit"))
+        {
+            const auto clipId = clip->itemID;
+            const auto beats = session.clipLengthBeats (*clip);
+            check (std::abs (beats - 4.0) < 0.01, "2 s at 120 BPM is 4 beats (" + juce::String (beats, 3) + ")");
+
+            // 노멀라이즈: 0.5 → -0.3 dB 가 되게 게인 +5.72 dB
+            const auto gain = session.normaliseClip (*clip);
+            const auto expected = -0.3f - juce::Decibels::gainToDecibels (0.5f);
+            check (gain.has_value() && std::abs (*gain - expected) < 0.05f && std::abs (clip->getGainDB() - expected) < 0.05f,
+                   "normalise sets the region gain so the peak is -0.3 dB (" + juce::String (gain.value_or (0.0f), 2) + " dB)");
+            um.undo();
+            check (std::abs (clip->getGainDB()) < 0.01f, "undo puts the gain back");
+
+            // 뒤집기 · 음높이
+            session.setClipReversed (*clip, true);
+            session.setClipPitch (*clip, 3.0f);
+            check (clip->getIsReversed() && std::abs (clip->getPitchChange() - 3.0f) < 1.0e-6 && clip->getTimeStretchMode() != te::TimeStretcher::disabled
+                       && std::abs (session.clipLengthBeats (*clip) - beats) < 1.0e-6,
+                   "reverse and pitch keep the region length");
+            um.undo();
+            um.undo();
+            check (! clip->getIsReversed() && std::abs (clip->getPitchChange()) < 1.0e-6, "undo both");
+
+            // 속도: 반 속도면 리전이 두 배로 길어지고 음높이는 그대로
+            session.setClipSpeed (*clip, 0.5);
+            check (std::abs (session.clipSpeed (*clip) - 0.5) < 1.0e-6 && std::abs (session.clipLengthBeats (*clip) - 2.0 * beats) < 0.01
+                       && std::abs (session.clipStartBeat (*clip) - 4.0) < 1.0e-6 && clip->getTimeStretchMode() != te::TimeStretcher::disabled,
+                   "half speed doubles the region from its start (" + juce::String (session.clipLengthBeats (*clip), 2) + " beats)");
+            session.setClipSpeed (*clip, 2.0);
+            check (std::abs (session.clipLengthBeats (*clip) - 0.5 * beats) < 0.01, "double speed halves it");
+            um.undo();
+            um.undo();
+            check (std::abs (session.clipSpeed (*clip) - 1.0) < 1.0e-6 && std::abs (session.clipLengthBeats (*clip) - beats) < 0.01, "undo returns to normal speed");
+
+            // 템포 따라가기: 켜면 템포를 바꿔도 박 길이를 지킨다 (끄면 초 길이를 지킨다)
+            session.setClipFollowsTempo (*clip, true);
+            check (session.clipFollowsTempo (*clip) && std::abs (session.clipLengthBeats (*clip) - beats) < 0.01, "follow tempo on: same beats");
+            session.setBpm (60.0);
+            check (std::abs (session.clipLengthBeats (*clip) - beats) < 0.02 && std::abs (session.clipStartBeat (*clip) - 4.0) < 0.01,
+                   "at half the tempo the region keeps its beats (" + juce::String (session.clipLengthBeats (*clip), 2) + ")");
+            um.undo(); // 템포
+            um.undo(); // 따라가기
+            check (! session.clipFollowsTempo (*clip) && std::abs (session.bpm() - 120.0) < 0.01, "undo both");
+
+            // 그 자리에서 오디오로: MIDI 리전 (악기 소리) → 바로 아래 새 오디오 트랙의 같은 자리, 원래 리전은 음소거
+            auto* keys = session.tracks()[1];
+            auto* midi = keys->getClips().getFirst();
+            const auto tracksBefore = session.tracks().size();
+            const auto midiStart = session.clipStartBeat (*midi), midiLength = session.clipLengthBeats (*midi);
+            auto* bounced = session.bounceInPlace (*midi);
+            if (check (bounced != nullptr && session.tracks().size() == tracksBefore + 1, "bounce in place makes an audio region on a new track"))
+            {
+                auto* newTrack = dynamic_cast<te::AudioTrack*> (bounced->getTrack());
+                check (newTrack != nullptr && session.tracks().indexOf (newTrack) == 2 && session.isAudioTrack (*newTrack)
+                           && newTrack->getName().startsWith (keys->getName()),
+                       "the new track sits right below (" + (newTrack != nullptr ? newTrack->getName() : juce::String()) + ")");
+                check (std::abs (session.clipStartBeat (*bounced) - midiStart) < 0.01 && std::abs (session.clipLengthBeats (*bounced) - midiLength) < 0.01
+                           && session.isClipMuted (*keys->getClips().getFirst()),
+                       "same place and length, and the MIDI region is muted");
+                // 바운스한 소리가 들린다: 그 트랙만 솔로로 렌더
+                double sr = 44100.0;
+                session.setLoopRange (midiStart, midiStart + midiLength);
+                session.setSolo (*newTrack, true);
+                const auto level = test::rms (test::renderToBuffer (session, sr, true));
+                session.setSolo (*newTrack, false);
+                um.undo();
+                check (level > 0.003f, "the bounced audio plays (" + juce::String (level, 4) + ")");
+                um.undo(); // 바운스
+                check (session.tracks().size() == tracksBefore && ! session.isClipMuted (*keys->getClips().getFirst()), "one undo takes the whole bounce back");
+            }
+
+            // 묶음 안의 트랙을 바운스하면 새 트랙도 그 묶음에 든다
+            auto* pad = session.tracks()[2];
+            auto* stack = session.createStack ({ keys, pad });
+            if (check (stack != nullptr, "(stack for the bounce test)"))
+            {
+                auto* inStack = session.bounceInPlace (*pad->getClips().getFirst());
+                auto* newTrack = inStack != nullptr ? dynamic_cast<te::AudioTrack*> (inStack->getTrack()) : nullptr;
+                check (newTrack != nullptr && session.stackOf (*newTrack) == stack && newTrack->getOutput().getDestinationTrack() == stack
+                           && pad->getOutput().getDestinationTrack() == stack,
+                       "bouncing inside a stack keeps the new track in the stack");
+                um.undo();
+                um.undo();
+            }
+            juce::ignoreUnused (clipId);
+        }
+        editFolder.deleteRecursively();
+    }
+
+    //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:
     // 박자표가 우리 목록으로 옮겨지고, 듣던 빠르기가 그대로이게 템포 숫자가 두 배가 되고, 메트로놈 설정도 따라온다
     {
