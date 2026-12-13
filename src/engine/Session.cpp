@@ -1458,12 +1458,84 @@ static const BusSpec& busSpec (Session::Bus b)
     return specs[(int) b];
 }
 
+static juce::String busKey (Session::Bus b)
+{
+    const auto n = (int) b;
+    return n < Session::numBuses ? juce::String (busSpec (b).key) : "bus" + juce::String (n);
+}
+
 te::AudioTrack* Session::bus (Bus which) const
 {
+    const auto key = busKey (which);
     for (auto* t : te::getAudioTracks (*edit_))
-        if (t->state[busId].toString() == busSpec (which).key)
+        if (t->state[busId].toString() == key)
             return t;
     return nullptr;
+}
+
+std::optional<Session::Bus> Session::busOfTrack (te::AudioTrack& t) const
+{
+    if (! t.state.hasProperty (busId))
+        return std::nullopt;
+    for (int n = 0; n < maxBuses; ++n)
+        if (t.state[busId].toString() == busKey ((Bus) n))
+            return (Bus) n;
+    return std::nullopt;
+}
+
+std::vector<Session::Bus> Session::buses() const
+{
+    std::vector<Bus> out;
+    for (int n = 0; n < maxBuses; ++n)
+        if (bus ((Bus) n) != nullptr)
+            out.push_back ((Bus) n);
+    return out;
+}
+
+juce::String Session::busName (Bus which) const
+{
+    if (auto* t = bus (which))
+        return t->getName();
+    return (int) which < numBuses ? juce::String (busSpec (which).name) : "Bus " + juce::String ((int) which + 1);
+}
+
+void Session::setBusName (Bus which, const juce::String& name)
+{
+    if (auto* t = bus (which); t != nullptr && name.trim().isNotEmpty() && name.trim() != t->getName())
+    {
+        newTransaction ("Rename bus");
+        t->setName (name.trim());
+    }
+}
+
+std::optional<Session::Bus> Session::createBus (const juce::String& name)
+{
+    for (int n = numBuses; n < maxBuses; ++n)
+    {
+        if (bus ((Bus) n) != nullptr)
+            continue;
+        newTransaction ("New bus");
+        if (ensureBus ((Bus) n) == nullptr)
+            return std::nullopt;
+        if (name.trim().isNotEmpty())
+            bus ((Bus) n)->setName (name.trim());
+        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        return (Bus) n;
+    }
+    return std::nullopt;
+}
+
+void Session::deleteBus (Bus which)
+{
+    auto* track = bus (which);
+    if (track == nullptr)
+        return;
+    newTransaction ("Delete bus");
+    for (auto* t : te::getAudioTracks (*edit_))
+        if (auto* send = busSendPlugin (*t, which))
+            send->deleteFromParent();
+    edit_->deleteTrack (track);
+    for (auto* l : listeners_.getListeners()) l->selectionChanged();
 }
 
 te::Plugin* Session::busPlugin (Bus which) const
@@ -1480,14 +1552,15 @@ te::AudioTrack* Session::ensureBus (Bus which)
     if (auto* existing = bus (which))
         return existing;
 
-    const auto& spec = busSpec (which);
+    const auto user = (int) which >= numBuses;
+    const auto& spec = busSpec (user ? Bus::reverb : which);
     auto track = edit_->insertNewAudioTrack (te::TrackInsertPoint (nullptr, te::getAudioTracks (*edit_).getLast()), nullptr);
     if (track == nullptr)
         return nullptr;
 
-    track->state.setProperty (busId, spec.key, nullptr);
-    track->setName (spec.name);
-    track->setColour (juce::Colour (spec.colour)); // 버스는 차분한 색 (트랙 색 팔레트와 구분)
+    track->state.setProperty (busId, busKey (which), nullptr);
+    track->setName (user ? "Bus " + juce::String ((int) which + 1) : juce::String (spec.name));
+    track->setColour (user ? juce::Colour (0xff8fb8a3) : juce::Colour (spec.colour)); // 버스는 차분한 색 (트랙 색 팔레트와 구분)
     track->setSoloIsolate (true); // 다른 트랙을 솔로해도 버스는 같이 들린다
 
     if (auto ret = edit_->getPluginCache().createNewPlugin (te::AuxReturnPlugin::xmlTypeName, {}))
@@ -1497,8 +1570,8 @@ te::AudioTrack* Session::ensureBus (Bus which)
         track->pluginList.insertPlugin (ret, 0, nullptr);
     }
 
-    // 효과음만 내게 한다 (원음은 각 트랙에서 이미 나간다)
-    if (auto* info = findBuiltIn (spec.plugin))
+    // 효과음만 내게 한다 (원음은 각 트랙에서 이미 나간다). 자유 버스는 비워 둔다 (사람이 이펙트를 넣는다)
+    if (auto* info = user ? nullptr : findBuiltIn (spec.plugin))
         if (auto effect = createExternal (describe (*info)))
         {
             track->pluginList.insertPlugin (effect, 1, nullptr);
@@ -1531,6 +1604,8 @@ float Session::busSend (te::AudioTrack& t, Bus which) const
 
 void Session::setBusSend (te::AudioTrack& t, Bus which, float amount01, bool startTransaction)
 {
+    if (busOfTrack (t) || (int) which < 0 || (int) which >= maxBuses)
+        return; // 버스에서 버스로는 보내지 않는다 (되먹임)
     const auto amount = juce::jlimit (0.0f, 1.0f, amount01);
     auto* send = busSendPlugin (t, which);
     if (send == nullptr && amount <= 0.001f)

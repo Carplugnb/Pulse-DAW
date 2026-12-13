@@ -428,8 +428,8 @@ MixerView::~MixerView()
 juce::Array<te::EditItemID> MixerView::currentBusIds() const
 {
     juce::Array<te::EditItemID> ids;
-    for (int i = 0; i < Session::numBuses; ++i)
-        if (auto* b = session_.bus ((Session::Bus) i))
+    for (auto which : session_.buses())
+        if (auto* b = session_.bus (which))
             ids.add (b->itemID);
     return ids;
 }
@@ -453,7 +453,12 @@ void MixerView::rebuild()
     busIds_ = currentBusIds();
     for (auto id : busIds_)
         if (auto* b = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), id)))
-            addAndMakeVisible (buses_.add (new ChannelStrip (session_, b)));
+        {
+            // 버스 스트립은 트랙 스트립 뒤에 이어서 (버스가 많아도 함께 넘겨 본다), 마스터만 오른쪽에 고정
+            auto* strip = buses_.add (new ChannelStrip (session_, b));
+            strip->onTrackMenu = [this] (te::AudioTrack& tr, juce::Component& target) { if (onTrackMenu) onTrackMenu (tr, target); };
+            content_.addAndMakeVisible (strip);
+        }
 
     master_ = std::make_unique<ChannelStrip> (session_, nullptr);
     addAndMakeVisible (*master_);
@@ -517,20 +522,19 @@ void MixerView::resized()
         const auto rh = ChannelStrip::rowHeight();
         if (master_ != nullptr)
             master_->setBounds (r.removeFromBottom (rh));
-        for (int i = buses_.size(); --i >= 0;)
-            buses_[i]->setBounds (r.removeFromBottom (rh));
         viewport_.setBounds (r);
-        content_.setSize (r.getWidth() - (strips_.size() * rh > r.getHeight() ? viewport_.getScrollBarThickness() : 0),
-                          juce::jmax (r.getHeight(), strips_.size() * rh));
+        const auto count = strips_.size() + buses_.size();
+        content_.setSize (r.getWidth() - (count * rh > r.getHeight() ? viewport_.getScrollBarThickness() : 0),
+                          juce::jmax (r.getHeight(), count * rh));
         for (int i = 0; i < strips_.size(); ++i)
             strips_[i]->setBounds (0, i * rh, content_.getWidth(), rh);
+        for (int i = 0; i < buses_.size(); ++i)
+            buses_[i]->setBounds (0, (strips_.size() + i) * rh, content_.getWidth(), rh);
         return;
     }
     viewport_.setScrollBarsShown (false, true, false, true);
     if (master_ != nullptr)
         master_->setBounds (r.removeFromRight (stripWidth()));
-    for (int i = buses_.size(); --i >= 0;)
-        buses_[i]->setBounds (r.removeFromRight (stripWidth()));
     // 채널과 마스터 사이: 맨 위에 좁게·넓게 꺾쇠
     auto gap = r.removeFromRight (gapWidth);
     narrowButton_.setIcon (narrow_ ? icons::Kind::chevronRight : icons::Kind::chevronLeft);
@@ -539,10 +543,13 @@ void MixerView::resized()
     viewport_.setBounds (r);
     const auto h = juce::jmax (180, r.getHeight() - (viewport_.getScrollBarThickness()));
     const auto cw = channelWidth();
-    content_.setSize (juce::jmax (r.getWidth(), strips_.size() * cw), h);
+    const auto busGap = buses_.isEmpty() ? 0 : 10; // 트랙과 버스 사이 틈
+    content_.setSize (juce::jmax (r.getWidth(), strips_.size() * cw + busGap + buses_.size() * stripWidth()), h);
 
     for (int i = 0; i < strips_.size(); ++i)
         strips_[i]->setBounds (i * cw, 0, cw, h);
+    for (int i = 0; i < buses_.size(); ++i)
+        buses_[i]->setBounds (strips_.size() * cw + busGap + i * stripWidth(), 0, stripWidth(), h);
 }
 
 } // namespace pd

@@ -64,6 +64,11 @@ public:
             if (auto* t = session_.selectedTrack())
                 session_.setReverbSend (*t, (float) reverb_.getValue() / 100.0f, std::exchange (firstReverb_, false));
         };
+        // 그 밖의 버스 (자유 버스): 시트에서
+        ui::style (moreSends_, ui::Variant::secondary);
+        moreSends_.onClick = [this] { if (onShowSends) onShowSends(); };
+        addAndMakeVisible (moreSends_);
+
         // 딜레이 센드 (두 번째 버스)
         delay_.setRange (0.0, 100.0, 1.0);
         delay_.setTextValueSuffix (" %");
@@ -141,8 +146,11 @@ public:
         {
             g.drawText (juce::String::fromUTF8 ("볼륨"), volume_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
             g.drawText (juce::String::fromUTF8 ("팬"), pan_.getBounds().withWidth (40).translated (-44, 0), juce::Justification::centredLeft);
-            g.drawText (juce::String::fromUTF8 ("리버브"), reverb_.getBounds().withWidth (44).translated (-44, 0), juce::Justification::centredLeft);
-            g.drawText (juce::String::fromUTF8 ("딜레이"), delay_.getBounds().withWidth (44).translated (-44, 0), juce::Justification::centredLeft);
+            if (reverb_.isVisible())
+            {
+                g.drawText (juce::String::fromUTF8 ("리버브"), reverb_.getBounds().withWidth (44).translated (-44, 0), juce::Justification::centredLeft);
+                g.drawText (juce::String::fromUTF8 ("딜레이"), delay_.getBounds().withWidth (44).translated (-44, 0), juce::Justification::centredLeft);
+            }
         }
 
         auto* clip = session_.selectedAnyClip();
@@ -184,8 +192,14 @@ public:
         auto r = getLocalBounds().withTrimmedRight (2).reduced (14, 0);
         r.removeFromTop (42);
         trackLabel_ = r.removeFromTop (30);
-        for (juce::Component* c : { (juce::Component*) &trackName_, (juce::Component*) &volume_, (juce::Component*) &pan_, (juce::Component*) &reverb_, (juce::Component*) &delay_ })
+        for (juce::Component* c : { (juce::Component*) &trackName_, (juce::Component*) &volume_, (juce::Component*) &pan_ })
             c->setVisible (! trackFolded_);
+        {
+            auto* t = session_.selectedTrack();
+            const auto showSends = ! trackFolded_ && ! (t != nullptr && session_.busOfTrack (*t).has_value());
+            for (juce::Component* c : { (juce::Component*) &reverb_, (juce::Component*) &delay_, (juce::Component*) &moreSends_ })
+                c->setVisible (showSends);
+        }
         for (auto* s : swatches_)
             s->setVisible (! trackFolded_);
         for (juce::Component* c : { (juce::Component*) &octDown_, (juce::Component*) &semiDown_, (juce::Component*) &semiUp_,
@@ -221,6 +235,8 @@ public:
         pan_.setBounds (r.removeFromTop (34).withTrimmedLeft (44));
         reverb_.setBounds (r.removeFromTop (34).withTrimmedLeft (44));
         delay_.setBounds (r.removeFromTop (34).withTrimmedLeft (44));
+        r.removeFromTop (4);
+        moreSends_.setBounds (r.removeFromTop (36).withTrimmedLeft (44));
 
         r.removeFromTop (14);
         clipLabel_ = r.removeFromTop (30);
@@ -426,6 +442,14 @@ private:
     {
         refreshExtraButtons();
         auto* t = session_.selectedTrack();
+        // 버스 트랙을 고르면 센드는 숨긴다 (버스에서 버스로는 보내지 않는다)
+        const auto showSends = ! trackFolded_ && t != nullptr && ! session_.busOfTrack (*t).has_value();
+        if (showSends != moreSends_.isVisible())
+        {
+            for (juce::Component* c : { (juce::Component*) &reverb_, (juce::Component*) &delay_, (juce::Component*) &moreSends_ })
+                c->setVisible (showSends);
+            repaint();
+        }
         if (t != nullptr && ! trackName_.hasKeyboardFocus (true))
             trackName_.setText (t->getName(), false);
 
@@ -485,6 +509,12 @@ private:
     juce::TextEditor trackName_;
     juce::OwnedArray<juce::TextButton> swatches_;
     juce::Slider volume_, pan_, reverb_, delay_;
+    juce::TextButton moreSends_ { juce::String::fromUTF8 ("버스 센드 · 새 버스…") };
+public:
+    /** "버스 센드" 를 눌렀을 때 (화면이 센드 시트를 연다). */
+    std::function<void()> onShowSends;
+    juce::TextButton& moreSendsButton() { return moreSends_; }
+private:
     bool firstVolume_ = true, firstPan_ = true, firstReverb_ = true, firstDelay_ = true;
 
     /** 슬라이더를 잡았다·놓았다를 Session 에 알린다 (오토메이션 쓰기용). 잡을 때의 트랙을 기억해 두고 그 트랙으로 놓는다. */

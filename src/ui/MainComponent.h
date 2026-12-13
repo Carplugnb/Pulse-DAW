@@ -94,6 +94,10 @@ public:
     void showTempoTrack();
     /** 코드 트랙의 코드 고르기 시트 (index -1 = 그 박에 새 코드). */
     void showChordSheet (double beat, int index);
+    /** 트랙의 버스 센드 시트 (자유 버스 만들기 포함). */
+    void showBusSends (te::AudioTrack&);
+    /** 버스의 이펙트를 플러그인 화면에 연다. */
+    void openBus (Session::Bus);
     /** 플러그인 추가 시트 (파일을 앱 안으로 받기). */
     void showPluginImport();
     /** PC 브리지 (iLok 등 PC에서 돌리기) */

@@ -3,6 +3,7 @@
 #include "TestUtils.h"
 #include "../ui/MainComponent.h"
 #include "../ui/ChordSheet.h"
+#include "../ui/BusSendsSheet.h"
 #include "../ui/MidiLearnUi.h"
 #include "../ui/PluginDetailView.h"
 #include "../ui/TempoSheet.h"
@@ -3668,6 +3669,69 @@ inline int runUiTest (const juce::File& outDir)
         }
         main->showPanel (MainComponent::Panel::editor);
         pump (200);
+    }
+
+    //==========================================================================
+    // 자유 버스: 인스펙터 → 버스 센드 시트 → + 새 버스 → 보내기 → 이펙트 열기 (플러그인 화면), 믹서에 버스 스트립, 길게 눌러 지우기
+    {
+        auto* t = session.tracks()[0];
+        session.select (t, nullptr);
+        main->showSide (MainComponent::Side::inspector);
+        pump (250);
+        check (main->inspector().moreSendsButton().isVisible(), "the inspector has a bus sends button");
+        main->inspector().moreSendsButton().triggerClick();
+        pump (250);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        auto* page = sheet != nullptr ? dynamic_cast<BusSendsPage*> (sheet->content()) : nullptr;
+        if (check (page != nullptr && page->rowCount() >= 2, "it opens the sends sheet with reverb and delay"))
+        {
+            const auto rowsBefore = page->rowCount();
+            const auto busesBefore = session.buses().size();
+            page->addButton().triggerClick();
+            pump (350);
+            check (page->rowCount() == rowsBefore + 1 && session.buses().size() == busesBefore + 1, "+ new bus adds a row");
+            const auto row = page->rowCount() - 1;
+            const auto made = page->busOfRow (row);
+            page->sendSlider (row).setValue (40.0, juce::sendNotificationSync);
+            check (std::abs (session.busSend (*t, made) - 0.4f) < 0.01f, "the slider sends the track to it");
+            snapshot ("bus-sends");
+            page->openButton (row).triggerClick();
+            pump (450);
+            check (main->overlay() == nullptr && main->currentPanel() == MainComponent::Panel::plugins && session.selectedTrack() == session.bus (made),
+                   "its effects button opens the bus in the plug-ins area");
+            main->showPanel (MainComponent::Panel::mixer);
+            pump (300);
+            auto& mixer = main->mixer();
+            ChannelStrip* strip = nullptr;
+            for (int i = 0; i < mixer.numBusStrips(); ++i)
+                if (mixer.busStrip (i)->track() == session.bus (made))
+                    strip = mixer.busStrip (i);
+            if (check (strip != nullptr, "the mixer shows the new bus strip"))
+            {
+                snapshot ("mixer-buses");
+                const auto shown = (int) seenMenus.size();
+                const auto p = strip->nameArea().getCentre().toFloat();
+                const auto me = [&] (juce::Point<float> at)
+                {
+                    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                             strip, strip, juce::Time::getCurrentTime(), at, juce::Time::getCurrentTime(), 1, false);
+                };
+                strip->mouseDown (me (p));
+                pump (PointerInput::longPressMs + 150);
+                strip->mouseUp (me (p));
+                check ((int) seenMenus.size() == shown + 1 && pickFromMenu (ui::u8 ("버스 지우기")) && session.bus (made) == nullptr
+                           && session.busSend (*t, made) == 0.0f,
+                       "holding the bus strip offers delete, which removes the bus and its sends");
+                main->perform (Action::undo);
+                pump (300);
+                check (session.bus (made) != nullptr, "undo brings it back");
+                session.deleteBus (made);
+                pump (300);
+            }
+        }
+        main->showPanel (MainComponent::Panel::editor);
+        main->showSide (MainComponent::Side::none);
+        pump (250);
     }
 
     // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다

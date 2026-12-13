@@ -1,5 +1,6 @@
 #include "TempoSheet.h"
 #include "ChordSheet.h"
+#include "BusSendsSheet.h"
 #include "TunerSheet.h"
 #include "../engine/PerfLog.h"
 #if defined (__ANDROID__)
@@ -54,9 +55,34 @@ MainComponent::MainComponent (Session& s)
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
     tracks_.liveLoops().onOpenEditor = [this] { showPanel (Panel::editor); };
     tracks_.arrange().onEditChord = [this] (double beat, int index) { showChordSheet (beat, index); };
+    inspector_.onShowSends = [this] { if (auto* t = session_.selectedTrack()) showBusSends (*t); };
     // 믹서 스트립을 길게: 트랙 화면 헤더와 같은 트랙 메뉴를 그 스트립 자리에
     mixer_.onTrackMenu = [this] (te::AudioTrack& t, juce::Component& target)
     {
+        if (const auto which = session_.busOfTrack (t))
+        {
+            // 버스 스트립: 이펙트 · 이름 · 지우기
+            const auto b = *which;
+            juce::PopupMenu m;
+            m.addSectionHeader (t.getName());
+            m.addItem (ui::u8 ("이펙트 열기"), [this, b] { openBus (b); });
+            m.addItem (ui::u8 ("이름 바꾸기…"), [this, b]
+            {
+                auto* w = new juce::AlertWindow (ui::u8 ("버스 이름"), {}, juce::MessageBoxIconType::NoIcon);
+                w->addTextEditor ("name", session_.busName (b));
+                w->addButton (ui::u8 ("확인"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+                w->addButton (ui::u8 ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, b] (int result)
+                {
+                    if (result == 1)
+                        session_.setBusName (b, w->getTextEditorContents ("name"));
+                }), true);
+            });
+            m.addSeparator();
+            m.addItem (ui::u8 ("버스 지우기 (보내던 센드도)"), [this, b] { session_.deleteBus (b); });
+            ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&target).withStandardItemHeight (44));
+            return;
+        }
         auto& arrange = tracks_.arrange();
         const auto index = session_.visibleTracks().indexOf (&t);
         if (auto* header = index >= 0 ? arrange.header (index) : nullptr)
@@ -478,6 +504,29 @@ void MainComponent::showChordSheet (double beat, int index)
     auto* raw = sheet.get();
     sheet->setContent (std::make_unique<ChordPage> (session_, beat, index, [raw] { raw->close(); }));
     showOverlay (std::move (sheet));
+}
+
+void MainComponent::showBusSends (te::AudioTrack& track)
+{
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("버스 센드 · ") + track.getName(), nullptr);
+    auto* raw = sheet.get();
+    auto page = std::make_unique<BusSendsPage> (session_, track);
+    page->onOpenBus = [this, raw] (Session::Bus b)
+    {
+        raw->close();
+        openBus (b);
+    };
+    sheet->setContent (std::move (page));
+    showOverlay (std::move (sheet));
+}
+
+void MainComponent::openBus (Session::Bus which)
+{
+    if (auto* t = session_.ensureBusForUi (which))
+    {
+        session_.select (t, nullptr);
+        showPanel (Panel::plugins);
+    }
 }
 
 void MainComponent::showSettingsMenu()

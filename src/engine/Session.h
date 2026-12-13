@@ -297,9 +297,31 @@ public:
     void setClipFades (te::Clip&, double fadeInBeats, double fadeOutBeats, bool startTransaction);
 
     // ---- 센드: 트랙 소리를 리버브 버스로 나눠 보낸다 (Logic 의 Send → Bus, 리버브 하나를 여러 트랙이 같이 쓴다) ----
-    enum class Bus { reverb, delay };
-    static constexpr int numBuses = 2;
+    // 버스 번호: 0 리버브 · 1 딜레이 (처음 보낼 때 저절로 생긴다), 2 부터는 사람이 만든 자유 버스 (이펙트는 직접 넣는다)
+    enum class Bus : int { reverb = 0, delay = 1 };
+    static constexpr int numBuses = 2;      // 저절로 생기는 버스
+    static constexpr int maxBuses = 16;     // 버스 번호 0..15
     te::AudioTrack* bus (Bus) const;
+    /** 지금 있는 버스들 (번호 순서). */
+    std::vector<Bus> buses() const;
+    /** 자유 버스를 하나 만든다 ("Bus 3" …, 이펙트 없이). 되돌리기 한 번. 더 만들 수 없으면 nullopt. */
+    std::optional<Bus> createBus (const juce::String& name = {});
+    /** 버스와 그리로 보내는 센드를 모두 지운다 (리버브·딜레이 버스도). 되돌리기 한 번. */
+    void deleteBus (Bus);
+    juce::String busName (Bus) const;
+    void setBusName (Bus, const juce::String&);
+    /** 버스가 없으면 만든다 (리버브·딜레이는 그 이펙트까지, 되돌리기 한 번). */
+    te::AudioTrack* ensureBusForUi (Bus which)
+    {
+        if (auto* existing = bus (which))
+            return existing;
+        newTransaction ("New bus");
+        auto* made = ensureBus (which);
+        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        return made;
+    }
+    /** 이 트랙이 버스 트랙이면 그 번호. */
+    std::optional<Bus> busOfTrack (te::AudioTrack&) const;
     te::Plugin* busPlugin (Bus) const;
     float busSend (te::AudioTrack&, Bus) const;
     void setBusSend (te::AudioTrack&, Bus, float amount01, bool startTransaction);

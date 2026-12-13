@@ -768,11 +768,112 @@ inline void selfTestSidechain (test::Checker& check)
    #endif
 }
 
+/** 자유 버스: 만들고, 보내고, 소리가 버스를 지나고, 지우고, 저장한다.
+    `PD_SELFTEST_ONLY=buses PocketDAW --selftest` 로 이것만 돌릴 수 있다. */
+inline void selfTestBuses (test::Checker& check)
+{
+    const auto folder = test::freshFolder ("buses");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    session.setLoopEnabled (false);
+    session.setMetronomeEnabled (false);
+    const auto wav = folder.getChildFile ("tone.wav");
+    test::writeSineWav (wav, 4.0, 330.0);
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "tone.wav", 0.0, nullptr);
+    auto* track = clip != nullptr ? dynamic_cast<te::AudioTrack*> (clip->getTrack()) : nullptr;
+    if (! check (track != nullptr, "(an audio track with a tone)"))
+        return;
+    const auto tracksBefore = session.tracks().size();
+
+    check (session.buses().empty(), "a new project has no buses");
+    const auto made = session.createBus();
+    check (made && (int) *made == Session::numBuses && session.bus (*made) != nullptr && session.busName (*made) == "Bus 3"
+               && session.tracks().size() == tracksBefore && session.busPlugin (*made) == nullptr,
+           "a free bus is made empty, after the reverb and delay numbers, and is not a track");
+    const auto second = session.createBus ("Parallel");
+    check (second && (int) *second == (int) *made + 1 && session.busName (*second) == "Parallel" && session.buses().size() == 2, "a second one with a name");
+    auto* busTrack = session.bus (*made);
+    auto* ret = busTrack->pluginList.findFirstPluginOfType<te::AuxReturnPlugin>();
+    check (ret != nullptr && ret->busNumber == (int) *made && session.busOfTrack (*busTrack) == *made, "the bus listens on its own number");
+
+    session.setBusSend (*track, *made, 0.5f, true);
+    check (std::abs (session.busSend (*track, *made) - 0.5f) < 0.01f && session.busSend (*track, *second) == 0.0f, "a track sends to it");
+    session.setBusSend (*busTrack, *second, 0.5f, true);
+    check (session.busSend (*busTrack, *second) == 0.0f, "a bus cannot send to a bus (no feedback)");
+
+   #if JUCE_MODAL_LOOPS_PERMITTED
+    // 소리: 버스 리턴을 내리면 전체 소리가 줄어든다 = 소리가 버스를 지나간다
+    {
+        const double rate = 44100.0;
+        const auto level = [&]
+        {
+            te::test_utilities::EnginePlayer player (session.engine(), { .sampleRate = rate, .blockSize = 512, .inputChannels = 0, .outputChannels = 2,
+                                                                            .inputNames = {}, .outputNames = {} });
+            const auto run = [&] (double seconds)
+            {
+                for (double done = 0.0; done < seconds - 1.0e-9; done += 0.1)
+                {
+                    player.process ((int) std::round (rate * 0.1));
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (3);
+                }
+            };
+            run (0.5);
+            session.seek (0.0);
+            session.togglePlay();
+            run (2.0);
+            session.togglePlay();
+            const auto out = player.getOutput();
+            double sum = 0.0;
+            const auto a = (juce::int64) (1.0 * rate), b = (juce::int64) (2.4 * rate);
+            for (auto i = a; i < b; ++i)
+                sum += out.getSample (0, (choc::buffer::FrameCount) i) * out.getSample (0, (choc::buffer::FrameCount) i);
+            return std::sqrt (sum / (double) (b - a));
+        };
+        session.setBusReturnDb (*made, 0.0f, true);
+        const auto with = level();
+        session.setBusReturnDb (*made, -60.0f, true);
+        const auto without = level();
+        check (with > without * 1.2 && without > 0.05, "sound goes through the bus (" + juce::String (with, 3) + " vs " + juce::String (without, 3) + " with its return down)");
+        session.setBusReturnDb (*made, 0.0f, true);
+    }
+   #endif
+
+    session.deleteBus (*made);
+    check (session.bus (*made) == nullptr && session.busSend (*track, *made) == 0.0f && session.buses().size() == 1, "deleting a bus removes its sends too");
+    session.undo();
+    check (session.bus (*made) != nullptr && std::abs (session.busSend (*track, *made) - 0.5f) < 0.01f, "undo brings the bus and the send back");
+
+    check (session.save(), "save a project with buses");
+    const auto file = session.currentFile();
+    session.newProject (false);
+    if (check (session.open (file), "open it again"))
+    {
+        auto* t = session.tracks().getLast();
+        check (session.buses().size() == 2 && session.busName (*second) == "Parallel" && t != nullptr && std::abs (session.busSend (*t, *made) - 0.5f) < 0.01f,
+               "buses, names and sends survive save and load");
+        int madeCount = 0;
+        while (session.createBus())
+            ++madeCount;
+        check ((int) session.buses().size() == Session::maxBuses - Session::numBuses && madeCount == Session::maxBuses - Session::numBuses - 2,
+               "up to " + juce::String (Session::maxBuses - Session::numBuses) + " free buses");
+    }
+    folder.deleteRecursively();
+}
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "buses")
+    {
+        selfTestBuses (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "sidechain")
     {
@@ -4437,6 +4538,10 @@ inline int runSelfTest()
     //==========================================================================
     // 사이드체인 (따로 연 프로젝트에서, 진짜 소리로)
     selfTestSidechain (check);
+
+    //==========================================================================
+    // 자유 버스 (따로 연 프로젝트에서)
+    selfTestBuses (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:
