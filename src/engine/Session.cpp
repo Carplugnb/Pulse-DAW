@@ -266,6 +266,7 @@ Session::~Session()
         save();
     folder_.getChildFile (".running").deleteFile(); // 깔끔하게 닫힘
 
+    stemJob_.reset(); // 나누던 일은 멈춘다
     clearMeters();
     cancelAllFreezeJobs();
     articulationSync_.reset();
@@ -299,6 +300,7 @@ static juce::Array<te::Plugin*> monitorPluginsIn (te::Edit&);
 void Session::timerCallback()
 {
     PD_PERF ("session.timer");
+    pollStemJob();
     // 자동 저장: 모바일 앱은 언제든 꺼지거나 죽을 수 있어서 바뀐 게 있으면 조용히 저장한다.
     // 멈춰 있으면 15초마다, 재생 중이면 1분마다 (녹음 중에는 녹음이 끝난 뒤에).
     static int ticks = 0;

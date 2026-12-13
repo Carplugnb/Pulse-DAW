@@ -189,6 +189,8 @@ public:
     std::function<void()> onExportClipMidi, onImportAudio, onImportMidi;
     /** Session Player 리전의 설정 화면을 열 때 (만든 직후 · 리전 메뉴). */
     std::function<void (te::MidiClip&)> onShowPlayer;
+    /** 리전 메뉴의 Stem Splitter (나눌 넷을 고르는 시트를 연다). */
+    std::function<void (te::AudioClipBase&)> onSplitStems;
 
     void paint (juce::Graphics&) override;
     void resized() override;

@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 
 #include "AudioRecorder.h"
 #include "BarMap.h"
@@ -310,6 +311,22 @@ public:
     /** 그 자리에서 오디오로 (Bounce in Place): 리전 하나를 그 트랙의 악기·이펙트·볼륨을 거쳐 오디오로 렌더해,
         바로 아래 새 오디오 트랙의 같은 자리에 놓고 원래 리전은 음소거한다. 실패하면 nullptr 과 lastImportError(). */
     te::WaveAudioClip* bounceInPlace (te::Clip&);
+    // ---- Stem Splitter: 오디오 리전을 보컬 · 드럼 · 베이스 · 나머지로 나눈다 (기기 안 AI 모델, Spleeter 4stems) ----
+    /** 모델 파일이 있는지 (없는 빌드에서는 메뉴를 끈다). */
+    bool stemSplitterAvailable() const;
+    /** 나누기를 뒤에서 시작한다. 끝나면 원래 트랙 아래에 고른 넷마다 새 오디오 트랙이 생기고 (리전 설정은 원래와 같게)
+        원래 리전은 음소거된다 (되돌리기 한 번). 이미 하는 중이거나 오디오 리전이 아니면 false. */
+    bool startStemSplit (te::AudioClipBase&, std::array<bool, 4> wanted);
+    /** 0..1, 하지 않을 때는 -1. */
+    float stemSplitProgress() const;
+    juce::String stemSplitClipName() const;
+    te::EditItemID stemSplitClipId() const;
+    void cancelStemSplit();
+    /** 끝났을 때 (메시지 스레드): 성공 여부와 알릴 말. */
+    std::function<void (bool ok, const juce::String& message)> onStemSplitDone;
+    /** 시험용: 같은 일을 바로 하고 만든 트랙들을 돌려준다. */
+    std::vector<te::AudioTrack*> splitStemsNow (te::AudioClipBase&, std::array<bool, 4> wanted);
+
     /** 리전 하나만 그 트랙을 거쳐(usePlugins) 임시 WAV 로 렌더한다 (뮤트·솔로·묶음 출력은 잠깐 풀었다 되돌린다). 만들지 못하면 없는 파일. */
     juce::File renderClipToTempFile (te::Clip&, bool usePlugins, double tailSeconds);
 
@@ -849,6 +866,11 @@ private:
     void removeInstruments (te::AudioTrack&);
     te::Plugin::Ptr createExternal (const juce::PluginDescription&);
     juce::String lastPluginError_, lastImportError_;
+    struct StemJob;
+    std::shared_ptr<StemJob> stemJob_; // shared_ptr: StemJob 은 Stems.cpp 안에만 있다
+    std::shared_ptr<StemJob> makeStemJob (te::AudioClipBase&, std::array<bool, 4> wanted);
+    std::vector<te::AudioTrack*> finishStemJob (StemJob&);
+    void pollStemJob();
     struct ClipboardItem { juce::ValueTree state; double relStart = 0; int trackOffset = 0; };
     std::vector<ClipboardItem> clipboard_;
     int batchDepth_ = 0;

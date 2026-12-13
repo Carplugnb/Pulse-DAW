@@ -1,4 +1,5 @@
 #pragma once
+#include "StemSplitSheet.h"
 
 #include <juce_opengl/juce_opengl.h>
 #include "../engine/Session.h"
@@ -76,6 +77,7 @@ public:
     // ---- 테스트용 ----
     TracksArea& tracksArea() { return tracks_; }
     ArrangeView& arrange() { return tracks_.arrange(); }
+    StemProgressBar& stemProgressBar() { return stemProgress_; }
     EditorPanel& editorPanel() { return editor_; }
     PianoRoll& pianoRoll() { return editor_.roll(); }
     MixerView& mixer() { return mixer_; }
@@ -97,6 +99,7 @@ public:
     /** 트랙의 버스 센드 시트 (자유 버스 만들기 포함). */
     void showBusSends (te::AudioTrack&);
     void showSessionPlayer (te::MidiClip&);
+    void showStemSplit (te::AudioClipBase&);
     /** 버스의 이펙트를 플러그인 화면에 연다. */
     void openBus (Session::Bus);
     /** 플러그인 추가 시트 (파일을 앱 안으로 받기). */
@@ -181,6 +184,7 @@ private:
     haptics::MetronomePulse pulse_; // 메트로놈 진동
     ui::FoldStrip thumbStrip_ { {}, icons::Kind::chevronRight }; // 접힌 엄지 막대 (가장자리 띠)
     ui::Snackbar snackbar_;
+    StemProgressBar stemProgress_ { session_ };
     MidiLearnBanner learnBanner_ { session_ };
     bool thumbFolded_ = false;
 public:

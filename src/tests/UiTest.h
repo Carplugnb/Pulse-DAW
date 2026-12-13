@@ -5,6 +5,8 @@
 #include "../ui/ChordSheet.h"
 #include "../ui/BusSendsSheet.h"
 #include "../ui/SessionPlayerSheet.h"
+#include "../ui/StemSplitSheet.h"
+#include "../engine/StemSplitter.h"
 #include "../ui/MidiLearnUi.h"
 #include "../ui/PluginDetailView.h"
 #include "../ui/TempoSheet.h"
@@ -3883,6 +3885,80 @@ inline int runUiTest (const juce::File& outDir)
             session.deleteClip (*clip);
             pump (200);
             check (! ep.audioMode(), "and the editor goes back to the piano roll");
+        }
+    }
+
+    // Stem Splitter: 오디오 리전을 길게 → "Stem Splitter" → 시트에서 셋만 골라 나누기 → 리전 위 진행 · 아래 띠 → 끝나면 새 트랙 셋
+    if (stems::findModelFile().existsAsFile())
+    {
+        const auto wav = folder.getChildFile ("ui-song.wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (2).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (2, 44100 * 6);
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                const auto t = (float) i / 44100.0f, beat = std::fmod (t, 0.5f);
+                const auto v = 0.5f * std::sin (juce::MathConstants<float>::twoPi * 55.0f * t) * 0.5f
+                               + 0.6f * std::sin (juce::MathConstants<float>::twoPi * 60.0f * beat) * std::exp (-beat / 0.08f);
+                b.setSample (0, i, v);
+                b.setSample (1, i, v);
+            }
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::FileInputStream in (wav);
+        auto* clip = session.importAudio (in, "ui-song.wav", 0.0, nullptr);
+        if (check (clip != nullptr, "(an audio region to split)"))
+        {
+            clip->setName ("Song");
+            main->showPanel (MainComponent::Panel::editor);
+            pump (200);
+            auto& arrange = main->arrange();
+            const auto row = session.visibleTracks().indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
+            arrange.setScrollBeatsForTest (0.0);
+            arrange.scrollToTrackForTest (row);
+            pump (100);
+            arrange.finishMotionForTest();
+            const auto menus = (int) seenMenus.size();
+            const auto p = arrange.pointFor (session.clipStartBeat (*clip) + 1.0, row);
+            arrange.pointer().down (0, ev (p, K::touch));
+            pump (PointerInput::longPressMs + 120);
+            arrange.pointer().up (0, ev (p, K::touch));
+            pump (100);
+            check ((int) seenMenus.size() == menus + 1 && pickFromMenu ("Stem Splitter"), "the audio region menu has Stem Splitter");
+            pump (300);
+            auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+            auto* page = sheet != nullptr ? dynamic_cast<StemSplitPage*> (sheet->content()) : nullptr;
+            if (check (page != nullptr && page->splitButton().isEnabled(), "it opens the stem sheet with all four picked"))
+            {
+                snapshot ("stem-splitter");
+                page->toggle (3).triggerClick(); // 나머지는 빼고
+                pump (50);
+                check (page->splitButton().getButtonText().contains ("3"), "unpicking one says it will make three");
+                const auto before = session.tracks().size();
+                page->splitButton().triggerClick();
+                pump (400);
+                check (main->overlay() == nullptr && session.stemSplitProgress() >= 0.0f, "split closes the sheet and starts in the background");
+                bool barShown = false;
+                for (int i = 0; i < 1200 && session.stemSplitProgress() >= 0.0f; ++i)
+                {
+                    pump (100);
+                    barShown = barShown || main->stemProgressBar().isVisible();
+                    if (i == 10)
+                        snapshot ("stem-splitting");
+                }
+                pump (1300); // 세션이 1초마다 끝났는지 본다
+                check (barShown && ! main->stemProgressBar().isVisible(), "a progress strip shows while it works and goes away after");
+                check (session.tracks().size() == before + 3 && clip->isMuted(), "three stem tracks appear and the original is muted");
+                snapshot ("stem-split-done");
+                main->perform (Action::undo);
+                pump (200);
+                check (session.tracks().size() == before && ! clip->isMuted(), "one undo takes them away");
+            }
+            session.deleteClip (*clip);
+            pump (200);
         }
     }
 

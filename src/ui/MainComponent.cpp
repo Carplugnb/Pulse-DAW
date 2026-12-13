@@ -194,6 +194,21 @@ MainComponent::MainComponent (Session& s)
     thumbStrip_.onOpen = [this] { setThumbFolded (false); };
     thumbBar_.onFold = [this] { setThumbFolded (true); };
     addChildComponent (snackbar_);
+    addChildComponent (stemProgress_); // Stem Splitter 로 나누는 동안만
+    stemProgress_.onTick = [this] { tracks_.arrange().repaint(); };
+    session_.onStemSplitDone = [safe = juce::Component::SafePointer<MainComponent> (this)] (bool ok, const juce::String& t)
+    {
+        if (safe == nullptr)
+            return;
+        safe->tracks_.arrange().repaint();
+        if (ok)
+        {
+            haptics::click();
+            safe->snackbar_.show (t, ui::u8 ("되돌리기"), [safe] { if (safe != nullptr) safe->perform (Action::undo); });
+        }
+        else
+            safe->snackbar_.show (t);
+    };
     addChildComponent (learnBanner_); // MIDI 배우기 중에만 보인다
     session_.onMidiLearnt = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& t)
     {
@@ -312,6 +327,7 @@ MainComponent::MainComponent (Session& s)
         transfer_.importMidi (0.0, [this] (bool ok, const juce::String& m) { report (ok, m); });
     };
     tracks_.arrange().onShowPlayer = [this] (te::MidiClip& c) { showSessionPlayer (c); };
+    tracks_.arrange().onSplitStems = [this] (te::AudioClipBase& c) { showStemSplit (c); };
     tracks_.arrange().onExportClipMidi = [this]
     {
         if (auto* clip = session_.selectedClip())
@@ -505,6 +521,14 @@ void MainComponent::showChordSheet (double beat, int index)
     auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("코드"), nullptr);
     auto* raw = sheet.get();
     sheet->setContent (std::make_unique<ChordPage> (session_, beat, index, [raw] { raw->close(); }));
+    showOverlay (std::move (sheet));
+}
+
+void MainComponent::showStemSplit (te::AudioClipBase& clip)
+{
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("Stem Splitter · ") + clip.getName(), nullptr);
+    auto* raw = sheet.get();
+    sheet->setContent (std::make_unique<StemSplitPage> (session_, clip, [raw] { raw->close(); }));
     showOverlay (std::move (sheet));
 }
 

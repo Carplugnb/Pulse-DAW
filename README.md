@@ -71,6 +71,10 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
   주법별 SFZ 파일을 한 악기로 묶어 **노트마다 주법**을 고른다 (Logic의 Articulation Set처럼): 피아노롤에서 노트를 고르고
   메뉴 막대의 **주법** 단추나 노트 메뉴 → 주법. 새로 찍는 노트와 건반 연주는 지금 고른 주법을 쓰고, 노트 안에 짧은 이름(Stac·Pizz)이 보인다.
   라이선스 고지는 악기 화면의 '고지'와 `docs/INSTRUMENT_NOTICES.md`
+- **Stem Splitter** (오디오 리전을 길게 → Stem Splitter): 노래를 보컬 · 드럼 · 베이스 · 나머지로 나눠 원래 트랙 아래 새 트랙들에
+  놓는다 (리전 설정은 원래와 같게, 원래 리전은 음소거, 되돌리기 한 번). 기기 안에서만 도는 AI 모델 Spleeter 4stems(MIT, Deezer)를
+  C++ 로 직접 돌린다 (추론 라이브러리 없음). 모델(약 80MB)은 저장소에 넣지 않고 CI 가 `tools/fetch_stem_model.sh` 로 받아
+  APK 에셋에 넣는다. Spleeter 와 달리 11kHz 위도 나눠서 넷을 더하면 원래 소리가 된다
 - **MIDI 녹음** (녹음 단추 · R): 선택한 트랙에 화면 건반·외부 MIDI 건반으로 친 것을 녹음. 녹음 중엔 빨간 리전이 자라며
   노트가 보이고, 멈추면 마디 단위 클립이 된다. 루프를 켜면 돌 때마다 같은 구간에 겹쳐 쌓인다(오버더브). 되돌리기 한 번
 - **가져오기·내보내기** (프로젝트 창, 트랙 + 메뉴): MIDI 파일 가져오기(트랙·채널마다 악기 트랙, 빈 프로젝트면 템포도),
@@ -317,6 +321,7 @@ VitaRM은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들
 배포하지 않고, vital.audio 서비스에 접속하지 않는다. VitaRM이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),
 kissfft(BSD), Lato·Montserrat·Droid Sans Mono 글꼴(OFL/Apache)은 각 라이선스를 따른다.
 타임 스트레치는 Tracktion Engine에 들어 있는 Signalsmith Stretch(MIT)를 쓴다.
+Stem Splitter 모델은 Deezer의 Spleeter 4stems다 (MIT, https://github.com/deezer/spleeter). 저장소에는 변환 도구만 있고 모델은 빌드할 때 받는다.
 Pulse Orchestra의 SFZ 엔진은 sfizz(BSD-2, `third_party/sfizz`)이고, 같이 들어 있는 Abseil(Apache-2.0), pugixml(MIT),
 dr_libs·stb_vorbis(퍼블릭 도메인/MIT) 등은 각 폴더의 라이선스를 따른다. 오케스트라 샘플 라이브러리는 앱에 들어 있지 않다
 (VSCO 2 CE는 CC0, VPO는 virtualplaying.com의 조건, `docs/INSTRUMENT_NOTICES.md`).

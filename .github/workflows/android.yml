@@ -81,6 +81,19 @@ jobs:
           echo "NDK=$NDK" >> "$GITHUB_ENV"
           echo "NDK_REV=$REV" >> "$GITHUB_ENV"
 
+      - name: Stem Splitter 모델 캐시
+        uses: actions/cache@v4
+        with:
+          path: PocketDAW/Builds/android-assets
+          key: stem-model-${{ hashFiles('PocketDAW/tools/convert_spleeter.py', 'PocketDAW/tools/fetch_stem_model.sh') }}
+
+      - name: Stem Splitter 모델
+        run: |
+          exec > >(tee -a "$LOG") 2>&1
+          # Deezer Spleeter 4stems (MIT) 를 받아 APK 에셋으로 (약 80MB). 캐시에 있으면 건너뛴다
+          [ -s PocketDAW/Builds/android-assets/stems/spleeter4.bin ] || PocketDAW/tools/fetch_stem_model.sh PocketDAW/Builds/android-assets/stems/spleeter4.bin
+          ls -la PocketDAW/Builds/android-assets/stems
+
       - name: Builds/Android
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}

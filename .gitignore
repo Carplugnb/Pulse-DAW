@@ -4,3 +4,4 @@ JuceLibraryCode/
 uitest-output/
 *.user
 .DS_Store
+stem-model/

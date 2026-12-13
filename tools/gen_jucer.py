@@ -168,6 +168,8 @@ x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPO
       '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"\n'
       '                   androidAdditionalJavaFolders="android/java"\n'
       '                   androidAdditionalResourceFolders="android/res"\n'
+      # Stem Splitter 모델 (CI 가 tools/fetch_stem_model.sh 로 만든다. 없으면 빈 폴더)
+      '                   androidExtraAssetsFolder="Builds/android-assets"\n'
       f'                   androidVersionCode="{version_code}"\n'
       f'                   androidManifestCustomXmlElements={manifest_xml}>\n'
       '      <CONFIGURATIONS>\n'

@@ -52,6 +52,16 @@ jobs:
           cmake --build build
           ccache -s | tail -5
 
+      - name: Stem Splitter 모델 캐시
+        uses: actions/cache@v4
+        with:
+          path: stem-model
+          key: stem-model-${{ hashFiles('tools/convert_spleeter.py', 'tools/fetch_stem_model.sh') }}
+      - name: Stem Splitter 모델
+        run: |
+          # 실행 파일 위 폴더의 stem-model/spleeter4.bin 을 앱이 찾는다 (없으면 그 시험만 건너뛴다)
+          [ -s stem-model/spleeter4.bin ] || ./tools/fetch_stem_model.sh stem-model/spleeter4.bin || echo "::warning::Stem Splitter 모델을 받지 못했어요"
+
       - name: --selftest
         run: |
           export XDG_RUNTIME_DIR=/tmp/xdg && mkdir -p $XDG_RUNTIME_DIR

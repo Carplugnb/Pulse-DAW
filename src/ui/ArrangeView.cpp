@@ -1819,6 +1819,15 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                               }));
             edit.addSubMenu (u8 ("게인 (") + (db > 0 ? "+" : "") + juce::String (db) + " dB)", gain);
             m.addSubMenu (u8 ("오디오 편집"), edit);
+            // Stem Splitter: 보컬 · 드럼 · 베이스 · 나머지로
+            const auto busy = session_.stemSplitProgress() >= 0.0f;
+            m.addItem (busy ? u8 ("Stem Splitter - 다른 리전을 나누는 중") : u8 ("Stem Splitter - 보컬 · 드럼 · 베이스 · 나머지로 나누기"),
+                       ! busy && dynamic_cast<te::WaveAudioClip*> (hit.clip) != nullptr, false, [this, id]
+            {
+                if (auto* c = dynamic_cast<te::AudioClipBase*> (te::findClipForID (session_.edit(), id)))
+                    if (onSplitStems)
+                        onSplitStems (*c);
+            });
         }
         // Live Loops: 이 리전을 그 트랙의 칸(장면)에 넣는다
         {
@@ -2778,6 +2787,25 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
                     g.fillRect (x, y, w, juce::jmin (rowH, 3.0f));
                 }
             }
+        }
+    }
+
+    // Stem Splitter 로 나누는 중: 다 된 만큼 밝은 띠가 차오르고 몇 % 인지
+    if (const auto progress = session_.stemSplitProgress(); progress >= 0.0f && session_.stemSplitClipId() == c.itemID)
+    {
+        const auto band = b.withTrimmedTop (titleHeight).reduced (1.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        g.fillRect (band);
+        g.setColour (theme::primary.withAlpha (0.35f));
+        g.fillRect (band.withWidth (band.getWidth() * progress));
+        g.setColour (theme::primary);
+        g.fillRect (band.withTop (band.getBottom() - 3.0f).withWidth (band.getWidth() * progress));
+        if (band.getWidth() > 90.0f)
+        {
+            g.setColour (theme::text);
+            g.setFont (theme::font (12.0f, true));
+            g.drawText (u8 ("나누는 중 ") + juce::String (juce::roundToInt (progress * 100.0f)) + "%", band.reduced (8.0f, 0.0f).toNearestInt(),
+                        juce::Justification::centredLeft, true);
         }
     }
 

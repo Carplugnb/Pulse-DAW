@@ -7,6 +7,7 @@
 #include "../engine/Tuner.h"
 #include "../engine/InputMonitor.h"
 #include "../engine/Metronome.h"
+#include "../engine/StemSplitter.h"
 #if JUCE_MODAL_LOOPS_PERMITTED
  #include <tracktion_engine/testing/tracktion_EnginePlayer.h> // 소리 장치 없이 엔진을 돌려 소리를 확인한다
 #endif
@@ -1127,12 +1128,266 @@ inline void selfTestPlayers (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** Stem Splitter: 모델이 있으면 (CI 는 만들어 둔다) 넷이 TensorFlow 기준과 같은지, 나눈 넷을 더하면 원래 소리인지,
+    낮은 베이스는 베이스로 · 킥은 드럼으로 가는지 본다. PD_SELFTEST_ONLY=stems 로 이것만.
+    PD_STEM_REF=<폴더> 면 그 폴더의 spec0.f32 · net*_0.f32 · test.wav (tools 의 기준 스크립트가 만든 것) 와도 견준다. */
+inline void selfTestStemsLowLevel (test::Checker& check)
+{
+    const auto modelFile = stems::findModelFile();
+    if (! modelFile.existsAsFile())
+    {
+        check.note ("stem model not found: Stem Splitter checks skipped");
+        return;
+    }
+    juce::String error;
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    auto model = stems::loadModel (modelFile, error);
+    if (! check (model != nullptr, "the stem model loads (" + juce::String (juce::Time::getMillisecondCounterHiRes() - t0, 0) + " ms) " + error))
+        return;
+
+    const auto refDir = juce::SystemStats::getEnvironmentVariable ("PD_STEM_REF", {});
+    if (refDir.isNotEmpty() && juce::File::isAbsolutePath (refDir))
+    {
+        const auto readF32 = [] (const juce::File& f)
+        {
+            juce::MemoryBlock mb;
+            f.loadFileAsData (mb);
+            std::vector<float> v (mb.getSize() / 4);
+            std::memcpy (v.data(), mb.getData(), v.size() * 4);
+            return v;
+        };
+        const auto spec = readF32 (juce::File (refDir).getChildFile ("spec0.f32"));
+        if (spec.size() == 512 * 1024 * 2)
+            for (int s = 0; s < stems::numStems; ++s)
+            {
+                const auto want = readF32 (juce::File (refDir).getChildFile ("net" + juce::String (s) + "_0.f32"));
+                std::vector<float> got (spec.size());
+                const auto t = juce::Time::getMillisecondCounterHiRes();
+                stems::runNetForTest (*model, s, spec.data(), got.data());
+                double err = 0.0, ref = 0.0;
+                for (size_t i = 0; i < got.size(); ++i)
+                {
+                    err += (got[i] - want[i]) * (got[i] - want[i]);
+                    ref += want[i] * want[i];
+                }
+                const auto snr = 10.0 * std::log10 (ref / juce::jmax (1.0e-20, err));
+                check (snr > 35.0, juce::String (stems::stemName (s)) + " net matches TensorFlow (" + juce::String (snr, 1) + " dB, "
+                                       + juce::String (juce::Time::getMillisecondCounterHiRes() - t, 0) + " ms)");
+            }
+        const auto wav = juce::File (refDir).getChildFile ("test.wav");
+        if (wav.existsAsFile())
+        {
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (wav));
+            std::array<juce::File, stems::numStems> outs;
+            for (int s = 0; s < stems::numStems; ++s)
+                outs[(size_t) s] = juce::File (refDir).getChildFile (juce::String ("cpp_") + stems::stemName (s) + ".wav");
+            stems::Options o;
+            o.extendHighs = false; // TensorFlow 기준과 같게
+            const auto t = juce::Time::getMillisecondCounterHiRes();
+            const auto ok = reader != nullptr && stems::separate (*model, *reader, outs, { true, true, true, true }, o, error);
+            check (ok, "the reference file splits (" + juce::String ((juce::Time::getMillisecondCounterHiRes() - t) / 1000.0, 1) + " s) " + error);
+        }
+    }
+}
+
+/** Stem Splitter 를 프로젝트에서: 48kHz 리전(킥 · 하이햇 · 베이스 · 화음)을 나누면 아래에 넷 트랙이 생기고
+    리전 자리 · 길이가 같고 원래 리전은 음소거, 넷을 더하면 원래 소리, 낮은 소리는 베이스 · 드럼으로, 되돌리기 한 번에 사라진다. */
+inline void selfTestStemsSession (test::Checker& check)
+{
+    if (! stems::findModelFile().existsAsFile())
+        return;
+    const auto folder = test::freshFolder ("stems");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    constexpr double sr = 48000.0;
+    const int n = (int) (sr * 8.0);
+    juce::AudioBuffer<float> mix (2, n), low (1, n);
+    mix.clear();
+    low.clear();
+    juce::Random rng (7);
+    for (int b = 0; b < 16; ++b)
+    {
+        const auto at = (int) (b * 0.5 * sr);
+        for (int i = 0; i < (int) (0.25 * sr) && at + i < n; ++i)
+        {
+            const auto t = (float) i / (float) sr;
+            const auto v = 0.7f * std::sin (juce::MathConstants<float>::twoPi * (50.0f * t + 80.0f * 0.0136f * (1.0f - std::exp (-t / 0.0136f)))) * std::exp (-t / 0.09f);
+            mix.addSample (0, at + i, v);
+            low.addSample (0, at + i, v);
+        }
+        const auto hat = at + (int) (0.25 * sr);
+        for (int i = 0; i < 3000 && hat + i < n; ++i)
+            mix.addSample (0, hat + i, 0.12f * (rng.nextFloat() * 2.0f - 1.0f) * std::exp (-(float) i / 400.0f));
+    }
+    double phase = 0.0;
+    const float bassHz[] = { 55.0f, 55.0f, 73.4f, 65.4f };
+    for (int i = 0; i < n; ++i)
+    {
+        const auto hz = bassHz[(i / (n / 4)) % 4];
+        phase += hz / sr;
+        const auto v = 0.25f * (float) (std::sin (juce::MathConstants<double>::twoPi * phase) + 0.3 * std::sin (2.0 * juce::MathConstants<double>::twoPi * phase));
+        mix.addSample (0, i, v);
+        low.addSample (0, i, v);
+        const auto t = (double) i / sr;
+        for (auto f : { 261.6, 329.6, 392.0 })
+            mix.addSample (0, i, 0.05f * (std::sin (juce::MathConstants<double>::twoPi * f * t) > 0.0 ? 1.0f : -1.0f));
+    }
+    mix.copyFrom (1, 0, mix, 0, 0, n);
+    const auto wav = folder.getChildFile ("mix48.wav");
+    {
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+        auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (2).withBitsPerSample (24));
+        if (writer != nullptr)
+            writer->writeFromAudioSampleBuffer (mix, 0, n);
+    }
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "Song.wav", 4.0, nullptr);
+    if (! check (clip != nullptr, "(a 48 kHz song region at bar 2)"))
+        return;
+    clip->setName ("Song");
+    auto* source = dynamic_cast<te::AudioTrack*> (clip->getTrack());
+    const auto tracksBefore = session.tracks().size();
+    const auto start = session.clipStartBeat (*clip), length = session.clipLengthBeats (*clip);
+    check (session.stemSplitterAvailable(), "the Stem Splitter is available");
+
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    const auto made = session.splitStemsNow (*clip, { true, true, true, true });
+    const auto seconds = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+    if (! check (made.size() == 4 && session.tracks().size() == tracksBefore + 4,
+                 "splitting makes four tracks (" + juce::String (seconds, 1) + " s for 8 s of audio)"))
+        return;
+    bool placed = true;
+    juce::StringArray names;
+    for (size_t i = 0; i < made.size(); ++i)
+    {
+        names.add (made[i]->getName());
+        auto* c = made[i]->getClips().getFirst();
+        placed = placed && session.tracks().indexOf (made[i]) == session.tracks().indexOf (source) + 1 + (int) i && c != nullptr && ! c->isMuted()
+                 && std::abs (session.clipStartBeat (*c) - start) < 1.0e-6 && std::abs (session.clipLengthBeats (*c) - length) < 1.0e-6;
+    }
+    check (placed && clip->isMuted(), "they sit right below, in the same place and length, and the original is muted (" + names.joinIntoString (", ") + ")");
+
+    // 넷을 더하면 원래 소리 · 낮은 소리는 베이스와 드럼으로
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::vector<juce::AudioBuffer<float>> stemAudio;
+    for (auto* t : made)
+    {
+        auto* c = dynamic_cast<te::WaveAudioClip*> (t->getClips().getFirst());
+        std::unique_ptr<juce::AudioFormatReader> r (c != nullptr ? fm.createReaderFor (c->getOriginalFile()) : nullptr);
+        juce::AudioBuffer<float> b (2, r != nullptr ? (int) r->lengthInSamples : 0);
+        if (r != nullptr)
+            r->read (&b, 0, b.getNumSamples(), 0, true, true);
+        stemAudio.push_back (std::move (b));
+    }
+    const auto m44 = (int) std::floor (n * 44100.0 / sr);
+    juce::AudioBuffer<float> mix44 (1, m44 + 64), low44 (1, m44 + 64);
+    {
+        juce::WindowedSincInterpolator a, b;
+        a.process (sr / 44100.0, mix.getReadPointer (0), mix44.getWritePointer (0), m44);
+        b.process (sr / 44100.0, low.getReadPointer (0), low44.getWritePointer (0), m44);
+    }
+    double err = 0.0, ref = 0.0;
+    const auto len = juce::jmin (m44, stemAudio[0].getNumSamples()) - 200;
+    for (int i = 200; i < len; ++i)
+    {
+        float sum = 0.0f;
+        for (auto& b : stemAudio)
+            sum += b.getSample (0, i);
+        const auto want = mix44.getSample (0, i - 0); // 보간기 지연은 아주 작다
+        err += (sum - want) * (sum - want);
+        ref += want * want;
+    }
+    // 보간기가 몇 샘플 늦을 수 있어 가장 잘 맞는 어긋남을 찾는다
+    double best = 10.0 * std::log10 (ref / juce::jmax (1.0e-20, err));
+    for (int lag = 1; lag < 40; ++lag)
+    {
+        double e = 0.0;
+        for (int i = 200; i < len; ++i)
+        {
+            float sum = 0.0f;
+            for (auto& b : stemAudio)
+                sum += b.getSample (0, i);
+            const auto want = mix44.getSample (0, i - lag);
+            e += (sum - want) * (sum - want);
+        }
+        best = juce::jmax (best, 10.0 * std::log10 (ref / juce::jmax (1.0e-20, e)));
+    }
+    check (stemAudio[0].getNumSamples() >= m44 - 2 && best > 25.0, "the four stems add back up to the song (" + juce::String (best, 1) + " dB)");
+
+    // 120 Hz 아래 에너지가 어디로 갔나 (한 극 저역 통과 두 번)
+    double lowEnergy[4] {};
+    for (int s = 0; s < 4 && s < (int) stemAudio.size(); ++s)
+    {
+        float y1 = 0.0f, y2 = 0.0f;
+        const auto a = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 120.0f / 44100.0f);
+        for (int i = 0; i < stemAudio[(size_t) s].getNumSamples(); ++i)
+        {
+            y1 += a * (stemAudio[(size_t) s].getSample (0, i) - y1);
+            y2 += a * (y1 - y2);
+            lowEnergy[s] += y2 * y2;
+        }
+    }
+    const auto totalLow = lowEnergy[0] + lowEnergy[1] + lowEnergy[2] + lowEnergy[3];
+    const auto rhythm = (lowEnergy[1] + lowEnergy[2]) / juce::jmax (1.0e-20, totalLow);
+    check (rhythm > 0.7, "the kick and bass end up in the drum and bass stems (" + juce::String (rhythm * 100.0, 0) + "% of the lows, vocals "
+                             + juce::String (lowEnergy[0] / juce::jmax (1.0e-20, totalLow) * 100.0, 0) + "%)");
+
+    session.undo();
+    check (session.tracks().size() == tracksBefore && ! clip->isMuted(), "one undo takes the stems away and unmutes the original");
+    session.redo();
+    check (session.tracks().size() == tracksBefore + 4, "redo brings them back");
+
+    check (session.save(), "(save)");
+    const auto file = session.currentFile();
+    session.newProject (false);
+    if (check (session.open (file), "(open again)"))
+    {
+        int playable = 0;
+        for (auto* t : session.tracks())
+            for (auto* c : t->getClips())
+                if (auto* w = dynamic_cast<te::WaveAudioClip*> (c); w != nullptr && w->getName() != "Song" && w->getOriginalFile().existsAsFile())
+                    ++playable;
+        check (playable == 4, "the stem regions still find their files after reopening");
+    }
+
+    // 뒤에서 하는 길: 시작하면 진행이 보이고, 멈추면 아무것도 생기지 않는다
+    te::AudioClipBase* again = nullptr;
+    for (auto* t : session.tracks())
+        for (auto* c : t->getClips())
+            if (c->getName() == "Song")
+                again = dynamic_cast<te::AudioClipBase*> (c);
+    if (check (again != nullptr, "(the song region again)"))
+    {
+        const auto before = session.tracks().size();
+        juce::String message;
+        session.onStemSplitDone = [&] (bool, const juce::String& m) { message = m; };
+        check (session.startStemSplit (*again, { true, false, false, false }) && session.stemSplitProgress() >= 0.0f
+                   && ! session.startStemSplit (*again, { true, true, true, true }),
+               "a background split starts (and a second one waits)");
+        session.cancelStemSplit();
+        check (session.stemSplitProgress() < 0.0f && session.tracks().size() == before && message.isNotEmpty(), "cancelling stops it without new tracks");
+    }
+    folder.deleteRecursively();
+}
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
 
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "stems")
+    {
+        selfTestStemsLowLevel (check);
+        selfTestStemsSession (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "players")
     {
         selfTestPlayers (check);
@@ -4829,6 +5084,11 @@ inline int runSelfTest()
     //==========================================================================
     // Session Player (따로 연 프로젝트에서)
     selfTestPlayers (check);
+
+    //==========================================================================
+    // Stem Splitter (모델이 있을 때만)
+    selfTestStemsLowLevel (check);
+    selfTestStemsSession (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:
