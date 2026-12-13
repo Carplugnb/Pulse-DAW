@@ -41,7 +41,7 @@ private:
     juce::Point<float> toPeer (juce::Component&, juce::Point<float> local) const;
     void touch (juce::Point<float> peerPos, bool down, int index = 0);
     void move (juce::Point<float> peerPos, int index = 0);
-    void send (juce::Point<float> screen, bool down, int index, int button);
+    void send (juce::Point<float> screen, bool down, int index, int button, juce::ComponentPeer* target = nullptr);
     /** 톡 (누르고 80ms 뒤 뗀다) · 길게 (700ms) · 끌기 */
     void tapAt (juce::Point<float> peerPos);
     void tapOn (juce::Component&);
@@ -57,6 +57,8 @@ private:
     void check (bool ok, const juce::String& what);
     /** 마지막으로 뜬 메뉴(하위 메뉴까지)에서 그 글자로 시작하는 항목을 직접 고른다 (손가락으로 안 될 때 이어 가려고). */
     bool invokeMenuItem (const juce::String& text);
+    juce::AlertWindow* visibleAlert() const;
+    void dismissAlert (juce::AlertWindow&);
     void log (const juce::String& line);
     void snap (const juce::String& name);
     void auditTouchTargets (const juce::String& screen);
@@ -70,6 +72,7 @@ private:
     std::deque<Step> steps_;
     juce::uint32 stepStarted_ = 0;
     bool waited_ = false;
+    int dismissAttempts_ = 0;
     double sliderBefore_ = 0.0, zoomBefore_ = 0.0;
     juce::Point<float> pinchCentre_;
     int ok_ = 0, failed_ = 0;

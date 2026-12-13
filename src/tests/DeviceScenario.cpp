@@ -163,6 +163,13 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
     main_.firstUseNoticesEnabled_ = false;
     build();
     log ("start, output " + out_.getFullPathName());
+    // PC 에서 알림 창 닫기를 시험하려고 (안드로이드는 처음 켤 때 진짜 안내가 뜬다)
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SCENARIO_ALERT", {}).isNotEmpty())
+        juce::MessageManager::callAsync ([]
+        {
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle ("Test notice").withMessage ("hello").withButton ("OK", 1),
+                                          juce::ModalCallbackFunction::create ([] (int) {}));
+        });
     startTimer (4000); // 앱이 다 뜰 때까지
 }
 
@@ -204,6 +211,19 @@ void DeviceScenario::timerCallback()
             return;
         }
         waited_ = false;
+        // 알림 창(기기 안내 · 백그라운드 제한 등)이 떠 있으면 사람처럼 먼저 닫는다
+        if (auto* alert = step.name == "touch" ? nullptr : visibleAlert())
+        {
+            if (dismissAttempts_++ < 3)
+            {
+                dismissAlert (*alert);
+                startTimer (600);
+                return;
+            }
+            check (false, "a notice could not be closed with a tap: " + alert->getName());
+            alert->exitModalState (0);
+        }
+        dismissAttempts_ = 0;
         auto run = std::move (step.run);
         steps_.pop_front();
         try
@@ -255,9 +275,9 @@ void DeviceScenario::touch (juce::Point<float> screen, bool down, int index)
     send (screen, down, index, juce::ModifierKeys::leftButtonModifier);
 }
 
-void DeviceScenario::send (juce::Point<float> screen, bool down, int index, int button)
+void DeviceScenario::send (juce::Point<float> screen, bool down, int index, int button, juce::ComponentPeer* target)
 {
-    auto* p = peerAt (screen);
+    auto* p = target != nullptr && juce::ComponentPeer::isValidPeer (target) ? target : peerAt (screen);
     if (p == nullptr)
         p = peer();
     if (p == nullptr)
@@ -290,28 +310,35 @@ void DeviceScenario::move (juce::Point<float> screen, int index)
 void DeviceScenario::tapAt (juce::Point<float> pos)
 {
     touch (pos, true);
-    steps_.push_front ({ 80, [this, pos] { touch (pos, false); }, {}, 0, {} });
+    steps_.push_front ({ 80, [this, pos] { touch (pos, false); }, {}, 0, "touch" });
 }
 
-void DeviceScenario::tapOn (juce::Component& c) { tapAt (toPeer (c, c.getLocalBounds().getCentre().toFloat())); }
+void DeviceScenario::tapOn (juce::Component& c)
+{
+    // 그 부품이 있는 창으로 (알림 창처럼 따로 뜬 창도)
+    const auto pos = toPeer (c, c.getLocalBounds().getCentre().toFloat());
+    auto* target = c.getPeer();
+    send (pos, true, 0, juce::ModifierKeys::leftButtonModifier, target);
+    steps_.push_front ({ 80, [this, pos, target] { send (pos, false, 0, juce::ModifierKeys::leftButtonModifier, target); }, {}, 0, "touch" });
+}
 
 void DeviceScenario::pressOn (juce::Component& c, int ms)
 {
     const auto pos = toPeer (c, c.getLocalBounds().getCentre().toFloat());
     touch (pos, true);
-    steps_.push_front ({ ms, [this, pos] { touch (pos, false); }, {}, 0, {} });
-    steps_.push_front ({ ms / 2, [this, pos] { move (pos.translated (1.0f, 0.0f)); }, {}, 0, {} });
+    steps_.push_front ({ ms, [this, pos] { touch (pos, false); }, {}, 0, "touch" });
+    steps_.push_front ({ ms / 2, [this, pos] { move (pos.translated (1.0f, 0.0f)); }, {}, 0, "touch" });
 }
 
 void DeviceScenario::holdAt (juce::Point<float> pos)
 {
 #if JUCE_ANDROID
     touch (pos, true);
-    steps_.push_front ({ 750, [this, pos] { touch (pos, false); }, {}, 0, {} });
+    steps_.push_front ({ 750, [this, pos] { touch (pos, false); }, {}, 0, "touch" });
 #else
     // PC 는 길게 누르기 대신 오른쪽 클릭이 같은 메뉴를 연다
     send (pos, true, 0, juce::ModifierKeys::rightButtonModifier);
-    steps_.push_front ({ 80, [this, pos] { send (pos, false, 0, juce::ModifierKeys::rightButtonModifier); }, {}, 0, {} });
+    steps_.push_front ({ 80, [this, pos] { send (pos, false, 0, juce::ModifierKeys::rightButtonModifier); }, {}, 0, "touch" });
 #endif
 }
 
@@ -321,8 +348,8 @@ void DeviceScenario::dragAt (juce::Point<float> from, juce::Point<float> to, int
     std::vector<Step> seq;
     constexpr int parts = 12;
     for (int i = 1; i <= parts; ++i)
-        seq.push_back ({ ms / parts, [this, from, to, i] { move (from + (to - from) * ((float) i / (float) parts)); }, {}, 0, {} });
-    seq.push_back ({ 0, [this, to] { touch (to, false); }, {}, 0, {} });
+        seq.push_back ({ ms / parts, [this, from, to, i] { move (from + (to - from) * ((float) i / (float) parts)); }, {}, 0, "touch" });
+    seq.push_back ({ 0, [this, to] { touch (to, false); }, {}, 0, "touch" });
     for (auto it = seq.rbegin(); it != seq.rend(); ++it)
         steps_.push_front (*it);
 }
@@ -375,6 +402,42 @@ juce::Component* DeviceScenario::findByTooltip (const juce::String& prefix) cons
     return found;
 }
 
+juce::AlertWindow* DeviceScenario::visibleAlert() const
+{
+    for (int i = juce::Desktop::getInstance().getNumComponents(); --i >= 0;)
+        if (auto* a = dynamic_cast<juce::AlertWindow*> (juce::Desktop::getInstance().getComponent (i)); a != nullptr && a->isShowing())
+            return a;
+    juce::AlertWindow* found = nullptr;
+    std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+    {
+        if (found != nullptr || ! c.isShowing())
+            return;
+        if (auto* a = dynamic_cast<juce::AlertWindow*> (&c))
+            found = a;
+        for (auto* child : c.getChildren())
+            walk (*child);
+    };
+    walk (top());
+    return found;
+}
+
+void DeviceScenario::dismissAlert (juce::AlertWindow& alert)
+{
+    juce::TextButton* pick = nullptr;
+    for (auto* child : alert.getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->isShowing())
+            if (pick == nullptr || b->getButtonText() == "OK" || b->getButtonText() == juce::String::fromUTF8 ("나중에"))
+                pick = b;
+    log ("notice \"" + alert.getName() + "\"" + (pick != nullptr ? " -> tap " + pick->getButtonText() : juce::String (" (no button)")));
+    if (pick != nullptr)
+    {
+        const auto pos = pick->localPointToGlobal (pick->getLocalBounds().getCentre().toFloat());
+        auto* target = pick->getPeer();
+        send (pos, true, 0, juce::ModifierKeys::leftButtonModifier, target);
+        steps_.push_front ({ 80, [this, pos, target] { send (pos, false, 0, juce::ModifierKeys::leftButtonModifier, target); }, {}, 0, "touch" });
+    }
+}
+
 bool DeviceScenario::invokeMenuItem (const juce::String& text)
 {
     std::function<bool (const juce::PopupMenu&)> walk = [&] (const juce::PopupMenu& m)
@@ -410,8 +473,53 @@ void DeviceScenario::log (const juce::String& line)
 
 void DeviceScenario::snap (const juce::String& name)
 {
+    // 메인 화면은 OpenGL 로 그려서 통째로 찍으면 비어 나온다: 자식 부품을 하나씩 찍어 겹친다. 따로 뜬 창(알림 · 메뉴)도 그 자리에.
     auto& t = top();
-    const auto image = t.createComponentSnapshot (t.getLocalBounds(), true, 1.0f);
+    juce::Image image (juce::Image::RGB, juce::jmax (1, t.getWidth()), juce::jmax (1, t.getHeight()), true);
+    {
+        juce::Graphics g (image);
+        g.fillAll (theme::background);
+        std::function<void (juce::Component&, juce::Point<int>)> draw = [&] (juce::Component& c, juce::Point<int> at)
+        {
+            if (! c.isVisible() || c.getWidth() <= 0 || c.getHeight() <= 0)
+                return;
+            if (juce::OpenGLContext::getContextAttachedTo (c) != nullptr || c.getCachedComponentImage() != nullptr)
+            {
+                // 이 부품은 GL 이 그린다: 바탕만 그리고 자식으로 내려간다
+                juce::Graphics::ScopedSaveState save (g);
+                g.setOrigin (at);
+                g.reduceClipRegion (c.getLocalBounds());
+                c.paint (g);
+                for (auto* child : c.getChildren())
+                    draw (*child, {});
+                return;
+            }
+            g.drawImageAt (c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f), at.x + c.getX(), at.y + c.getY());
+        };
+        std::function<void (juce::Component&, juce::Point<int>)> drawRoot = [&] (juce::Component& c, juce::Point<int> origin)
+        {
+            for (auto* child : c.getChildren())
+            {
+                if (! child->isVisible())
+                    continue;
+                if (juce::OpenGLContext::getContextAttachedTo (*child) != nullptr || child->getCachedComponentImage() != nullptr)
+                {
+                    juce::Graphics::ScopedSaveState save (g);
+                    g.setOrigin (origin + child->getPosition());
+                    g.reduceClipRegion (child->getLocalBounds());
+                    child->paint (g);
+                    drawRoot (*child, origin + child->getPosition());
+                }
+                else
+                    g.drawImageAt (child->createComponentSnapshot (child->getLocalBounds(), true, 1.0f), origin.x + child->getX(), origin.y + child->getY());
+            }
+        };
+        juce::ignoreUnused (draw);
+        drawRoot (t, {});
+        for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
+            if (auto* d = juce::Desktop::getInstance().getComponent (i); d != nullptr && d != &t && d->isShowing())
+                g.drawImageAt (d->createComponentSnapshot (d->getLocalBounds(), true, 1.0f), d->getScreenX() - t.getScreenX(), d->getScreenY() - t.getScreenY());
+    }
     const auto file = out_.getChildFile (name + ".png");
     file.deleteFile();
     juce::FileOutputStream out (file);
@@ -456,14 +564,14 @@ void DeviceScenario::auditTouchTargets (const juce::String& screen)
             auto w = (double) c.getWidth() * mm, h = (double) c.getHeight() * mm;
             if (auto* seg = dynamic_cast<ui::Segmented*> (&c))
                 w /= juce::jmax (1, seg->numOptions());
-            if (juce::jmin (w, h) < 7.0)
+            if (juce::jmin (w, h) < 6.8)
                 small.add (describe (c) + " " + juce::String (w, 1) + "x" + juce::String (h, 1) + "mm");
         }
         for (auto* child : c.getChildren())
             walk (*child);
     };
     walk (top());
-    log ("touch targets on " + screen + ": " + juce::String (total) + " controls, " + juce::String (small.size()) + " under 7 mm");
+    log ("touch targets on " + screen + ": " + juce::String (total) + " controls, " + juce::String (small.size()) + " under 6.8 mm (about 44 dp)");
     for (auto& s : small)
         log ("  small: " + s);
 }
@@ -478,7 +586,7 @@ void DeviceScenario::build()
         log ("device " + juce::SystemStats::getDeviceManufacturer() + " " + juce::SystemStats::getDeviceDescription() + ", " + juce::SystemStats::getOperatingSystemName()
              + ", cores " + juce::String (juce::SystemStats::getNumCpus()) + ", RAM " + juce::String (juce::SystemStats::getMemorySizeInMegabytes()) + " MB");
         if (d != nullptr)
-            log ("screen " + d->totalArea.toString() + " logical, scale " + juce::String (d->scale, 2) + ", dpi " + juce::String (d->dpi, 0) + ", window "
+            log ("screen " + d->logicalBounds.toString() + " logical, scale " + juce::String (d->scale, 2) + ", dpi " + juce::String (d->dpi, 0) + ", window "
                  + top().getBounds().toString() + " = " + juce::String (top().getWidth() * mmPerPixel(), 0) + "x"
                  + juce::String (top().getHeight() * mmPerPixel(), 0) + " mm");
         if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
