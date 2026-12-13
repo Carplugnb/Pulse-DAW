@@ -1,5 +1,6 @@
 #include "PerfLog.h"
 #include "Session.h"
+#include "MidiLearnParts.h"
 #include "DeviceTuning.h"
 #include "Articulations.h"
 #include "InputMonitor.h"
@@ -233,6 +234,7 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
         midiIn->setEnabled (true);
     }
     lastMidiDeviceCount_ = engine_.getDeviceManager().getNumMidiInDevices();
+    attachMidiTap(); // MIDI 배우기·할당: 컨트롤러의 CC 를 엿듣는다
 
     // 지난번에 깔끔하게 닫히지 않았으면 (앱이 죽었으면) 알린다. 자동 저장이 있어 대개 거의 그대로다
     const auto running = folder_.getChildFile (".running");
@@ -276,6 +278,10 @@ Session::~Session()
         recDeviceManager_.reset();
     }
     edit_->getUndoManager().removeChangeListener (&undoWatch_);
+    if (learnWatcher_ != nullptr)
+        edit_->getParameterChangeHandler().removeListener (*learnWatcher_);
+    detachMidiTap();
+    midiTap_.reset();
     edit_->getTransport().stop (false, true);
     edit_.reset();
     engine_.getTemporaryFileManager().getTempDirectory().deleteRecursively();
@@ -327,6 +333,7 @@ void Session::timerCallback()
             midiIn->setEnabled (true);
         }
         juce::Timer::callAfterDelay (300, [this] { routeMidiInputsToSelectedTrack(); });
+        attachMidiTap();
     }
 }
 
@@ -359,17 +366,25 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
     {
         edit_->getTransport().stop (false, true);
         edit_->getUndoManager().removeChangeListener (&undoWatch_);
+        if (learnWatcher_ != nullptr)
+            edit_->getParameterChangeHandler().removeListener (*learnWatcher_);
     }
     cancelAllFreezeJobs();
 
+    learnTarget_ = nullptr;
     edit_ = std::move (newEdit);
     file_ = file;
     undoWatch_.onChange = [this]
     {
         repairStackRouting();
         syncMetronome(); // 되돌리기로 박자표가 바뀌었을 수 있다
+        mappingCacheDirty_ = true; // 되돌리기로 MIDI 할당이나 플러그인이 바뀌었을 수 있다
     };
     edit_->getUndoManager().addChangeListener (&undoWatch_);
+    if (learnWatcher_ == nullptr)
+        learnWatcher_ = std::make_unique<LearnWatcher> (*this);
+    edit_->getParameterChangeHandler().addListener (*learnWatcher_);
+    mappingCacheDirty_ = true;
 
     auto& master = edit_->getMasterPluginList();
     if (master.findFirstPluginOfType<te::LevelMeterPlugin>() == nullptr)
@@ -2607,6 +2622,34 @@ void Session::select (te::AudioTrack* track, te::Clip* clip)
         routeMidiInputsToSelectedTrack();
 
     notifySelection();
+}
+
+static void syncParametersFromState (te::Edit& edit)
+{
+    auto& um = edit.getUndoManager();
+    for (auto* plugin : te::getAllPlugins (edit, true))
+        for (auto* param : plugin->getAutomatableParameters())
+            param->updateFromAttachedValue();
+    // 맞추면서 값은 그대로인 채 저장값을 써 넣은 것(기본값 같은)이 새 되돌리기 단계로 남았으면 걷어 낸다.
+    // 그대로 두면 빈 단계가 생기고, 다시 하기 기록이 지워진다 (JUCE 는 걷어 내면 다시 하기 기록을 되살린다)
+    if (um.getNumActionsInCurrentTransaction() > 0)
+        um.undoCurrentTransactionOnly();
+}
+
+bool Session::undo()
+{
+    const auto ok = undoManager().undo();
+    if (ok)
+        syncParametersFromState (*edit_);
+    return ok;
+}
+
+bool Session::redo()
+{
+    const auto ok = undoManager().redo();
+    if (ok)
+        syncParametersFromState (*edit_);
+    return ok;
 }
 
 void Session::newTransaction (const char* name)

@@ -433,14 +433,12 @@ void PianoRoll::rememberOriginals()
 //==============================================================================
 bool PianoRoll::perform (Action action)
 {
-    auto& um = session_.undoManager();
-
     switch (action)
     {
         case Action::undo:
         case Action::redo:
         {
-            const auto ok = action == Action::undo ? um.undo() : um.redo();
+            const auto ok = action == Action::undo ? session_.undo() : session_.redo();
             // 되돌리면 노트 객체가 새로 만들어질 수 있어서 선택은 비운다.
             selection_.clear();
             hovered_ = nullptr;

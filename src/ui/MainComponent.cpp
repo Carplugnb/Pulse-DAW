@@ -159,6 +159,13 @@ MainComponent::MainComponent (Session& s)
     thumbStrip_.onOpen = [this] { setThumbFolded (false); };
     thumbBar_.onFold = [this] { setThumbFolded (true); };
     addChildComponent (snackbar_);
+    addChildComponent (learnBanner_); // MIDI 배우기 중에만 보인다
+    session_.onMidiLearnt = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& t)
+    {
+        haptics::click();
+        if (safe != nullptr)
+            safe->notify (ui::u8 ("이었어요: ") + t);
+    };
     // 기기 부하가 한계에 가까우면 미리 알리고, 가장 무거운 트랙을 바로 얼릴 수 있게
     controlBar_.loadMeter().onWarning = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& text, te::AudioTrack* heaviest)
     {
@@ -290,6 +297,7 @@ MainComponent::~MainComponent()
 {
     paramGestureHook() = nullptr;
     session_.onAudioNotice = nullptr;
+    session_.onMidiLearnt = nullptr;
     if (touchProbe_ != nullptr)
         juce::Desktop::getInstance().removeGlobalMouseListener (touchProbe_.get());
     plugins_.closeDetail (false);
@@ -876,6 +884,7 @@ void MainComponent::resized()
     theme::density::update (getWidth(), getHeight()); // 큰 화면이면 촘촘하게 (아래 크기 계산이 모두 이것을 본다)
     auto r = getLocalBounds();
     controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));
+    learnBanner_.setBounds (juce::Rectangle<int> (juce::jmin (640, getWidth() - 24), 56).withCentre ({ getWidth() / 2, controlBar_.getBottom() + 40 }));
     // 엄지 막대는 맨 바깥 가장자리에, 위 막대 아래부터 화면 끝까지
     const auto tw = thumbWidth();
     thumbBar_.setVisible (tw > 0 && ! thumbFolded_);

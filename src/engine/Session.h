@@ -82,6 +82,10 @@ public:
     te::Engine& engine() { return engine_; }
     te::Edit& edit() { return *edit_; }
     juce::UndoManager& undoManager() { return edit_->getUndoManager(); }
+    /** 되돌리기 · 다시 하기. 볼륨·팬·플러그인 노브 같은 조절기도 되돌린 값으로 맞춘다
+        (엔진은 저장된 값만 되돌리고 소리를 내는 파라미터 값은 그대로 둔다). */
+    bool undo();
+    bool redo();
     juce::AudioDeviceManager& deviceManager() { return engine_.getDeviceManager().deviceManager; }
     /** 48kHz(있으면)와 10ms 이상인 가장 작은 버퍼로 장치를 다시 연다. 처음 켤 때 저절로 한다. */
     void applyLowLatencyDefaults();
@@ -539,6 +543,25 @@ public:
     void syncMetronomeForTest() { syncMetronome(); }
 
     //==============================================================================
+    // MIDI 배우기 (Logic 의 Learn · 컨트롤러 할당): 하드웨어 컨트롤러의 손잡이·페이더(CC)를 화면의 조절기에 잇는다.
+    // 프로젝트에 저장되고, 잇고 지우는 것은 되돌릴 수 있다. 같은 CC 는 한 조절기에만 이어진다.
+    struct MidiMapping { int channel = 1, controller = 0; te::EditItemID plugin; juce::String param, name; };
+    std::vector<MidiMapping> midiMappings() const;
+    /** 배우기를 켜고 끈다. 켜 둔 동안: 화면의 조절기를 움직인 다음 컨트롤러를 움직이면 둘이 이어진다 (여러 개 차례로). */
+    void setMidiLearn (bool);
+    bool midiLearnActive() const { return midiLearn_; }
+    /** 배우는 중 마지막으로 움직인 화면의 조절기 이름 (없으면 빈 글). */
+    juce::String midiLearnTargetName() const;
+    void removeMidiMapping (int index);
+    void clearMidiMappings();
+    /** 들어온 MIDI 를 처리한다 (CC 만): 배우는 중이면 잇고, 아니면 이어진 조절기를 움직인다. 메시지 스레드에서. 처리했으면 true. */
+    bool handleControllerMessage (const juce::MidiMessage&);
+    /** 배우기에서 하나가 이어졌을 때 (화면이 알린다). */
+    std::function<void (const juce::String&)> onMidiLearnt;
+    /** 조절기 이름 (트랙 · 파라미터). */
+    juce::String parameterDisplayName (te::AutomatableParameter&) const;
+
+    //==============================================================================
     // 코드 트랙 (Logic 의 Chord Track 처럼): 곡 위에 놓는 코드 진행. 코드는 다음 코드까지 (마지막은 그 마디 끝까지) 이어진다.
     // 프로젝트 안에 박 자리로 적어 둔다 (템포를 바꿔도 마디를 따라간다). 고치는 것은 모두 되돌릴 수 있다.
     struct ChordEvent { double beat = 0.0; chords::Chord chord; };
@@ -745,6 +768,23 @@ private:
     struct ClipboardItem { juce::ValueTree state; double relStart = 0; int trackOffset = 0; };
     std::vector<ClipboardItem> clipboard_;
     int batchDepth_ = 0;
+
+    // MIDI 배우기
+    bool midiLearn_ = false;
+    te::AutomatableParameter::Ptr learnTarget_;
+    struct LearnWatcher;
+    std::unique_ptr<LearnWatcher> learnWatcher_;
+    struct MidiTap;
+    std::unique_ptr<MidiTap> midiTap_;
+    /** 모든 MIDI 입력 장치에 CC 엿듣기를 붙인다 (장치가 바뀔 때마다). */
+    void attachMidiTap();
+    void detachMidiTap();
+    /** (채널·CC) → 조절기. 매핑이나 되돌리기가 바뀌면 다시 만든다. */
+    std::map<std::pair<int, int>, std::vector<te::AutomatableParameter::Ptr>> mappingCache_;
+    bool mappingCacheDirty_ = true;
+    int lastControllerKey_ = -1;
+    double lastControllerMs_ = 0.0;
+    void rebuildMappingCache();
 
     static std::unique_ptr<te::UIBehaviour> makeUIBehaviour();
     static std::unique_ptr<te::EngineBehaviour> makeEngineBehaviour();

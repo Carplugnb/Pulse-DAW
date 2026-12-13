@@ -6,6 +6,7 @@
 #include "AppSettings.h"
 #include "AudioSettingsSheet.h"
 #include "Components.h"
+#include "MidiLearnUi.h"
 #include "ControlBar.h"
 #include "Haptics.h"
 #include "Updater.h"
@@ -251,6 +252,14 @@ public:
         };
         addRow (ui::u8 ("엄지 버튼"), thumb_, 260, ui::u8 ("쥔 손 엄지로 재생·녹음 (태블릿·가로 화면)"));
 
+        addSection (ui::u8 ("MIDI 컨트롤러"));
+        ui::style (midiMap_, ui::Variant::secondary);
+        midiMap_.onClick = [this]
+        {
+            sheet_.push (ui::u8 ("MIDI 컨트롤러 할당"), std::make_unique<MidiAssignmentsPage> (session_, [this] { sheet_.close(); }));
+        };
+        addRow (ui::u8 ("할당 · 배우기"), midiMap_, 0, ui::u8 ("컨트롤러의 손잡이·페이더를 볼륨·팬·악기 노브에 이어요"));
+
         addSection (ui::u8 ("성능"));
         autoFreeze_.setToggleState (settings::autoFreeze(), juce::dontSendNotification);
         autoFreeze_.onClick = [this] { settings::setAutoFreeze (autoFreeze_.getToggleState()); };
@@ -383,7 +392,7 @@ private:
     Session& session_;
     ui::Sheet& sheet_;
     std::function<void()> restyle_;
-    juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_;
+    juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") };
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
     ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_;

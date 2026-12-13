@@ -3,6 +3,7 @@
 #include "TestUtils.h"
 #include "../ui/MainComponent.h"
 #include "../ui/ChordSheet.h"
+#include "../ui/MidiLearnUi.h"
 #include "../ui/TempoSheet.h"
 #include "../ui/SettingsSheet.h"
 #include "../engine/Articulations.h"
@@ -3300,6 +3301,47 @@ inline int runUiTest (const juce::File& outDir)
         session.setChordTrackShown (false);
         pump (60);
         check (! arr.chordLaneVisible() && std::abs (arr.trackTopForTest (0) - top) < 0.5f, "hiding the chord track gives the space back");
+    }
+
+    //==========================================================================
+    // MIDI 배우기: 설정 → MIDI 컨트롤러 → 배우기 시작 → 위쪽 띠 → 화면의 페이더를 움직이고 CC → 이어짐 → 끝
+    {
+        session.clearMidiMappings();
+        main->showSettingsMenu();
+        pump (250);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        if (check (sheet != nullptr, "(settings open)"))
+        {
+            sheet->push ("MIDI", std::make_unique<MidiAssignmentsPage> (session, [sheet] { sheet->close(); }));
+            pump (120);
+            auto* page = dynamic_cast<MidiAssignmentsPage*> (sheet->content());
+            check (page != nullptr && page->rowsForTest() == 0, "the assignments page lists none yet");
+            if (page != nullptr)
+                page->learnButton().triggerClick();
+            pump (450);
+        }
+        check (session.midiLearnActive() && main->overlay() == nullptr && main->midiLearnBanner().isVisible(),
+               "learn closes the settings and shows a banner while the rest of the screen stays usable");
+        auto* first = session.tracks()[0];
+        const auto before = first->getVolumePlugin()->volParam->getCurrentNormalisedValue();
+        session.setVolumeDb (*first, -9.0f, true); // 화면의 페이더처럼
+        pump (200);
+        snapshot ("midi-learn-banner");
+        session.handleControllerMessage (juce::MidiMessage::controllerEvent (1, 74, 100));
+        pump (80);
+        check (session.midiMappings().size() == 1 && session.midiMappings()[0].controller == 74 && main->midiLearnBanner().isVisible(),
+               "moving a fader and then a controller assigns it, and learning goes on for the next");
+        main->midiLearnBanner().doneButton().triggerClick();
+        pump (150);
+        check (! session.midiLearnActive() && ! main->midiLearnBanner().isVisible(), "done ends learning");
+        session.handleControllerMessage (juce::MidiMessage::controllerEvent (1, 74, 0));
+        session.handleControllerMessage (juce::MidiMessage::controllerEvent (1, 74, 5));
+        check (std::abs (first->getVolumePlugin()->volParam->getCurrentNormalisedValue() - 5.0f / 127.0f) < 0.01f, "the controller now moves that fader");
+        main->perform (Action::undo); // 손잡이를 돌린 것 (한 단계)
+        main->perform (Action::undo); // 할당
+        check (session.midiMappings().empty(), "undo takes back the turn and then the assignment");
+        main->perform (Action::undo); // 페이더
+        check (std::abs (first->getVolumePlugin()->volParam->getCurrentNormalisedValue() - before) < 0.01f, "(and the fader)");
     }
 
     // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다

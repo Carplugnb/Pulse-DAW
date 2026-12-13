@@ -19,6 +19,7 @@
 #include "FloatingWindow.h"
 #include "LicenceNotices.h"
 #include "Motion.h"
+#include "MidiLearnUi.h"
 
 namespace pd
 {
@@ -175,6 +176,7 @@ private:
     haptics::MetronomePulse pulse_; // 메트로놈 진동
     ui::FoldStrip thumbStrip_ { {}, icons::Kind::chevronRight }; // 접힌 엄지 막대 (가장자리 띠)
     ui::Snackbar snackbar_;
+    MidiLearnBanner learnBanner_ { session_ };
     bool thumbFolded_ = false;
 public:
     void setThumbFolded (bool);
@@ -184,6 +186,7 @@ public:
     InputModeTracker inputMode_;
     int bottomRowHeight() const;
     ui::Snackbar& snackbar() { return snackbar_; }
+    MidiLearnBanner& midiLearnBanner() { return learnBanner_; }
     /** Splice 작게 띄우기 / 다시 붙이기. */
     void popOutSplice();
     void dockSplice();

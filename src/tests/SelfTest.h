@@ -460,11 +460,146 @@ inline void selfTestChords (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** MIDI 배우기: 화면의 조절기를 움직이고 CC 를 보내면 이어지고, 그 뒤로 CC 가 조절기를 움직인다.
+    `PD_SELFTEST_ONLY=midilearn PocketDAW --selftest` 로 이것만 돌릴 수 있다. */
+inline void selfTestMidiLearn (test::Checker& check)
+{
+    const auto folder = test::freshFolder ("midi-learn");
+    Session session (folder, false);
+    session.newProject (true);
+    const auto cc = [] (int number, int value, int channel = 1) { return juce::MidiMessage::controllerEvent (channel, number, value); };
+    auto* keys = session.tracks()[1];
+    auto* vp = keys != nullptr ? keys->getVolumePlugin() : nullptr;
+    auto* instrument = keys != nullptr ? session.instrumentOf (*keys) : nullptr;
+    if (! check (vp != nullptr && instrument != nullptr && instrument->getNumAutomatableParameters() > 0, "(a track with volume and an instrument)"))
+        return;
+    auto instrumentParam = instrument->getAutomatableParameter (0);
+
+    check (session.midiMappings().empty() && ! session.handleControllerMessage (cc (21, 64)), "a new project has no assignments and CCs do nothing");
+    session.setMidiLearn (true);
+    check (! session.handleControllerMessage (cc (21, 10)) && session.midiMappings().empty(), "learning waits until a control on screen moves");
+    session.setVolumeDb (*keys, -12.0f, true); // 사람이 화면의 볼륨을 움직였다
+    check (session.midiLearnTargetName().contains (keys->getName()), "the moved control is remembered (" + session.midiLearnTargetName() + ")");
+    juce::String learnt;
+    session.onMidiLearnt = [&learnt] (const juce::String& text) { learnt = text; };
+    const auto assigned = session.handleControllerMessage (cc (21, 30));
+    check (assigned && session.midiMappings().size() == 1 && session.midiMappings()[0].controller == 21 && learnt.contains ("CC 21"),
+           "then turning a knob on the controller assigns it (" + learnt + ")");
+    session.setPan (*keys, -0.5f, true);
+    session.handleControllerMessage (cc (22, 64, 2));
+    instrumentParam->setNormalisedParameter (0.3f, juce::sendNotificationSync);
+    session.handleControllerMessage (cc (23, 64));
+    check (session.midiMappings().size() == 3 && session.midiMappings()[1].channel == 2, "several assignments in one go (channels too)");
+    // 같은 CC 를 다른 조절기에: 옛 할당은 떨어진다
+    session.setVolumeDb (*session.tracks()[0], -6.0f, true);
+    session.handleControllerMessage (cc (23, 90));
+    auto maps = session.midiMappings();
+    check (maps.size() == 3 && maps.back().controller == 23 && maps.back().name.contains (session.tracks()[0]->getName()), "one CC drives one control");
+    session.setMidiLearn (false);
+    session.undoManager().undo();
+    check (session.midiMappings().size() == 3 && session.midiMappings().back().name.contains (instrument->getName()), "undo puts the previous assignment back");
+
+    // 할당대로 움직인다
+    session.handleControllerMessage (cc (21, 127));
+    session.handleControllerMessage (cc (22, 0, 2));
+    session.handleControllerMessage (cc (23, 0));
+    check (std::abs (vp->volParam->getCurrentNormalisedValue() - 1.0f) < 0.01f && std::abs (vp->panParam->getCurrentNormalisedValue()) < 0.01f
+               && std::abs (instrumentParam->getCurrentNormalisedValue()) < 0.01f,
+           "the controller moves the assigned volume, pan and instrument knob");
+    check (! session.handleControllerMessage (cc (22, 64, 1)), "the same CC on another channel is not assigned");
+
+    // 손잡이를 돌린 것은 되돌리기 한 단계, 그다음 할당, 그다음 화면의 페이더 (UI 시험과 같은 순서)
+    {
+       #if JUCE_MODAL_LOOPS_PERMITTED
+        // 엔진이 미뤄 둔 일(리전 순서 정리 같은)을 먼저 끝낸다: 앱에서는 메시지 루프가 늘 돌고 있다
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+       #endif
+        session.clearMidiMappings();
+        auto* first = session.tracks()[0];
+        auto& volume = *first->getVolumePlugin()->volParam;
+        const auto before = volume.getCurrentNormalisedValue();
+        session.setMidiLearn (true);
+        session.setVolumeDb (*first, -9.0f, true);
+        const auto faded = volume.getCurrentNormalisedValue();
+        session.handleControllerMessage (cc (74, 100));
+        session.setMidiLearn (false);
+        session.handleControllerMessage (cc (74, 0));
+        session.handleControllerMessage (cc (74, 5));
+        const auto turned = volume.getCurrentNormalisedValue();
+        auto& um = session.undoManager();
+        juce::StringArray steps;
+        for (int i = 0; i < 3; ++i)
+        {
+            steps.add (um.getUndoDescription());
+            session.undo();
+           #if JUCE_MODAL_LOOPS_PERMITTED
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+           #endif
+            if (um.getNumActionsInCurrentTransaction() > 0)
+            {
+                juce::Array<const juce::UndoableAction*> acts;
+                um.getActionsInCurrentTransaction (acts);
+                std::map<std::string, int> kinds;
+                for (auto* a : acts)
+                    ++kinds[typeid (*a).name()];
+                juce::String text;
+                for (auto& [k, n] : kinds)
+                    text << k << " x" << n << " ";
+                check.note ("something wrote after undo: " + text);
+            }
+            steps.add (juce::String (volume.getCurrentNormalisedValue(), 3) + "/" + juce::String ((int) session.midiMappings().size()));
+        }
+        check (std::abs (turned - 5.0f / 127.0f) < 0.01f && std::abs (volume.getCurrentNormalisedValue() - before) < 0.01f && session.midiMappings().empty(),
+               "a controller turn, the assignment and the fader undo one by one (" + juce::String (before, 3) + " " + juce::String (faded, 3) + " | "
+                   + steps.joinIntoString (" ") + ")");
+        session.redo();
+        session.redo();
+        check (session.midiMappings().size() == 1 && std::abs (volume.getCurrentNormalisedValue() - faded) < 0.01f, "and redo brings the fader and the assignment back");
+        session.undo();
+        session.undo();
+        session.setMidiLearn (true); // 아래 시험을 위해 할당 셋을 다시
+        session.setVolumeDb (*keys, -12.0f, true);
+        session.handleControllerMessage (cc (21, 30));
+        session.setPan (*keys, -0.5f, true);
+        session.handleControllerMessage (cc (22, 64, 2));
+        instrumentParam->setNormalisedParameter (0.3f, juce::sendNotificationSync);
+        session.handleControllerMessage (cc (23, 64));
+        session.setMidiLearn (false);
+    }
+
+    // 저장하고 다시 열어도 (플러그인을 새로 만든 뒤에도) 이어져 있다
+    check (session.save(), "save a project with assignments");
+    const auto file = session.currentFile();
+    session.newProject (false);
+    check (session.midiMappings().empty(), "(another project has none)");
+    if (check (session.open (file), "open it again"))
+    {
+        auto* k = session.tracks()[1];
+        session.handleControllerMessage (cc (21, 0));
+        check (session.midiMappings().size() == 3 && k->getVolumePlugin()->volParam->getCurrentNormalisedValue() < 0.01f,
+               "assignments survive save and load and still work");
+        session.removeMidiMapping (0);
+        check (session.midiMappings().size() == 2 && ! session.handleControllerMessage (cc (21, 64)), "an assignment can be removed");
+        session.clearMidiMappings();
+        check (session.midiMappings().empty(), "and all of them cleared");
+        session.undoManager().undo();
+        check (session.midiMappings().size() == 2, "(undo brings them back)");
+    }
+    folder.deleteRecursively();
+}
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "midilearn")
+    {
+        selfTestMidiLearn (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "chords")
     {
@@ -4107,6 +4242,10 @@ inline int runSelfTest()
     //==========================================================================
     // 코드 트랙 (따로 연 프로젝트에서)
     selfTestChords (check);
+
+    //==========================================================================
+    // MIDI 배우기 (따로 연 프로젝트에서)
+    selfTestMidiLearn (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:
