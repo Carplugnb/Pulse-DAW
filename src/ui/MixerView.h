@@ -75,6 +75,9 @@ public:
 
     juce::Slider& fader() { return fader_; }
     juce::Slider& panKnob() { return pan_; }
+    /** 센드 슬라이더 (0 = 리버브, 1 = 딜레이). 버스·마스터 스트립에는 없다. */
+    juce::Slider& sendSlider (int bus) { return sends_[bus]; }
+    bool hasSends() const { return hasSends_; }
     /** 가로 줄 모양 (폰 세로): 이름 · M S · 팬 · 가로 페이더 · 가로 미터. */
     void setHorizontal (bool);
     bool isHorizontal() const { return horizontal_; }
@@ -90,6 +93,10 @@ private:
     const te::EditItemID id_;
     const bool master_;
     juce::Slider fader_, pan_;
+    // 센드: 리버브·딜레이 버스로 보내는 양 (트랙 스트립만). 스트립이 충분히 높을 때 팬 아래에 보인다
+    juce::Slider sends_[2];
+    std::shared_ptr<bool> sendFirst_[2] { std::make_shared<bool> (true), std::make_shared<bool> (true) };
+    bool hasSends_ = false;
     juce::TextButton mute_ { "M" }, solo_ { "S" };
     LevelMeter meter_;
     bool horizontal_ = false;

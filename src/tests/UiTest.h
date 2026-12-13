@@ -551,6 +551,20 @@ inline int runUiTest (const juce::File& outDir)
 
         main->keyPressed (juce::KeyPress ('x'));
         check (main->currentPanel() == MainComponent::Panel::mixer, "X opens the mixer");
+        // 믹서 스트립의 센드: 스트립이 충분히 높으면 팬 아래에 리버브·딜레이 센드가 보이고, 움직이면 그 트랙의 센드가 바뀐다
+        {
+            auto* track = session.tracks()[0];
+            ChannelStrip tall (session, track);
+            tall.setSize (100, 420);
+            check (tall.hasSends() && tall.sendSlider (0).isVisible() && tall.sendSlider (1).isVisible() && tall.sendSlider (0).getHeight() >= 20,
+                   "a tall mixer strip shows reverb and delay sends");
+            tall.sendSlider (1).setValue (40.0, juce::sendNotificationSync);
+            pump (100);
+            check (std::abs (session.busSend (*track, Session::Bus::delay) - 0.4f) < 0.01f, "moving the send changes that track's delay send");
+            tall.setSize (100, 250);
+            check (! tall.sendSlider (0).isVisible(), "a short strip hides them (the inspector has them too)");
+            session.setBusSend (*track, Session::Bus::delay, 0.0f, true);
+        }
         snapshot ("02-desktop-mixer");
         auto& mixer = main->mixer();
         check (mixer.numStrips() == 4, "mixer has one strip per track");

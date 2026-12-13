@@ -82,6 +82,32 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
         solo_.onClick = [this] { if (auto* tr = track()) session_.setSolo (*tr, ! tr->isSolo (false)); refresh(); };
     }
 
+    // 센드 (버스 트랙 자신과 마스터에는 없다)
+    hasSends_ = ! master_ && t != nullptr && ! t->state.hasProperty ("pdBus");
+    if (hasSends_)
+        for (int i = 0; i < 2; ++i)
+        {
+            auto& sl = sends_[i];
+            addChildComponent (sl);
+            sl.setSliderStyle (juce::Slider::LinearBar);
+            sl.setRange (0.0, 100.0, 1.0);
+            sl.setWantsKeyboardFocus (false);
+            sl.setViewportIgnoreDragFlag (true);
+            sl.setSliderSnapsToMousePosition (false);
+            sl.setDoubleClickReturnValue (true, 0.0);
+            sl.textFromValueFunction = [i] (double v) { return juce::String (i == 0 ? "Rev " : "Dly ") + juce::String (juce::roundToInt (v)); };
+            sl.setColour (juce::Slider::trackColourId, (i == 0 ? theme::accent : theme::primary).withAlpha (0.55f));
+            sl.setTooltip (juce::String::fromUTF8 (i == 0 ? "리버브로 보내기" : "딜레이로 보내기"));
+            sl.onDragStart = [f = sendFirst_[i]] { *f = true; };
+            sl.onDragEnd = [f = sendFirst_[i]] { *f = true; };
+            sl.onValueChange = [this, i]
+            {
+                if (auto* tr = track())
+                    session_.setBusSend (*tr, i == 0 ? Session::Bus::reverb : Session::Bus::delay, (float) sends_[i].getValue() / 100.0f,
+                                         std::exchange (*sendFirst_[i], false));
+            };
+        }
+
     addAndMakeVisible (meter_);
     refresh();
 }
@@ -119,6 +145,15 @@ void ChannelStrip::refresh()
     {
         return;
     }
+
+    if (hasSends_)
+        if (auto* tr = track())
+            for (int i = 0; i < 2; ++i)
+            {
+                const auto v = std::round (session_.busSend (*tr, i == 0 ? Session::Bus::reverb : Session::Bus::delay) * 100.0f);
+                if (! sends_[i].isMouseButtonDown() && std::abs (sends_[i].getValue() - v) > 0.5)
+                    sends_[i].setValue (v, juce::dontSendNotification);
+            }
 
     // 값이 바뀐 것만 고친다. 그대로면 아무것도 다시 그리지 않는다 (주기적으로 불리므로).
     if (! fader_.isMouseButtonDown() && std::abs (fader_.getValue() - db) > 1.0e-3)
@@ -218,6 +253,19 @@ void ChannelStrip::resized()
 
     pan_.setBounds (r.removeFromTop (44).withSizeKeepingCentre (44, 44));
     r.removeFromTop (4);
+
+    // 센드 두 줄: 스트립이 높고 넓을 때만 (좁은 채널·낮은 패널에서는 인스펙터의 센드를 쓴다)
+    const auto showSends = hasSends_ && getHeight() >= 330 && getWidth() >= 80;
+    for (auto& sl : sends_)
+        sl.setVisible (showSends);
+    if (showSends)
+    {
+        for (auto& sl : sends_)
+        {
+            sl.setBounds (r.removeFromTop (26).reduced (1, 2));
+        }
+        r.removeFromTop (4);
+    }
 
     if (! master_)
     {
