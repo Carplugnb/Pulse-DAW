@@ -167,6 +167,8 @@ bool extractAsset (const juce::String& asset, const juce::File& to)
     auto in = juce::makeAndroidInputStreamWrapper (stream);
     if (in == nullptr)
         return false;
+    if (to.getFullPathName().isEmpty())
+        return true; // 있는지만 볼 때
     to.getParentDirectory().createDirectory();
     const auto temp = to.getSiblingFile (to.getFileName() + ".part");
     {
@@ -182,6 +184,26 @@ bool extractAsset (const juce::String& asset, const juce::File& to)
 }
 } // namespace
 #endif
+
+bool modelAvailable()
+{
+    // 화면에서 자주 묻는다: 한 번 있으면 계속 있다고 본다 (안드로이드는 에셋을 열어 보기만 하고 꺼내지 않는다)
+    static std::atomic<bool> known { false };
+    if (known)
+        return true;
+    const auto env = juce::SystemStats::getEnvironmentVariable ("PULSE_STEM_MODEL", {});
+    bool found = env.isNotEmpty() && juce::File::isAbsolutePath (env) && juce::File (env).existsAsFile();
+    found = found || juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("PocketDAW/Models/spleeter4.bin").existsAsFile();
+#if JUCE_ANDROID
+    found = found || extractAsset ("stems/spleeter4.bin", juce::File());
+#endif
+    if (! found)
+        for (auto dir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory(); dir.exists() && ! dir.isRoot();
+             dir = dir.getParentDirectory())
+            found = found || dir.getChildFile ("stem-model/spleeter4.bin").existsAsFile();
+    known = found;
+    return found;
+}
 
 juce::File findModelFile()
 {

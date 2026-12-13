@@ -23,8 +23,11 @@ struct Model;
 std::shared_ptr<const Model> loadModel (const juce::File&, juce::String& error);
 
 /** 모델 파일 위치: PULSE_STEM_MODEL 환경 변수 → 앱 데이터 폴더 → 실행 파일 근처.
-    안드로이드는 처음 한 번 APK 에셋(stems/spleeter4.bin)을 앱 데이터 폴더로 꺼내 둔다. 없으면 빈 File. */
+    안드로이드는 처음 한 번 APK 에셋(stems/spleeter4.bin)을 앱 데이터 폴더로 꺼내 둔다 (약 80MB, 몇 초:
+    메시지 스레드에서 부르지 말 것). 없으면 빈 File. */
 juce::File findModelFile();
+/** 모델이 있는지만 (꺼내거나 읽지 않아 빠르다. 화면에서 쓴다). */
+bool modelAvailable();
 
 struct Options
 {

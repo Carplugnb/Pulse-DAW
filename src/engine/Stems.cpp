@@ -22,7 +22,8 @@ struct Session::StemJob : public juce::Thread
 
     void run() override
     {
-        const auto modelFile = stems::findModelFile();
+        const auto modelFile = stems::findModelFile(); // 안드로이드는 처음이면 여기서 꺼낸다 (뒤 스레드)
+        progress = 0.01f;
         auto model = stems::loadModel (modelFile, error);
         std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (source));
         if (model != nullptr && reader != nullptr)
@@ -41,7 +42,7 @@ struct Session::StemJob : public juce::Thread
     }
 };
 
-bool Session::stemSplitterAvailable() const { return stems::findModelFile().existsAsFile(); }
+bool Session::stemSplitterAvailable() const { return stems::modelAvailable(); }
 
 float Session::stemSplitProgress() const { return stemJob_ != nullptr ? stemJob_->progress.load() : -1.0f; }
 
