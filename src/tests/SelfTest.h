@@ -1595,6 +1595,33 @@ inline void selfTestEdits (test::Checker& check)
         session.removeTempoPoint (1);
     }
 
+    // 트랙 설정: 조옮김 · 세기 · 건반 범위 (재생 시퀀스에서만, 노트는 그대로)
+    {
+        auto* kt = session.addInstrumentTrack (InstrumentPreset::keys, "TrackParams");
+        auto* mc = session.createClip (*kt, 0.0, 4.0);
+        mc->getSequence().addNote (48, te::BeatPosition::fromBeats (0.0), te::BeatDuration::fromBeats (1.0), 80, 0, nullptr);
+        mc->getSequence().addNote (72, te::BeatPosition::fromBeats (1.0), te::BeatDuration::fromBeats (1.0), 80, 0, nullptr);
+        const auto played = [&]
+        {
+            auto seq = session.engine().getEngineBehaviour().createPlaybackMidiSequence (mc->getSequence(), *mc, te::MidiList::TimeBase::beats, false);
+            std::vector<std::pair<int, int>> ons;
+            for (int i = 0; i < seq.getNumEvents(); ++i)
+                if (seq.getEventPointer (i)->message.isNoteOn())
+                    ons.push_back ({ seq.getEventPointer (i)->message.getNoteNumber(), (int) seq.getEventPointer (i)->message.getVelocity() });
+            return ons;
+        };
+        um.beginNewTransaction();
+        session.setTrackPlayParams (*kt, { 12, 20, 0, 127 });
+        auto ons = played();
+        check (ons.size() == 2 && ons[0].first == 60 && ons[0].second == 100 && ons[1].first == 84 && mc->getSequence().getNotes()[0]->getNoteNumber() == 48,
+               "track transpose and velocity apply on playback and leave the notes alone");
+        session.setTrackPlayParams (*kt, { 12, 20, 0, 72 });
+        ons = played();
+        check (ons.size() == 1 && ons[0].first == 60, "notes above the key limit are left out");
+        session.undo();
+        check (session.trackPlayParams (*kt).isDefault() && played().size() == 2, "one undo resets the whole slider run");
+    }
+
     // 채널 스트립 복사 · 붙여넣기
     {
         auto* from = session.addInstrumentTrack (InstrumentPreset::pad, "Strip A");

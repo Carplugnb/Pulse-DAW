@@ -96,11 +96,34 @@ struct PocketEngineBehaviour : public te::EngineBehaviour
             listToPlay = varied.get();
         }
         auto seq = te::MidiList::createDefaultPlaybackMidiSequence (*listToPlay, clip, tb, mpe);
-        const int velocity = clip.state.getProperty (Session::idVelocityOffset, 0);
-        const int transpose = clip.state.getProperty (Session::idPlayTranspose, 0);
+        // 리전 설정 + 트랙 설정 (조옮김 · 세기는 더하고, 건반 범위 밖의 음은 빼낸다)
+        int velocity = clip.state.getProperty (Session::idVelocityOffset, 0);
+        int transpose = clip.state.getProperty (Session::idPlayTranspose, 0);
+        int keyLow = 0, keyHigh = 127;
+        if (auto* track = clip.getTrack())
+        {
+            velocity += (int) track->state.getProperty (Session::idTrackVelocity, 0);
+            transpose += (int) track->state.getProperty (Session::idTrackTranspose, 0);
+            keyLow = track->state.getProperty (Session::idKeyLow, 0);
+            keyHigh = track->state.getProperty (Session::idKeyHigh, 127);
+        }
         const double delayMs = clip.state.getProperty (Session::idDelayMs, 0.0);
-        if (velocity == 0 && transpose == 0 && std::abs (delayMs) < 0.01)
+        if (velocity == 0 && transpose == 0 && std::abs (delayMs) < 0.01 && keyLow <= 0 && keyHigh >= 127)
             return seq;
+        if (keyLow > 0 || keyHigh < 127)
+        {
+            for (int i = seq.getNumEvents(); --i >= 0;)
+            {
+                const auto& m = seq.getEventPointer (i)->message;
+                if (m.isNoteOnOrOff())
+                {
+                    const auto played = juce::jlimit (0, 127, m.getNoteNumber() + transpose);
+                    if (played < keyLow || played > keyHigh)
+                        seq.deleteEvent (i, false);
+                }
+            }
+            seq.updateMatchedPairs();
+        }
         double shift = 0.0;
         if (std::abs (delayMs) >= 0.01 && tb != te::MidiList::TimeBase::beatsRaw)
         {
@@ -2962,7 +2985,7 @@ static void syncParametersFromState (te::Edit& edit)
 bool Session::undo()
 {
     // 리전 파라미터는 재생 그래프를 다시 만들어야 들린다
-    const auto rebuild = undoManager().getUndoDescription() == regionParamsTransaction;
+    const auto rebuild = undoManager().getUndoDescription() == regionParamsTransaction || undoManager().getUndoDescription() == trackParamsTransaction;
     const auto ok = undoManager().undo();
     if (ok)
         syncParametersFromState (*edit_);
@@ -2973,7 +2996,7 @@ bool Session::undo()
 
 bool Session::redo()
 {
-    const auto rebuild = undoManager().getRedoDescription() == regionParamsTransaction;
+    const auto rebuild = undoManager().getRedoDescription() == regionParamsTransaction || undoManager().getRedoDescription() == trackParamsTransaction;
     const auto ok = undoManager().redo();
     if (ok)
         syncParametersFromState (*edit_);

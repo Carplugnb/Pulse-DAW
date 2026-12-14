@@ -350,6 +350,17 @@ public:
     // 스텝 시퀀서: 노트마다 확률(0..100) · 반복 횟수(1..8), 리전마다 주사위 씨앗
     static inline const juce::Identifier idStepChance { "pdChance" }, idStepRepeat { "pdRepeat" }, idStepSeed { "pdStepSeed" };
     static inline const juce::String regionParamsTransaction { "Region params" };
+    /** 트랙 설정 (재생할 때만, 리전 노트는 그대로): 조옮김 · 세기 더하기 · 건반 범위 (밖의 음은 안 들린다) */
+    struct TrackPlayParams
+    {
+        int transpose = 0, velocity = 0, keyLow = 0, keyHigh = 127;
+        bool isDefault() const { return transpose == 0 && velocity == 0 && keyLow == 0 && keyHigh == 127; }
+    };
+    TrackPlayParams trackPlayParams (const te::Track&) const;
+    void setTrackPlayParams (te::AudioTrack&, const TrackPlayParams&);
+    static inline const juce::Identifier idTrackTranspose { "pdTrackTranspose" }, idTrackVelocity { "pdTrackVelocity" },
+                                         idKeyLow { "pdKeyLow" }, idKeyHigh { "pdKeyHigh" };
+    static inline const juce::String trackParamsTransaction { "Track params" };
     static juce::StringArray regionQuantizeNames();
     ClipPlayParams clipPlayParams (const te::Clip&) const;
     /** 바꾼 것만 적용한다. 같은 리전을 잇달아 바꾸면 되돌리기 한 번. */
@@ -986,8 +997,8 @@ private:
     std::map<std::pair<int, int>, std::vector<te::AutomatableParameter::Ptr>> mappingCache_;
     bool mappingCacheDirty_ = true;
     std::map<juce::String, std::vector<double>> transientCache_;
-    te::EditItemID lastRegionParamsClip_;
-    double lastRegionParamsMs_ = 0.0;
+    te::EditItemID lastRegionParamsClip_, lastTrackParamsTrack_;
+    double lastRegionParamsMs_ = 0.0, lastTrackParamsMs_ = 0.0;
     struct ExpressionPoint { double beat = 0.0; float value = 0.0f; };
     struct ExpressionState
     {

@@ -1,4 +1,5 @@
 #include "RegionParamsSheet.h"
+#include "TrackParamsSheet.h"
 #include "MenuSheet.h"
 #include "TempoSheet.h"
 #include "ChordSheet.h"
@@ -415,6 +416,10 @@ MainComponent::MainComponent (Session& s)
     {
         showOverlay (std::make_unique<ui::Sheet> (c.getName().isNotEmpty() ? c.getName() : ui::u8 ("리전 설정"), std::make_unique<RegionParamsPage> (session_, c)));
     };
+    TrackHeader::onShowTrackParams = [this] (te::AudioTrack& t)
+    {
+        showOverlay (std::make_unique<ui::Sheet> (t.getName(), std::make_unique<TrackParamsPage> (session_, t)));
+    };
     tracks_.arrange().onSplitStems = [this] (te::AudioClipBase& c) { showStemSplit (c); };
     tracks_.arrange().onExportClipMidi = [this]
     {
@@ -437,6 +442,7 @@ MainComponent::~MainComponent()
 {
     ui::MenuRoute::sheet = nullptr;
     ui::MenuRoute::closeSheet = nullptr;
+    TrackHeader::onShowTrackParams = nullptr;
     paramGestureHook() = nullptr;
     session_.onAudioNotice = nullptr;
     session_.onMidiLearnt = nullptr;

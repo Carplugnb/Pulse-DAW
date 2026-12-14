@@ -65,6 +65,8 @@ class TrackHeader : public juce::Component, public ui::GestureSurface, private P
 {
 public:
     TrackHeader (Session&, te::AudioTrack&);
+    /** 트랙 메뉴의 '트랙 설정 - 조옮김 · 세기 · 건반 범위' (MainComponent 가 시트를 띄운다) */
+    static inline std::function<void (te::AudioTrack&)> onShowTrackParams;
 
     /** 트랙이 지워졌으면 nullptr. (포인터를 들고 있지 않고 ID로 찾는다) */
     te::AudioTrack* track() const;

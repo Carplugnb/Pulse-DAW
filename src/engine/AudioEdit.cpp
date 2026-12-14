@@ -404,6 +404,48 @@ Session::ClipPlayParams Session::clipPlayParams (const te::Clip& clip) const
     return p;
 }
 
+Session::TrackPlayParams Session::trackPlayParams (const te::Track& t) const
+{
+    TrackPlayParams p;
+    p.transpose = t.state.getProperty (idTrackTranspose, 0);
+    p.velocity = t.state.getProperty (idTrackVelocity, 0);
+    p.keyLow = t.state.getProperty (idKeyLow, 0);
+    p.keyHigh = t.state.getProperty (idKeyHigh, 127);
+    return p;
+}
+
+void Session::setTrackPlayParams (te::AudioTrack& track, const TrackPlayParams& wanted)
+{
+    auto p = wanted;
+    p.transpose = juce::jlimit (-36, 36, p.transpose);
+    p.velocity = juce::jlimit (-99, 99, p.velocity);
+    p.keyLow = juce::jlimit (0, 127, p.keyLow);
+    p.keyHigh = juce::jlimit (p.keyLow, 127, p.keyHigh);
+    const auto now = trackPlayParams (track);
+    if (p.transpose == now.transpose && p.velocity == now.velocity && p.keyLow == now.keyLow && p.keyHigh == now.keyHigh)
+        return;
+    // 슬라이더를 끄는 동안은 한 단계로
+    if (undoManager().getUndoDescription() != trackParamsTransaction || lastTrackParamsTrack_ != track.itemID
+        || juce::Time::getMillisecondCounterHiRes() - lastTrackParamsMs_ > 1500.0)
+        undoManager().beginNewTransaction (trackParamsTransaction);
+    lastTrackParamsTrack_ = track.itemID;
+    lastTrackParamsMs_ = juce::Time::getMillisecondCounterHiRes();
+    auto* um = &undoManager();
+    auto setOrRemove = [&] (const juce::Identifier& id, int value, int byDefault)
+    {
+        if (value == byDefault)
+            track.state.removeProperty (id, um);
+        else
+            track.state.setProperty (id, value, um);
+    };
+    setOrRemove (idTrackTranspose, p.transpose, 0);
+    setOrRemove (idTrackVelocity, p.velocity, 0);
+    setOrRemove (idKeyLow, p.keyLow, 0);
+    setOrRemove (idKeyHigh, p.keyHigh, 127);
+    if (edit_ != nullptr)
+        edit_->restartPlayback();
+}
+
 void Session::setClipPlayParams (te::Clip& clip, const ClipPlayParams& wanted)
 {
     const auto now = clipPlayParams (clip);

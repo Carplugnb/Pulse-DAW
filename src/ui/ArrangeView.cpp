@@ -550,6 +550,13 @@ void TrackHeader::showMenu (juce::Component* target)
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
             session.duplicateTrack (*t);
     });
+    if (! isStack && session_.instrumentOf (*tr) != nullptr && onShowTrackParams)
+        m.addItem (u8 ("트랙 설정 - 조옮김 · 세기 · 건반 범위"), [id = id_, &session = session_]
+        {
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+                if (onShowTrackParams)
+                    onShowTrackParams (*t);
+        });
     if (! isStack)
     {
         // 채널 스트립: 악기와 이펙트 체인을 설정 그대로 다른 트랙으로
