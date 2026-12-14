@@ -454,4 +454,68 @@ void Session::setClipPlayParams (te::Clip& clip, const ClipPlayParams& wanted)
     edit_->restartPlayback();
 }
 
+//==============================================================================
+int Session::removeGaps (te::AudioTrack& track, double fromBeat)
+{
+    std::vector<te::Clip*> clips;
+    for (auto* c : track.getClips())
+        if (c->getClipSlot() == nullptr && clipStartBeat (*c) + clipLengthBeats (*c) > fromBeat + 1.0e-6)
+            clips.push_back (c);
+    std::sort (clips.begin(), clips.end(), [this] (te::Clip* a, te::Clip* b) { return clipStartBeat (*a) < clipStartBeat (*b); });
+    if (clips.size() < 2)
+        return 0;
+    int moved = 0;
+    batch ("Remove gaps", [&]
+    {
+        auto end = clipStartBeat (*clips.front()) + clipLengthBeats (*clips.front());
+        for (size_t i = 1; i < clips.size(); ++i)
+        {
+            auto* c = clips[i];
+            const auto start = clipStartBeat (*c);
+            if (start > end + 1.0e-6)
+            {
+                c->setStart (te::TimePosition::fromSeconds (beatsToSeconds (end)), false, true);
+                ++moved;
+            }
+            end = clipStartBeat (*c) + clipLengthBeats (*c);
+        }
+    });
+    return moved;
+}
+
+std::vector<te::MidiClip*> Session::separateByPitch (te::MidiClip& clip)
+{
+    std::vector<te::MidiClip*> made;
+    auto* track = dynamic_cast<te::AudioTrack*> (clip.getTrack());
+    if (track == nullptr || clip.getClipSlot() != nullptr)
+        return made;
+    std::map<int, std::vector<te::MidiNote*>> byPitch;
+    for (auto* n : clip.getSequence().getNotes())
+        byPitch[n->getNoteNumber()].push_back (n);
+    if (byPitch.size() < 2)
+        return made;
+    const auto id = clip.itemID;
+    batch ("Separate by pitch", [&]
+    {
+        auto* source = dynamic_cast<te::MidiClip*> (te::findClipForID (*edit_, id));
+        if (source == nullptr)
+            return;
+        const auto pos = source->getPosition();
+        for (const auto& [pitch, notes] : byPitch)
+        {
+            auto c = track->insertMIDIClip (juce::MidiMessage::getMidiNoteName (pitch, true, true, 3), pos.time, nullptr);
+            if (c == nullptr)
+                continue;
+            c->setOffset (pos.getOffset());
+            auto& seq = c->getSequence();
+            for (auto* n : notes)
+                seq.addNote (n->getNoteNumber(), n->getStartBeat(), n->getLengthBeats(), n->getVelocity(), n->getColour(), &undoManager());
+            setClipColour (*c, clipColour (*source));
+            made.push_back (c.get());
+        }
+        source->removeFromParent();
+    });
+    return made;
+}
+
 } // namespace pd

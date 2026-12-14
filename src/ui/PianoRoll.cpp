@@ -357,6 +357,93 @@ void PianoRoll::quantizeSelection()
     repaint();
 }
 
+void PianoRoll::repeatSelection (int times)
+{
+    pruneSelection();
+    auto* l = list();
+    if (l == nullptr || selection_.empty() || times < 1)
+        return;
+    // 고른 노트 묶음(첫 시작 ~ 마지막 끝, 격자에 올림)을 바로 뒤에 times 번 이어 붙인다
+    double lo = 1.0e12, hi = 0.0;
+    for (auto* n : selection_)
+    {
+        lo = std::min (lo, startOf (*n));
+        hi = std::max (hi, startOf (*n) + n->getLengthBeats().inBeats());
+    }
+    const auto grid = juce::jmax (1.0e-3, grid_);
+    // 한 박 넘게 걸치면 박 단위로 올림 (3.5박 패턴 → 4박마다), 짧으면 격자 단위로
+    const auto unit = hi - lo >= 1.0 ? 1.0 : grid;
+    const auto span = juce::jmax (unit, std::ceil ((hi - lo) / unit - 1.0e-6) * unit);
+    auto& um = session_.undoManager();
+    um.beginNewTransaction ("Repeat notes");
+    ++editCount_;
+    std::vector<te::MidiNote*> originals (selection_.begin(), selection_.end());
+    std::set<te::MidiNote*> made;
+    for (int r = 1; r <= times; ++r)
+        for (auto* n : originals)
+            if (auto* copy = l->addNote (n->getNoteNumber(), te::BeatPosition::fromBeats (startOf (*n) + span * r), n->getLengthBeats(),
+                                         n->getVelocity(), n->getColour(), &um))
+                made.insert (copy);
+    selection_ = made;
+    repaint();
+}
+
+/** 스케일: 반음 단위 음계 (근음 0 기준) */
+static const std::vector<std::pair<const char*, std::vector<int>>>& scaleList()
+{
+    static const std::vector<std::pair<const char*, std::vector<int>>> s {
+        { "장조", { 0, 2, 4, 5, 7, 9, 11 } },
+        { "단조 (자연)", { 0, 2, 3, 5, 7, 8, 10 } },
+        { "화성 단조", { 0, 2, 3, 5, 7, 8, 11 } },
+        { "가락 단조", { 0, 2, 3, 5, 7, 9, 11 } },
+        { "도리안", { 0, 2, 3, 5, 7, 9, 10 } },
+        { "프리지안", { 0, 1, 3, 5, 7, 8, 10 } },
+        { "리디안", { 0, 2, 4, 6, 7, 9, 11 } },
+        { "믹솔리디안", { 0, 2, 4, 5, 7, 9, 10 } },
+        { "장조 펜타토닉", { 0, 2, 4, 7, 9 } },
+        { "단조 펜타토닉", { 0, 3, 5, 7, 10 } },
+        { "블루스", { 0, 3, 5, 6, 7, 10 } },
+    };
+    return s;
+}
+
+int PianoRoll::scaleQuantize (int root, int scaleIndex)
+{
+    pruneSelection();
+    if (! juce::isPositiveAndBelow (scaleIndex, (int) scaleList().size()))
+        return 0;
+    const auto& degrees = scaleList()[(size_t) scaleIndex].second;
+    auto targets = selection_.empty() ? std::set<te::MidiNote*> (noteArray().begin(), noteArray().end()) : selection_;
+    const auto inScale = [&] (int pitch) { return std::find (degrees.begin(), degrees.end(), ((pitch - root) % 12 + 12) % 12) != degrees.end(); };
+    auto& um = session_.undoManager();
+    int moved = 0;
+    for (auto* n : targets)
+    {
+        const auto p = n->getNoteNumber();
+        if (inScale (p))
+            continue;
+        // 가장 가까운 음계 음 (같은 거리면 위로)
+        int best = p;
+        for (int d = 1; d <= 6; ++d)
+        {
+            if (p + d <= 127 && inScale (p + d)) { best = p + d; break; }
+            if (p - d >= 0 && inScale (p - d)) { best = p - d; break; }
+        }
+        if (best != p)
+        {
+            if (moved == 0)
+            {
+                um.beginNewTransaction ("Scale quantize");
+                ++editCount_;
+            }
+            n->setNoteNumber (best, &um);
+            ++moved;
+        }
+    }
+    repaint();
+    return moved;
+}
+
 void PianoRoll::legatoSelection()
 {
     pruneSelection();
@@ -961,6 +1048,12 @@ void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
         m.addItem (u8 ("음소거 켜기/끄기"), withChosen ([this] { toggleMuteSelection(); }));
         m.addItem (u8 ("레가토 (다음 노트까지 늘이기)"), withChosen ([this] { legatoSelection(); }));
         m.addItem (u8 ("겹침 줄이기"), withChosen ([this] { trimOverlaps(); }));
+        {
+            juce::PopupMenu repeat;
+            for (const auto n : { 1, 2, 3, 4, 8 })
+                repeat.addItem (juce::String (n) + u8 ("번"), withChosen ([this, n] { repeatSelection (n); }));
+            m.addSubMenu (u8 ("뒤에 이어 반복"), repeat);
+        }
         m.addItem (u8 ("한 옥타브 위로"), withChosen ([this] { nudge (0.0, 12); }));
         m.addItem (u8 ("한 옥타브 아래로"), withChosen ([this] { nudge (0.0, -12); }));
         m.addItem (u8 ("반음 위로"), withChosen ([this] { nudge (0.0, 1); }));
@@ -986,6 +1079,22 @@ void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
                 selection_ = { note };
             transactionOpen_ = false;
         });
+    }
+    {
+        // 스케일에 맞추기: 프로젝트 조의 근음으로 (고른 노트, 없으면 전부)
+        juce::PopupMenu scales;
+        const auto root = session_.keyRoot();
+        static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+        for (int i = 0; i < (int) scaleList().size(); ++i)
+        {
+            const auto chosen = selection_;
+            scales.addItem (juce::String (names[root]) + " " + u8 (scaleList()[(size_t) i].first), [this, chosen, root, i]
+            {
+                selection_ = chosen;
+                scaleQuantize (root, i);
+            });
+        }
+        m.addSubMenu (hasSelection ? u8 ("고른 노트를 스케일에 맞추기") : u8 ("모든 노트를 스케일에 맞추기"), scales);
     }
     m.addItem (u8 ("모두 선택"), [this] { perform (Action::selectAll); });
     m.addItem (u8 ("모두 퀀타이즈"), [this] { selection_.clear(); quantizeSelection(); });

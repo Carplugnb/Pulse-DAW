@@ -1970,6 +1970,28 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                     if (onShowRegionParams)
                         onShowRegionParams (*c);
             });
+        m.addItem (u8 ("이 트랙의 빈틈 없애기 (뒤 리전을 당기기)"), [this, trackId = hit.track->itemID, from = session_.clipStartBeat (*hit.clip)]
+        {
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId)))
+                if (session_.removeGaps (*t, from) > 0)
+                    ++editCount_;
+            repaint();
+        });
+        if (isMidi && ! session_.isSessionPlayer (*hit.clip))
+            m.addItem (u8 ("음높이별로 나누기"), [this, id]
+            {
+                if (auto* c = dynamic_cast<te::MidiClip*> (te::findClipForID (session_.edit(), id)))
+                {
+                    const auto made = session_.separateByPitch (*c);
+                    if (! made.empty())
+                    {
+                        ++editCount_;
+                        if (session_.onAudioNotice)
+                            session_.onAudioNotice (u8 ("음높이별로 리전 ") + juce::String ((int) made.size()) + u8 ("개로 나눴어요"));
+                    }
+                }
+                repaint();
+            });
         m.addItem (u8 ("이름 바꾸기…"), [this, id] { renameClip (id); });
         m.addItem (session_.isClipMuted (*hit.clip) ? u8 ("음소거 풀기") : u8 ("음소거"), [this, id]
         {

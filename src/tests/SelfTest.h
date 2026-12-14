@@ -18,6 +18,7 @@
 #include "../bridge/BinaryArch.h"
 #include "../ui/SampleBrowser.h"
 #include "../ui/Updater.h"
+#include "../ui/PianoRoll.h"
 #include "../ui/Version.h"
 #include "../engine/Presets.h"
 #include "../ui/SystemInfo.h"
@@ -1457,6 +1458,87 @@ inline void selfTestJoin (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 리전·노트 편집 묶음: 빈틈 없애기 · 음높이별로 나누기 · 노트 반복 · 스케일에 맞추기. PD_SELFTEST_ONLY=edits */
+inline void selfTestEdits (test::Checker& check)
+{
+    const auto folder = test::freshFolder ("edits");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    auto& um = session.undoManager();
+
+    // 빈틈 없애기: 0~4, 8~10, 16~20 → 0~4, 4~6, 6~10
+    auto* t = session.addInstrumentTrack (InstrumentPreset::lead, "Gaps");
+    auto* a = session.createClip (*t, 0.0, 4.0);
+    auto* b = session.createClip (*t, 8.0, 2.0);
+    auto* c = session.createClip (*t, 16.0, 4.0);
+    um.beginNewTransaction();
+    const auto moved = session.removeGaps (*t);
+    check (moved == 2 && std::abs (session.clipStartBeat (*b) - 4.0) < 1.0e-6 && std::abs (session.clipStartBeat (*c) - 6.0) < 1.0e-6
+               && std::abs (session.clipStartBeat (*a)) < 1.0e-6,
+           "removing gaps pulls later regions back to back (" + juce::String (session.clipStartBeat (*b)) + ", " + juce::String (session.clipStartBeat (*c)) + ")");
+    um.undo();
+    check (std::abs (session.clipStartBeat (*b) - 8.0) < 1.0e-6 && std::abs (session.clipStartBeat (*c) - 16.0) < 1.0e-6, "one undo puts the gaps back");
+
+    // 음높이별로 나누기: 킥 36 ×2, 스네어 38 ×1, 하이햇 42 ×2 → 리전 3개
+    auto* d = session.addInstrumentTrack (InstrumentPreset::lead, "Drums");
+    auto* beat = session.createClip (*d, 0.0, 4.0);
+    for (const auto& [pitch, at] : std::vector<std::pair<int, double>> { { 36, 0.0 }, { 36, 2.0 }, { 38, 1.0 }, { 42, 0.5 }, { 42, 1.5 } })
+        beat->getSequence().addNote (pitch, te::BeatPosition::fromBeats (at), te::BeatDuration::fromBeats (0.25), 100, 0, nullptr);
+    um.beginNewTransaction();
+    const auto parts = session.separateByPitch (*beat);
+    bool everyNoteKept = parts.size() == 3;
+    int total = 0;
+    for (auto* part : parts)
+    {
+        const auto& notes = part->getSequence().getNotes();
+        total += notes.size();
+        for (auto* n : notes)
+            everyNoteKept = everyNoteKept && n->getNoteNumber() == notes.getFirst()->getNoteNumber();
+        everyNoteKept = everyNoteKept && std::abs (session.clipStartBeat (*part)) < 1.0e-6;
+    }
+    check (everyNoteKept && total == 5 && d->getClips().size() == 3, "separating by pitch makes one region per pitch with every note in place ("
+                                                                     + juce::String ((int) parts.size()) + " regions, " + juce::String (total) + " notes)");
+    um.undo();
+    check (d->getClips().size() == 1 && dynamic_cast<te::MidiClip*> (d->getClips()[0])->getSequence().getNotes().size() == 5, "one undo brings the original region back");
+
+    // 피아노롤: 노트 반복 · 스케일에 맞추기
+    auto* k = session.addInstrumentTrack (InstrumentPreset::lead, "Keys");
+    auto* clip = session.createClip (*k, 0.0, 16.0);
+    auto& seq = clip->getSequence();
+    seq.addNote (60, te::BeatPosition::fromBeats (0.0), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+    seq.addNote (61, te::BeatPosition::fromBeats (1.0), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr); // C# — C장조 밖
+    seq.addNote (66, te::BeatPosition::fromBeats (2.0), te::BeatDuration::fromBeats (1.5), 100, 0, nullptr); // F# — C장조 밖
+    session.select (k, clip);
+    {
+        PianoRoll roll (session);
+        roll.setSize (800, 500);
+        roll.perform (Action::selectAll);
+        um.beginNewTransaction();
+        roll.repeatSelection (2);
+        const auto& notes = seq.getNotes();
+        bool placed = notes.size() == 9;
+        for (auto* n : notes)
+            if (n->getNoteNumber() == 66)
+                placed = placed && (std::abs (std::fmod (n->getStartBeat().inBeats() - 2.0, 4.0)) < 1.0e-6);
+        check (placed && roll.selectedNotes().size() == 6, "repeating 3 selected notes twice adds 6 copies one span apart (" + juce::String (notes.size()) + " notes)");
+        um.undo();
+        check (seq.getNotes().size() == 3, "one undo removes the repeats");
+
+        roll.perform (Action::selectAll);
+        um.beginNewTransaction();
+        const auto fixed = roll.scaleQuantize (0, 0); // C 장조
+        bool inKey = true;
+        for (auto* n : seq.getNotes())
+            inKey = inKey && juce::String ("024579B").containsChar (juce::String::toHexString (n->getNoteNumber() % 12).toUpperCase()[0]);
+        check (fixed == 2 && inKey, "scale quantize moves the 2 notes outside C major to the nearest scale tone (" + juce::String (fixed) + ")");
+        um.undo();
+        check (seq.getNotes()[1]->getNoteNumber() == 61, "one undo puts the original pitches back");
+        check (roll.scaleQuantize (0, 9) >= 1, "minor pentatonic also works");
+    }
+    folder.deleteRecursively();
+}
+
 /** 표현 덧입히기: 재생하며 슬라이더로 쓴 CC 가 지나간 구간만 바꾸고, 되돌리기 한 번에 돌아온다. PD_SELFTEST_ONLY=expression */
 inline void selfTestExpression (test::Checker& check)
 {
@@ -1656,14 +1738,18 @@ inline int runSelfTest()
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "regionparams")
     {
         selfTestRegionParams (check);
-    selfTestAutomationDraw (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "expression")
     {
         selfTestExpression (check);
-    selfTestRegionParams (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "edits")
+    {
+        selfTestEdits (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -5379,6 +5465,7 @@ inline int runSelfTest()
     //==========================================================================
     // 리전 합치기 · 표현 덧입히기
     selfTestJoin (check);
+    selfTestEdits (check);
     selfTestExpression (check);
 
     // Loop Grid (따로 연 프로젝트에서)

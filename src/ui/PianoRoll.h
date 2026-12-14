@@ -139,6 +139,12 @@ private:
     double minLength() const { return grid_ > 0.0 ? grid_ : 1.0 / 32.0; }
 
     te::MidiList* list() const;
+public:
+    /** 고른 노트 묶음을 바로 뒤에 times 번 이어 붙인다 (되돌리기 한 번). */
+    void repeatSelection (int times);
+    /** 고른 노트(없으면 전부)를 그 근음 · 스케일(scaleList 번호)의 가장 가까운 음으로. 옮긴 수. */
+    int scaleQuantize (int root, int scaleIndex);
+private:
     const juce::Array<te::MidiNote*>& noteArray() const;
     double clipLength() const;
     double clipStart() const;

@@ -354,6 +354,11 @@ public:
     /** 바꾼 것만 적용한다. 같은 리전을 잇달아 바꾸면 되돌리기 한 번. */
     void setClipPlayParams (te::Clip&, const ClipPlayParams&);
 
+    /** 빈틈 없애기: fromBeat 뒤의 리전들을 앞 리전 끝에 붙여 당긴다 (되돌리기 한 번). 옮긴 수. */
+    int removeGaps (te::AudioTrack&, double fromBeat = 0.0);
+    /** MIDI 리전을 음높이마다 한 리전으로 나눈다 (같은 트랙 같은 자리, 원래 리전은 지운다). */
+    std::vector<te::MidiClip*> separateByPitch (te::MidiClip&);
+
     /** 리전 합치기 (Join): 같은 트랙의 MIDI 리전끼리는 음표를 한 리전으로, 오디오 리전끼리는 들리는 그대로 한 파일로 렌더해
         첫 리전 자리에 놓는다 (되돌리기 한 번). 못 하면 nullptr 과 lastImportError(). */
     te::Clip* joinClips (std::vector<te::Clip*>);
