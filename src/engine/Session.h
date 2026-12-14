@@ -569,6 +569,13 @@ public:
     void moveTrack (te::AudioTrack&, int delta);
     /** 클립 이름 바꾸기. */
     void setClipName (te::Clip&, const juce::String&);
+    /** 채널 스트립 복사 · 붙여넣기: 악기와 이펙트 체인(설정 그대로)을 다른 트랙으로. 볼륨·팬·센드는 그대로 둔다. */
+    void copyChannelStrip (te::AudioTrack&);
+    bool hasChannelStripCopy() const { return stripCopy_.from.isNotEmpty(); }
+    juce::String channelStripCopySource() const { return stripCopy_.from; }
+    bool channelStripCopyHasInstrument() const { return stripCopy_.instrument.isValid(); }
+    /** withInstrument = 악기도 바꾼다 (오디오 트랙에는 악기를 넣지 않는다). 그 트랙의 이펙트는 복사한 것으로 바뀐다. 되돌리기 한 번. */
+    bool pasteChannelStrip (te::AudioTrack&, bool withInstrument);
     /** 트랙을 바로 아래에 복제한다 (악기·이펙트·설정·클립 전부). */
     te::AudioTrack* duplicateTrack (te::AudioTrack&);
 
@@ -966,6 +973,7 @@ private:
     struct LearnWatcher;
     std::unique_ptr<LearnWatcher> learnWatcher_;
     std::deque<FlashEvent> flashback_;
+    struct StripCopy { juce::String from; juce::ValueTree instrument; std::vector<juce::ValueTree> effects; } stripCopy_;
     struct MidiTap;
     std::unique_ptr<MidiTap> midiTap_;
     /** 모든 MIDI 입력 장치에 CC 엿듣기를 붙인다 (장치가 바뀔 때마다). */

@@ -2784,6 +2784,59 @@ juce::Array<te::Plugin*> Session::effectsOf (te::AudioTrack& t) const
     return result;
 }
 
+void Session::copyChannelStrip (te::AudioTrack& t)
+{
+    stripCopy_ = {};
+    if (auto* inst = instrumentOf (t))
+    {
+        inst->flushPluginStateToValueTree();
+        stripCopy_.instrument = inst->state.createCopy();
+    }
+    for (auto* p : effectsOf (t))
+    {
+        p->flushPluginStateToValueTree();
+        stripCopy_.effects.push_back (p->state.createCopy());
+    }
+    stripCopy_.from = t.getName();
+}
+
+bool Session::pasteChannelStrip (te::AudioTrack& t, bool withInstrument)
+{
+    if (! hasChannelStripCopy() || edit_ == nullptr)
+        return false;
+    withInstrument = withInstrument && stripCopy_.instrument.isValid() && ! isAudioTrack (t);
+    bool ok = true;
+    batch ("Paste channel strip", [&]
+    {
+        for (auto* p : effectsOf (t))
+            p->deleteFromParent();
+        if (withInstrument)
+        {
+            if (auto* old = instrumentOf (t))
+                old->deleteFromParent();
+            auto v = stripCopy_.instrument.createCopy();
+            te::EditItemID::remapIDs (v, nullptr, *edit_);
+            ok = t.pluginList.insertPlugin (v, 0) != nullptr && ok;
+        }
+        for (const auto& source : stripCopy_.effects)
+        {
+            const auto plugins = t.pluginList.getPlugins();
+            int index = plugins.size();
+            for (int i = 0; i < plugins.size(); ++i)
+                if (isChannelPlugin (plugins[i].get()))
+                {
+                    index = i;
+                    break;
+                }
+            auto v = source.createCopy();
+            te::EditItemID::remapIDs (v, nullptr, *edit_);
+            ok = t.pluginList.insertPlugin (v, index) != nullptr && ok;
+        }
+    });
+    edit_->restartPlayback();
+    return ok;
+}
+
 te::Plugin* Session::addEffect (te::AudioTrack& t, const juce::String& type)
 {
     auto plugin = edit_->getPluginCache().createNewPlugin (type, {});

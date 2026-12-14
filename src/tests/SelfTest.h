@@ -1568,6 +1568,40 @@ inline void selfTestEdits (test::Checker& check)
         }
         check (session.captureFlashback() == nullptr, "nothing to capture → nothing happens");
     }
+
+    // 채널 스트립 복사 · 붙여넣기
+    {
+        auto* from = session.addInstrumentTrack (InstrumentPreset::pad, "Strip A");
+        auto* to = session.addInstrumentTrack (InstrumentPreset::bass, "Strip B");
+        auto* comp = dynamic_cast<te::CompressorPlugin*> (session.addEffect (*from, te::CompressorPlugin::xmlTypeName));
+        session.addEffect (*from, "4bandEq");
+        session.addEffect (*to, te::ReverbPlugin::xmlTypeName);
+        if (comp != nullptr)
+            comp->thresholdGain.getParameter().setParameter (0.25f, juce::sendNotificationSync);
+        const auto threshold = comp != nullptr ? comp->thresholdGain.getParameter().getCurrentValue() : 0.0f;
+        const auto typeOf = [] (te::Plugin* p) { return p != nullptr ? p->getPluginType() : juce::String(); };
+        const auto beforeInst = session.instrumentOf (*to);
+        const auto beforeInstState = beforeInst != nullptr ? beforeInst->state.toXmlString() : juce::String();
+        session.copyChannelStrip (*from);
+        um.beginNewTransaction();
+        check (session.pasteChannelStrip (*to, false), "effects-only paste works");
+        auto fx = session.effectsOf (*to);
+        check (fx.size() == 2 && typeOf (fx[0]) == te::CompressorPlugin::xmlTypeName && typeOf (fx[1]) == "4bandEq"
+                   && session.instrumentOf (*to) != nullptr && session.instrumentOf (*to)->state.toXmlString() == beforeInstState,
+               "effects-only paste replaces the effect chain in order and keeps the instrument");
+        auto* pastedComp = fx.size() > 0 ? dynamic_cast<te::CompressorPlugin*> (fx[0]) : nullptr;
+        check (pastedComp != nullptr && std::abs (pastedComp->thresholdGain.getParameter().getCurrentValue() - threshold) < 1.0e-3 && pastedComp != comp,
+               "the pasted compressor keeps its settings and is a separate copy");
+        um.undo();
+        fx = session.effectsOf (*to);
+        check (fx.size() == 1 && typeOf (fx[0]) == te::ReverbPlugin::xmlTypeName, "one undo brings the old chain back");
+        um.beginNewTransaction();
+        session.pasteChannelStrip (*to, true);
+        check (typeOf (session.instrumentOf (*to)) == typeOf (session.instrumentOf (*from)) && session.instrumentOf (*to) != session.instrumentOf (*from)
+                   && session.effectsOf (*to).size() == 2,
+               "a full paste copies the instrument too (" + typeOf (session.instrumentOf (*to)) + ")");
+        um.undo();
+    }
     folder.deleteRecursively();
 }
 

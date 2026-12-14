@@ -550,6 +550,30 @@ void TrackHeader::showMenu (juce::Component* target)
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
             session.duplicateTrack (*t);
     });
+    if (! isStack)
+    {
+        // 채널 스트립: 악기와 이펙트 체인을 설정 그대로 다른 트랙으로
+        m.addItem (u8 ("채널 스트립 복사"), [&session = session_, id = id_]
+        {
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+                session.copyChannelStrip (*t);
+        });
+        if (session_.hasChannelStripCopy())
+        {
+            const auto from = session_.channelStripCopySource();
+            if (session_.channelStripCopyHasInstrument() && ! session_.isAudioTrack (*tr))
+                m.addItem (u8 ("채널 스트립 붙여넣기 - ") + from + u8 (" (악기·이펙트)"), [&session = session_, id = id_]
+                {
+                    if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+                        session.pasteChannelStrip (*t, true);
+                });
+            m.addItem (u8 ("이펙트만 붙여넣기 - ") + from, [&session = session_, id = id_]
+            {
+                if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+                    session.pasteChannelStrip (*t, false);
+            });
+        }
+    }
     // 얼리기: 미리 오디오로 렌더해 두고 악기·이펙트를 쉬게 한다 (폰에서 CPU·배터리 아끼기). 묶음 트랙은 리전이 없어 얼릴 것이 없다
     const auto frozen = session_.isTrackFrozen (*tr);
     const auto freezing = session_.isFreezing (*tr);
