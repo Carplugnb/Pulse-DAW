@@ -1696,6 +1696,54 @@ inline void selfTestEdits (test::Checker& check)
         check (! session.performanceRecording(), "performance recording turns itself off when written");
     }
 
+    // 여러 트랙 같이 녹음: 녹음 대기한 오디오 트랙 둘, 입력 1 · 입력 2 → 트랙마다 제 채널만
+    {
+        auto* vox = session.addAudioTrack ("Vox");
+        auto* gtr = session.addAudioTrack ("Gtr");
+        session.setInputChannel (*vox, 1);
+        session.setInputChannel (*gtr, 2);
+        session.setRecordArmed (*vox, true);
+        session.setRecordArmed (*gtr, true);
+        check (session.armedAudioTracks().size() == 2 && session.inputChannelOf (*gtr) == 2, "two audio tracks are armed with their own inputs");
+        session.setRecordTestInput (true, 2);
+        session.select (vox, nullptr);
+        session.seek (0.0);
+        check (session.startRecording() && session.isRecordingAudio(), "recording starts for the armed tracks");
+        juce::AudioBuffer<float> block (2, 512);
+        for (int fed = 0; fed < 44100; fed += 512)
+            for (int i = 0; i < 512; ++i)
+            {
+                const auto v = std::sin (juce::MathConstants<float>::twoPi * 220.0f * (float) (fed + i) / 44100.0f);
+                block.setSample (0, i, 0.5f * v);
+                block.setSample (1, i, 0.1f * v);
+                if (i == 511)
+                    session.feedRecordTestInput (block);
+            }
+        session.stopRecording();
+        if (session.isPlaying())
+            session.togglePlay();
+        session.setRecordTestInput (false);
+        const auto peakOf = [] (te::AudioTrack& t)
+        {
+            auto* c = t.getClips().isEmpty() ? nullptr : dynamic_cast<te::WaveAudioClip*> (t.getClips()[0]);
+            if (c == nullptr)
+                return -1.0f;
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (c->getAudioFile().getFile()));
+            if (reader == nullptr)
+                return -2.0f;
+            juce::Range<float> range[2];
+            reader->readMaxLevels (0, reader->lengthInSamples, range, (int) juce::jmin (2u, reader->numChannels));
+            return juce::jmax (std::abs (range[0].getStart()), range[0].getEnd());
+        };
+        const auto voxPeak = peakOf (*vox), gtrPeak = peakOf (*gtr);
+        check (std::abs (voxPeak - 0.5f) < 0.05f && std::abs (gtrPeak - 0.1f) < 0.03f,
+               "each armed track gets only its own input channel (" + juce::String (voxPeak, 2) + " / " + juce::String (gtrPeak, 2) + ")");
+        session.setRecordArmed (*vox, false);
+        session.setRecordArmed (*gtr, false);
+    }
+
     // 채널 스트립 복사 · 붙여넣기
     {
         auto* from = session.addInstrumentTrack (InstrumentPreset::pad, "Strip A");

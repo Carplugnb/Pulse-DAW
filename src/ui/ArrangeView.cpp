@@ -257,6 +257,13 @@ void TrackHeader::paint (juce::Graphics& g)
         }
     }
 
+    // 녹음 대기: 종류 아이콘 오른쪽 위 빨간 점
+    if (session_.isRecordArmed (*tr) && ! typeIcon_.isEmpty())
+    {
+        g.setColour (theme::red);
+        g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (typeIcon_.toFloat().getTopRight()));
+    }
+
     const auto frozen = session_.isTrackFrozen (*tr);
     const auto freezing = session_.freezeProgress (*tr);
     if (! compact_ && ! folded_ && getHeight() >= 56 && ! monitor_.isVisible())
@@ -550,6 +557,25 @@ void TrackHeader::showMenu (juce::Component* target)
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
             session.duplicateTrack (*t);
     });
+    if (! isStack && session_.isAudioTrack (*tr))
+    {
+        // 여러 트랙 같이 녹음: 대기한 오디오 트랙들에 녹음 단추 한 번으로, 트랙마다 고른 입력만
+        m.addItem (u8 ("녹음 대기 (대기한 트랙에 같이 녹음)"), true, session_.isRecordArmed (*tr), [&session = session_, id = id_]
+        {
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+                session.setRecordArmed (*t, ! session.isRecordArmed (*t));
+        });
+        juce::PopupMenu input;
+        const auto now = session_.inputChannelOf (*tr);
+        const char* names[] = { "입력 1+2 (스테레오)", "입력 1", "입력 2" };
+        for (int ch = 0; ch < 3; ++ch)
+            input.addItem (u8 (names[ch]), true, now == ch, [&session = session_, id = id_, ch]
+            {
+                if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+                    session.setInputChannel (*t, ch);
+            });
+        m.addSubMenu (u8 ("녹음 입력 - ") + u8 (names[now]), input);
+    }
     if (! isStack && session_.instrumentOf (*tr) != nullptr && onShowTrackParams)
         m.addItem (u8 ("트랙 설정 - 조옮김 · 세기 · 건반 범위"), [id = id_, &session = session_]
         {

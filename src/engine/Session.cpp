@@ -3706,6 +3706,10 @@ bool Session::startRecording()
         for (auto* l : listeners_.getListeners()) l->selectionChanged();
         return false;
     }
+    // 녹음 대기한 오디오 트랙이 있으면 그 트랙들에 한꺼번에 (고른 트랙이 MIDI 여도)
+    if (! recording_ && (track == nullptr || isAudioTrack (*track)))
+        if (const auto armed = armedAudioTracks(); ! armed.isEmpty())
+            return startAudioRecording (armed.contains (track) ? *track : *armed.getFirst());
     if (track != nullptr && ! recording_ && isAudioTrack (*track))
         return startAudioRecording (*track); // 오디오 트랙이면 소리를 녹음한다
     if (track == nullptr || recording_)
@@ -3961,6 +3965,36 @@ std::vector<Session::RecordedNote> Session::recordedSoFar() const
 }
 
 //==============================================================================
+void Session::setInputChannel (te::AudioTrack& t, int channel)
+{
+    newTransaction ("Track input");
+    channel = juce::jlimit (0, 2, channel);
+    if (channel == 0)
+        t.state.removeProperty ("pdInput", &undoManager());
+    else
+        t.state.setProperty ("pdInput", channel, &undoManager());
+    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+}
+
+void Session::setRecordArmed (te::AudioTrack& t, bool on)
+{
+    // 녹음 대기는 되돌리기에 남기지 않는다 (단추를 켜고 끄는 것)
+    if (on)
+        t.state.setProperty ("pdArm", true, nullptr);
+    else
+        t.state.removeProperty ("pdArm", nullptr);
+    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+}
+
+juce::Array<te::AudioTrack*> Session::armedAudioTracks() const
+{
+    juce::Array<te::AudioTrack*> out;
+    for (auto* t : tracks())
+        if (isRecordArmed (*t) && const_cast<Session*> (this)->isAudioTrack (*t) && ! isStack (*t))
+            out.add (t);
+    return out;
+}
+
 bool Session::startAudioRecording (te::AudioTrack& track)
 {
     PD_PERF ("session.startAudioRecording");
@@ -4038,11 +4072,18 @@ bool Session::startAudioRecording (te::AudioTrack& track)
         return true;
     }
 
+    // 들어갈 트랙: 녹음 대기한 오디오 트랙들 (이 트랙이 그중 하나일 때), 아니면 이 트랙 하나
+    recAudioTargets_.clear();
+    if (const auto armed = armedAudioTracks(); armed.contains (&track))
+        for (auto* t : armed)
+            recAudioTargets_.add (t->itemID);
+    else
+        recAudioTargets_.add (track.itemID);
     recorder_ = std::make_unique<AudioRecorder>();
     recorder_->prepare (audioFolder().getChildFile (".recording.wav"));
 
     if (recordTestInput_)
-        recorder_->open (44100.0, 1);
+        recorder_->open (44100.0, recordTestChannels_);
     else
     {
         // 입력 전용 장치 (재생 쪽 장치는 건드리지 않는다). 입력 모니터링이 이미 열어 두었으면 같이 쓴다
@@ -4362,6 +4403,8 @@ te::WaveAudioClip* Session::stopAudioRecording()
 
     const auto notify = [this] { for (auto* l : listeners_.getListeners()) l->selectionChanged(); };
     auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, trackId));
+    if (! recAudioTargets_.contains (trackId))
+        recAudioTargets_.insert (0, trackId);
     if (track == nullptr || samples < (juce::int64) (rate * 0.1))
     {
         file.deleteFile();
@@ -4376,9 +4419,51 @@ te::WaveAudioClip* Session::stopAudioRecording()
     const auto offsetMs = (firstMs > 0.0 ? firstMs - startMs : 0.0) - inputLatencyMs - outputLatencyMs;
     const auto at = juce::jmax (0.0, startBeat + offsetMs / 1000.0 * bpmAtStart / 60.0);
 
-    te::WaveAudioClip* clip = nullptr;
+    // 트랙마다 고른 입력 채널만 떼어 낸 파일 (입력 1+2 면 원래 파일 그대로)
+    const auto channelFile = [&] (int channel) -> juce::File
+    {
+        if (channel == 0)
+            return file;
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        if (reader == nullptr)
+            return file;
+        const auto source = juce::jmin ((int) reader->numChannels, channel) - 1;
+        const auto out = file.getSiblingFile (".recording-" + juce::String (channel) + ".wav");
+        out.deleteFile();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (out);
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (reader->sampleRate).withNumChannels (1).withBitsPerSample (24));
+        if (writer == nullptr)
+            return file;
+        juce::AudioBuffer<float> buffer ((int) reader->numChannels, 32768);
+        for (juce::int64 pos = 0; pos < reader->lengthInSamples; pos += buffer.getNumSamples())
+        {
+            const auto n = (int) juce::jmin ((juce::int64) buffer.getNumSamples(), reader->lengthInSamples - pos);
+            reader->read (&buffer, 0, n, pos, true, true);
+            writer->writeFromAudioSampleBuffer (buffer.getNumChannels() > 1 ? juce::AudioBuffer<float> (buffer.getArrayOfWritePointers() + source, 1, n)
+                                                                              : juce::AudioBuffer<float> (buffer.getArrayOfWritePointers(), 1, n), 0, n);
+        }
+        writer.reset();
+        return out;
+    };
+
+    te::WaveAudioClip* firstClip = nullptr;
+    te::AudioTrack* firstTrack = nullptr;
+    std::vector<juce::File> extracted;
     batch (punched ? "Punch record" : "Record audio", [&]
     {
+    for (const auto& targetId : recAudioTargets_)
+    {
+        auto* target = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, targetId));
+        if (target == nullptr)
+            continue;
+        auto* track = target;
+        te::WaveAudioClip* clip = nullptr;
+        const auto source = channelFile (recAudioTargets_.size() > 1 || inputChannelOf (*track) != 0 ? inputChannelOf (*track) : 0);
+        if (source != file)
+            extracted.push_back (source);
         if (punched)
         {
             // 펀치: 그 구간에 있던 소리는 새 녹음으로 바뀐다 (겹쳐서 같이 들리지 않게 그 구간만 도려낸다)
@@ -4392,7 +4477,7 @@ te::WaveAudioClip* Session::stopAudioRecording()
                 te::deleteRegionOfClip (*c, range);
         }
 
-        juce::FileInputStream in (file);
+        juce::FileInputStream in (source);
         if (in.openedOk())
             clip = importAudio (in, "Rec " + juce::Time::getCurrentTime().formatted ("%H.%M.%S") + ".wav", at, track);
 
@@ -4403,8 +4488,6 @@ te::WaveAudioClip* Session::stopAudioRecording()
             if (end > clipStartBeat (*clip) + 0.01)
                 clip->setEnd (te::TimePosition::fromSeconds (beatsToSeconds (end)), true);
         }
-    });
-    file.deleteFile();
 
     // 루프 녹음: 파일에는 여러 바퀴가 이어져 있다. 리전을 루프 구간에 맞추고 마지막으로 끝까지 돈 바퀴를 들려준다
     if (clip != nullptr && recAudioLoop_)
@@ -4432,11 +4515,22 @@ te::WaveAudioClip* Session::stopAudioRecording()
             clip->setPosition ({ { start, end }, te::TimeDuration::fromSeconds (juce::jmax (0.0, base + last * loopLen * secondsPerBeat)) });
         }
     }
+        if (firstClip == nullptr && clip != nullptr)
+        {
+            firstClip = clip;
+            firstTrack = track;
+        }
+    }
+    });
+    file.deleteFile();
+    for (auto& f : extracted)
+        f.deleteFile();
     recAudioLoop_ = false;
-    if (clip != nullptr)
-        select (track, clip);
+    recAudioTargets_.clear();
+    if (firstClip != nullptr)
+        select (firstTrack, firstClip);
     notify();
-    return clip;
+    return firstClip;
 }
 
 int Session::clipTakeCount (const te::Clip& clip) const { return juce::jmax (0, (int) clip.state.getProperty ("pdTakeCount", 0)); }

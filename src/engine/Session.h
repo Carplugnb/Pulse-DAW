@@ -554,6 +554,14 @@ public:
     juce::String lastImportError() const { return lastImportError_; }
     /** 악기 없이 오디오 클립을 담는 트랙인지. */
     bool isAudioTrack (te::AudioTrack&) const;
+    // ---- 여러 트랙 같이 녹음 (오디오): 녹음 대기한 트랙마다 고른 입력을 따로 받는다 ----
+    /** 0 = 입력 1+2 (스테레오, 하나뿐이면 그것), 1 = 입력 1만, 2 = 입력 2만 */
+    int inputChannelOf (const te::AudioTrack& t) const { return juce::jlimit (0, 2, (int) t.state.getProperty ("pdInput", 0)); }
+    void setInputChannel (te::AudioTrack&, int channel);
+    bool isRecordArmed (const te::AudioTrack& t) const { return t.state.getProperty ("pdArm", false); }
+    void setRecordArmed (te::AudioTrack&, bool);
+    /** 녹음 대기한 오디오 트랙 (트랙 순서). 있으면 녹음 단추가 이 트랙들에 한꺼번에 녹음한다. */
+    juce::Array<te::AudioTrack*> armedAudioTracks() const;
     juce::File audioFolder() const;
 
     /** 샘플 라이브러리 폴더 (프로젝트 폴더 옆 Samples). */
@@ -901,7 +909,7 @@ public:
     bool isPunchRecording() const { return recording_ && recPunch_; }
 
     /** 시험용: 실제 입력 장치를 열지 않고, 이 함수로 입력을 흘려 넣는다. */
-    void setRecordTestInput (bool on) { recordTestInput_ = on; }
+    void setRecordTestInput (bool on, int channels = 1) { recordTestInput_ = on; recordTestChannels_ = juce::jlimit (1, 2, channels); }
     void feedRecordTestInput (const juce::AudioBuffer<float>&);
     te::AudioTrack* recordingTrack() const;
     double recordingStartBeat() const { return recStartBeat_; }
@@ -1077,6 +1085,7 @@ private:
     double beatAtTime (double timeMs) const;
     bool recording_ = false, recWrapped_ = false;
     bool recAudio_ = false, recordTestInput_ = false, midiMerge_ = false;
+    int recordTestChannels_ = 1;
     juce::String lastRecordError_;
     std::unique_ptr<AudioRecorder> recorder_;
     std::unique_ptr<juce::AudioDeviceManager> recDeviceManager_;
@@ -1101,6 +1110,7 @@ private:
     bool outputsKnown_ = false;
     bool countInForcedClick_ = false;
     te::EditItemID recTrackId_;
+    juce::Array<te::EditItemID> recAudioTargets_; // 오디오 녹음이 들어갈 트랙들 (대기한 트랙, 없으면 고른 트랙 하나)
     double recStartBeat_ = 0, recStartMs_ = 0, recBpm_ = 120, recLoopStart_ = 0, recLoopEnd_ = 0;
     bool recLoop_ = false;
     bool recAudioLoop_ = false;
