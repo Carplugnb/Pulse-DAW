@@ -773,7 +773,11 @@ ScanResult scan (te::Engine& engine, const Runtime& r, const juce::File& target,
     // Wine: 처음이면 접두부터 (검사마다 시간 제한 안에서 접두를 만들다 시간이 다 가서 '오래 걸려요'로 실패했다)
     if (juce::String log; ! preparePrefix (r, log))
     {
-        result.failed.add (u8 ("Windows 런타임 준비(wineboot)가 끝나지 않았어요: ") + log.upToFirstOccurrenceOf ("\n", false, false));
+        // 예전 런타임 묶음(32비트 wine 이 든 것)은 Box64 에서 접두를 못 만든다: 새 묶음을 받게 알린다
+        if (log.contains ("BOX32") || log.contains ("i386-unix"))
+            result.failed.add (u8 ("이 런타임 묶음은 예전 것이라 이 기기에서 Windows 를 준비하지 못해요. 새 런타임 묶음(wow64)을 받아 다시 설치해 주세요"));
+        else
+            result.failed.add (u8 ("Windows 런타임 준비(wineboot)가 끝나지 않았어요: ") + log.upToFirstOccurrenceOf ("\n", false, false));
         return result;
     }
 
