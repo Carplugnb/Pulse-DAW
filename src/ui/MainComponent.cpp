@@ -222,6 +222,42 @@ MainComponent::MainComponent (Session& s)
     addChildComponent (thumbStrip_);
     thumbStrip_.onOpen = [this] { setThumbFolded (false); };
     thumbBar_.onFold = [this] { setThumbFolded (true); };
+    // 표현 덧입히기: 엄지 막대에서 모드를 켜면 오른쪽 가장자리에 슬라이더, 녹음 단추를 누르고 있는 동안 재생하며 CC 를 다시 쓴다
+    addChildComponent (expressionStrip_);
+    thumbBar_.onExpressionMode = [this] (bool on)
+    {
+        if (! on && session_.isWritingExpression())
+            session_.endExpressionWrite();
+        expressionStrip_.setWriting (false);
+        expressionStrip_.setVisible (on);
+        if (on)
+            notify (ui::u8 ("녹음 단추를 누르고 있는 동안 오른쪽 슬라이더로 고른 트랙의 표현을 덧입혀요"));
+        resized();
+    };
+    thumbBar_.onExpressionHold = [this] (bool down)
+    {
+        if (down)
+        {
+            if (session_.beginExpressionWrite (expressionStrip_.controller(), expressionStrip_.value()))
+                expressionStrip_.setWriting (true);
+            else
+                notify (ui::u8 ("악기(MIDI) 트랙을 먼저 골라 주세요"));
+            return;
+        }
+        if (! session_.isWritingExpression())
+            return;
+        expressionStrip_.setWriting (false);
+        const auto written = session_.endExpressionWrite();
+        if (written == 0)
+            notify (ui::u8 ("지나간 구간에 MIDI 리전이 없어서 아무것도 쓰지 않았어요"));
+        tracks_.repaint();
+        editor_.repaint();
+    };
+    expressionStrip_.onValue = [this] (float v)
+    {
+        if (session_.isWritingExpression())
+            session_.expressionValue (v);
+    };
     addChildComponent (snackbar_);
     addChildComponent (stemProgress_); // Stem Separator 로 나누는 동안만
     stemProgress_.onTick = [this] { tracks_.arrange().repaint(); };
@@ -1091,6 +1127,13 @@ void MainComponent::resized()
         inspector_.toFront (false);
         thumbBar_.toFront (false);
         thumbStrip_.toFront (false);
+        if (expressionStrip_.isVisible())
+        {
+            // 오른쪽 가장자리 (오른손), 위 막대 아래부터 아래 막대 위까지 트랙 · 패널 위에 덮는다
+            auto m = middleArea();
+            expressionStrip_.setBounds (m.removeFromRight (ExpressionStrip::width));
+            expressionStrip_.toFront (false);
+        }
         controlBar_.bottomRow().toFront (false);
         viewBar_.toFront (false);
         controlBar_.toFront (false);

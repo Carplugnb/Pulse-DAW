@@ -1457,6 +1457,67 @@ inline void selfTestJoin (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 표현 덧입히기: 재생하며 슬라이더로 쓴 CC 가 지나간 구간만 바꾸고, 되돌리기 한 번에 돌아온다. PD_SELFTEST_ONLY=expression */
+inline void selfTestExpression (test::Checker& check)
+{
+    const auto folder = test::freshFolder ("expression");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    auto* t = session.addInstrumentTrack (InstrumentPreset::lead, "Strings");
+    auto* clip = session.createClip (*t, 4.0, 8.0); // 4~12박
+    auto& seq = clip->getSequence();
+    seq.addNote (60, te::BeatPosition::fromBeats (0.0), te::BeatDuration::fromBeats (8.0), 100, 0, nullptr);
+    // 원래 익스프레션: 리전 전체에 100, 6~8박(절대 10~12박)에 70
+    seq.addControllerEvent (te::BeatPosition::fromBeats (0.0), 11, 100 << 7, nullptr);
+    seq.addControllerEvent (te::BeatPosition::fromBeats (6.0), 11, 70 << 7, nullptr);
+    session.select (t, clip);
+    session.undoManager().beginNewTransaction();
+
+    session.seek (6.0);
+    check (session.beginExpressionWrite (11, 0.5f), "expression write starts on an instrument track");
+    // 6~9박을 지나며 0.5 → 1.0 → 0.2
+    for (int i = 0; i <= 30; ++i)
+    {
+        const auto beat = 6.0 + 0.1 * i;
+        const auto v = i < 15 ? 0.5f + 0.5f * (float) i / 15.0f : 1.0f - 0.8f * (float) (i - 15) / 15.0f;
+        session.expressionValueAt (beat, v);
+    }
+    if (session.isPlaying())
+        session.togglePlay();
+    const auto written = session.endExpressionWrite (9.0);
+    check (written > 5 && ! session.isWritingExpression(), "lifting writes the controller points (" + juce::String (written) + ")");
+
+    const auto valueAt = [&] (double absBeat)
+    {
+        int v = -1;
+        for (auto* e : seq.getControllerEvents())
+            if (e->getType() == 11 && e->getBeatPosition().inBeats() + 4.0 <= absBeat + 1.0e-6)
+                v = e->getControllerValue() >> 7;
+        return v;
+    };
+    int before = 0, inside = 0;
+    for (auto* e : seq.getControllerEvents())
+        if (e->getType() == 11)
+        {
+            const auto b = e->getBeatPosition().inBeats() + 4.0;
+            before += b < 6.0 - 1.0e-6 ? 1 : 0;
+            inside += b >= 6.0 - 1.0e-6 && b <= 9.0 + 1.0e-6 ? 1 : 0;
+        }
+    check (before == 1 && valueAt (5.0) == 100, "points before the written span stay (" + juce::String (valueAt (5.0)) + ")");
+    check (inside >= 5 && std::abs (valueAt (6.0) - 64) <= 2 && valueAt (7.45) >= 120 && valueAt (8.95) <= 35,
+           "the span holds the new curve (" + juce::String (valueAt (6.0)) + " / " + juce::String (valueAt (7.45)) + " / " + juce::String (valueAt (8.95)) + ")");
+    check (valueAt (11.0) == 70 && valueAt (9.5) == 100, "after the span the old curve comes back (" + juce::String (valueAt (9.5)) + ", " + juce::String (valueAt (11.0)) + ")");
+    session.undoManager().undo();
+    check (valueAt (7.0) == 100 && valueAt (11.0) == 70, "one undo restores the old expression");
+
+    // 오디오 트랙이 골라져 있으면 시작하지 않는다
+    auto* audio = session.addAudioTrack ("Vox");
+    session.select (audio, nullptr);
+    check (! session.beginExpressionWrite (11, 0.5f) && ! session.isWritingExpression(), "an audio track cannot take expression");
+    folder.deleteRecursively();
+}
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
@@ -1467,6 +1528,12 @@ inline int runSelfTest()
     {
         selfTestStemsLowLevel (check);
         selfTestStemsSession (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "expression")
+    {
+        selfTestExpression (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -5146,8 +5213,9 @@ inline int runSelfTest()
     }
 
     //==========================================================================
-    // 리전 합치기
+    // 리전 합치기 · 표현 덧입히기
     selfTestJoin (check);
+    selfTestExpression (check);
 
     // Loop Grid (따로 연 프로젝트에서)
     selfTestLiveLoops (check);

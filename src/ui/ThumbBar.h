@@ -27,7 +27,25 @@ public:
         play_.setTriggeredOnMouseDown (true);
         record_.setTriggeredOnMouseDown (true);
         play_.onClick = [this] { haptics::click(); target_.perform (Action::togglePlay); refresh(); };
-        record_.onClick = [this] { haptics::click(); target_.perform (Action::toggleRecord); refresh(); };
+        record_.onClick = [this]
+        {
+            if (expressionMode_)
+                return; // 표현 덧입히기: 누르고 있는 동안만 (아래 mouseDown · mouseUp)
+            haptics::click();
+            target_.perform (Action::toggleRecord);
+            refresh();
+        };
+        record_.addMouseListener (this, false);
+        expr_.setClickingTogglesState (true);
+        expr_.setTooltip (juce::String::fromUTF8 ("표현 덧입히기: 녹음 단추를 누르고 있는 동안 오른쪽 슬라이더로 CC 를 다시 써요"));
+        expr_.setOnColours (theme::red, theme::onRed);
+        expr_.onClick = [this]
+        {
+            haptics::tick();
+            setExpressionMode (expr_.getToggleState());
+            if (onExpressionMode)
+                onExpressionMode (expressionMode_);
+        };
         undo_.onClick = [this] { haptics::tick(); target_.perform (Action::undo); };
 
         for (auto* b : { &back_, &forward_ })
@@ -79,6 +97,18 @@ public:
         fold_.setIcon (r ? icons::Kind::chevronRight : icons::Kind::chevronLeft);
         repaint();
     }
+    /** 표현 덧입히기 모드를 켜고 끌 때 · 그 모드에서 녹음 단추를 누르고(true) 뗄 때(false). */
+    std::function<void (bool)> onExpressionMode, onExpressionHold;
+    void setExpressionMode (bool on)
+    {
+        expressionMode_ = on;
+        expr_.setToggleState (on, juce::dontSendNotification);
+        record_.setTooltip (on ? juce::String::fromUTF8 ("누르고 있는 동안 재생하며 표현을 덧입혀요") : juce::String::fromUTF8 ("녹음 (R)"));
+        refresh();
+    }
+    bool expressionMode() const { return expressionMode_; }
+    juce::Button& expressionButton() { return expr_; }
+
     /** 접기 꺾쇠를 눌렀을 때. */
     std::function<void()> onFold;
     IconButton& foldButton() { return fold_; }
@@ -124,7 +154,7 @@ public:
 
         // 위에서 아래로: [Select, Copy] [자석, ◀, ▶, 실행 취소] [녹음, 재생]
         // 낮은 화면에서는 덜 쓰는 것부터 뺀다: 실행 취소 → 자석 → Copy → ◀ ▶ → Select
-        juce::Array<juce::Component*> mods { &select_, &copy_ };
+        juce::Array<juce::Component*> mods { &select_, &copy_, &expr_ };
         juce::Array<juce::Component*> moves { &magnet_, &back_, &forward_, &undo_ };
         const auto totalFor = [&]
         {
@@ -133,7 +163,7 @@ public:
             return big + mid + gap + n * (small + gap) + groups * groupGap;
         };
         for (auto* c : { (juce::Component*) &undo_, (juce::Component*) &magnet_, (juce::Component*) &copy_,
-                         (juce::Component*) &back_, (juce::Component*) &forward_, (juce::Component*) &select_ })
+                         (juce::Component*) &back_, (juce::Component*) &forward_, (juce::Component*) &expr_, (juce::Component*) &select_ })
             if (totalFor() > available)
             {
                 mods.removeAllInstancesOf (c);
@@ -247,7 +277,7 @@ private:
 
     juce::Array<juce::Component*> all()
     {
-        return { &select_, &copy_, &magnet_, &back_, &forward_, &undo_, &record_, &play_ };
+        return { &select_, &copy_, &expr_, &magnet_, &back_, &forward_, &undo_, &record_, &play_ };
     }
 
     void step (int direction)
@@ -270,12 +300,37 @@ private:
 
     void timerCallback() override { refresh(); }
 
+    // 표현 덧입히기 모드의 녹음 단추: 누르는 동안만
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.eventComponent == &record_ && expressionMode_ && ! holding_)
+        {
+            holding_ = true;
+            haptics::click();
+            if (onExpressionHold)
+                onExpressionHold (true);
+            refresh();
+        }
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (e.eventComponent == &record_ && holding_)
+        {
+            holding_ = false;
+            haptics::tick();
+            if (onExpressionHold)
+                onExpressionHold (false);
+            refresh();
+        }
+    }
+
     void refresh()
     {
         const auto playing = session_.isPlaying();
         play_.setIcon (playing ? icons::Kind::pause : icons::Kind::play);
         play_.setToggleState (playing, juce::dontSendNotification);
-        record_.setToggleState (session_.isRecording() || session_.isPreparingRecording(), juce::dontSendNotification);
+        record_.setToggleState (expressionMode_ ? session_.isWritingExpression()
+                                                : session_.isRecording() || session_.isPreparingRecording(), juce::dontSendNotification);
         // 편집 막대에서 바꾼 보조 버튼 상태도 보여 준다 (누르고 있는 동안은 손대지 않음)
         if (! select_.isMouseButtonDown() && selectModifierOn)
             select_.setToggleState (selectModifierOn(), juce::dontSendNotification);
@@ -290,6 +345,8 @@ private:
     IconButton back_ { "Back", icons::Kind::left }, forward_ { "Forward", icons::Kind::right },
                magnet_ { "Snap", icons::Kind::magnet }, undo_ { "Undo", icons::Kind::undo };
     ThumbModifier select_ { "Select", icons::Kind::selectMod, *this }, copy_ { "Copy", icons::Kind::copyMod, *this };
+    IconButton expr_ { "Expression", icons::Kind::automationTool };
+    bool expressionMode_ = false, holding_ = false;
     juce::Array<int> dividers_;
     bool onRight_ = false;
 };

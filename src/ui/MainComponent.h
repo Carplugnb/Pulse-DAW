@@ -13,6 +13,7 @@
 #include "PluginsArea.h"
 #include "ProjectBrowser.h"
 #include "ThumbBar.h"
+#include "ExpressionStrip.h"
 #include "InputMode.h"
 #include "Haptics.h"
 #include "SidePanels.h"
@@ -92,6 +93,7 @@ public:
     InputModeTracker& inputMode() { return inputMode_; }
     ViewBar& viewBar() { return viewBar_; }
     ThumbBar& thumbBar() { return thumbBar_; }
+    ExpressionStrip& expressionStrip() { return expressionStrip_; }
 
     /** 프로젝트 시트 (목록·새로·열기·저장·가져오기·내보내기). */
     void showProjects();
@@ -144,6 +146,7 @@ private:
     ControlBar controlBar_;
     ViewBar viewBar_;
     ThumbBar thumbBar_;
+    ExpressionStrip expressionStrip_;
 
     /** 터치 진단 (설정에서 켬): 모든 손가락·마우스 이벤트가 어느 부품으로 갔는지 위에 적는다. */
     struct TouchProbe : public juce::Component

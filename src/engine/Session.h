@@ -826,6 +826,18 @@ public:
 
     //==============================================================================
     // 미리듣기 (선택된 트랙으로 보낸다)
+    // ---- 표현 덧입히기: 재생하며 손가락 슬라이더로 고른 트랙 MIDI 리전의 CC 를 다시 쓴다 ----
+    /** 시작 (멈춰 있으면 재생을 건다). controllerType = CC 번호 또는 te::MidiControllerEvent::pitchWheelType.
+        고른 트랙이 악기 트랙이 아니면 false. */
+    bool beginExpressionWrite (int controllerType, float startValue);
+    /** 지금 값 (0..1): 악기에 바로 보내고 기록한다. */
+    void expressionValue (float value01);
+    /** 시험용: 그 박 위치의 값으로 기록한다. */
+    void expressionValueAt (double beat, float value01);
+    /** 끝: 지나간 구간의 그 CC 를 기록한 값으로 바꾼다 (되돌리기 한 번). 쓴 이벤트 수. 재생은 시작할 때 건 것이면 멈춘다. */
+    int endExpressionWrite (double endBeat = -1.0);
+    bool isWritingExpression() const;
+
     void previewNoteOn (int pitch, int velocity = 100);
     void previewNoteOff (int pitch);
     void allPreviewNotesOff();
@@ -906,6 +918,17 @@ private:
     std::map<std::pair<int, int>, std::vector<te::AutomatableParameter::Ptr>> mappingCache_;
     bool mappingCacheDirty_ = true;
     std::map<juce::String, std::vector<double>> transientCache_;
+    struct ExpressionPoint { double beat = 0.0; float value = 0.0f; };
+    struct ExpressionState
+    {
+        bool active = false, startedPlayback = false, wrapped = false;
+        int type = 11;
+        te::EditItemID trackId;
+        double startBeat = 0.0, lastBeat = 0.0;
+        float value = 0.0f;
+        std::vector<ExpressionPoint> points;
+    } expression_;
+    void sendExpressionLive (float value01);
     int lastControllerKey_ = -1;
     double lastControllerMs_ = 0.0;
     void rebuildMappingCache();

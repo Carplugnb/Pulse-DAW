@@ -2452,6 +2452,21 @@ inline int runUiTest (const juce::File& outDir)
             static_cast<juce::Component&> (thumb.selectButton()).mouseUp (e);
             check (! main->tracksArea().selectButton().getToggleState(), "second tap releases it");
         }
+        // 표현 덧입히기 모드: 엄지 막대 단추로 켜면 오른쪽 가장자리에 슬라이더, 끄면 사라진다
+        {
+            thumb.expressionButton().setToggleState (true, juce::dontSendNotification);
+            thumb.expressionButton().onClick();
+            pump (100);
+            auto& strip = main->expressionStrip();
+            check (strip.isVisible() && strip.getRight() >= main->getWidth() - 2 && strip.getWidth() == ExpressionStrip::width
+                       && strip.getHeight() > 300 && thumb.expressionMode(),
+                   "the expression button shows a slider on the right edge (" + strip.getBounds().toString() + ")");
+            snapshot ("41-expression-strip");
+            thumb.expressionButton().setToggleState (false, juce::dontSendNotification);
+            thumb.expressionButton().onClick();
+            pump (100);
+            check (! strip.isVisible() && ! thumb.expressionMode(), "turning it off hides the slider");
+        }
         const auto thumbPlay = thumb.playButton().getBounds();
         check (thumbPlay.getCentreY() < (int) (thumb.getHeight() * 0.68f) && thumbPlay.getCentreY() > (int) (thumb.getHeight() * 0.42f),
                "play button sits where the holding thumb rests, a little below the middle (" + juce::String (thumbPlay.getCentreY() * 100 / juce::jmax (1, thumb.getHeight())) + "%)");
