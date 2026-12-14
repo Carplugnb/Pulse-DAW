@@ -2397,6 +2397,18 @@ inline int runUiTest (const juce::File& outDir)
                 problems.add ("browser: " + bad.joinIntoString ("; ").substring (0, 300));
             snapshot (juce::String ("20-") + r.name + "-browser");
             main->showSide (MainComponent::Side::none);
+            if (juce::String (r.name) == "y700-landscape")
+            {
+                // 사용자 기기 크기: 리전을 연 피아노 롤
+                if (auto* t0 = session.tracks().getFirst(); t0 != nullptr && ! t0->getClips().isEmpty())
+                {
+                    session.select (t0, t0->getClips().getFirst());
+                    main->showPanel (MainComponent::Panel::editor);
+                    pump (80);
+                    snapshot ("20-y700-landscape-editor-notes");
+                    session.select (nullptr, nullptr);
+                }
+            }
 
             check (problems.isEmpty(), juce::String ("ratio ") + r.name + " " + juce::String (r.w) + "x" + juce::String (r.h)
                                            + ": layout fits" + (problems.isEmpty() ? juce::String() : " — " + problems.joinIntoString (" | ")));
