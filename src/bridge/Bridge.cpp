@@ -1,4 +1,5 @@
 #include "Bridge.h"
+#include <mutex>
 #include "../../bridge/NetFrames.h"
 #include "../engine/AppFolders.h"
 
@@ -130,6 +131,73 @@ juce::File Runtime::winePrefix() const
             return juce::File (e.fromFirstOccurrenceOf ("=", false, false));
     const auto fromEnv = juce::SystemStats::getEnvironmentVariable ("WINEPREFIX", {});
     return fromEnv.isNotEmpty() ? juce::File (fromEnv) : juce::File ("~/.wine");
+}
+
+/** 뒤에서 오래 도는 일(접두 만들기 · 검사)은 낮은 우선순위로: Box64 가 큰 코어를 다 차지해 화면과 소리가 끊겼다 */
+static juce::StringArray niced (juce::StringArray cmd, const Runtime& r)
+{
+   #if JUCE_ANDROID
+    const juce::File nice ("/system/bin/nice");
+   #else
+    const juce::File nice ("/usr/bin/nice");
+   #endif
+    if (! nice.existsAsFile() || r.launcher.isEmpty())
+        return cmd;
+    const auto at = cmd.indexOf (r.launcher[0]);
+    if (at < 0)
+        return cmd;
+    cmd.insert (at, "10");
+    cmd.insert (at, "-n");
+    cmd.insert (at, nice.getFullPathName());
+    return cmd;
+}
+
+bool isPrefixReady (const Runtime& r)
+{
+    if (! r.windowsPaths || r.launcher.isEmpty())
+        return true;
+    const auto prefix = r.winePrefix();
+    return prefix.getChildFile ("system.reg").existsAsFile() && prefix.getChildFile ("drive_c").isDirectory();
+}
+
+bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
+{
+    static std::mutex m; // 두 곳(검사 · 플러그인 띄우기)이 동시에 wineboot 를 돌리면 접두가 깨진다
+    const std::lock_guard<std::mutex> lock (m);
+    if (isPrefixReady (r))
+        return true;
+
+    r.winePrefix().createDirectory();
+    juce::ChildProcess child;
+    const auto cmd = niced (r.programCommand ({ "wineboot", "-i" }), r);
+    if (! child.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+    {
+        log = "wineboot did not start";
+        return false;
+    }
+    const auto started = juce::Time::getMillisecondCounter();
+    juce::MemoryOutputStream out;
+    char buffer[4096];
+    while (child.isRunning())
+    {
+        const auto n = child.readProcessOutput (buffer, (int) sizeof (buffer));
+        if (n > 0)
+            out.write (buffer, (size_t) n);
+        else
+            juce::Thread::sleep (200);
+        if ((int) (juce::Time::getMillisecondCounter() - started) > timeoutMs)
+        {
+            child.kill();
+            log = "wineboot timed out\n" + out.toString().getLastCharacters (1500);
+            return false;
+        }
+    }
+    log = "wineboot exit " + juce::String ((int) child.getExitCode()) + " in "
+          + juce::String ((juce::Time::getMillisecondCounter() - started) / 1000) + " s\n" + out.toString().getLastCharacters (1500);
+    // wineboot 가 끝나도 wineserver 가 레지스트리를 몇 초 뒤에 쓴다
+    for (int i = 0; i < 100 && ! isPrefixReady (r); ++i)
+        juce::Thread::sleep (200);
+    return isPrefixReady (r);
 }
 
 juce::File executableFolder()
@@ -621,7 +689,7 @@ static juce::Array<juce::PluginDescription> scanOne (const Runtime& r, const juc
     const auto out = juce::File::getSpecialLocation (juce::File::tempDirectory)
                          .getNonexistentChildFile ("pocketdaw-scan", ".xml");
     juce::ChildProcess child;
-    if (! child.start (r.command ({ "--scan", r.toHostPath (plugin), "--out", r.toHostPath (out) }), 0))
+    if (! child.start (niced (r.command ({ "--scan", r.toHostPath (plugin), "--out", r.toHostPath (out) }), r), 0))
     {
         error = u8 ("브리지를 실행하지 못했어요");
         return {};
@@ -659,6 +727,13 @@ ScanResult scan (te::Engine& engine, const Runtime& r, const juce::File& target,
     if (! r.isAvailable())
     {
         result.failed.add (r.problem);
+        return result;
+    }
+
+    // Wine: 처음이면 접두부터 (검사마다 시간 제한 안에서 접두를 만들다 시간이 다 가서 '오래 걸려요'로 실패했다)
+    if (juce::String log; ! preparePrefix (r, log))
+    {
+        result.failed.add (u8 ("Windows 런타임 준비(wineboot)가 끝나지 않았어요: ") + log.upToFirstOccurrenceOf ("\n", false, false));
         return result;
     }
 
@@ -1378,6 +1453,11 @@ std::unique_ptr<BridgedInstance> BridgedInstance::create (const Runtime& r, cons
         return {};
     }
 
+    if (juce::String log; ! preparePrefix (r, log))
+    {
+        error = u8 ("Windows 런타임 준비(wineboot)가 끝나지 않았어요");
+        return {};
+    }
     auto process = Process::launch (r, error, 90000);
     if (process == nullptr)
         return {};
@@ -1850,6 +1930,29 @@ void BridgeFormat::createPluginInstance (const juce::PluginDescription& d, doubl
     if (! r || ! r->isAvailable())
     {
         callback (nullptr, r ? r->problem : u8 ("이 기기에는 없는 브리지 런타임이에요: ") + runtimeId);
+        return;
+    }
+
+    if (asyncCreation.load() && juce::MessageManager::getInstance()->isThisTheMessageThread())
+    {
+        // 뒤 스레드에서 띄우고, 결과는 메시지 스레드로 넘긴다 (JUCE 비동기 생성 규칙)
+        ++loadingCount;
+        auto shared = std::make_shared<PluginCreationCallback> (std::move (callback));
+        juce::Thread::launch ([runtime = *r, d, sampleRate, blockSize, shared]
+        {
+            juce::String err;
+            auto box = std::make_shared<std::unique_ptr<BridgedInstance>> (BridgedInstance::create (runtime, d, sampleRate, blockSize, err));
+            const auto posted = juce::MessageManager::callAsync ([box, err, shared, name = d.name]
+            {
+                --loadingCount;
+                std::unique_ptr<juce::AudioPluginInstance> instance (box->release());
+                (*shared) (std::move (instance), err);
+                if (onLoaded)
+                    onLoaded (name, err);
+            });
+            if (! posted)
+                --loadingCount;
+        });
         return;
     }
 

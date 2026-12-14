@@ -18,10 +18,12 @@ version_code = _v[0] * 10000 + _v[1] * 100 + _v[2]
 # 자체 업데이트: 설치 결과를 받는 PocketUpdate$Receiver (android/java). 속성 안에 들어가므로 XML 이스케이프.
 from xml.sax.saxutils import quoteattr
 # 화면에 보이는 이름은 Pulse, 아이콘은 android/res의 적응형 아이콘. (패키지 이름·데이터 폴더는 PocketDAW 그대로: 덮어 설치와 기존 프로젝트를 지키려고)
-# 액티비티: 실행 아이콘(MAIN) + Firebase Test Lab 게임 루프(TEST_LOOP, 실기기 조작성 시나리오 src/tests/DeviceScenario).
+# 액티비티: 실행 아이콘(MAIN) + Firebase Test Lab 게임 루프(TEST_LOOP, 실기기 시나리오 src/tests/DeviceScenario).
 # Projucer 는 첫 intent-filter 에 MAIN 을 채우므로 MAIN 을 먼저 적는다.
 manifest_xml = quoteattr('<manifest><application android:label="Pulse" android:icon="@mipmap/ic_launcher"><receiver android:name="com.pocketdaw.app.PocketUpdate$Receiver" '
                          'android:exported="false"/>'
+                         # 게임 루프 시나리오 수: 1 조작성 · 2 Windows 플러그인(Wine+Box64) · 3 곡 하나 끝까지 만들기
+                         '<meta-data android:name="com.google.test.loops" android:value="3"/>'
                          '<activity><intent-filter><action android:name="android.intent.action.MAIN"/>'
                          '<category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
                          '<intent-filter><action android:name="com.google.intent.action.TEST_LOOP"/>'

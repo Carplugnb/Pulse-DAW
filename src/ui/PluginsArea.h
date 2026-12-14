@@ -333,6 +333,8 @@ private:
 class PluginsArea : public juce::Component, public juce::DragAndDropTarget, private Session::Listener, private juce::Timer
 {
 public:
+    /** 플러그인 자리는 그대로인데 속(인스턴스 · 노브)이 바뀌었을 때 (브리지 플러그인이 뒤에서 다 떴을 때) */
+    void refreshTiles() { rebuild(); }
     // 브라우저의 이펙트·악기 줄을 여기에 놓으면 고른 트랙에 들어간다
     std::function<void (const juce::var&)> onRowDropped;
     bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("pulse-row:"); }

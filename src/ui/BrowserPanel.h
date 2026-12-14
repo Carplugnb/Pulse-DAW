@@ -222,6 +222,7 @@ public:
     }
 
     bool isScanning() const { return scanThread_ != nullptr && scanThread_->isThreadRunning(); }
+    const juce::String& lastScanMessage() const { return lastScanMessage_; }
 
     struct Row
     {
@@ -520,6 +521,13 @@ private:
     }
 
     /** 브리지 (다른 OS용 플러그인) 항목: 런타임 상태, 검사 버튼, 찾은 플러그인들. */
+    /** 브리지 플러그인은 뒤에서 뜬다: 기다리는 동안 무엇을 하는지 알린다 */
+    void noticeLoading (const juce::PluginDescription& d)
+    {
+        if (bridge::BridgeFormat::loadingCount.load() > 0 && onNotice)
+            onNotice (d.name + juce::String::fromUTF8 (" 띄우는 중… Windows 플러그인은 처음 한 번 몇 분 걸릴 수 있어요. 그동안 다른 작업을 해도 돼요"));
+    }
+
     void addBridgeRows (bool instruments)
     {
         const auto runtimes = bridge::findRuntimes();
@@ -548,13 +556,19 @@ private:
                 row.apply = [this, d]
                 {
                     if (auto* t = session_.selectedTrack())
+                    {
                         if (! session_.setInstrumentPlugin (*t, d))
                             showError (d.name, session_.lastPluginError());
+                        else
+                            noticeLoading (d);
+                    }
                 };
                 row.addTrack = [this, d]
                 {
                     if (session_.addPluginTrack (d) == nullptr)
                         showError (d.name, session_.lastPluginError());
+                    else
+                        noticeLoading (d);
                 };
             }
             else
@@ -565,8 +579,12 @@ private:
                     {
                         if (session_.addEffectPlugin (*t, d) == nullptr)
                             showError (d.name, session_.lastPluginError());
-                        else if (onEffectAdded)
-                            onEffectAdded();
+                        else
+                        {
+                            noticeLoading (d);
+                            if (onEffectAdded)
+                                onEffectAdded();
+                        }
                     }
                 };
             }

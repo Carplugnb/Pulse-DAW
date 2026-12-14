@@ -1086,7 +1086,8 @@ te::Plugin::Ptr Session::createExternal (const juce::PluginDescription& desc)
     }
 
     ext->initialiseFully();
-    if (ext->getAudioPluginInstance() == nullptr)
+    // 브리지 플러그인(Wine · PC)은 뒤에서 띄운다: 아직 인스턴스가 없어도 자리는 넣고, 다 뜨면 Tracktion 이 붙인다
+    if (ext->getAudioPluginInstance() == nullptr && ! ext->isInitialisingAsync())
     {
         lastPluginError_ = ext->getLoadError();
         return {};

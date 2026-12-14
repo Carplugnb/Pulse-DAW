@@ -454,6 +454,15 @@ MainComponent::MainComponent (Session& s)
     updateVisibility();
     updateTouchDiagnostics();
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateRenderer(); });
+
+    // 브리지 플러그인(Wine · Box64 · PC)은 뒤에서 띄운다: 다 뜨거나 실패하면 알린다
+    bridge::BridgeFormat::onLoaded = [this] (const juce::String& name, const juce::String& error)
+    {
+        notify (error.isEmpty() ? name + ui::u8 (" 준비됐어요")
+                                : name + ui::u8 ("을(를) 열지 못했어요: ") + error);
+        repaint();
+        plugins_.refreshTiles();
+    };
 }
 
 MainComponent::~MainComponent()
@@ -461,6 +470,7 @@ MainComponent::~MainComponent()
     ui::MenuRoute::sheet = nullptr;
     ui::MenuRoute::closeSheet = nullptr;
     TrackHeader::onShowTrackParams = nullptr;
+    bridge::BridgeFormat::onLoaded = nullptr;
     paramGestureHook() = nullptr;
     session_.onAudioNotice = nullptr;
     session_.onMidiLearnt = nullptr;

@@ -26,6 +26,10 @@ on:
         type: choice
         options: [robo, gameloop]
         default: robo
+      scenario:
+        description: '게임 루프 시나리오 번호: 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지'
+        type: string
+        default: '1'
 
 jobs:
   apk:
@@ -171,7 +175,10 @@ jobs:
     needs: apk
     if: github.event_name == 'workflow_dispatch' && inputs.testlab || contains(github.event.head_commit.message, '[testlab]')
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
     defaults:
       run:
         shell: bash
@@ -194,6 +201,23 @@ jobs:
         with:
           name: PocketDAW-android
           path: apk
+
+      # 시나리오 2: 가장 최근에 성공한 Windows 브리지 빌드의 런타임 묶음 · 시험 신스를 기기 Download 폴더에 넣는다
+      - name: Wine 런타임 묶음 받기 (시나리오 2)
+        id: wine
+        if: steps.key.outputs.ok == '1' && inputs.scenario == '2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow bridge-windows.yml --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          echo "Windows bridge run: $id"
+          mkdir -p wine-files && cd wine-files
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n pocketdaw-wine-runtime
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n pocketdaw-bridge-windows -D bridge
+          mv pocketdaw-wine-runtime.zip pd-wine-runtime.zip
+          (cd bridge && zip -qr ../pd-testsynth.zip PDTestSynth.vst3)
+          ls -la
+          echo "files=/sdcard/Download/pd-wine-runtime.zip=wine-files/pd-wine-runtime.zip,/sdcard/Download/pd-testsynth.zip=wine-files/pd-testsynth.zip" >> "$GITHUB_OUTPUT"
 
       - uses: google-github-actions/auth@v2
         if: steps.key.outputs.ok == '1'
@@ -232,8 +256,13 @@ jobs:
           set +e
           if [ "${{ inputs.testtype }}" = "gameloop" ]; then
             # 앱이 스스로 터치를 넣어 써 보고 결과(요약 · 화면)를 남긴다. 끝나면 앱이 닫힌다
-            gcloud firebase test android run --type game-loop --app "$apk" "${args[@]}" --scenario-numbers 1 \
-              --timeout 10m --results-dir "$dir" --performance-metrics --record-video \
+            scenario="${{ inputs.scenario || '1' }}"
+            extra=()
+            timeout=10m
+            if [ -n "${{ steps.wine.outputs.files }}" ]; then extra+=(--other-files "${{ steps.wine.outputs.files }}"); timeout=30m; fi
+            [ "$scenario" = "3" ] && timeout=20m
+            gcloud firebase test android run --type game-loop --app "$apk" "${args[@]}" --scenario-numbers "$scenario" \
+              --timeout "$timeout" --results-dir "$dir" --performance-metrics --record-video "${extra[@]}" \
               --directories-to-pull /sdcard/Android/data/com.pocketdaw.app/files/scenario 2>&1 | tee ftl.log
           else
             gcloud firebase test android run --type robo --app "$apk" "${args[@]}" \

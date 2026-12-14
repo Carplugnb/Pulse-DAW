@@ -19,6 +19,8 @@ public:
 
     /** 안드로이드: 게임 루프로 켜졌는지 (TEST_LOOP 인텐트). */
     static bool launchedAsTestLoop();
+    /** 몇 번 시나리오인지 (게임 루프 인텐트의 scenario, PC 는 PD_SCENARIO): 1 조작성 · 2 Windows 플러그인 · 3 곡 만들기 */
+    static int scenarioNumber();
     /** 결과 폴더: 안드로이드는 /sdcard/Android/data/<패키지>/files/scenario (Test Lab 이 가져간다). */
     static juce::File defaultOutputFolder();
     /** 안드로이드: 액티비티를 닫는다 (게임 루프가 끝났다고 알린다). */
@@ -39,6 +41,16 @@ private:
     void waitUntil (const juce::String& name, int timeoutMs, std::function<bool()> cond) { steps_.push_back ({ 100, {}, std::move (cond), timeoutMs, name }); }
     void timerCallback() override;
     void build();
+    void buildWine();  // 2: Wine + Box64 런타임 설치 · 접두 · 검사 · 플러그인 띄우기 · 소리 · 화면 멈춤
+    void buildSong();  // 3: 곡 하나를 처음부터 끝까지 (DeviceScenarioSong.cpp)
+    /** 기다리는 동안 화면 스레드가 얼마나 멈췄는지 · 메모리 · 자식 프로세스를 재서 남긴다 */
+    void watchHealth (const juce::String& phase);
+    int number_ = 1;
+    double lastPoll_ = 0.0, worstGapMs_ = 0.0;
+    juce::uint32 lastHealthLog_ = 0;
+    std::atomic<bool> bgDone_ { false };
+    juce::String bgResult_;
+    std::thread bgThread_;
 
     // 터치 (창 기준 좌표)
     juce::ComponentPeer* peer() const;

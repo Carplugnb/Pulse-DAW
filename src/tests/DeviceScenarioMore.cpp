@@ -1,0 +1,281 @@
+// 실기기 시나리오 2 (Windows 플러그인: Wine + Box64)와 공통 도구.
+// 시나리오 3 (곡 하나 끝까지)은 DeviceScenarioSong.cpp.
+#include "DeviceScenario.h"
+#include "../bridge/Bridge.h"
+#include "../engine/AppFolders.h"
+
+namespace pd
+{
+
+namespace
+{
+    /** 이 앱이 띄운 Box64 · Wine 프로세스 수와 그 메모리 합 (MB). /proc 을 읽는다 (같은 앱 사용자만 보인다). */
+    std::pair<int, int> emulatedProcesses (juce::StringArray& names)
+    {
+        int count = 0;
+        juce::int64 rssKb = 0;
+        for (const auto& entry : juce::RangedDirectoryIterator (juce::File ("/proc"), false, "*", juce::File::findDirectories))
+        {
+            const auto dir = entry.getFile();
+            if (! dir.getFileName().containsOnly ("0123456789"))
+                continue;
+            juce::MemoryBlock raw;
+            if (! dir.getChildFile ("cmdline").loadFileAsData (raw) || raw.getSize() == 0)
+                continue;
+            juce::String cmd (static_cast<const char*> (raw.getData()), raw.getSize());
+            cmd = cmd.replaceCharacter (0, ' ').trim();
+            if (! (cmd.containsIgnoreCase ("box64") || cmd.containsIgnoreCase ("wine") || cmd.containsIgnoreCase ("PocketDAWBridge")
+                   || cmd.endsWithIgnoreCase (".exe")))
+                continue;
+            ++count;
+            names.addIfNotAlreadyThere (cmd.fromLastOccurrenceOf ("/", false, false).upToFirstOccurrenceOf (" ", false, false).substring (0, 24));
+            for (const auto& line : juce::StringArray::fromLines (dir.getChildFile ("status").loadFileAsString()))
+                if (line.startsWith ("VmRSS:"))
+                    rssKb += line.fromFirstOccurrenceOf (":", false, false).trim().getLargeIntValue();
+        }
+        return { count, (int) (rssKb / 1024) };
+    }
+
+    juce::File downloadsFile (const juce::String& name)
+    {
+        for (const auto& base : { juce::File ("/sdcard/Download"), juce::File ("/storage/emulated/0/Download"),
+                                  juce::File::getCurrentWorkingDirectory() })
+            if (base.getChildFile (name).existsAsFile())
+                return base.getChildFile (name);
+        const auto env = juce::SystemStats::getEnvironmentVariable ("PD_SCENARIO_FILES", {});
+        if (env.isNotEmpty() && juce::File (env).getChildFile (name).existsAsFile())
+            return juce::File (env).getChildFile (name);
+        return {};
+    }
+
+    std::optional<bridge::Runtime> wineRuntime()
+    {
+        for (auto& r : bridge::findRuntimes())
+            if (r.windowsPaths && ! r.isRemote())
+                return r;
+        return {};
+    }
+}
+
+void DeviceScenario::watchHealth (const juce::String& phase)
+{
+    // 화면 스레드가 이 단계(100ms 마다 불림) 사이에 얼마나 멈췄는지
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (lastPoll_ > 0.0)
+        worstGapMs_ = juce::jmax (worstGapMs_, now - lastPoll_ - 100.0);
+    lastPoll_ = now;
+
+    if (juce::Time::getMillisecondCounter() - lastHealthLog_ < 5000)
+        return;
+    lastHealthLog_ = juce::Time::getMillisecondCounter();
+    juce::StringArray names;
+    const auto [count, rss] = emulatedProcesses (names);
+    juce::String audio;
+    if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+        audio = ", xruns " + juce::String (dev->getXRunCount() - xruns0_);
+    log (phase + ": screen stalled up to " + juce::String (worstGapMs_, 0) + " ms, app peak " + juce::String (peakMemoryKb() / 1024) + " MB, "
+         + juce::String (count) + " Wine/Box64 processes " + juce::String (rss) + " MB [" + names.joinIntoString (" ") + "]" + audio
+         + ", CPU " + juce::String (session_.engine().getDeviceManager().getCpuUsage() * 100.0, 0) + "%");
+}
+
+void DeviceScenario::buildWine()
+{
+    then (500, [this]
+    {
+        log ("device " + juce::SystemStats::getDeviceManufacturer() + " " + juce::SystemStats::getDeviceDescription() + ", cores "
+             + juce::String (juce::SystemStats::getNumCpus()) + ", RAM " + juce::String (juce::SystemStats::getMemorySizeInMegabytes()) + " MB");
+        if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+        {
+            xruns0_ = dev->getXRunCount();
+            log ("audio " + juce::String (dev->getCurrentSampleRate(), 0) + " Hz, buffer " + juce::String (dev->getCurrentBufferSizeSamples()));
+        }
+        // 소리가 나는 동안 브리지를 띄워야 렉·끊김이 보인다: 데모 곡을 반복 재생
+        session_.setLoopRange (0.0, 16.0);
+        if (! session_.isPlaying())
+            session_.togglePlay();
+    });
+
+    // 1. 런타임 묶음 설치 (이미 있으면 건너뛴다)
+    then (300, [this]
+    {
+        if (wineRuntime())
+        {
+            log ("wine runtime already installed");
+            bgDone_ = true;
+            return;
+        }
+        const auto zip = downloadsFile ("pd-wine-runtime.zip");
+        check (zip.existsAsFile(), "the Wine runtime pack was pushed to the device (Download/pd-wine-runtime.zip)");
+        if (! zip.existsAsFile())
+        {
+            bgDone_ = true;
+            return;
+        }
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        bgDone_ = false;
+        bgThread_ = std::thread ([this, zip]
+        {
+            juce::FileInputStream in (zip);
+            juce::String error;
+            const auto id = bridge::installRuntime (in, "wine", error);
+            bgResult_ = id.isNotEmpty() ? "installed " + id : "install failed: " + error;
+            bgDone_ = true;
+        });
+    });
+    waitUntil ("runtime install", 8 * 60 * 1000, [this] { watchHealth ("installing runtime"); return bgDone_.load(); });
+    then (100, [this]
+    {
+        if (bgThread_.joinable())
+            bgThread_.join();
+        if (bgResult_.isNotEmpty())
+            log (bgResult_ + " in " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s");
+        const auto r = wineRuntime();
+        check (r && r->isAvailable(), "the Wine + Box64 runtime is usable" + (r ? juce::String (" (") + r->problem + ")" : juce::String()));
+        if (r)
+            log ("runtime root " + r->root.getFullPathName() + ", launcher " + r->launcher.joinIntoString (" "));
+    });
+
+    // 2. Windows 준비 (접두, 처음 한 번 wineboot) — 앱 화면이 멈추지 않는지 같이 본다
+    then (100, [this]
+    {
+        const auto r = wineRuntime();
+        if (! r || ! r->isAvailable())
+        {
+            bgDone_ = true;
+            return;
+        }
+        log ("prefix ready before: " + juce::String (bridge::isPrefixReady (*r) ? "yes" : "no"));
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        worstGapMs_ = 0.0;
+        lastPoll_ = 0.0;
+        bgDone_ = false;
+        bgThread_ = std::thread ([this, runtime = *r]
+        {
+            juce::String wlog;
+            const auto ok = bridge::preparePrefix (runtime, wlog);
+            bgResult_ = (ok ? "prefix ready: " : "prefix FAILED: ") + wlog;
+            bgDone_ = true;
+        });
+    });
+    waitUntil ("wineboot", 12 * 60 * 1000, [this] { watchHealth ("wineboot"); return bgDone_.load(); });
+    then (100, [this]
+    {
+        if (bgThread_.joinable())
+            bgThread_.join();
+        for (const auto& line : juce::StringArray::fromLines (bgResult_))
+            if (line.trim().isNotEmpty())
+                log ("  " + line.substring (0, 300));
+        const auto r = wineRuntime();
+        check (r && bridge::isPrefixReady (*r), "Windows is prepared once (wineboot, " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 0) + " s)");
+        check (worstGapMs_ < 700.0, "the screen keeps moving while Windows is prepared (worst stall " + juce::String (worstGapMs_, 0) + " ms)");
+    });
+
+    // 3. 시험 신스(PDTestSynth.vst3, Windows x64)를 플러그인 폴더에 넣고 브라우저처럼 검사
+    then (100, [this]
+    {
+        const auto r = wineRuntime();
+        const auto synthZip = downloadsFile ("pd-testsynth.zip");
+        check (synthZip.existsAsFile(), "the Windows test synth was pushed to the device (Download/pd-testsynth.zip)");
+        if (! r || r->pluginFolders.isEmpty() || ! synthZip.existsAsFile())
+            return;
+        const auto folder = r->pluginFolders.getFirst();
+        folder.createDirectory();
+        juce::ZipFile zip (synthZip);
+        const auto result = zip.uncompressTo (folder, true);
+        check (result.wasOk() && folder.getChildFile ("PDTestSynth.vst3").isDirectory(), "the test synth is in the Windows VST3 folder (" + result.getErrorMessage() + ")");
+        worstGapMs_ = 0.0;
+        lastPoll_ = 0.0;
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        main_.showSide (MainComponent::Side::browser);
+        main_.browser().showInstruments();
+        main_.browser().rescanAfterImport();
+        snap ("w1-scanning");
+    });
+    waitUntil ("bridge scan", 8 * 60 * 1000, [this] { watchHealth ("scanning"); return ! main_.browser().isScanning(); });
+    then (300, [this]
+    {
+        const auto known = bridge::knownBridgedPlugins (session_.engine());
+        juce::StringArray names;
+        for (auto& d : known)
+            names.add (d.name);
+        log ("scan took " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s: " + main_.browser().lastScanMessage() + " [" + names.joinIntoString (", ") + "]");
+        check (names.contains ("PDTestSynth"), "the Windows synth is found through Wine + Box64");
+        check (worstGapMs_ < 700.0, "the screen keeps moving while scanning (worst stall " + juce::String (worstGapMs_, 0) + " ms)");
+        snap ("w2-scanned");
+    });
+
+    // 4. 트랙에 넣기: 넣는 순간 화면이 멈추지 않고, 뒤에서 뜬 뒤 소리가 나는지
+    then (300, [this]
+    {
+        const juce::PluginDescription* synth = nullptr;
+        const auto known = bridge::knownBridgedPlugins (session_.engine());
+        for (auto& d : known)
+            if (d.name == "PDTestSynth")
+                synth = &d;
+        if (synth == nullptr)
+            return;
+        worstGapMs_ = 0.0;
+        lastPoll_ = 0.0;
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        auto* t = session_.addPluginTrack (*synth);
+        const auto took = juce::Time::getMillisecondCounterHiRes() - t0_;
+        check (t != nullptr, "the Windows synth goes on a new track (" + session_.lastPluginError() + ")");
+        check (took < 700.0, "adding it does not freeze the screen (" + juce::String (took, 0) + " ms)");
+        if (t != nullptr)
+            joinTrack_ = t->itemID;
+    });
+    waitUntil ("bridged synth loads", 6 * 60 * 1000, [this]
+    {
+        watchHealth ("loading plug-in");
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        return ext == nullptr || ext->getAudioPluginInstance() != nullptr || ! ext->isInitialisingAsync();
+    });
+    then (300, [this]
+    {
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;
+        log ("plug-in start took " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s"
+             + (ext != nullptr && ext->getLoadError().isNotEmpty() ? ", error: " + ext->getLoadError() : juce::String()));
+        check (inst != nullptr && inst->isAlive(), "the Windows synth runs in Wine + Box64");
+        check (worstGapMs_ < 700.0, "the screen keeps moving while it starts (worst stall " + juce::String (worstGapMs_, 0) + " ms)");
+        if (t == nullptr || inst == nullptr)
+            return;
+        // 4마디 음표를 넣고 그 트랙만 들어 본다
+        auto* clip = session_.createClip (*t, 0.0, 16.0);
+        for (int i = 0; i < 16; ++i)
+            clip->getSequence().addNote (57 + (i % 4) * 3, te::BeatPosition::fromBeats (i * 1.0), te::BeatDuration::fromBeats (0.8), 110, 0, nullptr);
+        session_.setSolo (*t, true);
+        session_.seek (0.0);
+        if (! session_.isPlaying())
+            session_.togglePlay();
+        if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+            xruns0_ = dev->getXRunCount();
+        peak_ = -100.0f;
+        session_.takePeakDb (nullptr);
+        snap ("w3-loaded");
+    });
+    for (int i = 0; i < 40; ++i)
+        then (250, [this] { peak_ = juce::jmax (peak_, session_.takePeakDb (nullptr)); watchHealth ("playing the Windows synth"); });
+    then (100, [this]
+    {
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;
+        if (inst == nullptr)
+            return;
+        check (peak_ > -40.0f, "the Windows synth is heard (peak " + juce::String (peak_, 1) + " dB)");
+        const auto late = inst->numLateBlocks();
+        log ("late blocks while playing: " + juce::String (late));
+        if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+            check (dev->getXRunCount() - xruns0_ <= 3, "no audio dropouts with the Windows synth (" + juce::String (dev->getXRunCount() - xruns0_) + " xruns, "
+                                                         + juce::String (late) + " late bridge blocks)");
+        session_.setSolo (*t, false);
+        if (session_.isPlaying())
+            session_.togglePlay();
+        snap ("w4-played");
+    });
+}
+
+} // namespace pd

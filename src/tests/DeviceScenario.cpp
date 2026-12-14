@@ -111,6 +111,32 @@ bool DeviceScenario::launchedAsTestLoop()
 #endif
 }
 
+int DeviceScenario::scenarioNumber()
+{
+    const auto fromEnv = juce::SystemStats::getEnvironmentVariable ("PD_SCENARIO", {}).getIntValue();
+    if (fromEnv > 0)
+        return fromEnv;
+#if JUCE_ANDROID
+    auto* env = juce::getEnv();
+    auto intent = activityIntent();
+    if (intent == nullptr)
+        return 1;
+    const juce::LocalRef<jclass> cls { env->GetObjectClass (intent.get()) };
+    const auto getInt = env->GetMethodID (cls, "getIntExtra", "(Ljava/lang/String;I)I");
+    if (getInt == nullptr)
+    {
+        juce::jniCheckHasExceptionOccurredAndClear();
+        return 1;
+    }
+    const juce::LocalRef<jstring> key { juce::javaString ("scenario") };
+    const auto n = (int) env->CallIntMethod (intent.get(), getInt, key.get(), 1);
+    juce::jniCheckHasExceptionOccurredAndClear();
+    return n > 0 ? n : 1;
+#else
+    return 1;
+#endif
+}
+
 juce::File DeviceScenario::defaultOutputFolder()
 {
 #if JUCE_ANDROID
@@ -164,10 +190,17 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         lastMenu_ = m;
     };
     main_.firstUseNoticesEnabled_ = false;
-    build();
-    log ("start, output " + out_.getFullPathName());
+    number_ = scenarioNumber();
+    if (number_ == 2)
+        buildWine();
+    else if (number_ == 3)
+        buildSong();
+    else
+        build();
+    log ("start scenario " + juce::String (number_) + ", output " + out_.getFullPathName());
     // 30초 시험 곡은 뒤에서 미리 만든다 (화면을 멈추지 않게)
-    songThread_ = std::thread ([this] { writeSong (out_.getChildFile ("scenario-song.wav")); songReady_ = true; });
+    if (number_ == 1)
+        songThread_ = std::thread ([this] { writeSong (out_.getChildFile ("scenario-song.wav")); songReady_ = true; });
     // PC 에서 알림 창 닫기를 시험하려고 (안드로이드는 처음 켤 때 진짜 안내가 뜬다)
     if (juce::SystemStats::getEnvironmentVariable ("PD_SCENARIO_ALERT", {}).isNotEmpty())
         juce::MessageManager::callAsync ([]
@@ -182,6 +215,8 @@ DeviceScenario::~DeviceScenario()
 {
     if (songThread_.joinable())
         songThread_.join();
+    if (bgThread_.joinable())
+        bgThread_.join();
     ui::MenuSpy::onShow = nullptr;
 }
 

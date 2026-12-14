@@ -83,6 +83,8 @@ target_sources(PocketDAW PRIVATE
     src/engine/Expression.cpp
     src/engine/Flashback.cpp
     src/tests/DeviceScenario.cpp
+    src/tests/DeviceScenarioMore.cpp
+    src/tests/DeviceScenarioSong.cpp
     src/plugins/BuiltIns.cpp
     third_party/fat1/retuner.cc
     third_party/fat1/resampler.cc

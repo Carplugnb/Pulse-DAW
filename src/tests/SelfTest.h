@@ -4027,6 +4027,39 @@ inline int runSelfTest()
                            && bridge::knownBridgedPlugins (session.engine()).size() >= 1,
                        "folder scan finds the test synth through the bridge" + scanned.failed.joinIntoString ("; "));
 
+                // 뒤에서 띄우기 (안드로이드 기본): 넣는 순간 화면이 멈추지 않고, 다 뜨면 붙어서 소리가 난다
+                if (! scanned.found.isEmpty())
+                {
+                    bridge::BridgeFormat::asyncCreation = true;
+                    juce::String loadedName, loadedError;
+                    bridge::BridgeFormat::onLoaded = [&] (const juce::String& n, const juce::String& e) { loadedName = n; loadedError = e; };
+                    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                    auto* at = session.addPluginTrack (scanned.found[0]);
+                    const auto took = juce::Time::getMillisecondCounterHiRes() - t0;
+                    auto* aext = at != nullptr ? dynamic_cast<te::ExternalPlugin*> (session.instrumentOf (*at)) : nullptr;
+                    check (aext != nullptr && took < 500.0 && aext->isInitialisingAsync(),
+                           "adding a bridged plug-in returns at once while it starts in the background (" + juce::String (took, 0) + " ms)");
+                    for (int i = 0; i < 600 && aext != nullptr && aext->getAudioPluginInstance() == nullptr; ++i)
+                        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+                    check (aext != nullptr && dynamic_cast<bridge::BridgedInstance*> (aext->getAudioPluginInstance()) != nullptr
+                               && loadedName == "PDTestSynth" && loadedError.isEmpty() && bridge::BridgeFormat::loadingCount.load() == 0,
+                           "the background plug-in attaches when it is ready and says so (" + loadedError + ")");
+                    if (at != nullptr && aext != nullptr && aext->getAudioPluginInstance() != nullptr)
+                    {
+                        auto* clip = session.createClip (*at, 0.0, 2.0);
+                        clip->getSequence().addNote (60, beatPos (0.0), beatLen (1.5), 110, 0, nullptr);
+                        session.setSolo (*at, true);
+                        session.setLoopRange (0.0, 2.0);
+                        const auto b = test::renderToBuffer (session, sr, true);
+                        check (b.getNumSamples() > 0 && b.getMagnitude (0, b.getNumSamples()) > 0.05f, "the background-loaded plug-in plays");
+                        session.setSolo (*at, false);
+                    }
+                    if (at != nullptr)
+                        session.deleteTrack (*at);
+                    bridge::BridgeFormat::onLoaded = nullptr;
+                    bridge::BridgeFormat::asyncCreation = false;
+                }
+
                 auto* t = scanned.found.isEmpty() ? nullptr : session.addPluginTrack (scanned.found[0]);
                 auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session.instrumentOf (*t)) : nullptr;
                 auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;

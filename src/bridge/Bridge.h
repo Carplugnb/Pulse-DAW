@@ -129,6 +129,12 @@ struct ScanResult
 };
 ScanResult scan (te::Engine&, const Runtime&, const juce::File& folderOrPlugin, int timeoutMsPerPlugin = 120000);
 
+/** Wine 접두(가짜 C: 드라이브)가 만들어졌는지. 처음 한 번 wineboot 가 몇 분 걸린다 (Box64 위에서). */
+bool isPrefixReady (const Runtime&);
+/** Wine 접두를 만든다 (wineboot -i). 이미 있으면 바로 true. 뒤 스레드에서만 부른다.
+    한 번에 하나만 돌고, 다른 쪽이 만드는 중이면 끝날 때까지 기다린다. log 에 출력 끝부분. */
+bool preparePrefix (const Runtime&, juce::String& log, int timeoutMs = 10 * 60 * 1000);
+
 /** 엔진 목록에 있는 브리지 플러그인들. */
 juce::Array<juce::PluginDescription> knownBridgedPlugins (te::Engine&);
 
@@ -236,7 +242,22 @@ public:
     bool isTrivialToScan() const override { return false; }
     juce::StringArray searchPathsForPlugins (const juce::FileSearchPath&, bool, bool) override { return {}; }
     juce::FileSearchPath getDefaultLocationsToSearch() override { return {}; }
-    bool requiresUnblockedMessageThreadDuringCreation (const juce::PluginDescription&) const override { return false; }
+    /** 브리지 플러그인은 띄우는 데 수십 초(처음 Wine은 몇 분) 걸린다. 화면 스레드에서 기다리면 화면이 멈추고
+        안드로이드가 '응답 없음'으로 앱을 닫는다 (Box64를 켜면 렉 먹다 튕기던 문제). 그래서 뒤 스레드에서 띄우고,
+        다 뜨면 Tracktion 이 플러그인을 마저 붙인다 (그동안 그 트랙만 조용). 시험은 끄고 바로 기다릴 수 있다. */
+    static inline std::atomic<bool> asyncCreation {
+       #if JUCE_ANDROID
+        true
+       #else
+        false
+       #endif
+    };
+    bool requiresUnblockedMessageThreadDuringCreation (const juce::PluginDescription&) const override { return asyncCreation.load(); }
+
+    /** 지금 뒤에서 띄우는 중인 브리지 플러그인 수 (화면의 '불러오는 중' 표시) */
+    static inline std::atomic<int> loadingCount { 0 };
+    /** 뒤에서 띄우기가 끝났을 때 (메시지 스레드): 이름, 실패면 이유 */
+    static inline std::function<void (const juce::String& name, const juce::String& error)> onLoaded;
 
 protected:
     void createPluginInstance (const juce::PluginDescription&, double sampleRate, int blockSize,
