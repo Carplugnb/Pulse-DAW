@@ -1339,7 +1339,9 @@ inline void selfTestStemsSession (test::Checker& check)
 
     // 끝난 뒤 엔진이 뒤에서 하는 일(새 파일 읽기 등)이 따로 되돌리기 단계를 만들지 않아야 한다
     const auto undoBefore = session.undoManager().getUndoDescriptions().joinIntoString (" | ").substring (0, 160);
+   #if JUCE_MODAL_LOOPS_PERMITTED
     juce::MessageManager::getInstance()->runDispatchLoopUntil (1500);
+   #endif
     const auto undoAfter = session.undoManager().getUndoDescriptions().joinIntoString (" | ").substring (0, 160);
     session.undo();
     check (session.tracks().size() == tracksBefore && ! clip->isMuted(), "one undo takes the stems away and unmutes the original (undo list "
