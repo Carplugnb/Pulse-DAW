@@ -20,6 +20,7 @@
 #include "../ui/Updater.h"
 #include "../ui/PianoRoll.h"
 #include "../plugins/tune/PulseTune.h"
+#include "../plugins/loudness/PulseLoudness.h"
 #include "../ui/Version.h"
 #include "../engine/Presets.h"
 #include "../ui/SystemInfo.h"
@@ -1661,6 +1662,52 @@ inline void selfTestTune (test::Checker& check)
     check (findBuiltIn ("pulse-tune") != nullptr && ! findBuiltIn ("pulse-tune")->isInstrument, "Pulse Tune is listed as a built-in effect");
 }
 
+/** Pulse Loudness (BS.1770 · R128): -20 dBFS 1 kHz 사인 스테레오 = -20 LUFS, 피크 -20 dBTP, 범위 0.
+    10초 -20 + 10초 -30 → 통합 ≈ -22.6 (에너지 평균), 범위 ≈ 10 LU. PD_SELFTEST_ONLY=tune */
+inline void selfTestLoudness (test::Checker& check)
+{
+    loudness::PulseLoudnessProcessor p;
+    p.setPlayConfigDetails (2, 2, 48000.0, 480);
+    p.prepareToPlay (48000.0, 480);
+    juce::AudioBuffer<float> block (2, 480);
+    juce::MidiBuffer midi;
+    double phase = 0.0;
+    const auto feed = [&] (double seconds, float dbfs)
+    {
+        const auto amp = juce::Decibels::decibelsToGain (dbfs);
+        for (int b = 0; b < juce::roundToInt (seconds * 100.0); ++b)
+        {
+            for (int i = 0; i < 480; ++i)
+            {
+                const auto v = amp * (float) std::sin (phase);
+                phase += juce::MathConstants<double>::twoPi * 997.0 / 48000.0;
+                block.setSample (0, i, v);
+                block.setSample (1, i, v);
+            }
+            const auto copy = block.getSample (0, 100);
+            p.processBlock (block, midi);
+            jassert (block.getSample (0, 100) == copy);
+            juce::ignoreUnused (copy);
+        }
+    };
+    feed (5.0, -20.0f);
+    check (std::abs (p.momentary() + 20.0f) < 0.2f && std::abs (p.shortTerm() + 20.0f) < 0.2f && std::abs (p.integrated() + 20.0f) < 0.2f,
+           "a -20 dBFS 1 kHz sine reads -20 LUFS (M " + juce::String (p.momentary(), 2) + " S " + juce::String (p.shortTerm(), 2) + " I " + juce::String (p.integrated(), 2) + ")");
+    check (std::abs (p.truePeakDb() + 20.0f) < 0.3f, "its true peak is -20 dBTP (" + juce::String (p.truePeakDb(), 2) + ")");
+    check (p.loudnessRange() < 0.5f, "a steady tone has no loudness range (" + juce::String (p.loudnessRange(), 2) + ")");
+    feed (5.0, -20.0f);
+    feed (10.0, -30.0f);
+    check (std::abs (p.integrated() + 22.6f) < 0.4f, "integrated loudness averages the energy of both halves (" + juce::String (p.integrated(), 2) + ")");
+    check (p.loudnessRange() > 8.0f && p.loudnessRange() < 10.6f, "the loudness range spans the 10 dB step (" + juce::String (p.loudnessRange(), 2) + " LU)");
+    p.requestReset();
+    feed (1.0, -100.0f);
+    check (p.integrated() <= loudness::PulseLoudnessProcessor::silence && p.truePeakDb() < -90.0f, "reset starts the measurement again and silence is gated out");
+    check (findBuiltIn ("pulse-loudness") != nullptr, "Pulse Loudness is listed as a built-in effect");
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    check (editor != nullptr && editor->getWidth() > 0, "it has its own screen");
+    editor.reset();
+}
+
 /** 표현 덧입히기: 재생하며 슬라이더로 쓴 CC 가 지나간 구간만 바꾸고, 되돌리기 한 번에 돌아온다. PD_SELFTEST_ONLY=expression */
 inline void selfTestExpression (test::Checker& check)
 {
@@ -1872,6 +1919,7 @@ inline int runSelfTest()
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "tune")
     {
         selfTestTune (check);
+        selfTestLoudness (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -1879,6 +1927,7 @@ inline int runSelfTest()
     {
         selfTestEdits (check);
     selfTestTune (check);
+    selfTestLoudness (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }

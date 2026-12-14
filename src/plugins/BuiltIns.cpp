@@ -2,6 +2,7 @@
 #include "orchestra/OrchestraProcessor.h"
 #include "drums/PulseDrums.h"
 #include "tune/PulseTune.h"
+#include "loudness/PulseLoudness.h"
 
 // 헤더를 섞지 않으려고 생성·연결 함수만 선언해서 쓴다.
 juce::AudioProcessor* JUCE_CALLTYPE pocketdaw_createDexed(); // third_party/dexed (GPLv3)
@@ -170,6 +171,18 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
             tune.create = [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<tune::PulseTuneProcessor>()); };
             tune.category = juce::String::fromUTF8 ("음정");
             l.push_back (tune);
+        }
+        {
+            BuiltInPlugin meter;
+            meter.id = "pulse-loudness";
+            meter.name = "Pulse Loudness";
+            meter.description = juce::String::fromUTF8 ("라우드니스 미터 · LUFS (순간·짧은·통합) · LRA · 트루 피크 · 목표 -14/-16/-23");
+            meter.manufacturer = "Semanti Labs";
+            meter.licence = "GPLv3";
+            meter.isInstrument = false;
+            meter.create = [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<loudness::PulseLoudnessProcessor>()); };
+            meter.category = juce::String::fromUTF8 ("미터");
+            l.push_back (meter);
         }
         return l;
     }();
