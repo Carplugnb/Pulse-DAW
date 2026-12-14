@@ -212,6 +212,12 @@ MainComponent::MainComponent (Session& s)
         {
             if (safe == nullptr || ! f.existsAsFile())
                 return;
+            if (samples::isMidiFile (f))
+            {
+                if (safe->session_.importMidiFile (f, safe->session_.positionBeats()) > 0)
+                    safe->arrange().trackAdded();
+                return;
+            }
             const auto info = samples::describe (f, f.getParentDirectory());
             auto* clip = safe->session_.addSample (f, safe->session_.positionBeats(), info.bpm, true);
             if (clip == nullptr)
@@ -1276,6 +1282,16 @@ void MainComponent::handleSpliceWebDrag (SplicePane::WebDrag phase, juce::Point<
 
 void MainComponent::placeSpliceSample (const juce::File& f, const PendingDrop& drop)
 {
+    if (samples::isMidiFile (f))
+    {
+        if (session_.importMidiFile (f, drop.beat) > 0)
+        {
+            haptics::click();
+            arrange().trackAdded();
+            notify (ui::u8 ("Splice MIDI를 새 트랙에 넣었어요: ") + f.getFileNameWithoutExtension());
+        }
+        return;
+    }
     const auto info = samples::describe (f, f.getParentDirectory());
     const auto tracks = session_.visibleTracks(); // 트랙 화면의 줄 번호
     auto* into = juce::isPositiveAndBelow (drop.track, tracks.size()) ? tracks[drop.track] : nullptr;

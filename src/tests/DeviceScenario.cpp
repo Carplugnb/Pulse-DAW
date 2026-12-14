@@ -1017,6 +1017,51 @@ void DeviceScenario::build()
             log ("vitarm holder " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describe (&d->nativeHolder()->editor()) + " "
                  + touchdiag::describeGL (d->nativeHolder()->editor()));
         snap ("14-vitarm");
+        // 손가락으로 노브 하나를 위로 끌어 값이 바뀌는지 (소리만 나고 화면 조작이 안 되던 문제)
+        vitKnob_ = nullptr;
+        if (d != nullptr && d->nativeHolder() != nullptr)
+        {
+            std::function<void (juce::Component&)> find = [&] (juce::Component& c)
+            {
+                for (auto* child : c.getChildren())
+                {
+                    if (vitKnob_ != nullptr)
+                        return;
+                    if (! child->isShowing())
+                        continue;
+                    if (auto* sl = dynamic_cast<juce::Slider*> (child); sl != nullptr && sl->isRotary() && sl->isEnabled()
+                                                                         && sl->getScreenBounds().getWidth() >= 24
+                                                                         && d->nativeHolder()->getScreenBounds().contains (sl->getScreenBounds().getCentre()))
+                        vitKnob_ = sl;
+                    else
+                        find (*child);
+                }
+            };
+            find (d->nativeHolder()->editor());
+        }
+        check (vitKnob_ != nullptr, "VitaRM shows a knob a finger can reach");
+        if (vitKnob_ != nullptr)
+        {
+            vitKnobValue_ = vitKnob_->getValue();
+            const auto at = toPeer (*vitKnob_, vitKnob_->getLocalBounds().getCentre().toFloat());
+            log ("vitarm knob " + vitKnob_->getName() + " at " + at.toString() + " value " + juce::String (vitKnobValue_, 4));
+            touch (at, true);
+            std::vector<Step> seq;
+            // 끝까지 올라간 노브는 아래로 (위로 끌면 값이 그대로라)
+            const auto mid = (vitKnob_->getMinimum() + vitKnob_->getMaximum()) * 0.5;
+            const auto dir = vitKnobValue_ > mid ? 12.0f : -12.0f;
+            for (int i = 1; i <= 8; ++i)
+                seq.push_back ({ 40, [this, at, i, dir] { move (at.translated (0.0f, dir * (float) i)); }, {}, 0, "touch" });
+            seq.push_back ({ 40, [this, at, dir] { touch (at.translated (0.0f, dir * 8.0f), false); }, {}, 0, "touch" });
+            for (auto it = seq.rbegin(); it != seq.rend(); ++it)
+                steps_.push_front (*it);
+        }
+    });
+    then (600, [this]
+    {
+        if (vitKnob_ != nullptr)
+            check (std::abs (vitKnob_->getValue() - vitKnobValue_) > 1.0e-4,
+                   "dragging a VitaRM knob with a finger changes it (" + juce::String (vitKnobValue_, 4) + " -> " + juce::String (vitKnob_->getValue(), 4) + ")");
         log ("VIDEO-MARK vitarm-browser");
         main_.showSide (MainComponent::Side::browser);
     });

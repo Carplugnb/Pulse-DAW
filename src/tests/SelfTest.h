@@ -1471,6 +1471,40 @@ inline void selfTestEdits (test::Checker& check)
     session.setBpm (120.0);
     auto& um = session.undoManager();
 
+    // 샘플 목록의 .mid 파일: 목록에 보이고, 새 MIDI 트랙으로 들어간다
+    {
+        const auto lib = folder.getChildFile ("MidiLib");
+        lib.createDirectory();
+        juce::MidiMessageSequence seq;
+        for (int i = 0; i < 4; ++i)
+        {
+            seq.addEvent (juce::MidiMessage::noteOn (1, 60 + i * 2, (juce::uint8) 100), i * 480.0);
+            seq.addEvent (juce::MidiMessage::noteOff (1, 60 + i * 2), i * 480.0 + 400.0);
+        }
+        seq.updateMatchedPairs();
+        juce::MidiFile mf;
+        mf.setTicksPerQuarterNote (480);
+        mf.addTrack (seq);
+        const auto midi = lib.getChildFile ("Chord Riff 120.mid");
+        {
+            juce::FileOutputStream out (midi);
+            mf.writeTo (out);
+        }
+        const auto list = samples::scan (lib);
+        check (list.size() == 1 && list.front().file == midi, "a .mid file shows up in the sample list");
+        const auto before = session.tracks().size();
+        check (session.importMidiFile (midi, 8.0) == 1 && session.tracks().size() == before + 1,
+               "dropping a .mid from the sample list makes a new MIDI track");
+        if (auto* added = session.tracks().getLast())
+        {
+            auto* mc = added->getClips().isEmpty() ? nullptr : dynamic_cast<te::MidiClip*> (added->getClips().getFirst());
+            check (mc != nullptr && std::abs (mc->getPosition().getStart().inSeconds() - session.edit().tempoSequence.toTime (te::BeatPosition::fromBeats (8.0)).inSeconds()) < 0.01
+                       && mc->getSequence().getNotes().size() == 4,
+                   "the MIDI region starts where it was dropped with all 4 notes");
+            session.deleteTrack (*added);
+        }
+    }
+
     // 빈틈 없애기: 0~4, 8~10, 16~20 → 0~4, 4~6, 6~10
     auto* t = session.addInstrumentTrack (InstrumentPreset::lead, "Gaps");
     auto* a = session.createClip (*t, 0.0, 4.0);

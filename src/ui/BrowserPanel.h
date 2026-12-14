@@ -128,6 +128,18 @@ public:
         return false;
     }
     sampledrag::ListDragStarter& rowDragStarter() { return rowDrag_; }
+    /** 줄을 눌렀을 때와 같다 (더하기 · 별 말고 줄 본문). 시험용. */
+    void tapRowForTesting (int i)
+    {
+        if (! juce::isPositiveAndBelow (i, (int) rows_.size()) || rows_[(size_t) i].header || rows_[(size_t) i].apply == nullptr)
+            return;
+        const auto preview = rows_[(size_t) i].preview;
+        rows_[(size_t) i].apply();
+        if (preview)
+            previewSound();
+    }
+    bool rowPreviewsForTesting (int i) const { return juce::isPositiveAndBelow (i, (int) rows_.size()) && rows_[(size_t) i].preview; }
+    int rowCountForTesting() const { return (int) rows_.size(); }
     juce::String rowTitleAt (int i) const { return juce::isPositiveAndBelow (i, (int) rows_.size()) ? rows_[(size_t) i].title : juce::String(); }
 
     /** Splice가 작은 창으로 나간 뒤 탭을 다시 맞춘다. */
@@ -220,6 +232,7 @@ public:
         juce::StringArray tags = {}; // 쓰임새 꼬리표 (찾기·칩)
         bool ticked = false;         // 프리셋 탭: 지금 불러온 것
         juce::String key = {};       // 즐겨찾기 열쇠 (없으면 별이 없다)
+        bool preview = false;        // 고르면 그 소리로 짧게 들려준다 (악기 · 프리셋)
     };
 
     /** 섹션 머리를 톡 = 그 섹션 접기 ↔ 펴기 (기기에 기억). */
@@ -229,6 +242,32 @@ public:
         haptics::tick();
         rebuildRows();
     }
+
+    /** 악기 · 프리셋을 고르면 그 소리로 짧게 (도-미-솔-도 펼침화음) 들려준다. 재생 중이거나 설정에서 끄면 조용히. */
+    void previewSound()
+    {
+        if (! settings::browserPreview() || session_.isPlaying() || session_.isRecording())
+            return;
+        ++previewGeneration_;
+        const auto generation = previewGeneration_;
+        static const int notes[] = { 60, 64, 67, 72 };
+        // 악기가 막 바뀌었으면 소리를 만들 준비가 될 때까지 잠깐 기다린다
+        for (int i = 0; i < 4; ++i)
+        {
+            juce::Timer::callAfterDelay (180 + i * 140, [safe = juce::Component::SafePointer<BrowserPanel> (this), generation, n = notes[i]]
+            {
+                if (safe != nullptr && safe->previewGeneration_ == generation)
+                    safe->session_.previewNoteOn (n, 92);
+            });
+            juce::Timer::callAfterDelay (180 + i * 140 + (i == 3 ? 700 : 520), [safe = juce::Component::SafePointer<BrowserPanel> (this), n = notes[i]]
+            {
+                if (safe != nullptr)
+                    safe->session_.previewNoteOff (n);
+            });
+        }
+        ++previewsPlayed_;
+    }
+    int previewsPlayed() const { return previewsPlayed_; }
 
     /** 즐겨찾기 넣기 · 빼기 (별 단추) */
     void toggleFavorite (const juce::String& key)
@@ -322,6 +361,7 @@ private:
                                    [this, p] { session_.addInstrumentTrack (p); } });
                 rows_.back().tags = tags::tagsFor ("4osc:" + presetName (p));
                 rows_.back().key = "4osc:" + presetName (p);
+                rows_.back().preview = true;
             }
 
             rows_.push_back ({ true, juce::String::fromUTF8 ("오픈소스 신스"), {}, {}, {} });
@@ -339,6 +379,7 @@ private:
                                    [this, id = b.id] { session_.addBuiltInTrack (id); } });
                 rows_.back().tags = tags::tagsFor (b.id);
                 rows_.back().key = "builtin:" + b.id;
+                rows_.back().preview = true;
             }
 
             addBridgeRows (true);
@@ -724,6 +765,7 @@ private:
     juce::String lastScanMessage_, installMessage_;
     bool installing_ = false;
 
+    int previewGeneration_ = 0, previewsPlayed_ = 0;
     int getNumRows() override { return (int) rows_.size(); }
 
     void paintListBoxItem (int index, juce::Graphics& g, int width, int height, bool) override
@@ -824,7 +866,12 @@ private:
         if (onPlus)
             r.addTrack();
         else if (r.apply != nullptr)
+        {
+            const auto preview = r.preview;
             r.apply();
+            if (preview)
+                previewSound();
+        }
 
         hoverRow_ = index;
         list_.repaint();
@@ -905,6 +952,7 @@ private:
                                }, {} });
             rows_.back().ticked = name == loaded;
             rows_.back().tags = tags::tagsFor (presets::keyOf (*p));
+            rows_.back().preview = ! p->isSynth() ? false : true;
         }
 
         const auto names = session_.programNames (*p);
@@ -922,6 +970,7 @@ private:
             rows_.push_back ({ false, name.contains (" / ") ? name.fromFirstOccurrenceOf (" / ", false, false) : name, p->getName(),
                                [this, ptr, i] { session_.setProgram (*ptr, i); rebuildRows(); }, {} });
             rows_.back().ticked = loaded.isEmpty() && i == current;
+            rows_.back().preview = p->isSynth();
         }
     }
 

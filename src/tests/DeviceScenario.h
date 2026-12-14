@@ -25,6 +25,8 @@ public:
     static void finishActivity();
 
 private:
+    juce::Component::SafePointer<juce::Slider> vitKnob_;
+    double vitKnobValue_ = 0;
     struct Step
     {
         int delayMs = 0;

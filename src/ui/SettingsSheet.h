@@ -302,6 +302,9 @@ public:
         adapt_.onClick = [this] { settings::setAdaptToInput (adapt_.getToggleState()); };
         addRow (ui::u8 ("입력 방식에 맞추기"), adapt_, 60,
                 ui::u8 ("마우스만 1분 넘게 쓰면 촘촘하게, 키보드 단축키를 쓰면 퀵바를 접어요. 손가락으로 만지면 바로 돌아와요"));
+        preview_.setToggleState (settings::browserPreview(), juce::dontSendNotification);
+        preview_.onClick = [this] { settings::setBrowserPreview (preview_.getToggleState()); };
+        addRow (ui::u8 ("브라우저 미리듣기"), preview_, 60, ui::u8 ("악기 · 프리셋을 고르면 도-미-솔-도로 짧게 들려줘요 (재생 중에는 조용히)"));
         immersive_.setToggleState (settings::immersive(), juce::dontSendNotification);
         immersive_.onClick = [this]
         {
@@ -415,7 +418,7 @@ private:
     juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") };
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
-    ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_, catch_, merge_, immersive_;
+    ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_, catch_, merge_, immersive_, preview_;
     ui::Segmented countIn_ { juce::StringArray { juce::String::fromUTF8 ("없음"), juce::String::fromUTF8 ("1마디"), juce::String::fromUTF8 ("2마디") } };
     ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
     juce::TextButton signature_;

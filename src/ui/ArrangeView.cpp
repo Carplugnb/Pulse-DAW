@@ -3763,6 +3763,16 @@ void ArrangeView::itemDropped (const SourceDetails& d)
         return;
     }
     const auto file = sampledrag::fileFrom (d.description);
+    if (samples::isMidiFile (file))
+    {
+        // MIDI 파일은 놓은 박 자리에 새 MIDI 트랙으로 (악기는 기본 건반, 브라우저에서 바꾸기)
+        if (session_.importMidiFile (file, t.beat) > 0)
+        {
+            haptics::click();
+            trackAdded();
+        }
+        return;
+    }
     const auto info = samples::describe (file, file.getParentDirectory());
     const auto tracks = rows();
     auto* into = t.track >= 0 ? tracks[t.track] : nullptr;

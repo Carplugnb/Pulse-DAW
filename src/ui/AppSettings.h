@@ -88,6 +88,9 @@ inline void setMidiMerge (bool on) { file().setValue ("midiMerge", on); file().s
 
 // 재생 위치 따라가기 (Catch Playhead): 재생 중 재생 위치가 화면 밖으로 나가면 트랙 · 피아노 롤 · 오디오 편집기가 한 쪽 넘긴다
 inline bool catchPlayhead() { return file().getBoolValue ("catchPlayhead", true); }
+/** 브라우저에서 악기 · 프리셋을 고르면 짧게 들려주기 */
+inline bool browserPreview() { return file().getBoolValue ("browserPreview", true); }
+inline void setBrowserPreview (bool on) { file().setValue ("browserPreview", on); file().saveIfNeeded(); }
 /** 전체 화면: 상태 막대 · 내비게이션(작업 표시줄) 막대를 숨기고 그 자리까지 앱을 그린다 (가장자리에서 쓸면 잠깐 나온다). */
 inline bool immersive() { return file().getBoolValue ("immersive", true); }
 inline void setImmersive (bool on) { file().setValue ("immersive", on); file().saveIfNeeded(); }

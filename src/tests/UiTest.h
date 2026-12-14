@@ -1542,6 +1542,21 @@ inline int runUiTest (const juce::File& outDir)
         session.samplesFolder().deleteRecursively();
         src.deleteRecursively();
         main->browser().showInstruments();
+        {
+            // 악기 줄을 누르면 그 소리로 짧게 들려준다 (도-미-솔-도)
+            auto& br = main->browser();
+            int row = -1;
+            for (int i = 0; i < br.rowCountForTesting() && row < 0; ++i)
+                if (br.rowPreviewsForTesting (i))
+                    row = i;
+            const auto before = br.previewsPlayed();
+            if (check (row >= 0, "instrument rows in the browser have a preview"))
+            {
+                const auto wasPlaying = session.isPlaying();
+                br.tapRowForTesting (row);
+                check (wasPlaying || br.previewsPlayed() == before + 1, "tapping an instrument plays a short preview (" + br.rowTitleAt (row) + ")");
+            }
+        }
         main->showSide (MainComponent::Side::none);
         check (main->snackbar().isVisible() && main->snackbar().isAlwaysOnTop(), "the snackbar stays above panels opened after it");
         main->snackbar().setVisible (false); // 다음 스냅샷에 남지 않게

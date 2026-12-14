@@ -170,6 +170,8 @@ public:
             }
             else if (kind == "ok")
                 arrived (juce::File (value));
+            else if (kind == "google")
+                notice (ui::u8 ("Google 계정 로그인은 앱 속 웹 화면에서 Google이 막아 두었어요. Splice 로그인 화면에서 이메일과 비밀번호로 들어와 주세요"));
         }
     }
 
@@ -295,6 +297,12 @@ public:
             return nullptr;
         haptics::click();
         const auto& s = items_[(size_t) row];
+        if (samples::isMidiFile (s.file))
+        {
+            const auto n = session_.importMidiFile (s.file, session_.positionBeats());
+            notice (n > 0 ? ui::u8 ("MIDI를 새 트랙에 넣었어요: ") + s.name : ui::u8 ("이 MIDI 파일을 읽지 못했어요"));
+            return nullptr;
+        }
         auto* clip = session_.addSample (s.file, session_.positionBeats(), s.bpm, true);
         notice (clip != nullptr ? ui::u8 ("샘플을 넣었어요: ") + s.name : session_.lastImportError());
         return clip;

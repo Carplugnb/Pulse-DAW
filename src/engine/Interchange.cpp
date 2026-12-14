@@ -44,6 +44,14 @@ namespace
 }
 
 //==============================================================================
+int Session::importMidiFile (const juce::File& f, double atBeat)
+{
+    juce::FileInputStream in (f);
+    if (! in.openedOk())
+        return 0;
+    return importMidi (in, f.getFileName(), juce::jmax (0.0, atBeat));
+}
+
 int Session::importMidi (juce::InputStream& in, const juce::String& fileName, double atBeat)
 {
     juce::MidiFile file;

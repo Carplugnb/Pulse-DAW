@@ -105,7 +105,12 @@ public final class SpliceWeb
                 final Uri uri = request.getUrl();
                 final String scheme = uri.getScheme();
                 if ("http".equals (scheme) || "https".equals (scheme))
+                {
+                    // Google 로그인은 WebView 안에서 막힌다 (disallowed_useragent): 이메일 로그인을 안내
+                    if ("accounts.google.com".equals (uri.getHost()))
+                        events.add ("google:");
                     return false;
+                }
                 // mailto: 같은 것은 다른 앱으로
                 try
                 {

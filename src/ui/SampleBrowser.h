@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 
 #include "../engine/PerfLog.h"
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -13,7 +14,7 @@ namespace pd
 
 /** 샘플 미리듣기: 오디오 장치에 콜백을 하나 더 붙여 엔진 소리와 섞어 낸다.
     "템포 맞춤"이면 샘플 BPM을 곡 템포로 늘이고 줄인 소리(음높이 그대로)를 미리 만들어 들려준다. */
-class SamplePreview : private juce::ChangeListener
+class SamplePreview : private juce::ChangeListener, private juce::Timer
 {
 public:
     explicit SamplePreview (Session& s) : session_ (s)
@@ -46,6 +47,11 @@ public:
     void play (const samples::SampleInfo& s, bool matchTempo)
     {
         stop();
+        if (samples::isMidiFile (s.file))
+        {
+            playMidi (s.file);
+            return;
+        }
         attach();
         std::unique_ptr<juce::AudioFormatReader> reader (formats_.createReaderFor (s.file));
         if (reader == nullptr)
@@ -78,6 +84,7 @@ public:
 
     void stop()
     {
+        stopMidi();
         transport_.stop();
         transport_.setSource (nullptr);
         source_.reset();
@@ -87,9 +94,87 @@ public:
             onStateChanged();
     }
 
-    bool isPlaying (const juce::File& f) const { return playing_ == f && transport_.isPlaying(); }
+    bool isPlaying (const juce::File& f) const { return playing_ == f && (transport_.isPlaying() || isTimerRunning()); }
+    /** MIDI 미리듣기로 울린 노트 수 (시험용). */
+    int midiNotesPlayed() const { return midiNotesPlayed_; }
     juce::File current() const { return playing_; }
     std::function<void()> onStateChanged;
+
+    /** MIDI 파일: 처음 12초를 지금 템포로, 고른 트랙의 악기로 들려준다. */
+    void playMidi (const juce::File& f)
+    {
+        juce::FileInputStream in (f);
+        juce::MidiFile file;
+        if (! in.openedOk() || ! file.readFrom (in) || file.getTimeFormat() <= 0)
+            return;
+        const auto tpq = (double) file.getTimeFormat();
+        const auto secPerBeat = 60.0 / juce::jmax (20.0, session_.bpm());
+        midiEvents_.clear();
+        for (int t = 0; t < file.getNumTracks(); ++t)
+            for (auto* e : *file.getTrack (t))
+                if (e->message.isNoteOnOrOff())
+                {
+                    const auto sec = e->message.getTimeStamp() / tpq * secPerBeat;
+                    if (sec <= 12.0)
+                        midiEvents_.push_back ({ sec, e->message.getNoteNumber(), e->message.isNoteOn() ? (int) e->message.getVelocity() : 0 });
+                }
+        if (midiEvents_.empty())
+            return;
+        std::stable_sort (midiEvents_.begin(), midiEvents_.end(), [] (const MidiEvent& a, const MidiEvent& b) { return a.sec < b.sec; });
+        // 첫 노트까지의 빈 시간은 건너뛴다
+        const auto first = midiEvents_.front().sec;
+        for (auto& e : midiEvents_)
+            e.sec -= first;
+        midiNext_ = 0;
+        midiStart_ = juce::Time::getMillisecondCounterHiRes();
+        playing_ = f;
+        startTimer (5);
+        timerCallback();
+        if (onStateChanged)
+            onStateChanged();
+    }
+
+    void stopMidi()
+    {
+        if (! isTimerRunning() && held_.empty())
+            return;
+        stopTimer();
+        for (auto n : held_)
+            session_.previewNoteOff (n);
+        held_.clear();
+        midiEvents_.clear();
+    }
+
+    void timerCallback() override
+    {
+        const auto now = (juce::Time::getMillisecondCounterHiRes() - midiStart_) / 1000.0;
+        for (; midiNext_ < midiEvents_.size() && midiEvents_[midiNext_].sec <= now; ++midiNext_)
+        {
+            const auto& e = midiEvents_[midiNext_];
+            if (e.velocity > 0)
+            {
+                session_.previewNoteOn (e.note, e.velocity);
+                held_.insert (e.note);
+                ++midiNotesPlayed_;
+            }
+            else if (held_.erase (e.note) > 0)
+                session_.previewNoteOff (e.note);
+        }
+        if (midiNext_ >= midiEvents_.size() || now > 12.5)
+        {
+            stopMidi();
+            playing_ = juce::File();
+            if (onStateChanged)
+                onStateChanged();
+        }
+    }
+
+    struct MidiEvent { double sec; int note, velocity; };
+    std::vector<MidiEvent> midiEvents_;
+    size_t midiNext_ = 0;
+    double midiStart_ = 0;
+    std::set<int> held_;
+    int midiNotesPlayed_ = 0;
 
     /** 오프라인 늘이기 (speed 1 = 그대로, 2 = 두 배 느리게). 시험에서도 쓴다. */
     static juce::AudioBuffer<float> stretch (const juce::AudioBuffer<float>& in, double sampleRate, float speed)
@@ -252,6 +337,13 @@ public:
             return nullptr;
         const auto& s = shown_[(size_t) i];
         haptics::click();
+        if (samples::isMidiFile (s.file))
+        {
+            const auto n = session_.importMidiFile (s.file, session_.positionBeats());
+            if (onNotice)
+                onNotice (n > 0 ? juce::String::fromUTF8 ("MIDI를 새 트랙에 넣었어요: ") + s.name : juce::String::fromUTF8 ("이 MIDI 파일을 읽지 못했어요"));
+            return nullptr;
+        }
         auto* clip = session_.addSample (s.file, session_.positionBeats(), s.bpm, match_.getToggleState());
         if (onNotice)
             onNotice (clip != nullptr ? juce::String::fromUTF8 ("샘플을 넣었어요: ") + s.name : session_.lastImportError());

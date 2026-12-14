@@ -541,6 +541,8 @@ public:
     /** MIDI 파일을 가져온다: 노트가 있는 트랙(타입 0이면 채널)마다 새 악기 트랙 + 클립. 비어 있는 프로젝트면 템포도 따른다.
         만든 트랙 수 (0이면 실패). */
     int importMidi (juce::InputStream&, const juce::String& fileName, double atBeat = 0.0);
+    /** 샘플 목록 · Splice에서 온 .mid 파일: 그 박 자리에 새 MIDI 트랙(들)로. 만든 트랙 수. */
+    int importMidiFile (const juce::File&, double atBeat);
     /** 곡 전체(onlyClip이 있으면 그 클립만)를 표준 MIDI 파일(타입 1, 960 tpq)로 쓴다. */
     bool exportMidi (juce::OutputStream&, te::MidiClip* onlyClip = nullptr);
 
