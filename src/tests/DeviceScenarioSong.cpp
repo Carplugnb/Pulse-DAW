@@ -236,6 +236,80 @@ void DeviceScenario::buildSong()
         snap ("s3-band");
     });
 
+    // 4b. 내장 악기 자체 화면 (OB-Xf · Dexed · Pulse Drums): 화면이 뜨고, 손가락으로 노브를 끌면 값이 바뀌는지
+    const auto ownScreen = [this] (int trackIndex, const juce::String& name)
+    {
+        then (400, [this, trackIndex]
+        {
+            auto* t = session_.tracks()[trackIndex];
+            if (t != nullptr)
+                session_.select (t, nullptr);
+            main_.showSide (MainComponent::Side::none);
+            main_.showPanel (MainComponent::Panel::plugins);
+        });
+        then (800, [this, name]
+        {
+            if (auto* tile = main_.pluginsArea().tile (0); tile != nullptr && tile->nativeButton().onClick)
+                tile->nativeButton().onClick();
+            else
+                check (false, name + " shows a tile in the plug-ins panel");
+        });
+        then (3000, [this, name]
+        {
+            auto* d = main_.pluginsArea().detail();
+            auto* holder = d != nullptr ? d->nativeHolder() : nullptr;
+            check (holder != nullptr, name + "'s own screen opens");
+            snap ("s3-" + name.toLowerCase().removeCharacters (" -"));
+            vitKnob_ = nullptr;
+            if (holder == nullptr)
+                return;
+            std::function<void (juce::Component&)> find = [&] (juce::Component& c)
+            {
+                for (auto* child : c.getChildren())
+                {
+                    if (vitKnob_ != nullptr)
+                        return;
+                    if (! child->isShowing())
+                        continue;
+                    if (auto* sl = dynamic_cast<juce::Slider*> (child); sl != nullptr && sl->isEnabled()
+                                                                         && juce::jmin (sl->getScreenBounds().getWidth(), sl->getScreenBounds().getHeight()) >= 16
+                                                                         && holder->getScreenBounds().contains (sl->getScreenBounds().getCentre()))
+                        vitKnob_ = sl;
+                    else
+                        find (*child);
+                }
+            };
+            find (holder->editor());
+            check (vitKnob_ != nullptr, name + " shows a knob or slider a finger can reach");
+            if (vitKnob_ == nullptr)
+                return;
+            vitKnobValue_ = vitKnob_->getValue();
+            const auto at = toPeer (*vitKnob_, vitKnob_->getLocalBounds().getCentre().toFloat());
+            const auto mid = (vitKnob_->getMinimum() + vitKnob_->getMaximum()) * 0.5;
+            const auto horizontal = vitKnob_->getSliderStyle() == juce::Slider::LinearHorizontal || vitKnob_->getSliderStyle() == juce::Slider::LinearBar;
+            const auto dir = vitKnobValue_ > mid ? 12.0f : -12.0f;
+            const auto step = horizontal ? juce::Point<float> (-dir, 0.0f) : juce::Point<float> (0.0f, dir);
+            touch (at, true);
+            std::vector<Step> seq;
+            for (int i = 1; i <= 8; ++i)
+                seq.push_back ({ 40, [this, at, i, step] { move (at + step * (float) i); }, {}, 0, "touch" });
+            seq.push_back ({ 40, [this, at, step] { touch (at + step * 8.0f, false); }, {}, 0, "touch" });
+            for (auto it = seq.rbegin(); it != seq.rend(); ++it)
+                steps_.push_front (*it);
+        });
+        then (600, [this, name]
+        {
+            if (vitKnob_ != nullptr)
+                check (std::abs (vitKnob_->getValue() - vitKnobValue_) > 1.0e-4,
+                       "dragging a control on " + name + "'s screen changes it (" + vitKnob_->getName() + " " + juce::String (vitKnobValue_, 3) + " -> "
+                           + juce::String (vitKnob_->getValue(), 3) + ")");
+            main_.pluginsArea().closeDetail();
+            main_.showPanel (MainComponent::Panel::editor);
+        });
+    };
+    ownScreen (2, "OB-Xf");
+    ownScreen (3, "Dexed");
+
     // 5. 곡 늘이기: 리드를 복제해 Band 길이에 맞추고, 이펙트 · 믹서 · 오토메이션
     then (500, [this]
     {
