@@ -93,6 +93,17 @@ MainComponent::MainComponent (Session& s)
             header->showMenu (&target);
     };
     tracks_.arrange().onShowTuner = [this] { perform (Action::showTuner); };
+    plugins_.onPickInstrument = [this]
+    {
+        showSide (Side::browser);
+        browser_.showInstruments (true);
+    };
+    tracks_.arrange().onPickInstrument = [this]
+    {
+        // 빈 MIDI 트랙을 만든 뒤: 악기를 바로 고를 수 있게 브라우저 악기 목록을 연다 (톡 = 그 트랙 악기를 바꾼다)
+        showSide (Side::browser);
+        browser_.showInstruments (true);
+    };
     browser_.onEffectAdded = [this] { showPanel (Panel::plugins); };
     plugins_.onBrowseEffects = [this]
     {
@@ -149,9 +160,9 @@ MainComponent::MainComponent (Session& s)
     };
     plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
     // 손가락으로 길게 눌러 연 메뉴는 큰 세부 창으로 (팝업 메뉴는 손끝 떨림에 닫히거나 항목이 눌려 버린다)
-    ui::MenuRoute::sheet = [this] (const juce::PopupMenu& m)
+    ui::MenuRoute::sheet = [this] (const juce::PopupMenu& m, const juce::String& title)
     {
-        showOverlay (ui::makeMenuSheet (m, ui::u8 ("메뉴")));
+        showOverlay (ui::makeMenuSheet (m, title.isNotEmpty() ? title : ui::u8 ("메뉴")));
         return true;
     };
     ui::MenuRoute::closeSheet = [this]

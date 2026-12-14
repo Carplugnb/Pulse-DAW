@@ -25,6 +25,11 @@ namespace pd
 inline int runUiTest (const juce::File& outDir)
 {
     test::Checker check;
+    // 손가락 톡 메뉴를 세부 창으로 보내는 것은 기기 시나리오에서 본다 (여기서는 메뉴를 JUCE 팝업으로 받아 항목을 고른다)
+    ui::MenuRoute::touchTapsToSheet = false;
+    // 기기처럼 화면 배율을 올려 본다 (PD_UI_SCALE=2.125: 안드로이드 태블릿). Vial 처럼 배율에 따라 그리는 부품을 PC 에서 보려고
+    if (const auto scale = juce::SystemStats::getEnvironmentVariable ("PD_UI_SCALE", {}).getFloatValue(); scale > 0.5f)
+        juce::Desktop::getInstance().setGlobalScaleFactor (scale);
     ui::animationsEnabled() = false; // 시트가 바로 열리고 닫히게
     // 접어 둔 상태는 기기에 남으므로, 시험은 다 펼친 상태에서 시작한다
     for (auto* key : { "tracksTools", "editorTools", "trackHeaders", "thumb", "inspector.track", "inspector.clip", "mixerNarrow" })
@@ -670,13 +675,7 @@ inline int runUiTest (const juce::File& outDir)
                 pump (300);
                 theme::LookAndFeel::menusInsideWindow = false;
             }
-            {
-                arrange.showAddTrackMenu();
-                pump (700);
-                check (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0, "a menu in its own window stays open too");
-                ui::dismissAllMenus();
-                pump (300);
-            }
+            // (따로 창으로 뜨는 메뉴는 PC 에서만이고 앱에서는 쓰지 않는다: 안드로이드는 위처럼 앱 화면 안, 손가락은 세부 창)
             session.select (session.tracks()[0], first);
         }
 
@@ -996,6 +995,22 @@ inline int runUiTest (const juce::File& outDir)
                        && items.contains (juce::String::fromUTF8 ("Pulse 프리셋 (.pdpreset)")),
                    "the preset menu offers save, import and export (" + juce::String (items.size()) + " items)");
             pump (200);
+        }
+        // 이펙트 바꾸기: 첫 이펙트(Reverb) 타일 → 바꾸기 → Delay → 같은 자리(첫째)에 Delay, 개수 그대로, 되돌리기 한 번
+        if (auto* first = plugins.tile (1); first != nullptr && first->onReplace)
+        {
+            const auto before = session.effectsOf (*tracks[1]).size();
+            first->onReplace (first->pluginId());
+            pump (120);
+            check (pickFromMenu ("Delay"), "the replace menu lists effects (Delay)");
+            pump (300);
+            auto fx = session.effectsOf (*tracks[1]);
+            check (fx.size() == before && fx[0]->getPluginType() == "delay",
+                   "replacing an effect puts the new one in the same slot (" + (fx.isEmpty() ? juce::String() : fx[0]->getPluginType()) + ")");
+            main->perform (Action::undo);
+            pump (300);
+            fx = session.effectsOf (*tracks[1]);
+            check (fx.size() == before && fx[0]->getPluginType() == "reverb", "one undo brings the old effect back");
         }
         auto* drive = session.effectsOf (*tracks[1]).getLast();
         session.movePlugin (*drive, -1);
@@ -3578,9 +3593,15 @@ inline int runUiTest (const juce::File& outDir)
             area.addButton().triggerClick();
             pump (80);
             auto entries = entriesOf (lastMenu());
-            check (menusNow() == shown + 1 && ! entries.empty() && entries.front().text == presetName (InstrumentPreset::bass),
-                   "+ opens the new-track menu, first a plain instrument track (" + (entries.empty() ? juce::String ("-") : entries.front().text) + ")");
-            check (pickFromMenu (presetName (InstrumentPreset::keys)), "(pick Keys)");
+            juce::StringArray top;
+            const auto addMenu = lastMenu();
+            for (juce::PopupMenu::MenuItemIterator it (addMenu); it.next();)
+                if (! it.getItem().isSectionHeader && ! it.getItem().isSeparator)
+                    top.add (it.getItem().text);
+            check (menusNow() == shown + 1 && top.size() > 5 && top[0].startsWith ("MIDI") && top[1].startsWith (ui::u8 ("오디오 트랙")) && top[2].startsWith (ui::u8 ("드럼 트랙"))
+                       && top[3].startsWith ("Pulse Band"),
+                   "+ opens the new-track menu: MIDI, audio, drums first, then Pulse Band players right there (" + juce::String (top.size()) + ": " + top.joinIntoString (" | ") + ")");
+            check (pickFromMenu ("MIDI"), "(pick MIDI track)");
             pump (300);
             check (session.tracks().size() == before + 1 && ! session.isStack (*session.tracks().getLast()), "and it adds one ordinary track, not a folder");
             main->perform (Action::undo);
@@ -3953,16 +3974,13 @@ inline int runUiTest (const juce::File& outDir)
             auto menu = lastMenu();
             ui::dismissAllMenus();
             for (juce::PopupMenu::MenuItemIterator it (menu); it.next() && ! pickedDrummer;)
-                if (it.getItem().text.contains ("Pulse Band") && it.getItem().subMenu != nullptr)
-                    for (juce::PopupMenu::MenuItemIterator sub (*it.getItem().subMenu); sub.next();)
-                        if (sub.getItem().text.startsWith ("Band Drums") && sub.getItem().action != nullptr)
-                        {
-                            sub.getItem().action();
-                            pickedDrummer = true;
-                            break;
-                        }
+                if (it.getItem().text.startsWith (ui::u8 ("Pulse Band 드러머")) && it.getItem().action != nullptr)
+                {
+                    it.getItem().action();
+                    pickedDrummer = true;
+                }
         }
-        check (pickedDrummer, "the + menu has a Pulse Band submenu with a Band Drums");
+        check (pickedDrummer, "the + menu has the Pulse Band drummer right at the top level");
         pump (700);
         auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
         auto* page = sheet != nullptr ? dynamic_cast<SessionPlayerPage*> (sheet->content()) : nullptr;

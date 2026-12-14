@@ -23,6 +23,8 @@ public:
 
        #if JUCE_ANDROID || JUCE_IOS
         setFullScreen (true);
+        applyImmersive();
+        settings::onImmersiveChanged() = [this] { applyImmersive(); };
         // 상태 막대·내비게이션 막대·카메라 구멍 밑으로 화면이 들어가지 않게 (회전·막대 숨김 때 다시 잰다)
         startTimer (400);
        #else
@@ -35,7 +37,29 @@ public:
         getContentComponent()->grabKeyboardFocus();
     }
 
+    ~MainWindow() override
+    {
+        settings::onImmersiveChanged() = nullptr;
+        if (juce::Desktop::getInstance().getKioskModeComponent() == this)
+            juce::Desktop::getInstance().setKioskModeComponent (nullptr);
+    }
+
     MainComponent& main() { return *static_cast<MainComponent*> (getContentComponent()); }
+
+    /** 전체 화면 (설정): 시스템 막대를 숨기는 키오스크 모드 (안드로이드는 몰입 모드) */
+    void applyImmersive()
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        auto& desktop = juce::Desktop::getInstance();
+        if (settings::immersive())
+            desktop.setKioskModeComponent (this, false);
+        else if (desktop.getKioskModeComponent() == this)
+        {
+            desktop.setKioskModeComponent (nullptr);
+            setFullScreen (true);
+        }
+       #endif
+    }
 
     /** 색을 다시 정하고 화면을 처음부터 다시 만든다 (배경화면 색을 켜고 끌 때. 위젯마다 들고 있는 색까지 새로 받도록). */
     void restyle()

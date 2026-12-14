@@ -14,8 +14,24 @@ struct MenuRoute
 {
     /** 손가락으로 길게 눌러 연 메뉴를 만드는 동안 0 보다 크다 (PointerInput 이 올린다). */
     static inline int touchDepth = 0;
-    /** 앱이 정한다: 메뉴를 세부 창으로 띄우고 true. */
-    static inline std::function<bool (const juce::PopupMenu&)> sheet;
+    /** 앱이 정한다: 메뉴를 세부 창으로 띄우고 true. title = 메뉴를 연 부품의 이름 (없으면 빈칸). */
+    static inline std::function<bool (const juce::PopupMenu&, const juce::String& title)> sheet;
+    /** 메뉴를 연 부품에서 창 제목감을 찾는다: 부품 제목 → 단추 글자 → 풍선 도움말의 첫 마디. */
+    static juce::String titleFor (juce::Component* target)
+    {
+        if (target == nullptr)
+            return {};
+        if (target->getTitle().isNotEmpty())
+            return target->getTitle();
+        if (auto* b = dynamic_cast<juce::Button*> (target))
+        {
+            if (dynamic_cast<juce::TextButton*> (b) != nullptr && b->getButtonText().trim().length() > 1)
+                return b->getButtonText();
+            if (b->getTooltip().isNotEmpty())
+                return b->getTooltip().upToFirstOccurrenceOf (":", false, false).upToFirstOccurrenceOf (" (", false, false).trim();
+        }
+        return {};
+    }
     /** 떠 있는 세부 창 메뉴를 닫는다. */
     static inline std::function<void()> closeSheet;
 
@@ -25,8 +41,24 @@ struct MenuRoute
         ~ScopedTouch() { --touchDepth; }
     };
 
+    /** 손가락으로 톡 눌러 연 메뉴도 세부 창으로 (기기에서 메뉴를 한 모양으로: 큰 줄 · 닫기 단추 · 한 손으로 닿는 아래쪽). 시험에서 끌 수 있다. */
+    static inline bool touchTapsToSheet = true;
+
+    /** 마지막으로 누른 입력이 손가락인지 (가장 최근에 눌린 입력 장치로 본다). */
+    static bool lastPressWasTouch()
+    {
+        const juce::MouseInputSource* latest = nullptr;
+        for (auto& source : juce::Desktop::getInstance().getMouseSources())
+            if (latest == nullptr || source.getLastMouseDownTime() > latest->getLastMouseDownTime())
+                latest = &source;
+        return latest != nullptr && latest->isTouch();
+    }
+
     /** 지금 메뉴를 열면 세부 창으로 갈지. */
-    static bool routesToSheet() { return touchDepth > 0 && sheet != nullptr; }
+    static bool routesToSheet()
+    {
+        return sheet != nullptr && (touchDepth > 0 || (touchTapsToSheet && lastPressWasTouch()));
+    }
 };
 
 /** 팝업 메뉴와 세부 창 메뉴를 모두 닫는다. */

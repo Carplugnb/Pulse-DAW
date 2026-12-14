@@ -22,6 +22,7 @@ TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.
     name_.setColour (juce::Label::textColourId, theme::text);
     name_.setInterceptsMouseClicks (false, false);
     name_.setMinimumHorizontalScale (0.7f);
+    name_.getProperties().set ("singleLine", true); // "Scenario Song" 이 "Scena / rio S…" 로 갈리지 않게
     name_.onTextChange = [this]
     {
         if (auto* tr = track())
@@ -2841,37 +2842,40 @@ void ArrangeView::paintOverChildren (juce::Graphics& g)
 
 void ArrangeView::showAddTrackMenu()
 {
+    // 먼저 무엇을 만들지 (빈 MIDI 트랙 · 오디오 트랙 · 드럼), 고르는 것들은 그 아래 칸에.
+    // 머리글은 하나만 둔다: 손가락으로 열면 아래쪽 세부 창이 되고 그 머리글이 창 제목이 된다
     juce::PopupMenu m;
-    m.addSectionHeader (u8 ("새 악기 트랙"));
-    for (int i = 0; i < numPresets; ++i)
+    m.addSectionHeader (u8 ("트랙 추가"));
+    m.addItem (u8 ("MIDI 트랙 - 빈 소프트웨어 악기 (건반으로 시작, 브라우저에서 바꾸기)"), [this]
     {
-        const auto p = (InstrumentPreset) i;
-        m.addItem (presetName (p), [this, p]
+        addTrackSoon ("MIDI", [this]
         {
-            addTrackSoon (presetName (p), [this, p] { session_.addInstrumentTrack (p); });
+            if (auto* t = session_.addInstrumentTrack (InstrumentPreset::keys))
+            {
+                t->setName ("MIDI");
+                if (onPickInstrument)
+                    onPickInstrument();
+            }
         });
-    }
-
-    m.addSectionHeader (u8 ("내장 신스"));
-    for (auto& b : builtInPlugins())
+    });
+    m.addItem (u8 ("오디오 트랙 - 마이크 · 인터페이스 녹음, 오디오 파일"), [this]
     {
-        if (! b.isInstrument)
-            continue;
-
-        m.addItem (b.name + " - " + b.description, [this, id = b.id, name = b.name]
-        {
-            addTrackSoon (name, [this, id] { session_.addBuiltInTrack (id); });
-        });
-    }
-    // Pulse Band: 사람처럼 연주하는 드러머 · 베이스 · 건반 (코드 트랙을 따른다)
+        addTrackSoon ("Audio", [this] { session_.addAudioTrack(); });
+    });
+    m.addItem (u8 ("드럼 트랙 - Pulse Drums 패드 16개"), [this]
     {
-        juce::PopupMenu playerMenu;
+        addTrackSoon ("Drums", [this] { session_.addBuiltInTrack ("drums"); });
+    });
+    m.addSeparator();
+
+    // Pulse Band: 사람처럼 연주하는 드러머 · 베이스 · 건반 (코드 트랙을 따른다). 찾기 쉽게 맨 위 단계에 바로 둔다
+    {
         const std::tuple<Session::PlayerKind, const char*, const char*> players[] = {
-            { Session::PlayerKind::drums, "Band Drums - 스타일 · 복잡도 · 필인", "Band Drums" },
-            { Session::PlayerKind::bass, "Band Bass - 근음 · 워킹 · 펑크", "Band Bass" },
-            { Session::PlayerKind::keys, "Band Keys - 컴핑 · 패드 · 아르페지오", "Band Keys" } };
+            { Session::PlayerKind::drums, "Pulse Band 드러머 - 스타일 · 복잡도 · 필인으로 알아서 연주", "Band Drums" },
+            { Session::PlayerKind::bass, "Pulse Band 베이스 - 코드 트랙을 따라 연주", "Band Bass" },
+            { Session::PlayerKind::keys, "Pulse Band 건반 - 컴핑 · 패드 · 아르페지오", "Band Keys" } };
         for (const auto& [kind, label, trackName] : players)
-            playerMenu.addItem (u8 (label), [this, kind = kind, trackName = trackName]
+            m.addItem (u8 (label), [this, kind = kind, trackName = trackName]
             {
                 addTrackSoon (trackName, [this, kind, trackName]
                 {
@@ -2900,15 +2904,41 @@ void ArrangeView::showAddTrackMenu()
                     }
                 });
             });
-            m.addSubMenu (u8 ("Pulse Band - 코드를 따라 치는 드러머 · 베이스 · 건반"), playerMenu);
+        m.addSeparator();
     }
-    m.addSectionHeader (u8 ("오디오"));
-    m.addItem (u8 ("오디오 트랙 - 마이크·인터페이스 녹음"), [this]
+
+    // 악기를 골라서 만들기
     {
-        addTrackSoon ("Audio", [this] { session_.addAudioTrack(); });
-    });
+        juce::PopupMenu instruments;
+        for (int i = 0; i < numPresets; ++i)
+        {
+            const auto p = (InstrumentPreset) i;
+            instruments.addItem (presetName (p) + u8 (" - 내장 신스 (4OSC)"), [this, p]
+            {
+                addTrackSoon (presetName (p), [this, p] { session_.addInstrumentTrack (p); });
+            });
+        }
+        instruments.addSeparator();
+        for (auto& b : builtInPlugins())
+            if (b.isInstrument)
+                instruments.addItem (b.name + " - " + b.description, [this, id = b.id, name = b.name]
+                {
+                    addTrackSoon (name, [this, id] { session_.addBuiltInTrack (id); });
+                });
+        m.addSubMenu (u8 ("악기를 골라서 만들기"), instruments);
+    }
+
+
+    // 파일에서
+    {
+        juce::PopupMenu files;
+        files.addItem (u8 ("오디오 파일 가져오기…"), [this] { if (onImportAudio) onImportAudio(); });
+        files.addItem (u8 ("MIDI 파일 가져오기…"), [this] { if (onImportMidi) onImportMidi(); });
+        m.addSubMenu (u8 ("파일에서 가져오기"), files);
+    }
+    m.addSeparator();
+
     // 묶음 (트랙 스택): 고른 트랙을 새 묶음에 넣는다. 다른 트랙은 그 트랙 메뉴의 "묶음"에서 넣는다
-    m.addSectionHeader (u8 ("묶음 (트랙 스택)"));
     {
         auto* selected = session_.selectedTrack();
         const auto can = selected != nullptr && ! session_.isStack (*selected) && session_.stackOf (*selected) == nullptr;
@@ -2920,14 +2950,10 @@ void ArrangeView::showAddTrackMenu()
                     ++editCount_;
         });
     }
-    m.addSectionHeader (u8 ("전역 트랙"));
     m.addItem (session_.chordTrackShown() ? u8 ("코드 트랙 숨기기") : u8 ("코드 트랙 보기 - 코드 진행을 적고 따라 연주"), [this]
     {
         session_.setChordTrackShown (! session_.chordTrackShown());
     });
-    m.addSectionHeader (u8 ("파일에서"));
-    m.addItem (u8 ("오디오 파일 가져오기…"), [this] { if (onImportAudio) onImportAudio(); });
-    m.addItem (u8 ("MIDI 파일 가져오기…"), [this] { if (onImportMidi) onImportMidi(); });
     ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
                          .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (8, 4, 40, 1))));
 }

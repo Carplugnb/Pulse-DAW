@@ -280,6 +280,20 @@ void SynthSection::paintChildrenShadows(Graphics& g) {
   }
 }
 
+// PocketDAW: FullInterface 는 하위 부품에 1/display_scale 변환을 건다 (full_interface.h). getLocalArea 는 그 변환까지 셈해서
+// 배경 그림을 배율만큼 줄여 왼쪽 위로 몰아 그렸다 (안드로이드에서 글자 · 칸 테두리가 겹쳐 보이던 것). 위치만 더해 화소 좌표로.
+static Rectangle<int> areaInAncestor(const Component* ancestor, const Component* child) {
+  Point<int> position;
+  const Component* c = child;
+  while (c != nullptr && c != ancestor) {
+    position += c->getPosition();
+    c = c->getParentComponent();
+  }
+  if (c == nullptr)
+    return ancestor->getLocalArea(child, child->getLocalBounds());
+  return Rectangle<int>(position.x, position.y, child->getWidth(), child->getHeight());
+}
+
 void SynthSection::paintOpenGlChildrenBackgrounds(Graphics& g) {
   for (auto& open_gl_component : open_gl_components_) {
     if (open_gl_component->isVisible())
@@ -297,7 +311,7 @@ void SynthSection::paintChildrenBackgrounds(Graphics& g) {
 
   if (preset_selector_) {
     g.saveState();
-    Rectangle<int> bounds = getLocalArea(preset_selector_, preset_selector_->getLocalBounds());
+    Rectangle<int> bounds = areaInAncestor(this, preset_selector_);
     g.reduceClipRegion(bounds);
     g.setOrigin(bounds.getTopLeft());
     preset_selector_->paintBackground(g);
@@ -307,7 +321,7 @@ void SynthSection::paintChildrenBackgrounds(Graphics& g) {
 
 void SynthSection::paintChildBackground(Graphics& g, SynthSection* child) {
   g.saveState();
-  Rectangle<int> bounds = getLocalArea(child, child->getLocalBounds());
+  Rectangle<int> bounds = areaInAncestor(this, child);
   g.reduceClipRegion(bounds);
   g.setOrigin(bounds.getTopLeft());
   child->paintBackground(g);
@@ -316,7 +330,7 @@ void SynthSection::paintChildBackground(Graphics& g, SynthSection* child) {
 
 void SynthSection::paintChildShadow(Graphics& g, SynthSection* child) {
   g.saveState();
-  Rectangle<int> bounds = getLocalArea(child, child->getLocalBounds());
+  Rectangle<int> bounds = areaInAncestor(this, child);
   g.setOrigin(bounds.getTopLeft());
   child->paintBackgroundShadow(g);
   child->paintChildrenShadows(g);
@@ -325,7 +339,7 @@ void SynthSection::paintChildShadow(Graphics& g, SynthSection* child) {
 
 void SynthSection::paintOpenGlBackground(Graphics &g, OpenGlComponent* open_gl_component) {
   g.saveState();
-  Rectangle<int> bounds = getLocalArea(open_gl_component, open_gl_component->getLocalBounds());
+  Rectangle<int> bounds = areaInAncestor(this, open_gl_component);
   g.reduceClipRegion(bounds);
   g.setOrigin(bounds.getTopLeft());
   open_gl_component->paintBackground(g);

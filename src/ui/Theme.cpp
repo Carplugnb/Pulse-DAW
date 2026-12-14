@@ -584,3 +584,28 @@ void LookAndFeel::drawTextEditorOutline (juce::Graphics& g, int width, int heigh
 }
 
 } // namespace pd::theme
+
+
+namespace pd::theme
+{
+void LookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
+{
+    if (! (bool) label.getProperties().getWithDefault ("singleLine", false) || label.isBeingEdited())
+    {
+        juce::LookAndFeel_V4::drawLabel (g, label);
+        return;
+    }
+    g.fillAll (label.findColour (juce::Label::backgroundColourId));
+    const auto alpha = label.isEnabled() ? 1.0f : 0.5f;
+    g.setColour (label.findColour (juce::Label::textColourId).withMultipliedAlpha (alpha));
+    const auto font = getLabelFont (label);
+    auto area = getLabelBorderSize (label).subtractedFrom (label.getLocalBounds());
+    // 조금 좁히는 것까지는 괜찮고, 그래도 넘치면 … 로
+    auto f = font;
+    const auto width = juce::GlyphArrangement::getStringWidth (font, label.getText());
+    if (width > (float) area.getWidth())
+        f.setHorizontalScale (juce::jmax (0.85f, (float) area.getWidth() / juce::jmax (1.0f, width)));
+    g.setFont (f);
+    g.drawText (label.getText(), area, label.getJustificationType().getOnlyHorizontalFlags() | juce::Justification::verticallyCentred, true);
+}
+} // namespace pd::theme

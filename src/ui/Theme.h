@@ -200,6 +200,8 @@ public:
                            float rotaryStartAngle, float rotaryEndAngle, juce::Slider&) override;
     juce::Label* createSliderTextBox (juce::Slider&) override;
     juce::Font getLabelFont (juce::Label&) override;
+    /** 속성 "singleLine" 이 켜진 라벨은 한 줄로, 넘치면 끝을 … 로 (단어 중간에서 줄을 바꾸지 않게) */
+    void drawLabel (juce::Graphics&, juce::Label&) override;
 
     juce::Font getPopupMenuFont() override;
     void drawPopupMenuBackground (juce::Graphics&, int width, int height) override;
@@ -241,7 +243,7 @@ inline void showMenu (juce::PopupMenu m, const juce::PopupMenu::Options& options
     if (MenuSpy::onShow)
         MenuSpy::onShow (m);
     // 손가락으로 길게 눌러 연 메뉴는 큰 세부 창으로 (MenuRoute.h 참고)
-    if (MenuRoute::routesToSheet() && MenuRoute::sheet (m))
+    if (MenuRoute::routesToSheet() && MenuRoute::sheet (m, MenuRoute::titleFor (options.getTargetComponent())))
         return;
     m.showMenuAsync (options);
 }

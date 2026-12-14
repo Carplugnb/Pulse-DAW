@@ -23,12 +23,16 @@ public:
         viewport_.setScrollBarThickness (6);
         viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
 
+        // 머리글이 하나뿐이면 그것이 창 제목 (리전 이름 등). 여럿이면 다 칸 머리글로 두고 제목은 부른 쪽이 정한 것
+        int headerCount = 0;
+        for (juce::PopupMenu::MenuItemIterator count (menu); count.next();)
+            headerCount += count.getItem().isSectionHeader ? 1 : 0;
         for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
         {
             const auto& item = it.getItem();
             if (item.isSectionHeader)
             {
-                if (title_.isEmpty() && rows_.isEmpty() && headers_.isEmpty())
+                if (headerCount == 1 && title_.isEmpty() && rows_.isEmpty() && headers_.isEmpty())
                     title_ = item.text; // 맨 위 머리글은 창 제목으로
                 else
                     addHeader (item.text);

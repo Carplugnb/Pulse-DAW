@@ -671,25 +671,22 @@ void DeviceScenario::build()
     then (700, [this]
     {
         check (menus_ == 1, "+ opens the new-track menu");
+        check (dynamic_cast<ui::Sheet*> (main_.overlay()) != nullptr, "a finger tap opens it as the big bottom sheet");
         snap ("03-add-menu");
-        if (auto* item = findByTitle ("Pulse Band"))
-            pressOn (*item, 300); // 메뉴는 손가락이 잠깐 머물러야 하위 메뉴를 연다
-        else
-            check (false, "the menu shows Pulse Band");
     });
-    then (700, [this]
+    then (500, [this]
     {
-        snap ("04-player-submenu");
-        if (auto* item = findByTitle ("Band Drums"))
+        // Pulse Band 드러머는 하위 메뉴 없이 맨 위 단계에 있다
+        if (auto* item = findByTitle (juce::String::fromUTF8 ("Pulse Band 드러머")))
         {
-            check (true, "tapping Pulse Band opens its submenu");
-            pressOn (*item, 200);
+            check (true, "the Pulse Band drummer is right in the + menu");
+            pressOn (*item, 120);
         }
         else
         {
-            check (false, "tapping Pulse Band opens its submenu (going on through the menu itself)");
+            check (false, "the Pulse Band drummer is right in the + menu (going on through the menu itself)");
             ui::dismissAllMenus();
-            invokeMenuItem ("Band Drums");
+            invokeMenuItem (juce::String::fromUTF8 ("Pulse Band 드러머"));
         }
     });
     waitUntil ("player sheet", 4000, [this] { return dynamic_cast<ui::Sheet*> (main_.overlay()) != nullptr; });

@@ -65,6 +65,8 @@ public:
     }
 
     std::function<void()> onChanged;
+    /** 바꾸기: 이펙트는 같은 자리에 다른 이펙트, 악기는 브라우저의 악기 목록 */
+    std::function<void (te::EditItemID)> onReplace;
     std::function<void (te::EditItemID)> onOpenEditor, onOpenNativeEditor;
     juce::Button& programButton() { return program_; }
     juce::Button& nativeButton() { return native_; }
@@ -187,11 +189,18 @@ private:
         m.addItem (power_.getToggleState() ? juce::String::fromUTF8 ("끄기 (바이패스)") : juce::String::fromUTF8 ("켜기"), [this] { power_.triggerClick(); });
         if (! instrument_)
         {
-            m.addItem (juce::String::fromUTF8 ("왼쪽으로"), [this] { left_.triggerClick(); });
-            m.addItem (juce::String::fromUTF8 ("오른쪽으로"), [this] { right_.triggerClick(); });
+            m.addItem (juce::String::fromUTF8 ("다른 이펙트로 바꾸기 (같은 자리에)"), [this, id = pluginId_]
+            {
+                if (onReplace)
+                    onReplace (id);
+            });
+            m.addItem (juce::String::fromUTF8 ("왼쪽으로 옮기기"), [this] { left_.triggerClick(); });
+            m.addItem (juce::String::fromUTF8 ("오른쪽으로 옮기기"), [this] { right_.triggerClick(); });
             m.addSeparator();
             m.addItem (juce::String::fromUTF8 ("빼기"), [this] { remove_.triggerClick(); });
         }
+        else if (onReplace)
+            m.addItem (juce::String::fromUTF8 ("다른 악기로 바꾸기"), [this, id = pluginId_] { onReplace (id); });
         ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (44));
     }
 
@@ -361,8 +370,11 @@ public:
     std::function<void()> onBeforeNativeEditor;
     /** 크게 보기 단추. */
     std::function<void()> onToggleMaximize;
+    /** 악기 바꾸기: 브라우저의 악기 목록을 연다 (MainComponent) */
+    std::function<void()> onPickInstrument;
 
-    void showAddMenu()
+    /** 이펙트 고르기 메뉴. replacing 이 있으면 그 이펙트를 같은 자리에서 바꾼다 (되돌리기 한 번). */
+    void showAddMenu (te::EditItemID replacing = {})
     {
         auto* track = session_.selectedTrack();
         if (track == nullptr)
@@ -370,18 +382,49 @@ public:
 
         // Logic처럼: 분류별 하위 메뉴 + 맨 위에 최근 쓴 것과 '쓰임새로 찾기'
         juce::PopupMenu menu;
-        const auto addType = [this] (const juce::String& type)
+        if (replacing.isValid())
+            if (auto old = te::findPluginForID (session_.edit(), replacing))
+                menu.addSectionHeader (old->getName() + juce::String::fromUTF8 (" 바꾸기"));
+        // 넣은 뒤: 바꾸는 중이면 옛 자리로 옮기고 옛 것은 뺀다
+        const auto placed = [this, replacing] (te::Plugin* made)
+        {
+            if (made == nullptr || ! replacing.isValid())
+                return;
+            auto* t = session_.selectedTrack();
+            auto old = te::findPluginForID (session_.edit(), replacing);
+            if (t == nullptr || old == nullptr)
+                return;
+            const auto fx = session_.effectsOf (*t);
+            const auto from = fx.indexOf (made), to = fx.indexOf (old.get());
+            for (int i = from; i > to && i >= 0; --i)
+                session_.movePlugin (*made, -1);
+            session_.removePlugin (*old);
+        };
+        const auto addType = [this, placed, replacing] (const juce::String& type)
         {
             if (auto* t = session_.selectedTrack())
-                if (session_.addEffect (*t, type) != nullptr)
-                    settings::noteRecentEffect ("type:" + type);
+                session_.batch (replacing.isValid() ? "Replace effect" : "Add effect", [&]
+                {
+                    if (auto* made = session_.addEffect (*t, type))
+                    {
+                        settings::noteRecentEffect ("type:" + type);
+                        placed (made);
+                    }
+                });
             rebuild();
         };
-        const auto addBuiltIn = [this] (const juce::String& id)
+        const auto addBuiltIn = [this, placed, replacing] (const juce::String& id)
         {
             if (auto* t = session_.selectedTrack())
-                if (auto* b = findBuiltIn (id); b != nullptr && session_.addEffectPlugin (*t, describe (*b)) != nullptr)
-                    settings::noteRecentEffect ("builtin:" + id);
+                if (auto* b = findBuiltIn (id))
+                    session_.batch (replacing.isValid() ? "Replace effect" : "Add effect", [&]
+                    {
+                        if (auto* made = session_.addEffectPlugin (*t, describe (*b)))
+                        {
+                            settings::noteRecentEffect ("builtin:" + id);
+                            placed (made);
+                        }
+                    });
             rebuild();
         };
 
@@ -638,6 +681,16 @@ private:
                                                                             { if (safe) safe->rebuild(); }); };
                 tile->onOpenEditor = [this, trackId = t->itemID] (te::EditItemID id) { openDefault (trackId, id); };
                 tile->onOpenNativeEditor = [this, trackId = t->itemID] (te::EditItemID id) { openEditor (trackId, id, true); };
+                tile->onReplace = [this, instrument] (te::EditItemID id)
+                {
+                    if (instrument)
+                    {
+                        if (onPickInstrument)
+                            onPickInstrument();
+                    }
+                    else
+                        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PluginsArea> (this), id] { if (safe) safe->showAddMenu (id); });
+                };
                 content_.addAndMakeVisible (tile);
             };
 
