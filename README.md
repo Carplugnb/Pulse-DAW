@@ -93,6 +93,7 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
   - mda(MIT): Ambience, Delay, Detune, RingMod, Stereo, Image, Dynamics, Limiter, Overdrive, Bandisto, Degrade,
     RezFilter, SubSynth, Dither
   - Dragonfly(GPLv3): Hall, Room, Plate, Early Reflections 리버브 (원래 프리셋 25·25·8·8개)
+  - Pulse Tune: 음정 보정 (x42 Fat1 / zita-AT1 의 Retuner, GPLv2+) · 키·스케일
   - NAM Amp(MIT, Neural Amp Modeler): 기타·베이스 앰프 캡처(.nam)와 캐비닛 IR(.wav), arm64 네이티브·지연 0
 - 화면 방향: 안드로이드는 가로 전용(양쪽 가로, `userLandscape`). 한 손으로 기기를 잡고(엄지 막대) 다른 손으로 작업하는 것을 기본으로 한다.
   폴더블 안쪽 화면(약 20:18)과 바깥 화면(약 21:9 가로)도 시험 화면에 넣었다.
@@ -223,6 +224,7 @@ third_party/obxf/           OB-Xf 소스와 쓰는 라이브러리 (바꾼 점�
 third_party/vital/          VitaRM(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/mda/            mda 악기·이펙트 (MIT, 원본 그대로 + pocketdaw/ 묶음 파일)
 third_party/dragonfly/      Dragonfly 리버브 DSP와 freeverb3 일부 (바꾼 점은 POCKETDAW_CHANGES.md)
+third_party/fat1/           x42 Fat1 의 Retuner·Resampler (GPLv2+, 바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/nam/            Neural Amp Modeler Core (MIT) + Eigen 3.4 헤더 (MPL2) + nlohmann json (MIT)
 bridge/                     브리지 규약(Protocol.h)과 호스트 프로그램 PocketDAWBridge
 tests/plugin/               브리지 검사용 VST3 신스 PDTestSynth

@@ -19,6 +19,7 @@
 #include "../ui/SampleBrowser.h"
 #include "../ui/Updater.h"
 #include "../ui/PianoRoll.h"
+#include "../plugins/tune/PulseTune.h"
 #include "../ui/Version.h"
 #include "../engine/Presets.h"
 #include "../ui/SystemInfo.h"
@@ -1605,6 +1606,61 @@ inline void selfTestEdits (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** Pulse Tune (음정 보정, x42 Fat1 / zita-AT1 기반): 455 Hz 사인을 반음 전부면 A#(466), C 장조면 A(440)로. PD_SELFTEST_ONLY=tune */
+inline void selfTestTune (test::Checker& check)
+{
+    const auto measure = [] (int root, int scale, float amount, double inputHz)
+    {
+        tune::PulseTuneProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        p.setKey (root, scale);
+        if (auto* a = dynamic_cast<juce::AudioParameterFloat*> (p.getParameters()[2]))
+            *a = amount;
+        juce::AudioBuffer<float> block (2, 512);
+        juce::MidiBuffer midi;
+        std::vector<float> out;
+        double phase = 0.0;
+        for (int b = 0; b < 48000 * 3 / 512; ++b)
+        {
+            for (int i = 0; i < 512; ++i)
+            {
+                const auto v = (float) (0.4 * std::sin (phase) + 0.15 * std::sin (2.0 * phase) + 0.08 * std::sin (3.0 * phase)); // 배음 조금 (목소리처럼)
+                phase += juce::MathConstants<double>::twoPi * inputHz / 48000.0;
+                block.setSample (0, i, v);
+                block.setSample (1, i, v);
+            }
+            p.processBlock (block, midi);
+            out.insert (out.end(), block.getReadPointer (0), block.getReadPointer (0) + 512);
+        }
+        // 마지막 1초: 올라가는 영점 사이 간격 (보간)
+        std::vector<double> crossings;
+        for (size_t i = out.size() - 48000; i + 1 < out.size(); ++i)
+            if (out[i] <= 0.0f && out[i + 1] > 0.0f)
+                crossings.push_back ((double) i + out[i] / (out[i] - out[i + 1]));
+        if (crossings.size() < 10)
+            return 0.0;
+        return 48000.0 * (double) (crossings.size() - 1) / (crossings.back() - crossings.front());
+    };
+    const auto chromatic = measure (0, 0, 1.0f, 455.0);
+    const auto major = measure (0, 1, 1.0f, 455.0);
+    const auto off = measure (0, 1, 0.0f, 455.0);
+    check (std::abs (chromatic - 466.16) < 3.0, "chromatic: 455 Hz is pulled to A# 466 Hz (" + juce::String (chromatic, 1) + ")");
+    check (std::abs (major - 440.0) < 3.0, "C major: 455 Hz is pulled to A 440 Hz (" + juce::String (major, 1) + ")");
+    check (std::abs (off - 455.0) < 3.0, "amount 0 leaves the pitch alone (" + juce::String (off, 1) + ")");
+
+    tune::PulseTuneProcessor p;
+    p.setKey (9, 2);
+    juce::MemoryBlock state;
+    p.getStateInformation (state);
+    tune::PulseTuneProcessor q;
+    q.setStateInformation (state.getData(), (int) state.getSize());
+    juce::MemoryBlock again;
+    q.getStateInformation (again);
+    check (state == again, "settings survive save and load");
+    check (findBuiltIn ("pulse-tune") != nullptr && ! findBuiltIn ("pulse-tune")->isInstrument, "Pulse Tune is listed as a built-in effect");
+}
+
 /** 표현 덧입히기: 재생하며 슬라이더로 쓴 CC 가 지나간 구간만 바꾸고, 되돌리기 한 번에 돌아온다. PD_SELFTEST_ONLY=expression */
 inline void selfTestExpression (test::Checker& check)
 {
@@ -1813,9 +1869,16 @@ inline int runSelfTest()
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "tune")
+    {
+        selfTestTune (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "edits")
     {
         selfTestEdits (check);
+    selfTestTune (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }

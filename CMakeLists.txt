@@ -84,6 +84,9 @@ target_sources(PocketDAW PRIVATE
     src/engine/Flashback.cpp
     src/tests/DeviceScenario.cpp
     src/plugins/BuiltIns.cpp
+    third_party/fat1/retuner.cc
+    third_party/fat1/resampler.cc
+    third_party/fat1/resampler-table.cc
     src/bridge/Bridge.cpp
     src/ui/ArrangeView.cpp
     src/ui/MainComponent.cpp

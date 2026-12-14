@@ -178,6 +178,7 @@ public:
             "Tracktion Engine (GPLv3), JUCE (AGPLv3)\n"
             "Dexed (GPLv3), OB-Xf (GPLv3, Surge Synth Team), VitaRM — Vital 소스 기반 포크 (GPLv3, Matt Tytel)\n"
             "mda 플러그인 (MIT, Paul Kellett · M.I. Hollemans), Dragonfly 리버브 (GPLv3, Michael Willis) + freeverb3 (GPLv2+)\n"
+            "Pulse Tune 음정 보정: x42 Fat1 (GPLv2+, Robin Gareus) · zita-AT1 (Fons Adriaensen)\n"
             "Neural Amp Modeler Core (MIT, Steven Atkinson) + Eigen (MPL-2.0) + nlohmann json (MIT)\n"
             "Pulse Orchestra 엔진 sfizz (BSD-2) + Abseil (Apache-2.0) · pugixml · dr_libs · stb_vorbis 등\n"
             "Airwindows 이펙트 (MIT, Chris Johnson), VST2 헤더 FST (GPLv3)\n"

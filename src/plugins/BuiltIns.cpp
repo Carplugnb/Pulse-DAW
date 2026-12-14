@@ -1,6 +1,7 @@
 #include "BuiltIns.h"
 #include "orchestra/OrchestraProcessor.h"
 #include "drums/PulseDrums.h"
+#include "tune/PulseTune.h"
 
 // 헤더를 섞지 않으려고 생성·연결 함수만 선언해서 쓴다.
 juce::AudioProcessor* JUCE_CALLTYPE pocketdaw_createDexed(); // third_party/dexed (GPLv3)
@@ -157,6 +158,19 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
             l.push_back (nam);
         }
         dragonfly ("dragonfly-early", "Dragonfly Early Reflections", "초기 반사음만 (공간 위치감) · 8가지", pocketdaw_create_dragonfly_early);
+        {
+            // 음정 보정: x42 Fat1 / zita-AT1 의 Retuner 를 옮겨 넣었다 (FFTW 대신 juce::dsp::FFT)
+            BuiltInPlugin tune;
+            tune.id = "pulse-tune";
+            tune.name = "Pulse Tune";
+            tune.description = juce::String::fromUTF8 ("음정 보정 · 키·스케일의 가장 가까운 음으로 (x42 Fat1 · zita-AT1 기반)");
+            tune.manufacturer = "Semanti Labs";
+            tune.licence = "GPLv2+";
+            tune.isInstrument = false;
+            tune.create = [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<tune::PulseTuneProcessor>()); };
+            tune.category = juce::String::fromUTF8 ("음정");
+            l.push_back (tune);
+        }
         return l;
     }();
     return list;

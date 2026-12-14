@@ -138,6 +138,12 @@ for f in sorted((root / "third_party" / "dragonfly" / "pocketdaw").glob("*.cpp")
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
 x += '    </GROUP>\n'
 
+# 음정 보정 Pulse Tune: x42 Fat1 / zita-AT1 의 Retuner (GPLv2+, FFTW 대신 juce::dsp::FFT)
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000A9}" name="fat1">\n'
+for f in sorted((root / "third_party" / "fat1").glob("*.cc")):
+    x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
+x += '    </GROUP>\n'
+
 # sfizz (BSD-2): 컴파일할 파일은 third_party/sfizz/pocketdaw/sources.txt 하나에 적는다 (CMakeLists.txt와 같은 목록)
 sfizz = root / "third_party" / "sfizz"
 x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000B1}" name="sfizz">\n'
