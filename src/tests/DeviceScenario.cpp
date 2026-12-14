@@ -186,7 +186,7 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
     if (number_ > 1)
         out_ = out_.getChildFile ("scenario-" + juce::String (number_));
     out_.deleteRecursively();
-    out_.createDirectories();
+    out_.createDirectory(); // 상위 폴더까지 만든다
     startedAt_ = juce::Time::currentTimeMillis();
     ui::MenuSpy::onShow = [this] (const juce::PopupMenu& m)
     {
