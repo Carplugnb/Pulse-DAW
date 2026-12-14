@@ -73,7 +73,16 @@ static bool makeSymlink (const juce::File& link, const juce::String& target)
             i += n - 1;
         }
     if (count > 0)
-        f.replaceWithData (data.getData(), data.getSize());
+    {
+       #if JUCE_WINDOWS
+        const auto wasExecutable = false;
+       #else
+        const auto wasExecutable = ::access (f.getFullPathName().toRawUTF8(), X_OK) == 0;
+       #endif
+        f.replaceWithData (data.getData(), data.getSize()); // 새 파일로 바뀌며 실행 권한이 빠진다
+        if (wasExecutable || f.getFileName() == "wineserver")
+            f.setExecutePermission (true);
+    }
     return count;
 }
 
@@ -212,6 +221,9 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
                 replaceBytesSameLength (f, "/tmp/.wine-%u", "./tmp/wine-%u");
         r.root.getChildFile (".tmp-patched").create();
     }
+    for (const auto& f : r.root.findChildFiles (juce::File::findFiles, true, "wineserver"))
+        if (! f.isSymbolicLink() && ::access (f.getFullPathName().toRawUTF8(), X_OK) != 0)
+            f.setExecutePermission (true);
    #endif
     if (isPrefixReady (r))
         return true;
