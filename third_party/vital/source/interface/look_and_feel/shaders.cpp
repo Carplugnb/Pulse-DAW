@@ -20,6 +20,10 @@
 
 #include "open_gl_component.h"
 #include "synth_constants.h"
+#include <regex>
+#if JUCE_ANDROID || defined(__ANDROID__)
+ #include <android/log.h>
+#endif
 
 #if JUCE_OPENGL_ES || OPENGL_ES
   #define HIGHP "highp"
@@ -254,7 +258,7 @@ namespace {
       "    " MEDIUMP " vec2 one_pole = stage0 * low_pass + stage1 * high_pass;\n"
       "    " MEDIUMP " vec2 high_pass2 = vec2(1.0, 0.0) - onePoleResponse(getCutoffRatio(position.x, stage3));\n"
       "    " MEDIUMP " vec2 filter_input = vec2(1.0 - 0.5 * abs(resonance), 0.0);\n"
-      "    " MEDIUMP " filter_input = complexMultiply(complexMultiply(filter_input, one_pole), high_pass2);\n"
+      "    filter_input = complexMultiply(complexMultiply(filter_input, one_pole), high_pass2);\n"
       "    " MEDIUMP " vec2 denominator = vec2(1.0, 0.0) - complexMultiply(complexMultiply(tick, one_pole), high_pass2);\n"
       "    " MEDIUMP " float round_value = complexMultiply(one_pole, high_pass2).x * abs(resonance);\n"
       "    " MEDIUMP " vec2 denominator_round = vec2(1.0 - round_value, 0.0);\n"
@@ -948,20 +952,42 @@ namespace {
       "    gl_Position.w = 1.0;\n"
       "}\n";
 
+  // Pulse: GLSL ES 3.00 은 내장 함수 이름(mix · distance)을 변수 이름으로 다시 쓰지 못한다 (Mali 같은 엄격한 드라이버는 컴파일 실패 →
+  // 유니폼이 없어 그리다가 죽는다). 변수로 쓰인 것만 pd_ 를 붙인다 (함수 호출 mix( 는 그대로). C++ 쪽은 OpenGlComponent::getUniform 이 맞춘다.
+  inline String renameBuiltinShadows(const String& code) {
+    std::string text = code.toStdString();
+    static const std::regex mixName("\\bmix\\b(?!\\s*\\()"), distanceName("\\bdistance\\b(?!\\s*\\()");
+    text = std::regex_replace(text, mixName, "pd_mix");
+    text = std::regex_replace(text, distanceName, "pd_distance");
+    return String(text);
+  }
+
+  // Pulse: GLSL ES 조각 셰이더에는 기본 float 정밀도가 없다. 정밀도를 안 적은 지역 변수가 있으면 엄격한 드라이버는 컴파일하지 않는다
+  inline String addFragmentPrecision(const String& code) {
+  #if OPENGL_ES || JUCE_OPENGL_ES
+    const int newline = code.indexOfChar('\n');
+    return code.substring(0, newline + 1)
+           + "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n"
+           + code.substring(newline + 1);
+  #else
+    return code;
+  #endif
+  }
+
   inline String translateFragmentShader(const String& code) {
   #if OPENGL_ES
-    return String("#version 300 es\n") + "out mediump vec4 fragColor;\n" +
-      code.replace("varying", "in").replace("texture2D", "texture").replace("gl_FragColor", "fragColor");
+    return addFragmentPrecision(String("#version 300 es\n") + "out mediump vec4 fragColor;\n" +
+      renameBuiltinShadows(code).replace("varying", "in").replace("texture2D", "texture").replace("gl_FragColor", "fragColor"));
   #else
-    return OpenGLHelpers::translateFragmentShaderToV3(code);
+    return addFragmentPrecision(OpenGLHelpers::translateFragmentShaderToV3(renameBuiltinShadows(code)));
   #endif
   }
 
   inline String translateVertexShader(const String& code) {
   #if OPENGL_ES
-    return String("#version 300 es\n") + code.replace("attribute", "in").replace("varying", "out");
+    return String("#version 300 es\n") + renameBuiltinShadows(code).replace("attribute", "in").replace("varying", "out");
   #else
-    return OpenGLHelpers::translateVertexShaderToV3(code);
+    return OpenGLHelpers::translateVertexShaderToV3(renameBuiltinShadows(code));
   #endif
   }
 } // namespace
@@ -1095,6 +1121,10 @@ bool Shaders::checkShaderCorrect(OpenGLExtensionFunctions& extensions, GLuint sh
   GLsizei info_length = 0;
   glGetShaderInfoLog(shader_id, sizeof(info), &info_length, info);
   DBG(String(info, (size_t)info_length));
+  // Pulse: 릴리스에서도 남긴다 (기기마다 다른 드라이버에서 무엇이 안 되는지 알 수 있게)
+#if JUCE_ANDROID || defined(__ANDROID__)
+  __android_log_print(ANDROID_LOG_ERROR, "PulseGL", "shader compile failed: %s", String(info, (size_t)info_length).toRawUTF8());
+#endif
   return false;
 }
 
@@ -1105,7 +1135,9 @@ GLuint Shaders::createVertexShader(OpenGLExtensionFunctions& extensions, VertexS
   glShaderSource(shader_id, 1, &code, nullptr);
   glCompileShader(shader_id);
 
-  VITAL_ASSERT(checkShaderCorrect(extensions, shader_id));
+  const bool compiled = checkShaderCorrect(extensions, shader_id);
+  VITAL_ASSERT(compiled);
+  juce::ignoreUnused(compiled);
   return shader_id;
 }
 
@@ -1116,7 +1148,9 @@ GLuint Shaders::createFragmentShader(OpenGLExtensionFunctions& extensions, Fragm
   glShaderSource(shader_id, 1, &code, nullptr);
   glCompileShader(shader_id);
 
-  VITAL_ASSERT(checkShaderCorrect(extensions, shader_id));
+  const bool compiled = checkShaderCorrect(extensions, shader_id);
+  VITAL_ASSERT(compiled);
+  juce::ignoreUnused(compiled);
   return shader_id;
 }
 
