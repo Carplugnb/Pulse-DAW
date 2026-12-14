@@ -1475,7 +1475,10 @@ std::unique_ptr<BridgedInstance> BridgedInstance::create (const Runtime& r, cons
         return {};
     }
 
-    return std::unique_ptr<BridgedInstance> (new BridgedInstance (std::move (process), bridgedDesc, info));
+    std::unique_ptr<BridgedInstance> inst (new BridgedInstance (std::move (process), bridgedDesc, info));
+    // Wine(+ Box64) 런타임: 한 블록 늦게 받아 쓴다 (에뮬레이션은 블록마다 걸리는 시간이 들쭉날쭉하다)
+    inst->setPipelined (r.windowsPaths && pipelineEmulated.load());
+    return inst;
 }
 
 BridgedInstance::BridgedInstance (std::unique_ptr<Process> p, const juce::PluginDescription& d, const juce::ValueTree& info)
@@ -1665,10 +1668,23 @@ void BridgedInstance::prepareToPlay (double sampleRate, int blockSize)
     juce::ValueTree q (pdbridge::msg::prepare);
     q.setProperty ("sampleRate", sampleRate, nullptr);
     q.setProperty ("blockSize", juce::jmin (blockSize, pdbridge::maxBlockSize), nullptr);
+    if (pipelined_)
+    {
+        q.setProperty ("relaxed", true, nullptr); // 호스트도 돌며 기다리지 않고 잠들어 기다린다
+        pipeLatency_ = juce::jlimit (32, pdbridge::maxBlockSize, blockSize);
+        pipeFifo_.setSize (juce::jmax (1, numOutputs_), pdbridge::maxBlockSize * 4);
+        pipeFifo_.clear();
+        pipeRead_ = 0;
+        pipeFill_ = pipeLatency_; // 처음엔 한 블록만큼 조용히 (그만큼이 지연)
+        pipePending_ = false;
+        pipeMidiCarry_.clear();
+    }
     const auto r = process_->request (q, 20000);
     if (r.isValid() && (bool) r["ok"])
     {
         auto latency = (int) r["latency"];
+        if (pipelined_)
+            latency += pipeLatency_;
         if (remote_ != nullptr)
         {
             // PC 브리지: 응답을 이만큼 늦게 쓴다. DAW가 지연을 맞춰 준다.
@@ -1707,6 +1723,22 @@ void BridgedInstance::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         return;
     }
 
+    if (pipelined_ && ! isNonRealtime() && total <= pdbridge::maxBlockSize)
+    {
+        processPipelined (buffer, midi);
+        return;
+    }
+    if (pipePending_)
+    {
+        // 실시간 → 내보내기로 바뀌었다: 보내 둔 블록의 답을 기다려 버린다 (공유 메모리를 덮어쓰지 않게)
+        auto* s = process_->shared();
+        const auto until = juce::Time::getMillisecondCounter() + 2000;
+        while (s->responseSeq.load (std::memory_order_acquire) != s->requestSeq.load (std::memory_order_relaxed)
+               && juce::Time::getMillisecondCounter() < until && isAlive())
+            std::this_thread::yield();
+        pipePending_ = false;
+    }
+
     juce::MidiBuffer out;
     for (int start = 0; start < total; start += pdbridge::maxBlockSize)
     {
@@ -1719,6 +1751,72 @@ void BridgedInstance::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     }
 
     midi.swapWith (out);
+}
+
+void BridgedInstance::processPipelined (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    auto* s = process_->shared();
+    const auto num = buffer.getNumSamples();
+    const auto cap = pipeFifo_.getNumSamples();
+    const auto outs = pipeFifo_.getNumChannels();
+
+    // 1. 앞 블록의 답이 왔으면 줄(FIFO)에 붙인다
+    if (pipePending_ && s->responseSeq.load (std::memory_order_acquire) == s->requestSeq.load (std::memory_order_relaxed))
+    {
+        const auto n = juce::jlimit (0, pdbridge::maxBlockSize, (int) s->numSamples);
+        if (pipeFill_ + n <= cap)
+        {
+            for (int c = 0; c < outs; ++c)
+                for (int i = 0; i < n; ++i)
+                    pipeFifo_.setSample (c, (pipeRead_ + pipeFill_ + i) % cap, (c < numOutputs_ && s->processed) ? s->audio[c][i] : 0.0f);
+            pipeFill_ += n;
+        }
+        for (int i = 0; i < juce::jmin (s->numMidiOut, pdbridge::maxMidiEvents); ++i)
+        {
+            const auto& e = s->midiOut[i];
+            if (e.size > 0 && e.size <= 3)
+                pipeMidiOut_.addEvent (e.data, e.size, 0);
+        }
+        pipePending_ = false;
+    }
+
+    // 2. 이번 블록을 보낸다 (호스트가 아직 앞 것을 하고 있으면 MIDI 만 다음에 같이 보낸다)
+    if (! pipePending_)
+    {
+        juce::MidiBuffer in;
+        for (const auto meta : pipeMidiCarry_)
+            in.addEvent (meta.getMessage(), 0);
+        pipeMidiCarry_.clear();
+        in.addEvents (midi, 0, num, 0);
+        fillRequest (*s, buffer, 0, num, in);
+        s->requestSeq.store (s->requestSeq.load (std::memory_order_relaxed) + 1, std::memory_order_release);
+        pipePending_ = true;
+    }
+    else
+    {
+        pipeMidiCarry_.addEvents (midi, 0, num, 0);
+        ++lateBlocks_;
+    }
+
+    // 3. 줄에서 이번 블록만큼 꺼낸다 (모자라면 그만큼 조용히)
+    const auto take = juce::jmin (num, pipeFill_);
+    for (int c = 0; c < buffer.getNumChannels(); ++c)
+    {
+        if (c >= outs)
+        {
+            buffer.clear (c, 0, num);
+            continue;
+        }
+        for (int i = 0; i < take; ++i)
+            buffer.setSample (c, i, pipeFifo_.getSample (c, (pipeRead_ + i) % cap));
+        if (take < num)
+            buffer.clear (c, take, num - take);
+    }
+    pipeRead_ = (pipeRead_ + take) % cap;
+    pipeFill_ -= take;
+
+    midi.clear();
+    midi.swapWith (pipeMidiOut_);
 }
 
 void BridgedInstance::fillRequest (pdbridge::SharedBlock& s, const juce::AudioBuffer<float>& buffer, int start, int num, const juce::MidiBuffer& in)

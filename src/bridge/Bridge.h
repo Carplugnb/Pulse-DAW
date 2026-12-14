@@ -135,6 +135,9 @@ bool isPrefixReady (const Runtime&);
     한 번에 하나만 돌고, 다른 쪽이 만드는 중이면 끝날 때까지 기다린다. log 에 출력 끝부분. */
 bool preparePrefix (const Runtime&, juce::String& log, int timeoutMs = 10 * 60 * 1000);
 
+/** Wine 런타임 플러그인을 한 블록 늦게 받아 쓸지 (기본 켬). 시험에서 끄고 바로 받는 길과 비교한다. */
+inline std::atomic<bool> pipelineEmulated { true };
+
 /** 엔진 목록에 있는 브리지 플러그인들. */
 juce::Array<juce::PluginDescription> knownBridgedPlugins (te::Engine&);
 
@@ -200,6 +203,19 @@ private:
     juce::String textFor (int index, float value);
     float valueFor (int index, const juce::String& text);
     bool processChunk (juce::AudioBuffer<float>&, int start, int num, const juce::MidiBuffer& in, juce::MidiBuffer& out);
+    /** 한 블록 늦게 (에뮬레이션 길): 이번 블록을 보내고, 앞 블록의 답을 내보낸다. 기다리지 않는다. */
+    void processPipelined (juce::AudioBuffer<float>&, juce::MidiBuffer& midi);
+public:
+    /** Wine · Box64 처럼 느린 길: 오디오 스레드가 답을 기다리며 돌지 않게 한 블록 늦게 받아 쓴다 (그만큼 지연으로 알린다). */
+    void setPipelined (bool on) { pipelined_ = on; }
+    bool isPipelined() const { return pipelined_; }
+private:
+    bool pipelined_ = false;
+    bool pipePending_ = false;
+    int pipeLatency_ = 0;
+    juce::AudioBuffer<float> pipeFifo_;
+    int pipeRead_ = 0, pipeFill_ = 0;
+    juce::MidiBuffer pipeMidiCarry_, pipeMidiOut_;
     void fillRequest (pdbridge::SharedBlock&, const juce::AudioBuffer<float>&, int start, int num, const juce::MidiBuffer& in);
     void processRemote (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     struct Remote;

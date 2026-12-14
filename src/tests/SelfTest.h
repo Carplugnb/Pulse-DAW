@@ -4102,6 +4102,41 @@ inline int runSelfTest()
                                "program change on the plug-in side comes back (Gain " + juce::String (gain->getCurrentValue(), 3) + ")");
                     }
 
+                    // 한 블록 늦게 받아 쓰기 (Wine · Box64 길): 오디오 스레드가 기다리지 않고, 지연으로 알리고, 소리는 그대로 나온다
+                    {
+                        inst->setPipelined (true);
+                        inst->setNonRealtime (false);
+                        const auto oldLatency = inst->getLatencySamples();
+                        inst->prepareToPlay (44100.0, 512);
+                        check (inst->getLatencySamples() == oldLatency + 512, "the one-block-late path reports one block of latency ("
+                                                                             + juce::String (inst->getLatencySamples()) + ")");
+                        juce::AudioBuffer<float> block (2, 512);
+                        float peak = 0.0f;
+                        double worstMs = 0.0;
+                        const auto lateBefore = inst->numLateBlocks();
+                        for (int b = 0; b < 60; ++b)
+                        {
+                            juce::MidiBuffer m;
+                            if (b == 0)
+                                m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 110), 10);
+                            if (b == 40)
+                                m.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+                            block.clear();
+                            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                            inst->processBlock (block, m);
+                            worstMs = juce::jmax (worstMs, juce::Time::getMillisecondCounterHiRes() - t0);
+                            if (b >= 1)
+                                peak = juce::jmax (peak, block.getMagnitude (0, 512));
+                            juce::Thread::sleep (11); // 블록 길이(11.6 ms)만큼 쉰다: 그동안 호스트가 처리한다
+                        }
+                        check (peak > 0.05f, "the one-block-late path plays the note (peak " + juce::String (peak, 3) + ")");
+                        check (worstMs < 2.0, "the audio thread never waits for the bridge (" + juce::String (worstMs, 2) + " ms worst)");
+                        check (inst->numLateBlocks() - lateBefore <= 2, "the bridge keeps up one block behind (" + juce::String (inst->numLateBlocks() - lateBefore) + " late)");
+                        inst->setNonRealtime (true);
+                        inst->setPipelined (false);
+                        inst->prepareToPlay (44100.0, 512);
+                    }
+
                     check (inst->showRemoteEditor(), "plug-in window opens in the bridge process");
                     check (inst->numLateBlocks() == 0, "offline render never waited too long ("
                                                        + juce::String (inst->numLateBlocks()) + " late blocks)");

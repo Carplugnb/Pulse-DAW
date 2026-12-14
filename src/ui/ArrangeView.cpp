@@ -2898,9 +2898,9 @@ void ArrangeView::showAddTrackMenu()
     // Pulse Band: 사람처럼 연주하는 드러머 · 베이스 · 건반 (코드 트랙을 따른다). 찾기 쉽게 맨 위 단계에 바로 둔다
     {
         const std::tuple<Session::PlayerKind, const char*, const char*> players[] = {
-            { Session::PlayerKind::drums, "Pulse Band 드러머 - 스타일 · 복잡도 · 필인으로 알아서 연주", "Band Drums" },
-            { Session::PlayerKind::bass, "Pulse Band 베이스 - 코드 트랙을 따라 연주", "Band Bass" },
-            { Session::PlayerKind::keys, "Pulse Band 건반 - 컴핑 · 패드 · 아르페지오", "Band Keys" } };
+            { Session::PlayerKind::drums, "Pulse Band 드러머 - 스타일 · 복잡도 · 필인으로 알아서 연주", "Drums" },
+            { Session::PlayerKind::bass, "Pulse Band 베이스 - 코드 트랙을 따라 연주", "Bass" },
+            { Session::PlayerKind::keys, "Pulse Band 건반 - 컴핑 · 패드 · 아르페지오", "Keys" } }; // 트랙 이름은 짧게 (좁은 트랙 머리에서 "Ban…"으로만 보였다. 리전 이름에 Band 가 남는다)
         for (const auto& [kind, label, trackName] : players)
             m.addItem (u8 (label), [this, kind = kind, trackName = trackName]
             {

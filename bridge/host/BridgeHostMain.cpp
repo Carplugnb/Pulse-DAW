@@ -299,6 +299,9 @@ private:
                 const ScopedLock sl (processLock);
                 prepare ((double) v["sampleRate"], (int) v["blockSize"]);
             }
+            // DAW 가 한 블록 늦게 받아 쓰면(에뮬레이션 길) 블록 사이에 돌며 기다릴 까닭이 없다: 잠들어 기다린다.
+            // Box64 · Wine 위에서 돌며 기다리면 큰 코어 하나를 계속 태워 기기가 뜨거워지고 앱이 느려졌다.
+            relaxedWait = (bool) v.getProperty ("relaxed", false);
             startAudio();
             reply.setProperty ("latency", plugin->getLatencySamples(), nullptr);
         }
@@ -597,6 +600,7 @@ private:
                 startThread (Priority::highest);
     }
 
+    std::atomic<bool> relaxedWait { false };
     void stopAudio() { stopThread (2000); }
 
     void run() override
@@ -613,6 +617,14 @@ private:
             {
                 s.hostHeartbeat.fetch_add (1, std::memory_order_relaxed);
                 // 바로 앞까지 블록이 오던 중이면 잠깐 돌며 기다리고, 오래 쉬면 CPU를 놓아준다.
+                if (relaxedWait)
+                {
+                    if (++idle < 50)
+                        cpuPause();
+                    else
+                        Thread::sleep (1);
+                    continue;
+                }
                 if (++idle < 2000)
                     cpuPause();
                 else if (idle < 20000)
