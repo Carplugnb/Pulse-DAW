@@ -181,8 +181,12 @@ void DeviceScenario::finishActivity()
 DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir, std::function<void()> onFinished)
     : session_ (s), main_ (m), out_ (std::move (outDir)), onFinished_ (std::move (onFinished))
 {
+    number_ = scenarioNumber();
+    // 시나리오 여럿을 한 번에 돌리면(Test Lab 2,3) 결과가 서로 지우지 않게 2번부터는 하위 폴더에
+    if (number_ > 1)
+        out_ = out_.getChildFile ("scenario-" + juce::String (number_));
     out_.deleteRecursively();
-    out_.createDirectory();
+    out_.createDirectories();
     startedAt_ = juce::Time::currentTimeMillis();
     ui::MenuSpy::onShow = [this] (const juce::PopupMenu& m)
     {
@@ -190,7 +194,6 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         lastMenu_ = m;
     };
     main_.firstUseNoticesEnabled_ = false;
-    number_ = scenarioNumber();
     if (number_ == 2)
         buildWine();
     else if (number_ == 3)
