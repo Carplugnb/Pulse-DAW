@@ -996,6 +996,24 @@ inline int runUiTest (const juce::File& outDir)
                    "the preset menu offers save, import and export (" + juce::String (items.size()) + " items)");
             pump (200);
         }
+        // 타일 머리의 ⋯ 단추: 바꾸기 · 옮기기 · 빼기가 바로 보인다
+        if (auto* first = plugins.tile (1))
+        {
+            check (first->moreButton().isVisible() && first->moreButton().getWidth() >= 34, "each effect tile shows a ⋯ button");
+            first->moreButton().triggerClick();
+            pump (100);
+            juce::StringArray items;
+            {
+                const auto menu = lastMenu();
+                for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+                    items.add (it.getItem().text);
+            }
+            check (items.joinIntoString ("|").contains (juce::String::fromUTF8 ("바꾸기")) && items.contains (juce::String::fromUTF8 ("빼기"))
+                       && items.contains (juce::String::fromUTF8 ("왼쪽으로 옮기기")),
+                   "the ⋯ menu offers replace, move and remove");
+            juce::PopupMenu::dismissAllActiveMenus();
+            pump (100);
+        }
         // 이펙트 바꾸기: 첫 이펙트(Reverb) 타일 → 바꾸기 → Delay → 같은 자리(첫째)에 Delay, 개수 그대로, 되돌리기 한 번
         if (auto* first = plugins.tile (1); first != nullptr && first->onReplace)
         {

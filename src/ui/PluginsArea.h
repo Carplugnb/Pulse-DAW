@@ -62,6 +62,11 @@ public:
 
         addAndMakeVisible (edit_);
         edit_.onClick = [this] { if (onOpenEditor) onOpenEditor (pluginId_); };
+
+        // 바꾸기 · 옮기기 · 빼기를 한곳에 (길게 누르지 않아도 보이게)
+        addAndMakeVisible (more_);
+        more_.setTitle (instrument_ ? juce::String::fromUTF8 ("악기 메뉴 - 바꾸기") : juce::String::fromUTF8 ("이펙트 메뉴 - 바꾸기 · 옮기기 · 빼기"));
+        more_.onClick = [this] { haptics::tick(); showTileMenu(); };
     }
 
     std::function<void()> onChanged;
@@ -69,6 +74,7 @@ public:
     std::function<void (te::EditItemID)> onReplace;
     std::function<void (te::EditItemID)> onOpenEditor, onOpenNativeEditor;
     juce::Button& programButton() { return program_; }
+    juce::Button& moreButton() { return more_; }
     juce::Button& nativeButton() { return native_; }
     te::EditItemID pluginId() const { return pluginId_; }
 
@@ -99,7 +105,7 @@ public:
 
         g.setColour (enabled ? theme::text : theme::textDim);
         g.setFont (theme::font (14.0f, true));
-        g.drawFittedText (name_, card.toNearestInt().withHeight ((int) headerHeight).reduced (10, 0).withTrimmedRight (40),
+        g.drawFittedText (name_, card.toNearestInt().withHeight ((int) headerHeight).reduced (10, 0).withTrimmedRight (82),
                           juce::Justification::centredLeft, 1, 0.7f);
         g.setColour (theme::textDim);
         g.setFont (theme::small (10.5f));
@@ -112,6 +118,7 @@ public:
     {
         auto card = getLocalBounds().reduced (2).withTrimmedRight (5).withTrimmedBottom (5);
         power_.setBounds (card.getRight() - 42, card.getY() + 4, 38, (int) headerHeight - 6);
+        more_.setBounds (power_.getX() - 40, card.getY() + 4, 38, (int) headerHeight - 6);
 
         auto body = card.withTrimmedTop ((int) headerHeight + 20).reduced (8, 4);
         auto footer = body.removeFromBottom (40);
@@ -305,6 +312,7 @@ public:
 private:
     juce::OwnedArray<ParamKnob> knobs_;
     IconButton power_ { "Bypass", icons::Kind::power, true };
+    IconButton more_ { "More", icons::Kind::more };
     IconButton left_ { "Move left", icons::Kind::left }, right_ { "Move right", icons::Kind::right },
                remove_ { "Remove", icons::Kind::close };
     juce::TextButton edit_ { juce::String::fromUTF8 ("편집") };
