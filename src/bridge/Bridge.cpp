@@ -55,6 +55,28 @@ static bool makeSymlink (const juce::File& link, const juce::String& target)
    #endif
 }
 
+/** 파일 안의 바이트열을 같은 길이의 다른 바이트열로 모두 바꾼다 (바이너리에 박힌 경로 고치기). 바꾼 수. */
+[[maybe_unused]] static int replaceBytesSameLength (const juce::File& f, const char* from, const char* to)
+{
+    const auto n = std::strlen (from);
+    jassert (n == std::strlen (to));
+    juce::MemoryBlock data;
+    if (n == 0 || ! f.loadFileAsData (data))
+        return 0;
+    auto* bytes = static_cast<char*> (data.getData());
+    int count = 0;
+    for (size_t i = 0; i + n <= data.getSize(); ++i)
+        if (std::memcmp (bytes + i, from, n) == 0)
+        {
+            std::memcpy (bytes + i, to, n);
+            ++count;
+            i += n - 1;
+        }
+    if (count > 0)
+        f.replaceWithData (data.getData(), data.getSize());
+    return count;
+}
+
 namespace
 {
     /** Wine 런타임을 띄우기 전 준비 (box64 + Wine 검증에서 찾은 것):
@@ -179,6 +201,18 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
 {
     static std::mutex m; // 두 곳(검사 · 플러그인 띄우기)이 동시에 wineboot 를 돌리면 접두가 깨진다
     const std::lock_guard<std::mutex> lock (m);
+    // wineserver 소켓 폴더의 부모 (안드로이드: 설치할 때 "/tmp/.wine-%u" 를 "./tmp/wine-%u" 로 바꿨다)
+    r.winePrefix().getChildFile ("tmp").createDirectory();
+   #if JUCE_ANDROID
+    // 예전에 설치한 묶음도 고친다 (한 번 바꾸면 다시 찾지 않는다)
+    if (r.root != juce::File() && ! r.root.getChildFile (".tmp-patched").exists())
+    {
+        for (const auto& f : r.root.findChildFiles (juce::File::findFiles, true, "wineserver;ntdll.so"))
+            if (! f.isSymbolicLink())
+                replaceBytesSameLength (f, "/tmp/.wine-%u", "./tmp/wine-%u");
+        r.root.getChildFile (".tmp-patched").create();
+    }
+   #endif
     if (isPrefixReady (r))
         return true;
 
@@ -648,6 +682,15 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
         if (elf || f.getParentDirectory().getFileName() == "bin" || f.hasFileExtension ("exe;so") || f.getFileName().contains (".so."))
             f.setExecutePermission (true);
     }
+
+   #if JUCE_ANDROID
+    // 안드로이드에는 /tmp 가 없다: Wine 은 서버 소켓 폴더를 "/tmp/.wine-<uid>" 로 박아 두어 wineserver 가
+    // "mkdir /tmp/.wine-…: No such file" 로 멈췄다. 같은 길이의 상대 경로 "./tmp/wine-<uid>" 로 바꾼다
+    // (wineserver 와 ntdll 모두 그 경로를 만들 때 WINEPREFIX 폴더 안에 있으므로 접두/tmp/wine-<uid> 가 된다).
+    for (const auto& f : unpacked.findChildFiles (juce::File::findFiles, true, "wineserver;ntdll.so"))
+        if (! f.isSymbolicLink())
+            replaceBytesSameLength (f, "/tmp/.wine-%u", "./tmp/wine-%u");
+   #endif
 
     target.deleteRecursively();
     if (! unpacked.moveFileTo (target))
