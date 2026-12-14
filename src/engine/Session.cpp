@@ -1717,7 +1717,7 @@ std::vector<Session::AutoPoint> Session::automationFor (te::AutomatableParameter
         auto& curve = p->getCurve();
         for (int i = 0; i < curve.getNumPoints(); ++i)
             out.push_back ({ te::toBeats (curve.getPointPosition (i), edit_->tempoSequence).inBeats(),
-                             p->valueRange.convertTo0to1 (curve.getPointValue (i)) });
+                             p->valueRange.convertTo0to1 (curve.getPointValue (i)), curve.getPointCurve (i) });
     }
     return out;
 }
@@ -1786,6 +1786,122 @@ void Session::clearAutomationFor (te::AutomatableParameter* p)
     p->getCurve().clear (&undoManager());
     p->updateStream();
     edit_->markAsChanged();
+}
+
+void Session::writeAutomationRangeFor (te::AutomatableParameter* p, double from, double to, const std::vector<AutoPoint>& points, bool startTransaction)
+{
+    if (p == nullptr)
+        return;
+    if (startTransaction)
+        newTransaction ("Draw automation");
+    auto& curve = p->getCurve();
+    auto* um = &undoManager();
+    if (from > to)
+        std::swap (from, to);
+    if (curve.getNumPoints() == 0 && from > 1.0e-6)
+        curve.addPoint (te::EditPosition (te::BeatPosition::fromBeats (0.0)), p->getCurrentValue(), 0.0f, um);
+    for (int i = curve.getNumPoints(); --i >= 0;)
+    {
+        const auto b = te::toBeats (curve.getPointPosition (i), edit_->tempoSequence).inBeats();
+        if (b >= from - 1.0e-6 && b <= to + 1.0e-6)
+            curve.removePoint (i, um);
+    }
+    for (const auto& pt : points)
+        curve.addPoint (te::EditPosition (te::BeatPosition::fromBeats (juce::jmax (0.0, pt.beat))),
+                        p->valueRange.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, pt.value)), pt.curve, um);
+    p->updateStream();
+    edit_->markAsChanged();
+}
+
+void Session::setAutomationCurveFor (te::AutomatableParameter* p, int index, float c, bool startTransaction)
+{
+    if (p == nullptr || ! juce::isPositiveAndBelow (index, p->getCurve().getNumPoints()))
+        return;
+    if (startTransaction)
+        newTransaction ("Bend automation");
+    p->getCurve().setCurveValue (index, juce::jlimit (-1.0f, 1.0f, c), &undoManager());
+    p->updateStream();
+    edit_->markAsChanged();
+}
+
+std::vector<int> Session::moveAutomationPointsFor (te::AutomatableParameter* p, const std::vector<int>& indices, double dBeats, float dValue, bool startTransaction)
+{
+    if (p == nullptr || indices.empty())
+        return indices;
+    if (startTransaction)
+        newTransaction ("Move automation points");
+    auto points = automationFor (p);
+    std::vector<AutoPoint> moved;
+    std::vector<bool> chosen (points.size(), false);
+    for (auto i : indices)
+        if (juce::isPositiveAndBelow (i, (int) points.size()))
+            chosen[(size_t) i] = true;
+    double lo = 1.0e12, hi = -1.0;
+    for (size_t i = 0; i < points.size(); ++i)
+        if (chosen[i])
+        {
+            lo = std::min (lo, points[i].beat);
+            hi = std::max (hi, points[i].beat);
+            auto q = points[i];
+            q.beat = juce::jmax (0.0, q.beat + dBeats);
+            q.value = juce::jlimit (0.0f, 1.0f, q.value + dValue);
+            moved.push_back (q);
+        }
+    // 옮긴 점들이 지나가는 자리의 다른 점은 비킨다 (겹쳐 순서가 꼬이지 않게)
+    const auto newLo = juce::jmax (0.0, lo + dBeats), newHi = juce::jmax (0.0, hi + dBeats);
+    auto& curve = p->getCurve();
+    auto* um = &undoManager();
+    for (int i = curve.getNumPoints(); --i >= 0;)
+    {
+        const auto b = te::toBeats (curve.getPointPosition (i), edit_->tempoSequence).inBeats();
+        if (chosen[(size_t) i] || (b >= newLo - 1.0e-6 && b <= newHi + 1.0e-6 && ! (b >= lo - 1.0e-6 && b <= hi + 1.0e-6)))
+            curve.removePoint (i, um);
+    }
+    std::vector<int> result;
+    for (const auto& q : moved)
+        curve.addPoint (te::EditPosition (te::BeatPosition::fromBeats (q.beat)), p->valueRange.convertFrom0to1 (q.value), q.curve, um);
+    // 새 번호 찾기
+    const auto now = automationFor (p);
+    for (const auto& q : moved)
+        for (int i = 0; i < (int) now.size(); ++i)
+            if (std::abs (now[(size_t) i].beat - q.beat) < 1.0e-6 && std::abs (now[(size_t) i].value - q.value) < 1.0e-4f)
+            {
+                result.push_back (i);
+                break;
+            }
+    p->updateStream();
+    edit_->markAsChanged();
+    return result;
+}
+
+void Session::removeAutomationPointsFor (te::AutomatableParameter* p, std::vector<int> indices)
+{
+    if (p == nullptr || indices.empty())
+        return;
+    newTransaction ("Remove automation points");
+    std::sort (indices.rbegin(), indices.rend());
+    for (auto i : indices)
+        if (juce::isPositiveAndBelow (i, p->getCurve().getNumPoints()))
+            p->getCurve().removePoint (i, &undoManager());
+    p->updateStream();
+    edit_->markAsChanged();
+}
+
+void Session::makeAutomationSteppedFor (te::AutomatableParameter* p, double from, double to)
+{
+    if (p == nullptr)
+        return;
+    const auto points = automationFor (p);
+    std::vector<AutoPoint> out;
+    for (size_t i = 0; i < points.size(); ++i)
+    {
+        if (points[i].beat < from - 1.0e-6 || points[i].beat > to + 1.0e-6)
+            continue;
+        if (i > 0 && points[i].beat - points[i - 1].beat > 2.0e-3 && std::abs (points[i].value - points[i - 1].value) > 1.0e-4f)
+            out.push_back ({ points[i].beat - 1.0e-3, points[i - 1].value, 0.0f });
+        out.push_back ({ points[i].beat, points[i].value, 0.0f });
+    }
+    writeAutomationRangeFor (p, from, to, out, true);
 }
 
 float Session::automationValueAtFor (te::AutomatableParameter* p, double beat) const
@@ -3644,7 +3760,7 @@ void Session::recordEventAt (double timeMs, int pitch, int velocity, bool noteOn
             // 끔인데 켬이 버려졌으면 같이 버린다
             bool held = false;
             for (auto it = recEvents_.rbegin(); it != recEvents_.rend(); ++it)
-                if (it->pitch == pitch)
+                if (it->pitch == pitch && it->controller < 0)
                 {
                     held = it->on && it->velocity > 0;
                     break;
@@ -3690,6 +3806,8 @@ std::vector<Session::RecordedNote> Session::recordedSoFar() const
 
     for (const auto& e : events)
     {
+        if (e.controller >= 0)
+            continue;
         if (e.on && e.velocity > 0)
         {
             if (auto it = held.find (e.pitch); it != held.end())
@@ -4226,6 +4344,7 @@ te::MidiClip* Session::stopRecording()
         return nullptr;
 
     const auto notes = recordedSoFar();
+    const auto controllers = recordedControllersSoFar();
     const auto punched = recPunch_;
     const auto endBeat = punched ? juce::jmin (recordingNowBeat(), recPunchOutBeat_) : recordingNowBeat();
     const auto unwrappedEnd = unwrappedBeatAtTime (juce::Time::getMillisecondCounterHiRes());
@@ -4273,6 +4392,42 @@ te::MidiClip* Session::stopRecording()
         }
         to = juce::jmax (to, bars.barStart (bars.barAt (from) + 1));
 
+        // 병합 녹음: 녹음한 구간과 겹치는 MIDI 리전이 있으면 새 리전 대신 그 리전에 합친다 (끝이 모자라면 늘린다)
+        te::MidiClip* mergeInto = nullptr;
+        if (midiMerge_)
+        {
+            const auto firstNote = notes.front().startBeat;
+            for (auto* c : track->getClips())
+                if (auto* m = dynamic_cast<te::MidiClip*> (c); m != nullptr && c->getClipSlot() == nullptr && ! isSessionPlayer (*c))
+                {
+                    const auto s0 = clipStartBeat (*m), s1 = s0 + clipLengthBeats (*m);
+                    if (firstNote >= s0 - 1.0e-6 && firstNote < s1)
+                        mergeInto = m;
+                }
+        }
+        if (mergeInto != nullptr)
+        {
+            batch ("Record", [&]
+            {
+                const auto start = clipStartBeat (*mergeInto);
+                auto end = start + clipLengthBeats (*mergeInto);
+                for (const auto& n : notes)
+                    end = juce::jmax (end, bars.ceilToBar (n.startBeat + n.lengthBeats));
+                if (end > start + clipLengthBeats (*mergeInto) + 1.0e-6)
+                    mergeInto->setEnd (te::TimePosition::fromSeconds (beatsToSeconds (end)), true);
+                auto& seq = mergeInto->getSequence();
+                const auto offset = mergeInto->getOffsetInBeats().inBeats();
+                for (const auto& n : notes)
+                    if (n.startBeat >= start)
+                        seq.addNote (n.pitch, beatPos (n.startBeat - start + offset), beatLen (n.lengthBeats), n.velocity, 0, &undoManager());
+                for (const auto& cc : controllers)
+                    if (cc.beat >= start && cc.beat < end)
+                        seq.addControllerEvent (beatPos (cc.beat - start + offset), cc.type,
+                                                cc.type == te::MidiControllerEvent::pitchWheelType ? cc.value : (cc.value << 7), &undoManager());
+                clip = mergeInto;
+            });
+        }
+        else
         batch ("Record", [&]
         {
             const te::TimeRange range (te::TimePosition::fromSeconds (beatsToSeconds (from)), te::TimePosition::fromSeconds (beatsToSeconds (to)));
@@ -4284,6 +4439,10 @@ te::MidiClip* Session::stopRecording()
                 if (n.startBeat >= from && n.startBeat < to)
                     seq.addNote (n.pitch, beatPos (n.startBeat - from), beatLen (juce::jmin (n.lengthBeats, to - n.startBeat)),
                                  n.velocity, 0, &undoManager());
+            for (const auto& cc : controllers)
+                if (cc.beat >= from && cc.beat < to)
+                    seq.addControllerEvent (beatPos (cc.beat - from), cc.type,
+                                            cc.type == te::MidiControllerEvent::pitchWheelType ? cc.value : (cc.value << 7), &undoManager());
             clip = c.get();
         });
     }
@@ -4294,6 +4453,42 @@ te::MidiClip* Session::stopRecording()
         for (auto* l : listeners_.getListeners()) l->selectionChanged();
 
     return clip;
+}
+
+void Session::previewController (int type, int value)
+{
+    const auto bend = type == te::MidiControllerEvent::pitchWheelType;
+    value = juce::jlimit (0, bend ? 16383 : 127, value);
+    {
+        const juce::ScopedLock sl (recLock_);
+        if (recording_ && ! recAudio_)
+        {
+            const auto now = juce::Time::getMillisecondCounterHiRes();
+            if (now >= recStartMs_ && ! (recPunch_ && now >= recPunchOutMs_))
+                recEvents_.push_back ({ now, value, 0, true, type });
+        }
+    }
+    if (auto* t = selectedTrack())
+        t->injectLiveMidiMessage (bend ? juce::MidiMessage::pitchWheel (1, value) : juce::MidiMessage::controllerEvent (1, type, value), previewSource_);
+}
+
+std::vector<Session::RecordedController> Session::recordedControllersSoFar() const
+{
+    std::vector<RecEvent> events;
+    {
+        const juce::ScopedLock sl (recLock_);
+        events = recEvents_;
+    }
+    std::vector<RecordedController> out;
+    for (const auto& e : events)
+        if (e.controller >= 0)
+        {
+            const auto beat = beatAtTime (e.timeMs);
+            if (recLoop_ && beat >= recLoopEnd_)
+                continue;
+            out.push_back ({ beat, e.controller, e.pitch });
+        }
+    return out;
 }
 
 void Session::previewNoteOn (int pitch, int velocity)

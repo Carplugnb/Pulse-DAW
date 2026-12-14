@@ -1570,6 +1570,44 @@ inline void selfTestRegionParams (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 오토메이션 그리기 도구: 붓(구간 바꾸기) · 곡선 · 여러 점 옮기기 · 지우기 · 계단. PD_SELFTEST_ONLY=autodraw */
+inline void selfTestAutomationDraw (test::Checker& check)
+{
+    const auto folder = test::freshFolder ("autodraw");
+    Session session (folder, false);
+    session.newProject (false);
+    auto* t = session.addInstrumentTrack (InstrumentPreset::pad, "Pad");
+    auto* p = session.volumeOrPanParam (*t, Session::AutoParam::volume);
+    session.addAutomationPointFor (p, 0.0, 0.5f);
+    session.addAutomationPointFor (p, 8.0, 0.5f);
+    std::vector<Session::AutoPoint> brush;
+    for (int i = 0; i <= 8; ++i)
+        brush.push_back ({ 2.0 + 0.25 * i, (float) i / 8.0f, 0.0f });
+    session.writeAutomationRangeFor (p, 2.0, 4.0, brush, true);
+    auto pts = session.automationFor (p);
+    check (pts.size() == 11 && std::abs (session.automationValueAtFor (p, 3.0) - 0.5f) < 0.02f && session.automationValueAtFor (p, 4.0) > 0.95f,
+           "the brush replaces the range with its stroke (" + juce::String ((int) pts.size()) + " points)");
+    session.undo();
+    check (session.automationFor (p).size() == 2, "one undo takes the stroke back");
+
+    session.setAutomationCurveFor (p, 0, 0.8f, true);
+    check (std::abs (session.automationFor (p)[0].curve - 0.8f) < 1.0e-3f, "a segment can be bent");
+    session.addAutomationPointFor (p, 4.0, 1.0f);
+    pts = session.automationFor (p); // 0, 4, 8
+    const auto moved = session.moveAutomationPointsFor (p, { 1, 2 }, 1.0, -0.25f, true);
+    pts = session.automationFor (p);
+    check (moved.size() == 2 && pts.size() == 3 && std::abs (pts[1].beat - 5.0) < 1.0e-6 && std::abs (pts[1].value - 0.75f) < 0.01f
+               && std::abs (pts[2].beat - 9.0) < 1.0e-6,
+           "chosen points move together (" + juce::String (pts[1].beat, 2) + ", " + juce::String (pts[2].beat, 2) + ")");
+    session.makeAutomationSteppedFor (p, 0.0, 9.0);
+    pts = session.automationFor (p);
+    check (pts.size() == 5 && std::abs (session.automationValueAtFor (p, 4.9) - pts[0].value) < 0.02f,
+           "stepped holds the previous value right up to each point (" + juce::String ((int) pts.size()) + " points)");
+    session.removeAutomationPointsFor (p, { 1, 2 });
+    check (session.automationFor (p).size() == 3, "chosen points can be deleted together");
+    folder.deleteRecursively();
+}
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
@@ -1583,9 +1621,16 @@ inline int runSelfTest()
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "autodraw")
+    {
+        selfTestAutomationDraw (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "regionparams")
     {
         selfTestRegionParams (check);
+    selfTestAutomationDraw (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -4117,7 +4162,9 @@ inline int runSelfTest()
             session.recordEventAt (t0 + 1000.0, 64, 80, true);
             session.recordEventAt (t0 + 1250.0, 64, 0, false);
             session.recordEventAt (t0 + 1400.0, 67, 90, true); // 안 뗀 노트 (7.8박)
-            check (session.recordedSoFar().size() == 3, "notes show while recording");
+            session.previewController (1, 90);  // Play Panel 모드휠
+            session.previewController (te::MidiControllerEvent::pitchWheelType, 12000); // 피치벤드
+            check (session.recordedSoFar().size() == 3 && session.recordedControllersSoFar().size() == 2, "notes and controllers show while recording");
             auto* clip = session.stopRecording();
             session.stopAndRewind();
             check (! session.isRecording() && clip != nullptr && clip->getTrack() == track && track->getClips().size() == clipsBefore + 1,
@@ -4134,8 +4181,40 @@ inline int runSelfTest()
                            && note (1)->getNoteNumber() == 64 && std::abs (note (1)->getStartBeat().inBeats() - 3.0) < 0.02
                            && std::abs (note (1)->getLengthBeats().inBeats() - 0.5) < 0.02,
                        "recorded notes keep their timing, length and velocity");
+                int mod = -1, bend = -1;
+                for (auto* e : seq.getControllerEvents())
+                {
+                    if (e->getType() == 1)
+                        mod = e->getControllerValue() >> 7;
+                    if (e->getType() == te::MidiControllerEvent::pitchWheelType)
+                        bend = e->getControllerValue();
+                }
+                check (mod == 90 && bend == 12000, "played mod wheel and pitch bend are recorded too (" + juce::String (mod) + ", " + juce::String (bend) + ")");
                 um.undo();
                 check (track->getClips().size() == clipsBefore, "one undo removes the whole recording");
+            }
+
+            // 병합 녹음: 켜면 이미 있는 리전 위에 녹음한 음이 그 리전에 더해진다
+            {
+                auto* base = session.createClip (*track, 8.0, 4.0);
+                base->getSequence().addNote (48, te::BeatPosition::fromBeats (0.0), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+                const auto clips0 = track->getClips().size();
+                session.setMidiMergeRecording (true);
+                session.select (track, nullptr);
+                session.seek (9.0);
+                session.startRecording();
+                const auto tm = juce::Time::getMillisecondCounterHiRes();
+                session.recordEventAt (tm, 72, 90, true);
+                session.recordEventAt (tm + 250.0, 72, 0, false);
+                auto* merged = session.stopRecording();
+                session.stopAndRewind();
+                session.setMidiMergeRecording (false);
+                check (merged == base && track->getClips().size() == clips0 && base->getSequence().getNumNotes() == 2,
+                       "merge recording adds the notes to the region already there (" + juce::String (base->getSequence().getNumNotes()) + " notes, "
+                           + juce::String (track->getClips().size() - clips0) + " new regions)");
+                um.undo();
+                check (base->getSequence().getNumNotes() == 1, "one undo takes the merged notes back");
+                base->removeFromParent();
             }
 
             // 루프 녹음: 루프 끝을 넘어간 노트는 루프 처음으로 접혀 한 클립에 겹쳐 쌓인다

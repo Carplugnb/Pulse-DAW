@@ -2987,6 +2987,36 @@ inline int runUiTest (const juce::File& outDir)
             check (kp.arpNotesPlayed() == after, "lifting the finger stops it");
             kp.setArpeggio (false);
         }
+        // 사이드 컨트롤: 노트 리피트 · 세기 고정 · 서스테인 · 벤드 · 모드
+        {
+            check (visibleIn (kp.bendStrip()) && visibleIn (kp.modStrip()) && visibleIn (kp.sustainButton()) && visibleIn (kp.repeatButton())
+                       && visibleIn (kp.velocityButton()),
+                   "the play panel shows bend, mod, sustain, repeat and velocity side controls");
+            std::vector<int> played;
+            auto oldOn = chords.onNoteOn;
+            chords.onNoteOn = [&] (int, int v) { played.push_back (v); };
+            kp.setVelocityMode (2);
+            check (kp.velocityButton().getButtonText().contains ("100"), "velocity can be fixed (" + kp.velocityButton().getButtonText() + ")");
+            kp.setRepeat (true);
+            const auto before = kp.repeatsPlayed();
+            chords.onNoteOn = oldOn;
+            chords.press (0, chords.zoneBounds (0, 1).getCentre());
+            const auto first = kp.repeatsPlayed() - before;
+            kp.repeatAdvanceForTesting();
+            check (first == 3 && kp.repeatsPlayed() - before == 6, "note repeat retriggers every held note (" + juce::String (first) + ", "
+                                                                     + juce::String (kp.repeatsPlayed() - before) + ")");
+            chords.release (0);
+            kp.setRepeat (false);
+            kp.setVelocityMode (0);
+            kp.bendStrip().setValue (0.9f, true);
+            kp.modStrip().setValue (0.4f, true);
+            kp.setSustain (true);
+            check (kp.sustainOn() && kp.bendStrip().value() > 0.8f && kp.modStrip().value() > 0.3f, "sustain, bend and mod send their controllers");
+            kp.setSustain (false);
+            kp.bendStrip().setValue (0.5f, true);
+            kp.modStrip().setValue (0.0f, true);
+            snapshot ("62-play-panel-side");
+        }
         kp.modeButton().triggerClick();
         pump (60);
         check (! kp.padsShown() && ! pads.isVisible() && ! chords.isVisible() && kp.surface() == KeyboardPanel::Surface::keys, "and the next press goes back to keys");

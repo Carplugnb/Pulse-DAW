@@ -7,6 +7,7 @@
 #include "../input/PointerInput.h"
 #include "Icons.h"
 #include "TouchMargin.h"
+#include "Components.h"
 #include <set>
 
 namespace pd
@@ -180,7 +181,13 @@ public:
     Session::AutoParam automationParam() const { return autoParam_; }
     /** 오토메이션 점의 화면 자리 (시험용). */
     juce::Point<float> automationPointPosition (int trackIndex, int pointIndex) const;
-    void setMode (Mode m) { mode_ = m; repaint(); }
+    void setMode (Mode m) { mode_ = m; updateAutoTools(); repaint(); }
+    /** 오토메이션 그리기 도구: 점 · 붓 · 곡선 (+ 붓을 계단으로). */
+    enum class AutoTool { point, brush, curve };
+    void setAutoTool (AutoTool t) { autoTool_ = t; autoTools_.setSelected ((int) t); }
+    AutoTool autoTool() const { return autoTool_; }
+    void setAutoStepped (bool on) { autoStepped_.setToggleState (on, juce::dontSendNotification); }
+    const std::set<int>& autoSelectionForTest() const { return autoSelection_; }
     Mode mode() const { return mode_; }
     void setSelectModifier (bool on) { selectMod_ = on; }
     void setCopyModifier (bool on) { copyMod_ = on; }
@@ -271,7 +278,7 @@ public:
     void paintOverChildren (juce::Graphics&) override;
 
 private:
-    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan, autoPoint, autoPending, fadeIn, fadeOut, chord };
+    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan, autoPoint, autoPending, autoBrush, autoCurve, fadeIn, fadeOut, chord };
 
     struct Hit
     {
@@ -334,6 +341,15 @@ private:
     std::map<te::EditItemID, te::AutomatableParameter::Ptr> autoTargets_;
     te::EditItemID autoTrackId_;
     int autoIndex_ = -1;
+    AutoTool autoTool_ = AutoTool::point;
+    ui::Segmented autoTools_ { juce::StringArray { juce::String::fromUTF8 ("점"), juce::String::fromUTF8 ("붓"), juce::String::fromUTF8 ("곡선") } };
+    juce::TextButton autoStepped_ { juce::String::fromUTF8 ("계단") };
+    std::vector<Session::AutoPoint> brushPoints_;
+    std::set<int> autoSelection_;
+    float curveStart_ = 0.0f;
+    juce::Point<float> autoDownPos_;
+    void updateAutoTools();
+    void finishBrush();
     bool autoMovedOnce_ = false;
     juce::String autoReadout_;
     juce::Point<float> autoReadoutAt_;

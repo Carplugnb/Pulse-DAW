@@ -409,7 +409,7 @@ public:
 
     // ---- 오토메이션 (트랙 음량·팬이 곡을 따라 움직이게) ----
     enum class AutoParam { volume, pan };
-    struct AutoPoint { double beat = 0.0; float value = 0.0f; }; // value 는 0..1 (음량: 페이더 위치, 팬: 0 왼쪽 · 0.5 가운데 · 1 오른쪽)
+    struct AutoPoint { double beat = 0.0; float value = 0.0f; float curve = 0.0f; }; // value 는 0..1 (음량: 페이더 위치, 팬: 0 왼쪽 · 0.5 가운데 · 1 오른쪽), curve = 다음 점까지 휘는 정도 -1..1
     std::vector<AutoPoint> automation (te::AudioTrack&, AutoParam) const;
     /** 점을 넣고 그 번호를 돌려준다. 첫 점을 넣을 때는 지금 값으로 시작한다 (넣자마자 소리가 튀지 않게). */
     int addAutomationPoint (te::AudioTrack&, AutoParam, double beat, float value01, bool startTransaction = true);
@@ -431,6 +431,15 @@ public:
     int moveAutomationPointFor (te::AutomatableParameter*, int index, double beat, float value01, bool startTransaction);
     void removeAutomationPointFor (te::AutomatableParameter*, int index);
     void clearAutomationFor (te::AutomatableParameter*);
+    /** 붓으로 그리기: from..to 의 점을 지우고 points 로 바꾼다 (되돌리기 한 번은 startTransaction 으로 연다). */
+    void writeAutomationRangeFor (te::AutomatableParameter*, double from, double to, const std::vector<AutoPoint>& points, bool startTransaction);
+    /** index 점에서 다음 점까지 선을 휜다 (-1..1, 0 = 곧게). */
+    void setAutomationCurveFor (te::AutomatableParameter*, int index, float curve, bool startTransaction);
+    /** 여러 점을 함께 옮기거나 지운다 (고른 점). 옮긴 뒤의 번호들을 돌려준다. */
+    std::vector<int> moveAutomationPointsFor (te::AutomatableParameter*, const std::vector<int>& indices, double deltaBeats, float deltaValue, bool startTransaction);
+    void removeAutomationPointsFor (te::AutomatableParameter*, std::vector<int> indices);
+    /** 고른 점들 사이를 계단으로 (각 점 바로 앞에 앞 값을 하나 더 놓는다). */
+    void makeAutomationSteppedFor (te::AutomatableParameter*, double from, double to);
     float automationValueAtFor (te::AutomatableParameter*, double beat) const;
     juce::String automationTextFor (te::AutomatableParameter*, float value01) const;
 
@@ -855,6 +864,16 @@ public:
     int endExpressionWrite (double endBeat = -1.0);
     bool isWritingExpression() const;
 
+    /** MIDI 를 이미 있는 리전 위에 녹음할 때: true = 그 리전에 합친다 (병합 녹음), false = 새 리전(테이크). */
+    void setMidiMergeRecording (bool m) { midiMerge_ = m; }
+    bool midiMergeRecording() const { return midiMerge_; }
+
+    /** 손가락 연주의 컨트롤러 (Play Panel 피치벤드 · 모드휠 · 서스테인): 고른 트랙에 바로 보내고, 녹음 중이면 함께 기록한다.
+        type = CC 번호 (값 0..127) 또는 te::MidiControllerEvent::pitchWheelType (값 0..16383). */
+    void previewController (int type, int value);
+    struct RecordedController { double beat; int type, value; };
+    std::vector<RecordedController> recordedControllersSoFar() const;
+
     void previewNoteOn (int pitch, int velocity = 100);
     void previewNoteOff (int pitch);
     void allPreviewNotesOff();
@@ -965,7 +984,7 @@ private:
     int lastMidiDeviceCount_ = -1;
 
     // 녹음
-    struct RecEvent { double timeMs; int pitch, velocity; bool on; };
+    struct RecEvent { double timeMs; int pitch, velocity; bool on; int controller = -1; }; // controller >= 0: CC 번호(또는 피치 휠), pitch = 값
     struct MidiRecordListener : juce::MidiKeyboardState::Listener
     {
         explicit MidiRecordListener (Session& s) : session (s) {}
@@ -977,7 +996,7 @@ private:
     };
     double beatAtTime (double timeMs) const;
     bool recording_ = false, recWrapped_ = false;
-    bool recAudio_ = false, recordTestInput_ = false;
+    bool recAudio_ = false, recordTestInput_ = false, midiMerge_ = false;
     juce::String lastRecordError_;
     std::unique_ptr<AudioRecorder> recorder_;
     std::unique_ptr<juce::AudioDeviceManager> recDeviceManager_;

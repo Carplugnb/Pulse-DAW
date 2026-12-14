@@ -69,6 +69,10 @@ inline bool touchDiagnostics() { return file().getBoolValue ("touchDiagnostics",
 inline void setTouchDiagnostics (bool on) { file().setValue ("touchDiagnostics", on); file().saveIfNeeded(); }
 
 /** 단추·스냅·길게 누르기 햅틱. */
+// MIDI 를 이미 있는 리전 위에 녹음할 때 그 리전에 합치기 (끄면 새 리전)
+inline bool midiMerge() { return file().getBoolValue ("midiMerge", false); }
+inline void setMidiMerge (bool on) { file().setValue ("midiMerge", on); file().saveIfNeeded(); }
+
 // 재생 위치 따라가기 (Catch Playhead): 재생 중 재생 위치가 화면 밖으로 나가면 트랙 · 피아노 롤 · 오디오 편집기가 한 쪽 넘긴다
 inline bool catchPlayhead() { return file().getBoolValue ("catchPlayhead", true); }
 inline void setCatchPlayhead (bool on) { file().setValue ("catchPlayhead", on); file().saveIfNeeded(); }

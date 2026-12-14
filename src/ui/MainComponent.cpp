@@ -222,6 +222,7 @@ MainComponent::MainComponent (Session& s)
     thumbFolded_ = settings::folded ("thumb");
     addChildComponent (thumbStrip_);
     thumbStrip_.onOpen = [this] { setThumbFolded (false); };
+    session_.setMidiMergeRecording (settings::midiMerge());
     thumbBar_.onFold = [this] { setThumbFolded (true); };
     // 표현 덧입히기: 엄지 막대에서 모드를 켜면 오른쪽 가장자리에 슬라이더, 녹음 단추를 누르고 있는 동안 재생하며 CC 를 다시 쓴다
     addChildComponent (expressionStrip_);

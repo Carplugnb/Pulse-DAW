@@ -582,6 +582,31 @@ void TrackHeader::showMenu (juce::Component* target)
 ArrangeView::ArrangeView (Session& s) : session_ (s)
 {
     setOpaque (true);
+    // 오토메이션 보기의 그리기 도구 (오른쪽 위): 점 · 붓 · 곡선, 붓을 계단으로
+    addChildComponent (autoTools_);
+    autoTools_.onChange = [this] (int i) { haptics::tick(); autoTool_ = (AutoTool) i; autoSelection_.clear(); repaint(); };
+    addChildComponent (autoStepped_);
+    autoStepped_.setClickingTogglesState (true);
+    autoStepped_.setTooltip (u8 ("붓으로 그린 곡선을 격자마다 계단으로 (고른 점이 있으면 그 점들 사이를 계단으로)"));
+    autoStepped_.onClick = [this]
+    {
+        haptics::tick();
+        // 고른 점이 있으면 그 구간을 바로 계단으로 바꾼다
+        if (autoStepped_.getToggleState() && autoSelection_.size() >= 2)
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), autoTrackId_)))
+            {
+                auto* param = autoParamFor (*t);
+                const auto points = session_.automationFor (param);
+                double lo = 1.0e12, hi = -1.0;
+                for (auto i : autoSelection_)
+                    if (juce::isPositiveAndBelow (i, (int) points.size()))
+                        lo = std::min (lo, points[(size_t) i].beat), hi = std::max (hi, points[(size_t) i].beat);
+                session_.makeAutomationSteppedFor (param, lo, hi);
+                autoSelection_.clear();
+                ++editCount_;
+                repaint();
+            }
+    };
     headersFolded_ = settings::folded ("trackHeaders");
 
     session_.addListener (this);
@@ -899,6 +924,18 @@ void ArrangeView::setHeadersFolded (bool f)
     repaint();
 }
 
+void ArrangeView::updateAutoTools()
+{
+    const auto on = mode_ == Mode::automation;
+    autoTools_.setVisible (on);
+    autoStepped_.setVisible (on);
+    if (! on)
+        autoSelection_.clear();
+    const auto w = 186, h = 36;
+    autoTools_.setBounds (getWidth() - w - 72, (int) rulerHeight + 6, w, h);
+    autoStepped_.setBounds (getWidth() - 64, (int) rulerHeight + 6, 56, h);
+}
+
 void ArrangeView::resized()
 {
     // 사용자가 핀치로 바꾸기 전에는 화면 밀도에 맞춘 기본 높이 (큰 화면은 트랙이 더 많이 보이게)
@@ -908,6 +945,7 @@ void ArrangeView::resized()
     rulerHeight = rulerBand_ + chordLaneHeightNow();
     clampView();
     layoutHeaders();
+    updateAutoTools();
 }
 
 void ArrangeView::syncChordLane()
@@ -1362,9 +1400,66 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
             }
             break;
 
+        case Drag::autoBrush:
+        {
+            const auto tracks = rows();
+            for (int i = 0; i < tracks.size(); ++i)
+                if (tracks[i]->itemID == autoTrackId_)
+                {
+                    brushPoints_.push_back ({ xToBeat (ev.pos.x), autoYToValue (i, ev.pos.y) });
+                    autoReadout_ = session_.automationTextFor (autoParamFor (*tracks[i]), brushPoints_.back().value);
+                    autoReadoutAt_ = ev.pos;
+                }
+            repaint();
+            break;
+        }
+
+        case Drag::autoCurve:
+        {
+            const auto tracks = rows();
+            for (int i = 0; i < tracks.size(); ++i)
+                if (tracks[i]->itemID == autoTrackId_ && moved_)
+                {
+                    const auto c = juce::jlimit (-1.0f, 1.0f, curveStart_ + (autoDownPos_.y - ev.pos.y) / juce::jmax (30.0f, (float) trackHeight_ * 0.8f));
+                    session_.setAutomationCurveFor (autoParamFor (*tracks[i]), autoIndex_, c, ! autoMovedOnce_);
+                    autoMovedOnce_ = true;
+                    repaint();
+                }
+            break;
+        }
+
         case Drag::autoPoint:
         {
             const auto tracks = rows();
+            // 고른 점이 여럿이고 잡은 점이 그중 하나면 함께 움직인다
+            if (autoSelection_.size() >= 2 && autoSelection_.count (autoIndex_) != 0 && moved_)
+            {
+                for (int i = 0; i < tracks.size(); ++i)
+                    if (tracks[i]->itemID == autoTrackId_)
+                    {
+                        auto* param = autoParamFor (*tracks[i]);
+                        const auto points = session_.automationFor (param);
+                        if (! juce::isPositiveAndBelow (autoIndex_, (int) points.size()))
+                            break;
+                        const auto& held = points[(size_t) autoIndex_];
+                        const auto beat = juce::jmax (0.0, std::round (xToBeat (ev.pos.x) / grid) * grid);
+                        const auto value = autoYToValue (i, ev.pos.y);
+                        const std::vector<int> chosen (autoSelection_.begin(), autoSelection_.end());
+                        const auto heldValue = held.value;
+                        const auto now = session_.moveAutomationPointsFor (param, chosen, beat - held.beat, value - heldValue, ! autoMovedOnce_);
+                        autoMovedOnce_ = true;
+                        autoSelection_ = std::set<int> (now.begin(), now.end());
+                        // 잡은 점의 새 번호
+                        const auto after = session_.automationFor (param);
+                        for (auto n : now)
+                            if (std::abs (after[(size_t) n].beat - beat) < 1.0e-6)
+                                autoIndex_ = n;
+                        autoReadout_ = session_.automationTextFor (param, value);
+                        autoReadoutAt_ = { beatToX (beat), autoValueToY (i, value) };
+                        repaint();
+                    }
+                break;
+            }
             for (int i = 0; i < tracks.size(); ++i)
             {
                 if (tracks[i]->itemID != autoTrackId_ || ! moved_)
@@ -1550,6 +1645,15 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
                 ++editCount_;
             break;
 
+        case Drag::autoBrush:
+            finishBrush();
+            break;
+
+        case Drag::autoCurve:
+            if (autoMovedOnce_)
+                ++editCount_;
+            break;
+
         case Drag::fadeIn:
         case Drag::fadeOut:
             if (fadeMovedOnce_)
@@ -1601,6 +1705,12 @@ bool ArrangeView::longPressBegan (const PointerEvent& ev)
     {
         const auto tracks = rows();
         const auto index = trackIndexAt (ev.pos.y);
+        // 붓 · 곡선은 천천히 그려도 끊지 않는다
+        if (drag_ == Drag::autoBrush || drag_ == Drag::autoCurve)
+            return true;
+        // 고른 점을 길게 = 고른 점들의 메뉴
+        if (! autoSelection_.empty() && autoSelection_.count (autoIndex_) != 0)
+            return false;
         if (drag_ == Drag::autoPoint && ! moved_ && juce::isPositiveAndBelow (index, tracks.size()) && autoIndex_ >= 0)
         {
             session_.removeAutomationPointFor (autoParamFor (*tracks[index]), autoIndex_);
@@ -1702,6 +1812,44 @@ juce::PopupMenu colourMenu (juce::Colour current, bool allowFollow, std::functio
 
 void ArrangeView::contextRequested (const PointerEvent& ev)
 {
+    // 오토메이션: 고른 점이 있으면 그 점들의 메뉴
+    if (mode_ == Mode::automation && ! autoSelection_.empty() && ev.pos.y >= rulerHeight)
+        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), autoTrackId_)))
+        {
+            ++menusRequested_;
+            juce::PopupMenu m;
+            m.addSectionHeader (u8 ("고른 점 ") + juce::String ((int) autoSelection_.size()) + u8 ("개"));
+            m.addItem (u8 ("계단으로"), autoSelection_.size() >= 2, false, [this, id = t->itemID]
+            {
+                if (auto* tr = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), id)))
+                {
+                    auto* param = autoParamFor (*tr);
+                    const auto points = session_.automationFor (param);
+                    double lo = 1.0e12, hi = -1.0;
+                    for (auto i : autoSelection_)
+                        if (juce::isPositiveAndBelow (i, (int) points.size()))
+                            lo = std::min (lo, points[(size_t) i].beat), hi = std::max (hi, points[(size_t) i].beat);
+                    session_.makeAutomationSteppedFor (param, lo, hi);
+                }
+                autoSelection_.clear();
+                ++editCount_;
+                repaint();
+            });
+            m.addItem (u8 ("고르기 풀기"), [this] { autoSelection_.clear(); repaint(); });
+            m.addSeparator();
+            m.addItem (u8 ("고른 점 지우기"), [this, id = t->itemID]
+            {
+                if (auto* tr = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), id)))
+                    session_.removeAutomationPointsFor (autoParamFor (*tr), std::vector<int> (autoSelection_.begin(), autoSelection_.end()));
+                autoSelection_.clear();
+                ++editCount_;
+                repaint();
+            });
+            ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this)
+                                 .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (1, 1).withPosition (ev.pos.toInt()))));
+            return;
+        }
+
     // 코드 트랙 줄을 길게: 코드 메뉴
     if (chordLaneVisible() && ev.pos.y >= rulerBand_ && ev.pos.y < rulerHeight)
     {
@@ -2347,9 +2495,48 @@ bool ArrangeView::autoPointerDown (const PointerEvent& ev)
         && autoPointAt (index, ev.pos, ev.kind) < 0)
         return false;
 
+    if (tracks[index]->itemID != autoTrackId_)
+        autoSelection_.clear();
     autoTrackId_ = tracks[index]->itemID;
     autoMovedOnce_ = false;
+    autoDownPos_ = ev.pos;
     autoIndex_ = autoPointAt (index, ev.pos, ev.kind);
+
+    // 붓: 손가락이 지나간 자리에 곡선을 그린다 (점 위에서 시작해도)
+    if (autoTool_ == AutoTool::brush)
+    {
+        brushPoints_.clear();
+        brushPoints_.push_back ({ xToBeat (ev.pos.x), autoYToValue (index, ev.pos.y) });
+        drag_ = Drag::autoBrush;
+        haptics::tick();
+        return true;
+    }
+    // 곡선: 점 사이 선을 위아래로 끌어 휜다
+    if (autoTool_ == AutoTool::curve && autoIndex_ < 0)
+    {
+        const auto points = session_.automationFor (autoParamFor (*tracks[index]));
+        const auto beat = xToBeat (ev.pos.x);
+        for (int i = 0; i + 1 < (int) points.size(); ++i)
+            if (beat >= points[(size_t) i].beat && beat < points[(size_t) (i + 1)].beat)
+            {
+                autoIndex_ = i;
+                curveStart_ = points[(size_t) i].curve;
+                drag_ = Drag::autoCurve;
+                haptics::tick();
+                return true;
+            }
+        drag_ = Drag::autoPending;
+        return true;
+    }
+    // Select 보조 단추: 점을 톡 = 고르기에 넣고 빼기 (고른 점을 끌면 함께 움직인다)
+    if (selectMod_ && autoIndex_ >= 0 && ev.clicks < 2)
+    {
+        if (autoSelection_.count (autoIndex_) != 0)
+            autoSelection_.erase (autoIndex_);
+        else
+            autoSelection_.insert (autoIndex_);
+        haptics::tick();
+    }
     if (autoIndex_ >= 0)
     {
         if (ev.clicks >= 2)
@@ -2372,6 +2559,42 @@ bool ArrangeView::autoPointerDown (const PointerEvent& ev)
 
     drag_ = Drag::autoPending;
     return true;
+}
+
+void ArrangeView::finishBrush()
+{
+    const auto points = brushPoints_;
+    brushPoints_.clear();
+    auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), autoTrackId_));
+    if (t == nullptr || points.empty())
+        return;
+    // 칸(격자의 1/4, 최소 1/32박)마다 마지막으로 지나간 값 하나
+    const auto cell = juce::jmax (1.0 / 32.0, snapGrid() / 4.0);
+    std::map<long, float> byCell;
+    double lo = 1.0e12, hi = -1.0;
+    for (const auto& p : points)
+    {
+        const auto b = juce::jmax (0.0, p.beat);
+        byCell[(long) std::floor (b / cell)] = p.value;
+        lo = std::min (lo, b);
+        hi = std::max (hi, b);
+    }
+    std::vector<Session::AutoPoint> out;
+    const auto stepped = autoStepped_.getToggleState();
+    float previous = -1.0f;
+    for (const auto& [index, value] : byCell)
+    {
+        const auto b = (double) index * cell;
+        if (stepped && previous >= 0.0f && std::abs (previous - value) > 1.0e-4f)
+            out.push_back ({ b - 1.0e-3, previous, 0.0f });
+        out.push_back ({ b, value, 0.0f });
+        previous = value;
+    }
+    if (out.size() == 1)
+        out.push_back ({ out.front().beat + cell, out.front().value, 0.0f }); // 톡 한 번 = 한 칸
+    session_.writeAutomationRangeFor (autoParamFor (*t), std::floor (lo / cell) * cell - 1.0e-3, std::floor (hi / cell) * cell + cell, out, true);
+    ++editCount_;
+    repaint();
 }
 
 void ArrangeView::paintAutomation (juce::Graphics& g)
@@ -2412,8 +2635,21 @@ void ArrangeView::paintAutomation (juce::Graphics& g)
         }
 
         line.startNewSubPath (left, autoValueToY (i, points.front().value));
-        for (auto& p : points)
-            line.lineTo (beatToX (p.beat), autoValueToY (i, p.value));
+        for (size_t n = 0; n < points.size(); ++n)
+        {
+            const juce::Point<float> to (beatToX (points[n].beat), autoValueToY (i, points[n].value));
+            if (n > 0 && std::abs (points[n - 1].curve) > 1.0e-3f)
+            {
+                // 휜 선: 앞 점의 curve 만큼 아래·위로 부푼 곡선
+                const juce::Point<float> from (beatToX (points[n - 1].beat), autoValueToY (i, points[n - 1].value));
+                const auto c = points[n - 1].curve;
+                const juce::Point<float> control (c > 0 ? from.x : to.x, c > 0 ? to.y : from.y);
+                const auto mid = from + (to - from) * 0.5f;
+                line.quadraticTo (mid + (control - mid) * std::abs (c), to);
+            }
+            else
+                line.lineTo (to);
+        }
         line.lineTo (w, autoValueToY (i, points.back().value));
 
         // 곡선 아래를 옅게 채운다
@@ -2432,13 +2668,31 @@ void ArrangeView::paintAutomation (juce::Graphics& g)
             const juce::Point<float> c (beatToX (points[(size_t) n].beat), autoValueToY (i, points[(size_t) n].value));
             if (c.x < left - 8.0f || c.x > w + 8.0f)
                 continue;
-            const auto held = drag_ == Drag::autoPoint && tracks[i]->itemID == autoTrackId_ && n == autoIndex_;
+            const auto chosen = tracks[i]->itemID == autoTrackId_ && autoSelection_.count (n) != 0;
+            const auto held = (drag_ == Drag::autoPoint && tracks[i]->itemID == autoTrackId_ && n == autoIndex_) || chosen;
             const auto r = held ? 8.0f : 5.5f;
             g.setColour (theme::background);
             g.fillEllipse (juce::Rectangle<float> (r * 2.0f + 3.0f, r * 2.0f + 3.0f).withCentre (c));
             g.setColour (held ? theme::text : colour.brighter (0.4f));
             g.fillEllipse (juce::Rectangle<float> (r * 2.0f, r * 2.0f).withCentre (c));
         }
+    }
+
+    // 붓으로 그리는 중인 자취
+    if (drag_ == Drag::autoBrush && brushPoints_.size() >= 2)
+    {
+        juce::Path trail;
+        trail.startNewSubPath (beatToX (brushPoints_.front().beat), 0.0f);
+        for (int i = 0; i < tracks.size(); ++i)
+            if (tracks[i]->itemID == autoTrackId_)
+            {
+                trail.clear();
+                trail.startNewSubPath (beatToX (brushPoints_.front().beat), autoValueToY (i, brushPoints_.front().value));
+                for (const auto& p : brushPoints_)
+                    trail.lineTo (beatToX (p.beat), autoValueToY (i, p.value));
+            }
+        g.setColour (theme::text);
+        g.strokePath (trail, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     // 잡은 점의 값 (손가락에 가리지 않게 위쪽에)

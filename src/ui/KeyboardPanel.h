@@ -307,6 +307,67 @@ private:
 };
 
 /** 화면 건반·드럼 패드. 누르면 선택된 트랙의 악기로 소리가 난다 (멀티 터치 가능). */
+/** Play Panel 옆 손잡이: 위아래로 쓸어 값을 바꾸는 세로 막대. 피치벤드는 손을 떼면 가운데로 돌아간다. */
+class TouchStrip : public juce::Component
+{
+public:
+    TouchStrip (const juce::String& name, bool springBack) : name_ (name), spring_ (springBack), value_ (springBack ? 0.5f : 0.0f)
+    {
+        setTitle (name);
+    }
+    std::function<void (float)> onChange;
+    float value() const { return value_; }
+    void setValue (float v, bool notify)
+    {
+        v = juce::jlimit (0.0f, 1.0f, v);
+        if (juce::approximatelyEqual (v, value_))
+            return;
+        value_ = v;
+        repaint();
+        if (notify && onChange)
+            onChange (value_);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (2.0f);
+        g.setColour (theme::lcd);
+        g.fillRoundedRectangle (r, 10.0f);
+        const auto y = r.getBottom() - r.getHeight() * value_;
+        g.setColour (theme::primary.withAlpha (0.5f));
+        if (spring_)
+            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (r.getX() + 3.0f, juce::jmin (y, r.getCentreY()), r.getRight() - 3.0f, juce::jmax (y, r.getCentreY())));
+        else
+            g.fillRoundedRectangle (r.withTop (y), 10.0f);
+        if (spring_)
+        {
+            g.setColour (theme::lineStrong);
+            g.fillRect (r.getX() + 6.0f, r.getCentreY() - 0.5f, r.getWidth() - 12.0f, 1.0f);
+        }
+        g.setColour (theme::text);
+        g.fillRoundedRectangle (r.getX() + 5.0f, y - 2.0f, r.getWidth() - 10.0f, 4.0f, 2.0f);
+        g.setColour (theme::textDim);
+        g.setFont (theme::small (11.0f, true));
+        g.drawText (name_, r.removeFromTop (20.0f), juce::Justification::centred);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override { grabY_ = e.position.y; grabValue_ = value_; }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        setValue (grabValue_ + (grabY_ - e.position.y) / juce::jmax (40.0f, (float) getHeight() - 4.0f), true);
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (spring_)
+            setValue (0.5f, true);
+    }
+
+private:
+    juce::String name_;
+    bool spring_;
+    float value_, grabValue_ = 0.0f, grabY_ = 0.0f;
+};
+
 class KeyboardPanel : public juce::Component, private juce::MidiKeyboardState::Listener, private juce::Timer
 {
 public:
@@ -320,8 +381,8 @@ public:
         keyboard_.setWantsKeyboardFocus (false);
 
         addChildComponent (pads_);
-        pads_.onNoteOn = [this] (int note, int velocity) { session_.previewNoteOn (note, velocity); };
-        pads_.onNoteOff = [this] (int note) { session_.previewNoteOff (note); };
+        pads_.onNoteOn = [this] (int note, int velocity) { playNoteOn (note, velocity); };
+        pads_.onNoteOff = [this] (int note) { playNoteOff (note); };
         mode_.setTooltip (juce::String::fromUTF8 ("건반 ↔ 드럼 패드"));
         mode_.onClick = [this] { setSurface (surface_ == Surface::keys ? Surface::pads : surface_ == Surface::pads ? Surface::chords : Surface::keys); };
 
@@ -347,6 +408,101 @@ public:
         }
         down_.onClick = [this] { shift (-12); };
         up_.onClick = [this] { shift (12); };
+
+        // 사이드 컨트롤: 피치벤드 · 모드휠 막대, 서스테인 · 노트 리피트 · 세기 단추
+        addAndMakeVisible (bend_);
+        addAndMakeVisible (mod_);
+        bend_.onChange = [this] (float v) { session_.previewController (te::MidiControllerEvent::pitchWheelType, juce::roundToInt (v * 16383.0f)); };
+        mod_.onChange = [this] (float v) { session_.previewController (1, juce::roundToInt (v * 127.0f)); };
+        for (auto* b : { &sustain_, &repeat_, &velocity_ })
+        {
+            addAndMakeVisible (*b);
+            b->setWantsKeyboardFocus (false);
+        }
+        sustain_.setTooltip (juce::String::fromUTF8 ("서스테인: 누르고 있는 동안. 두 번 톡 = 켜 둔 채로"));
+        sustain_.addMouseListener (this, false);
+        repeat_.setClickingTogglesState (true);
+        repeat_.setTooltip (juce::String::fromUTF8 ("노트 리피트: 누르고 있는 음을 박에 맞춰 되풀이 (길게 = 빠르기)"));
+        repeat_.onClick = [this] { setRepeat (repeat_.getToggleState()); };
+        repeat_.addMouseListener (this, false);
+        velocity_.setTooltip (juce::String::fromUTF8 ("세기: 누른 위치에 따라 · 고정 64 · 고정 100 · 고정 127"));
+        velocity_.onClick = [this] { setVelocityMode ((velocityMode_ + 1) % 4); };
+        setVelocityMode (0);
+    }
+
+    // ---- 사이드 컨트롤 ----
+    /** 0 = 누른 위치(건반 아래쪽일수록 세게), 1·2·3 = 고정 64 · 100 · 127 */
+    void setVelocityMode (int m)
+    {
+        velocityMode_ = juce::jlimit (0, 3, m);
+        static const int fixed[] = { 0, 64, 100, 127 };
+        fixedVelocity_ = fixed[velocityMode_];
+        keyboard_.setVelocity (velocityMode_ == 0 ? 1.0f : (float) fixedVelocity_ / 127.0f, velocityMode_ == 0);
+        velocity_.setButtonText (velocityMode_ == 0 ? juce::String::fromUTF8 ("세기 ↕") : juce::String::fromUTF8 ("세기 ") + juce::String (fixedVelocity_));
+    }
+    int velocityMode() const { return velocityMode_; }
+
+    static juce::StringArray repeatRateNames() { return { "1/4", "1/8", "1/16", "1/32", "1/8T", "1/16T" }; }
+    void setRepeatRate (int i)
+    {
+        repeatRate_ = juce::jlimit (0, repeatRateNames().size() - 1, i);
+        repeat_.setButtonText (juce::String::fromUTF8 ("반복 ") + repeatRateNames()[repeatRate_]);
+    }
+    void setRepeat (bool on)
+    {
+        if (arpOn_ && on)
+            setArpeggio (false);
+        for (const auto& [note, vel] : repeatHeld_)
+            session_.previewNoteOff (note);
+        repeatHeld_.clear();
+        repeatOn_ = on;
+        repeat_.setToggleState (on, juce::dontSendNotification);
+        if (! on && ! arpOn_)
+            stopTimer();
+    }
+    bool repeatOn() const { return repeatOn_; }
+    int repeatsPlayed() const { return repeatsPlayed_; }
+    /** 시험용: 다음 되풀이 */
+    void repeatAdvanceForTesting() { repeatStep(); }
+    void setSustain (bool on)
+    {
+        sustainOn_ = on;
+        sustain_.setToggleState (on, juce::dontSendNotification);
+        session_.previewController (64, on ? 127 : 0);
+    }
+    bool sustainOn() const { return sustainOn_; }
+    TouchStrip& bendStrip() { return bend_; }
+    TouchStrip& modStrip() { return mod_; }
+    juce::Button& sustainButton() { return sustain_; }
+    juce::Button& repeatButton() { return repeat_; }
+    juce::Button& velocityButton() { return velocity_; }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.eventComponent == &sustain_)
+        {
+            if (e.getNumberOfClicks() >= 2)
+                sustainLocked_ = ! sustainLocked_;
+            setSustain (true);
+            return;
+        }
+        if (e.eventComponent == &repeat_)
+            repeatDownMs_ = juce::Time::getMillisecondCounterHiRes();
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (e.eventComponent == &sustain_)
+        {
+            if (! sustainLocked_)
+                setSustain (false);
+            return;
+        }
+        if (e.eventComponent == &repeat_ && juce::Time::getMillisecondCounterHiRes() - repeatDownMs_ > 450.0)
+        {
+            // 길게 누르면 빠르기를 바꾼다 (켜고 끄는 것은 되돌린다)
+            repeat_.setToggleState (repeatOn_, juce::dontSendNotification);
+            setRepeatRate ((repeatRate_ + 1) % repeatRateNames().size());
+        }
     }
 
     ~KeyboardPanel() override
@@ -383,6 +539,27 @@ public:
             arp_.setBounds (side.removeFromTop (juce::jmin (bh, side.getHeight())));
         r.removeFromLeft (8);
 
+        // 사이드 컨트롤 (넓은 화면): [서스테인 · 반복 · 세기] [벤드 · 모드] 다음에 건반
+        const auto showSide = getWidth() >= 640;
+        for (juce::Component* c : { (juce::Component*) &bend_, (juce::Component*) &mod_, (juce::Component*) &sustain_,
+                                    (juce::Component*) &repeat_, (juce::Component*) &velocity_ })
+            c->setVisible (showSide);
+        if (showSide)
+        {
+            auto buttons = r.removeFromLeft (64);
+            const auto h3 = juce::jlimit (28, 56, (buttons.getHeight() - 12) / 3);
+            sustain_.setBounds (buttons.removeFromTop (h3));
+            buttons.removeFromTop (6);
+            repeat_.setBounds (buttons.removeFromTop (h3));
+            buttons.removeFromTop (6);
+            velocity_.setBounds (buttons.removeFromTop (h3));
+            r.removeFromLeft (6);
+            bend_.setBounds (r.removeFromLeft (40));
+            r.removeFromLeft (4);
+            mod_.setBounds (r.removeFromLeft (40));
+            r.removeFromLeft (8);
+        }
+
         // 패드는 정사각형에 가깝게, 가운데에 (너무 넓게 퍼지면 손이 멀다)
         pads_.setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth(), juce::roundToInt ((float) r.getHeight() * (r.getHeight() < 220 ? 4.5f : 2.2f))), r.getHeight())); // 낮은 화면에서는 옆으로 넓게
         chords_.setBounds (r);
@@ -418,6 +595,8 @@ public:
     /** 아르페지오 켜기·끄기 */
     void setArpeggio (bool on)
     {
+        if (on && repeatOn_)
+            setRepeat (false);
         state_.allNotesOff (1);
         chords_.allOff();
         arpHeld_.clear();
@@ -506,7 +685,22 @@ private:
     // 건반·코드 스트립에서 온 음: 아르페지오가 켜져 있으면 모아 두고 차례로, 아니면 바로 낸다
     void playNoteOn (int note, int velocity)
     {
-        if (! arpOn_)
+        if (velocityMode_ > 0)
+            velocity = fixedVelocity_;
+        if (repeatOn_)
+        {
+            repeatHeld_[note] = velocity;
+            session_.previewNoteOn (note, velocity);
+            ++repeatsPlayed_;
+            if (! isTimerRunning())
+            {
+                repeatNextMs_ = juce::Time::getMillisecondCounterHiRes() + repeatIntervalMs();
+                repeatOffMs_ = juce::Time::getMillisecondCounterHiRes() + repeatIntervalMs() * 0.5;
+                startTimer (4);
+            }
+            return;
+        }
+        if (! arpOn_ || surface_ == Surface::pads)
         {
             session_.previewNoteOn (note, velocity);
             return;
@@ -523,7 +717,15 @@ private:
 
     void playNoteOff (int note)
     {
-        if (! arpOn_)
+        if (repeatOn_)
+        {
+            if (repeatHeld_.erase (note) > 0)
+                session_.previewNoteOff (note);
+            if (repeatHeld_.empty() && ! arpOn_)
+                stopTimer();
+            return;
+        }
+        if (! arpOn_ || surface_ == Surface::pads)
         {
             session_.previewNoteOff (note);
             return;
@@ -558,9 +760,41 @@ private:
         arpNextMs_ += 60000.0 / juce::jmax (20.0, session_.bpm()) / 4.0; // 16분음표. 늦게 불려도 밀리지 않게 시각을 더해 간다
     }
 
+    double repeatIntervalMs() const
+    {
+        static const double beats[] = { 1.0, 0.5, 0.25, 0.125, 1.0 / 3.0, 1.0 / 6.0 };
+        return 60000.0 / juce::jmax (20.0, session_.bpm()) * beats[repeatRate_];
+    }
+
+    /** 노트 리피트: 누르고 있는 음을 모두 다시 친다 (반 박자 길이로 떼고) */
+    void repeatStep()
+    {
+        for (const auto& [note, vel] : repeatHeld_)
+        {
+            session_.previewNoteOff (note);
+            session_.previewNoteOn (note, vel);
+            ++repeatsPlayed_;
+        }
+        repeatOffMs_ = repeatNextMs_ + repeatIntervalMs() * 0.5;
+        repeatNextMs_ += repeatIntervalMs();
+    }
+
     void timerCallback() override
     {
-        if (juce::Time::getMillisecondCounterHiRes() >= arpNextMs_)
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (repeatOn_)
+        {
+            if (now >= repeatOffMs_ && repeatOffMs_ > 0.0)
+            {
+                for (const auto& [note, vel] : repeatHeld_)
+                    session_.previewNoteOff (note);
+                repeatOffMs_ = 0.0;
+            }
+            if (now >= repeatNextMs_)
+                repeatStep();
+            return;
+        }
+        if (now >= arpNextMs_)
             arpStep();
     }
 
@@ -571,6 +805,12 @@ private:
     DrumPads pads_;
     ChordStrips chords_;
     juce::TextButton key_ { "C" }, arp_ { "Arp" };
+    TouchStrip bend_ { "Bend", true }, mod_ { "Mod", false };
+    juce::TextButton sustain_ { "Sus" }, repeat_ { juce::String::fromUTF8 ("반복 1/16") }, velocity_ { juce::String::fromUTF8 ("세기") };
+    int velocityMode_ = 0, fixedVelocity_ = 100, repeatRate_ = 2, repeatsPlayed_ = 0;
+    bool repeatOn_ = false, sustainOn_ = false, sustainLocked_ = false;
+    std::map<int, int> repeatHeld_;
+    double repeatNextMs_ = 0.0, repeatOffMs_ = 0.0, repeatDownMs_ = 0.0;
     std::map<int, int> arpHeld_; // 음 → 세기 (낮은 음부터)
     bool arpOn_ = false;
     int arpIndex_ = 0, arpSounding_ = -1, arpNotesPlayed_ = 0;
