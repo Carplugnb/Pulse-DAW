@@ -957,6 +957,18 @@ inline int runUiTest (const juce::File& outDir)
         if (reverbRow >= 0)
             browser.row (reverbRow).apply();
         check (session.effectsOf (*tracks[1]).size() == 1, "tapping an effect in the browser adds it to the selected track");
+        {
+            // 즐겨찾기: 별을 톡 → 맨 위 '즐겨찾기' 칸에 한 번 더, 다시 톡 → 빠진다
+            settings::setFavorite ("type:reverb", false);
+            browser.toggleFavorite ("type:reverb");
+            pump (60);
+            check (browser.numRows() > 1 && browser.row (0).header && browser.row (0).title == juce::String::fromUTF8 ("즐겨찾기")
+                       && browser.row (1).title == "Reverb" && browser.row (1).apply != nullptr,
+                   "a starred effect shows at the top under Favourites");
+            browser.toggleFavorite ("type:reverb");
+            pump (60);
+            check (browser.numRows() > 0 && browser.row (0).title != juce::String::fromUTF8 ("즐겨찾기"), "unstarring removes it from Favourites");
+        }
 
         pump (300);
         auto& plugins = main->pluginsArea();

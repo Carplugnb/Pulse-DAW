@@ -53,6 +53,19 @@ inline void noteRecentEffect (const juce::String& key)
     file().saveIfNeeded();
 }
 
+/** 브라우저 즐겨찾기 ("4osc:Bass", "builtin:vial", "type:reverb", "bridge:<식별자>"), 넣은 순서대로. */
+inline juce::StringArray favorites() { return juce::StringArray::fromTokens (file().getValue ("favorites", {}), "\n", {}); }
+inline bool isFavorite (const juce::String& key) { return key.isNotEmpty() && favorites().contains (key); }
+inline void setFavorite (const juce::String& key, bool on)
+{
+    auto list = favorites();
+    list.removeString (key);
+    if (on)
+        list.add (key);
+    file().setValue ("favorites", list.joinIntoString ("\n"));
+    file().saveIfNeeded();
+}
+
 /** 화면 밀도: "auto"(큰 화면은 촘촘·폰은 넉넉), "dense", "touch". */
 inline juce::String density() { return file().getValue ("density", "auto"); }
 inline void setDensity (const juce::String& d) { file().setValue ("density", d); file().saveIfNeeded(); }

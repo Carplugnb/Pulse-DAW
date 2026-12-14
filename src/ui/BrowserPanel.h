@@ -219,6 +219,7 @@ public:
         int hidden = 0;      // 접힌 섹션 머리: 숨긴 항목 수
         juce::StringArray tags = {}; // 쓰임새 꼬리표 (찾기·칩)
         bool ticked = false;         // 프리셋 탭: 지금 불러온 것
+        juce::String key = {};       // 즐겨찾기 열쇠 (없으면 별이 없다)
     };
 
     /** 섹션 머리를 톡 = 그 섹션 접기 ↔ 펴기 (기기에 기억). */
@@ -227,6 +228,14 @@ public:
         settings::setFolded ("browser." + title, ! settings::folded ("browser." + title));
         haptics::tick();
         rebuildRows();
+    }
+
+    /** 즐겨찾기 넣기 · 빼기 (별 단추) */
+    void toggleFavorite (const juce::String& key)
+    {
+        settings::setFavorite (key, ! settings::isFavorite (key));
+        haptics::tick();
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this)] { if (safe != nullptr) safe->rebuildRows(); });
     }
 
     int numRows() const { return (int) rows_.size(); }
@@ -312,6 +321,7 @@ private:
                                    },
                                    [this, p] { session_.addInstrumentTrack (p); } });
                 rows_.back().tags = tags::tagsFor ("4osc:" + presetName (p));
+                rows_.back().key = "4osc:" + presetName (p);
             }
 
             rows_.push_back ({ true, juce::String::fromUTF8 ("오픈소스 신스"), {}, {}, {} });
@@ -328,6 +338,7 @@ private:
                                    },
                                    [this, id = b.id] { session_.addBuiltInTrack (id); } });
                 rows_.back().tags = tags::tagsFor (b.id);
+                rows_.back().key = "builtin:" + b.id;
             }
 
             addBridgeRows (true);
@@ -358,6 +369,7 @@ private:
                                              },
                                              {} });
                 byCategory[cat].back().tags = tags::tagsFor (e.type);
+                byCategory[cat].back().key = "type:" + juce::String (e.type);
             }
             for (const auto& b : builtInPlugins())
             {
@@ -382,6 +394,7 @@ private:
                                              },
                                              {} });
                 byCategory[cat].back().tags = tags::tagsFor (b.id);
+                byCategory[cat].back().key = "builtin:" + b.id;
             }
             for (const auto& cat : categories)
             {
@@ -391,6 +404,24 @@ private:
             }
 
             addBridgeRows (false);
+        }
+
+        // 즐겨찾기: 별 표시한 것을 맨 위에 한 번 더 (넣은 순서대로)
+        if (! presetsTab_.getToggleState())
+        {
+            std::vector<Row> favs;
+            for (const auto& key : settings::favorites())
+                for (const auto& r : rows_)
+                    if (! r.header && r.key == key)
+                    {
+                        favs.push_back (r);
+                        break;
+                    }
+            if (! favs.empty())
+            {
+                favs.insert (favs.begin(), Row { true, juce::String::fromUTF8 ("즐겨찾기"), {}, {}, {} });
+                rows_.insert (rows_.begin(), favs.begin(), favs.end());
+            }
         }
 
         // 찾기·칩: 이름·설명·꼬리표로 거르고, 맞는 것이 없는 섹션은 뺀다 (이때는 접기를 무시)
@@ -470,6 +501,7 @@ private:
 
             Row row { false, d.name, d.manufacturerName + juce::String::fromUTF8 (" · ") + where, {}, {} };
             row.tags = juce::StringArray::fromTokens (d.category, "|", {});
+            row.key = "bridge:" + d.fileOrIdentifier;
             if (instruments)
             {
                 row.apply = [this, d]
@@ -743,6 +775,23 @@ private:
             g.fillRect (plus.withSizeKeepingCentre (10.0f, 1.5f));
             g.fillRect (plus.withSizeKeepingCentre (1.5f, 10.0f));
         }
+        if (r.key.isNotEmpty())
+        {
+            // 즐겨찾기 별 (톡 = 넣기 · 빼기)
+            const auto box = text.removeFromRight (34).toFloat().withSizeKeepingCentre (20.0f, 20.0f);
+            juce::Path star;
+            star.addStar (box.getCentre(), 5, 4.2f, 9.5f, 0.0f);
+            if (settings::isFavorite (r.key))
+            {
+                g.setColour (theme::yellow);
+                g.fillPath (star);
+            }
+            else
+            {
+                g.setColour (theme::textDim);
+                g.strokePath (star, juce::PathStrokeType (1.3f));
+            }
+        }
 
         g.setColour (theme::text);
         g.setFont (theme::font (theme::density::pick (15.0f, 14.0f), true));
@@ -766,6 +815,12 @@ private:
 
         const auto& r = rows_[(size_t) index];
         const auto onPlus = r.addTrack != nullptr && e.x > list_.getVisibleRowWidth() - 48;
+        const auto starRight = list_.getVisibleRowWidth() - 12 - (r.addTrack != nullptr ? 30 : 0);
+        if (! onPlus && r.key.isNotEmpty() && e.x > starRight - 40 && e.x <= starRight + 4)
+        {
+            toggleFavorite (r.key);
+            return;
+        }
         if (onPlus)
             r.addTrack();
         else if (r.apply != nullptr)
