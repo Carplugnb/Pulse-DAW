@@ -69,7 +69,8 @@ juce::Font display (float height)
 
 juce::Font small (float height, bool semibold)
 {
-    return font (height, semibold);
+    // 설명 글은 손에 든 태블릿에서도 읽히게 12보다 작게 하지 않는다
+    return font (juce::jmax (12.0f, height), semibold);
 }
 
 namespace

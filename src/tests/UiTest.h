@@ -1515,6 +1515,7 @@ inline int runUiTest (const juce::File& outDir)
         main->showSide (MainComponent::Side::browser);
         main->showPanel (MainComponent::Panel::editor);
         main->browser().showSamples();
+        main->browser().mySamplesButton().triggerClick(); // 앞서 기기 시나리오가 Splice 쪽을 남겨 두었어도
         pump (100);
         auto& sb = main->browser().sampleBrowser();
         const auto src = test::freshFolder ("ui-samples");

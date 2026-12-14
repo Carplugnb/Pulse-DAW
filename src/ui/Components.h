@@ -18,6 +18,7 @@ namespace pd
 class OverlayBase : public juce::Component
 {
 public:
+    OverlayBase() { getProperties().set ("pdOverlay", true); }
     std::function<void()> onClose;
 };
 } // namespace pd
@@ -464,7 +465,11 @@ public:
         if (auto* p = getParentComponent())
         {
             const auto w = juce::jmin (560, p->getWidth() - 32);
-            setBounds (p->getLocalBounds().withSizeKeepingCentre (w, 48).withY (p->getHeight() - 48 - 88));
+            // 아래에서 올라온 시트 · 메뉴가 떠 있으면 그 위를 덮지 않게 화면 위쪽에
+            bool overlayOpen = false;
+            for (auto* c : p->getChildren())
+                overlayOpen = overlayOpen || (c != this && c->isVisible() && c->getProperties()["pdOverlay"]);
+            setBounds (p->getLocalBounds().withSizeKeepingCentre (w, 48).withY (overlayOpen ? 12 : p->getHeight() - 48 - 88));
         }
         repaint();
         startTimer (3500);
