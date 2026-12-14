@@ -225,6 +225,7 @@ MainComponent::MainComponent (Session& s)
         });
     };
     browser_.onPcBridge = [this] { showPcBridge(); };
+    browser_.onWideChanged = [this] { resized(); };
     // 프리셋 탭: 열린 플러그인 화면이 있으면 그 플러그인, 없으면 고른 트랙의 악기
     browser_.focusedPlugin = [this]() -> te::Plugin*
     {
@@ -1044,7 +1045,12 @@ void MainComponent::applyShown()
 int MainComponent::fullSideWidth() const
 {
     // 폰 세로처럼 좁으면 트랙 위를 덮고, 넓으면 옆에 붙인다.
-    return getWidth() < 700 ? middleArea().getWidth() : juce::jlimit (260, 320, getWidth() / 4);
+    if (getWidth() < 700)
+        return middleArea().getWidth();
+    // Splice 웹 화면은 좁으면 쓰기 어렵다: 화면의 거의 절반까지 넓힌다
+    if (side_ == Side::browser && browser_.wantsWide())
+        return juce::jlimit (320, juce::jmax (320, getWidth() / 2), getWidth() * 9 / 20);
+    return juce::jlimit (260, 320, getWidth() / 4);
 }
 
 int MainComponent::sideWidth() const

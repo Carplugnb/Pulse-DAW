@@ -622,6 +622,9 @@ private:
 public:
     /** PC 브리지 설정 열기 */
     std::function<void()> onPcBridge;
+    /** Splice 화면이 보이게 되거나 가려질 때 (옆 칸을 넓히려고). */
+    std::function<void()> onWideChanged;
+    bool wantsWide() const { return showingSplice() && splice_.getParentComponent() == this; }
 
     /** PC의 플러그인 목록을 받아 엔진 목록에 넣는다 (뒤에서). */
     void fetchPcPlugins()
@@ -766,6 +769,7 @@ private:
     bool installing_ = false;
 
     int previewGeneration_ = 0, previewsPlayed_ = 0;
+    bool lastWide_ = false;
     int getNumRows() override { return (int) rows_.size(); }
 
     void paintListBoxItem (int index, juce::Graphics& g, int width, int height, bool) override
@@ -1075,6 +1079,13 @@ private:
         updateChips();
         const auto samples = samplesTab_.getToggleState();
         const auto useSplice = samples && spliceSource_.getToggleState();
+        if (const auto wide = samples && useSplice; wide != lastWide_)
+        {
+            lastWide_ = wide;
+            if (onWideChanged)
+                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this)]
+                                                 { if (safe != nullptr && safe->onWideChanged) safe->onWideChanged(); });
+        }
         const auto spliceHere = splice_.getParentComponent() == this;
         mySamples_.setVisible (samples);
         spliceSource_.setVisible (samples);

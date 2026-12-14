@@ -530,9 +530,19 @@ public:
         const auto x = (availW - shownW) * 0.5f, y = (availH - shownH) * 0.5f;
         editor_->setTopLeftPosition (0, 0);
         const auto newTransform = juce::AffineTransform::scale (transformScale).translated (std::round (x), std::round (y));
-        const auto scaleChanged = std::abs (transformScale - lastTransformScale_) > 1.0e-4f;
+        // 배율뿐 아니라 가운데 맞춤 자리(옮김)만 바뀌어도 다시 놓는다: 안 그러면 OpenGL 화면이 옛 자리에 그려진다
+        // (옆 브라우저를 열면 Vial 이 오른쪽으로 밀려 잘리고, 크게 하면 왼쪽에 붙던 문제)
+        const auto scaleChanged = std::abs (transformScale - lastTransformScale_) > 1.0e-4f
+                                  || editor_->getTransform() != newTransform;
         lastTransformScale_ = transformScale;
         editor_->setTransform (newTransform);
+        // JUCE 는 변환이 바뀔 때 '옮겨짐'을 알리지 않아 OpenGL 화면(안드로이드 Surface)이 옛 자리에 남는다.
+        // 한 화소 밀었다 되돌려 OpenGL 붙임이 새 자리를 다시 재게 한다.
+        if (scaleChanged)
+        {
+            editor_->setTopLeftPosition (1, 0);
+            editor_->setTopLeftPosition (0, 0);
+        }
 
         // 자체 OpenGL 화면(Vial 등)은 보이는 배율로 하위 부품을 화소 단위로 다시 놓는다. 변환만 바뀌면 크기 변화
         // 알림이 가지 않아 다음 프레임까지 옛 배율로 남으므로 (누른 자리와 그려진 자리가 어긋남) 바로 다시 놓게 한다.

@@ -1381,6 +1381,12 @@ inline int runUiTest (const juce::File& outDir)
                         check (after <= before + 0.02, "Vial text survives its OpenGL context being recreated (black "
                                                            + juce::String (before * 100.0, 1) + "% -> " + juce::String (after * 100.0, 1) + "%)");
                 }
+                // 옆 브라우저를 열면 Vial 화면이 옆으로 밀린다: 밀린 자리에 그대로 그려지는지 (기기에서 오른쪽이 잘렸다)
+                main->showSide (MainComponent::Side::browser);
+                pump (1500);
+                grabScreen ("04f3-desktop-vial-with-browser-x11");
+                main->showSide (MainComponent::Side::none);
+                pump (300);
                 main->removeFromDesktop();
                #endif
                 if (main->isMaximized())
@@ -1589,6 +1595,8 @@ inline int runUiTest (const juce::File& outDir)
         main->showPanel (MainComponent::Panel::editor);
         main->browser().showSplice();
         pump (100);
+        main->resized();
+        check (main->browser().getWidth() >= 500, "the browser widens for the Splice page (" + juce::String (main->browser().getWidth()) + " px)");
         auto& sp = main->browser().splicePane();
         check (visibleIn (sp) && ! main->browser().sampleBrowser().isVisible() && main->browser().showingSplice()
                    && main->browser().spliceSourceButton().getHeight() >= 30,
