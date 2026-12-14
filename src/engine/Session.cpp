@@ -4502,6 +4502,7 @@ void Session::previewController (int type, int value)
 {
     const auto bend = type == te::MidiControllerEvent::pitchWheelType;
     value = juce::jlimit (0, bend ? 16383 : 127, value);
+    flashbackController (type, value);
     {
         const juce::ScopedLock sl (recLock_);
         if (recording_ && ! recAudio_)
@@ -4537,6 +4538,7 @@ std::vector<Session::RecordedController> Session::recordedControllersSoFar() con
 void Session::previewNoteOn (int pitch, int velocity)
 {
     pitch = juce::jlimit (0, 127, pitch);
+    flashbackNote (pitch, juce::jlimit (1, 127, velocity), true);
     recordEventAt (juce::Time::getMillisecondCounterHiRes(), pitch, juce::jlimit (1, 127, velocity), true);
     if (auto* t = selectedTrack())
     {
@@ -4548,6 +4550,7 @@ void Session::previewNoteOn (int pitch, int velocity)
 void Session::previewNoteOff (int pitch)
 {
     pitch = juce::jlimit (0, 127, pitch);
+    flashbackNote (pitch, 0, false);
     recordEventAt (juce::Time::getMillisecondCounterHiRes(), pitch, 0, false);
     if (auto* t = selectedTrack())
         t->injectLiveMidiMessage (juce::MidiMessage::noteOff (1, pitch), previewSource_);

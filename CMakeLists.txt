@@ -81,6 +81,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/StemSplitter.cpp
     src/engine/Stems.cpp
     src/engine/Expression.cpp
+    src/engine/Flashback.cpp
     src/tests/DeviceScenario.cpp
     src/plugins/BuiltIns.cpp
     src/bridge/Bridge.cpp

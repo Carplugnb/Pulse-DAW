@@ -1,4 +1,5 @@
 #pragma once
+#include <deque>
 #include <array>
 #include <atomic>
 
@@ -881,6 +882,18 @@ public:
     struct RecordedController { double beat; int type, value; };
     std::vector<RecordedController> recordedControllersSoFar() const;
 
+    // ---- 방금 연주 넣기 (녹음 안 하고 친 것을 나중에 리전으로) ----
+    /** 지난 연주 하나 (ms = 밀리초 시계, beat = 재생 중이었으면 그 노래 위치, 아니면 -1). controller < 0 이면 노트. */
+    struct FlashEvent { double ms = 0.0, beat = -1.0; int pitch = 0, value = 0; bool on = false; int controller = -1; };
+    void flashbackNote (int pitch, int velocity, bool on, double ms = -1.0);
+    void flashbackController (int type, int value, double ms = -1.0);
+    /** 넣을 수 있는 연주가 있으면 노트 수. */
+    int flashbackNoteCount() const;
+    /** 마지막 연주 덩어리(4초 넘게 쉬기 전까지, 재생 중이었으면 마지막 사이클 한 바퀴)를 고른 악기 트랙에 새 리전으로 넣는다.
+        멈춰 있을 때 친 것은 재생 위치부터 지금 빠르기로. 되돌리기 한 번. */
+    te::MidiClip* captureFlashback();
+    void clearFlashback() { flashback_.clear(); }
+
     void previewNoteOn (int pitch, int velocity = 100);
     void previewNoteOff (int pitch);
     void allPreviewNotesOff();
@@ -952,6 +965,7 @@ private:
     te::AutomatableParameter::Ptr learnTarget_;
     struct LearnWatcher;
     std::unique_ptr<LearnWatcher> learnWatcher_;
+    std::deque<FlashEvent> flashback_;
     struct MidiTap;
     std::unique_ptr<MidiTap> midiTap_;
     /** 모든 MIDI 입력 장치에 CC 엿듣기를 붙인다 (장치가 바뀔 때마다). */

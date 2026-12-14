@@ -1536,6 +1536,38 @@ inline void selfTestEdits (test::Checker& check)
         check (seq.getNotes()[1]->getNoteNumber() == 61, "one undo puts the original pitches back");
         check (roll.scaleQuantize (0, 9) >= 1, "minor pentatonic also works");
     }
+
+    // 방금 연주 넣기: 멈춰 있을 때 친 것 → 재생 위치(4박)부터 지금 빠르기(120)로. 4초 넘게 쉰 앞의 연주는 빼고.
+    {
+        auto* p = session.addInstrumentTrack (InstrumentPreset::lead, "Flash");
+        session.select (p, nullptr);
+        session.seek (4.0);
+        session.clearFlashback();
+        session.flashbackNote (40, 90, true, 1000.0);   // 앞 연주 (버려진다)
+        session.flashbackNote (40, 0, false, 1200.0);
+        session.flashbackNote (60, 100, true, 10000.0);
+        session.flashbackController (1, 64, 10100.0);
+        session.flashbackNote (60, 0, false, 10400.0);
+        session.flashbackNote (64, 80, true, 10500.0);
+        session.flashbackNote (64, 0, false, 10900.0);
+        check (session.flashbackNoteCount() == 2, "only the last phrase counts (" + juce::String (session.flashbackNoteCount()) + " notes)");
+        um.beginNewTransaction();
+        auto* made = session.captureFlashback();
+        if (check (made != nullptr && made->getTrack() == p, "the phrase lands as a region on the selected track"))
+        {
+            const auto& notes = made->getSequence().getNotes();
+            const auto clipStart = session.clipStartBeat (*made);
+            check (notes.size() == 2 && std::abs (clipStart - 4.0) < 1.0e-6
+                       && std::abs (notes[0]->getStartBeat().inBeats()) < 1.0e-3 && std::abs (notes[1]->getStartBeat().inBeats() - 1.0) < 1.0e-3
+                       && std::abs (notes[0]->getLengthBeats().inBeats() - 0.8) < 1.0e-3 && notes[1]->getVelocity() == 80,
+                   "notes start at the playhead at the current tempo with their lengths and velocities");
+            check (made->getSequence().getControllerEvents().size() == 1, "the mod wheel move comes along");
+            check (session.flashbackNoteCount() == 0, "the same phrase is not offered twice");
+            um.undo();
+            check (p->getClips().isEmpty(), "one undo removes the captured region");
+        }
+        check (session.captureFlashback() == nullptr, "nothing to capture → nothing happens");
+    }
     folder.deleteRecursively();
 }
 

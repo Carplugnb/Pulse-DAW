@@ -414,7 +414,7 @@ public:
         addAndMakeVisible (mod_);
         bend_.onChange = [this] (float v) { session_.previewController (te::MidiControllerEvent::pitchWheelType, juce::roundToInt (v * 16383.0f)); };
         mod_.onChange = [this] (float v) { session_.previewController (1, juce::roundToInt (v * 127.0f)); };
-        for (auto* b : { &sustain_, &repeat_, &velocity_ })
+        for (auto* b : { &sustain_, &repeat_, &velocity_, &capture_ })
         {
             addAndMakeVisible (*b);
             b->setWantsKeyboardFocus (false);
@@ -428,6 +428,8 @@ public:
         velocity_.setTooltip (juce::String::fromUTF8 ("세기: 누른 위치에 따라 · 고정 64 · 고정 100 · 고정 127"));
         velocity_.onClick = [this] { setVelocityMode ((velocityMode_ + 1) % 4); };
         setVelocityMode (0);
+        capture_.setTooltip (juce::String::fromUTF8 ("방금 연주 넣기: 녹음 안 하고 친 것을 리전으로 (Shift+R)"));
+        capture_.onClick = [this] { if (onCapture) onCapture(); };
     }
 
     // ---- 사이드 컨트롤 ----
@@ -474,6 +476,9 @@ public:
     TouchStrip& bendStrip() { return bend_; }
     TouchStrip& modStrip() { return mod_; }
     juce::Button& sustainButton() { return sustain_; }
+    juce::Button& captureButton() { return capture_; }
+    /** '방금 연주 넣기' 단추 */
+    std::function<void()> onCapture;
     juce::Button& repeatButton() { return repeat_; }
     juce::Button& velocityButton() { return velocity_; }
 
@@ -542,17 +547,19 @@ public:
         // 사이드 컨트롤 (넓은 화면): [서스테인 · 반복 · 세기] [벤드 · 모드] 다음에 건반
         const auto showSide = getWidth() >= 640;
         for (juce::Component* c : { (juce::Component*) &bend_, (juce::Component*) &mod_, (juce::Component*) &sustain_,
-                                    (juce::Component*) &repeat_, (juce::Component*) &velocity_ })
+                                    (juce::Component*) &repeat_, (juce::Component*) &velocity_, (juce::Component*) &capture_ })
             c->setVisible (showSide);
         if (showSide)
         {
             auto buttons = r.removeFromLeft (64);
-            const auto h3 = juce::jlimit (28, 56, (buttons.getHeight() - 12) / 3);
+            const auto h3 = juce::jlimit (28, 56, (buttons.getHeight() - 18) / 4);
             sustain_.setBounds (buttons.removeFromTop (h3));
             buttons.removeFromTop (6);
             repeat_.setBounds (buttons.removeFromTop (h3));
             buttons.removeFromTop (6);
             velocity_.setBounds (buttons.removeFromTop (h3));
+            buttons.removeFromTop (6);
+            capture_.setBounds (buttons.removeFromTop (h3));
             r.removeFromLeft (6);
             bend_.setBounds (r.removeFromLeft (40));
             r.removeFromLeft (4);
@@ -806,7 +813,8 @@ private:
     ChordStrips chords_;
     juce::TextButton key_ { "C" }, arp_ { "Arp" };
     TouchStrip bend_ { "Bend", true }, mod_ { "Mod", false };
-    juce::TextButton sustain_ { "Sus" }, repeat_ { juce::String::fromUTF8 ("반복 1/16") }, velocity_ { juce::String::fromUTF8 ("세기") };
+    juce::TextButton sustain_ { "Sus" }, repeat_ { juce::String::fromUTF8 ("반복 1/16") }, velocity_ { juce::String::fromUTF8 ("세기") },
+        capture_ { juce::String::fromUTF8 ("방금 넣기") };
     int velocityMode_ = 0, fixedVelocity_ = 100, repeatRate_ = 2, repeatsPlayed_ = 0;
     bool repeatOn_ = false, sustainOn_ = false, sustainLocked_ = false;
     std::map<int, int> repeatHeld_;

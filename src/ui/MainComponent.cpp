@@ -226,6 +226,7 @@ MainComponent::MainComponent (Session& s)
     thumbBar_.onFold = [this] { setThumbFolded (true); };
     // 표현 덧입히기: 엄지 막대에서 모드를 켜면 오른쪽 가장자리에 슬라이더, 녹음 단추를 누르고 있는 동안 재생하며 CC 를 다시 쓴다
     addChildComponent (expressionStrip_);
+    keyboard_.onCapture = [this] { perform (Action::captureFlashback); };
     thumbBar_.onExpressionMode = [this] (bool on)
     {
         if (! on && session_.isWritingExpression())
@@ -490,6 +491,15 @@ bool MainComponent::perform (Action action)
         case Action::togglePlugins:   toggle (Panel::plugins); return true;
         case Action::toggleBrowser:   showSide (side_ == Side::browser ? Side::none : Side::browser); return true;
         case Action::toggleInspector: showSide (side_ == Side::inspector ? Side::none : Side::inspector); return true;
+
+        case Action::captureFlashback:
+            if (auto* made = session_.captureFlashback())
+            {
+                notify (ui::u8 ("방금 연주를 리전으로 넣었어요 (") + juce::String (made->getSequence().getNotes().size()) + ui::u8 ("음)"));
+                return true;
+            }
+            notify (ui::u8 ("넣을 연주가 없어요. 녹음 안 하고 친 것만 넣을 수 있어요"));
+            return true;
 
         case Action::closeAllPanels:
             panel_ = Panel::none;

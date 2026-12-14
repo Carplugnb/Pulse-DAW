@@ -28,13 +28,39 @@ struct Session::MidiTap : public te::PhysicalMidiInputDevice::Listener, private 
 
     void handleIncomingMidiMessage (const juce::MidiMessage& m) override
     {
-        if (! m.isController())
+        // CC 는 MIDI 배우기·할당으로, 노트·CC·피치벤드는 '방금 연주 넣기' 기록으로 (메시지 스레드에서)
+        Item item;
+        item.channel = m.getChannel();
+        item.ms = juce::Time::getMillisecondCounterHiRes();
+        if (m.isController())
+        {
+            item.kind = Item::kCc;
+            item.cc = m.getControllerNumber();
+            item.value = m.getControllerValue();
+        }
+        else if (m.isNoteOn())
+        {
+            item.kind = Item::kNoteOn;
+            item.cc = m.getNoteNumber();
+            item.value = m.getVelocity();
+        }
+        else if (m.isNoteOff())
+        {
+            item.kind = Item::kNoteOff;
+            item.cc = m.getNoteNumber();
+        }
+        else if (m.isPitchWheel())
+        {
+            item.kind = Item::kBend;
+            item.value = m.getPitchWheelValue();
+        }
+        else
             return;
         const auto scope = fifo.write (1);
         if (scope.blockSize1 > 0)
-            items[(size_t) scope.startIndex1] = { m.getChannel(), m.getControllerNumber(), m.getControllerValue() };
+            items[(size_t) scope.startIndex1] = item;
         else if (scope.blockSize2 > 0)
-            items[(size_t) scope.startIndex2] = { m.getChannel(), m.getControllerNumber(), m.getControllerValue() };
+            items[(size_t) scope.startIndex2] = item;
         triggerAsyncUpdate();
     }
 
@@ -47,14 +73,23 @@ struct Session::MidiTap : public te::PhysicalMidiInputDevice::Listener, private 
             for (int i = 0; i < count; ++i)
             {
                 const auto& e = items[(size_t) (start + i)];
-                session.handleControllerMessage (juce::MidiMessage::controllerEvent (e.channel, e.cc, e.value));
+                switch (e.kind)
+                {
+                    case Item::kCc:
+                        session.flashbackController (e.cc, e.value, e.ms);
+                        session.handleControllerMessage (juce::MidiMessage::controllerEvent (e.channel, e.cc, e.value));
+                        break;
+                    case Item::kNoteOn:  session.flashbackNote (e.cc, e.value, true, e.ms); break;
+                    case Item::kNoteOff: session.flashbackNote (e.cc, 0, false, e.ms); break;
+                    case Item::kBend:    session.flashbackController (te::MidiControllerEvent::pitchWheelType, e.value, e.ms); break;
+                }
             }
         };
         take (scope.startIndex1, scope.blockSize1);
         take (scope.startIndex2, scope.blockSize2);
     }
 
-    struct Item { int channel = 1, cc = 0, value = 0; };
+    struct Item { enum Kind { kCc, kNoteOn, kNoteOff, kBend } kind = kCc; int channel = 1, cc = 0, value = 0; double ms = 0.0; };
     Session& session;
     juce::AbstractFifo fifo { 512 };
     std::array<Item, 512> items {};

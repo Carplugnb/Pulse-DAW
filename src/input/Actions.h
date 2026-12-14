@@ -14,6 +14,7 @@ enum class Action
     togglePlay,
     stopAndRewind,
     toggleRecord,
+    captureFlashback,
     undo,
     redo,
     deleteSelection,
@@ -99,6 +100,7 @@ public:
         m.bind (K (K::upKey, M::shiftModifier, 0), Action::octaveUp);
         m.bind (K (K::downKey, M::shiftModifier, 0), Action::octaveDown);
         m.bind (K ('r', 0, 0), Action::toggleRecord);     // Logic: Record
+        m.bind (K ('R', M::shiftModifier, 0), Action::captureFlashback); // 방금 연주 넣기
         m.bind (K ('c', 0, 0), Action::toggleLoop);       // Logic: Cycle
         m.bind (K ('k', 0, 0), Action::toggleMetronome);  // Logic: Metronome
         m.bind (K ('e', 0, 0), Action::toggleEditor);     // Logic: Editor
