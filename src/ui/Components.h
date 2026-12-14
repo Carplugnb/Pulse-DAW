@@ -467,11 +467,23 @@ public:
         startTimer (3500);
     }
 
-    /** 자리 다시 잡기: 시트가 새로 열리거나 닫히면 그 위를 덮지 않게 (MainComponent가 부른다). */
-    void place()
+    /** 자리 다시 잡기: 시트가 새로 열리거나 닫히면 그 위를 덮지 않게 (MainComponent가 부른다).
+        시트가 열리면 단순 알림은 치우고(시트 제목을 가리지 않게), 되돌리기 같은 단추가 있는 알림만 위로 옮긴다. */
+    void place (bool overlayJustChanged = false)
     {
         if (! isVisible())
             return;
+        if (overlayJustChanged && actionLabel_.isEmpty())
+        {
+            if (auto* p = getParentComponent())
+                for (auto* c : p->getChildren())
+                    if (c != this && c->isVisible() && c->getProperties()["pdOverlay"])
+                    {
+                        setVisible (false);
+                        stopTimer();
+                        return;
+                    }
+        }
         if (auto* p = getParentComponent())
         {
             const auto w = juce::jmin (560, p->getWidth() - 32);

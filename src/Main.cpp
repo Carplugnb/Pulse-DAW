@@ -77,7 +77,11 @@ public:
     {
         auto border = DocumentWindow::getContentComponentBorder();
        #if JUCE_ANDROID || JUCE_IOS
-        const auto ins = safeInsets();
+        auto ins = safeInsets();
+        // 전체 화면(몰입)에서 가로로 쓸 때: 위쪽 남은 띠는 상태 막대가 아니라 태블릿의 창 손잡이(•••) 자리라 화면을 비워 둘 이유가 없다.
+        // 가로 화면의 노치·펀치홀은 왼쪽·오른쪽 띠로 오므로 그것은 그대로 지킨다.
+        if (settings::immersive() && getWidth() > getHeight() && ins.getTop() <= 48)
+            ins.setTop (0);
         border = { border.getTop() + ins.getTop(), border.getLeft() + ins.getLeft(),
                    border.getBottom() + ins.getBottom(), border.getRight() + ins.getRight() };
        #endif

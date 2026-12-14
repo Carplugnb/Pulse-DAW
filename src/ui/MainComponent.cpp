@@ -628,7 +628,7 @@ void MainComponent::showOverlay (std::unique_ptr<juce::Component> c)
             };
     }
     updateCovering();
-    snackbar_.place(); // 먼저 떠 있던 알림이 새 시트의 아래쪽 줄을 가리지 않게
+    snackbar_.place (true); // 먼저 떠 있던 알림이 새 시트의 아래쪽 줄을 가리지 않게
 }
 
 void MainComponent::report (bool ok, const juce::String& message)
