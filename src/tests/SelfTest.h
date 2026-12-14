@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
@@ -1742,6 +1743,55 @@ inline void selfTestEdits (test::Checker& check)
                "each armed track gets only its own input channel (" + juce::String (voxPeak, 2) + " / " + juce::String (gtrPeak, 2) + ")");
         session.setRecordArmed (*vox, false);
         session.setRecordArmed (*gtr, false);
+    }
+
+    // Pulse Band 세부: 드럼 하프타임 · 간단한 킷, 베이스 음역
+    {
+        session.setLoopEnabled (false);
+        auto* dt = session.addInstrumentTrack (InstrumentPreset::lead, "BandD");
+        session.seek (0.0);
+        Session::PlayerSettings ds;
+        ds.kind = Session::PlayerKind::drums;
+        ds.style = 0;
+        ds.fills = false;
+        auto* drums = session.createSessionPlayer (*dt, ds);
+        const auto snareBeats = [&]
+        {
+            std::set<int> where;
+            for (auto* n : drums->getSequence().getNotes())
+                if (n->getNoteNumber() == 38 && n->getVelocity() > 70)
+                    where.insert ((int) std::floor (std::fmod (n->getStartBeat().inBeats() + 0.05, 4.0)));
+            return where;
+        };
+        const auto normal = snareBeats();
+        auto half = ds;
+        half.halfTime = true;
+        half.simpleKit = true;
+        session.setPlayerSettings (*drums, half);
+        const auto halved = snareBeats();
+        bool onlyKit = true;
+        for (auto* n : drums->getSequence().getNotes())
+            onlyKit = onlyKit && juce::Array<int> { 35, 36, 37, 38, 39, 40, 42, 44, 46 }.contains (n->getNoteNumber());
+        check (normal.count (1) == 1 && normal.count (3) == 1 && halved.count (2) == 1 && halved.count (1) == 0 && halved.count (3) == 0,
+               "half-time moves the backbeat snare to beat 3");
+        check (onlyKit && session.playerSettings (*drums)->halfTime, "the simple kit plays only kick, snare and hats");
+
+        auto* bt = session.addInstrumentTrack (InstrumentPreset::bass, "BandB");
+        Session::PlayerSettings bs;
+        bs.kind = Session::PlayerKind::bass;
+        auto* bass = session.createSessionPlayer (*bt, bs);
+        const auto meanPitch = [&]
+        {
+            double sum = 0.0;
+            for (auto* n : bass->getSequence().getNotes())
+                sum += n->getNoteNumber();
+            return sum / juce::jmax (1, bass->getSequence().getNumNotes());
+        };
+        const auto before = meanPitch();
+        auto up = bs;
+        up.octave = 1;
+        session.setPlayerSettings (*bass, up);
+        check (std::abs (meanPitch() - before - 12.0) < 0.01, "the bass register control moves the part up an octave");
     }
 
     // 채널 스트립 복사 · 붙여넣기

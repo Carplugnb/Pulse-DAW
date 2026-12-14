@@ -7,7 +7,8 @@ namespace pd
 // 설정은 리전 상태에 적어 두고, 바꾸면 리전의 노트를 지우고 다시 만든다.
 
 static const juce::Identifier pKind { "pdPlayerKind" }, pStyle { "pdPlayerStyle" }, pComplexity { "pdPlayerComplexity" },
-    pIntensity { "pdPlayerIntensity" }, pSwing { "pdPlayerSwing" }, pFills { "pdPlayerFills" }, pSeed { "pdPlayerSeed" };
+    pIntensity { "pdPlayerIntensity" }, pSwing { "pdPlayerSwing" }, pFills { "pdPlayerFills" }, pSeed { "pdPlayerSeed" },
+    pHalfTime { "pdPlayerHalfTime" }, pSimpleKit { "pdPlayerSimpleKit" }, pOctave { "pdPlayerOctave" };
 
 juce::StringArray Session::playerStyles (PlayerKind kind)
 {
@@ -34,6 +35,9 @@ std::optional<Session::PlayerSettings> Session::playerSettings (const te::Clip& 
     s.swing = juce::jlimit (0.0f, 1.0f, (float) (double) c.state[pSwing]);
     s.fills = (bool) c.state[pFills];
     s.seed = (int) c.state[pSeed];
+    s.halfTime = (bool) c.state[pHalfTime];
+    s.simpleKit = (bool) c.state[pSimpleKit];
+    s.octave = juce::jlimit (-1, 1, (int) c.state[pOctave]);
     return s;
 }
 
@@ -369,6 +373,16 @@ static void writePlayer (te::MidiClip& clip, const Session::PlayerSettings& s, j
     clip.state.setProperty (pSwing, (double) s.swing, um);
     clip.state.setProperty (pFills, s.fills, um);
     clip.state.setProperty (pSeed, s.seed, um);
+    const auto setOrRemove = [&] (const juce::Identifier& id, const juce::var& v, bool isDefault)
+    {
+        if (isDefault)
+            clip.state.removeProperty (id, um);
+        else
+            clip.state.setProperty (id, v, um);
+    };
+    setOrRemove (pHalfTime, s.halfTime, ! s.halfTime);
+    setOrRemove (pSimpleKit, s.simpleKit, ! s.simpleKit);
+    setOrRemove (pOctave, s.octave, s.octave == 0);
 }
 
 void Session::regeneratePlayer (te::MidiClip& clip)
@@ -388,12 +402,34 @@ void Session::regeneratePlayer (te::MidiClip& clip)
         ctx.chords.insert (ctx.chords.begin(), { ctx.from - 1.0e6, chords::Chord { keyRoot(), keyIsMinor() ? chords::Quality::minor : chords::Quality::major, -1 } });
 
     std::vector<Note> notes;
+    const auto halfTime = settings->kind == PlayerKind::drums && settings->halfTime;
+    const auto fullTo = ctx.to;
+    if (halfTime)
+        ctx.to = ctx.from + (fullTo - ctx.from) * 0.5; // 반 길이로 연주하고 두 배로 늘린다 (2·4박 스네어가 3박으로)
     switch (settings->kind)
     {
         case PlayerKind::drums: playDrums (notes, ctx); break;
         case PlayerKind::bass:  playBass (notes, ctx); break;
         case PlayerKind::keys:  playKeys (notes, ctx); break;
     }
+    if (halfTime)
+    {
+        for (auto& n : notes)
+        {
+            n.beat = ctx.from + (n.beat - ctx.from) * 2.0;
+            n.length *= 2.0;
+        }
+        ctx.to = fullTo;
+    }
+    if (settings->kind == PlayerKind::drums && settings->simpleKit)
+        notes.erase (std::remove_if (notes.begin(), notes.end(), [] (const Note& n)
+        {
+            return n.pitch != kick && n.pitch != snare && n.pitch != rim && n.pitch != clap && n.pitch != 40
+                   && n.pitch != hat && n.pitch != pedal && n.pitch != openHat;
+        }), notes.end());
+    if (settings->kind != PlayerKind::drums && settings->octave != 0)
+        for (auto& n : notes)
+            n.pitch = juce::jlimit (0, 127, n.pitch + 12 * settings->octave);
 
     auto& seq = clip.getSequence();
     auto* um = &undoManager();

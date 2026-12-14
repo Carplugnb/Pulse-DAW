@@ -46,6 +46,22 @@ public:
         addAndMakeVisible (fills_);
         fills_.setVisible (kind_ == Session::PlayerKind::drums);
 
+        // 드럼: 하프타임 · 간단한 킷, 베이스 · 건반: 음역
+        const auto drums = kind_ == Session::PlayerKind::drums;
+        for (auto* t : { &halfTime_, &simpleKit_ })
+        {
+            addChildComponent (*t);
+            t->setVisible (drums);
+        }
+        halfTime_.setToggleState (settings_.halfTime, juce::dontSendNotification);
+        halfTime_.onClick = [this] { haptics::tick(); auto s2 = settings_; s2.halfTime = halfTime_.getToggleState(); apply (s2, false); };
+        simpleKit_.setToggleState (settings_.simpleKit, juce::dontSendNotification);
+        simpleKit_.onClick = [this] { haptics::tick(); auto s2 = settings_; s2.simpleKit = simpleKit_.getToggleState(); apply (s2, false); };
+        addChildComponent (octave_);
+        octave_.setVisible (! drums);
+        octave_.setSelected (settings_.octave + 1);
+        octave_.onChange = [this] (int i) { haptics::tick(); auto s2 = settings_; s2.octave = i - 1; apply (s2, false); };
+
         ui::style (again_, ui::Variant::primary);
         again_.onClick = [this]
         {
@@ -69,7 +85,7 @@ public:
         startTimerHz (4);
     }
 
-    int preferredHeight (int) override { return 470; }
+    int preferredHeight (int) override { return kind_ == Session::PlayerKind::drums ? 570 : 480; }
 
     void resized() override
     {
@@ -85,9 +101,21 @@ public:
             row->slider.setBounds (line);
         }
         r.removeFromTop (6);
-        auto fillLine = r.removeFromTop (44);
-        fillsLabel_ = fillLine;
-        fills_.setBounds (fillLine.removeFromRight (60));
+        if (kind_ == Session::PlayerKind::drums)
+        {
+            for (auto [toggle, label] : { std::pair { &fills_, &fillsLabel_ }, std::pair { &halfTime_, &halfTimeLabel_ }, std::pair { &simpleKit_, &simpleKitLabel_ } })
+            {
+                auto line = r.removeFromTop (44);
+                *label = line;
+                toggle->setBounds (line.removeFromRight (60));
+            }
+        }
+        else
+        {
+            auto line = r.removeFromTop (44);
+            octaveLabel_ = line.removeFromLeft (70);
+            octave_.setBounds (line);
+        }
         r.removeFromTop (12);
         auto buttons = r.removeFromTop (44);
         again_.setBounds (buttons.removeFromLeft (juce::jmin (180, buttons.getWidth() / 2 - 4)));
@@ -150,6 +178,14 @@ public:
             g.setColour (theme::text);
             g.setFont (theme::font (14.0f, true));
             g.drawText (u8 ("필인 - 4마디마다 탐 · 스네어로 넘어가기"), fillsLabel_.withTrimmedRight (70), juce::Justification::centredLeft, true);
+            g.drawText (u8 ("하프타임 - 스네어가 3박에, 반 빠르기 느낌"), halfTimeLabel_.withTrimmedRight (70), juce::Justification::centredLeft, true);
+            g.drawText (u8 ("킥 · 스네어 · 하이햇만"), simpleKitLabel_.withTrimmedRight (70), juce::Justification::centredLeft, true);
+        }
+        if (octave_.isVisible())
+        {
+            g.setColour (theme::text);
+            g.setFont (theme::font (14.0f, true));
+            g.drawText (u8 ("음역"), octaveLabel_, juce::Justification::centredLeft, true);
         }
     }
 
@@ -158,6 +194,8 @@ public:
     juce::Slider& complexitySlider() { return complexity_.slider; }
     juce::Slider& intensitySlider() { return intensity_.slider; }
     ui::Toggle& fillsToggle() { return fills_; }
+    ui::Toggle& halfTimeToggle() { return halfTime_; }
+    ui::Segmented& octaveControl() { return octave_; }
     juce::TextButton& againButton() { return again_; }
 
 private:
@@ -227,6 +265,9 @@ private:
         intensity_.slider.setValue (settings_.intensity, juce::dontSendNotification);
         swing_.slider.setValue (settings_.swing, juce::dontSendNotification);
         fills_.setToggleState (settings_.fills, juce::dontSendNotification);
+        halfTime_.setToggleState (settings_.halfTime, juce::dontSendNotification);
+        simpleKit_.setToggleState (settings_.simpleKit, juce::dontSendNotification);
+        octave_.setSelected (settings_.octave + 1);
         repaint();
     }
 
@@ -238,9 +279,10 @@ private:
     Session::PlayerSettings settings_;
     ui::Segmented styles_;
     Row complexity_, intensity_, swing_;
-    ui::Toggle fills_;
+    ui::Toggle fills_, halfTime_, simpleKit_;
+    ui::Segmented octave_ { juce::StringArray { juce::String::fromUTF8 ("낮게"), juce::String::fromUTF8 ("보통"), juce::String::fromUTF8 ("높게") } };
     juce::TextButton again_ { juce::String::fromUTF8 ("다르게 연주") }, refit_ { juce::String::fromUTF8 ("코드에 맞춰 다시 연주") };
-    juce::Rectangle<int> preview_, fillsLabel_;
+    juce::Rectangle<int> preview_, fillsLabel_, halfTimeLabel_, simpleKitLabel_, octaveLabel_;
 };
 
 } // namespace pd

@@ -783,10 +783,14 @@ public:
         float swing = 0.0f;       // 0 곧게 … 1 셔플
         bool fills = true;        // 드럼: 4마디마다 필인
         int seed = 1;             // 같은 설정이면 같은 연주 ("다르게 연주" 는 seed 를 바꾼다)
+        bool halfTime = false;    // 드럼: 하프타임 (반 빠르기 느낌, 스네어가 3박에)
+        bool simpleKit = false;   // 드럼: 킥 · 스네어 · 하이햇만 (심벌 · 탐 · 퍼커션 빼기)
+        int octave = 0;           // 베이스 · 건반: 음역 (-1 낮게 · 0 · +1 높게)
         bool operator== (const PlayerSettings& o) const
         {
             return kind == o.kind && style == o.style && std::abs (complexity - o.complexity) < 1.0e-4f && std::abs (intensity - o.intensity) < 1.0e-4f
-                   && std::abs (swing - o.swing) < 1.0e-4f && fills == o.fills && seed == o.seed;
+                   && std::abs (swing - o.swing) < 1.0e-4f && fills == o.fills && seed == o.seed && halfTime == o.halfTime && simpleKit == o.simpleKit
+                   && octave == o.octave;
         }
     };
     static juce::StringArray playerStyles (PlayerKind);
