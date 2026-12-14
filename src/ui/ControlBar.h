@@ -116,7 +116,7 @@ public:
         {
             r.removeFromRight (4);
             // 손가락이 닿게 LCD 높이를 거의 다 쓴다
-            sig_.setBounds (r.removeFromRight (46).withY (2).withHeight (getHeight() - 4));
+            sig_.setBounds (r.removeFromRight (46).withY (0).withHeight (getHeight()));
         }
     }
 
@@ -214,7 +214,7 @@ public:
     {
         if (width < 560)
             return 56;
-        return height < 520 ? 50 : theme::density::pick (60, 50);
+        return height < 520 ? 46 : theme::density::pick (54, 46);
     }
     static int bottomRowHeightFor (int width) { return width < 560 ? 56 : 0; }
 

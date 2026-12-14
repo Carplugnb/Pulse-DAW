@@ -282,7 +282,7 @@ public:
         }
         for (auto* c : toolButtons)
             c->setVisible (true);
-        auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 3 : theme::density::pick (6, 5)).withTrimmedBottom (1);
+        auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 1 : theme::density::pick (3, 2)).withTrimmedBottom (1);
         arrange_.setBounds (r);
         liveLoops_.setBounds (r);
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
@@ -335,7 +335,7 @@ public:
     }
 
     /** 폰 가로처럼 낮으면 메뉴 막대를 얇게. */
-    static int barHeightFor (int areaHeight) { return areaHeight < 260 ? 40 : theme::density::pick (50, 45); }
+    static int barHeightFor (int areaHeight) { return areaHeight < 260 ? 38 : theme::density::pick (46, 40); } // 트랙 줄 자리를 넓히려고 얇게
 
 private:
     ArrangeView arrange_;

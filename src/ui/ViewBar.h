@@ -82,7 +82,7 @@ public:
             return;
         }
 
-        auto r = getLocalBounds().withTrimmedTop (2).reduced (8, getHeight() < 50 ? 4 : 5);
+        auto r = getLocalBounds().withTrimmedTop (1).reduced (8, getHeight() < 50 ? 2 : 4);
         const auto s = r.getHeight();
         const auto gap = 6;
 
@@ -122,7 +122,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override { dragged_ = false; }
 
     /** 폰 가로처럼 낮은 화면에서는 얇게. */
-    static int heightFor (int screenHeight) { return screenHeight < 520 ? 46 : theme::density::pick (58, 46); }
+    static int heightFor (int screenHeight) { return screenHeight < 520 ? 40 : theme::density::pick (52, 40); }
 
 private:
     ActionTarget& target_;

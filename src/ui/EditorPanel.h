@@ -221,7 +221,7 @@ public:
         stepMode_.setVisible (true);
         laneToggle_.setVisible (! stepMode_on_);
         art_.setVisible (hasArticulations_);
-        auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 4 : theme::density::pick (6, 5)).withTrimmedBottom (1);
+        auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 1 : theme::density::pick (3, 2)).withTrimmedBottom (1);
         placeEditors (r);
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
@@ -278,7 +278,7 @@ public:
         toolPill_.update (false);
     }
 
-    static int barHeightFor (int panelHeight) { return panelHeight < 260 ? 40 : theme::density::pick (50, 45); }
+    static int barHeightFor (int panelHeight) { return panelHeight < 260 ? 38 : theme::density::pick (46, 40); }
 
 private:
     void selectionChanged() override
