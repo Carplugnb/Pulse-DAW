@@ -1757,6 +1757,7 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
         }
         session_.select (hit.track, hit.clip);
         const auto id = hit.clip->itemID;
+        m.addSectionHeader (hit.clip->getName().isNotEmpty() ? hit.clip->getName() : u8 ("리전"));
 
         if (isMidi && session_.isSessionPlayer (*hit.clip))
             m.addItem (u8 ("플레이어 설정 - 스타일 · 복잡도 · 세기"), [this, id]

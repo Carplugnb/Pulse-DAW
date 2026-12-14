@@ -2,6 +2,7 @@
 
 #include "TestUtils.h"
 #include "../ui/MainComponent.h"
+#include "../ui/MenuSheet.h"
 #include "../ui/ChordSheet.h"
 #include "../ui/BusSendsSheet.h"
 #include "../ui/SessionPlayerSheet.h"
@@ -65,7 +66,7 @@ inline int runUiTest (const juce::File& outDir)
     const auto pickFromMenu = [&] (const juce::String& text)
     {
         auto menu = lastMenu();
-        juce::PopupMenu::dismissAllActiveMenus();
+        ui::dismissAllMenus();
         for (auto& e : entriesOf (menu))
             if (e.text.contains (text) && e.enabled && e.action != nullptr)
             {
@@ -227,13 +228,37 @@ inline int runUiTest (const juce::File& outDir)
             const auto menusBefore = arrange.menusRequestedForTest();
             arrange.pointer().down (0, ev (from, K::touch));
             pump (PointerInput::longPressMs + 150);
-            // 메뉴는 손가락을 뗄 때 뜬다 (손끝 아래 뜬 JUCE 메뉴는 떨림을 끌기로 보고 뗄 때 항목을 눌러 버린다)
-            check (arrange.menusRequestedForTest() == menusBefore, "holding a region does not open the menu under the finger yet");
-            arrange.pointer().drag (0, ev (from.translated (9.0f, 7.0f), K::touch)); // 기다리는 동안 손끝이 조금 미끄러져도
-            arrange.pointer().up (0, ev (from.translated (9.0f, 7.0f), K::touch));
-            check (arrange.menusRequestedForTest() == menusBefore + 1, "lifting after the hold opens the region menu, even after a little drift");
+            // 손가락 메뉴는 JUCE 팝업이 아니라 큰 세부 창으로 (팝업은 손끝 떨림에 닫히거나 항목이 눌려 버린다)
+            check (arrange.menusRequestedForTest() == menusBefore + 1 && main->overlay() != nullptr && main->overlay()->getName() == "MenuSheet",
+                   "holding a region opens its detail sheet while the finger is still down");
+            arrange.pointer().drag (0, ev (from.translated (9.0f, 7.0f), K::touch)); // 손끝이 떨리고
+            arrange.pointer().up (0, ev (from.translated (9.0f, 7.0f), K::touch));   // 떼도
+            pump (100);
+            {
+                auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+                auto* page = sheet != nullptr ? dynamic_cast<ui::MenuSheetPage*> (sheet->content()) : nullptr;
+                bool hasDelete = false;
+                for (int i = 0; page != nullptr && i < page->numRows(); ++i)
+                    hasDelete = hasDelete || page->row (i)->getButtonText() == juce::String::fromUTF8 ("삭제");
+                check (page != nullptr && hasDelete && arrange.menusRequestedForTest() == menusBefore + 1,
+                       "the sheet stays open after the finger lifts and offers delete (" + juce::String (page != nullptr ? page->numRows() : 0) + " rows)");
+                snapshot ("49-region-detail-sheet");
+                // 삭제를 누르면 리전이 지워진다 (되돌린다)
+                for (int i = 0; page != nullptr && i < page->numRows(); ++i)
+                    if (page->row (i)->getButtonText() == juce::String::fromUTF8 ("삭제"))
+                    {
+                        const auto clipsBefore = session.tracks()[0]->getClips().size();
+                        page->row (i)->triggerClick();
+                        pump (500);
+                        check (session.tracks()[0]->getClips().size() == clipsBefore - 1 && main->overlay() == nullptr,
+                               "tapping delete in the sheet deletes the region and closes the sheet");
+                        session.undoManager().undo();
+                        first = session.tracks()[0]->getClips().getFirst();
+                        break;
+                    }
+            }
             pump (200);
-            juce::PopupMenu::dismissAllActiveMenus();
+            ui::dismissAllMenus();
             pump (300);
             check (std::abs (session.clipStartBeat (*first) - start) < 1.0e-6, "the held region did not move");
 
@@ -258,7 +283,7 @@ inline int runUiTest (const juce::File& outDir)
             pump (100);
             check (arrange.menusRequestedForTest() == menusBefore + 2, "hold and lift on an empty lane opens the track menu");
             pump (200);
-            juce::PopupMenu::dismissAllActiveMenus();
+            ui::dismissAllMenus();
             pump (300);
             check (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "menus close again");
 
@@ -357,7 +382,7 @@ inline int runUiTest (const juce::File& outDir)
                 cycle.mouseUp (mouse (centre));
                 pump (60);
                 check (session.loopEnabled() == loopWas, "and that press does not toggle the cycle");
-                juce::PopupMenu::dismissAllActiveMenus();
+                ui::dismissAllMenus();
                 pump (250);
 
                 // 짧게 눌렀다 떼면 메뉴는 뜨지 않는다
@@ -641,7 +666,7 @@ inline int runUiTest (const juce::File& outDir)
                 const auto tracksBefore = session.tracks().size();
                 pump (300);
                 check (session.tracks().size() == tracksBefore, "an open menu picks nothing by itself");
-                juce::PopupMenu::dismissAllActiveMenus();
+                ui::dismissAllMenus();
                 pump (300);
                 theme::LookAndFeel::menusInsideWindow = false;
             }
@@ -649,7 +674,7 @@ inline int runUiTest (const juce::File& outDir)
                 arrange.showAddTrackMenu();
                 pump (700);
                 check (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0, "a menu in its own window stays open too");
-                juce::PopupMenu::dismissAllActiveMenus();
+                ui::dismissAllMenus();
                 pump (300);
             }
             session.select (session.tracks()[0], first);
@@ -857,6 +882,8 @@ inline int runUiTest (const juce::File& outDir)
         pump (PointerInput::longPressMs + 200);
         roll.pointer().up (0, ev (roll.pointFor (0.1, 45), K::touch));
         check (seq.getNumNotes() == before, "Trim: long press previews instead of deleting");
+        ui::dismissAllMenus(); // 길게 누른 노트의 세부 창
+        pump (300);
 
         // 퀀타이즈
         tap (roll.pointer(), roll.pointFor (5.37, 76), K::mouse, 2);
@@ -972,7 +999,8 @@ inline int runUiTest (const juce::File& outDir)
             check (d != nullptr && d->parameterView() != nullptr && d->parameterView()->numRows() > 3 && visibleIn (*d)
                        && visibleIn (main->arrange()),
                    "parameter view opens inside the plug-ins area (tracks stay visible)");
-            check (main->overlay() == nullptr, "no window covers the screen for a plug-in");
+            check (main->overlay() == nullptr, "no window covers the screen for a plug-in"
+                       + (main->overlay() != nullptr ? " (" + main->overlay()->getName() + " " + (dynamic_cast<ui::Sheet*> (main->overlay()) != nullptr ? static_cast<ui::Sheet*> (main->overlay())->title() : juce::String()) + ")" : juce::String()));
             snapshot ("04-desktop-plugin-editor");
             check (main->backPressed() && plugins.detail() == nullptr, "back returns to the plug-in tiles");
         }
@@ -3344,7 +3372,7 @@ inline int runUiTest (const juce::File& outDir)
         arr.pointer().up (0, ev (arr.chordLanePointFor (8.5), K::mouse, 1, juce::ModifierKeys (juce::ModifierKeys::popupMenuClickModifier)));
         pump (60);
         check (arr.menusRequestedForTest() == menus + 1, "a long press on the lane opens the chord track menu");
-        juce::PopupMenu::dismissAllActiveMenus();
+        ui::dismissAllMenus();
         pump (60);
 
         session.clearChords (0.0, 1.0e9);
@@ -3621,7 +3649,7 @@ inline int runUiTest (const juce::File& outDir)
                     texts.add (e.text);
                 check (menusNow() == shown + 1 && texts.contains (ui::u8 ("트랙 삭제")) && texts.contains (ui::u8 ("트랙 복제")),
                        "holding a mixer strip's name opens the track menu (" + juce::String (menusNow() - shown) + ": " + texts.joinIntoString (" | ") + ")");
-                juce::PopupMenu::dismissAllActiveMenus();
+                ui::dismissAllMenus();
                 pump (100);
             }
         }
@@ -3815,7 +3843,7 @@ inline int runUiTest (const juce::File& outDir)
         if ((int) seenMenus.size() == shown + 1)
         {
             auto menu = lastMenu();
-            juce::PopupMenu::dismissAllActiveMenus();
+            ui::dismissAllMenus();
             for (juce::PopupMenu::MenuItemIterator it (menu); it.next() && ! pickedDrummer;)
                 if (it.getItem().text.contains ("Pulse Band") && it.getItem().subMenu != nullptr)
                     for (juce::PopupMenu::MenuItemIterator sub (*it.getItem().subMenu); sub.next();)

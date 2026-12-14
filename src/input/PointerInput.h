@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <map>
 #include "../ui/Haptics.h"
+#include "../ui/MenuRoute.h"
 
 namespace pd
 {
@@ -188,7 +189,7 @@ public:
             menuOnUp_ = false;
             swallowed_ = false;
             longArmed_ = false;
-            listener_.contextRequested (pressStart_);
+            requestContext (pressStart_);
             listener_.pointerFinished();
             return;
         }
@@ -198,7 +199,7 @@ public:
             // 길게 누르고 그대로 뗐다 = 메뉴 (누르는 동안 메뉴가 떠서 끌기를 먹어 버리지 않게, 뗄 때 연다)
             longArmed_ = false;
             listener_.pointerCancel();
-            listener_.contextRequested (pressStart_);
+            requestContext (pressStart_);
         }
         else if (! swallowed_)
             listener_.pointerUp (ev);
@@ -206,6 +207,18 @@ public:
         swallowed_ = false;
         longArmed_ = false;
         listener_.pointerFinished();
+    }
+
+    /** 길게 누르기 · 오른쪽 단추 메뉴. 손가락이면 그동안 연 메뉴가 세부 창으로 간다. */
+    void requestContext (const PointerEvent& ev)
+    {
+        if (ev.kind == PointerKind::touch)
+        {
+            const ui::MenuRoute::ScopedTouch touch;
+            listener_.contextRequested (ev);
+        }
+        else
+            listener_.contextRequested (ev);
     }
 
     /** 지금 몸짓을 없던 일로: 이 손가락의 남은 끌기·떼기는 무시된다 (길게 누르기·메뉴도). */
@@ -281,10 +294,10 @@ private:
             }
             swallowed_ = true;
             listener_.pointerCancel();
-            if (pressStart_.kind == PointerKind::touch)
-                menuOnUp_ = true; // 뗄 때 띄운다 (위 up 참고)
+            if (pressStart_.kind == PointerKind::touch && ui::MenuRoute::sheet == nullptr)
+                menuOnUp_ = true; // JUCE 팝업 메뉴뿐이면 뗄 때 띄운다 (위 up 참고)
             else
-                listener_.contextRequested (pressStart_);
+                requestContext (pressStart_); // 세부 창은 누르는 동안 바로 뜬다 (뗀 손가락은 이 부품이 받아 버린다)
         }
     }
 

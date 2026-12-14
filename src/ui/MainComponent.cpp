@@ -1,3 +1,4 @@
+#include "MenuSheet.h"
 #include "TempoSheet.h"
 #include "ChordSheet.h"
 #include "BusSendsSheet.h"
@@ -145,6 +146,17 @@ MainComponent::MainComponent (Session& s)
             gl_.detach();
     };
     plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
+    // 손가락으로 길게 눌러 연 메뉴는 큰 세부 창으로 (팝업 메뉴는 손끝 떨림에 닫히거나 항목이 눌려 버린다)
+    ui::MenuRoute::sheet = [this] (const juce::PopupMenu& m)
+    {
+        showOverlay (ui::makeMenuSheet (m, ui::u8 ("메뉴")));
+        return true;
+    };
+    ui::MenuRoute::closeSheet = [this]
+    {
+        if (overlay_ != nullptr && overlay_->getName() == "MenuSheet")
+            showOverlay (nullptr);
+    };
     controlBar_.onSettings = [this] { showSettingsMenu(); };
     browser_.onAddPlugins = [this] { showPluginImport(); };
     browser_.onNotice = [this] (const juce::String& t) { notify (t); };
@@ -380,6 +392,8 @@ MainComponent::MainComponent (Session& s)
 
 MainComponent::~MainComponent()
 {
+    ui::MenuRoute::sheet = nullptr;
+    ui::MenuRoute::closeSheet = nullptr;
     paramGestureHook() = nullptr;
     session_.onAudioNotice = nullptr;
     session_.onMidiLearnt = nullptr;
@@ -530,8 +544,12 @@ void MainComponent::showOverlay (std::unique_ptr<juce::Component> c)
         overlay_->toFront (true);
 
         if (auto* editor = dynamic_cast<OverlayBase*> (overlay_.get()))
-            editor->onClose = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
-                                                                        { if (safe) safe->showOverlay (nullptr); }); };
+            editor->onClose = [this, closing = overlay_.get()]
+            {
+                // 닫히는 그 창일 때만 치운다 (메뉴 창의 항목이 새 창을 연 뒤에 닫힘이 끝나도 새 창은 남게)
+                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this), closing]
+                                                 { if (safe && safe->overlay_.get() == closing) safe->showOverlay (nullptr); });
+            };
     }
     updateCovering();
 }

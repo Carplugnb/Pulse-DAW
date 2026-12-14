@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "MenuRoute.h"
 
 namespace pd::theme
 {
@@ -239,6 +240,9 @@ inline void showMenu (juce::PopupMenu m, const juce::PopupMenu::Options& options
 {
     if (MenuSpy::onShow)
         MenuSpy::onShow (m);
+    // 손가락으로 길게 눌러 연 메뉴는 큰 세부 창으로 (MenuRoute.h 참고)
+    if (MenuRoute::routesToSheet() && MenuRoute::sheet (m))
+        return;
     m.showMenuAsync (options);
 }
 

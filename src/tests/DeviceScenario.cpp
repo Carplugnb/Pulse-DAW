@@ -340,8 +340,16 @@ void DeviceScenario::pressOn (juce::Component& c, int ms)
 void DeviceScenario::holdAt (juce::Point<float> pos)
 {
 #if JUCE_ANDROID
+    // 진짜 손가락처럼 누르는 동안 조금씩 떨린다 (가만히 누른 흉내로는 손끝 아래 메뉴가 떨림에 닫히는 문제를 못 잡았다)
     touch (pos, true);
-    steps_.push_front ({ 750, [this, pos] { touch (pos, false); }, {}, 0, "touch" });
+    static const float wobble[][2] = { { 1.5f, -1.0f }, { 3.0f, 0.5f }, { 2.0f, 2.5f }, { -1.0f, 3.5f }, { -3.0f, 1.0f },
+                                       { -2.0f, -2.5f }, { 2.5f, -4.0f }, { 5.5f, -2.0f }, { 6.5f, 3.0f } };
+    std::vector<Step> seq;
+    for (const auto& w : wobble)
+        seq.push_back ({ 80, [this, pos, dx = w[0], dy = w[1]] { move (pos.translated (dx, dy)); }, {}, 0, "touch" });
+    seq.push_back ({ 60, [this, pos] { touch (pos.translated (6.5f, 3.0f), false); }, {}, 0, "touch" });
+    for (auto it = seq.rbegin(); it != seq.rend(); ++it)
+        steps_.push_front (*it);
 #else
     // PC 는 길게 누르기 대신 오른쪽 클릭이 같은 메뉴를 연다
     send (pos, true, 0, juce::ModifierKeys::rightButtonModifier);
@@ -679,7 +687,7 @@ void DeviceScenario::build()
         else
         {
             check (false, "tapping Pulse Band opens its submenu (going on through the menu itself)");
-            juce::PopupMenu::dismissAllActiveMenus();
+            ui::dismissAllMenus();
             invokeMenuItem ("Band Drums");
         }
     });
@@ -734,7 +742,7 @@ void DeviceScenario::build()
     {
         check (menus_ == 1, "holding a region with a finger opens its menu");
         snap ("06-region-menu");
-        juce::PopupMenu::dismissAllActiveMenus();
+        ui::dismissAllMenus();
     });
 
     // 3b. 작은 단추 바로 바깥을 눌러도 (손가락 자리) 그 단추가 눌린다: 첫 트랙의 M 왼쪽 5px (위는 헤더 밖, 아래는 볼륨 슬라이더가 바로 붙어 있다)
@@ -934,7 +942,7 @@ void DeviceScenario::build()
         check (menus_ == 1 && menuText_.contains (juce::String::fromUTF8 ("트랙 삭제")),
                "holding a track header (even over a button's touch margin) opens the track menu with delete");
         snap ("12-track-menu");
-        juce::PopupMenu::dismissAllActiveMenus();
+        ui::dismissAllMenus();
     });
 
     // 8. 리전 합치기: 한 트랙의 MIDI 리전 둘 → 첫 리전을 길게 → 오른쪽 리전과 합치기
@@ -970,7 +978,7 @@ void DeviceScenario::build()
         else
         {
             check (false, "the region menu offers joining with the next region");
-            juce::PopupMenu::dismissAllActiveMenus();
+            ui::dismissAllMenus();
         }
     });
     then (800, [this]
