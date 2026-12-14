@@ -27,7 +27,7 @@ on:
         options: [robo, gameloop]
         default: robo
       scenario:
-        description: '게임 루프 시나리오 번호: 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지'
+        description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지'
         type: string
         default: '1'
 
@@ -205,7 +205,7 @@ jobs:
       # 시나리오 2: 가장 최근에 성공한 Windows 브리지 빌드의 런타임 묶음 · 시험 신스를 기기 Download 폴더에 넣는다
       - name: Wine 런타임 묶음 받기 (시나리오 2)
         id: wine
-        if: steps.key.outputs.ok == '1' && inputs.scenario == '2'
+        if: steps.key.outputs.ok == '1' && contains(inputs.scenario, '2')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -260,7 +260,7 @@ jobs:
             extra=()
             timeout=10m
             if [ -n "${{ steps.wine.outputs.files }}" ]; then extra+=(--other-files "${{ steps.wine.outputs.files }}"); timeout=30m; fi
-            [ "$scenario" = "3" ] && timeout=20m
+            case "$scenario" in *3*) [ "$timeout" = "10m" ] && timeout=20m ;; esac
             gcloud firebase test android run --type game-loop --app "$apk" "${args[@]}" --scenario-numbers "$scenario" \
               --timeout "$timeout" --results-dir "$dir" --performance-metrics --record-video "${extra[@]}" \
               --directories-to-pull /sdcard/Android/data/com.pocketdaw.app/files/scenario 2>&1 | tee ftl.log

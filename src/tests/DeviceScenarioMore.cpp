@@ -118,6 +118,10 @@ void DeviceScenario::buildWine()
             bgDone_ = true;
             return;
         }
+        {
+            juce::FileInputStream probe (zip);
+            log ("runtime pack " + juce::String (zip.getSize() / (1024 * 1024)) + " MB, readable " + juce::String (probe.openedOk() ? "yes" : "no: " + probe.getStatus().getErrorMessage()));
+        }
         t0_ = juce::Time::getMillisecondCounterHiRes();
         bgDone_ = false;
         bgThread_ = std::thread ([this, zip]

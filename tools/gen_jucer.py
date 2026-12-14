@@ -175,12 +175,13 @@ for m in juce_modules + tracktion_modules:
 # -fno-math-errno: sqrt·exp 같은 수학 함수가 errno를 안 쓰므로 인라인된다.
 # targetSdk 28: 안드로이드 10+ 규칙(앱 데이터 폴더의 파일 실행 금지)은 targetSdk 29부터 걸린다.
 # Wine 브리지는 런타임 묶음 안의 Box64·Wine이 서로를 실행해야 해서 Termux·Winlator처럼 28로 둔다.
+# 외부 저장소 읽기: 다운로드 폴더의 런타임 묶음 · 샘플을 경로로 바로 연다 (실기기 시나리오도 이 길로 받는다).
 x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPORTFORMATS>\n'
       '    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="28"\n'
       '                   extraCompilerFlags="-fno-char8_t -include AppConfig.h -fno-math-errno -ffp-contract=fast-honor-pragmas"\n'
       '                   androidScreenOrientation="landscape" androidInternetNeeded="1"\n'
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="1"\n'
-      '                   androidVibratePermissionNeeded="1"\n'
+      '                   androidVibratePermissionNeeded="1" androidExternalReadNeeded="1"\n'
       '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"\n'
       '                   androidAdditionalJavaFolders="android/java"\n'
       '                   androidAdditionalResourceFolders="android/res"\n'
