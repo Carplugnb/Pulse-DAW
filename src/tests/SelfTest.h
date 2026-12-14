@@ -4028,6 +4028,7 @@ inline int runSelfTest()
                        "folder scan finds the test synth through the bridge" + scanned.failed.joinIntoString ("; "));
 
                 // 뒤에서 띄우기 (안드로이드 기본): 넣는 순간 화면이 멈추지 않고, 다 뜨면 붙어서 소리가 난다
+               #if JUCE_MODAL_LOOPS_PERMITTED
                 if (! scanned.found.isEmpty())
                 {
                     bridge::BridgeFormat::asyncCreation = true;
@@ -4059,6 +4060,7 @@ inline int runSelfTest()
                     bridge::BridgeFormat::onLoaded = nullptr;
                     bridge::BridgeFormat::asyncCreation = false;
                 }
+               #endif
 
                 auto* t = scanned.found.isEmpty() ? nullptr : session.addPluginTrack (scanned.found[0]);
                 auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session.instrumentOf (*t)) : nullptr;
