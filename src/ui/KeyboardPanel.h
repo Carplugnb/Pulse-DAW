@@ -438,6 +438,9 @@ private:
 class KeyboardPanel : public juce::Component, private juce::MidiKeyboardState::Listener, private juce::Timer
 {
 public:
+    /** 시험용: 화면 건반 (손가락으로 누를 자리를 찾으려고) */
+    juce::MidiKeyboardComponent& keysForTesting() { return keyboard_; }
+
     explicit KeyboardPanel (Session& s) : session_ (s)
     {
         state_.addListener (this);
