@@ -1571,6 +1571,30 @@ inline void selfTestEdits (test::Checker& check)
         check (session.captureFlashback() == nullptr, "nothing to capture → nothing happens");
     }
 
+    // 템포 곡선: 120 → (16박) 60, 서서히 켜면 중간이 그 사이 빠르기, 리전은 박 자리 그대로
+    {
+        auto* tt = session.addInstrumentTrack (InstrumentPreset::lead, "Tempo");
+        auto* later = session.createClip (*tt, 16.0, 4.0);
+        session.setBpm (120.0);
+        const auto at = session.addTempoPoint (16.0, 60.0);
+        const auto stepMid = session.bpmAt (8.0);
+        const auto stepSeconds = session.beatsToSeconds (16.0);
+        um.beginNewTransaction();
+        session.setTempoRamp (0, true);
+        const auto rampMid = session.bpmAt (8.0);
+        check (at == 1 && std::abs (stepMid - 120.0) < 0.01 && rampMid > 70.0 && rampMid < 110.0,
+               "a ramp moves the tempo gradually toward the next change (" + juce::String (stepMid, 1) + " → " + juce::String (rampMid, 1) + " BPM at beat 8)");
+        check (session.beatsToSeconds (16.0) > stepSeconds + 1.0 && std::abs (session.clipStartBeat (*later) - 16.0) < 1.0e-6,
+               "slowing down takes longer and the region stays on its beat");
+        check (std::abs (session.tempoPoints()[0].curve) < 0.01f, "the tempo list reports the ramp");
+        session.setTempoPoint (1, 16.0, 70.0);
+        check (std::abs (session.tempoPoints()[0].curve) < 0.01f, "changing the next tempo keeps the ramp");
+        um.undo();
+        um.undo();
+        check (std::abs (session.tempoPoints()[0].curve - 1.0f) < 0.01f, "undo makes it a jump again");
+        session.removeTempoPoint (1);
+    }
+
     // 채널 스트립 복사 · 붙여넣기
     {
         auto* from = session.addInstrumentTrack (InstrumentPreset::pad, "Strip A");

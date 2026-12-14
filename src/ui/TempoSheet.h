@@ -83,6 +83,7 @@ public:
     juce::TextButton& addButton() { return add_; }
     ui::Stepper& bpmStepperForTest (int row) { return *rows_[(size_t) row]->bpm; }
     juce::TextButton& removeButtonForTest (int row) { return rows_[(size_t) row]->remove; }
+    juce::TextButton& rampButtonForTest (int row) { return rows_[(size_t) row]->ramp; }
     int sigRowCountForTest() const { return (int) sigRows_.size(); }
     juce::TextButton& addSigButton() { return addSig_; }
     ui::Stepper& numeratorStepperForTest (int row) { return sigRows_[(size_t) row]->numerator; }
@@ -97,6 +98,7 @@ private:
         ui::Stepper bar;
         std::unique_ptr<ui::Stepper> bpm = std::make_unique<ui::Stepper> (20, 400, [] (int v) { return juce::String (v) + " BPM"; });
         juce::TextButton remove { juce::String::fromUTF8 ("지우기") };
+        juce::TextButton ramp { juce::String::fromUTF8 ("서서히") };
         juce::Label first;
     };
 
@@ -167,6 +169,16 @@ private:
                     session_.setTempoPoint (i, now[(size_t) i].beat, v);
             };
             content_.addAndMakeVisible (*r->bpm);
+            // 다음 템포 변화까지 서서히 (리타르단도 · 아첼레란도)
+            if (i + 1 < (int) points.size())
+            {
+                ui::style (r->ramp, ui::Variant::secondary);
+                r->ramp.setClickingTogglesState (true);
+                r->ramp.setToggleState (std::abs (points[(size_t) i].curve) < 0.999f, juce::dontSendNotification);
+                r->ramp.setTooltip (juce::String::fromUTF8 ("켜면 다음 템포 변화까지 서서히 바뀌어요"));
+                r->ramp.onClick = [this, i, r] { session_.setTempoRamp (i, r->ramp.getToggleState()); };
+                content_.addAndMakeVisible (r->ramp);
+            }
             if (i == 0)
             {
                 r->first.setText (juce::String::fromUTF8 ("곡 처음"), juce::dontSendNotification);
@@ -296,7 +308,9 @@ private:
             auto area = juce::Rectangle<int> (16, y, w - 32, rowH).reduced (0, 6);
             r->remove.setBounds (area.removeFromRight (72));
             area.removeFromRight (8);
-            r->bpm->setBounds (area.removeFromRight (juce::jmin (190, area.getWidth() / 2)));
+            r->ramp.setBounds (area.removeFromRight (76));
+            area.removeFromRight (8);
+            r->bpm->setBounds (area.removeFromRight (juce::jmin (170, area.getWidth() / 2)));
             area.removeFromRight (8);
             r->bar.setBounds (area);
             r->first.setBounds (area);

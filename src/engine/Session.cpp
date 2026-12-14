@@ -3260,13 +3260,15 @@ std::vector<Session::TempoPoint> Session::tempoPoints() const
     std::vector<TempoPoint> out;
     auto& ts = edit_->tempoSequence;
     for (int i = 0; i < ts.getNumTempos(); ++i)
-        out.push_back ({ ts.getTempo (i)->getStartBeat().inBeats(), ts.getTempo (i)->getBpm() });
+        out.push_back ({ ts.getTempo (i)->getStartBeat().inBeats(), ts.getTempo (i)->getBpm(), ts.getTempo (i)->getCurve() });
     return out;
 }
 
 double Session::bpmAt (double beat) const
 {
-    return edit_->tempoSequence.getTempoAt (te::BeatPosition::fromBeats (juce::jmax (0.0, beat))).getBpm();
+    // 서서히 바뀌는 구간에서도 그 자리의 실제 빠르기
+    auto& ts = edit_->tempoSequence;
+    return ts.getBpmAt (ts.toTime (te::BeatPosition::fromBeats (juce::jmax (0.0, beat))));
 }
 
 /** 템포 구조를 바꾸는 동안 리전·루프·재생 위치가 박 자리를 지키게 한다. */
@@ -3304,6 +3306,15 @@ int Session::addTempoPoint (double beat, double newBpm)
     return -1;
 }
 
+void Session::setTempoRamp (int index, bool ramp)
+{
+    auto& ts = edit_->tempoSequence;
+    if (! juce::isPositiveAndBelow (index, ts.getNumTempos()))
+        return;
+    newTransaction ("Tempo curve");
+    changeTempoMap (*this, *edit_, [&] { ts.getTempo (index)->setCurve (ramp ? 0.0f : 1.0f); });
+}
+
 void Session::setTempoPoint (int index, double beat, double newBpm)
 {
     auto& ts = edit_->tempoSequence;
@@ -3324,7 +3335,7 @@ void Session::setTempoPoint (int index, double beat, double newBpm)
     beat = juce::jlimit (lo, juce::jmax (lo, hi), bars.roundToBar (beat));
     beat = bars.floorToBar (beat + 1.0e-6);
     newTransaction ("Tempo change");
-    changeTempoMap (*this, *edit_, [&] { ts.getTempo (index)->set (te::BeatPosition::fromBeats (beat), newBpm, 1.0f, false); });
+    changeTempoMap (*this, *edit_, [&] { ts.getTempo (index)->set (te::BeatPosition::fromBeats (beat), newBpm, ts.getTempo (index)->getCurve(), false); });
 }
 
 void Session::removeTempoPoint (int index)

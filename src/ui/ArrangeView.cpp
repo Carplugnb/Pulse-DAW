@@ -3468,6 +3468,19 @@ void ArrangeView::paint (juce::Graphics& g)
         // 템포 변화: 눈금자 아래쪽에 작은 숫자 꼬리표
         {
             const auto tempos = session_.tempoPoints();
+            // 서서히 바뀌는 구간: 두 꼬리표 사이를 잇는 선
+            for (size_t i = 0; i + 1 < tempos.size(); ++i)
+                if (std::abs (tempos[i].curve) < 0.999f)
+                {
+                    const auto x0 = juce::jmax (left, beatToX (tempos[i].beat)), x1 = juce::jmin ((float) w, beatToX (tempos[i + 1].beat));
+                    if (x1 > x0)
+                    {
+                        g.setColour (theme::accent.withAlpha (0.9f));
+                        const auto lo = rulerBand_ - 3.0f, hi = rulerBand_ - 13.0f;
+                        const auto up = tempos[i + 1].bpm > tempos[i].bpm;
+                        g.drawLine (x0, up ? lo : hi, x1, up ? hi : lo, 1.5f);
+                    }
+                }
             for (size_t i = 1; i < tempos.size(); ++i)
             {
                 const auto x = beatToX (tempos[i].beat);

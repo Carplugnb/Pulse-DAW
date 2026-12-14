@@ -605,11 +605,14 @@ public:
 
     //==============================================================================
     // 템포 트랙: 곡 중간의 템포 변화. 0번은 곡 처음 템포(지울 수 없다). 리전은 박 자리를 지킨다.
-    struct TempoPoint { double beat = 0.0; double bpm = 120.0; };
+    /** curve: 다음 템포 변화까지 가는 모양. 1 = 바로 바뀜 (계단), 0 = 서서히 (곧게), 그 사이·음수 = 휘게. */
+    struct TempoPoint { double beat = 0.0; double bpm = 120.0; float curve = 1.0f; };
     std::vector<TempoPoint> tempoPoints() const;
     /** 그 박(마디 선에 맞춘다)에 템포 변화를 넣는다. 이미 있으면 값을 바꾼다. 들어간 자리의 번호. */
     int addTempoPoint (double beat, double bpm);
     void setTempoPoint (int index, double beat, double bpm);
+    /** 그 템포에서 다음 템포까지 서서히 바뀌게 (true) 또는 다음 자리에서 바로 바뀌게 (false). 리전은 박 자리를 지킨다. */
+    void setTempoRamp (int index, bool ramp);
     void removeTempoPoint (int index);
     double bpmAt (double beat) const;
 
