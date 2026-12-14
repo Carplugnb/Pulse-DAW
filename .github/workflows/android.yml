@@ -217,7 +217,9 @@ jobs:
           mv pocketdaw-wine-runtime.zip pd-wine-runtime.zip
           (cd bridge && zip -qr ../pd-testsynth.zip PDTestSynth.vst3)
           ls -la
-          echo "files=/sdcard/Download/pd-wine-runtime.zip=wine-files/pd-wine-runtime.zip,/sdcard/Download/pd-testsynth.zip=wine-files/pd-testsynth.zip" >> "$GITHUB_OUTPUT"
+          # 앱 전용 외부 폴더에 넣는다 (다운로드 폴더는 게임 루프에서 저장소 권한이 없어 읽히지 않았다)
+          d=/sdcard/Android/data/com.pocketdaw.app/files
+          echo "files=$d/pd-wine-runtime.zip=wine-files/pd-wine-runtime.zip,$d/pd-testsynth.zip=wine-files/pd-testsynth.zip" >> "$GITHUB_OUTPUT"
 
       - uses: google-github-actions/auth@v2
         if: steps.key.outputs.ok == '1'

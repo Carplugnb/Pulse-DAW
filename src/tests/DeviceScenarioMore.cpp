@@ -38,8 +38,9 @@ namespace
 
     juce::File downloadsFile (const juce::String& name)
     {
-        for (const auto& base : { juce::File ("/sdcard/Download"), juce::File ("/storage/emulated/0/Download"),
-                                  juce::File::getCurrentWorkingDirectory() })
+        // 앱 전용 외부 폴더(권한 없이 읽힌다)를 먼저, 그다음 다운로드 폴더
+        for (const auto& base : { DeviceScenario::defaultOutputFolder().getParentDirectory(), juce::File ("/sdcard/Download"),
+                                  juce::File ("/storage/emulated/0/Download"), juce::File::getCurrentWorkingDirectory() })
             if (base.getChildFile (name).existsAsFile())
                 return base.getChildFile (name);
         const auto env = juce::SystemStats::getEnvironmentVariable ("PD_SCENARIO_FILES", {});
