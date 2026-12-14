@@ -100,6 +100,23 @@ MainComponent::MainComponent (Session& s)
     plugins_.onDetailChanged = [this] (bool opened)
     {
         browser_.focusChanged();
+        // 플러그인 자체 화면(VitaRM · OB-Xf · Dexed …)은 바로 크게 연다. 닫으면 원래대로
+        if (opened && plugins_.detail() != nullptr && plugins_.detail()->isNative() && ! maximized_)
+        {
+            autoMaximized_ = true;
+            if (side_ != Side::none)
+                showSide (Side::none);
+            setMaximized (true);
+            updateCovering();
+            juce::Timer::callAfterDelay (1000, [safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateCovering(); });
+            return;
+        }
+        if (! opened && autoMaximized_)
+        {
+            autoMaximized_ = false;
+            if (maximized_)
+                setMaximized (false);
+        }
         // 플러그인 화면을 열면 아래 영역을 넉넉하게 (Logic처럼 위 트랙은 그대로 보인다)
         if (opened && ! maximized_ && panelFraction_ < 0.56f)
         {
@@ -985,8 +1002,11 @@ juce::Rectangle<int> MainComponent::handleArea() const
     // 낮은 화면(폰 가로)에서는 아래 영역을 조금 더 크게
     const auto fraction = maximized_ ? 0.86f : (getHeight() < 520 ? juce::jmax (panelFraction_, 0.5f) : panelFraction_);
     const auto minPanel = getHeight() < 520 ? 140 : 180;
-    const auto panelHeight = juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
-                                           (int) (available * fraction));
+    // 플러그인 자체 화면을 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다)
+    const auto fullPlugin = maximized_ && panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr && const_cast<PluginsArea&> (plugins_).detail()->isNative();
+    const auto panelHeight = fullPlugin ? juce::jmax (minPanel, available - handleHeight())
+                                        : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
+                                                        (int) (available * fraction));
     // 열리는 중이면 그만큼만 올라와 있다 (패널 자체는 제 크기 그대로, 아래로 밀려나 있다)
     const auto risen = juce::roundToInt ((float) (panelHeight + handleHeight()) * open);
     return { r.getX(), r.getBottom() - risen, r.getWidth(), handleHeight() };

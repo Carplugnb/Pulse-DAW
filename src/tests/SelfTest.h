@@ -1382,6 +1382,81 @@ inline void selfTestStemsSession (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 리전 합치기 (Join): MIDI 는 음표를 한 리전으로, 오디오는 들리는 그대로 한 파일로. 되돌리기 한 번. PD_SELFTEST_ONLY=join */
+inline void selfTestJoin (test::Checker& check)
+{
+    const auto folder = test::freshFolder ("join");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    auto& um = session.undoManager();
+
+    // MIDI: 0~4박 (음 2개), 8~12박 (음 1개) → 0~12박 한 리전에 음 3개, 자리 그대로
+    auto* t = session.addInstrumentTrack (InstrumentPreset::lead, "Join");
+    auto* a = session.createClip (*t, 0.0, 4.0);
+    auto* b = session.createClip (*t, 8.0, 4.0);
+    a->getSequence().addNote (60, te::BeatPosition::fromBeats (0.0), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+    a->getSequence().addNote (62, te::BeatPosition::fromBeats (2.0), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+    b->getSequence().addNote (64, te::BeatPosition::fromBeats (1.0), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+    a->setName ("Verse");
+    const auto firstName = a->getName();
+    um.beginNewTransaction();
+    check (session.canJoinClips ({ a }).isNotEmpty(), "one region alone cannot be joined");
+    auto* joined = dynamic_cast<te::MidiClip*> (session.joinClips ({ b, a }));
+    if (check (joined != nullptr && t->getClips().size() == 1, "two MIDI regions join into one"))
+    {
+        const auto& notes = joined->getSequence().getNotes();
+        check (notes.size() == 3 && std::abs (session.clipStartBeat (*joined)) < 1.0e-6 && std::abs (session.clipLengthBeats (*joined) - 12.0) < 1.0e-6
+                   && notes.getLast()->getStartBeat().inBeats() > 8.9 && notes.getLast()->getStartBeat().inBeats() < 9.1,
+               "the joined region spans both with every note where it was (" + juce::String (notes.size()) + " notes)");
+        check (joined->getName() == firstName, "it keeps the first region's name (" + joined->getName() + ")");
+        um.undo();
+        check (t->getClips().size() == 2, "one undo brings both MIDI regions back");
+    }
+
+    // 오디오: 1초 사인 두 개 (0박 · 4박) → 0~6박 한 리전, 두 소리 다 들리고 사이는 조용
+    constexpr double sr = 44100.0;
+    juce::AudioBuffer<float> tone (2, (int) sr);
+    for (int i = 0; i < tone.getNumSamples(); ++i)
+        for (int ch = 0; ch < 2; ++ch)
+            tone.setSample (ch, i, 0.3f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / sr));
+    const auto wav = folder.getChildFile ("tone.wav");
+    {
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+        auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (2).withBitsPerSample (24));
+        if (writer != nullptr)
+            writer->writeFromAudioSampleBuffer (tone, 0, tone.getNumSamples());
+    }
+    t->setMute (true); // 위 MIDI 트랙 소리가 섞이지 않게
+    auto* audio = session.addAudioTrack ("Audio Join");
+    juce::FileInputStream in1 (wav), in2 (wav);
+    auto* c1 = session.importAudio (in1, "tone.wav", 0.0, audio);
+    auto* c2 = session.importAudio (in2, "tone.wav", 4.0, audio);
+    if (! check (c1 != nullptr && c2 != nullptr && audio->getClips().size() == 2, "(two audio regions to join)"))
+        return;
+    um.beginNewTransaction();
+    auto* joinedAudio = session.joinClips ({ c1, c2 });
+    if (check (joinedAudio != nullptr && audio->getClips().size() == 1 && dynamic_cast<te::WaveAudioClip*> (joinedAudio) != nullptr,
+               "two audio regions join into one audio region"))
+    {
+        check (std::abs (session.clipStartBeat (*joinedAudio)) < 0.01 && std::abs (session.clipLengthBeats (*joinedAudio) - 6.0) < 0.02,
+               "it covers both (" + juce::String (session.clipStartBeat (*joinedAudio), 2) + " .. " + juce::String (session.clipLengthBeats (*joinedAudio), 2) + " beats)");
+        double rate = 44100.0;
+        const auto level = [&] (double from, double to)
+        {
+            session.setLoopRange (from, to);
+            return test::rms (test::renderToBuffer (session, rate, true));
+        };
+        const auto first = level (0.2, 1.8), gap = level (2.3, 3.7), second = level (4.2, 5.8);
+        check (first > 0.05f && second > 0.05f && gap < 0.01f, "both sounds play from the joined file and the gap stays quiet ("
+                                                                 + juce::String (first, 3) + " / " + juce::String (gap, 4) + " / " + juce::String (second, 3) + ")");
+        um.undo();
+        check (audio->getClips().size() == 2, "one undo brings both audio regions back");
+    }
+    folder.deleteRecursively();
+}
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
@@ -1392,6 +1467,12 @@ inline int runSelfTest()
     {
         selfTestStemsLowLevel (check);
         selfTestStemsSession (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "join")
+    {
+        selfTestJoin (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -5065,6 +5146,9 @@ inline int runSelfTest()
     }
 
     //==========================================================================
+    // 리전 합치기
+    selfTestJoin (check);
+
     // Loop Grid (따로 연 프로젝트에서)
     selfTestLiveLoops (check);
 

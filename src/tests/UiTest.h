@@ -227,8 +227,11 @@ inline int runUiTest (const juce::File& outDir)
             const auto menusBefore = arrange.menusRequestedForTest();
             arrange.pointer().down (0, ev (from, K::touch));
             pump (PointerInput::longPressMs + 150);
-            check (arrange.menusRequestedForTest() == menusBefore + 1, "holding a region opens its menu while the finger is still down");
-            arrange.pointer().up (0, ev (from, K::touch));
+            // 메뉴는 손가락을 뗄 때 뜬다 (손끝 아래 뜬 JUCE 메뉴는 떨림을 끌기로 보고 뗄 때 항목을 눌러 버린다)
+            check (arrange.menusRequestedForTest() == menusBefore, "holding a region does not open the menu under the finger yet");
+            arrange.pointer().drag (0, ev (from.translated (9.0f, 7.0f), K::touch)); // 기다리는 동안 손끝이 조금 미끄러져도
+            arrange.pointer().up (0, ev (from.translated (9.0f, 7.0f), K::touch));
+            check (arrange.menusRequestedForTest() == menusBefore + 1, "lifting after the hold opens the region menu, even after a little drift");
             pump (200);
             juce::PopupMenu::dismissAllActiveMenus();
             pump (300);
@@ -1009,16 +1012,21 @@ inline int runUiTest (const juce::File& outDir)
                 auto* d = plugins.detail();
                 auto* holder = d != nullptr ? d->nativeHolder() : nullptr;
                 const auto shown = holder != nullptr ? holder->getLocalArea (&holder->editor(), holder->editor().getLocalBounds()) : juce::Rectangle<int>();
-                check (holder != nullptr && holder->getLocalBounds().expanded (1).contains (shown) && visibleIn (main->arrange())
-                           && main->overlay() == nullptr,
+                check (holder != nullptr && holder->getLocalBounds().expanded (1).contains (shown) && main->overlay() == nullptr,
                        "Dexed's own screen opens inside the plug-ins area and fits it (x" + juce::String (holder != nullptr ? holder->scale() : 0.0f, 2) + ")");
+                check (main->isMaximized() && main->arrange().getHeight() < 40, "a plug-in's own screen opens full size over the tracks");
                 check (d != nullptr && d->programButton().getButtonText().startsWith ("01"), "the embedded view shows the preset");
                 snapshot ("04c-desktop-dexed-screen");
 
                 if (d != nullptr)
                 {
-                    const auto before = holder->scale();
+                    // 작게 (트랙이 다시 보인다) → 다시 크게
                     d->maximizeButton().onClick();
+                    pump (400);
+                    check (! main->isMaximized() && visibleIn (main->arrange()) && main->arrange().getHeight() > 60,
+                           "the size button shrinks it so the tracks show again");
+                    const auto before = plugins.detail()->nativeHolder()->scale();
+                    plugins.detail()->maximizeButton().onClick();
                     pump (400);
                     check (main->isMaximized() && plugins.detail()->nativeHolder()->scale() > before + 0.05f,
                            "maximize makes the plug-in screen bigger (x" + juce::String (plugins.detail()->nativeHolder()->scale(), 2) + ")");
@@ -2417,7 +2425,8 @@ inline int runUiTest (const juce::File& outDir)
             check (! main->tracksArea().selectButton().getToggleState(), "second tap releases it");
         }
         const auto thumbPlay = thumb.playButton().getBounds();
-        check (thumbPlay.getCentreY() < (int) (thumb.getHeight() * 0.9f), "play button is not at the very bottom");
+        check (thumbPlay.getCentreY() < (int) (thumb.getHeight() * 0.68f) && thumbPlay.getCentreY() > (int) (thumb.getHeight() * 0.42f),
+               "play button sits where the holding thumb rests, a little below the middle (" + juce::String (thumbPlay.getCentreY() * 100 / juce::jmax (1, thumb.getHeight())) + "%)");
 
         // 피아노롤 옥타브 버튼: 고른 노트가 없으면 보는 음역을 한 옥타브 옮긴다
         {

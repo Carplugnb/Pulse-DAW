@@ -1006,6 +1006,7 @@ void DeviceScenario::build()
     {
         auto* d = main_.pluginsArea().detail();
         check (d != nullptr && d->nativeHolder() != nullptr, "VitaRM's own screen opens");
+        check (main_.isMaximized() && main_.arrange().getHeight() < 40, "a plug-in's own screen opens full size over the tracks");
         if (d != nullptr && d->nativeHolder() != nullptr)
             log ("vitarm holder " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describe (&d->nativeHolder()->editor()) + " "
                  + touchdiag::describeGL (d->nativeHolder()->editor()));
@@ -1017,7 +1018,7 @@ void DeviceScenario::build()
     {
         if (auto* d = main_.pluginsArea().detail(); d != nullptr && d->nativeHolder() != nullptr)
             log ("vitarm holder (browser) " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describeGL (d->nativeHolder()->editor()));
-        log ("VIDEO-MARK vitarm-max");
+        log ("VIDEO-MARK vitarm-smaller");
         main_.showSide (MainComponent::Side::none);
         if (auto* d = main_.pluginsArea().detail())
             d->maximizeButton().onClick();
@@ -1025,7 +1026,7 @@ void DeviceScenario::build()
     then (3500, [this]
     {
         if (auto* d = main_.pluginsArea().detail(); d != nullptr && d->nativeHolder() != nullptr)
-            log ("vitarm holder (max) " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describeGL (d->nativeHolder()->editor()));
+            log ("vitarm holder (smaller) " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describeGL (d->nativeHolder()->editor()));
         log ("VIDEO-MARK vitarm-end");
         if (auto* d = main_.pluginsArea().detail())
             d->maximizeButton().onClick();

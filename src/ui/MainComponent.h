@@ -291,7 +291,7 @@ private:
     void applyShown();
     float panelFraction_ = 0.46f;
     float fractionBeforeDetail_ = 0.0f;
-    bool maximized_ = false;
+    bool maximized_ = false, autoMaximized_ = false;
     float dragStartFraction_ = 0.0f;
     bool draggingHandle_ = false;
     enum class Area { arrange, editor } lastArea_ = Area::arrange;

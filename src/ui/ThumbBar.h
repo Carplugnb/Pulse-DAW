@@ -149,26 +149,28 @@ public:
             mid = (int) ((float) mid * k);
         }
 
-        // 왼손으로 쥐었을 때 엄지가 닿는 곳: 무리의 가운데를 높이의 56% 지점에 (너무 아래라는 의견 반영)
+        // 왼손으로 쥐었을 때 엄지가 닿는 곳: 가장 많이 누르는 재생을 높이의 55% 에 두고, 다른 무리는 그 위로 쌓는다.
+        // (무리 가운데를 맞추면 재생 · 녹음이 화면 아래 85% 까지 내려가 쥔 손 엄지를 접어야 했다 - Y700 실기기 의견)
+        // 위에서 아래로: [◀ ▶ 자석 실행 취소] [Select Copy] [녹음] [재생] - 편집 중 누르고 있는 Select · Copy 도 엄지 가까이
         const auto total = totalFor();
-        auto y = juce::jlimit (top, juce::jmax (top, getHeight() - total - theme::space::s),
-                               (int) ((float) getHeight() * 0.56f) - total / 2);
+        const auto playCentre = (int) ((float) getHeight() * 0.55f);
+        auto y = juce::jlimit (top, juce::jmax (top, getHeight() - total - theme::space::s), playCentre + big / 2 - total);
         dividers_.clear();
         const auto place = [&] (juce::Component& c, int size)
         {
             c.setBounds ((w - size) / 2, y, size, size);
             y += size + gap;
         };
-        for (auto* c : mods)
+        for (auto* c : moves)
             place (*c, small);
-        if (! mods.isEmpty())
+        if (! moves.isEmpty())
         {
             dividers_.add (y - gap + groupGap / 2);
             y += groupGap;
         }
-        for (auto* c : moves)
+        for (auto* c : mods)
             place (*c, small);
-        if (! moves.isEmpty())
+        if (! mods.isEmpty())
         {
             dividers_.add (y - gap + groupGap / 2);
             y += groupGap;
