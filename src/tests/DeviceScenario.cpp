@@ -5,6 +5,7 @@
 #include "../ui/SessionPlayerSheet.h"
 #include "../ui/StemSplitSheet.h"
 #include "../ui/TouchDiagnostics.h"
+#include "../ui/AppSettings.h"
 
 namespace pd
 {
@@ -1038,6 +1039,35 @@ void DeviceScenario::build()
         log ("VIDEO-MARK vitarm-end");
         if (auto* d = main_.pluginsArea().detail())
             d->maximizeButton().onClick();
+    });
+
+    // 10. Splice 웹 화면: 플러그인 OpenGL 화면을 닫은 뒤 열어도 빈 칸이 아니게 (GPU 그리기를 내려놓는다)
+    then (800, [this]
+    {
+        main_.pluginsArea().closeDetail();
+        main_.showPanel (MainComponent::Panel::none);
+        log ("VIDEO-MARK splice-open");
+        main_.showSide (MainComponent::Side::browser);
+        main_.browser().showSplice();
+    });
+    then (5000, [this]
+    {
+        auto& web = main_.browser().splicePane().web();
+       #if JUCE_ANDROID
+        check (web.created() && ! main_.isRenderingWithGpu(), "the Splice page shows with GPU drawing put down (web "
+                                                                  + juce::String ((int) web.created()) + ", gpu " + juce::String ((int) main_.isRenderingWithGpu()) + ")");
+       #else
+        juce::ignoreUnused (web);
+       #endif
+        snap ("15-splice");
+        log ("VIDEO-MARK splice-end");
+        main_.showSide (MainComponent::Side::none);
+    });
+    then (1500, [this]
+    {
+       #if JUCE_ANDROID
+        check (main_.isRenderingWithGpu() || ! settings::gpuRendering(), "closing the Splice page brings GPU drawing back");
+       #endif
     });
 }
 

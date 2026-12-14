@@ -69,6 +69,10 @@ inline bool touchDiagnostics() { return file().getBoolValue ("touchDiagnostics",
 inline void setTouchDiagnostics (bool on) { file().setValue ("touchDiagnostics", on); file().saveIfNeeded(); }
 
 /** 단추·스냅·길게 누르기 햅틱. */
+// 재생 위치 따라가기 (Catch Playhead): 재생 중 재생 위치가 화면 밖으로 나가면 트랙 · 피아노 롤 · 오디오 편집기가 한 쪽 넘긴다
+inline bool catchPlayhead() { return file().getBoolValue ("catchPlayhead", true); }
+inline void setCatchPlayhead (bool on) { file().setValue ("catchPlayhead", on); file().saveIfNeeded(); }
+
 inline bool haptics() { return file().getBoolValue ("haptics", true); }
 inline void setHaptics (bool on) { file().setValue ("haptics", on); file().saveIfNeeded(); }
 

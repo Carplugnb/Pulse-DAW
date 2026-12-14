@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "AppSettings.h"
 #include "../engine/Session.h"
 #include "../input/PointerInput.h"
 #include "Components.h"
@@ -448,6 +449,18 @@ private:
         if (! juce::approximatelyEqual (pos, lastPlayhead_) || ++idle_ % 10 == 0)
         {
             lastPlayhead_ = pos;
+            // 재생 위치 따라가기: 확대한 파형에서 재생 위치가 화면 밖으로 나가면 한 쪽 넘긴다
+            if (session_.isPlaying() && settings::catchPlayhead() && ! inDrag_ && zoom_ > 1.0 + 1.0e-6
+                && pos >= startBeat() && pos <= startBeat() + lengthBeats())
+            {
+                const auto a = waveArea();
+                const auto x = beatToX (pos);
+                if (x > (float) a.getRight() - 16.0f || x < (float) a.getX())
+                {
+                    const auto frac = (pos - startBeat()) / lengthBeats() * zoom_;
+                    scroll_ = juce::jlimit (0.0, juce::jmax (0.0, zoom_ - 1.0), frac - 0.1);
+                }
+            }
             if (! inDrag_)
                 refreshButtons();
             repaint();

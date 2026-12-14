@@ -370,4 +370,88 @@ te::Clip* Session::joinClips (std::vector<te::Clip*> clips)
     return result;
 }
 
+//==============================================================================
+// 리전 파라미터 (원래 노트 · 파일은 그대로): MIDI 세기 더하기 · 조옮김 · 딜레이 · 비파괴 퀀타이즈(강도), 오디오 미세 조정
+static const char* const quantizeTypeFor[] = { "(none)", "1 beat", "1/2 beat", "1/4 beat", "1/8 beat", "1/3 beat", "1/6 beat" };
+
+juce::StringArray Session::regionQuantizeNames()
+{
+    return { juce::String::fromUTF8 ("끄기"), "1/4", "1/8", "1/16", "1/32", juce::String::fromUTF8 ("1/8 셋잇단"), juce::String::fromUTF8 ("1/16 셋잇단") };
+}
+
+Session::ClipPlayParams Session::clipPlayParams (const te::Clip& clip) const
+{
+    ClipPlayParams p;
+    p.velocity = clip.state.getProperty (idVelocityOffset, 0);
+    p.transpose = clip.state.getProperty (idPlayTranspose, 0);
+    p.delayMs = clip.state.getProperty (idDelayMs, 0.0);
+    if (auto* midi = dynamic_cast<const te::MidiClip*> (&clip))
+    {
+        const auto& q = midi->getQuantisation();
+        const auto type = q.getType (false);
+        for (int i = 0; i < (int) std::size (quantizeTypeFor); ++i)
+            if (type == quantizeTypeFor[i])
+                p.quantize = i;
+        if (! q.isEnabled())
+            p.quantize = 0;
+        p.strength = q.getProportion();
+    }
+    if (auto* audio = dynamic_cast<const te::AudioClipBase*> (&clip))
+    {
+        const auto pitch = audio->getPitchChange();
+        p.fineCents = juce::roundToInt ((pitch - std::round (pitch)) * 100.0f);
+    }
+    return p;
+}
+
+void Session::setClipPlayParams (te::Clip& clip, const ClipPlayParams& wanted)
+{
+    const auto now = clipPlayParams (clip);
+    auto p = wanted;
+    p.velocity = juce::jlimit (-99, 99, p.velocity);
+    p.transpose = juce::jlimit (-36, 36, p.transpose);
+    p.delayMs = juce::jlimit (-200.0, 200.0, p.delayMs);
+    p.quantize = juce::jlimit (0, (int) std::size (quantizeTypeFor) - 1, p.quantize);
+    p.strength = juce::jlimit (0.0f, 1.0f, p.strength);
+    p.fineCents = juce::jlimit (-50, 50, p.fineCents);
+    if (p.velocity == now.velocity && p.transpose == now.transpose && std::abs (p.delayMs - now.delayMs) < 0.01 && p.quantize == now.quantize
+        && std::abs (p.strength - now.strength) < 1.0e-4f && p.fineCents == now.fineCents)
+        return;
+
+    // 슬라이더를 끄는 동안은 한 단계로 (같은 리전 · 같은 이름이면 이어 붙인다)
+    if (undoManager().getUndoDescription() != regionParamsTransaction || lastRegionParamsClip_ != clip.itemID
+        || juce::Time::getMillisecondCounterHiRes() - lastRegionParamsMs_ > 1500.0)
+        undoManager().beginNewTransaction (regionParamsTransaction);
+    lastRegionParamsClip_ = clip.itemID;
+    lastRegionParamsMs_ = juce::Time::getMillisecondCounterHiRes();
+    auto* um = &undoManager();
+
+    auto setOrRemove = [&] (const juce::Identifier& id, const juce::var& value, bool isDefault)
+    {
+        if (isDefault)
+            clip.state.removeProperty (id, um);
+        else
+            clip.state.setProperty (id, value, um);
+    };
+    if (auto* midi = dynamic_cast<te::MidiClip*> (&clip))
+    {
+        setOrRemove (idVelocityOffset, p.velocity, p.velocity == 0);
+        setOrRemove (idPlayTranspose, p.transpose, p.transpose == 0);
+        setOrRemove (idDelayMs, p.delayMs, std::abs (p.delayMs) < 0.01);
+        if (p.quantize != now.quantize || std::abs (p.strength - now.strength) > 1.0e-4f)
+        {
+            // setQuantisation 은 종류가 같으면 강도를 무시하므로 리전의 것을 바로 바꾼다 (리전 상태 · 되돌리기에 남는다)
+            auto& q = midi->getQuantisation();
+            q.setType (quantizeTypeFor[p.quantize]);
+            q.setProportion (p.strength);
+        }
+    }
+    if (auto* audio = dynamic_cast<te::AudioClipBase*> (&clip); audio != nullptr && p.fineCents != now.fineCents)
+    {
+        ensureStretch (*audio);
+        audio->setPitchChange (std::round (audio->getPitchChange()) + (float) p.fineCents / 100.0f);
+    }
+    edit_->restartPlayback();
+}
+
 } // namespace pd

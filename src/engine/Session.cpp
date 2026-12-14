@@ -48,6 +48,38 @@ std::unique_ptr<te::UIBehaviour> Session::makeUIBehaviour()
 struct PocketEngineBehaviour : public te::EngineBehaviour
 {
     int getNumberOfCPUsToUseForAudio() override { return tuning::audioThreadCount(); }
+
+    /** 리전 파라미터 (원래 노트는 그대로, 재생할 때만): 세기 더하기 · 조옮김 · 딜레이(ms). Session::setClipPlayParams 참고. */
+    juce::MidiMessageSequence createPlaybackMidiSequence (const te::MidiList& list, te::MidiClip& clip, te::MidiList::TimeBase tb, bool mpe) override
+    {
+        auto seq = te::MidiList::createDefaultPlaybackMidiSequence (list, clip, tb, mpe);
+        const int velocity = clip.state.getProperty (Session::idVelocityOffset, 0);
+        const int transpose = clip.state.getProperty (Session::idPlayTranspose, 0);
+        const double delayMs = clip.state.getProperty (Session::idDelayMs, 0.0);
+        if (velocity == 0 && transpose == 0 && std::abs (delayMs) < 0.01)
+            return seq;
+        double shift = 0.0;
+        if (std::abs (delayMs) >= 0.01 && tb != te::MidiList::TimeBase::beatsRaw)
+        {
+            shift = delayMs / 1000.0;
+            if (tb == te::MidiList::TimeBase::beats)
+                shift *= clip.edit.tempoSequence.getBeatsPerSecondAt (clip.getPosition().getStart(), true);
+        }
+        for (int i = 0; i < seq.getNumEvents(); ++i)
+        {
+            auto& m = seq.getEventPointer (i)->message;
+            if (m.isNoteOnOrOff())
+            {
+                if (transpose != 0)
+                    m.setNoteNumber (juce::jlimit (0, 127, m.getNoteNumber() + transpose));
+                if (velocity != 0 && m.isNoteOn())
+                    m.setVelocity ((float) juce::jlimit (1, 127, m.getVelocity() + velocity) / 127.0f);
+            }
+            if (shift != 0.0)
+                m.setTimeStamp (m.getTimeStamp() + shift);
+        }
+        return seq;
+    }
 };
 
 std::unique_ptr<te::EngineBehaviour> Session::makeEngineBehaviour()
@@ -2717,17 +2749,24 @@ static void syncParametersFromState (te::Edit& edit)
 
 bool Session::undo()
 {
+    // 리전 파라미터는 재생 그래프를 다시 만들어야 들린다
+    const auto rebuild = undoManager().getUndoDescription() == regionParamsTransaction;
     const auto ok = undoManager().undo();
     if (ok)
         syncParametersFromState (*edit_);
+    if (ok && rebuild)
+        edit_->restartPlayback();
     return ok;
 }
 
 bool Session::redo()
 {
+    const auto rebuild = undoManager().getRedoDescription() == regionParamsTransaction;
     const auto ok = undoManager().redo();
     if (ok)
         syncParametersFromState (*edit_);
+    if (ok && rebuild)
+        edit_->restartPlayback();
     return ok;
 }
 

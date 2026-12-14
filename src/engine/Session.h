@@ -335,6 +335,23 @@ public:
     /** 같은 트랙의 여러 리전을 startBeat..endBeat 구간으로 한 파일에 렌더한다. */
     juce::File renderClipsToTempFile (const std::vector<te::Clip*>&, double startBeat, double endBeat, bool usePlugins, double tailSeconds);
 
+    // ---- 리전 파라미터 (원래 노트 · 파일은 그대로, 재생할 때만) ----
+    struct ClipPlayParams
+    {
+        int velocity = 0;      // MIDI: 세기 더하기 (-99..99)
+        int transpose = 0;     // MIDI: 조옮김 (반음)
+        double delayMs = 0.0;  // MIDI: 늦추기 · 당기기 (-200..200 ms)
+        int quantize = 0;      // MIDI: 비파괴 퀀타이즈 (regionQuantizeNames 의 번호, 0 = 끄기)
+        float strength = 1.0f; // MIDI: 퀀타이즈 강도 0..1
+        int fineCents = 0;     // 오디오: 미세 조정 (-50..50 센트)
+    };
+    static inline const juce::Identifier idVelocityOffset { "pdVelocityOffset" }, idPlayTranspose { "pdPlayTranspose" }, idDelayMs { "pdDelayMs" };
+    static inline const juce::String regionParamsTransaction { "Region params" };
+    static juce::StringArray regionQuantizeNames();
+    ClipPlayParams clipPlayParams (const te::Clip&) const;
+    /** 바꾼 것만 적용한다. 같은 리전을 잇달아 바꾸면 되돌리기 한 번. */
+    void setClipPlayParams (te::Clip&, const ClipPlayParams&);
+
     /** 리전 합치기 (Join): 같은 트랙의 MIDI 리전끼리는 음표를 한 리전으로, 오디오 리전끼리는 들리는 그대로 한 파일로 렌더해
         첫 리전 자리에 놓는다 (되돌리기 한 번). 못 하면 nullptr 과 lastImportError(). */
     te::Clip* joinClips (std::vector<te::Clip*>);
@@ -918,6 +935,8 @@ private:
     std::map<std::pair<int, int>, std::vector<te::AutomatableParameter::Ptr>> mappingCache_;
     bool mappingCacheDirty_ = true;
     std::map<juce::String, std::vector<double>> transientCache_;
+    te::EditItemID lastRegionParamsClip_;
+    double lastRegionParamsMs_ = 0.0;
     struct ExpressionPoint { double beat = 0.0; float value = 0.0f; };
     struct ExpressionState
     {

@@ -1,6 +1,7 @@
 #include "../engine/PerfLog.h"
 #include "PianoRoll.h"
 #include "Haptics.h"
+#include "AppSettings.h"
 #include "Theme.h"
 #include "../engine/Articulations.h"
 
@@ -1023,6 +1024,19 @@ void PianoRoll::timerCallback()
     const auto pos = localPlayhead();
     if (! juce::approximatelyEqual (pos, lastPlayhead_))
     {
+        // 재생 위치 따라가기: 재생 중 화면 밖으로 나가면 한 쪽 넘긴다 (손으로 만지는 중이면 두지 않는다)
+        if (session_.isPlaying() && settings::catchPlayhead() && drag_ == Drag::none && pos >= 0.0 && pos <= clipLength() + 1.0e-6)
+        {
+            const auto x = beatToX (pos);
+            if (x > (float) getWidth() - 24.0f || x < (float) keyWidth)
+            {
+                scrollBeats_ = juce::jmax (0.0, pos - 1.0);
+                clampView();
+                lastPlayhead_ = pos;
+                repaint();
+                return;
+            }
+        }
         // 재생 위치 줄만 다시 그린다 (전체를 다시 그리면 안드로이드에서 터치가 굼떠진다).
         const auto strip = [this] (double beat)
         {

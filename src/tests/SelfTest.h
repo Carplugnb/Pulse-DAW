@@ -1518,6 +1518,58 @@ inline void selfTestExpression (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 리전 설정 (원래 노트는 그대로, 재생할 때만): 세기 더하기 · 조옮김 · 딜레이 · 비파괴 퀀타이즈 · 오디오 미세 조정. PD_SELFTEST_ONLY=regionparams */
+inline void selfTestRegionParams (test::Checker& check)
+{
+    const auto folder = test::freshFolder ("regionparams");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    auto* t = session.addInstrumentTrack (InstrumentPreset::lead, "Lead");
+    auto* clip = session.createClip (*t, 4.0, 4.0);
+    clip->getSequence().addNote (60, te::BeatPosition::fromBeats (0.1), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+    const auto firstOn = [&]
+    {
+        auto seq = clip->getSequenceLooped().exportToPlaybackMidiSequence (*clip, te::MidiList::TimeBase::beats, false);
+        for (int i = 0; i < seq.getNumEvents(); ++i)
+            if (seq.getEventPointer (i)->message.isNoteOn())
+                return seq.getEventPointer (i)->message;
+        return juce::MidiMessage();
+    };
+    const auto before = firstOn();
+    check (before.getNoteNumber() == 60 && before.getVelocity() == 100 && std::abs (before.getTimeStamp() - 0.1) < 1.0e-3,
+           "a plain region plays its note as written (" + juce::String (before.getTimeStamp(), 3) + ")");
+
+    auto p = session.clipPlayParams (*clip);
+    p.velocity = 15;
+    p.transpose = 2;
+    p.delayMs = 100.0; // 120 BPM 에서 0.2박
+    session.setClipPlayParams (*clip, p);
+    const auto after = firstOn();
+    check (after.getNoteNumber() == 62 && after.getVelocity() == 115 && std::abs (after.getTimeStamp() - 0.3) < 1.0e-3,
+           "velocity, transpose and delay change playback (" + juce::String (after.getNoteNumber()) + ", " + juce::String (after.getVelocity()) + ", "
+               + juce::String (after.getTimeStamp(), 3) + ")");
+    check (clip->getSequence().getNotes().getFirst()->getNoteNumber() == 60 && clip->getSequence().getNotes().getFirst()->getVelocity() == 100,
+           "the written note stays as it was");
+
+    p.velocity = 0; p.transpose = 0; p.delayMs = 0.0;
+    p.quantize = 3; // 1/16
+    p.strength = 1.0f;
+    session.setClipPlayParams (*clip, p);
+    const auto q100 = firstOn().getTimeStamp();
+    p.strength = 0.5f;
+    session.setClipPlayParams (*clip, p);
+    const auto q50 = firstOn().getTimeStamp();
+    check (std::abs (q100 - 0.0) < 0.01 && std::abs (q50 - 0.05) < 0.01, "quantize moves the note to the grid by its strength ("
+                                                                           + juce::String (q100, 3) + ", " + juce::String (q50, 3) + ")");
+    check (session.clipPlayParams (*clip).quantize == 3 && std::abs (session.clipPlayParams (*clip).strength - 0.5f) < 1.0e-3, "the settings read back");
+    session.undo();
+    const auto undone = session.clipPlayParams (*clip);
+    check (undone.velocity == 0 && undone.quantize == 0 && std::abs (firstOn().getTimeStamp() - 0.1) < 1.0e-3,
+           "one undo takes back the whole run of changes on the region");
+    folder.deleteRecursively();
+}
+
 /** `PocketDAW --selftest`: 화면 없이 엔진·프로젝트 기능을 점검한다. 성공하면 0. */
 inline int runSelfTest()
 {
@@ -1531,9 +1583,16 @@ inline int runSelfTest()
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "regionparams")
+    {
+        selfTestRegionParams (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "expression")
     {
         selfTestExpression (check);
+    selfTestRegionParams (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }

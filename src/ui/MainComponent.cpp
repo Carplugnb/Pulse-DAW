@@ -1,3 +1,4 @@
+#include "RegionParamsSheet.h"
 #include "MenuSheet.h"
 #include "TempoSheet.h"
 #include "ChordSheet.h"
@@ -408,6 +409,10 @@ MainComponent::MainComponent (Session& s)
         transfer_.importMidi (0.0, [this] (bool ok, const juce::String& m) { report (ok, m); });
     };
     tracks_.arrange().onShowPlayer = [this] (te::MidiClip& c) { showSessionPlayer (c); };
+    tracks_.arrange().onShowRegionParams = [this] (te::Clip& c)
+    {
+        showOverlay (std::make_unique<ui::Sheet> (c.getName().isNotEmpty() ? c.getName() : ui::u8 ("리전 설정"), std::make_unique<RegionParamsPage> (session_, c)));
+    };
     tracks_.arrange().onSplitStems = [this] (te::AudioClipBase& c) { showStemSplit (c); };
     tracks_.arrange().onExportClipMidi = [this]
     {
@@ -687,6 +692,9 @@ void MainComponent::timerCallback()
     if (session_.anyFreezing() && freezeTicks_ % 8 == 0)
         tracks_.repaint();
     // 작은 단추 · 슬라이더에 손가락 자리(48dp)를 붙인다 (새로 생긴 부품을 위해 1/3초마다. 터치 화면에서만)
+    // Splice 창을 열고 닫으면 GPU 그리기를 내려놓거나 다시 붙인다
+    if (freezeTicks_ % 5 == 0 && wantsGpu() != gl_.isAttached())
+        updateCovering();
     if (touchMargins_ && freezeTicks_ % 10 == 0)
     {
         PD_PERF ("main.touchMargins");
@@ -874,13 +882,26 @@ void MainComponent::RenderPriority::renderOpenGL()
    #endif
 }
 
+bool MainComponent::spliceWebShowing()
+{
+    auto& web = browser_.splicePane().web();
+    if (! web.created())
+        return false;
+    for (juce::Component* c = &web; c != nullptr; c = c->getParentComponent())
+        if (! c->isVisible() || c == this)
+            return c == this;
+    return false;
+}
+
 bool MainComponent::wantsGpu()
 {
     if (! gpuUiSupported())
         return false;
 
     const auto pluginGLVisible = panel_ == Panel::plugins && plugins_.hasOpenGLEditor() && ! coveredNow();
-    return settings::gpuRendering() && ! pluginGLVisible && ! probeForceSoftware_;
+    // Splice 웹 화면(안드로이드 WebView)이 보이는 동안도 GPU 그리기를 내려놓는다: 앱 화면의 OpenGL SurfaceView 가
+    // 나중에 붙으면 WebView 자리에 구멍을 뚫어 Splice 창이 빈 칸으로 보였다 (Y700 실기기)
+    return settings::gpuRendering() && ! pluginGLVisible && ! spliceWebShowing() && ! probeForceSoftware_;
 }
 
 void MainComponent::dropGpuIfNeeded()

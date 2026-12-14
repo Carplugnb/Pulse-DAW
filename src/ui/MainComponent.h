@@ -137,6 +137,7 @@ private:
     void updateRenderer() { updateCovering(); }
     bool coveredNow() const;
     bool wantsGpu();
+    bool spliceWebShowing();
     void dropGpuIfNeeded();
     void setMaximized (bool);
 

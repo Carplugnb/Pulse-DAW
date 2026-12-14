@@ -203,6 +203,8 @@ public:
     std::function<void()> onExportClipMidi, onImportAudio, onImportMidi;
     /** Pulse Band 리전의 설정 화면을 열 때 (만든 직후 · 리전 메뉴). */
     std::function<void (te::MidiClip&)> onShowPlayer;
+    /** 리전 설정 시트 (세기 · 조옮김 · 딜레이 · 퀀타이즈 / 미세 조정). */
+    std::function<void (te::Clip&)> onShowRegionParams;
     /** 리전 메뉴의 Stem Separator (나눌 넷을 고르는 시트를 연다). */
     std::function<void (te::AudioClipBase&)> onSplitStems;
 

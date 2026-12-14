@@ -1815,6 +1815,13 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                 repaint();
             });
         }
+        if (! (isMidi && session_.isSessionPlayer (*hit.clip)))
+            m.addItem (isMidi ? u8 ("리전 설정 - 세기 · 조옮김 · 딜레이 · 퀀타이즈") : u8 ("리전 설정 - 미세 조정 (센트)"), [this, id]
+            {
+                if (auto* c = te::findClipForID (session_.edit(), id))
+                    if (onShowRegionParams)
+                        onShowRegionParams (*c);
+            });
         m.addItem (u8 ("이름 바꾸기…"), [this, id] { renameClip (id); });
         m.addItem (session_.isClipMuted (*hit.clip) ? u8 ("음소거 풀기") : u8 ("음소거"), [this, id]
         {
@@ -2643,7 +2650,7 @@ void ArrangeView::timerCallback()
         bool scrolled = false;
 
         // 재생 중에 재생 위치가 화면 밖으로 나가면 한 페이지 넘긴다.
-        if (session_.isPlaying() && drag_ == Drag::none)
+        if (session_.isPlaying() && drag_ == Drag::none && settings::catchPlayhead())
         {
             const auto x = beatToX (pos);
             if (x > getWidth() - 24.0f || x < lanesLeft())
