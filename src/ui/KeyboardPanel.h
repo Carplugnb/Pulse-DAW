@@ -6,6 +6,9 @@
 #include <vector>
 #include <algorithm>
 #include "../engine/Session.h"
+#include "../engine/Chords.h"
+#include <array>
+#include <optional>
 #include "../plugins/BuiltIns.h"
 #include "Theme.h"
 
@@ -163,9 +166,43 @@ public:
         return juce::String (names[tonic_]) + (minor_ ? "m" : "");
     }
 
+    // ---- 코드 묶음: 띠마다 원하는 코드로 바꿀 수 있다 (없으면 조의 화음) ----
+    void setCustomChord (int strip, std::optional<chords::Chord> c)
+    {
+        if (! juce::isPositiveAndBelow (strip, strips))
+            return;
+        allOff();
+        custom_[(size_t) strip] = c;
+        repaint();
+    }
+    std::optional<chords::Chord> customChord (int strip) const { return juce::isPositiveAndBelow (strip, strips) ? custom_[(size_t) strip] : std::nullopt; }
+    bool hasCustomChords() const { return std::any_of (custom_.begin(), custom_.end(), [] (const auto& c) { return c.has_value(); }); }
+    /** 저장용: 띠마다 코드 이름 (조 화음이면 빈칸), | 로 잇는다 */
+    juce::String customChordsText() const
+    {
+        juce::StringArray parts;
+        for (const auto& c : custom_)
+            parts.add (c ? chords::name (*c) : juce::String());
+        return hasCustomChords() ? parts.joinIntoString ("|") : juce::String();
+    }
+    void setCustomChordsText (const juce::String& text)
+    {
+        allOff();
+        const auto parts = juce::StringArray::fromTokens (text, "|", {});
+        for (int i = 0; i < strips; ++i)
+            custom_[(size_t) i] = i < parts.size() && parts[i].isNotEmpty() ? chords::parse (parts[i]) : std::nullopt;
+        repaint();
+    }
+    /** 띠 바꾸기 모드: 켜면 띠를 톡 = 연주 대신 그 띠의 코드 고르기 */
+    std::function<void (int strip)> onEditStrip;
+    void setEditMode (bool on) { allOff(); editMode_ = on; repaint(); }
+    bool editMode() const { return editMode_; }
+
     /** 그 띠의 화음 이름 ("C", "Dm", "Bdim") */
     juce::String chordName (int strip) const
     {
+        if (custom_[(size_t) strip])
+            return chords::name (*custom_[(size_t) strip], chords::keyPrefersFlats (tonic_, minor_));
         static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
         const auto root = (tonic_ + scale()[strip]) % 12;
         const auto third = (scale()[(strip + 2) % 7] - scale()[strip] + 12) % 12;
@@ -176,6 +213,22 @@ public:
     /** 그 칸이 내는 음들. zone 0 = 베이스, 1..3 = 화음 (자리바꿈 0..2) */
     std::vector<int> notesFor (int strip, int zone) const
     {
+        if (const auto& c = custom_[(size_t) strip])
+        {
+            // 바꾼 코드: 근음을 C2~B2 에 두고 같은 방식으로 자리바꿈
+            const auto root = 48 + c->root;
+            if (zone <= 0)
+                return { 36 + c->effectiveBass() };
+            std::vector<int> chord;
+            for (auto iv : chords::info (c->quality).intervals)
+                chord.push_back (root + iv);
+            for (int i = 0; i < zone - 1; ++i)
+            {
+                chord.push_back (chord.front() + 12);
+                chord.erase (chord.begin());
+            }
+            return chord;
+        }
         const auto degree = [this] (int d) { return scale()[d % 7] + 12 * (d / 7); };
         const auto root = 48 + tonic_ + degree (strip); // C2 옥타브에서 시작
         if (zone <= 0)
@@ -224,6 +277,13 @@ public:
                 g.setColour (down ? colour.brighter (0.25f) : (z == 0 ? theme::surfaceHigh.withMultipliedBrightness (0.7f) : theme::surfaceHigh.withMultipliedBrightness (0.9f + 0.06f * (float) z)));
                 g.fillRoundedRectangle (r.reduced (0.0f, 1.0f), z == 0 ? 8.0f : 6.0f);
             }
+            // 바꾼 띠 · 바꾸기 모드는 테두리로
+            if (custom_[(size_t) s] || editMode_)
+            {
+                auto whole = zoneBounds (s, 3).getUnion (zoneBounds (s, 0));
+                g.setColour (editMode_ ? theme::primary : theme::outline);
+                g.drawRoundedRectangle (whole.reduced (0.5f), 8.0f, editMode_ ? 2.0f : 1.0f);
+            }
             // 화음 이름은 맨 위 칸에, 베이스는 아래 칸에 작게
             const auto top = zoneBounds (s, 3);
             g.setColour (isDown (s, 3) ? theme::background : theme::text);
@@ -250,6 +310,12 @@ public:
         const auto z = zoneAt (pos);
         if (z.first < 0)
             return;
+        if (editMode_)
+        {
+            if (onEditStrip)
+                onEditStrip (z.first);
+            return;
+        }
         release (finger);
         Held h { z, notesFor (z.first, z.second) };
         for (auto n : h.notes)
@@ -303,7 +369,8 @@ private:
 
     std::map<int, Held> held_;
     int tonic_ = 0;
-    bool minor_ = false;
+    bool minor_ = false, editMode_ = false;
+    std::array<std::optional<chords::Chord>, strips> custom_ {};
 };
 
 /** 화면 건반·드럼 패드. 누르면 선택된 트랙의 악기로 소리가 난다 (멀티 터치 가능). */
@@ -389,6 +456,7 @@ public:
         addChildComponent (chords_);
         chords_.onNoteOn = [this] (int note, int velocity) { playNoteOn (note, velocity); };
         chords_.onNoteOff = [this] (int note) { playNoteOff (note); };
+        chords_.onEditStrip = [this] (int strip) { showStripChordMenu (strip); };
 
         // 아르페지오: 누르고 있는 음들을 템포에 맞춰 16분음표로 차례로 (건반·코드 스트립, 녹음도 된다)
         addAndMakeVisible (arp_);
@@ -641,6 +709,10 @@ public:
         down_.setVisible (sf != Surface::chords);
         key_.setVisible (sf == Surface::chords);
         key_.setButtonText (chords_.keyName());
+        if (sf == Surface::chords)
+            loadStripChords();
+        else
+            chords_.setEditMode (false);
         arpHeld_.clear();
         arpStop();
         resized();
@@ -659,8 +731,71 @@ public:
         }
         m.addSubMenu (juce::String::fromUTF8 ("장조"), major);
         m.addSubMenu (juce::String::fromUTF8 ("단조"), minor);
+        m.addSeparator();
+        m.addItem (juce::String::fromUTF8 ("띠 코드 바꾸기 (띠를 톡 = 코드 고르기)"), true, chords_.editMode(), [this] { chords_.setEditMode (! chords_.editMode()); });
+        m.addItem (juce::String::fromUTF8 ("코드 트랙의 코드로 채우기"), ! session_.chordEvents().empty(), false, [this] { fillStripsFromChordTrack(); });
+        m.addItem (juce::String::fromUTF8 ("조 화음으로 되돌리기"), chords_.hasCustomChords(), false, [this]
+        {
+            for (int i = 0; i < ChordStrips::strips; ++i)
+                chords_.setCustomChord (i, std::nullopt);
+            saveStripChords();
+        });
         ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (key_).withStandardItemHeight (40));
     }
+
+    /** 코드 트랙에 나오는 코드를 처음 나온 차례로 띠에 (7개까지, 모자라면 나머지는 조 화음) */
+    int fillStripsFromChordTrack()
+    {
+        std::vector<chords::Chord> found;
+        for (const auto& e : session_.chordEvents())
+            if (std::find (found.begin(), found.end(), e.chord) == found.end() && (int) found.size() < ChordStrips::strips)
+                found.push_back (e.chord);
+        for (int i = 0; i < ChordStrips::strips; ++i)
+            chords_.setCustomChord (i, i < (int) found.size() ? std::optional<chords::Chord> (found[(size_t) i]) : std::nullopt);
+        saveStripChords();
+        return (int) found.size();
+    }
+
+    /** 띠 하나의 코드 고르기: 근음 → 종류. 맨 위 = 조 화음으로 */
+    void showStripChordMenu (int strip)
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader (juce::String::fromUTF8 ("띠 ") + juce::String (strip + 1) + " - " + chords_.chordName (strip));
+        m.addItem (juce::String::fromUTF8 ("조 화음으로"), chords_.customChord (strip).has_value(), false, [this, strip]
+        {
+            chords_.setCustomChord (strip, std::nullopt);
+            saveStripChords();
+        });
+        const auto flats = chords::keyPrefersFlats (chords_.tonic(), chords_.isMinor());
+        for (int root = 0; root < 12; ++root)
+        {
+            juce::PopupMenu kinds;
+            for (const auto& q : chords::qualities())
+            {
+                chords::Chord c { root, q.quality, -1 };
+                kinds.addItem (chords::name (c, flats), [this, strip, c]
+                {
+                    chords_.setCustomChord (strip, c);
+                    saveStripChords();
+                    // 고른 코드를 바로 들려준다
+                    for (auto n : chords_.notesFor (strip, 1))
+                        session_.previewNoteOn (n, 90);
+                    juce::Timer::callAfterDelay (450, [safe = juce::Component::SafePointer<KeyboardPanel> (this), notes = chords_.notesFor (strip, 1)]
+                    {
+                        if (safe != nullptr)
+                            for (auto n : notes)
+                                safe->session_.previewNoteOff (n);
+                    });
+                });
+            }
+            m.addSubMenu (chords::noteName (root, flats), kinds);
+        }
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (chords_).withStandardItemHeight (40));
+    }
+
+    /** 띠 코드는 프로젝트에 (다시 열어도 그대로) */
+    void saveStripChords() { session_.setChordStripChords (chords_.customChordsText()); }
+    void loadStripChords() { chords_.setCustomChordsText (session_.chordStripChords()); }
 
 private:
     void shift (int semitones)

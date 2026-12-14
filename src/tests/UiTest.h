@@ -2480,8 +2480,27 @@ inline int runUiTest (const juce::File& outDir)
             check (! strip.isVisible() && ! thumb.expressionMode(), "turning it off hides the slider");
         }
         const auto thumbPlay = thumb.playButton().getBounds();
-        check (thumbPlay.getCentreY() < (int) (thumb.getHeight() * 0.68f) && thumbPlay.getCentreY() > (int) (thumb.getHeight() * 0.42f),
-               "play button sits where the holding thumb rests, a little below the middle (" + juce::String (thumbPlay.getCentreY() * 100 / juce::jmax (1, thumb.getHeight())) + "%)");
+        check (thumbPlay.getCentreY() < (int) (thumb.getHeight() * 0.56f) && thumbPlay.getCentreY() > (int) (thumb.getHeight() * 0.40f),
+               "play button sits near the middle where the holding thumb rests (" + juce::String (thumbPlay.getCentreY() * 100 / juce::jmax (1, thumb.getHeight())) + "%)");
+        {
+            // Y700 가로 (약 1138×711 dp, 위 막대 아래 ~650): 단추가 아래로 몰리지 않는다 - 재생은 절반쯤, 맨 아래 단추도 화면 안
+            const auto saved = thumb.getBounds();
+            for (const auto h : { 650, 560, 900 })
+            {
+                thumb.setSize (saved.getWidth(), h);
+                int lowest = 0, highest = h;
+                for (auto* c : thumb.getChildren())
+                    if (c->isVisible() && c->getWidth() > 20)
+                    {
+                        lowest = juce::jmax (lowest, c->getBottom());
+                        highest = juce::jmin (highest, c->getY());
+                    }
+                const auto playY = thumb.playButton().getBounds().getCentreY();
+                check (playY < (int) (h * 0.55f) && playY > (int) (h * 0.35f) && lowest <= h && thumb.recordButton().getBottom() < thumb.playButton().getY(),
+                       "thumb bar " + juce::String (h) + " tall: play at " + juce::String (playY * 100 / h) + "%, buttons " + juce::String (highest) + ".." + juce::String (lowest));
+            }
+            thumb.setBounds (saved);
+        }
 
         // 피아노롤 옥타브 버튼: 고른 노트가 없으면 보는 음역을 한 옥타브 옮긴다
         {

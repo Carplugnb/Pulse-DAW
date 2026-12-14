@@ -19,6 +19,7 @@
 #include "../ui/SampleBrowser.h"
 #include "../ui/Updater.h"
 #include "../ui/PianoRoll.h"
+#include "../ui/KeyboardPanel.h"
 #include "../plugins/tune/PulseTune.h"
 #include "../plugins/loudness/PulseLoudness.h"
 #include "../ui/Version.h"
@@ -1620,6 +1621,34 @@ inline void selfTestEdits (test::Checker& check)
         check (ons.size() == 1 && ons[0].first == 60, "notes above the key limit are left out");
         session.undo();
         check (session.trackPlayParams (*kt).isDefault() && played().size() == 2, "one undo resets the whole slider run");
+    }
+
+    // 코드 띠 묶음: 코드 트랙의 코드로 채우기 · 띠마다 바꾸기 · 프로젝트에 저장
+    {
+        session.setChord (0.0, *chords::parse ("Am7"));
+        session.setChord (4.0, *chords::parse ("D7"));
+        session.setChord (8.0, *chords::parse ("Am7"));
+        session.setChord (12.0, *chords::parse ("Gmaj7"));
+        KeyboardPanel kp (session);
+        kp.setSize (900, 300);
+        kp.setSurface (KeyboardPanel::Surface::chords);
+        const auto filled = kp.fillStripsFromChordTrack();
+        auto& strips = kp.chords();
+        check (filled == 3 && strips.chordName (0) == "Am7" && strips.chordName (1) == "D7" && strips.chordName (2) == "Gmaj7"
+                   && ! strips.customChord (3).has_value(),
+               "filling chord strips from the chord track uses each chord once in order (" + strips.chordName (0) + " " + strips.chordName (1) + " " + strips.chordName (2) + ")");
+        const auto am7 = strips.notesFor (0, 1);
+        check (am7.size() == 4 && am7[0] == 57 && am7[1] == 60 && strips.notesFor (0, 0).front() == 45, "a custom strip plays its chord and bass (" + juce::String (am7[0]) + ")");
+        strips.setCustomChord (4, chords::parse ("Bbmaj7"));
+        kp.saveStripChords();
+        KeyboardPanel again (session);
+        again.setSurface (KeyboardPanel::Surface::chords);
+        check (again.chords().chordName (1) == "D7" && again.chords().customChord (4).has_value(), "strip chords are kept with the project");
+        strips.setEditMode (true);
+        int edited = -1;
+        strips.onEditStrip = [&] (int i) { edited = i; };
+        strips.press (0, strips.zoneBounds (2, 2).getCentre());
+        check (edited == 2, "in change mode a tap picks the strip instead of playing");
     }
 
     // 채널 스트립 복사 · 붙여넣기

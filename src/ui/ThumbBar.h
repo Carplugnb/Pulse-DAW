@@ -154,60 +154,94 @@ public:
 
         // 위에서 아래로: [Select, Copy] [자석, ◀, ▶, 실행 취소] [녹음, 재생]
         // 낮은 화면에서는 덜 쓰는 것부터 뺀다: 실행 취소 → 자석 → Copy → ◀ ▶ → Select
-        juce::Array<juce::Component*> mods { &select_, &copy_, &expr_ };
+        juce::Array<juce::Component*> mods { &expr_, &copy_, &select_ }; // Select 가 녹음 바로 위 (가장 자주 누른 채로 쓴다)
         juce::Array<juce::Component*> moves { &magnet_, &back_, &forward_, &undo_ };
-        const auto totalFor = [&]
-        {
-            const auto n = mods.size() + moves.size();
-            const auto groups = (mods.isEmpty() ? 0 : 1) + (moves.isEmpty() ? 0 : 1);
-            return big + mid + gap + n * (small + gap) + groups * groupGap;
-        };
-        for (auto* c : { (juce::Component*) &undo_, (juce::Component*) &magnet_, (juce::Component*) &copy_,
-                         (juce::Component*) &back_, (juce::Component*) &forward_, (juce::Component*) &expr_, (juce::Component*) &select_ })
-            if (totalFor() > available)
-            {
-                mods.removeAllInstancesOf (c);
-                moves.removeAllInstancesOf (c);
-            }
         for (auto* c : all())
             if (c != &play_ && c != &record_)
-                c->setVisible (mods.contains (c) || moves.contains (c));
-        if (totalFor() > available)
+                c->setVisible (true); // 아래에서 자리에 맞춰 덜 쓰는 것부터 다시 뺀다
+        if (big + mid + 2 * gap > available)
         {
-            const auto k = (float) juce::jmax (0, available - gap) / (float) (big + mid);
+            const auto k = (float) juce::jmax (0, available - 2 * gap) / (float) (big + mid);
             big = (int) ((float) big * k);
             mid = (int) ((float) mid * k);
         }
 
-        // 왼손으로 쥐었을 때 엄지가 닿는 곳: 가장 많이 누르는 재생을 높이의 55% 에 두고, 다른 무리는 그 위로 쌓는다.
-        // (무리 가운데를 맞추면 재생 · 녹음이 화면 아래 85% 까지 내려가 쥔 손 엄지를 접어야 했다 - Y700 실기기 의견)
-        // 위에서 아래로: [◀ ▶ 자석 실행 취소] [Select Copy] [녹음] [재생] - 편집 중 누르고 있는 Select · Copy 도 엄지 가까이
-        const auto total = totalFor();
-        const auto playCentre = (int) ((float) getHeight() * 0.55f);
-        auto y = juce::jlimit (top, juce::jmax (top, getHeight() - total - theme::space::s), playCentre + big / 2 - total);
+        // 왼손으로 쥐었을 때 엄지가 닿는 곳: 재생을 높이의 절반 바로 위(48%)에 고정한다. 바로 위에 녹음.
+        // 다른 무리는 위에 자리가 있으면 위에, 모자라면 재생 아래로 (아래로 쌓아 내려가지 않게 - Y700 에서 재생이 85% 까지 내려갔었다)
+        // 위에서 아래로: [◀ ▶ 자석 실행 취소] [Select Copy 표현] [녹음] [재생] (넘치면 [재생] 아래에 [Select …] [◀ …])
         dividers_.clear();
-        const auto place = [&] (juce::Component& c, int size)
+        const auto playY = juce::jlimit (top + mid + 2 * gap, juce::jmax (top + mid + 2 * gap, getHeight() - big - theme::space::s),
+                                         (int) ((float) getHeight() * 0.48f) - big / 2);
+        const auto recordY = playY - 2 * gap - mid;
+        const auto aboveSpace = recordY - top;
+        const auto belowStart = playY + big + gap + groupGap;
+        const auto belowSpace = getHeight() - theme::space::s - belowStart;
+
+        // 단추 줄 (위에서 아래 차례): 옮기기 무리 다음 편집 무리. 위 칸에 녹음 가까운 것부터 넣고, 넘치는 앞쪽은 재생 아래로
+        struct Item { juce::Component* c; int group; };
+        std::vector<Item> items;
+        const auto collect = [&]
         {
-            c.setBounds ((w - size) / 2, y, size, size);
-            y += size + gap;
+            items.clear();
+            for (auto* c : moves) items.push_back ({ c, 0 });
+            for (auto* c : mods) items.push_back ({ c, 1 });
         };
-        for (auto* c : moves)
-            place (*c, small);
-        if (! moves.isEmpty())
+        const auto span = [&] (size_t from, size_t to) // 단추들이 차지하는 높이 (사이 간격 포함)
         {
-            dividers_.add (y - gap + groupGap / 2);
-            y += groupGap;
-        }
-        for (auto* c : mods)
-            place (*c, small);
-        if (! mods.isEmpty())
+            int h = 0;
+            for (auto i = from; i < to; ++i)
+                h += small + (i > from ? (items[i].group != items[i - 1].group ? gap + groupGap : gap) : 0);
+            return h;
+        };
+        size_t split = 0; // [0, split) 은 아래, [split, n) 은 위
+        const auto arrange = [&]
         {
-            dividers_.add (y - gap + groupGap / 2);
-            y += groupGap;
+            collect();
+            split = items.size();
+            while (split > 0 && span (split - 1, items.size()) + gap + groupGap <= aboveSpace)
+                --split;
+            return span (0, split) <= belowSpace;
+        };
+        // 다 안 들어가면 덜 쓰는 것부터 뺀다 (◀ ▶ 는 같이)
+        const std::vector<std::vector<juce::Component*>> dropOrder { { &undo_ }, { &magnet_ }, { &copy_ }, { &back_, &forward_ }, { &expr_ }, { &select_ } };
+        for (const auto& drop : dropOrder)
+        {
+            if (arrange())
+                break;
+            for (auto* c : drop)
+            {
+                mods.removeAllInstancesOf (c);
+                moves.removeAllInstancesOf (c);
+                c->setVisible (false);
+            }
         }
-        place (record_, mid);
-        y += gap;
-        place (play_, big);
+        arrange();
+
+        const auto placeRun = [&] (size_t from, size_t to, int y)
+        {
+            for (auto i = from; i < to; ++i)
+            {
+                if (i > from && items[i].group != items[i - 1].group)
+                {
+                    dividers_.add (y - gap + (gap + groupGap) / 2);
+                    y += groupGap;
+                }
+                items[i].c->setBounds ((w - small) / 2, y, small, small);
+                y += small + gap;
+            }
+        };
+        if (split < items.size())
+        {
+            placeRun (split, items.size(), recordY - groupGap - gap - span (split, items.size()));
+            dividers_.add (recordY - groupGap / 2 - gap / 2);
+        }
+        record_.setBounds ((w - mid) / 2, recordY, mid, mid);
+        play_.setBounds ((w - big) / 2, playY, big, big);
+        if (split > 0)
+        {
+            dividers_.add (playY + big + gap / 2 + groupGap / 2);
+            placeRun (0, split, belowStart);
+        }
     }
 
 private:

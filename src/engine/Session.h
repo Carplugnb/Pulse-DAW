@@ -704,6 +704,18 @@ public:
     struct ChordEvent { double beat = 0.0; chords::Chord chord; };
     /** 박 순서의 코드 목록. */
     std::vector<ChordEvent> chordEvents() const;
+    /** Play Panel 코드 띠의 코드 묶음 (띠마다 코드 이름, | 로 잇는다. 빈칸 = 조 화음). 프로젝트에 저장된다. */
+    juce::String chordStripChords() const { return edit_ != nullptr ? edit_->state.getProperty ("pdChordStrips").toString() : juce::String(); }
+    void setChordStripChords (const juce::String& text)
+    {
+        if (edit_ == nullptr)
+            return;
+        if (text.isEmpty())
+            edit_->state.removeProperty ("pdChordStrips", nullptr);
+        else
+            edit_->state.setProperty ("pdChordStrips", text, nullptr);
+        edit_->markAsChanged();
+    }
     /** 그 박에 울리는 코드의 번호 (-1 = 없음). */
     int chordIndexAt (double beat) const;
     /** index 번째 코드가 끝나는 박 (다음 코드, 마지막은 그 코드가 든 마디의 끝). */
