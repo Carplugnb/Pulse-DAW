@@ -1,5 +1,8 @@
 #include "Bridge.h"
 #include <mutex>
+#if ! JUCE_WINDOWS
+ #include <unistd.h>
+#endif
 #include "../../bridge/NetFrames.h"
 #include "../engine/AppFolders.h"
 
@@ -38,6 +41,18 @@ juce::String Runtime::toHostPath (const juce::File& f) const
 
     // Wine의 Z: 드라이브는 리눅스 / 와 같다.
     return "Z:" + f.getFullPathName().replaceCharacter ('/', '\\');
+}
+
+/** 심볼릭 링크를 만든다 (JUCE 는 안드로이드에서 만들지 못한다). 이미 있으면 바꾼다. */
+static bool makeSymlink (const juce::File& link, const juce::String& target)
+{
+   #if JUCE_WINDOWS
+    return juce::File::createSymbolicLink (link, target, true);
+   #else
+    if (link.isSymbolicLink() || link.existsAsFile())
+        link.deleteFile();
+    return ::symlink (target.toRawUTF8(), link.getFullPathName().toRawUTF8()) == 0;
+   #endif
 }
 
 namespace
@@ -79,7 +94,7 @@ namespace
                 const auto target = folders::presets (appName);
                 target.createDirectory();
                 xfer.createDirectory();
-                target.createSymbolicLink (link, false);
+                makeSymlink (link, target.getFullPathName());
             }
         }
         return env;
@@ -579,11 +594,36 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
         return {};
     }
 
-    if (auto r = zip.uncompressTo (temp, true); r.failed())
+    // 하나씩 푼다: 심볼릭 링크(wine/bin 의 링크 · .so 버전 링크)는 직접 만든다.
+    // JUCE 의 File::createSymbolicLink 는 안드로이드에서 늘 실패해서 묶음 설치가 첫 링크에서 멈췄다 ("Failed to create symbolic link: wine").
+    for (int i = 0; i < zip.getNumEntries(); ++i)
     {
-        error = r.getErrorMessage();
-        temp.deleteRecursively();
-        return {};
+        const auto* entry = zip.getEntry (i);
+        if (entry == nullptr)
+            continue;
+        const auto name = entry->filename.replaceCharacter ('\\', '/');
+        if (name.contains ("../") || name.startsWithChar ('/'))
+            continue; // 묶음 밖으로 나가는 이름은 건너뛴다
+        if (entry->isSymbolicLink)
+        {
+            std::unique_ptr<juce::InputStream> in (zip.createStreamForEntry (i));
+            const auto linkTarget = in != nullptr ? in->readEntireStreamAsString() : juce::String();
+            const auto link = temp.getChildFile (name);
+            link.getParentDirectory().createDirectory();
+            if (linkTarget.isEmpty() || ! makeSymlink (link, linkTarget))
+            {
+                error = u8 ("링크를 만들지 못했어요: ") + name;
+                temp.deleteRecursively();
+                return {};
+            }
+            continue;
+        }
+        if (auto r = zip.uncompressEntry (i, temp, true); r.failed())
+        {
+            error = r.getErrorMessage();
+            temp.deleteRecursively();
+            return {};
+        }
     }
 
     // 실행 권한 (zip은 권한을 잃기 쉽다). 안드로이드에선 어차피 Box64가 읽어서 돌린다.
