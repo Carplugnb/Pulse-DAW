@@ -767,7 +767,7 @@ void ArrangeView::paintMotion (juce::Graphics& g)
         for (const auto& [id, start] : selectFlash_)
         {
             auto* c = te::findClipForID (session_.edit(), id);
-            if (c == nullptr || c->getClipSlot() != nullptr) // Live Loops 칸의 루프는 트랙 화면에 없다
+            if (c == nullptr || c->getClipSlot() != nullptr) // Loop Grid 칸의 루프는 트랙 화면에 없다
                 continue;
             const auto row = list.indexOf (dynamic_cast<te::AudioTrack*> (c->getTrack()));
             if (row < 0)
@@ -933,6 +933,23 @@ void ArrangeView::clampView()
     scrollY_ = juce::jlimit (0.0, juce::jmax (0.0, contentHeight - (getHeight() - rulerHeight)), scrollY_);
 }
 
+void ArrangeView::revealRows (int first, int last)
+{
+    if (first < 0 || last < first)
+        return;
+    const auto view = (double) (getHeight() - rulerHeight);
+    const auto top = first * trackHeight_, bottom = (last + 1) * trackHeight_;
+    if (top >= scrollY_ && bottom <= scrollY_ + view)
+        return;
+    // 다 들어가면 아래 끝을 맞추고(위 줄도 같이 보이게), 안 들어가면 첫 줄을 맨 위에
+    scrollY_ = bottom - top <= view ? juce::jmin (top, juce::jmax (0.0, bottom - view)) : top;
+    if (bottom - top <= view && top < scrollY_)
+        scrollY_ = top;
+    clampView();
+    layoutHeaders();
+    repaint();
+}
+
 juce::Point<float> ArrangeView::pointFor (double beat, int trackIndex) const
 {
     return { beatToX (beat), trackTop (trackIndex) + (float) trackHeight_ * 0.5f };
@@ -979,7 +996,7 @@ ArrangeView::Hit ArrangeView::hitTest (juce::Point<float> p, PointerKind kind) c
 std::vector<te::Clip*> ArrangeView::selectedClips() const
 {
     std::vector<te::Clip*> result;
-    if (auto* primary = session_.selectedAnyClip(); primary != nullptr && primary->getClipSlot() == nullptr) // Live Loops 칸의 루프는 트랙 화면에 없다
+    if (auto* primary = session_.selectedAnyClip(); primary != nullptr && primary->getClipSlot() == nullptr) // Loop Grid 칸의 루프는 트랙 화면에 없다
         result.push_back (primary);
 
     for (const auto& id : extraSelection_)
@@ -1819,9 +1836,9 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                               }));
             edit.addSubMenu (u8 ("게인 (") + (db > 0 ? "+" : "") + juce::String (db) + " dB)", gain);
             m.addSubMenu (u8 ("오디오 편집"), edit);
-            // Stem Splitter: 보컬 · 드럼 · 베이스 · 나머지로
+            // Stem Separator: 보컬 · 드럼 · 베이스 · 나머지로
             const auto busy = session_.stemSplitProgress() >= 0.0f;
-            m.addItem (busy ? u8 ("Stem Splitter - 다른 리전을 나누는 중") : u8 ("Stem Splitter - 보컬 · 드럼 · 베이스 · 나머지로 나누기"),
+            m.addItem (busy ? u8 ("Stem Separator - 다른 리전을 나누는 중") : u8 ("Stem Separator - 보컬 · 드럼 · 베이스 · 나머지로 나누기"),
                        ! busy && dynamic_cast<te::WaveAudioClip*> (hit.clip) != nullptr, false, [this, id]
             {
                 if (auto* c = dynamic_cast<te::AudioClipBase*> (te::findClipForID (session_.edit(), id)))
@@ -1829,7 +1846,7 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                         onSplitStems (*c);
             });
         }
-        // Live Loops: 이 리전을 그 트랙의 칸(장면)에 넣는다
+        // Loop Grid: 이 리전을 그 트랙의 칸(장면)에 넣는다
         {
             juce::PopupMenu cells;
             const auto columns = session_.liveLoopColumns();
@@ -1842,13 +1859,13 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                     if (auto* c = te::findClipForID (session_.edit(), id))
                         if (auto* t = dynamic_cast<te::AudioTrack*> (c->getTrack()))
                             if (session_.copyToCell (*c, *t, scene) != nullptr && session_.onAudioNotice)
-                                session_.onAudioNotice (u8 ("Live Loops 장면 ") + juce::String (scene + 1) + u8 (" 칸에 넣었어요"));
+                                session_.onAudioNotice (u8 ("Loop Grid 장면 ") + juce::String (scene + 1) + u8 (" 칸에 넣었어요"));
                 });
             }
             if (! session_.isStack (*hit.track))
-                m.addSubMenu (u8 ("Live Loops 칸에 넣기"), cells);
+                m.addSubMenu (u8 ("Loop Grid 칸에 넣기"), cells);
         }
-        // Chord ID: 리전의 코드를 찾아 코드 트랙에 적는다
+        // Chord Finder: 리전의 코드를 찾아 코드 트랙에 적는다
         if (! session_.isStack (*hit.track))
             m.addItem (u8 ("코드 찾기 (코드 트랙에 적기)"), [this, id]
             {
@@ -2086,7 +2103,7 @@ void ArrangeView::showChordLaneMenu (int index, double beat, juce::Point<float> 
         m.addSubMenu (u8 ("코드 진행 넣기 (") + session_.keyName() + u8 (", 이 마디부터)"), progressions);
     }
 
-    // 코드를 따라 연주하는 새 트랙 (Session Player 처럼 단순하게)
+    // 코드를 따라 연주하는 새 트랙 (Pulse Band 처럼 단순하게)
     juce::PopupMenu players;
     const std::tuple<Session::ChordStyle, InstrumentPreset, const char*, const char*> styles[] = {
         { Session::ChordStyle::pad, InstrumentPreset::pad, "패드 - 코드를 길게", "코드 패드" },
@@ -2439,20 +2456,20 @@ void ArrangeView::showAddTrackMenu()
             addTrackSoon (name, [this, id] { session_.addBuiltInTrack (id); });
         });
     }
-    // Session Player: 사람처럼 연주하는 드러머 · 베이스 · 건반 (코드 트랙을 따른다)
+    // Pulse Band: 사람처럼 연주하는 드러머 · 베이스 · 건반 (코드 트랙을 따른다)
     {
         juce::PopupMenu playerMenu;
         const std::tuple<Session::PlayerKind, const char*, const char*> players[] = {
-            { Session::PlayerKind::drums, "Drummer - 스타일 · 복잡도 · 필인", "Drummer" },
-            { Session::PlayerKind::bass, "Bass Player - 근음 · 워킹 · 펑크", "Bass Player" },
-            { Session::PlayerKind::keys, "Keyboard Player - 컴핑 · 패드 · 아르페지오", "Keyboard Player" } };
+            { Session::PlayerKind::drums, "Band Drums - 스타일 · 복잡도 · 필인", "Band Drums" },
+            { Session::PlayerKind::bass, "Band Bass - 근음 · 워킹 · 펑크", "Band Bass" },
+            { Session::PlayerKind::keys, "Band Keys - 컴핑 · 패드 · 아르페지오", "Band Keys" } };
         for (const auto& [kind, label, trackName] : players)
             playerMenu.addItem (u8 (label), [this, kind = kind, trackName = trackName]
             {
                 addTrackSoon (trackName, [this, kind, trackName]
                 {
                     te::MidiClip* made = nullptr;
-                    session_.batch ("Session Player", [&]
+                    session_.batch ("Pulse Band", [&]
                     {
                         auto* t = kind == Session::PlayerKind::drums ? session_.addBuiltInTrack ("drums")
                                 : session_.addInstrumentTrack (kind == Session::PlayerKind::bass ? InstrumentPreset::bass : InstrumentPreset::keys);
@@ -2476,7 +2493,7 @@ void ArrangeView::showAddTrackMenu()
                     }
                 });
             });
-            m.addSubMenu (u8 ("Session Player - 코드를 따라 치는 드러머 · 베이스 · 건반"), playerMenu);
+            m.addSubMenu (u8 ("Pulse Band - 코드를 따라 치는 드러머 · 베이스 · 건반"), playerMenu);
     }
     m.addSectionHeader (u8 ("오디오"));
     m.addItem (u8 ("오디오 트랙 - 마이크·인터페이스 녹음"), [this]
@@ -2790,7 +2807,7 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
         }
     }
 
-    // Stem Splitter 로 나누는 중: 다 된 만큼 밝은 띠가 차오르고 몇 % 인지
+    // Stem Separator 로 나누는 중: 다 된 만큼 밝은 띠가 차오르고 몇 % 인지
     if (const auto progress = session_.stemSplitProgress(); progress >= 0.0f && session_.stemSplitClipId() == c.itemID)
     {
         const auto band = b.withTrimmedTop (titleHeight).reduced (1.0f);

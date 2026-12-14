@@ -1,5 +1,6 @@
 #pragma once
 #include "StemSplitSheet.h"
+#include "TouchMargin.h"
 
 #include <juce_opengl/juce_opengl.h>
 #include "../engine/Session.h"
@@ -78,6 +79,8 @@ public:
     TracksArea& tracksArea() { return tracks_; }
     ArrangeView& arrange() { return tracks_.arrange(); }
     StemProgressBar& stemProgressBar() { return stemProgress_; }
+    /** 손가락 자리(TouchMargin) 켜기: 안드로이드는 처음부터, PC 는 시험에서 켠다. */
+    void setTouchMargins (bool on) { touchMargins_ = on; if (on) ui::TouchMargin::installAll (*this); }
     EditorPanel& editorPanel() { return editor_; }
     PianoRoll& pianoRoll() { return editor_.roll(); }
     MixerView& mixer() { return mixer_; }
@@ -185,6 +188,11 @@ private:
     ui::FoldStrip thumbStrip_ { {}, icons::Kind::chevronRight }; // 접힌 엄지 막대 (가장자리 띠)
     ui::Snackbar snackbar_;
     StemProgressBar stemProgress_ { session_ };
+   #if JUCE_ANDROID
+    bool touchMargins_ = true;
+   #else
+    bool touchMargins_ = juce::SystemStats::getEnvironmentVariable ("PD_TOUCH_MARGINS", {}).isNotEmpty();
+   #endif
     MidiLearnBanner learnBanner_ { session_ };
     bool thumbFolded_ = false;
 public:

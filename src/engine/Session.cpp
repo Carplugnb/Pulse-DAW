@@ -257,6 +257,7 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
 
 Session::~Session()
 {
+    *alive_ = false; // 뒤에서 마이크를 열던 일이 돌아와도 손대지 않게
     perf::Log::get().liveInfo = nullptr;
     stopTimer();
     if (recording_)
@@ -406,7 +407,7 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
     ensureClickTrack();
     pendingReturn_.clear();
     for (auto* t : te::getAudioTracks (*edit_))
-        t->playSlotClips = false; // 열면 늘 편곡부터 (Live Loops 칸은 눌러야 돈다)
+        t->playSlotClips = false; // 열면 늘 편곡부터 (Loop Grid 칸은 눌러야 돈다)
     edit_->getUndoManager().clearUndoHistory();
     syncMetronome();
     MetronomeBus::shared().recording = false;
@@ -1123,6 +1124,7 @@ te::AudioTrack* Session::addSamplerTrack (const juce::File& sample)
 
 te::AudioTrack* Session::addAudioTrack (const juce::String& name)
 {
+    PD_PERF ("session.addAudioTrack");
     newTransaction ("Add audio track");
     const auto existing = tracks();
     auto track = edit_->insertNewAudioTrack (te::TrackInsertPoint (nullptr, existing.getLast()), nullptr);
@@ -2284,7 +2286,7 @@ juce::Result Session::startFreeze (te::AudioTrack& t, bool automatic, int attemp
             if (te::EditItemID::fromID (child) != id)
                 copy.removeChild (i, nullptr);
             else
-                child.removeProperty (te::IDs::playSlotClips, nullptr); // 얼리는 것은 편곡의 소리 (Live Loops 칸을 틀고 있어도)
+                child.removeProperty (te::IDs::playSlotClips, nullptr); // 얼리는 것은 편곡의 소리 (Loop Grid 칸을 틀고 있어도)
         }
     }
     auto masterPlugins = copy.getChildWithName (te::IDs::MASTERPLUGINS);
@@ -2738,6 +2740,9 @@ void Session::newTransaction (const char* name)
 void Session::batch (const char* name, const std::function<void()>& fn)
 {
     newTransaction (name);
+    // 엔진은 바뀐 뒤 350ms 가 지나면 새 (이름 없는) 되돌리기 단계를 연다. 묶음 안에서 메시지 루프가 돌면
+    // (새 트랙 · 새 파일 읽기 등) 묶음이 두 단계로 갈려 되돌리기를 두 번 눌러야 했다: 묶음 동안은 막는다
+    const te::Edit::UndoTransactionInhibitor inhibit (*edit_);
     ++batchDepth_;
     fn();
     --batchDepth_;
@@ -2824,7 +2829,7 @@ void Session::resizeClip (te::Clip& clip, double lengthBeats)
     const auto start = clipStartBeat (clip);
     const auto end = start + juce::jmax (1.0, lengthBeats);
     clip.setLength (te::TimeDuration::fromSeconds (beatsToSeconds (end) - beatsToSeconds (start)), true);
-    // Session Player 리전은 늘린 만큼 이어서 연주한다
+    // Pulse Band 리전은 늘린 만큼 이어서 연주한다
     if (auto* midi = dynamic_cast<te::MidiClip*> (&clip); midi != nullptr && isSessionPlayer (clip))
         regeneratePlayer (*midi);
 }
@@ -2944,7 +2949,7 @@ void Session::togglePlay()
             stopRecording();
         transport.stop (false, false);
         finishAutomationWrites();
-        returnToArrangement (true); // 멈추면 Live Loops 칸도 멈추고 트랙은 편곡으로 돌아간다
+        returnToArrangement (true); // 멈추면 Loop Grid 칸도 멈추고 트랙은 편곡으로 돌아간다
     }
     else
     {
@@ -3667,6 +3672,7 @@ std::vector<Session::RecordedNote> Session::recordedSoFar() const
 //==============================================================================
 bool Session::startAudioRecording (te::AudioTrack& track)
 {
+    PD_PERF ("session.startAudioRecording");
     lastRecordError_.clear();
     if (recording_ || ! isAudioTrack (track))
         return false;
@@ -3689,6 +3695,56 @@ bool Session::startAudioRecording (te::AudioTrack& track)
             }
         });
         return false;
+    }
+
+    // 마이크가 아직 안 열렸으면 뒤에서 연다 (Oboe 입력을 여는 데 안드로이드에서 0.5~0.8초: 화면을 멈추지 않게).
+    // 그동안 녹음 단추는 켜진 모양이고, 다시 누르면 취소된다. 열리면 이어서 녹음을 시작한다
+    if (! recordTestInput_ && recDeviceManager_ == nullptr)
+    {
+        if (inputOpening_)
+        {
+            inputOpening_ = false;
+            ++inputOpenGeneration_;
+            notify();
+            return false;
+        }
+        inputOpening_ = true;
+        const auto generation = ++inputOpenGeneration_;
+        const auto id = track.itemID;
+        notify();
+        juce::Thread::launch ([this, generation, id, alive = alive_]
+        {
+            auto manager = std::make_shared<std::unique_ptr<juce::AudioDeviceManager>> (std::make_unique<juce::AudioDeviceManager>());
+            auto& m = **manager;
+            auto error = m.initialise (2, 0, nullptr, true);
+            if (error.isNotEmpty() || m.getCurrentAudioDevice() == nullptr)
+                error = m.initialise (1, 0, nullptr, true);
+            if (error.isEmpty() && m.getCurrentAudioDevice() == nullptr)
+                error = "no input";
+            juce::MessageManager::callAsync ([this, generation, id, alive, manager, error]
+            {
+                if (! *alive)
+                    return;
+                if (generation != inputOpenGeneration_)
+                    return; // 그 사이 취소했다
+                inputOpening_ = false;
+                const auto notifyAll = [this] { for (auto* l : listeners_.getListeners()) l->selectionChanged(); };
+                if (error.isNotEmpty())
+                {
+                    lastRecordError_ = juce::String::fromUTF8 ("오디오 입력을 열 수 없어요") + " (" + error + ")";
+                    notifyAll();
+                    return;
+                }
+                if (recDeviceManager_ == nullptr)
+                    recDeviceManager_ = std::move (*manager);
+                if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, id)); t != nullptr && ! recording_)
+                    startAudioRecording (*t);
+                else
+                    closeInputDeviceIfUnused();
+                notifyAll();
+            });
+        });
+        return true;
     }
 
     recorder_ = std::make_unique<AudioRecorder>();
@@ -3804,6 +3860,7 @@ void Session::feedRecordTestInput (const juce::AudioBuffer<float>& buffer)
 // 입력 장치 (녹음과 입력 모니터링이 같이 쓴다)
 bool Session::openInputDevice()
 {
+    PD_PERF ("session.openInputDevice");
     if (recordTestInput_ || recDeviceManager_ != nullptr)
         return true;
 
@@ -4114,6 +4171,13 @@ void Session::setClipTake (te::Clip& clip, int take)
 
 te::MidiClip* Session::stopRecording()
 {
+    if (inputOpening_)
+    {
+        // 마이크를 여는 중이었다: 열려도 녹음하지 않는다
+        inputOpening_ = false;
+        ++inputOpenGeneration_;
+        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    }
     if (recAudio_)
     {
         stopAudioRecording();

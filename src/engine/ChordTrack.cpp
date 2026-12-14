@@ -177,7 +177,7 @@ void Session::setChordTrackShown (bool shown)
 bool Session::chordsUseFlats() const { return chords::keyPrefersFlats (keyRoot(), keyIsMinor()); }
 
 //==============================================================================
-// Chord ID
+// Chord Finder
 
 std::pair<std::array<double, 12>, int> Session::chromaOf (const float* samples, int numSamples, double sampleRate)
 {
@@ -229,7 +229,7 @@ std::pair<std::array<double, 12>, int> Session::chromaOf (const float* samples, 
 int Session::detectChords (te::Clip& clip, double unitBeats)
 {
     if (clip.getClipSlot() != nullptr)
-        return 0; // Live Loops 칸은 곡 위의 자리가 없다
+        return 0; // Loop Grid 칸은 곡 위의 자리가 없다
     const auto start = clipStartBeat (clip), end = start + clipLengthBeats (clip);
     if (end - start < 0.25)
         return 0;
@@ -320,7 +320,7 @@ int Session::detectChords (te::Clip& clip, double unitBeats)
     if (events.empty())
         return 0;
 
-    batch ("Chord ID", [&]
+    batch ("Chord Finder", [&]
     {
         clearChords (start, end);
         for (const auto& e : events)

@@ -103,7 +103,7 @@ public:
         m.bind (K ('k', 0, 0), Action::toggleMetronome);  // Logic: Metronome
         m.bind (K ('e', 0, 0), Action::toggleEditor);     // Logic: Editor
         m.bind (K ('x', 0, 0), Action::toggleMixer);      // Logic: Mixer
-        m.bind (K ('p', 0, 0), Action::toggleKeyboard);     // Play Surfaces
+        m.bind (K ('p', 0, 0), Action::toggleKeyboard);     // Play Panel
         m.bind (K ('q', 0, 0), Action::quantize);           // Logic: Quantize
         m.bind (K ('y', 0, 0), Action::toggleBrowser);      // Logic: Browser
         m.bind (K ('i', 0, 0), Action::toggleInspector);    // Logic: Inspector

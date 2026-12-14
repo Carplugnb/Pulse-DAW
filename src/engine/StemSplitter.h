@@ -8,7 +8,7 @@
 namespace pd::stems
 {
 
-/** Stem Splitter (Logic 의 Stem Splitter 처럼): 노래 하나를 보컬 · 드럼 · 베이스 · 나머지로 나눈다.
+/** Stem Separator: 노래 하나를 보컬 · 드럼 · 베이스 · 나머지로 나눈다.
     모델은 Deezer 의 Spleeter 4stems (MIT) 를 tools/convert_spleeter.py 로 바꾼 것. 기기 안에서만 돌고 인터넷은 쓰지 않는다.
 
     흐름 (Spleeter 와 같다): 44.1kHz 스테레오 → STFT (4096 Hann, 홉 1024) → 아래 1024칸의 크기를 512프레임씩

@@ -36,7 +36,7 @@ namespace icons
                     p.addEllipse (0.18f + (float) i * 0.25f, 0.42f, 0.15f, 0.15f);
                 break;
             case Kind::liveLoops:
-                // Live Loops: 칸 격자 (3 × 3, 둥근 칸)
+                // Loop Grid: 칸 격자 (3 × 3, 둥근 칸)
                 for (int r = 0; r < 3; ++r)
                     for (int c = 0; c < 3; ++c)
                         p.addRoundedRectangle (0.17f + (float) c * 0.23f, 0.17f + (float) r * 0.23f, 0.19f, 0.19f, 0.04f);

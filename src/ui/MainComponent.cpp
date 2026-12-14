@@ -194,7 +194,7 @@ MainComponent::MainComponent (Session& s)
     thumbStrip_.onOpen = [this] { setThumbFolded (false); };
     thumbBar_.onFold = [this] { setThumbFolded (true); };
     addChildComponent (snackbar_);
-    addChildComponent (stemProgress_); // Stem Splitter 로 나누는 동안만
+    addChildComponent (stemProgress_); // Stem Separator 로 나누는 동안만
     stemProgress_.onTick = [this] { tracks_.arrange().repaint(); };
     session_.onStemSplitDone = [safe = juce::Component::SafePointer<MainComponent> (this)] (bool ok, const juce::String& t)
     {
@@ -203,6 +203,22 @@ MainComponent::MainComponent (Session& s)
         safe->tracks_.arrange().repaint();
         if (ok)
         {
+            // 새 트랙들이 화면 아래에 생겨 안 보일 수 있다: 트랙 줄이 새로 만들어진 뒤 보이게 스크롤
+            juce::Timer::callAfterDelay (200, [safe]
+            {
+                if (safe == nullptr)
+                    return;
+                const auto rows = safe->session_.visibleTracks();
+                int first = -1, last = -1;
+                for (const auto& id : safe->session_.lastStemTracks())
+                    for (int i = 0; i < rows.size(); ++i)
+                        if (rows[i]->itemID == id)
+                        {
+                            first = first < 0 ? i : juce::jmin (first, i);
+                            last = juce::jmax (last, i);
+                        }
+                safe->tracks_.arrange().revealRows (first, last);
+            });
             haptics::click();
             safe->snackbar_.show (t, ui::u8 ("되돌리기"), [safe] { if (safe != nullptr) safe->perform (Action::undo); });
         }
@@ -526,7 +542,7 @@ void MainComponent::showChordSheet (double beat, int index)
 
 void MainComponent::showStemSplit (te::AudioClipBase& clip)
 {
-    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("Stem Splitter · ") + clip.getName(), nullptr);
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("Stem Separator · ") + clip.getName(), nullptr);
     auto* raw = sheet.get();
     sheet->setContent (std::make_unique<StemSplitPage> (session_, clip, [raw] { raw->close(); }));
     showOverlay (std::move (sheet));
@@ -599,6 +615,12 @@ void MainComponent::timerCallback()
     // 뒤에서 얼리는 중이면 트랙 머리의 진행률을 자주 고친다
     if (session_.anyFreezing() && freezeTicks_ % 8 == 0)
         tracks_.repaint();
+    // 작은 단추 · 슬라이더에 손가락 자리(48dp)를 붙인다 (새로 생긴 부품을 위해 1/3초마다. 터치 화면에서만)
+    if (touchMargins_ && freezeTicks_ % 10 == 0)
+    {
+        PD_PERF ("main.touchMargins");
+        ui::TouchMargin::installAll (*this);
+    }
     if (++freezeTicks_ % 30 == 0)
     {
         {

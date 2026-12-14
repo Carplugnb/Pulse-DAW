@@ -181,7 +181,7 @@ public:
             "Neural Amp Modeler Core (MIT, Steven Atkinson) + Eigen (MPL-2.0) + nlohmann json (MIT)\n"
             "Pulse Orchestra 엔진 sfizz (BSD-2) + Abseil (Apache-2.0) · pugixml · dr_libs · stb_vorbis 등\n"
             "Airwindows 이펙트 (MIT, Chris Johnson), VST2 헤더 FST (GPLv3)\n"
-            "Stem Splitter 모델: Spleeter 4stems (MIT, Deezer)\n"
+            "Stem Separator 모델: Spleeter 4stems (MIT, Deezer)\n"
             "글꼴: Google Sans Flex, Pretendard (SIL OFL 1.1)\n\n"
             "샘플 라이브러리 (앱에 들어 있지 않고 받거나 가져와요): VSCO 2 CE (CC0, Versilian Studios), "
             "Virtual Playing Orchestra (무료, Paul Battersby · 원본 샘플 출처는 Pulse Orchestra 화면의 '고지'). "

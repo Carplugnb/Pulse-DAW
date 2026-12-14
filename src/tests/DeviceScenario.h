@@ -1,13 +1,15 @@
 #pragma once
 #include "../ui/MainComponent.h"
+#include <atomic>
 #include <deque>
+#include <thread>
 
 namespace pd
 {
 
 /** 실기기 조작성 시나리오 (Firebase Test Lab "게임 루프" 로 켜진다. PC 는 `--scenario`).
     진짜 창에 터치를 넣어(손가락과 같은 길: 창 → 부품 찾기 → 메뉴 · 시트) 정해진 순서로 써 보고
-    걸린 시간 · 소리 · 녹음 · 터치 대상 크기(mm) · Stem Splitter 속도를 재서 로그(태그 PulseScenario)와
+    걸린 시간 · 소리 · 녹음 · 터치 대상 크기(mm) · Stem Separator 속도를 재서 로그(태그 PulseScenario)와
     결과 폴더(요약 · 화면 PNG)에 남긴다. 끝나면 앱을 닫는다. */
 class DeviceScenario : private juce::Timer
 {
@@ -73,6 +75,8 @@ private:
     juce::uint32 stepStarted_ = 0;
     bool waited_ = false;
     int dismissAttempts_ = 0;
+    bool muteBefore_ = false;
+    int marginRow_ = 0;
     double sliderBefore_ = 0.0, zoomBefore_ = 0.0;
     juce::Point<float> pinchCentre_;
     int ok_ = 0, failed_ = 0;
@@ -85,6 +89,8 @@ private:
     int tracksBefore_ = 0;
     te::EditItemID songClip_;
     juce::PopupMenu lastMenu_;
+    std::thread songThread_;
+    std::atomic<bool> songReady_ { false };
 };
 
 } // namespace pd

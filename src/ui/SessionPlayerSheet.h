@@ -7,7 +7,7 @@
 namespace pd
 {
 
-/** Session Player 설정 (Logic 의 Drummer · Bass · Keyboard Player 편집기).
+/** Pulse Band 설정 (드럼 · 베이스 · 건반 연주자 편집기).
     스타일 · 복잡도 · 세기 · 스윙 · 필인을 바꾸면 그 자리에서 리전을 다시 연주한다.
     슬라이더 한 번 끌기 = 되돌리기 한 번. 위에는 리전의 실제 음을 앞 네 마디만 그려 보인다. */
 class SessionPlayerPage : public juce::Component, public ui::SheetContent, private juce::Timer
@@ -61,7 +61,7 @@ public:
             if (auto* c = this->clip())
             {
                 haptics::click();
-                session_.batch ("Session Player", [&] { session_.regeneratePlayer (*c); });
+                session_.batch ("Pulse Band", [&] { session_.regeneratePlayer (*c); });
                 repaint();
             }
         };

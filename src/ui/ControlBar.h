@@ -381,7 +381,7 @@ private:
         play_.setToggleState (session_.isPlaying(), juce::dontSendNotification);
         cycle_.setToggleState (session_.loopEnabled(), juce::dontSendNotification);
         cycle_.setBadge (session_.punchEnabled() ? theme::red : juce::Colour());
-        record_.setToggleState (session_.isRecording(), juce::dontSendNotification);
+        record_.setToggleState (session_.isRecording() || session_.isPreparingRecording(), juce::dontSendNotification);
         click_.setToggleState (session_.metronomeEnabled(), juce::dontSendNotification);
         undo_.setEnabled (session_.undoManager().canUndo());
         redo_.setEnabled (session_.undoManager().canRedo());

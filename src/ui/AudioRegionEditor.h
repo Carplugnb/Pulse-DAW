@@ -24,7 +24,7 @@ public:
         session_.addListener (this);
         ui::style (flex_, ui::Variant::secondary);
         flex_.setClickingTogglesState (false);
-        flex_.setTooltip (ui::u8 ("Flex: 박을 옮겨 그 사이를 늘이고 줄여요 (음높이 그대로)"));
+        flex_.setTooltip (ui::u8 ("TimeBend: 박을 옮겨 그 사이를 늘이고 줄여요 (음높이 그대로)"));
         flex_.onClick = [this]
         {
             if (auto* c = clip())
@@ -52,7 +52,7 @@ public:
             thumb_->removeChangeListener (this);
     }
 
-    /** 지금 고른 오디오 리전 (편곡의 리전이나 Live Loops 칸의 루프). */
+    /** 지금 고른 오디오 리전 (편곡의 리전이나 Loop Grid 칸의 루프). */
     te::AudioClipBase* clip() const { return dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()); }
 
     static constexpr float barH = 44.0f, rulerH = 26.0f;
@@ -124,7 +124,7 @@ public:
         {
             g.setColour (theme::textDim);
             g.setFont (theme::font (theme::type::body));
-            g.drawText (ui::u8 ("오디오 리전을 고르면 여기서 파형을 보고 Flex 로 박을 옮길 수 있어요."), getLocalBounds().withTrimmedTop ((int) barH),
+            g.drawText (ui::u8 ("오디오 리전을 고르면 여기서 파형을 보고 TimeBend 로 박을 옮길 수 있어요."), getLocalBounds().withTrimmedTop ((int) barH),
                         juce::Justification::centred, true);
             return;
         }
@@ -218,7 +218,7 @@ public:
         {
             g.setColour (theme::textDim);
             g.setFont (theme::small (12.0f));
-            g.drawText (ui::u8 ("Flex 를 켜면 박(아래 눈금)을 끌어 옮길 수 있어요"), area.reduced (10.0f).removeFromTop (20.0f), juce::Justification::topLeft, false);
+            g.drawText (ui::u8 ("TimeBend 를 켜면 박(아래 눈금)을 끌어 옮길 수 있어요"), area.reduced (10.0f).removeFromTop (20.0f), juce::Justification::topLeft, false);
         }
     }
 
@@ -381,17 +381,17 @@ private:
         };
         if (marker > 0)
         {
-            m.addSectionHeader (ui::u8 ("Flex 마커"));
+            m.addSectionHeader (ui::u8 ("TimeBend 마커"));
             m.addItem (ui::u8 ("마커 지우기"), withClip ([this, marker] (te::AudioClipBase& clip) { session_.removeFlexMarker (clip, marker); }));
         }
         else
         {
             m.addSectionHeader (c->getName());
-            m.addItem (session_.clipFlexOn (*c) ? ui::u8 ("Flex 끄기") : ui::u8 ("Flex 켜기"),
+            m.addItem (session_.clipFlexOn (*c) ? ui::u8 ("TimeBend 끄기") : ui::u8 ("TimeBend 켜기"),
                        withClip ([this] (te::AudioClipBase& clip) { session_.setClipFlex (clip, ! session_.clipFlexOn (clip)); }));
             m.addItem (ui::u8 ("트랜지언트마다 마커 넣기"), withClip ([this] (te::AudioClipBase& clip)
             {
-                session_.batch ("Flex markers", [&]
+                session_.batch ("TimeBend markers", [&]
                 {
                     for (auto t : session_.transientSeconds (clip))
                         session_.addFlexMarker (clip, session_.flexWarpAt (clip, t));
@@ -419,7 +419,7 @@ private:
     {
         auto* c = clip();
         const auto on = c != nullptr && session_.clipFlexOn (*c);
-        flex_.setButtonText (on ? ui::u8 ("Flex 켬") : ui::u8 ("Flex"));
+        flex_.setButtonText (on ? ui::u8 ("TimeBend 켬") : ui::u8 ("TimeBend"));
         ui::style (flex_, on ? ui::Variant::primary : ui::Variant::secondary);
         flex_.setEnabled (c != nullptr);
         reset_.setEnabled (c != nullptr && on && session_.flexMarkers (*c).size() > 2);
@@ -460,7 +460,7 @@ private:
     juce::AudioThumbnailCache thumbCache_ { 8 };
     std::unique_ptr<juce::AudioThumbnail> thumb_;
     juce::File thumbFile_;
-    juce::TextButton flex_ { "Flex" }, reset_ { ui::u8 ("마커 지우기") }, fit_ { ui::u8 ("전체 보기") };
+    juce::TextButton flex_ { "TimeBend" }, reset_ { ui::u8 ("마커 지우기") }, fit_ { ui::u8 ("전체 보기") };
     juce::Rectangle<int> titleArea_;
     te::EditItemID shownId_;
     double zoom_ = 1.0, scroll_ = 0.0, lastPlayhead_ = -1.0, pendingTransient_ = -1.0;

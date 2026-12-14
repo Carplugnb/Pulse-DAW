@@ -3,7 +3,7 @@
 namespace pd
 {
 
-// Session Player: 규칙과 씨앗(seed) 있는 난수로 사람처럼 연주하는 MIDI 를 만든다 (기계 학습 없이, 늘 같은 설정이면 같은 연주).
+// Pulse Band: 규칙과 씨앗(seed) 있는 난수로 사람처럼 연주하는 MIDI 를 만든다 (기계 학습 없이, 늘 같은 설정이면 같은 연주).
 // 설정은 리전 상태에 적어 두고, 바꾸면 리전의 노트를 지우고 다시 만든다.
 
 static const juce::Identifier pKind { "pdPlayerKind" }, pStyle { "pdPlayerStyle" }, pComplexity { "pdPlayerComplexity" },
@@ -423,8 +423,8 @@ te::MidiClip* Session::createSessionPlayer (te::AudioTrack& track, const PlayerS
         to = loopEndBeat();
     }
     te::MidiClip* clip = nullptr;
-    static const char* kindNames[] = { "Drummer", "Bass Player", "Keyboard Player" };
-    batch ("Session Player", [&]
+    static const char* kindNames[] = { "Band Drums", "Band Bass", "Band Keys" };
+    batch ("Pulse Band", [&]
     {
         clip = createClip (track, from, to - from);
         if (clip == nullptr)
@@ -442,10 +442,10 @@ void Session::setPlayerSettings (te::MidiClip& clip, const PlayerSettings& setti
 {
     if (auto now = playerSettings (clip); now && *now == settings)
         return;
-    batch ("Session Player", [&]
+    batch ("Pulse Band", [&]
     {
         writePlayer (clip, settings, &undoManager());
-        clip.setName (juce::String (settings.kind == PlayerKind::drums ? "Drummer" : settings.kind == PlayerKind::bass ? "Bass Player" : "Keyboard Player")
+        clip.setName (juce::String (settings.kind == PlayerKind::drums ? "Band Drums" : settings.kind == PlayerKind::bass ? "Band Bass" : "Band Keys")
                       + " · " + playerStyles (settings.kind)[juce::jlimit (0, playerStyles (settings.kind).size() - 1, settings.style)]);
         regeneratePlayer (clip);
     });

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Spleeter 4stems (Deezer, MIT) 체크포인트를 Pulse 의 Stem Splitter 가 읽는 파일로 바꾼다.
+"""Spleeter 4stems (Deezer, MIT) 체크포인트를 Pulse 의 Stem Separator 가 읽는 파일로 바꾼다.
 
     tools/convert_spleeter.py <4stems 체크포인트 폴더> <출력 .bin>
 

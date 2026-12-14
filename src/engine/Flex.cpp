@@ -13,7 +13,7 @@ void Session::setClipFlex (te::AudioClipBase& c, bool on)
 {
     if (on == c.getWarpTime())
         return;
-    batch (on ? "Flex on" : "Flex off", [&]
+    batch (on ? "TimeBend on" : "TimeBend off", [&]
     {
         if (on)
         {
@@ -32,6 +32,10 @@ void Session::setClipFlex (te::AudioClipBase& c, bool on)
 std::vector<Session::FlexMarker> Session::flexMarkers (te::AudioClipBase& c) const
 {
     std::vector<FlexMarker> out;
+    // Flex 가 꺼져 있으면 읽기만: getWarpTimeManager() 는 처음 부를 때 마커를 프로젝트에 써 넣어서
+    // (리전을 편집기에 보이기만 해도) 이름 없는 되돌리기 단계가 생긴다
+    if (! c.getWarpTime())
+        return out;
     for (auto* m : c.getWarpTimeManager().getMarkers())
         out.push_back ({ m->sourceTime.inSeconds(), m->warpTime.inSeconds() });
     std::sort (out.begin(), out.end(), [] (const FlexMarker& a, const FlexMarker& b) { return a.warpSeconds < b.warpSeconds; });
@@ -91,7 +95,7 @@ int Session::addFlexMarker (te::AudioClipBase& c, double warp)
     for (size_t i = 0; i < m.size(); ++i)
         if (std::abs (m[i].warpSeconds - warp) < 0.01)
             return (int) i; // 이미 거기 있다
-    newTransaction ("Add flex marker");
+    newTransaction ("Add TimeBend marker");
     const auto source = flexSourceAt (c, warp);
     c.getWarpTimeManager().insertMarker (te::WarpMarker (te::TimePosition::fromSeconds (source), te::TimePosition::fromSeconds (warp)));
     const auto after = flexMarkers (c);
@@ -123,7 +127,7 @@ double Session::moveFlexMarker (te::AudioClipBase& c, int index, double warp, bo
     if (engineIndex < 0)
         return warp;
     if (startTransaction)
-        newTransaction ("Move flex marker");
+        newTransaction ("Move TimeBend marker");
     return wtm.moveMarker (engineIndex, te::TimePosition::fromSeconds (warp)).inSeconds();
 }
 
@@ -136,7 +140,7 @@ void Session::removeFlexMarker (te::AudioClipBase& c, int index)
     const auto engineIndex = engineIndexOf (wtm, m[(size_t) index].warpSeconds);
     if (engineIndex < 0)
         return;
-    newTransaction ("Remove flex marker");
+    newTransaction ("Remove TimeBend marker");
     wtm.removeMarker (engineIndex);
 }
 

@@ -1,4 +1,4 @@
-// Stem Splitter 를 프로젝트에 잇는다: 뒤에서 나누고, 끝나면 새 트랙들에 같은 설정의 리전을 놓는다.
+// Stem Separator 를 프로젝트에 잇는다: 뒤에서 나누고, 끝나면 새 트랙들에 같은 설정의 리전을 놓는다.
 #include "Session.h"
 #include "StemSplitter.h"
 
@@ -7,7 +7,7 @@ namespace pd
 
 struct Session::StemJob : public juce::Thread
 {
-    StemJob() : juce::Thread ("Stem Splitter") {}
+    StemJob() : juce::Thread ("Stem Separator") {}
     ~StemJob() override { stopThread (10000); }
 
     te::EditItemID clipId, trackId;
@@ -135,7 +135,7 @@ std::vector<te::AudioTrack*> Session::splitStemsNow (te::AudioClipBase& clip, st
 std::vector<te::AudioTrack*> Session::finishStemJob (StemJob& job)
 {
     std::vector<te::AudioTrack*> made;
-    batch ("Stem Splitter", [&]
+    batch ("Stem Separator", [&]
     {
         auto* original = dynamic_cast<te::AudioClipBase*> (te::findClipForID (*edit_, job.clipId));
         auto* source = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, job.trackId));
@@ -177,6 +177,9 @@ std::vector<te::AudioTrack*> Session::finishStemJob (StemJob& job)
         }
     });
     edit_->getTransport().ensureContextAllocated();
+    lastStemTracks_.clear();
+    for (auto* t : made)
+        lastStemTracks_.push_back (t->itemID);
     return made;
 }
 

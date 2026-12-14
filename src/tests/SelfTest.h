@@ -31,7 +31,7 @@
 namespace pd
 {
 
-/** Live Loops: 칸 만들기·틀기·멈추기·저장, 그리고 진짜 소리로 편곡 ↔ 칸 바꿈.
+/** Loop Grid: 칸 만들기·틀기·멈추기·저장, 그리고 진짜 소리로 편곡 ↔ 칸 바꿈.
     `PD_SELFTEST_ONLY=liveloops PocketDAW --selftest` 로 이것만 돌릴 수 있다. */
 inline void selfTestLiveLoops (test::Checker& check)
     {
@@ -43,7 +43,7 @@ inline void selfTestLiveLoops (test::Checker& check)
         using Cell = Session::CellState;
         auto* keys = session.tracks()[1];
         auto* region = dynamic_cast<te::MidiClip*> (keys->getClips().getFirst());
-        if (check (region != nullptr, "a MIDI region for the Live Loops test"))
+        if (check (region != nullptr, "a MIDI region for the Loop Grid test"))
         {
             const auto regionBeats = session.clipLengthBeats (*region);
             const auto notes = region->getSequence().getNumNotes();
@@ -52,7 +52,7 @@ inline void selfTestLiveLoops (test::Checker& check)
             check (cell != nullptr && cell->getClipSlot() != nullptr && session.cellClip (*keys, 2) == cell && session.sceneCount() >= 3
                        && std::abs (session.cellLengthBeats (*cell) - regionBeats) < 1.0e-6 && cell->getSequence().getNumNotes() == notes
                        && keys->getClips().size() == timelineClips && session.cellState (*keys, 2) == Cell::stopped,
-                   "copy a region into a Live Loops cell (" + juce::String (session.cellLengthBeats (cell != nullptr ? (te::Clip&) *cell : (te::Clip&) *region), 2) + " beats)");
+                   "copy a region into a Loop Grid cell (" + juce::String (session.cellLengthBeats (cell != nullptr ? (te::Clip&) *cell : (te::Clip&) *region), 2) + " beats)");
             check (session.liveLoopColumns() >= 8 && session.cellClip (*session.tracks()[0], 2) == nullptr && session.cellState (*session.tracks()[0], 2) == Cell::empty,
                    "the grid shows at least eight scenes and other cells stay empty");
             um.undo();
@@ -278,7 +278,7 @@ inline void selfTestLiveLoops (test::Checker& check)
         llFolder.deleteRecursively();
     }
 
-/** 코드 트랙: 코드 이름·읽기, Chord ID (MIDI·오디오), 코드 트랙 고치기·저장, 코드로 리전 만들기.
+/** 코드 트랙: 코드 이름·읽기, Chord Finder (MIDI·오디오), 코드 트랙 고치기·저장, 코드로 리전 만들기.
     `PD_SELFTEST_ONLY=chords PocketDAW --selftest` 로 이것만 돌릴 수 있다. */
 inline void selfTestChords (test::Checker& check)
 {
@@ -300,7 +300,7 @@ inline void selfTestChords (test::Checker& check)
         check (keyPrefersFlats (5, false) && keyPrefersFlats (2, true) && ! keyPrefersFlats (7, false) && ! keyPrefersFlats (9, true), "keys with flats");
     }
 
-    // Chord ID: 음높이 무게로
+    // Chord Finder: 음높이 무게로
     {
         const auto weights = [] (const std::vector<int>& pcs)
         {
@@ -326,7 +326,7 @@ inline void selfTestChords (test::Checker& check)
             results.add (got);
             all = all && got == expected;
         }
-        check (all, "Chord ID names chords from their notes (" + results.joinIntoString (" ") + ")");
+        check (all, "Chord Finder names chords from their notes (" + results.joinIntoString (" ") + ")");
         auto passing = weights ({ 0, 4, 7 });
         passing[2] = 0.15; // 지나가는 음
         check (found (passing, 0) == "C" && found ({}, -1) == "-", "a passing note does not change the chord, and silence has none");
@@ -389,7 +389,7 @@ inline void selfTestChords (test::Checker& check)
         }
     }
 
-    // Chord ID: MIDI 리전에서 (마디마다, 반 마디에서 바뀌는 것도)
+    // Chord Finder: MIDI 리전에서 (마디마다, 반 마디에서 바뀌는 것도)
     {
         session.newProject (false);
         session.setBpm (120.0);
@@ -416,14 +416,14 @@ inline void selfTestChords (test::Checker& check)
             for (const auto& e : session.chordEvents())
                 got.add (juce::String (e.beat, 1) + ":" + session.chordName (e.chord));
             check (count == 6 && got.joinIntoString (" ") == "0.0:C 4.0:Am 8.0:F/C 12.0:G7 16.0:Dm 18.0:G",
-                   "Chord ID writes the chords of a MIDI region onto the chord track (" + got.joinIntoString (" ") + ")");
+                   "Chord Finder writes the chords of a MIDI region onto the chord track (" + got.joinIntoString (" ") + ")");
             undo();
             check (session.chordEvents().empty(), "undo takes them off again");
             redo();
         }
     }
 
-    // Chord ID: 오디오 리전에서 (사인파로 만든 화음)
+    // Chord Finder: 오디오 리전에서 (사인파로 만든 화음)
     {
         const auto wav = folder.getChildFile ("chords.wav");
         {
@@ -460,7 +460,7 @@ inline void selfTestChords (test::Checker& check)
             juce::StringArray got;
             for (const auto& e : session.chordEvents())
                 got.add (juce::String (e.beat, 1) + ":" + session.chordName (e.chord));
-            check (count == 2 && got.joinIntoString (" ") == "0.0:Am 8.0:F", "Chord ID hears the chords of an audio region (" + got.joinIntoString (" ") + ")");
+            check (count == 2 && got.joinIntoString (" ") == "0.0:Am 8.0:F", "Chord Finder hears the chords of an audio region (" + got.joinIntoString (" ") + ")");
         }
     }
 
@@ -994,7 +994,7 @@ inline void selfTestFlex (test::Checker& check)
     folder.deleteRecursively();
 }
 
-/** Session Player: 드러머·베이스·건반이 스타일·복잡도·세기에 맞게 연주하고, 코드를 따르고, 설정을 바꾸면 다시 연주한다.
+/** Pulse Band: 드러머·베이스·건반이 스타일·복잡도·세기에 맞게 연주하고, 코드를 따르고, 설정을 바꾸면 다시 연주한다.
     `PD_SELFTEST_ONLY=players PocketDAW --selftest` 로 이것만 돌릴 수 있다. */
 inline void selfTestPlayers (test::Checker& check)
 {
@@ -1128,7 +1128,7 @@ inline void selfTestPlayers (test::Checker& check)
     folder.deleteRecursively();
 }
 
-/** Stem Splitter: 모델이 있으면 (CI 는 만들어 둔다) 넷이 TensorFlow 기준과 같은지, 나눈 넷을 더하면 원래 소리인지,
+/** Stem Separator: 모델이 있으면 (CI 는 만들어 둔다) 넷이 TensorFlow 기준과 같은지, 나눈 넷을 더하면 원래 소리인지,
     낮은 베이스는 베이스로 · 킥은 드럼으로 가는지 본다. PD_SELFTEST_ONLY=stems 로 이것만.
     PD_STEM_REF=<폴더> 면 그 폴더의 spec0.f32 · net*_0.f32 · test.wav (tools 의 기준 스크립트가 만든 것) 와도 견준다. */
 inline void selfTestStemsLowLevel (test::Checker& check)
@@ -1136,7 +1136,7 @@ inline void selfTestStemsLowLevel (test::Checker& check)
     const auto modelFile = stems::findModelFile();
     if (! modelFile.existsAsFile())
     {
-        check.note ("stem model not found: Stem Splitter checks skipped");
+        check.note ("stem model not found: Stem Separator checks skipped");
         return;
     }
     juce::String error;
@@ -1192,7 +1192,7 @@ inline void selfTestStemsLowLevel (test::Checker& check)
     }
 }
 
-/** Stem Splitter 를 프로젝트에서: 48kHz 리전(킥 · 하이햇 · 베이스 · 화음)을 나누면 아래에 넷 트랙이 생기고
+/** Stem Separator 를 프로젝트에서: 48kHz 리전(킥 · 하이햇 · 베이스 · 화음)을 나누면 아래에 넷 트랙이 생기고
     리전 자리 · 길이가 같고 원래 리전은 음소거, 넷을 더하면 원래 소리, 낮은 소리는 베이스 · 드럼으로, 되돌리기 한 번에 사라진다. */
 inline void selfTestStemsSession (test::Checker& check)
 {
@@ -1252,7 +1252,7 @@ inline void selfTestStemsSession (test::Checker& check)
     auto* source = dynamic_cast<te::AudioTrack*> (clip->getTrack());
     const auto tracksBefore = session.tracks().size();
     const auto start = session.clipStartBeat (*clip), length = session.clipLengthBeats (*clip);
-    check (session.stemSplitterAvailable(), "the Stem Splitter is available");
+    check (session.stemSplitterAvailable(), "the Stem Separator is available");
 
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
     const auto made = session.splitStemsNow (*clip, { true, true, true, true });
@@ -1337,8 +1337,13 @@ inline void selfTestStemsSession (test::Checker& check)
     check (rhythm > 0.7, "the kick and bass end up in the drum and bass stems (" + juce::String (rhythm * 100.0, 0) + "% of the lows, vocals "
                              + juce::String (lowEnergy[0] / juce::jmax (1.0e-20, totalLow) * 100.0, 0) + "%)");
 
+    // 끝난 뒤 엔진이 뒤에서 하는 일(새 파일 읽기 등)이 따로 되돌리기 단계를 만들지 않아야 한다
+    const auto undoBefore = session.undoManager().getUndoDescriptions().joinIntoString (" | ").substring (0, 160);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (1500);
+    const auto undoAfter = session.undoManager().getUndoDescriptions().joinIntoString (" | ").substring (0, 160);
     session.undo();
-    check (session.tracks().size() == tracksBefore && ! clip->isMuted(), "one undo takes the stems away and unmutes the original");
+    check (session.tracks().size() == tracksBefore && ! clip->isMuted(), "one undo takes the stems away and unmutes the original (undo list "
+                                                                              + undoBefore + " -> " + undoAfter + ")");
     session.redo();
     check (session.tracks().size() == tracksBefore + 4, "redo brings them back");
 
@@ -5058,7 +5063,7 @@ inline int runSelfTest()
     }
 
     //==========================================================================
-    // Live Loops (따로 연 프로젝트에서)
+    // Loop Grid (따로 연 프로젝트에서)
     selfTestLiveLoops (check);
 
     //==========================================================================
@@ -5082,11 +5087,35 @@ inline int runSelfTest()
     selfTestFlex (check);
 
     //==========================================================================
-    // Session Player (따로 연 프로젝트에서)
+    // Pulse Band (따로 연 프로젝트에서)
     selfTestPlayers (check);
 
     //==========================================================================
-    // Stem Splitter (모델이 있을 때만)
+    // 저장은 되돌리기 단계를 만들지 않는다 (4OSC 가 저장할 때 상태를 트리에 다시 쓰던 것: 자동 저장 뒤 되돌리기를 두 번 눌러야 했다)
+    {
+        const auto saveFolder = test::freshFolder ("saveundo");
+        Session s2 (saveFolder, false);
+        s2.newProject (false);
+        auto* synth = s2.addInstrumentTrack (InstrumentPreset::keys);
+        if (check (synth != nullptr, "(a 4OSC synth track)"))
+        {
+            s2.setBpm (97.0);
+            const auto before = s2.undoManager().getUndoDescriptions().joinIntoString (" | ");
+            check (s2.save(), "(save)");
+           #if JUCE_MODAL_LOOPS_PERMITTED
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (600); // 엔진의 350ms 새 단계 타이머까지
+           #endif
+            check (s2.save(), "(save again)");
+            const auto after = s2.undoManager().getUndoDescriptions().joinIntoString (" | ");
+            s2.undo();
+            check (before == after && std::abs (s2.bpm() - 97.0) > 0.01,
+                   "saving adds no undo step, so one undo still reverts the last edit (" + before.substring (0, 60) + " -> " + after.substring (0, 60) + ")");
+        }
+        saveFolder.deleteRecursively();
+    }
+
+    //==========================================================================
+    // Stem Separator (모델이 있을 때만)
     selfTestStemsLowLevel (check);
     selfTestStemsSession (check);
 

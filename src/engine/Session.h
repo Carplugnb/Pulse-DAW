@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <atomic>
 
 #include "AudioRecorder.h"
 #include "BarMap.h"
@@ -13,7 +14,7 @@ namespace pd
 namespace te = tracktion;
 namespace articulations { class Sync; }
 
-/** 렌더(내보내기·바운스)하는 동안 Live Loops 칸을 틀고 있는 트랙도 편곡의 리전을 소리 내게 한다 (끝나면 되돌린다). */
+/** 렌더(내보내기·바운스)하는 동안 Loop Grid 칸을 틀고 있는 트랙도 편곡의 리전을 소리 내게 한다 (끝나면 되돌린다). */
 struct ScopedArrangementOnly
 {
     explicit ScopedArrangementOnly (te::Edit& edit)
@@ -229,13 +230,13 @@ public:
     /** 재생 위치 앞(direction -1)·뒤(+1)의 가장 가까운 마커로 간다. 없으면 false. */
     bool seekToMarker (int direction);
 
-    // ---- Live Loops: 트랙마다 줄, 장면마다 칸. 칸을 누르면 다음 마디에 맞춰 돌기 시작하고 같은 트랙의 다른 칸은 멈춘다.
+    // ---- Loop Grid: 트랙마다 줄, 장면마다 칸. 칸을 누르면 다음 마디에 맞춰 돌기 시작하고 같은 트랙의 다른 칸은 멈춘다.
     //      칸이 도는 트랙은 편곡의 리전을 쉰다 ("편곡으로 돌아가기"로 다시). 칸을 만들고 지우는 것만 되돌릴 수 있다 ----
     enum class CellState { empty, stopped, queued, playing, stopping };
     int sceneCount() const;
     /** 화면에 보일 장면 수 (적어도 8, 늘 빈 장면 하나가 더 있다). */
     int liveLoopColumns() const;
-    /** Live Loops 의 줄 (묶음 트랙은 빼고). */
+    /** Loop Grid 의 줄 (묶음 트랙은 빼고). */
     juce::Array<te::AudioTrack*> liveLoopTracks() const;
     te::Clip* cellClip (te::AudioTrack&, int scene) const;
     CellState cellState (te::AudioTrack&, int scene) const;
@@ -311,7 +312,7 @@ public:
     /** 그 자리에서 오디오로 (Bounce in Place): 리전 하나를 그 트랙의 악기·이펙트·볼륨을 거쳐 오디오로 렌더해,
         바로 아래 새 오디오 트랙의 같은 자리에 놓고 원래 리전은 음소거한다. 실패하면 nullptr 과 lastImportError(). */
     te::WaveAudioClip* bounceInPlace (te::Clip&);
-    // ---- Stem Splitter: 오디오 리전을 보컬 · 드럼 · 베이스 · 나머지로 나눈다 (기기 안 AI 모델, Spleeter 4stems) ----
+    // ---- Stem Separator: 오디오 리전을 보컬 · 드럼 · 베이스 · 나머지로 나눈다 (기기 안 AI 모델, Spleeter 4stems) ----
     /** 모델 파일이 있는지 (없는 빌드에서는 메뉴를 끈다). */
     bool stemSplitterAvailable() const;
     /** 나누기를 뒤에서 시작한다. 끝나면 원래 트랙 아래에 고른 넷마다 새 오디오 트랙이 생기고 (리전 설정은 원래와 같게)
@@ -324,6 +325,8 @@ public:
     void cancelStemSplit();
     /** 끝났을 때 (메시지 스레드): 성공 여부와 알릴 말. */
     std::function<void (bool ok, const juce::String& message)> onStemSplitDone;
+    /** 마지막으로 나눠 만든 트랙들 (화면에서 보이게 스크롤하려고). */
+    const std::vector<te::EditItemID>& lastStemTracks() const { return lastStemTracks_; }
     /** 시험용: 같은 일을 바로 하고 만든 트랙들을 돌려준다. */
     std::vector<te::AudioTrack*> splitStemsNow (te::AudioClipBase&, std::array<bool, 4> wanted);
 
@@ -658,13 +661,13 @@ public:
     bool chordsUseFlats() const;
     juce::String chordName (const chords::Chord& c) const { return chords::name (c, chordsUseFlats()); }
 
-    /** Chord ID: 리전(MIDI 는 노트, 오디오는 소리)을 듣고 코드를 찾아 코드 트랙에 적는다 (리전 구간의 코드는 바꾼다).
+    /** Chord Finder: 리전(MIDI 는 노트, 오디오는 소리)을 듣고 코드를 찾아 코드 트랙에 적는다 (리전 구간의 코드는 바꾼다).
         unitBeats: 찾는 간격 (0 = 반 마디마다 보고 같으면 합친다). 찾은 코드 수. 되돌리기 한 번. */
     int detectChords (te::Clip&, double unitBeats = 0.0);
-    /** 소리 데이터(모노)에서 음높이 무게와 가장 낮은 음을 잰다 (Chord ID 의 오디오 쪽, 시험에서도 쓴다). */
+    /** 소리 데이터(모노)에서 음높이 무게와 가장 낮은 음을 잰다 (Chord Finder 의 오디오 쪽, 시험에서도 쓴다). */
     static std::pair<std::array<double, 12>, int> chromaOf (const float* samples, int numSamples, double sampleRate);
 
-    // ---- Session Player (Logic 의 Session Players · Drummer): 스타일 · 복잡도 · 세기를 고르면 그에 맞게 연주하는 리전.
+    // ---- Pulse Band (가상 연주자: Band Drums · Band Bass · Band Keys): 스타일 · 복잡도 · 세기를 고르면 그에 맞게 연주하는 리전.
     // 베이스·건반은 코드 트랙을 따른다 (코드가 없으면 프로젝트 조의 으뜸 화음). 설정은 리전에 남아, 바꾸면 다시 연주한다.
     enum class PlayerKind { drums = 0, bass = 1, keys = 2 };
     struct PlayerSettings
@@ -692,7 +695,7 @@ public:
     /** 리전 길이나 코드가 바뀐 뒤 같은 설정으로 다시 연주한다. */
     void regeneratePlayer (te::MidiClip&);
 
-    /** 코드 트랙으로 리전을 만드는 방식 (Session Player 처럼 단순하게). */
+    /** 코드 트랙으로 리전을 만드는 방식 (Pulse Band 처럼 단순하게). */
     enum class ChordStyle { pad, rhythm, arpeggio, bass, bassFifth };
     /** 코드 트랙을 따라 연주하는 MIDI 리전을 그 트랙에 만든다 (사이클이 켜져 있으면 사이클 구간, 아니면 코드 전체). */
     te::MidiClip* createClipFromChords (te::AudioTrack&, ChordStyle);
@@ -724,6 +727,8 @@ public:
     };
 
     bool isRecording() const { return recording_; }
+    /** 녹음 단추를 눌렀고 마이크를 여는 중 (안드로이드는 0.5초 넘게 걸릴 수 있어 뒤에서 연다). 화면은 녹음 중처럼 보인다. */
+    bool isPreparingRecording() const { return inputOpening_; }
 
     //==========================================================================
     // 트랙 얼리기 (프리즈): 트랙을 오디오 파일로 미리 렌더해 두고 악기·이펙트를 돌리지 않는다.
@@ -867,7 +872,11 @@ private:
     te::Plugin::Ptr createExternal (const juce::PluginDescription&);
     juce::String lastPluginError_, lastImportError_;
     struct StemJob;
-    std::shared_ptr<StemJob> stemJob_; // shared_ptr: StemJob 은 Stems.cpp 안에만 있다
+    std::shared_ptr<StemJob> stemJob_;
+    std::vector<te::EditItemID> lastStemTracks_;
+    bool inputOpening_ = false;
+    int inputOpenGeneration_ = 0;
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>> (true); // shared_ptr: StemJob 은 Stems.cpp 안에만 있다
     std::shared_ptr<StemJob> makeStemJob (te::AudioClipBase&, std::array<bool, 4> wanted);
     std::vector<te::AudioTrack*> finishStemJob (StemJob&);
     void pollStemJob();

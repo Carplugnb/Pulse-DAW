@@ -8,7 +8,7 @@ namespace pd
 {
 
 /** 화면 아래 보기 막대 (Logic의 View Control Bar).
-    왼쪽: 브라우저 · 인스펙터 / 가운데: 에디터 · 플러그인 · 믹서 · 건반(Play Surfaces)
+    왼쪽: 브라우저 · 인스펙터 / 가운데: 에디터 · 플러그인 · 믹서 · 건반(Play Panel)
     막대 빈 곳을 두 번 누르면 트랙 화면만 남기고 모두 닫고, 위로 끌면 건반이 열린다. */
 class ViewBar : public juce::Component
 {
@@ -129,7 +129,7 @@ private:
     bool dragged_ = false, vertical_ = false;
     IconButton browser_ { "Browser", icons::Kind::browser, true }, inspector_ { "Inspector", icons::Kind::inspector, true },
                editor_ { "Editor", icons::Kind::piano, true }, plugins_ { "Plug-ins", icons::Kind::plugins, true },
-               mixer_ { "Mixer", icons::Kind::mixer, true }, keys_ { "Play Surfaces", icons::Kind::keyboard, true };
+               mixer_ { "Mixer", icons::Kind::mixer, true }, keys_ { "Play Panel", icons::Kind::keyboard, true };
 };
 
 } // namespace pd

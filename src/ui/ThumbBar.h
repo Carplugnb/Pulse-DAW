@@ -273,7 +273,7 @@ private:
         const auto playing = session_.isPlaying();
         play_.setIcon (playing ? icons::Kind::pause : icons::Kind::play);
         play_.setToggleState (playing, juce::dontSendNotification);
-        record_.setToggleState (session_.isRecording(), juce::dontSendNotification);
+        record_.setToggleState (session_.isRecording() || session_.isPreparingRecording(), juce::dontSendNotification);
         // 편집 막대에서 바꾼 보조 버튼 상태도 보여 준다 (누르고 있는 동안은 손대지 않음)
         if (! select_.isMouseButtonDown() && selectModifierOn)
             select_.setToggleState (selectModifierOn(), juce::dontSendNotification);

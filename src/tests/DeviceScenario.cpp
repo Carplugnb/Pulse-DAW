@@ -1,6 +1,7 @@
 #define JUCE_CORE_INCLUDE_JNI_HELPERS 1
 #include <juce_core/juce_core.h>
 #include "DeviceScenario.h"
+#include "../engine/PerfLog.h"
 #include "../ui/SessionPlayerSheet.h"
 #include "../ui/StemSplitSheet.h"
 
@@ -163,6 +164,8 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
     main_.firstUseNoticesEnabled_ = false;
     build();
     log ("start, output " + out_.getFullPathName());
+    // 30초 시험 곡은 뒤에서 미리 만든다 (화면을 멈추지 않게)
+    songThread_ = std::thread ([this] { writeSong (out_.getChildFile ("scenario-song.wav")); songReady_ = true; });
     // PC 에서 알림 창 닫기를 시험하려고 (안드로이드는 처음 켤 때 진짜 안내가 뜬다)
     if (juce::SystemStats::getEnvironmentVariable ("PD_SCENARIO_ALERT", {}).isNotEmpty())
         juce::MessageManager::callAsync ([]
@@ -175,6 +178,8 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
 
 DeviceScenario::~DeviceScenario()
 {
+    if (songThread_.joinable())
+        songThread_.join();
     ui::MenuSpy::onShow = nullptr;
 }
 
@@ -228,6 +233,7 @@ void DeviceScenario::timerCallback()
         steps_.pop_front();
         try
         {
+            PD_PERF ("scenario.step"); // 시나리오 자신이 만든 멈춤을 앱의 멈춤과 가르려고
             if (run)
                 run();
         }
@@ -561,7 +567,9 @@ void DeviceScenario::auditTouchTargets (const juce::String& screen)
         if (interactive)
         {
             ++total;
-            auto w = (double) c.getWidth() * mm, h = (double) c.getHeight() * mm;
+            // 실제로 손가락이 닿는 자리 (TouchMargin 이 있으면 그만큼 넓다)
+            const auto touchArea = ui::TouchMargin::touchBoundsOf (c);
+            auto w = (double) touchArea.getWidth() * mm, h = (double) touchArea.getHeight() * mm;
             if (auto* seg = dynamic_cast<ui::Segmented*> (&c))
                 w /= juce::jmax (1, seg->numOptions());
             if (juce::jmin (w, h) < 6.8)
@@ -643,7 +651,7 @@ void DeviceScenario::build()
         main_.perform (Action::togglePlay);
     });
 
-    // 2. + 단추 → 메뉴 → Session Player → Drummer (진짜 메뉴를 손가락으로)
+    // 2. + 단추 → 메뉴 → Pulse Band → Band Drums (진짜 메뉴를 손가락으로)
     then (600, [this]
     {
         tracksBefore_ = session_.tracks().size();
@@ -654,30 +662,30 @@ void DeviceScenario::build()
     {
         check (menus_ == 1, "+ opens the new-track menu");
         snap ("03-add-menu");
-        if (auto* item = findByTitle ("Session Player"))
+        if (auto* item = findByTitle ("Pulse Band"))
             pressOn (*item, 300); // 메뉴는 손가락이 잠깐 머물러야 하위 메뉴를 연다
         else
-            check (false, "the menu shows Session Player");
+            check (false, "the menu shows Pulse Band");
     });
     then (700, [this]
     {
         snap ("04-player-submenu");
-        if (auto* item = findByTitle ("Drummer"))
+        if (auto* item = findByTitle ("Band Drums"))
         {
-            check (true, "tapping Session Player opens its submenu");
+            check (true, "tapping Pulse Band opens its submenu");
             pressOn (*item, 200);
         }
         else
         {
-            check (false, "tapping Session Player opens its submenu (going on through the menu itself)");
+            check (false, "tapping Pulse Band opens its submenu (going on through the menu itself)");
             juce::PopupMenu::dismissAllActiveMenus();
-            invokeMenuItem ("Drummer");
+            invokeMenuItem ("Band Drums");
         }
     });
     waitUntil ("player sheet", 4000, [this] { return dynamic_cast<ui::Sheet*> (main_.overlay()) != nullptr; });
     then (800, [this]
     {
-        check (session_.tracks().size() == tracksBefore_ + 1, "picking Drummer adds a track");
+        check (session_.tracks().size() == tracksBefore_ + 1, "picking Band Drums adds a track");
         auto* sheet = dynamic_cast<ui::Sheet*> (main_.overlay());
         auto* page = sheet != nullptr ? dynamic_cast<SessionPlayerPage*> (sheet->content()) : nullptr;
         check (page != nullptr, "the player sheet opens");
@@ -726,6 +734,46 @@ void DeviceScenario::build()
         check (menus_ == 1, "holding a region with a finger opens its menu");
         snap ("06-region-menu");
         juce::PopupMenu::dismissAllActiveMenus();
+    });
+
+    // 3b. 작은 단추 바로 바깥을 눌러도 (손가락 자리) 그 단추가 눌린다: 첫 트랙의 M 왼쪽 5px (위는 헤더 밖, 아래는 볼륨 슬라이더가 바로 붙어 있다)
+    then (300, [this]
+    {
+        // 맨 위 트랙이 다 보이게, 트랙 머리는 펼쳐서 (접혀 있으면 M 이 없다)
+        main_.arrange().setHeadersFolded (false);
+        main_.arrange().scrollToTrackForTest (0);
+        main_.arrange().finishMotionForTest();
+    });
+    then (700, [this]
+    {
+        // 화면에 M 이 보이는 첫 트랙
+        auto& arrange = main_.arrange();
+        TrackHeader* header = nullptr;
+        for (int i = 0; i < session_.visibleTracks().size() && header == nullptr; ++i)
+            if (auto* h = arrange.header (i); h != nullptr && h->muteButton().isShowing() && h->getParentComponent() != nullptr
+                                              && h->getParentComponent()->getScreenBounds().contains (h->muteButton().getScreenBounds().expanded (8)))
+                header = h, marginRow_ = i;
+        if (header == nullptr)
+        {
+            for (int i = 0; i < arrange.numHeaders(); ++i)
+                if (auto* h = arrange.header (i))
+                    log ("  header " + juce::String (i) + " showing " + juce::String ((int) h->isShowing()) + " mute " + juce::String ((int) h->muteButton().isShowing())
+                         + " " + h->muteButton().getScreenBounds().toString() + " parent " + (h->getParentComponent() != nullptr ? h->getParentComponent()->getScreenBounds().toString() : juce::String()));
+            return check (false, "a track header with its M button on screen");
+        }
+        auto& mute = header->muteButton();
+        auto* track = session_.visibleTracks()[marginRow_];
+        muteBefore_ = track != nullptr && track->isMuted (false);
+        tapAt (toPeer (mute, { -5.0f, mute.getHeight() * 0.5f }));
+    });
+    then (400, [this]
+    {
+        auto* track = session_.visibleTracks()[marginRow_];
+        const auto now = track != nullptr && track->isMuted (false);
+        check (now != muteBefore_, "tapping just left of a small M button still toggles it (finger margin)");
+        if (now != muteBefore_)
+            if (auto* header = main_.arrange().header (marginRow_))
+                tapOn (header->muteButton()); // 되돌린다
     });
 
     // 4. 두 손가락 벌려 확대
@@ -785,11 +833,12 @@ void DeviceScenario::build()
         check (clips > tracksBefore_, "recording leaves an audio region (" + juce::String (clips) + ")");
     });
 
-    // 6. Stem Splitter: 30초 곡을 넣고, 리전을 길게 → Stem Splitter → 나누기 → 끝날 때까지
+    // 6. Stem Separator: 30초 곡을 넣고, 리전을 길게 → Stem Separator → 나누기 → 끝날 때까지
     then (300, [this]
     {
         const auto song = out_.getChildFile ("scenario-song.wav");
-        writeSong (song);
+        if (songThread_.joinable())
+            songThread_.join(); // 시작할 때 뒤에서 만들어 둔 것 (보통은 이미 끝났다)
         juce::FileInputStream in (song);
         session_.seek (0.0);
         auto* clip = session_.importAudio (in, "Scenario Song.wav", 0.0, nullptr);
@@ -809,16 +858,16 @@ void DeviceScenario::build()
     then (700, [this]
     {
         check (menus_ == 1, "holding the song region opens its menu");
-        if (auto* item = findByTitle ("Stem Splitter"))
+        if (auto* item = findByTitle ("Stem Separator"))
             pressOn (*item, 200);
         else
-            check (false, "the menu shows Stem Splitter");
+            check (false, "the menu shows Stem Separator");
     });
     then (1000, [this]
     {
         auto* sheet = dynamic_cast<ui::Sheet*> (main_.overlay());
         auto* page = sheet != nullptr ? dynamic_cast<StemSplitPage*> (sheet->content()) : nullptr;
-        check (page != nullptr && page->splitButton().isEnabled(), "the Stem Splitter sheet opens and can split");
+        check (page != nullptr && page->splitButton().isEnabled(), "the Stem Separator sheet opens and can split");
         snap ("09-stem-sheet");
         auditTouchTargets ("stem sheet");
         if (page != nullptr)
@@ -832,6 +881,20 @@ void DeviceScenario::build()
         const auto seconds = (juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0 - 1.5;
         check (session_.tracks().size() == tracksBefore_ + 4,
                "30 s of audio splits into four tracks (" + juce::String (seconds, 1) + " s, peak memory " + juce::String (peakMemoryKb() / 1024) + " MB)");
+        // 새 트랙들이 화면에 보이는지 (아래에 숨어 있으면 사용자가 못 찾는다)
+        auto& arrange = main_.arrange();
+        const auto rows = session_.visibleTracks();
+        int shown = 0;
+        for (const auto& id : session_.lastStemTracks())
+            for (int i = 0; i < rows.size(); ++i)
+                if (rows[i]->itemID == id)
+                {
+                    const auto y = arrange.pointFor (0.0, i).y;
+                    shown += y > 30.0f && y < (float) arrange.getHeight() ? 1 : 0;
+                }
+        const auto rowHeight = juce::jmax (1.0f, arrange.pointFor (0.0, 1).y - arrange.pointFor (0.0, 0).y);
+        const auto fit = juce::jlimit (1, 4, (int) ((arrange.getHeight() - 30.0f) / rowHeight));
+        check (shown >= fit, "the new stem tracks are scrolled into view (" + juce::String (shown) + " of 4 on screen, room for " + juce::String (fit) + ")");
         snap ("11-stems-done");
         main_.perform (Action::undo);
     });

@@ -3,7 +3,7 @@
 namespace pd
 {
 
-// Live Loops: 트랙마다 줄, 장면마다 칸. 칸의 루프를 누르면 다음 마디(정한 단위)에 맞춰 돌기 시작하고,
+// Loop Grid: 트랙마다 줄, 장면마다 칸. 칸의 루프를 누르면 다음 마디(정한 단위)에 맞춰 돌기 시작하고,
 // 같은 트랙의 다른 칸은 멈춘다. 칸이 도는 트랙은 편곡(트랙 화면)의 리전을 쉬고, "편곡으로 돌아가기"를 누르면 다시 리전을 튼다.
 // 엔진(Tracktion)의 클립 슬롯·장면·LaunchHandle 을 쓴다. 칸을 만들고 지우는 것은 되돌릴 수 있고, 틀고 멈추는 것은 되돌리지 않는다.
 
@@ -105,7 +105,7 @@ te::Clip* Session::copyToCell (te::Clip& region, te::AudioTrack& track, int scen
 
     te::Clip* result = nullptr;
     const auto startBeat = clipStartBeat (region), lengthBeats = clipLengthBeats (region);
-    batch ("Copy to Live Loops", [&]
+    batch ("Copy to Loop Grid", [&]
     {
         auto* slot = cellSlot (track, scene, true);
         if (slot == nullptr)

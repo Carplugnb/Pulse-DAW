@@ -7,7 +7,7 @@
 namespace pd
 {
 
-/** Stem Splitter 시트 (Logic 의 Stem Splitter): 나눌 것을 고르고 "나누기". 기기 안에서만 돈다. */
+/** Stem Separator 시트: 나눌 것을 고르고 "나누기". 기기 안에서만 돈다. */
 class StemSplitPage : public juce::Component, public ui::SheetContent
 {
 public:
@@ -53,7 +53,7 @@ public:
         g.drawFittedText (session_.stemSplitterAvailable()
                               ? u8 ("리전의 소리를 AI 로 나눠 원래 트랙 아래 새 트랙들에 놓아요. 원래 리전은 음소거되고, 되돌리기 한 번이면 처음으로 돌아가요. "
                                     "기기 안에서만 돌고, 곡 길이에 따라 1분 넘게 걸릴 수 있어요. 그동안 다른 작업을 해도 돼요.")
-                              : u8 ("이 빌드에는 Stem Splitter 모델이 들어 있지 않아요."),
+                              : u8 ("이 빌드에는 Stem Separator 모델이 들어 있지 않아요."),
                           intro_, juce::Justification::topLeft, 4, 0.9f);
         static const char* names[] = { "보컬", "드럼", "베이스", "나머지" };
         static const char* notes[] = { "노래 · 코러스", "킥 · 스네어 · 심벌", "베이스 기타 · 신스 베이스", "기타 · 건반 · 신스 · 그 밖의 모든 것" };
@@ -157,7 +157,7 @@ public:
         auto text = getLocalBounds().withTrimmedRight (90).reduced (16, 0);
         g.setColour (theme::text);
         g.setFont (theme::font (14.0f, true));
-        g.drawText (juce::String::fromUTF8 ("Stem Splitter · ") + session_.stemSplitClipName() + "  " + juce::String (juce::roundToInt (p * 100.0f)) + "%",
+        g.drawText (juce::String::fromUTF8 ("Stem Separator · ") + session_.stemSplitClipName() + "  " + juce::String (juce::roundToInt (p * 100.0f)) + "%",
                     text.withTrimmedBottom (6), juce::Justification::centredLeft, true);
         // 아래 진행 막대
         auto bar = r.reduced (16.0f, 0.0f).removeFromBottom (10.0f).withHeight (4.0f).withWidth (r.getWidth() - 32.0f - 90.0f);

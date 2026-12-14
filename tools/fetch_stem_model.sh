@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stem Splitter 모델을 받아 Pulse 형식으로 바꾼다 (CI 가 쓴다. 저장소에는 넣지 않는다: 약 80MB).
+# Stem Separator 모델을 받아 Pulse 형식으로 바꾼다 (CI 가 쓴다. 저장소에는 넣지 않는다: 약 80MB).
 #
 #   tools/fetch_stem_model.sh <출력 파일 (…/spleeter4.bin)>
 #

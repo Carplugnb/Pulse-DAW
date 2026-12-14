@@ -1,5 +1,6 @@
 // 파일 주고받기: MIDI 파일 가져오기·내보내기, 오디오 파일 가져오기 (오디오 트랙)
 #include "Session.h"
+#include "PerfLog.h"
 
 namespace pd
 {
@@ -557,6 +558,7 @@ te::WaveAudioClip* Session::addSample (const juce::File& sample, double atBeat, 
 
 te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::String& fileName, double atBeat, te::AudioTrack* into)
 {
+    PD_PERF ("session.importAudio");
     lastImportError_.clear();
     newTransaction ("Import audio"); // 앞 작업과 섞이지 않게 (묶음 안이면 묶음을 따른다)
     auto folder = audioFolder();

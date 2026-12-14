@@ -89,6 +89,8 @@ public:
     void toggleInputMonitor();
     /** 묶음 트랙의 접기 단추 (묶음 트랙이 아니면 숨어 있다). */
     IconButton& foldButton() { return fold_; }
+    juce::TextButton& muteButton() { return mute_; }
+    juce::Slider& volumeSlider() { return volume_; }
     /** 트랙이 지워진 뒤에도 남아 있는 마지막 이름·색 (사라지는 헤더를 그릴 때). */
     juce::String lastName() const { return lastName_; }
     juce::Colour lastColour() const { return lastColour_; }
@@ -187,9 +189,9 @@ public:
     std::function<void()> onShowTuner;
     /** 클립 메뉴의 'MIDI 파일로 내보내기'. */
     std::function<void()> onExportClipMidi, onImportAudio, onImportMidi;
-    /** Session Player 리전의 설정 화면을 열 때 (만든 직후 · 리전 메뉴). */
+    /** Pulse Band 리전의 설정 화면을 열 때 (만든 직후 · 리전 메뉴). */
     std::function<void (te::MidiClip&)> onShowPlayer;
-    /** 리전 메뉴의 Stem Splitter (나눌 넷을 고르는 시트를 연다). */
+    /** 리전 메뉴의 Stem Separator (나눌 넷을 고르는 시트를 연다). */
     std::function<void (te::AudioClipBase&)> onSplitStems;
 
     void paint (juce::Graphics&) override;
@@ -240,6 +242,8 @@ public:
     double pixelsPerBeat() const { return pixelsPerBeat_; }
     double scrollBeats() const { return scrollBeats_; }
     void setScrollBeatsForTest (double b) { scrollBeats_ = b; clampView(); layoutHeaders(); repaint(); }
+    /** 그 줄들(first..last)이 다 보이게 위아래로 스크롤한다 (이미 보이면 그대로). 새로 생긴 트랙을 보여 줄 때. */
+    void revealRows (int first, int last);
     void scrollToTrackForTest (int row) { scrollY_ = juce::jmax (0.0, row * trackHeight_ - trackHeight_); clampView(); layoutHeaders(); repaint(); }
     int numHeaders() const { return headers_.size(); }
     TrackHeader* header (int i) { return headers_[i]; }

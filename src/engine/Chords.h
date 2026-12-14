@@ -54,7 +54,7 @@ std::vector<int> voicing (const Chord&, int centre = 62, const std::vector<int>&
 /** 베이스 음 하나 (lowest 이상의 첫 옥타브) */
 int bassNote (const Chord&, int lowest = 36);
 
-/** Chord ID: 음높이 무게(12칸, C부터)와 가장 낮은 음(-1 = 모름)으로 화음을 찾는다. 확신이 낮으면 nullopt. */
+/** Chord Finder: 음높이 무게(12칸, C부터)와 가장 낮은 음(-1 = 모름)으로 화음을 찾는다. 확신이 낮으면 nullopt. */
 std::optional<Chord> detect (const std::array<double, 12>& weights, int lowestPitchClass = -1);
 
 /** 자주 쓰는 코드 진행 (조에 맞춰 마디마다 하나씩). steps: (으뜸음에서 반음 수, 종류) */

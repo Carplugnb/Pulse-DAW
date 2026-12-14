@@ -24,10 +24,10 @@ public:
         add_.onClick = [this] { arrange_.showAddTrackMenu(); };
         add_.setTooltip (juce::String::fromUTF8 ("트랙 추가"));
 
-        // Live Loops 격자 ↔ 트랙 화면 (Logic for iPad 의 왼쪽 위 단추처럼)
+        // Loop Grid 격자 ↔ 트랙 화면 (Logic for iPad 의 왼쪽 위 단추처럼)
         addChildComponent (liveLoops_);
         addAndMakeVisible (gridToggle_);
-        gridToggle_.setTooltip (juce::String::fromUTF8 ("Live Loops: 장면마다 루프를 틀고 멈추는 격자 ↔ 트랙 화면"));
+        gridToggle_.setTooltip (juce::String::fromUTF8 ("Loop Grid: 장면마다 루프를 틀고 멈추는 격자 ↔ 트랙 화면"));
         gridToggle_.onClick = [this] { setLiveLoopsShown (gridToggle_.getToggleState()); };
         liveLoops_.selectedRegion = [this] { return arrange_.session().selectedAnyClip(); };
         for (auto* b : { &launchQ_, &stopAll_, &backToArrangement_ })
@@ -96,7 +96,7 @@ public:
     juce::TextButton& stopAllCellsButton() { return stopAll_; }
     juce::TextButton& backToArrangementButton() { return backToArrangement_; }
 
-    /** Live Loops 격자를 보이거나 트랙 화면으로 (기기에 기억한다). */
+    /** Loop Grid 격자를 보이거나 트랙 화면으로 (기기에 기억한다). */
     void setLiveLoopsShown (bool shown)
     {
         haptics::tick();
@@ -296,7 +296,7 @@ public:
 
         if (liveLoopsShown_)
         {
-            // Live Loops 에서는 편곡 도구 대신: 틀고 멈추는 단위 · 모두 멈춤 · 편곡으로 돌아가기
+            // Loop Grid 에서는 편곡 도구 대신: 틀고 멈추는 단위 · 모두 멈춤 · 편곡으로 돌아가기
             for (auto* c : { (juce::Component*) &trim_, (juce::Component*) &split_, (juce::Component*) &auto_, (juce::Component*) &select_,
                              (juce::Component*) &copy_, (juce::Component*) &snap_, (juce::Component*) &autoParam_, (juce::Component*) &autoWrite_ })
                 c->setVisible (false);
@@ -353,7 +353,7 @@ private:
     SnapButton snap_ { { { "Auto", 0.0 }, { "Bar", 4.0 }, { "Beat", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 } }, 0 };
     ToolPill toolPill_ { *this, { &trim_, &split_, &auto_ } }; // 고른 도구를 따라 미끄러지는 바탕
     LiveLoopsView liveLoops_ { arrange_.session() };
-    IconButton gridToggle_ { "Live Loops", icons::Kind::liveLoops, true };
+    IconButton gridToggle_ { "Loop Grid", icons::Kind::liveLoops, true };
     juce::TextButton launchQ_ { "1" }, stopAll_ { juce::String::fromUTF8 ("■ 모두 멈춤") }, backToArrangement_ { juce::String::fromUTF8 ("편곡으로 돌아가기") };
     bool liveLoopsShown_ = false;
 };
