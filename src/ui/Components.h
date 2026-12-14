@@ -444,6 +444,8 @@ class Snackbar : public juce::Component, private juce::Timer
 public:
     // 옆 칸·아래 영역이 나중에 열려도 가려지지 않게 늘 위에
     Snackbar() { setInterceptsMouseClicks (true, false); setVisible (false); setAlwaysOnTop (true); }
+    /** 이 높이(부모 좌표) 아래는 덮지 않는다 (0 = 없음). 아래 영역의 위쪽 끝을 준다. */
+    std::function<int()> avoidBelow;
 
     /** 알림 + 오른쪽 동작 단추 (예: "되돌리기"). 동작이 있으면 조금 더 오래 보인다. */
     void show (const juce::String& text, const juce::String& actionLabel, std::function<void()> action)
@@ -491,7 +493,12 @@ public:
             bool overlayOpen = false;
             for (auto* c : p->getChildren())
                 overlayOpen = overlayOpen || (c != this && c->isVisible() && c->getProperties()["pdOverlay"]);
-            setBounds (p->getLocalBounds().withSizeKeepingCentre (w, 48).withY (overlayOpen ? 12 : p->getHeight() - 48 - 88));
+            auto y = overlayOpen ? 12 : p->getHeight() - 48 - 88;
+            // 아래 영역(건반 · 피아노 롤)이 열려 있으면 그 위로: 알림이 건반을 덮어 첫 음이 안 눌렸다
+            if (! overlayOpen && avoidBelow)
+                if (const auto limit = avoidBelow(); limit > 0)
+                    y = juce::jmax (12, juce::jmin (y, limit - 48 - 8));
+            setBounds (p->getLocalBounds().withSizeKeepingCentre (w, 48).withY (y));
             toFront (false);
         }
     }

@@ -440,6 +440,7 @@ class KeyboardPanel : public juce::Component, private juce::MidiKeyboardState::L
 public:
     /** 시험용: 화면 건반 (손가락으로 누를 자리를 찾으려고) */
     juce::MidiKeyboardComponent& keysForTesting() { return keyboard_; }
+    juce::MidiKeyboardState& keyStateForTesting() { return state_; }
 
     explicit KeyboardPanel (Session& s) : session_ (s)
     {

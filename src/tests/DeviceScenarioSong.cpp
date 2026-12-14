@@ -99,6 +99,7 @@ void DeviceScenario::buildSong()
         t->setName ("Lead");
         session_.select (t, nullptr);
         main_.showPanel (MainComponent::Panel::keyboard);
+        main_.keyboardPanel().keysForTesting().setLowestVisibleKey (55);
         session_.setLoopRange (0.0, 8.0);
         session_.seek (0.0);
     });
@@ -121,18 +122,21 @@ void DeviceScenario::buildSong()
             then (220, [this, note = melody[i]]
             {
                 auto& keys = main_.keyboardPanel().keysForTesting();
-                keys.setLowestVisibleKey (55);
                 const auto r = keys.getRectangleForKey (note);
                 if (r.isEmpty() || ! keys.getLocalBounds().toFloat().contains (r.getCentre()))
                 {
+                    log ("key " + juce::String (note) + " not on screen: " + r.toString() + " in " + keys.getLocalBounds().toString() + ", lowest " + juce::String (keys.getLowestVisibleKey()));
                     session_.previewNoteOn (note, 100);
                     return;
                 }
-                touch (toPeer (keys, r.getCentre().withY (r.getY() + r.getHeight() * 0.75f)), true);
+                const auto at = toPeer (keys, r.getCentre().withY (r.getY() + r.getHeight() * 0.75f));
+                touch (at, true);
                 menuText_ << juce::String (note) << "@" << juce::String (session_.positionBeats(), 2) << " ";
             });
             then (260, [this, note = melody[i]]
             {
+                if (! main_.keyboardPanel().keyStateForTesting().isNoteOnForChannels (0xffff, note))
+                    log ("key " + juce::String (note) + " is not down after the finger went down");
                 auto& keys = main_.keyboardPanel().keysForTesting();
                 const auto r = keys.getRectangleForKey (note);
                 if (r.isEmpty() || ! keys.getLocalBounds().toFloat().contains (r.getCentre()))

@@ -455,6 +455,8 @@ MainComponent::MainComponent (Session& s)
     updateTouchDiagnostics();
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateRenderer(); });
 
+    snackbar_.avoidBelow = [this] { const auto h = handleArea(); return h.isEmpty() ? 0 : h.getY(); };
+
     // 브리지 플러그인(Wine · Box64 · PC)은 뒤에서 띄운다: 다 뜨거나 실패하면 알린다
     bridge::BridgeFormat::onLoaded = [this] (const juce::String& name, const juce::String& error)
     {
@@ -471,6 +473,7 @@ MainComponent::~MainComponent()
     ui::MenuRoute::closeSheet = nullptr;
     TrackHeader::onShowTrackParams = nullptr;
     bridge::BridgeFormat::onLoaded = nullptr;
+    snackbar_.avoidBelow = nullptr;
     paramGestureHook() = nullptr;
     session_.onAudioNotice = nullptr;
     session_.onMidiLearnt = nullptr;
@@ -1239,6 +1242,7 @@ void MainComponent::resized()
 
     // 좁은 화면에서 옆 칸은 맨 위에 덮는다.
     raiseBars();
+    snackbar_.place(); // 아래 영역이 열리고 닫히면 알림 자리도 따라간다
 }
 
 void MainComponent::handleSpliceWebDrag (SplicePane::WebDrag phase, juce::Point<int> screen, const juce::String& name)
