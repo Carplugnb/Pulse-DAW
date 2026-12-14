@@ -50,10 +50,17 @@ namespace
 
     std::optional<bridge::Runtime> wineRuntime()
     {
+        // 설치된 것 먼저 (설치 전에도 '설치해 주세요' 자리표시 런타임이 목록에 있다)
+        std::optional<bridge::Runtime> placeholder;
         for (auto& r : bridge::findRuntimes())
             if (r.windowsPaths && ! r.isRemote())
-                return r;
-        return {};
+            {
+                if (r.isAvailable())
+                    return r;
+                if (! placeholder)
+                    placeholder = r;
+            }
+        return placeholder;
     }
 }
 
@@ -98,7 +105,7 @@ void DeviceScenario::buildWine()
     // 1. 런타임 묶음 설치 (이미 있으면 건너뛴다)
     then (300, [this]
     {
-        if (wineRuntime())
+        if (auto r = wineRuntime(); r && r->isAvailable())
         {
             log ("wine runtime already installed");
             bgDone_ = true;
