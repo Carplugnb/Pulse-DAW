@@ -624,13 +624,30 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
             temp.deleteRecursively();
             return {};
         }
+       #if ! JUCE_WINDOWS
+        // zip 에 적힌 유닉스 권한(실행 비트)을 그대로: lib/wine/x86_64-unix/wine 처럼 확장자 없는 실행 파일이
+        // 실행 권한 없이 풀려 Box64 가 "is not an executable file" 로 멈췄다
+        if (const auto mode = (entry->externalFileAttributes >> 16) & 0777; mode != 0 && ! name.endsWithChar ('/'))
+            ::chmod (temp.getChildFile (name).getFullPathName().toRawUTF8(), (mode_t) (mode | 0600));
+       #endif
     }
 
     // 실행 권한 (zip은 권한을 잃기 쉽다). 안드로이드에선 어차피 Box64가 읽어서 돌린다.
     const auto unpacked = prefix.isEmpty() ? temp : temp.getChildFile (prefix.dropLastCharacters (1));
     for (const auto& f : unpacked.findChildFiles (juce::File::findFiles, true))
-        if (f.getParentDirectory().getFileName() == "bin" || f.hasFileExtension ("exe;so") || f.getFileName().contains (".so."))
+    {
+        if (f.isSymbolicLink())
+            continue;
+        bool elf = false;
+        if (! f.hasFileExtension ("dll;exe;so;json;txt;nls;reg;inf"))
+            if (juce::FileInputStream in (f); in.openedOk())
+            {
+                char magic[4] = {};
+                elf = in.read (magic, 4) == 4 && magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F';
+            }
+        if (elf || f.getParentDirectory().getFileName() == "bin" || f.hasFileExtension ("exe;so") || f.getFileName().contains (".so."))
             f.setExecutePermission (true);
+    }
 
     target.deleteRecursively();
     if (! unpacked.moveFileTo (target))
