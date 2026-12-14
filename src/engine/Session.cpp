@@ -50,9 +50,52 @@ struct PocketEngineBehaviour : public te::EngineBehaviour
     int getNumberOfCPUsToUseForAudio() override { return tuning::audioThreadCount(); }
 
     /** 리전 파라미터 (원래 노트는 그대로, 재생할 때만): 세기 더하기 · 조옮김 · 딜레이(ms). Session::setClipPlayParams 참고. */
-    juce::MidiMessageSequence createPlaybackMidiSequence (const te::MidiList& list, te::MidiClip& clip, te::MidiList::TimeBase tb, bool mpe) override
+    juce::MidiMessageSequence createPlaybackMidiSequence (const te::MidiList& source, te::MidiClip& clip, te::MidiList::TimeBase tb, bool mpe) override
     {
-        auto seq = te::MidiList::createDefaultPlaybackMidiSequence (list, clip, tb, mpe);
+        // 스텝 시퀀서의 확률 · 반복(래칫): 노트에 붙은 값으로 들리는 노트만 바꾼다 (원래 노트는 그대로)
+        const te::MidiList* listToPlay = &source;
+        std::unique_ptr<te::MidiList> varied;
+        bool needsVariation = false;
+        for (auto* n : source.getNotes())
+            if ((int) n->state.getProperty (Session::idStepChance, 100) < 100 || (int) n->state.getProperty (Session::idStepRepeat, 1) > 1)
+            {
+                needsVariation = true;
+                break;
+            }
+        if (needsVariation)
+        {
+            varied = std::make_unique<te::MidiList>();
+            varied->copyFrom (source, nullptr);
+            const int seed = clip.state.getProperty (Session::idStepSeed, 0);
+            juce::Array<te::MidiNote*> notes (varied->getNotes());
+            for (auto* n : notes)
+            {
+                const int chance = n->state.getProperty (Session::idStepChance, 100);
+                const int repeat = juce::jlimit (1, 8, (int) n->state.getProperty (Session::idStepRepeat, 1));
+                const auto start = n->getStartBeat().inBeats();
+                if (chance < 100)
+                {
+                    // 자리 · 음 · 씨앗으로 정해지는 주사위 (루프 바퀴마다 다르고, 다시 들어도 같다)
+                    juce::Random dice ((juce::int64) (std::llround (start * 960.0) * 131 + n->getNoteNumber() * 7919 + seed * 104729));
+                    if (dice.nextInt (100) >= chance)
+                    {
+                        varied->removeNote (*n, nullptr);
+                        continue;
+                    }
+                }
+                if (repeat > 1)
+                {
+                    const auto length = n->getLengthBeats().inBeats();
+                    const auto each = length / repeat;
+                    const auto pitch = n->getNoteNumber(), velocity = n->getVelocity();
+                    n->setStartAndLength (n->getStartBeat(), te::BeatDuration::fromBeats (each * 0.8), nullptr);
+                    for (int r = 1; r < repeat; ++r)
+                        varied->addNote (pitch, te::BeatPosition::fromBeats (start + each * r), te::BeatDuration::fromBeats (each * 0.8), velocity, 0, nullptr);
+                }
+            }
+            listToPlay = varied.get();
+        }
+        auto seq = te::MidiList::createDefaultPlaybackMidiSequence (*listToPlay, clip, tb, mpe);
         const int velocity = clip.state.getProperty (Session::idVelocityOffset, 0);
         const int transpose = clip.state.getProperty (Session::idPlayTranspose, 0);
         const double delayMs = clip.state.getProperty (Session::idDelayMs, 0.0);

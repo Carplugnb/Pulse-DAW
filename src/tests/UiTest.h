@@ -2780,6 +2780,38 @@ inline int runUiTest (const juce::File& outDir)
             pump (120);
             snapshot ("step-sequencer");
             check (grid.cellBounds (0, 16).getX() > grid.cellBounds (0, 15).getX() || grid.numPages() == 2, "the second bar is on the grid or on a second page");
+
+            // 편집 모드: 세기 (켜진 칸을 위로 끌면 세게) · 확률 · 반복 · 타이
+            {
+                const auto oldBounds = grid.getBounds();
+                grid.setSize (grid.getWidth(), juce::jmax (420, grid.getHeight())); // 모드 줄은 높은 화면에서만
+                grid.setMode (StepGrid::EditMode::velocity);
+                const auto c0 = grid.cellBounds (0, 0).getCentre();
+                const auto vBefore = grid.valueAt (0, 0, StepGrid::EditMode::velocity);
+                grid.pressAt (c0);
+                grid.dragTo (c0.translated (0.0f, 40.0f));
+                grid.release();
+                check (grid.valueAt (0, 0, StepGrid::EditMode::velocity) < vBefore - 10.0f && grid.isOn (0, 0),
+                       "in velocity mode dragging a step down makes it softer (" + juce::String (vBefore) + " -> "
+                           + juce::String (grid.valueAt (0, 0, StepGrid::EditMode::velocity)) + ")");
+                grid.setMode (StepGrid::EditMode::chance);
+                grid.setValue (0, 8, StepGrid::EditMode::chance, 0.5f);
+                grid.setMode (StepGrid::EditMode::repeat);
+                grid.setValue (0, 16, StepGrid::EditMode::repeat, 3.0f / 7.0f);
+                check (std::abs (grid.valueAt (0, 8, StepGrid::EditMode::chance) - 50.0f) < 1.0f && std::abs (grid.valueAt (0, 16, StepGrid::EditMode::repeat) - 4.0f) < 0.5f,
+                       "chance and repeat are set per step");
+                snapshot ("step-sequencer-repeat");
+                grid.setMode (StepGrid::EditMode::tie);
+                grid.pressAt (grid.cellBounds (2, 4).getCentre());
+                grid.release();
+                check (grid.valueAt (2, 4, StepGrid::EditMode::tie) > 1.5f, "tie mode joins a step to the next one");
+                grid.pressAt (grid.cellBounds (2, 4).getCentre());
+                grid.release();
+                check (grid.valueAt (2, 4, StepGrid::EditMode::tie) < 1.5f, "and a second tap unties it");
+                grid.setMode (StepGrid::EditMode::onOff);
+                grid.setBounds (oldBounds);
+                session.undoManager().beginNewTransaction();
+            }
             const auto notes = clip->getSequence().getNumNotes();
             ep.stepModeButton().triggerClick();
             pump (100);

@@ -4,6 +4,7 @@
 #include "../plugins/BuiltIns.h"
 #include "Theme.h"
 #include "Haptics.h"
+#include "Components.h"
 
 namespace pd
 {
@@ -34,9 +35,126 @@ public:
         // 드럼은 보이는 줄 수만큼, 다른 악기는 옥타브씩 넘긴다
         down_.onClick = [this] { setBasePitch (base_ - (isDrums() ? visibleRows() : 12)); };
         up_.onClick = [this] { setBasePitch (base_ + (isDrums() ? visibleRows() : 12)); };
+        // 편집 모드: 켜기 · 세기 · 길이 · 확률 · 반복 · 타이 (값 모드에서는 켜진 칸을 위아래로 끌어 값을 바꾼다)
+        addAndMakeVisible (modes_);
+        modes_.onChange = [this] (int i) { haptics::tick(); mode_ = (EditMode) i; reroll_.setVisible (mode_ == EditMode::chance); resized(); repaint(); };
+        addAndMakeVisible (random_);
+        random_.setWantsKeyboardFocus (false);
+        random_.setTooltip (juce::String::fromUTF8 ("보이는 줄 · 쪽에 무작위 패턴 (드럼은 박에 맞게)"));
+        random_.onClick = [this] { haptics::click(); randomize(); };
+        addChildComponent (reroll_);
+        reroll_.setWantsKeyboardFocus (false);
+        reroll_.setTooltip (juce::String::fromUTF8 ("확률을 다시 굴려 다른 연주로"));
+        reroll_.onClick = [this] { haptics::click(); reroll(); };
         session_.addListener (this);
         startTimerHz (20);
         selectionChanged();
+    }
+
+    enum class EditMode { onOff, velocity, gate, chance, repeat, tie };
+    void setMode (EditMode m) { modes_.setSelected ((int) m, juce::sendNotificationSync); }
+    EditMode mode() const { return mode_; }
+
+    /** 그 칸 노트의 값 (모드마다): 세기 1..127, 길이 0..1(한 칸 대비), 확률 0..100, 반복 1..8. 노트가 없으면 -1. */
+    float valueAt (int row, int step, EditMode m) const
+    {
+        auto* n = noteAt (row, step);
+        if (n == nullptr)
+            return -1.0f;
+        switch (m)
+        {
+            case EditMode::velocity: return (float) n->getVelocity();
+            case EditMode::gate:     return (float) (n->getLengthBeats().inBeats() / stepBeats);
+            case EditMode::chance:   return (float) (int) n->state.getProperty (Session::idStepChance, 100);
+            case EditMode::repeat:   return (float) (int) n->state.getProperty (Session::idStepRepeat, 1);
+            case EditMode::tie:      return (float) (n->getLengthBeats().inBeats() / stepBeats);
+            case EditMode::onOff:    break;
+        }
+        return 1.0f;
+    }
+
+    /** 값을 정한다 (0..1 로 준다: 세기 1..127, 길이 0.1..1, 확률 0..100, 반복 1..8). */
+    void setValue (int row, int step, EditMode m, float v01)
+    {
+        auto* n = noteAt (row, step);
+        if (n == nullptr)
+            return;
+        v01 = juce::jlimit (0.0f, 1.0f, v01);
+        beginEdit();
+        auto* um = &session_.undoManager();
+        switch (m)
+        {
+            case EditMode::velocity: n->setVelocity (juce::jlimit (1, 127, juce::roundToInt (1.0f + v01 * 126.0f)), um); break;
+            case EditMode::gate:     n->setStartAndLength (n->getStartBeat(), te::BeatDuration::fromBeats (stepBeats * (0.1 + 0.9 * v01)), um); break;
+            case EditMode::chance:   n->state.setProperty (Session::idStepChance, juce::roundToInt (v01 * 100.0f), um); session_.edit().restartPlayback(); break;
+            case EditMode::repeat:   n->state.setProperty (Session::idStepRepeat, juce::jlimit (1, 8, 1 + juce::roundToInt (v01 * 7.0f)), um); session_.edit().restartPlayback(); break;
+            case EditMode::tie:
+            case EditMode::onOff:    break;
+        }
+        repaint (cellBounds (row, step).getSmallestIntegerContainer());
+    }
+
+    /** 타이: 짧으면 다음 칸까지 잇고 (다음 칸의 같은 음은 지운다), 이어져 있으면 한 칸으로 */
+    void toggleTie (int row, int step)
+    {
+        auto* n = noteAt (row, step);
+        if (n == nullptr)
+            return;
+        beginEdit();
+        auto* um = &session_.undoManager();
+        if (n->getLengthBeats().inBeats() < stepBeats * 1.5)
+        {
+            if (auto* next = noteAt (row, step + 1))
+                clip()->getSequence().removeNote (*next, um);
+            n->setStartAndLength (n->getStartBeat(), te::BeatDuration::fromBeats (stepBeats * 2.0), um);
+        }
+        else
+            n->setStartAndLength (n->getStartBeat(), te::BeatDuration::fromBeats (stepBeats), um);
+        haptics::tick();
+        repaint();
+    }
+
+    /** 보이는 줄 · 쪽을 무작위로 (드럼이면 킥은 박, 스네어는 2 · 4 박 근처, 하이햇은 8분) */
+    void randomize()
+    {
+        auto* c = clip();
+        if (c == nullptr)
+            return;
+        juce::Random r;
+        beginEdit();
+        const auto per = stepsPerPage();
+        for (int row = 0; row < visibleRows(); ++row)
+            for (int local = 0; local < per; ++local)
+            {
+                const auto step = page_ * per + local;
+                if (step >= totalSteps())
+                    continue;
+                float p = 0.2f;
+                if (isDrums())
+                {
+                    const auto pitch = base_ + row;
+                    if (pitch == 36) p = local % 4 == 0 ? 0.85f : 0.12f;
+                    else if (pitch == 38 || pitch == 39) p = local % 8 == 4 ? 0.9f : 0.06f;
+                    else if (pitch == 42) p = local % 2 == 0 ? 0.8f : 0.25f;
+                    else p = 0.05f;
+                }
+                const auto on = r.nextFloat() < p;
+                setStep (row, step, false);
+                if (on)
+                    setStep (row, step, true, 70 + r.nextInt (55));
+            }
+        repaint();
+    }
+
+    /** 확률을 다시 굴린다 (같은 칸, 다른 연주) */
+    void reroll()
+    {
+        if (auto* c = clip())
+        {
+            session_.undoManager().beginNewTransaction ("Step reroll");
+            c->state.setProperty (Session::idStepSeed, (int) c->state.getProperty (Session::idStepSeed, 0) + 1, &session_.undoManager());
+            session_.edit().restartPlayback();
+        }
     }
 
     ~StepGrid() override { session_.removeListener (this); }
@@ -201,13 +319,47 @@ public:
                 {
                     // 세기를 밝기로 (세게 = 밝게)
                     const auto v = (float) n->getVelocity() / 127.0f;
+                    const auto tied = n->getLengthBeats().inBeats() > stepBeats * 1.5;
+                    const auto drawCell = cell;
+                    juce::ignoreUnused (tied);
+                    if (mode_ != EditMode::onOff && mode_ != EditMode::tie)
+                    {
+                        // 값 모드: 칸 아래부터 값만큼 채운 막대
+                        const auto value = valueAt (r, step, mode_);
+                        const auto frac = mode_ == EditMode::velocity ? value / 127.0f
+                                        : mode_ == EditMode::gate ? juce::jmin (1.0f, value)
+                                        : mode_ == EditMode::chance ? value / 100.0f : (value - 1.0f) / 7.0f;
+                        g.setColour (colour.withAlpha (0.25f));
+                        g.fillRoundedRectangle (cell, 4.0f);
+                        g.setColour (colour);
+                        g.fillRoundedRectangle (cell.withTop (cell.getBottom() - juce::jmax (3.0f, cell.getHeight() * frac)), 4.0f);
+                        if (cell.getHeight() >= 20.0f && (mode_ == EditMode::repeat || mode_ == EditMode::chance))
+                        {
+                            g.setColour (theme::text);
+                            g.setFont (theme::small (10.0f, true));
+                            g.drawText (mode_ == EditMode::repeat ? "x" + juce::String ((int) value) : juce::String ((int) value), cell, juce::Justification::centred);
+                        }
+                        continue;
+                    }
                     g.setColour (colour.withMultipliedBrightness (0.55f + 0.6f * v));
-                    g.fillRoundedRectangle (cell, 4.0f);
+                    g.fillRoundedRectangle (drawCell, 4.0f);
+                    // 확률 · 반복이 붙은 칸은 작은 표시
+                    if ((int) n->state.getProperty (Session::idStepChance, 100) < 100 || (int) n->state.getProperty (Session::idStepRepeat, 1) > 1)
+                    {
+                        g.setColour (juce::Colours::white.withAlpha (0.8f));
+                        g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ cell.getRight() - 6.0f, cell.getBottom() - 6.0f }));
+                    }
                     if (n->getVelocity() >= 120)
                     {
                         g.setColour (juce::Colours::white.withAlpha (0.85f));
                         g.fillRoundedRectangle (cell.withHeight (3.0f).reduced (4.0f, 0.0f).translated (0.0f, 3.0f), 1.5f);
                     }
+                }
+                else if (auto* prev = step > 0 ? noteAt (r, step - 1) : nullptr; prev != nullptr && prev->getLengthBeats().inBeats() > stepBeats * 1.5)
+                {
+                    // 앞 칸에서 이어진 타이
+                    g.setColour (colour.withMultipliedBrightness (0.45f));
+                    g.fillRoundedRectangle (cell.withTrimmedLeft (-4.0f), 4.0f);
                 }
                 else
                 {
@@ -235,7 +387,7 @@ public:
             if (step >= total)
                 break;
             const auto label = juce::String (step / perBar + 1) + "." + juce::String ((step % perBar) / 4 + 1);
-            g.drawText (label, juce::Rectangle<float> (grid.getX() + (float) local * grid.getWidth() / (float) per + 3.0f, 0.0f, 60.0f, grid.getY()),
+            g.drawText (label, juce::Rectangle<float> (grid.getX() + (float) local * grid.getWidth() / (float) per + 3.0f, (float) toolsH(), 60.0f, grid.getY() - (float) toolsH()),
                         juce::Justification::centredLeft);
         }
         if (numPages() > 1)
@@ -244,7 +396,22 @@ public:
 
     void resized() override
     {
-        auto corner = getLocalBounds().removeFromTop (headerHeight).removeFromLeft (labelWidth());
+        const auto showTools = toolsH() > 0;
+        modes_.setVisible (showTools);
+        random_.setVisible (showTools);
+        if (! showTools && mode_ != EditMode::onOff)
+            modes_.setSelected (0, juce::sendNotificationSync);
+        reroll_.setVisible (showTools && mode_ == EditMode::chance);
+        auto tools = getLocalBounds().removeFromTop (toolsH()).reduced (4, 3);
+        random_.setBounds (tools.removeFromRight (64));
+        tools.removeFromRight (6);
+        if (reroll_.isVisible())
+        {
+            reroll_.setBounds (tools.removeFromRight (92));
+            tools.removeFromRight (6);
+        }
+        modes_.setBounds (tools.removeFromLeft (juce::jmin (tools.getWidth(), 420)));
+        auto corner = getLocalBounds().withTrimmedTop (toolsH()).removeFromTop (headerHeight).removeFromLeft (labelWidth());
         // 왼쪽 위: 음역 올리고 내리기
         down_.setBounds (corner.removeFromLeft (corner.getWidth() / 2).reduced (2));
         up_.setBounds (corner.reduced (2));
@@ -253,7 +420,7 @@ public:
         const auto many = numPages() > 1;
         prev_.setVisible (many);
         next_.setVisible (many);
-        auto top = getLocalBounds().removeFromTop (headerHeight);
+        auto top = getLocalBounds().withTrimmedTop (toolsH()).removeFromTop (headerHeight);
         next_.setBounds (top.removeFromRight (40).reduced (2));
         pageLabel_ = top.removeFromRight (52);
         prev_.setBounds (top.removeFromRight (40).reduced (2));
@@ -271,9 +438,31 @@ public:
         painting_ = false;
         pendingOff_ = false;
         longPressed_ = false;
+        valueDrag_ = false;
         heldCell_ = cell;
         if (cell.first < 0)
             return;
+        if (mode_ == EditMode::tie)
+        {
+            if (isOn (cell.first, cell.second))
+                toggleTie (cell.first, cell.second);
+            else
+                setStep (cell.first, cell.second, true);
+            return;
+        }
+        if (mode_ != EditMode::onOff)
+        {
+            // 값 모드: 꺼진 칸은 켜고, 켜진 칸은 위아래로 끌어 값을 바꾼다
+            if (! isOn (cell.first, cell.second))
+                setStep (cell.first, cell.second, true);
+            valueDrag_ = true;
+            dragStartY_ = pos.y;
+            const auto v = valueAt (cell.first, cell.second, mode_);
+            dragStartValue_ = mode_ == EditMode::velocity ? (v - 1.0f) / 126.0f
+                            : mode_ == EditMode::gate ? (juce::jmin (1.0f, v) - 0.1f) / 0.9f
+                            : mode_ == EditMode::chance ? v / 100.0f : (v - 1.0f) / 7.0f;
+            return;
+        }
         painting_ = true;
         downMs_ = juce::Time::getMillisecondCounterHiRes();
         lastPainted_ = cell;
@@ -291,6 +480,12 @@ public:
 
     void dragTo (juce::Point<float> pos)
     {
+        if (valueDrag_)
+        {
+            const auto ch = gridArea().toFloat().getHeight() / (float) visibleRows();
+            setValue (heldCell_.first, heldCell_.second, mode_, dragStartValue_ + (dragStartY_ - pos.y) / juce::jmax (60.0f, ch * 3.0f));
+            return;
+        }
         const auto cell = cellAt (pos);
         if (! painting_ || longPressed_ || cell.first < 0 || cell == lastPainted_)
             return;
@@ -305,6 +500,7 @@ public:
 
     void release()
     {
+        valueDrag_ = false;
         if (pendingOff_ && ! longPressed_ && heldCell_.first >= 0)
             setStep (heldCell_.first, heldCell_.second, false);
         painting_ = false;
@@ -319,8 +515,10 @@ public:
 
 private:
     static constexpr int headerHeight = 24;
+    /** 모드 줄: 낮은 화면(폰 가로 · 커버 화면)에서는 칸 높이를 지키려고 접는다 (켜기 모드만) */
+    int toolsH() const { return getHeight() < 300 ? 0 : 40; }
     int labelWidth() const { return getWidth() < 700 ? 62 : 84; }
-    juce::Rectangle<int> gridArea() const { return getLocalBounds().withTrimmedTop (headerHeight).withTrimmedLeft (labelWidth()).reduced (2, 2); }
+    juce::Rectangle<int> gridArea() const { return getLocalBounds().withTrimmedTop (toolsH() + headerHeight).withTrimmedLeft (labelWidth()).reduced (2, 2); }
 
     std::pair<int, int> cellAt (juce::Point<float> p) const
     {
@@ -435,6 +633,12 @@ private:
     bool painting_ = false, paintOn_ = true, transactionOpen_ = false, followPlayhead_ = true, longPressed_ = false, pendingOff_ = false;
     std::pair<int, int> lastPainted_ { -1, -1 }, heldCell_ { -1, -1 };
     double downMs_ = 0.0;
+    EditMode mode_ = EditMode::onOff;
+    ui::Segmented modes_ { juce::StringArray { juce::String::fromUTF8 ("켜기"), juce::String::fromUTF8 ("세기"), juce::String::fromUTF8 ("길이"),
+                                               juce::String::fromUTF8 ("확률"), juce::String::fromUTF8 ("반복"), juce::String::fromUTF8 ("타이") } };
+    juce::TextButton random_ { juce::String::fromUTF8 ("랜덤") }, reroll_ { juce::String::fromUTF8 ("다시 굴리기") };
+    bool valueDrag_ = false;
+    float dragStartY_ = 0.0f, dragStartValue_ = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StepGrid)
 };

@@ -346,6 +346,8 @@ public:
         int fineCents = 0;     // 오디오: 미세 조정 (-50..50 센트)
     };
     static inline const juce::Identifier idVelocityOffset { "pdVelocityOffset" }, idPlayTranspose { "pdPlayTranspose" }, idDelayMs { "pdDelayMs" };
+    // 스텝 시퀀서: 노트마다 확률(0..100) · 반복 횟수(1..8), 리전마다 주사위 씨앗
+    static inline const juce::Identifier idStepChance { "pdChance" }, idStepRepeat { "pdRepeat" }, idStepSeed { "pdStepSeed" };
     static inline const juce::String regionParamsTransaction { "Region params" };
     static juce::StringArray regionQuantizeNames();
     ClipPlayParams clipPlayParams (const te::Clip&) const;

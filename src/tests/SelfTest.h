@@ -1567,6 +1567,32 @@ inline void selfTestRegionParams (test::Checker& check)
     const auto undone = session.clipPlayParams (*clip);
     check (undone.velocity == 0 && undone.quantize == 0 && std::abs (firstOn().getTimeStamp() - 0.1) < 1.0e-3,
            "one undo takes back the whole run of changes on the region");
+    // 스텝 확률 · 반복: 반복 4 = 한 칸 안에 네 번, 확률 0 = 안 들린다 (원래 노트는 그대로)
+    {
+        auto* steps = session.createClip (*t, 16.0, 4.0);
+        auto& sq = steps->getSequence();
+        sq.addNote (36, te::BeatPosition::fromBeats (0.0), te::BeatDuration::fromBeats (0.25), 100, 0, nullptr);
+        sq.addNote (38, te::BeatPosition::fromBeats (1.0), te::BeatDuration::fromBeats (0.25), 100, 0, nullptr);
+        sq.getNotes()[0]->state.setProperty (Session::idStepRepeat, 4, nullptr);
+        sq.getNotes()[1]->state.setProperty (Session::idStepChance, 0, nullptr);
+        auto played = steps->getSequenceLooped().exportToPlaybackMidiSequence (*steps, te::MidiList::TimeBase::beats, false);
+        int kicks = 0, snares = 0;
+        for (int i = 0; i < played.getNumEvents(); ++i)
+            if (auto& m = played.getEventPointer (i)->message; m.isNoteOn())
+                (m.getNoteNumber() == 36 ? kicks : snares) += 1;
+        check (kicks == 4 && snares == 0 && sq.getNumNotes() == 2, "step repeat plays four hits and chance 0 stays silent ("
+                                                                      + juce::String (kicks) + ", " + juce::String (snares) + ")");
+        sq.getNotes()[1]->state.setProperty (Session::idStepChance, 50, nullptr);
+        int heard = 0;
+        for (int seed = 0; seed < 40; ++seed)
+        {
+            steps->state.setProperty (Session::idStepSeed, seed, nullptr);
+            auto again = steps->getSequenceLooped().exportToPlaybackMidiSequence (*steps, te::MidiList::TimeBase::beats, false);
+            for (int i = 0; i < again.getNumEvents(); ++i)
+                heard += again.getEventPointer (i)->message.isNoteOn() && again.getEventPointer (i)->message.getNoteNumber() == 38 ? 1 : 0;
+        }
+        check (heard > 8 && heard < 32, "chance 50 plays about half the time across rerolls (" + juce::String (heard) + " of 40)");
+    }
     folder.deleteRecursively();
 }
 
