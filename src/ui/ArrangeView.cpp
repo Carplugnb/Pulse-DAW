@@ -3177,11 +3177,15 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
         g.setColour (selected ? colour.brighter (0.3f) : colour);
         g.fillRect (b.withHeight (titleHeight));
 
-        if (b.getWidth() > 30.0f)
+        // 이름은 리전 앞이 화면 왼쪽으로 밀려 나가도 보이는 왼쪽 끝에 붙어 있게 (확대해 스크롤하면 이름이 사라졌다)
+        auto title = b.withHeight (titleHeight + 2.0f);
+        if (title.getX() < lanesLeft())
+            title.setLeft (juce::jmin (lanesLeft(), title.getRight() - 30.0f));
+        if (title.getWidth() > 30.0f)
         {
             g.setColour (juce::Colours::black.withAlpha (0.85f));
             g.setFont (theme::font (juce::jmin (12.5f, titleHeight - 3.0f), true));
-            g.drawText (c.getName(), b.withHeight (titleHeight + 2.0f).reduced (7.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
+            g.drawText (c.getName(), title.reduced (7.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
         }
 
         // 오디오 리전: 파형 (Logic처럼 리전 색 위에 어두운 파형)
