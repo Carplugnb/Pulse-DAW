@@ -3221,6 +3221,8 @@ void Session::togglePlay()
     {
         if (recording_)
             stopRecording();
+        if (perfRecording_)
+            finishPerformanceRecording (positionBeats());
         transport.stop (false, false);
         finishAutomationWrites();
         returnToArrangement (true); // 멈추면 Loop Grid 칸도 멈추고 트랙은 편곡으로 돌아간다
@@ -3235,6 +3237,8 @@ void Session::stopAndRewind()
 {
     if (recording_)
         stopRecording();
+    if (perfRecording_)
+        finishPerformanceRecording (positionBeats());
 
     auto& transport = edit_->getTransport();
     transport.stop (false, false);

@@ -300,6 +300,7 @@ bool Session::launchCell (te::AudioTrack& track, int scene)
             context->blockUntilSyncPointChange();
         stopOtherCells (track, clip, std::nullopt);
         handle->play (std::nullopt);
+        notePerformance (track, clip, std::nullopt);
         transport.play (false);
     }
     else
@@ -307,6 +308,7 @@ bool Session::launchCell (te::AudioTrack& track, int scene)
         const auto at = nextLaunchBeat();
         stopOtherCells (track, clip, at);
         handle->play (at);
+        notePerformance (track, clip, at);
     }
     for (auto* l : listeners_.getListeners()) l->selectionChanged();
     return true;
@@ -316,12 +318,18 @@ void Session::stopCell (te::AudioTrack& track, int scene)
 {
     if (auto* clip = cellClip (track, scene))
         if (auto handle = clip->getLaunchHandle())
-            handle->stop (isPlaying() ? nextLaunchBeat() : std::nullopt);
+        {
+            const auto at = isPlaying() ? nextLaunchBeat() : std::nullopt;
+            handle->stop (at);
+            notePerformance (track, nullptr, at);
+        }
 }
 
 void Session::stopTrackCells (te::AudioTrack& track)
 {
-    stopOtherCells (track, nullptr, isPlaying() ? nextLaunchBeat() : std::nullopt);
+    const auto at = isPlaying() ? nextLaunchBeat() : std::nullopt;
+    stopOtherCells (track, nullptr, at);
+    notePerformance (track, nullptr, at);
 }
 
 void Session::launchScene (int scene)
@@ -351,6 +359,7 @@ void Session::launchScene (int scene)
     {
         auto* clip = cellClip (*t, scene);
         stopOtherCells (*t, clip, at);
+        notePerformance (*t, clip, at);
         if (clip != nullptr)
             if (auto handle = clip->getLaunchHandle())
             {
@@ -367,7 +376,164 @@ void Session::stopAllCells (bool immediately)
 {
     const auto at = immediately || ! isPlaying() ? std::nullopt : nextLaunchBeat();
     for (auto* t : te::getAudioTracks (*edit_))
+    {
         stopOtherCells (*t, nullptr, at);
+        notePerformance (*t, nullptr, at);
+    }
+}
+
+//==============================================================================
+void Session::insertScene (int at)
+{
+    batch ("Insert scene", [&]
+    {
+        auto& scenes = edit_->getSceneList();
+        scenes.ensureNumberOfScenes (at);
+        scenes.insertScene (juce::jlimit (0, scenes.getNumScenes(), at));
+    });
+}
+
+void Session::deleteScene (int scene)
+{
+    auto& scenes = edit_->getSceneList();
+    if (! juce::isPositiveAndBelow (scene, scenes.getNumScenes()))
+        return;
+    for (auto* t : liveLoopTracks())
+        if (auto* clip = cellClip (*t, scene))
+            if (auto handle = clip->getLaunchHandle())
+                handle->stop ({});
+    batch ("Delete scene", [&] { scenes.deleteScene (*scenes.getScenes()[scene]); });
+}
+
+void Session::duplicateScene (int scene)
+{
+    if (! juce::isPositiveAndBelow (scene, sceneCount()))
+        return;
+    batch ("Duplicate scene", [&]
+    {
+        edit_->getSceneList().insertScene (scene + 1);
+        for (auto* t : liveLoopTracks())
+            if (auto* clip = cellClip (*t, scene))
+                copyCellToCell (*clip, *t, scene + 1);
+    });
+}
+
+void Session::moveScene (int from, int to)
+{
+    if (from == to || ! juce::isPositiveAndBelow (from, sceneCount()) || ! juce::isPositiveAndBelow (to, sceneCount()))
+        return;
+    batch ("Move scene", [&] { edit_->getSceneList().moveScene (from, to); });
+}
+
+//==============================================================================
+Session::CellTrigger Session::cellTrigger (const te::Clip& clip) const
+{
+    return (CellTrigger) juce::jlimit (0, 3, (int) clip.state.getProperty ("pdTrigger", 0));
+}
+
+void Session::setCellTrigger (te::Clip& clip, CellTrigger mode)
+{
+    batch ("Cell trigger", [&]
+    {
+        auto* um = &undoManager();
+        if (mode == CellTrigger::toggle)
+            clip.state.removeProperty ("pdTrigger", um);
+        else
+            clip.state.setProperty ("pdTrigger", (int) mode, um);
+        // 한 번만: 엔진의 '한 바퀴 뒤 멈춤' 을 쓴다
+        if (mode == CellTrigger::oneShot)
+        {
+            clip.followActionDurationType = te::Clip::FollowActionDurationType::loops;
+            clip.followActionNumLoops = 1.0;
+        }
+        else
+            clip.followActionNumLoops = 0.0;
+    });
+    edit_->restartPlayback();
+}
+
+//==============================================================================
+double Session::songBeatFor (std::optional<te::MonotonicBeat> at) const
+{
+    if (at)
+        if (auto* context = edit_->getTransport().getCurrentPlaybackContext())
+            if (const auto sync = context->getSyncPoint())
+                return sync->beat.inBeats() + (at->v - sync->monotonicBeat.v).inBeats();
+    return positionBeats();
+}
+
+void Session::notePerformance (te::AudioTrack& track, te::Clip* cell, std::optional<te::MonotonicBeat> at)
+{
+    if (! perfRecording_)
+        return;
+    perfEvents_.push_back ({ track.itemID, songBeatFor (at), cell != nullptr ? cell->state.createCopy() : juce::ValueTree() });
+}
+
+void Session::setPerformanceRecording (bool on)
+{
+    if (on == perfRecording_)
+        return;
+    if (on)
+    {
+        perfEvents_.clear();
+        perfRecording_ = true;
+        // 이미 도는 칸도 지금 자리부터 적는다
+        for (auto* t : liveLoopTracks())
+            for (auto* slot : t->getClipSlotList().getClipSlots())
+                if (auto* clip = slot != nullptr ? slot->getClip() : nullptr)
+                    if (auto handle = clip->getLaunchHandle(); handle != nullptr && handle->getPlayingStatus() == te::LaunchHandle::PlayState::playing)
+                        perfEvents_.push_back ({ t->itemID, positionBeats(), clip->state.createCopy() });
+        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        return;
+    }
+    finishPerformanceRecording (positionBeats());
+}
+
+int Session::finishPerformanceRecording (double endBeat)
+{
+    perfRecording_ = false;
+    auto events = std::move (perfEvents_);
+    perfEvents_.clear();
+    std::stable_sort (events.begin(), events.end(), [] (const PerfEvent& a, const PerfEvent& b) { return a.beat < b.beat; });
+    int made = 0;
+    batch ("Performance recording", [&]
+    {
+        for (auto* track : liveLoopTracks())
+        {
+            std::vector<PerfEvent*> mine;
+            for (auto& e : events)
+                if (e.track == track->itemID)
+                    mine.push_back (&e);
+            for (size_t i = 0; i < mine.size(); ++i)
+            {
+                if (! mine[i]->cell.isValid())
+                    continue;
+                const auto from = juce::jmax (0.0, mine[i]->beat);
+                const auto to = i + 1 < mine.size() ? mine[i + 1]->beat : endBeat;
+                // 한 바퀴씩 이어 붙이고 마지막은 잘라낸다 (편곡에서 '칸을 편곡에 놓기' 와 같은 리전)
+                const auto oneShot = (int) mine[i]->cell.getProperty ("pdTrigger", 0) == (int) CellTrigger::oneShot;
+                double length = 0.0;
+                for (auto at = from; at < to - 1.0e-3; at += length)
+                {
+                    auto state = mine[i]->cell.createCopy();
+                    te::EditItemID::remapIDs (state, nullptr, *edit_);
+                    state.removeProperty ("pdTrigger", nullptr);
+                    auto* clip = track->insertClipWithState (state);
+                    if (clip == nullptr)
+                        break;
+                    clip->followActionNumLoops = 0.0;
+                    length = juce::jmax (0.25, cellLengthBeats (*clip));
+                    clip->setPosition ({ { te::TimePosition::fromSeconds (beatsToSeconds (at)), te::TimePosition::fromSeconds (beatsToSeconds (juce::jmin (to, at + length))) },
+                                         clip->getPosition().getOffset() });
+                    ++made;
+                    if (oneShot)
+                        break; // 한 번만 칸은 한 바퀴로 끝
+                }
+            }
+        }
+    });
+    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    return made;
 }
 
 bool Session::anyCellPlaying() const

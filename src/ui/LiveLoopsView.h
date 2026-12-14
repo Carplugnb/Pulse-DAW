@@ -20,8 +20,29 @@ public:
     {
         setOpaque (true);
         session_.addListener (this);
+        // 공연 녹음: 켜 둔 동안 칸을 틀고 멈춘 것을 편곡에 리전으로 남긴다
+        addAndMakeVisible (perf_);
+        ui::style (perf_, ui::Variant::secondary);
+        perf_.setClickingTogglesState (true);
+        perf_.setColour (juce::TextButton::buttonOnColourId, theme::red);
+        perf_.setColour (juce::TextButton::textColourOnId, theme::onRed);
+        perf_.setTooltip (juce::String::fromUTF8 ("공연 녹음: 켜 둔 동안 칸을 틀고 멈춘 것을 편곡에 리전으로 남겨요 (끄거나 재생을 멈추면 적어요)"));
+        perf_.onClick = [this]
+        {
+            haptics::click();
+            session_.setPerformanceRecording (perf_.getToggleState());
+            if (perf_.getToggleState() && ! session_.isPlaying())
+                session_.togglePlay();
+            repaint();
+        };
         startTimerHz (30);
     }
+
+    void resized() override
+    {
+        perf_.setBounds (juce::Rectangle<int> (0, 0, (int) headerWidth() - 1, (int) sceneRowHeight() - 1).reduced (6, 7));
+    }
+    juce::TextButton& performanceButton() { return perf_; }
 
     ~LiveLoopsView() override { session_.removeListener (this); }
 
@@ -147,9 +168,6 @@ public:
         // 왼쪽 위 칸
         g.setColour (theme::surface);
         g.fillRect (0.0f, 0.0f, left - 1.0f, top - 1.0f);
-        g.setColour (theme::textDim);
-        g.setFont (theme::small (12.0f, true));
-        g.drawText (juce::String::fromUTF8 ("장면"), juce::Rectangle<float> (12.0f, 0.0f, left - 16.0f, top), juce::Justification::centredLeft, false);
 
         if (rows.isEmpty())
         {
@@ -312,6 +330,18 @@ private:
     {
         downPos_ = lastPos_ = ev.pos;
         scrolled_ = false;
+        gateHeld_ = { -1, -1 };
+        // 누르는 동안만 칸: 손가락이 닿자마자 튼다
+        const auto hit = hitAt (ev.pos);
+        auto rows = session_.liveLoopTracks();
+        if (hit.row >= 0 && hit.scene >= 0 && ! hit.sceneButton && ! hit.stopButton)
+            if (auto* clip = session_.cellClip (*rows[hit.row], hit.scene); clip != nullptr && session_.cellTrigger (*clip) == Session::CellTrigger::gate)
+            {
+                haptics::click();
+                session_.launchCell (*rows[hit.row], hit.scene);
+                gateHeld_ = { hit.row, hit.scene };
+                repaint();
+            }
     }
 
     void pointerDrag (const PointerEvent& ev) override
@@ -325,6 +355,16 @@ private:
 
     void pointerUp (const PointerEvent& ev) override
     {
+        if (gateHeld_.first >= 0)
+        {
+            // 누르는 동안만: 떼면 멈춘다 (끌어서 움직였어도)
+            auto rows = session_.liveLoopTracks();
+            if (juce::isPositiveAndBelow (gateHeld_.first, rows.size()))
+                session_.stopCell (*rows[gateHeld_.first], gateHeld_.second);
+            gateHeld_ = { -1, -1 };
+            repaint();
+            return;
+        }
         if (scrolled_)
             return;
         const auto hit = hitAt (ev.pos);
@@ -368,10 +408,12 @@ private:
             return;
         }
         haptics::click();
-        if (state == Session::CellState::playing || state == Session::CellState::queued)
+        auto* tapped = session_.cellClip (*track, hit.scene);
+        const auto retrigger = tapped != nullptr && session_.cellTrigger (*tapped) == Session::CellTrigger::retrigger;
+        if ((state == Session::CellState::playing || state == Session::CellState::queued) && ! retrigger)
             session_.stopCell (*track, hit.scene);
         else
-            session_.launchCell (*track, hit.scene);
+            session_.launchCell (*track, hit.scene); // 처음부터 다시 칸은 도는 중에도 다시 튼다
         if (auto* clip = session_.cellClip (*track, hit.scene))
             session_.select (track, clip); // 에디터·인스펙터가 이 루프를 보여 준다
         repaint();
@@ -396,6 +438,13 @@ private:
                 });
                 repaint();
             });
+            const auto exists = scene < session_.sceneCount();
+            m.addSeparator();
+            m.addItem (juce::String::fromUTF8 ("앞에 빈 장면 끼워 넣기"), [this, scene] { session_.insertScene (scene); repaint(); });
+            m.addItem (juce::String::fromUTF8 ("장면 복제 (바로 뒤에)"), exists && sceneHasCells (scene), false, [this, scene] { session_.duplicateScene (scene); repaint(); });
+            m.addItem (juce::String::fromUTF8 ("왼쪽으로 옮기기"), exists && scene > 0, false, [this, scene] { session_.moveScene (scene, scene - 1); repaint(); });
+            m.addItem (juce::String::fromUTF8 ("오른쪽으로 옮기기"), exists && scene + 1 < session_.sceneCount(), false, [this, scene] { session_.moveScene (scene, scene + 1); repaint(); });
+            m.addItem (juce::String::fromUTF8 ("장면 지우기 (뒤 장면이 당겨진다)"), exists, false, [this, scene] { session_.deleteScene (scene); repaint(); });
         }
         else if (hit.row >= 0 && hit.scene >= 0)
         {
@@ -446,6 +495,21 @@ private:
                         session_.copyCellToCell (*c, t, scene + 1);
                 }));
                 m.addSeparator();
+                {
+                    // 누를 때의 동작
+                    juce::PopupMenu trigger;
+                    const auto now = session_.cellTrigger (*clip);
+                    const std::pair<Session::CellTrigger, const char*> modes[] {
+                        { Session::CellTrigger::toggle, "톡 틀기 · 톡 멈추기" }, { Session::CellTrigger::retrigger, "다시 누르면 처음부터" },
+                        { Session::CellTrigger::gate, "누르고 있는 동안만" }, { Session::CellTrigger::oneShot, "한 바퀴만" } };
+                    for (const auto& [mode, name] : modes)
+                        trigger.addItem (juce::String::fromUTF8 (name), true, now == mode, withTrack ([this, scene, mode = mode] (te::AudioTrack& t)
+                        {
+                            if (auto* c = session_.cellClip (t, scene))
+                                session_.setCellTrigger (*c, mode);
+                        }));
+                    m.addSubMenu (juce::String::fromUTF8 ("누를 때"), trigger);
+                }
                 m.addItem (juce::String::fromUTF8 ("지우기"), withTrack ([this, scene] (te::AudioTrack& t) { session_.deleteCell (t, scene); }));
             }
             else
@@ -500,6 +564,9 @@ private:
         // 도는 칸이 있으면 진행 원을 매번, 아니면 가끔 (모델이 바뀐 것을 반영)
         if (! isShowing())
             return;
+        if (perf_.getToggleState() != session_.performanceRecording())
+            perf_.setToggleState (session_.performanceRecording(), juce::dontSendNotification);
+        perf_.setButtonText (juce::String::fromUTF8 (session_.performanceRecording() ? "● 공연 녹음 중" : "● 공연 녹음"));
         if (session_.isPlaying() || session_.anyCellPlaying() || ++idleTicks_ % 8 == 0)
             repaint();
     }
@@ -512,6 +579,8 @@ private:
         repaint();
     }
 
+    juce::TextButton perf_ { juce::String::fromUTF8 ("● 공연 녹음") };
+    std::pair<int, int> gateHeld_ { -1, -1 };
     Session& session_;
     PointerInput pointer_ { *this };
     juce::Point<float> downPos_, lastPos_;

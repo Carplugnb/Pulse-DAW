@@ -1651,6 +1651,51 @@ inline void selfTestEdits (test::Checker& check)
         check (edited == 2, "in change mode a tap picks the strip instead of playing");
     }
 
+    // Loop Grid: 장면 고치기 · 누를 때 동작 · 공연 녹음
+    {
+        auto* lt = session.addInstrumentTrack (InstrumentPreset::lead, "Grid");
+        auto* a0 = session.createCellLoop (*lt, 0, 4.0);
+        auto* a1 = session.createCellLoop (*lt, 1, 4.0);
+        a0->setName ("A");
+        a1->setName ("B");
+        const auto nameAt = [&] (int scene) { auto* c = session.cellClip (*lt, scene); return c != nullptr ? c->getName() : juce::String ("-"); };
+        um.beginNewTransaction();
+        session.insertScene (0);
+        check (nameAt (0) == "-" && nameAt (1) == "A" && nameAt (2) == "B", "inserting a scene shifts the cells right (" + nameAt (0) + nameAt (1) + nameAt (2) + ")");
+        session.duplicateScene (1);
+        check (nameAt (2) == "A" && nameAt (3) == "B" && session.cellClip (*lt, 2) != session.cellClip (*lt, 1), "duplicating a scene copies its cells right after it");
+        session.moveScene (3, 0);
+        check (nameAt (0) == "B" && nameAt (1) == "-", "moving a scene moves its cells");
+        session.deleteScene (1);
+        check (nameAt (0) == "B" && nameAt (1) == "A" && nameAt (2) == "A", "deleting a scene pulls the next ones left");
+        session.undo(); session.undo(); session.undo(); session.undo();
+        check (nameAt (0) == "A" && nameAt (1) == "B", "undo brings the scenes back in order");
+
+        auto* cell = session.cellClip (*lt, 0);
+        um.beginNewTransaction();
+        session.setCellTrigger (*cell, Session::CellTrigger::oneShot);
+        check (session.cellTrigger (*cell) == Session::CellTrigger::oneShot && cell->followActionNumLoops.get() >= 1.0, "a one-shot cell stops after one pass in the engine");
+        session.setCellTrigger (*cell, Session::CellTrigger::gate);
+        check (session.cellTrigger (*cell) == Session::CellTrigger::gate && cell->followActionNumLoops.get() < 0.5, "switching to hold-to-play clears the one-pass stop");
+        session.setCellTrigger (*cell, Session::CellTrigger::toggle);
+
+        // 공연 녹음: 0박에 A, 6박에 B, 14박에 끝 → A 두 바퀴(0~4, 4~6 잘림) · B 두 바퀴 (6~10, 10~14)
+        session.seek (0.0);
+        session.setPerformanceRecording (true);
+        session.launchCell (*lt, 0);
+        session.notePerformance (*lt, session.cellClip (*lt, 1), std::nullopt);
+        session.performanceEventsForTesting().back().beat = 6.0;
+        um.beginNewTransaction();
+        const auto made = session.finishPerformanceRecording (14.0);
+        session.stopAndRewind();
+        juce::StringArray placed;
+        for (auto* c : lt->getClips())
+            placed.add (c->getName() + "@" + juce::String (session.clipStartBeat (*c)) + "+" + juce::String (session.clipLengthBeats (*c)));
+        check (made == 4 && placed.joinIntoString (" ") == "A@0+4 A@4+2 B@6+4 B@10+4",
+               "performance recording writes each played loop as regions (" + placed.joinIntoString (" ") + ")");
+        check (! session.performanceRecording(), "performance recording turns itself off when written");
+    }
+
     // 채널 스트립 복사 · 붙여넣기
     {
         auto* from = session.addInstrumentTrack (InstrumentPreset::pad, "Strip A");

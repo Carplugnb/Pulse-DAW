@@ -275,6 +275,27 @@ public:
     bool trackFollowsCells (te::AudioTrack&) const;
     void returnToArrangement (bool immediately = false);
 
+    // 장면 고치기: 끼워 넣기 · 지우기 · 복제 · 옮기기 (모든 트랙의 칸이 함께, 되돌리기 한 번)
+    void insertScene (int at);
+    void deleteScene (int scene);
+    void duplicateScene (int scene);
+    void moveScene (int from, int to);
+
+    /** 칸을 누를 때의 동작. toggle = 톡 틀기 · 톡 멈추기, retrigger = 도는 중에 톡 = 처음부터 다시,
+        gate = 누르고 있는 동안만, oneShot = 한 바퀴만 돌고 멈춘다 */
+    enum class CellTrigger { toggle, retrigger, gate, oneShot };
+    CellTrigger cellTrigger (const te::Clip&) const;
+    void setCellTrigger (te::Clip&, CellTrigger);
+
+    /** 공연 녹음: 켜 둔 동안 칸을 틀고 멈춘 것을 그대로 편곡에 리전으로 남긴다 (끄거나 재생을 멈추면 적는다). */
+    void setPerformanceRecording (bool on);
+    bool performanceRecording() const { return perfRecording_; }
+    /** 시험용: 지금까지의 공연을 endBeat 까지로 편곡에 적고 끈다. 만든 리전 수. */
+    int finishPerformanceRecording (double endBeat);
+    struct PerfEvent { te::EditItemID track; double beat = 0.0; juce::ValueTree cell; };
+    std::vector<PerfEvent>& performanceEventsForTesting() { return perfEvents_; }
+    void notePerformance (te::AudioTrack&, te::Clip* cell, std::optional<te::MonotonicBeat> at);
+
     // ---- 오디오 리전 편집 (원본 파일은 그대로, 리전의 값만 바꾼다. 모두 되돌리기 한 번) ----
     /** 리전에서 가장 큰 소리가 -0.3 dB 가 되게 리전 게인을 맞춘다. 맞춘 게인(dB), 소리가 없거나 못 읽으면 없음. */
     std::optional<float> normaliseClip (te::AudioClipBase&);
@@ -961,6 +982,10 @@ private:
     void stopOtherCells (te::AudioTrack&, te::Clip* keep, std::optional<te::MonotonicBeat> at);
     void pollLiveLoops();
     double launchBars_ = 1.0;
+    // 공연 녹음: 트랙마다 (박, 그때 튼 칸의 상태 · 빈 트리 = 멈춤)
+    std::vector<PerfEvent> perfEvents_;
+    bool perfRecording_ = false;
+    double songBeatFor (std::optional<te::MonotonicBeat> at) const;
     juce::Array<te::EditItemID> pendingReturn_;
     struct CellRecord { te::EditItemID track; int scene = -1; double start = 0.0, end = 0.0; bool active = false; } cellRecord_;
     void finishCellRecording();
