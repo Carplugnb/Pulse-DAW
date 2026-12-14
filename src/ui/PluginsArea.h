@@ -151,14 +151,20 @@ public:
             program_.setBounds (footer.removeFromRight (juce::jmin (96, footer.getWidth())));
         }
 
-        const auto columns = 2;
-        const auto rows = (knobs_.size() + columns - 1) / columns;
+        // 낮은 칸에서는 노브가 점처럼 줄어들었다: 한 칸이 64px 아래로 줄면 옆으로 칸을 늘리고, 그래도 모자라면 앞쪽 노브만
+        constexpr int minCell = 64;
+        const auto maxRows = juce::jmax (1, body.getHeight() / minCell);
+        const auto columns = juce::jlimit (2, 3, (knobs_.size() + maxRows - 1) / maxRows);
+        const auto shown = juce::jmin (knobs_.size(), maxRows * columns);
+        for (int i = 0; i < knobs_.size(); ++i)
+            knobs_[i]->setVisible (i < shown);
+        const auto rows = (shown + columns - 1) / columns;
         if (rows == 0)
             return;
 
         const auto cellW = body.getWidth() / columns;
         const auto cellH = juce::jmin (96, body.getHeight() / rows);
-        for (int i = 0; i < knobs_.size(); ++i)
+        for (int i = 0; i < shown; ++i)
             knobs_[i]->setBounds (body.getX() + (i % columns) * cellW, body.getY() + (i / columns) * cellH, cellW, cellH);
     }
 

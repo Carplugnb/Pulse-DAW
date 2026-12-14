@@ -628,6 +628,7 @@ void MainComponent::showOverlay (std::unique_ptr<juce::Component> c)
             };
     }
     updateCovering();
+    snackbar_.place(); // 먼저 떠 있던 알림이 새 시트의 아래쪽 줄을 가리지 않게
 }
 
 void MainComponent::report (bool ok, const juce::String& message)
@@ -1119,9 +1120,12 @@ juce::Rectangle<int> MainComponent::handleArea() const
     const auto minPanel = getHeight() < 520 ? 140 : 180;
     // 플러그인 자체 화면을 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다)
     const auto fullPlugin = maximized_ && panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr && const_cast<PluginsArea&> (plugins_).detail()->isNative();
-    const auto panelHeight = fullPlugin ? juce::jmax (minPanel, available - handleHeight())
-                                        : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
-                                                        (int) (available * fraction));
+    auto panelHeight = fullPlugin ? juce::jmax (minPanel, available - handleHeight())
+                                  : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
+                                                  (int) (available * fraction));
+    // 믹서는 페이더가 움직일 길이가 있어야 한다 (8인치 태블릿 가로에서 페이더가 손가락 한 마디만 했다)
+    if ((panel_ == Panel::mixer || panel_ == Panel::plugins) && ! maximized_)
+        panelHeight = juce::jmax (panelHeight, juce::jmin (330, available - 130));
     // 열리는 중이면 그만큼만 올라와 있다 (패널 자체는 제 크기 그대로, 아래로 밀려나 있다)
     const auto risen = juce::roundToInt ((float) (panelHeight + handleHeight()) * open);
     return { r.getX(), r.getBottom() - risen, r.getWidth(), handleHeight() };

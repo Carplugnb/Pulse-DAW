@@ -462,6 +462,16 @@ public:
         action_ = nullptr;
         setVisible (true);
         toFront (false);
+        place();
+        repaint();
+        startTimer (3500);
+    }
+
+    /** 자리 다시 잡기: 시트가 새로 열리거나 닫히면 그 위를 덮지 않게 (MainComponent가 부른다). */
+    void place()
+    {
+        if (! isVisible())
+            return;
         if (auto* p = getParentComponent())
         {
             const auto w = juce::jmin (560, p->getWidth() - 32);
@@ -470,9 +480,8 @@ public:
             for (auto* c : p->getChildren())
                 overlayOpen = overlayOpen || (c != this && c->isVisible() && c->getProperties()["pdOverlay"]);
             setBounds (p->getLocalBounds().withSizeKeepingCentre (w, 48).withY (overlayOpen ? 12 : p->getHeight() - 48 - 88));
+            toFront (false);
         }
-        repaint();
-        startTimer (3500);
     }
     juce::String text() const { return text_; }
 

@@ -2333,7 +2333,7 @@ inline int runUiTest (const juce::File& outDir)
                                  { "fold-cover", 344, 882 }, { "fold-inner-portrait", 884, 1104 }, { "fold-inner-landscape", 1104, 884 },
                                  { "tablet-4x3-landscape", 1024, 768 }, { "tablet-4x3-portrait", 768, 1024 },
                                  { "tablet-3x2-landscape", 1200, 800 }, { "tablet-16x10-landscape", 1280, 800 },
-                                 { "tablet-8in-landscape", 962, 601 }, { "tablet-8in-portrait", 601, 962 },
+                                 { "tablet-8in-landscape", 962, 601 }, { "y700-landscape", 1024, 640 }, { "tablet-8in-portrait", 601, 962 },
                                  { "tablet-8.7in-landscape", 893, 535 }, { "tablet-8.7in-portrait", 535, 893 },
                                  { "tablet-11in-portrait", 800, 1280 },
                                  { "split-half-landscape", 640, 800 }, { "split-top-half", 1280, 400 },

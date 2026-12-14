@@ -267,7 +267,7 @@ void TrackHeader::paint (juce::Graphics& g)
 
     const auto frozen = session_.isTrackFrozen (*tr);
     const auto freezing = session_.freezeProgress (*tr);
-    if (! compact_ && ! folded_ && getHeight() >= 56 && ! monitor_.isVisible())
+    if (! compact_ && ! folded_ && getHeight() >= 56 && ! monitor_.isVisible() && ! sideLayout_)
     {
         g.setColour (frozen || freezing >= 0.0f ? theme::primary : theme::textDim);
         g.setFont (theme::small (11.0f, frozen));
@@ -317,19 +317,41 @@ void TrackHeader::resized()
     // 촘촘한 화면: 줄은 낮추되 M·S는 손가락으로 누를 수 있는 34px을 지킨다
     const auto buttonSize = dense ? juce::jlimit (26, 34, getHeight() - 30) : juce::jlimit (26, 36, getHeight() / 2 - 4);
 
+    // 낮은 줄(60 안팎, 터치 화면): M·S를 오른쪽에 세로 가운데로 크게 두고, 이름·볼륨은 그 왼쪽에 두 줄로
+    const auto sideButtons = twoRows && ! dense && getHeight() < 72;
+    sideLayout_ = sideButtons;
+    if (sideButtons)
+    {
+        const auto size = juce::jmin (36, r.getHeight());
+        auto right = r.removeFromRight (size * 2 + 8).withSizeKeepingCentre (size * 2 + 8, size);
+        solo_.setBounds (right.removeFromRight (size));
+        right.removeFromRight (8);
+        mute_.setBounds (right.removeFromRight (size));
+        r.removeFromRight (6);
+    }
     if (twoRows)
     {
-        auto top = r.removeFromTop (buttonSize);
-        solo_.setBounds (top.removeFromRight (buttonSize));
-        top.removeFromRight (8); // M·S 사이를 띄워 옆 단추를 잘못 누르지 않게
-        mute_.setBounds (top.removeFromRight (buttonSize));
-        top.removeFromRight (4);
+        auto top = r.removeFromTop (sideButtons ? juce::jmin (26, r.getHeight() / 2) : buttonSize);
+        if (! sideButtons)
+        {
+            solo_.setBounds (top.removeFromRight (buttonSize));
+            top.removeFromRight (8); // M·S 사이를 띄워 옆 단추를 잘못 누르지 않게
+            mute_.setBounds (top.removeFromRight (buttonSize));
+            top.removeFromRight (4);
+        }
         placeTypeIcon (top);
         name_.setBounds (top);
 
         auto bottom = r.removeFromBottom (juce::jmin (24, r.getHeight()));
         volume_.setVisible (! compact_);
-        if (! compact_)
+        if (! compact_ && sideButtons)
+        {
+            // 왼쪽 칸이 좁다: 볼륨이 칸을 다 쓴다 (입력 듣기는 트랙 메뉴에)
+            volume_.setBounds (bottom);
+            monitorSlot_ = false;
+            monitor_.setVisible (false);
+        }
+        else if (! compact_)
         {
             volume_.setBounds (bottom.withTrimmedLeft (56));
             // 볼륨 왼쪽 자리(악기 이름이 적히던 곳): 오디오 트랙은 "입력" 단추. 손가락이 닿게 위아래로 조금 넉넉히
@@ -491,6 +513,19 @@ void TrackHeader::showMenu (juce::Component* target)
     auto* owner = session_.stackOf (*tr);
     if (! session_.isAudioTrack (*tr) && ! isStack)
         m.addSubMenu (u8 ("악기"), presets);
+    m.addItem (isStack ? u8 ("묶음 복제 (안의 트랙까지)") : u8 ("트랙 복제"), [&session = session_, id = id_]
+    {
+        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+            session.duplicateTrack (*t);
+    });
+    // 삭제는 메뉴 첫 화면에 보이게 위쪽에 (지워도 알림의 '되돌리기'로 살린다)
+    // 삭제하면 이 헤더도 곧 없어지므로 필요한 것만 복사해서 넘긴다.
+    m.addItem (isStack ? u8 ("묶음 트랙 삭제 (안의 트랙은 남겨요)") : u8 ("트랙 삭제"), [&session = session_, id = id_]
+    {
+        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+            session.deleteTrack (*t);
+    });
+    m.addSeparator();
 
     // 묶음 (트랙 스택): 여러 트랙을 한 트랙으로 모아 볼륨·이펙트를 한꺼번에 건다
     const auto withTrack = [&session = session_, id = id_] (std::function<void (te::AudioTrack&)> fn)
@@ -552,11 +587,6 @@ void TrackHeader::showMenu (juce::Component* target)
     {
         if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
             session.moveTrack (*t, 1);
-    });
-    m.addItem (isStack ? u8 ("묶음 복제 (안의 트랙까지)") : u8 ("트랙 복제"), [&session = session_, id = id_]
-    {
-        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
-            session.duplicateTrack (*t);
     });
     if (! isStack && session_.isAudioTrack (*tr))
     {
@@ -624,14 +654,6 @@ void TrackHeader::showMenu (juce::Component* target)
             if (r.failed() && session.onAudioNotice)
                 session.onAudioNotice (r.getErrorMessage());
         }
-    });
-    m.addSeparator();
-
-    // 삭제하면 이 헤더도 곧 없어지므로 필요한 것만 복사해서 넘긴다.
-    m.addItem (isStack ? u8 ("묶음 트랙 삭제 (안의 트랙은 남겨요)") : u8 ("트랙 삭제"), [&session = session_, id = id_]
-    {
-        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
-            session.deleteTrack (*t);
     });
     ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (target != nullptr ? target : this).withStandardItemHeight (44));
 }
@@ -998,7 +1020,12 @@ void ArrangeView::resized()
 {
     // 사용자가 핀치로 바꾸기 전에는 화면 밀도에 맞춘 기본 높이 (큰 화면은 트랙이 더 많이 보이게)
     if (! trackHeightChosen_)
-        trackHeight_ = theme::density::pick (76.0, 64.0);
+        {
+        // 8인치 태블릿 가로처럼 낮은 화면은 트랙이 한 줄이라도 더 보이게 (M·S 단추는 그대로 손가락 크기)
+        auto* top = getTopLevelComponent();
+        const auto screenH = top != nullptr && top != this ? top->getHeight() : 800;
+        trackHeight_ = screenH < 700 ? 60.0 : theme::density::pick (76.0, 64.0);
+    }
     rulerBand_ = theme::density::pick (44.0f, 36.0f);
     rulerHeight = rulerBand_ + chordLaneHeightNow();
     clampView();
@@ -1980,6 +2007,12 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                 session_.duplicateClip (*c);
         });
         m.addItem (u8 ("복사"), [this] { perform (Action::copy); });
+        // 삭제는 메뉴 첫 화면에 (긴 메뉴 맨 아래에 있으면 스크롤해야 보였다)
+        m.addItem (u8 ("삭제"), [this, id]
+        {
+            if (auto* c = te::findClipForID (session_.edit(), id))
+                session_.deleteClip (*c);
+        });
         {
             // 누른 자리에서 자르기 (격자에 맞춘다)
             const auto grid = snapGrid();
@@ -2199,12 +2232,6 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
             });
         if (isMidi)
             m.addItem (u8 ("MIDI 파일로 내보내기…"), [this] { if (onExportClipMidi) onExportClipMidi(); });
-        m.addSeparator();
-        m.addItem (u8 ("삭제"), [this, id]
-        {
-            if (auto* c = te::findClipForID (session_.edit(), id))
-                session_.deleteClip (*c);
-        });
     }
     else if (hit.track != nullptr)
     {
@@ -3057,6 +3084,9 @@ void ArrangeView::timerCallback()
         if (auto* rt = session_.recordingTrack())
         {
             const auto index = rows().indexOf (rt);
+            // 녹음이 막 시작됐는데 그 트랙이 화면 밖이면 보이게 (어디에 녹음되는지 바로 보이게)
+            if (! wasRecording_ && index >= 0)
+                revealRows (index, index);
             if (index >= 0)
                 repaint (juce::Rectangle<float> (lanesLeft(), trackTop (index), (float) getWidth() - lanesLeft(), (float) trackHeight_).toNearestInt());
         }

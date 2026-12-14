@@ -144,7 +144,7 @@ private:
     juce::Slider volume_;
     void placeTypeIcon (juce::Rectangle<int>& row);
     static constexpr int memberIndent = 5; // 묶음에 든 트랙은 묶음 색 띠 옆에 제 색 띠가 하나 더 있어서 이만큼 들여 쓴다
-    bool compact_ = false, folded_ = false, monitorSlot_ = false; // monitorSlot_: 지금 배치에 "입력" 단추 자리가 있는지
+    bool compact_ = false, folded_ = false, monitorSlot_ = false, sideLayout_ = false; // monitorSlot_: 지금 배치에 "입력" 단추 자리가 있는지
     bool stack_ = false, member_ = false; // 묶음 트랙인지 · 묶음에 든 트랙인지 (배치가 달라진다)
     juce::Rectangle<int> typeIcon_; // 이름 앞 트랙 종류 아이콘 자리 (접힌 헤더에서는 비어 있다)
     juce::String lastName_;

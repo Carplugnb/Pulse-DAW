@@ -151,7 +151,7 @@ std::vector<te::AudioTrack*> Session::finishStemJob (StemJob& job)
             if (inserted == nullptr)
                 continue;
             auto* t = inserted.get();
-            t->setName (job.clipName + " - " + stems::stemName (s));
+            t->setName (juce::String (stems::stemName (s)) + " - " + job.clipName); // 좁은 트랙 머리에서도 어느 스템인지 보이게 이름을 앞에
             t->setColour (source->getColour());
             t->state.setProperty ("pocketdawAudio", true, &undoManager());
             if (stack != nullptr)
