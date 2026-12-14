@@ -1,9 +1,19 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <optional>
 
 namespace pd::ui
 {
+
+/** 스스로 누르기·길게 누르기·끌기를 받는 바탕 (트랙 헤더 등). 그 위 작은 부품의 터치 자리가 바탕을 덮어도
+    짧게 톡 친 것만 부품에 가고, 길게 누르기·끌기는 바탕이 받는다. */
+struct GestureSurface
+{
+    virtual ~GestureSurface() = default;
+    /** 바탕이 시작한 몸짓을 없던 일로 (톡이 부품 것이었을 때). */
+    virtual void cancelPointerGesture() = 0;
+};
 
 /** 작은 단추 · 슬라이더 둘레의 보이지 않는 터치 자리.
 
@@ -105,11 +115,81 @@ public:
         return true;
     }
 
-    // 터치를 부품에 넘긴다
-    void mouseDown (const juce::MouseEvent& e) override { forward (e, &juce::Component::mouseDown); }
-    void mouseDrag (const juce::MouseEvent& e) override { forward (e, &juce::Component::mouseDrag); }
-    void mouseUp (const juce::MouseEvent& e) override { forward (e, &juce::Component::mouseUp); }
-    void mouseDoubleClick (const juce::MouseEvent& e) override { forward (e, &juce::Component::mouseDoubleClick); }
+    // 터치를 부품에 넘긴다. 바탕이 GestureSurface 면: 바탕이 먼저 받고, 짧은 톡만 부품 것 (단추),
+    // 슬라이더는 그 방향으로 끌 때만 슬라이더 것. 나머지(길게 누르기 · 스크롤 · 순서 바꾸기)는 바탕 것.
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        surface_ = dynamic_cast<GestureSurface*> (getParentComponent());
+        if (surface_ == nullptr)
+        {
+            mode_ = Mode::target;
+            forward (e, &juce::Component::mouseDown);
+            return;
+        }
+        mode_ = Mode::pending;
+        down_.reset();
+        down_.emplace (e);
+        downTime_ = juce::Time::getMillisecondCounter();
+        toParent (e, &juce::Component::mouseDown);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (mode_ == Mode::pending)
+        {
+            const auto d = e.position - down_->position;
+            const auto held = juce::Time::getMillisecondCounter() - downTime_ >= (juce::uint32) holdMs;
+            if (! held && d.getDistanceFromOrigin() > slop)
+            {
+                auto* slider = dynamic_cast<juce::Slider*> (target_.getComponent());
+                const auto alongSlider = slider != nullptr
+                    && (slider->isHorizontal() ? std::abs (d.x) > std::abs (d.y) * 1.2f
+                                               : slider->isVertical() ? std::abs (d.y) > std::abs (d.x) * 1.2f : true);
+                if (alongSlider)
+                {
+                    cancelParent (e);
+                    mode_ = Mode::target;
+                    forward (*down_, &juce::Component::mouseDown);
+                }
+                else
+                    mode_ = Mode::parent;
+            }
+            else if (held)
+                mode_ = Mode::parent;
+        }
+        if (mode_ == Mode::target)
+            forward (e, &juce::Component::mouseDrag);
+        else
+            toParent (e, &juce::Component::mouseDrag);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (mode_ == Mode::pending)
+        {
+            const auto quick = juce::Time::getMillisecondCounter() - downTime_ < (juce::uint32) holdMs;
+            const auto isTap = quick && (e.position - down_->position).getDistanceFromOrigin() <= slop;
+            // 단추 · 콤보는 톡이면 그 부품 것. 슬라이더는 톡으로 값이 튀지 않게 바탕 것 (트랙 고르기)
+            if (isTap && dynamic_cast<juce::Slider*> (target_.getComponent()) == nullptr)
+            {
+                cancelParent (e);
+                forward (*down_, &juce::Component::mouseDown);
+                forward (e, &juce::Component::mouseUp);
+                mode_ = Mode::target;
+                return;
+            }
+            mode_ = Mode::parent;
+        }
+        if (mode_ == Mode::target)
+            forward (e, &juce::Component::mouseUp);
+        else
+            toParent (e, &juce::Component::mouseUp);
+    }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (mode_ == Mode::target)
+            forward (e, &juce::Component::mouseDoubleClick);
+        else
+            toParent (e, &juce::Component::mouseDoubleClick);
+    }
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
         if (auto* t = target_.getComponent())
@@ -168,6 +248,30 @@ private:
         setVisible (false);
         juce::MessageManager::callAsync ([self = juce::Component::SafePointer<TouchMargin> (this)] { delete self.getComponent(); });
     }
+
+    void toParent (const juce::MouseEvent& e, void (juce::Component::*fn) (const juce::MouseEvent&))
+    {
+        if (auto* parent = getParentComponent())
+            (parent->*fn) (e.getEventRelativeTo (parent));
+    }
+
+    void cancelParent (const juce::MouseEvent& e)
+    {
+        // 바탕의 몸짓을 지우고 그 손가락은 끝난 것으로 (떼기를 보내도 아무 일 없게)
+        if (surface_ != nullptr)
+        {
+            surface_->cancelPointerGesture();
+            toParent (e, &juce::Component::mouseUp);
+        }
+    }
+
+    enum class Mode { target, parent, pending };
+    static constexpr int holdMs = 350;    // 이보다 오래 누르면 톡이 아니다 (바탕의 길게 누르기는 450ms)
+    static constexpr float slop = 10.0f;
+    Mode mode_ = Mode::target;
+    GestureSurface* surface_ = nullptr;
+    std::optional<juce::MouseEvent> down_;
+    juce::uint32 downTime_ = 0;
 
     juce::Component::SafePointer<juce::Component> target_;
 };

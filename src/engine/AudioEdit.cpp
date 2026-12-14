@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "PerfLog.h"
 
 namespace pd
 {
@@ -127,11 +128,19 @@ void Session::setClipFollowsTempo (te::AudioClipBase& clip, bool follow)
 //==============================================================================
 juce::File Session::renderClipToTempFile (te::Clip& clip, bool usePlugins, double tailSeconds)
 {
-    auto* track = dynamic_cast<te::AudioTrack*> (clip.getTrack());
+    return renderClipsToTempFile ({ &clip }, clipStartBeat (clip), clipStartBeat (clip) + clipLengthBeats (clip), usePlugins, tailSeconds);
+}
+
+juce::File Session::renderClipsToTempFile (const std::vector<te::Clip*>& clips, double startBeat, double endBeat, bool usePlugins, double tailSeconds)
+{
+    auto* track = clips.empty() ? nullptr : dynamic_cast<te::AudioTrack*> (clips.front()->getTrack());
     const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pulse-render-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()) + ".wav");
-    if (track == nullptr || clip.getClipSlot() != nullptr)
+    if (track == nullptr)
         return temp;
-    const auto startBeat = clipStartBeat (clip), lengthBeats = clipLengthBeats (clip);
+    for (auto* c : clips)
+        if (c->getClipSlot() != nullptr || c->getTrack() != track)
+            return temp;
+    const auto lengthBeats = endBeat - startBeat;
     const auto stack = stackOf (*track);
 
     // 렌더하는 동안만 (되돌리기 기록 없이): 이 트랙을 마스터로 바로 내보내고(묶음 효과는 따로), 뮤트·솔로를 푼다
@@ -159,7 +168,8 @@ juce::File Session::renderClipToTempFile (te::Clip& clip, bool usePlugins, doubl
         r.blockSizeForAudio = 512;
         r.time = { te::TimePosition::fromSeconds (beatsToSeconds (startBeat)), te::TimePosition::fromSeconds (beatsToSeconds (startBeat + lengthBeats) + tailSeconds) };
         r.tracksToDo.setBit (te::getAllTracks (*edit_).indexOf (track));
-        r.allowedClips.add (&clip);
+        for (auto* c : clips)
+            r.allowedClips.add (c);
         r.usePlugins = usePlugins;
         r.useMasterPlugins = false;
         r.checkNodesForAudio = false;
@@ -245,6 +255,118 @@ te::WaveAudioClip* Session::bounceInPlace (te::Clip& clip)
     if (result == nullptr && lastImportError_.isEmpty())
         lastImportError_ = juce::String::fromUTF8 ("오디오로 만들지 못했어요.");
     edit_->getTransport().ensureContextAllocated();
+    return result;
+}
+
+//==============================================================================
+juce::String Session::canJoinClips (const std::vector<te::Clip*>& clips) const
+{
+    if (clips.size() < 2)
+        return juce::String::fromUTF8 ("합칠 리전을 둘 이상 골라 주세요.");
+    auto* track = clips.front()->getTrack();
+    const auto midi = dynamic_cast<te::MidiClip*> (clips.front()) != nullptr;
+    for (auto* c : clips)
+    {
+        if (c->getTrack() != track)
+            return juce::String::fromUTF8 ("같은 트랙의 리전만 합칠 수 있어요.");
+        if (c->getClipSlot() != nullptr)
+            return juce::String::fromUTF8 ("Loop Grid 칸의 리전은 합칠 수 없어요.");
+        if ((dynamic_cast<te::MidiClip*> (c) != nullptr) != midi || (! midi && dynamic_cast<te::WaveAudioClip*> (c) == nullptr))
+            return juce::String::fromUTF8 ("MIDI 리전끼리, 오디오 리전끼리만 합칠 수 있어요.");
+        if (midi && isSessionPlayer (*c))
+            return juce::String::fromUTF8 ("Pulse Band 리전은 합칠 수 없어요.");
+    }
+    if (auto* t = dynamic_cast<te::AudioTrack*> (track); t == nullptr || isStack (*t))
+        return juce::String::fromUTF8 ("이 트랙에서는 합칠 수 없어요.");
+    return {};
+}
+
+te::Clip* Session::joinClips (std::vector<te::Clip*> clips)
+{
+    lastImportError_ = canJoinClips (clips);
+    if (lastImportError_.isNotEmpty())
+        return nullptr;
+    PD_PERF ("session.joinClips");
+    std::sort (clips.begin(), clips.end(), [this] (te::Clip* a, te::Clip* b) { return clipStartBeat (*a) < clipStartBeat (*b); });
+
+    auto* track = dynamic_cast<te::AudioTrack*> (clips.front()->getTrack());
+    const auto trackId = track->itemID;
+    const auto name = clips.front()->getName();
+    const auto colour = clipColour (*clips.front());
+    double startBeat = 1.0e12, endBeat = 0.0;
+    for (auto* c : clips)
+    {
+        startBeat = std::min (startBeat, clipStartBeat (*c));
+        endBeat = std::max (endBeat, clipStartBeat (*c) + clipLengthBeats (*c));
+    }
+
+    // MIDI: 음표를 한 리전으로 (빈 틈은 그대로 빈 채로)
+    if (dynamic_cast<te::MidiClip*> (clips.front()) != nullptr)
+    {
+        te::Clip* result = nullptr;
+        batch ("Join regions", [&]
+        {
+            juce::Array<te::MidiClip*> midi;
+            for (auto* c : clips)
+                midi.add (static_cast<te::MidiClip*> (c));
+            if (! te::mergeMidiClips (midi).wasOk())
+                return;
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, trackId)))
+                for (auto* c : t->getClips())
+                    if (dynamic_cast<te::MidiClip*> (c) != nullptr && std::abs (clipStartBeat (*c) - startBeat) < 1.0e-6
+                        && std::abs (clipStartBeat (*c) + clipLengthBeats (*c) - endBeat) < 1.0e-6)
+                        result = c;
+            if (result != nullptr)
+            {
+                result->setName (name);
+                setClipColour (*result, colour);
+                select (track, result);
+            }
+        });
+        if (result == nullptr)
+            lastImportError_ = juce::String::fromUTF8 ("리전을 합치지 못했어요.");
+        return result;
+    }
+
+    // 오디오: 고른 리전만 (이펙트 없이, 리전 게인·페이드·음높이는 들리는 그대로) 한 파일로 렌더해 그 자리에 놓는다
+    if (isPlaying())
+        togglePlay();
+    const auto temp = renderClipsToTempFile (clips, startBeat, endBeat, false, 0.0);
+    if (! temp.existsAsFile() || temp.getSize() < 100)
+    {
+        temp.deleteFile();
+        lastImportError_ = juce::String::fromUTF8 ("리전을 합치지 못했어요.");
+        return nullptr;
+    }
+
+    std::vector<te::EditItemID> ids;
+    for (auto* c : clips)
+        ids.push_back (c->itemID);
+    te::WaveAudioClip* result = nullptr;
+    batch ("Join regions", [&]
+    {
+        for (const auto& id : ids)
+            if (auto* c = te::findClipForID (*edit_, id))
+            {
+                if (c->itemID == selectedClipId_)
+                    selectedClipId_ = {};
+                c->removeFromParent();
+            }
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, trackId));
+        juce::FileInputStream in (temp);
+        if (t != nullptr && in.openedOk())
+            result = importAudio (in, name + " join.wav", startBeat, t);
+        if (result != nullptr)
+        {
+            result->setEnd (te::TimePosition::fromSeconds (beatsToSeconds (endBeat)), true);
+            result->setName (name);
+            setClipColour (*result, colour);
+        }
+    });
+    temp.deleteFile();
+    notifySelection();
+    if (result == nullptr && lastImportError_.isEmpty())
+        lastImportError_ = juce::String::fromUTF8 ("리전을 합치지 못했어요.");
     return result;
 }
 

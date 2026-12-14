@@ -6,6 +6,7 @@
 #include "../input/Actions.h"
 #include "../input/PointerInput.h"
 #include "Icons.h"
+#include "TouchMargin.h"
 #include <set>
 
 namespace pd
@@ -59,7 +60,7 @@ private:
     float level_ = 0.0f;
 };
 
-class TrackHeader : public juce::Component, private PointerInput::Listener
+class TrackHeader : public juce::Component, public ui::GestureSurface, private PointerInput::Listener
 {
 public:
     TrackHeader (Session&, te::AudioTrack&);
@@ -98,8 +99,19 @@ public:
     std::function<void (TrackHeader&, float dy, int phase)> onReorder;
     bool lifted() const { return lifted_; }
 
+    void cancelPointerGesture() override { pointer_.cancelGesture(); }
+
 private:
     bool longPressBegan (const PointerEvent&) override;
+    void pointerCancel() override
+    {
+        if (lifted_)
+        {
+            lifted_ = false;
+            if (onReorder != nullptr)
+                onReorder (*this, 0.0f, 2); // 제자리에 내려놓는다
+        }
+    }
     bool lifted_ = false, liftMoved_ = false;
     void pointerDown (const PointerEvent&) override;
     void pointerDrag (const PointerEvent&) override;

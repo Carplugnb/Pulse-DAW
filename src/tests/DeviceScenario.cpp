@@ -4,6 +4,7 @@
 #include "../engine/PerfLog.h"
 #include "../ui/SessionPlayerSheet.h"
 #include "../ui/StemSplitSheet.h"
+#include "../ui/TouchDiagnostics.h"
 
 namespace pd
 {
@@ -902,6 +903,132 @@ void DeviceScenario::build()
     {
         check (session_.tracks().size() == tracksBefore_, "one undo removes the stems");
         log ("peak memory " + juce::String (peakMemoryKb() / 1024) + " MB");
+    });
+
+    // 7. 트랙 머리를 길게 (M 단추 둘레 터치 자리 위에서) → 트랙 메뉴 (삭제 포함)
+    then (500, [this]
+    {
+        auto& arrange = main_.arrange();
+        arrange.setHeadersFolded (false);
+        arrange.scrollToTrackForTest (0);
+        arrange.finishMotionForTest();
+    });
+    then (600, [this]
+    {
+        auto& arrange = main_.arrange();
+        TrackHeader* header = nullptr;
+        for (int i = 0; i < arrange.numHeaders() && header == nullptr; ++i)
+            if (auto* h = arrange.header (i); h != nullptr && h->muteButton().isShowing())
+                header = h;
+        if (header == nullptr)
+            return check (false, "a track header to hold");
+        menus_ = 0;
+        menuText_.clear();
+        // M 단추 왼쪽 5px: 단추의 터치 자리가 덮고 있는 곳 (톡은 M, 길게는 헤더)
+        holdAt (toPeer (header->muteButton(), { -5.0f, header->muteButton().getHeight() * 0.5f }));
+    });
+    then (700, [this]
+    {
+        for (juce::PopupMenu::MenuItemIterator it (lastMenu_, true); it.next();)
+            menuText_ << it.getItem().text << "\n";
+        check (menus_ == 1 && menuText_.contains (juce::String::fromUTF8 ("트랙 삭제")),
+               "holding a track header (even over a button's touch margin) opens the track menu with delete");
+        snap ("12-track-menu");
+        juce::PopupMenu::dismissAllActiveMenus();
+    });
+
+    // 8. 리전 합치기: 한 트랙의 MIDI 리전 둘 → 첫 리전을 길게 → 오른쪽 리전과 합치기
+    then (500, [this]
+    {
+        auto* t = session_.addInstrumentTrack (InstrumentPreset::lead, "Join Test");
+        if (t == nullptr)
+            return check (false, "a track for joining");
+        joinTrack_ = t->itemID;
+        session_.createClip (*t, 0.0, 4.0);
+        session_.createClip (*t, 8.0, 4.0);
+        auto& arrange = main_.arrange();
+        const auto row = session_.visibleTracks().indexOf (t);
+        arrange.setScrollBeatsForTest (0.0);
+        arrange.scrollToTrackForTest (row);
+        arrange.finishMotionForTest();
+    });
+    then (600, [this]
+    {
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        if (t == nullptr)
+            return;
+        auto& arrange = main_.arrange();
+        menus_ = 0;
+        holdAt (toPeer (arrange, arrange.pointFor (2.0, session_.visibleTracks().indexOf (t))));
+    });
+    then (700, [this]
+    {
+        check (menus_ == 1, "holding a MIDI region opens its menu");
+        snap ("13-join-menu");
+        if (auto* item = findByTitle (juce::String::fromUTF8 ("오른쪽 리전과 합치기")))
+            pressOn (*item, 200);
+        else
+        {
+            check (false, "the region menu offers joining with the next region");
+            juce::PopupMenu::dismissAllActiveMenus();
+        }
+    });
+    then (800, [this]
+    {
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        const auto clips = t != nullptr ? t->getClips().size() : -1;
+        const auto length = clips == 1 ? session_.clipLengthBeats (*t->getClips().getFirst()) : 0.0;
+        check (clips == 1 && std::abs (length - 12.0) < 1.0e-3, "joining leaves one region over both (" + juce::String (clips) + " regions, "
+                                                                     + juce::String (length, 2) + " beats)");
+    });
+
+    // 9. VitaRM 자체 화면: 아래 칸 · 브라우저를 열었을 때 · 크게 (화면 녹화로 실제 모습을 본다)
+    then (500, [this]
+    {
+        auto* t = session_.addBuiltInTrack ("vial");
+        check (t != nullptr, "a VitaRM track is added");
+        if (t != nullptr)
+            session_.select (t, nullptr);
+        main_.showSide (MainComponent::Side::none);
+        main_.showPanel (MainComponent::Panel::plugins);
+    });
+    then (800, [this]
+    {
+        if (auto* tile = main_.pluginsArea().tile (0))
+        {
+            log ("VIDEO-MARK vitarm-open");
+            tile->nativeButton().onClick();
+        }
+        else
+            check (false, "the VitaRM tile is shown");
+    });
+    then (3500, [this]
+    {
+        auto* d = main_.pluginsArea().detail();
+        check (d != nullptr && d->nativeHolder() != nullptr, "VitaRM's own screen opens");
+        if (d != nullptr && d->nativeHolder() != nullptr)
+            log ("vitarm holder " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describe (&d->nativeHolder()->editor()) + " "
+                 + touchdiag::describeGL (d->nativeHolder()->editor()));
+        snap ("14-vitarm");
+        log ("VIDEO-MARK vitarm-browser");
+        main_.showSide (MainComponent::Side::browser);
+    });
+    then (3500, [this]
+    {
+        if (auto* d = main_.pluginsArea().detail(); d != nullptr && d->nativeHolder() != nullptr)
+            log ("vitarm holder (browser) " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describeGL (d->nativeHolder()->editor()));
+        log ("VIDEO-MARK vitarm-max");
+        main_.showSide (MainComponent::Side::none);
+        if (auto* d = main_.pluginsArea().detail())
+            d->maximizeButton().onClick();
+    });
+    then (3500, [this]
+    {
+        if (auto* d = main_.pluginsArea().detail(); d != nullptr && d->nativeHolder() != nullptr)
+            log ("vitarm holder (max) " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describeGL (d->nativeHolder()->editor()));
+        log ("VIDEO-MARK vitarm-end");
+        if (auto* d = main_.pluginsArea().detail())
+            d->maximizeButton().onClick();
     });
 }
 

@@ -87,7 +87,8 @@ private:
     float peak_ = -100.0f;
     int xruns0_ = 0, menus_ = 0;
     int tracksBefore_ = 0;
-    te::EditItemID songClip_;
+    te::EditItemID songClip_, joinTrack_;
+    juce::String menuText_;
     juce::PopupMenu lastMenu_;
     std::thread songThread_;
     std::atomic<bool> songReady_ { false };

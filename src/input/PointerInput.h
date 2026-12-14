@@ -117,6 +117,7 @@ public:
         {
             swallowed_ = false;
             longArmed_ = false;
+            menuOnUp_ = false;
             primaryIndex_ = index;
             pressStart_ = ev;
             startTimer (longPressMs);
@@ -126,6 +127,7 @@ public:
         {
             stopTimer();
             longArmed_ = false;
+            menuOnUp_ = false; // 두 손가락이면 메뉴 대신 핀치
             if (! swallowed_)
                 listener_.pointerCancel();
 
@@ -150,11 +152,12 @@ public:
             if (index != primaryIndex_)
                 return;
 
-            if (ev.pos.getDistanceFrom (pressStart_.pos) > touchSlop)
-            {
-                stopTimer();
-                longArmed_ = false; // 길게 누른 뒤 움직이면 메뉴 대신 그냥 끌기
-            }
+            const auto moved = ev.pos.getDistanceFrom (pressStart_.pos);
+            if (moved > touchSlop)
+                stopTimer(); // 길게 누르기 전에 움직이면 그냥 끌기
+            // 길게 누른 뒤 메뉴를 기다리며 손끝이 조금 미끄러지는 건 봐 준다 (실기기에서 0.5초 넘게 누르면 1~2mm 는 흔하다)
+            if (longArmed_ && moved > armedSlop)
+                longArmed_ = false;
         }
 
         if (! swallowed_)
@@ -178,6 +181,18 @@ public:
             }
         }
 
+        if (menuOnUp_)
+        {
+            // 터치로 길게 눌러 메뉴: 손가락을 뗀 뒤에 띄운다. 누르는 동안 손끝 아래에 뜨면 JUCE 메뉴는 손끝의 작은 떨림을
+            // 끌기로 보고 뗄 때 손끝 아래 항목(복제 등)을 눌러 버리거나 그냥 닫혀 버린다 (Y700 실기기에서 메뉴가 안 뜨는 것처럼 보였다)
+            menuOnUp_ = false;
+            swallowed_ = false;
+            longArmed_ = false;
+            listener_.contextRequested (pressStart_);
+            listener_.pointerFinished();
+            return;
+        }
+
         if (longArmed_ && ! swallowed_)
         {
             // 길게 누르고 그대로 뗐다 = 메뉴 (누르는 동안 메뉴가 떠서 끌기를 먹어 버리지 않게, 뗄 때 연다)
@@ -191,6 +206,17 @@ public:
         swallowed_ = false;
         longArmed_ = false;
         listener_.pointerFinished();
+    }
+
+    /** 지금 몸짓을 없던 일로: 이 손가락의 남은 끌기·떼기는 무시된다 (길게 누르기·메뉴도). */
+    void cancelGesture()
+    {
+        stopTimer();
+        longArmed_ = false;
+        menuOnUp_ = false;
+        if (! swallowed_)
+            listener_.pointerCancel();
+        swallowed_ = true;
     }
 
     void wheel (juce::Point<float> pos, juce::ModifierKeys mods, float deltaX, float deltaY)
@@ -212,7 +238,9 @@ public:
 
 private:
     static constexpr float touchSlop = 10.0f;
+    static constexpr float armedSlop = 24.0f;
     bool longArmed_ = false;
+    bool menuOnUp_ = false;
 
     void pruneStaleTouches (int except)
     {
@@ -253,7 +281,10 @@ private:
             }
             swallowed_ = true;
             listener_.pointerCancel();
-            listener_.contextRequested (pressStart_);
+            if (pressStart_.kind == PointerKind::touch)
+                menuOnUp_ = true; // 뗄 때 띄운다 (위 up 참고)
+            else
+                listener_.contextRequested (pressStart_);
         }
     }
 

@@ -332,6 +332,14 @@ public:
 
     /** 리전 하나만 그 트랙을 거쳐(usePlugins) 임시 WAV 로 렌더한다 (뮤트·솔로·묶음 출력은 잠깐 풀었다 되돌린다). 만들지 못하면 없는 파일. */
     juce::File renderClipToTempFile (te::Clip&, bool usePlugins, double tailSeconds);
+    /** 같은 트랙의 여러 리전을 startBeat..endBeat 구간으로 한 파일에 렌더한다. */
+    juce::File renderClipsToTempFile (const std::vector<te::Clip*>&, double startBeat, double endBeat, bool usePlugins, double tailSeconds);
+
+    /** 리전 합치기 (Join): 같은 트랙의 MIDI 리전끼리는 음표를 한 리전으로, 오디오 리전끼리는 들리는 그대로 한 파일로 렌더해
+        첫 리전 자리에 놓는다 (되돌리기 한 번). 못 하면 nullptr 과 lastImportError(). */
+    te::Clip* joinClips (std::vector<te::Clip*>);
+    /** 합칠 수 없으면 그 까닭, 되면 빈 문자열. */
+    juce::String canJoinClips (const std::vector<te::Clip*>&) const;
 
     // ---- 페이드: 오디오 리전의 앞뒤를 서서히 (박 단위) ----
     double clipFadeInBeats (te::Clip&) const;

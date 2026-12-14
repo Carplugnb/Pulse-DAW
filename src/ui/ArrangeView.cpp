@@ -1730,6 +1730,31 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
     if (hit.clip != nullptr)
     {
         const auto isMidi = dynamic_cast<te::MidiClip*> (hit.clip) != nullptr;
+        // 합치기 후보: 여러 개를 골라 둔 채 그중 하나를 길게 누르면 그 트랙의 고른 리전 전부, 아니면 바로 오른쪽 리전
+        std::vector<te::EditItemID> joinIds;
+        {
+            const auto selected = selectedClips();
+            const auto inSelection = std::find (selected.begin(), selected.end(), hit.clip) != selected.end();
+            if (inSelection && selected.size() >= 2)
+            {
+                for (auto* c : selected)
+                    if (c->getTrack() == hit.clip->getTrack())
+                        joinIds.push_back (c->itemID);
+            }
+            else
+            {
+                te::Clip* next = nullptr;
+                const auto start = session_.clipStartBeat (*hit.clip);
+                for (auto* c : hit.track->getClips())
+                    if (c != hit.clip && session_.clipStartBeat (*c) > start
+                        && (next == nullptr || session_.clipStartBeat (*c) < session_.clipStartBeat (*next)))
+                        next = c;
+                if (next != nullptr)
+                    joinIds = { hit.clip->itemID, next->itemID };
+            }
+            if (joinIds.size() < 2)
+                joinIds.clear();
+        }
         session_.select (hit.track, hit.clip);
         const auto id = hit.clip->itemID;
 
@@ -1748,6 +1773,47 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                 session_.duplicateClip (*c);
         });
         m.addItem (u8 ("복사"), [this] { perform (Action::copy); });
+        {
+            // 누른 자리에서 자르기 (격자에 맞춘다)
+            const auto grid = snapGrid();
+            const auto at = grid > 0.0 ? std::round (xToBeat (ev.pos.x) / grid) * grid : xToBeat (ev.pos.x);
+            const auto start = session_.clipStartBeat (*hit.clip), end = start + session_.clipLengthBeats (*hit.clip);
+            m.addItem (u8 ("누른 자리에서 자르기"), at > start + 1.0e-6 && at < end - 1.0e-6, false, [this, id, at]
+            {
+                if (auto* c = te::findClipForID (session_.edit(), id))
+                    if (session_.splitClip (*c, at) != nullptr)
+                        ++editCount_;
+                repaint();
+            });
+        }
+        if (! joinIds.empty())
+        {
+            std::vector<te::Clip*> clips;
+            for (const auto& j : joinIds)
+                if (auto* c = te::findClipForID (session_.edit(), j))
+                    clips.push_back (c);
+            const auto reason = session_.canJoinClips (clips);
+            const auto label = joinIds.size() > 2 || std::find (joinIds.begin(), joinIds.end(), id) == joinIds.end() || selectedClips().size() >= 2
+                                   ? u8 ("고른 리전 합치기 (") + juce::String ((int) joinIds.size()) + u8 ("개)")
+                                   : u8 ("오른쪽 리전과 합치기");
+            m.addItem (reason.isEmpty() ? label : label + " - " + reason, reason.isEmpty(), false, [this, joinIds]
+            {
+                std::vector<te::Clip*> list;
+                for (const auto& j : joinIds)
+                    if (auto* c = te::findClipForID (session_.edit(), j))
+                        list.push_back (c);
+                extraSelection_.clear();
+                if (session_.joinClips (list) != nullptr)
+                {
+                    ++editCount_;
+                    if (session_.onAudioNotice)
+                        session_.onAudioNotice (u8 ("리전 ") + juce::String ((int) list.size()) + u8 ("개를 하나로 합쳤어요"));
+                }
+                else if (session_.onAudioNotice)
+                    session_.onAudioNotice (session_.lastImportError());
+                repaint();
+            });
+        }
         m.addItem (u8 ("이름 바꾸기…"), [this, id] { renameClip (id); });
         m.addItem (session_.isClipMuted (*hit.clip) ? u8 ("음소거 풀기") : u8 ("음소거"), [this, id]
         {
