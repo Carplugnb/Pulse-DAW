@@ -161,14 +161,27 @@ void DeviceScenario::buildWine()
         {
             const auto cmd = r->programCommand ({ "wineboot", "-i" });
             log ("wineboot command: " + cmd.joinIntoString (" ").substring (0, 600));
-            for (const auto& probe : { juce::StringArray { r->launcher[0], "--version" },
+            log ("wineboot command tail: " + cmd.joinIntoString (" ").substring (600));
+            auto envOnly = cmd;
+            const auto at = envOnly.indexOf (r->launcher[0]);
+            if (at > 0)
+                envOnly.removeRange (at, envOnly.size() - at);
+            auto version = envOnly;
+            version.add (r->launcher[0]);
+            version.add ("--version");
+            auto niceVersion = envOnly;
+            niceVersion.addArray ({ "/system/bin/nice", "-n", "10", r->launcher[0], "--version" });
+            auto wineVersion = envOnly;
+            wineVersion.addArray ({ r->launcher[0], r->launcher.size() > 1 ? r->launcher[1] : juce::String(), "--version" });
+            for (const auto& probe : { version, niceVersion, wineVersion,
+                                       juce::StringArray { r->launcher[0], "--version" },
                                        juce::StringArray { "/system/bin/sh", "-c", "id; ls -l " + r->launcher[0].quoted() + "; uname -a" } })
             {
                 juce::ChildProcess c;
                 if (c.start (probe, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
                 {
                     const auto text = c.readAllProcessOutput();
-                    log ("probe " + probe[0].fromLastOccurrenceOf ("/", false, false) + " exit " + juce::String ((int) c.getExitCode()) + ": "
+                    log ("probe " + probe.joinIntoString (" ").fromLastOccurrenceOf ("Runtimes/wine", false, false).substring (0, 80) + " exit " + juce::String ((int) c.getExitCode()) + ": "
                          + text.trim().replace ("\n", " | ").substring (0, 400));
                 }
                 else
