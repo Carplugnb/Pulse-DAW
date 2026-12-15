@@ -110,7 +110,7 @@ cat > "$pack/runtime.json" <<'JSON'
     "WINEPREFIX": "{root}/prefix",
     "WINEARCH": "win64",
     "WINEDEBUG": "-all",
-    "WINEDLLOVERRIDES": "winex11.drv=;winewayland.drv=;mscoree=;mshtml=",
+    "WINEDLLOVERRIDES": "winex11.drv=;winewayland.drv=;mscoree=;mshtml=;explorer.exe=d;plugplay.exe=d;iexplore.exe=d;winemenubuilder.exe=d;winedevice.exe=d;svchost.exe=d",
     "HOME": "{root}/home",
     "TMPDIR": "{root}/home"
   },

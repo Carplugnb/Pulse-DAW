@@ -100,6 +100,25 @@ namespace
         if (! r.windowsPaths)
             return env;
 
+        // 에뮬레이션(Box64)에서는 Wine 프로세스 하나하나가 수백 MB 를 먹는다. 접두 만들기(wineboot)가 띄우는
+        // explorer · plugplay · svchost · winedevice(×3) · iexplore 까지 합치면 10개 남짓이 한꺼번에 떠서
+        // 4GB 기기(TB370FU)는 메모리가 바닥나고, 안드로이드는 앱의 자식 프로세스를 정리(phantom process)해 버렸다.
+        // 플러그인을 띄우는 데는 이것들이 필요 없어서 끈다 (PC에서 접두 만들기 · 검사 확인, 동시 프로세스 10 → 4).
+        if (r.launcher.joinIntoString (" ").containsIgnoreCase ("box64"))
+        {
+            static const char* lean = "explorer.exe=d;plugplay.exe=d;iexplore.exe=d;winemenubuilder.exe=d;winedevice.exe=d;svchost.exe=d";
+            bool found = false;
+            for (auto& e : env)
+                if (e.startsWith ("WINEDLLOVERRIDES="))
+                {
+                    found = true;
+                    if (! e.contains ("explorer.exe"))
+                        e << (e.endsWithChar ('=') ? "" : ";") << lean;
+                }
+            if (! found)
+                env.add (juce::String ("WINEDLLOVERRIDES=") + lean);
+        }
+
         const auto hasOwn = std::any_of (env.begin(), env.end(), [] (const juce::String& e) { return e.startsWith ("XDG_RUNTIME_DIR="); });
         const juce::File inherited (juce::SystemStats::getEnvironmentVariable ("XDG_RUNTIME_DIR", {}));
         if (! hasOwn && ! (inherited.getFullPathName().isNotEmpty() && inherited.isDirectory()))
@@ -416,8 +435,13 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
             break;
         out.write (buffer, (size_t) n);
     }
+    // Box64 가 "Error initializing native libz…" 같은 줄(에뮬레이션 쪽 라이브러리로 대신 씀)을 잔뜩 찍어 진짜 오류를 가린다
+    juce::StringArray lines;
+    for (const auto& line : juce::StringArray::fromLines (out.toString()))
+        if (! line.contains ("Error initializing native") && line.trim().isNotEmpty())
+            lines.add (line);
     log = "wineboot exit " + juce::String ((int) child.getExitCode()) + " in "
-          + juce::String ((juce::Time::getMillisecondCounter() - started) / 1000) + " s\n" + out.toString().getLastCharacters (1500);
+          + juce::String ((juce::Time::getMillisecondCounter() - started) / 1000) + " s\n" + lines.joinIntoString ("\n").getLastCharacters (1500);
     // wineboot 가 끝나도 wineserver 가 레지스트리를 몇 초 뒤에 쓴다
     for (int i = 0; i < 100 && ! isPrefixReady (r); ++i)
         juce::Thread::sleep (200);

@@ -2,6 +2,9 @@
 // 시나리오 3 (곡 하나 끝까지)은 DeviceScenarioSong.cpp.
 #include "DeviceScenario.h"
 #include "../bridge/Bridge.h"
+#if ! defined (_WIN32)
+ #include <dirent.h>
+#endif
 #include "../engine/AppFolders.h"
 
 namespace pd
@@ -14,11 +17,18 @@ namespace
     {
         int count = 0;
         juce::int64 rssKb = 0;
-        for (const auto& entry : juce::RangedDirectoryIterator (juce::File ("/proc"), false, "*", juce::File::findDirectories))
+        juce::Array<juce::File> dirs;
+       #if ! defined (_WIN32)
+        if (auto* d = ::opendir ("/proc"))
         {
-            const auto dir = entry.getFile();
-            if (! dir.getFileName().containsOnly ("0123456789"))
-                continue;
+            while (auto* e = ::readdir (d))
+                if (e->d_name[0] >= '1' && e->d_name[0] <= '9')
+                    dirs.add (juce::File ("/proc/" + juce::String (e->d_name)));
+            ::closedir (d);
+        }
+       #endif
+        for (const auto& dir : dirs)
+        {
             juce::MemoryBlock raw;
             if (! dir.getChildFile ("cmdline").loadFileAsData (raw) || raw.getSize() == 0)
                 continue;
