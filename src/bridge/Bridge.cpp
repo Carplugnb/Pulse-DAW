@@ -253,6 +253,14 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
             return false;
         }
     }
+    // 끝난 뒤에 남은 출력도 읽는다 (금방 끝나면 위 반복에서 한 번도 못 읽었다)
+    for (;;)
+    {
+        const auto n = child.readProcessOutput (buffer, (int) sizeof (buffer));
+        if (n <= 0)
+            break;
+        out.write (buffer, (size_t) n);
+    }
     log = "wineboot exit " + juce::String ((int) child.getExitCode()) + " in "
           + juce::String ((juce::Time::getMillisecondCounter() - started) / 1000) + " s\n" + out.toString().getLastCharacters (1500);
     // wineboot 가 끝나도 wineserver 가 레지스트리를 몇 초 뒤에 쓴다

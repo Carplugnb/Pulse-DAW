@@ -157,6 +157,24 @@ void DeviceScenario::buildWine()
             return;
         }
         log ("prefix ready before: " + juce::String (bridge::isPrefixReady (*r) ? "yes" : "no"));
+        // 진단: Box64 가 이 기기에서 뜨는지, 명령이 어떻게 생겼는지
+        {
+            const auto cmd = r->programCommand ({ "wineboot", "-i" });
+            log ("wineboot command: " + cmd.joinIntoString (" ").substring (0, 600));
+            for (const auto& probe : { juce::StringArray { r->launcher[0], "--version" },
+                                       juce::StringArray { "/system/bin/sh", "-c", "id; ls -l " + r->launcher[0].quoted() + "; uname -a" } })
+            {
+                juce::ChildProcess c;
+                if (c.start (probe, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+                {
+                    const auto text = c.readAllProcessOutput();
+                    log ("probe " + probe[0].fromLastOccurrenceOf ("/", false, false) + " exit " + juce::String ((int) c.getExitCode()) + ": "
+                         + text.trim().replace ("\n", " | ").substring (0, 400));
+                }
+                else
+                    log ("probe " + probe[0] + " did not start");
+            }
+        }
         t0_ = juce::Time::getMillisecondCounterHiRes();
         worstGapMs_ = 0.0;
         lastPoll_ = 0.0;
