@@ -6,6 +6,7 @@
 #include "../engine/Session.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
+#include "../engine/Presets.h"
 #include "Icons.h"
 #include "Widgets.h"
 #include "QuickView.h"
@@ -66,6 +67,14 @@ inline juce::Array<te::AutomatableParameter*> mainParameters (te::Plugin& p, int
     return result;
 }
 
+/** 노브를 잡았다(true)·놓았다(false)를 알리는 곳. 화면 맨 위(MainComponent)가 채워 두고 Session 의
+    오토메이션 쓰기로 넘긴다 (노브는 Session 을 모르므로). */
+inline std::function<void (te::AutomatableParameter&, bool)>& paramGestureHook()
+{
+    static std::function<void (te::AutomatableParameter&, bool)> hook;
+    return hook;
+}
+
 /** 파라미터 하나에 붙는 노브. 값은 정규화(0~1)로 주고받는다. */
 class ParamKnob : public juce::Component, private juce::Timer
 {
@@ -90,6 +99,8 @@ public:
                 param_->setNormalisedParameter ((float) slider_.getValue(), juce::sendNotificationSync);
             repaint();
         };
+        slider_.onDragStart = [this] { if (param_ != nullptr && paramGestureHook()) paramGestureHook() (*param_, true); };
+        slider_.onDragEnd = [this] { if (param_ != nullptr && paramGestureHook()) paramGestureHook() (*param_, false); };
 
         name_ = param.getParameterName();
         horizontal_ = horizontal;
@@ -203,48 +214,244 @@ inline bool hasNativeEditor (te::Plugin& p)
     return instance->hasEditor();
 }
 
-/** 프로그램(프리셋) 이름 표시: "폴더 / 이름"이면 이름만, 아니면 "번호  이름". */
+/** 프로그램(프리셋) 이름 표시. 프리셋 파일을 불러왔으면 그 이름, "폴더 / 이름"이면 이름만, 아니면 "번호  이름".
+    프로그램도 불러온 프리셋도 없으면 "프리셋". */
 inline juce::String programLabel (Session& session, te::Plugin& p)
 {
+    if (const auto loaded = presets::loadedName (p); loaded.isNotEmpty())
+        return loaded;
+
     const auto names = session.programNames (p);
     const auto current = session.currentProgram (p);
     if (! juce::isPositiveAndBelow (current, names.size()))
-        return "-";
+        return names.isEmpty() ? juce::String::fromUTF8 ("프리셋") : juce::String ("-");
 
     const auto name = names[current].trim();
     return name.contains (" / ") ? name.fromFirstOccurrenceOf (" / ", false, false)
                                  : juce::String (current + 1).paddedLeft ('0', 2) + "  " + name;
 }
 
-/** 프로그램 고르기 메뉴. "폴더 / 이름" 꼴이면 폴더별 하위 메뉴로 묶는다 (OB-Xf 공장 패치처럼 수백 개일 때). */
-inline void showProgramMenu (Session& session, te::Plugin& p, juce::Component& target, std::function<void (int)> choose)
+/** 프리셋 저장·가져오기·내보내기 (파일 고르기 창과 이름 묻기). */
+namespace preset_ui
+{
+    inline std::unique_ptr<juce::FileChooser>& chooser()
+    {
+        static std::unique_ptr<juce::FileChooser> c;
+        return c;
+    }
+
+    inline void tell (Session& s, const juce::String& text)
+    {
+        if (s.onAudioNotice)
+            s.onAudioNotice (text);
+    }
+
+    inline juce::String nameOf (const juce::URL& url)
+    {
+        juce::String name;
+        if (url.isLocalFile())
+            name = url.getLocalFile().getFileName();
+       #if JUCE_ANDROID
+        else
+            name = juce::AndroidDocument::fromDocument (url).getInfo().getName();
+       #endif
+        if (name.isEmpty())
+            name = juce::URL::removeEscapeChars (url.getFileName()).fromLastOccurrenceOf ("/", false, false);
+        return name;
+    }
+
+    inline void saveAs (Session& session, te::Plugin& plugin, juce::Component* near, std::function<void()> done)
+    {
+        auto* w = new juce::AlertWindow (juce::String::fromUTF8 ("프리셋 저장"),
+                                         juce::String::fromUTF8 ("앱의 프리셋 폴더에 저장해요 (") + plugin.getName() + ")",
+                                         juce::MessageBoxIconType::NoIcon, near);
+        auto suggested = presets::loadedName (plugin);
+        if (suggested.isEmpty())
+            suggested = plugin.getName() + " " + juce::String (presets::list (plugin).size() + 1);
+        w->addTextEditor ("name", suggested);
+        w->addButton (juce::String::fromUTF8 ("저장"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton (juce::String::fromUTF8 ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([&session, ptr = te::Plugin::Ptr (&plugin), w, done] (int result)
+        {
+            if (result != 1)
+                return;
+            juce::String error;
+            const auto file = presets::save (*ptr, w->getTextEditorContents ("name"), error);
+            tell (session, file.existsAsFile() ? juce::String::fromUTF8 ("프리셋을 저장했어요: ") + file.getFileNameWithoutExtension() : error);
+            if (done)
+                done();
+        }), true);
+    }
+
+    inline void importFile (Session& session, te::Plugin& plugin, std::function<void()> done)
+    {
+        chooser() = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("프리셋 가져오기 · ") + plugin.getName(),
+                                                         juce::File(), presets::patternsFor (plugin) + ";*.zip");
+        chooser()->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                [&session, ptr = te::Plugin::Ptr (&plugin), done] (const juce::FileChooser& fc)
+        {
+            const auto url = fc.getURLResult();
+            if (url.isEmpty())
+                return;
+            const auto name = nameOf (url);
+            auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
+            juce::String error;
+            if (in != nullptr && name.endsWithIgnoreCase (".zip"))
+            {
+                // 무료 프리셋 팩(zip): 받은 그대로 골라 넣으면 읽을 수 있는 것만 풀어 넣는다
+                const auto tmp = folders::cache().getChildFile ("preset-pack").getChildFile (juce::File::createLegalFileName (name));
+                tmp.getParentDirectory().createDirectory();
+                {
+                    juce::FileOutputStream out (tmp);
+                    out.setPosition (0);
+                    out.truncate();
+                    out.writeFromInputStream (*in, -1);
+                }
+                const auto n = presets::importPack (*ptr, tmp, error);
+                tmp.deleteFile();
+                tell (session, n > 0 ? juce::String (n) + juce::String::fromUTF8 ("개 프리셋을 넣었어요 · ") + name.upToLastOccurrenceOf (".", false, false) : error);
+                if (done)
+                    done();
+                return;
+            }
+            const auto stored = in != nullptr ? presets::importStream (*ptr, *in, name, error) : juce::File();
+            if (in == nullptr)
+                error = juce::String::fromUTF8 ("파일을 열지 못했어요");
+            tell (session, stored.existsAsFile() ? juce::String::fromUTF8 ("프리셋을 불러오고 프리셋 폴더에 넣었어요: ") + stored.getFileNameWithoutExtension()
+                                                 : error);
+            if (done)
+                done();
+        });
+    }
+
+    inline void exportFile (Session& session, te::Plugin& plugin, bool native)
+    {
+        juce::MemoryBlock data;
+        const auto ext = presets::write (plugin, data, native);
+        auto base = presets::loadedName (plugin);
+        if (base.isEmpty())
+            base = plugin.getName();
+       #if JUCE_ANDROID || JUCE_IOS
+        const auto folder = folders::exports();
+       #else
+        const auto folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+       #endif
+        chooser() = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("프리셋 내보내기"),
+                                                         folder.getChildFile (juce::File::createLegalFileName (base) + "." + ext), "*." + ext);
+        chooser()->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                    | juce::FileBrowserComponent::warnAboutOverwriting,
+                                [&session, data] (const juce::FileChooser& fc)
+        {
+            const auto url = fc.getURLResult();
+            if (url.isEmpty())
+                return;
+            bool ok = false;
+            if (url.isLocalFile())
+                ok = url.getLocalFile().replaceWithData (data.getData(), data.getSize());
+            else if (auto out = url.createOutputStream())
+                ok = out->write (data.getData(), data.getSize());
+            tell (session, ok ? juce::String::fromUTF8 ("프리셋을 내보냈어요") : juce::String::fromUTF8 ("내보내지 못했어요"));
+        });
+    }
+} // namespace preset_ui
+
+/** 프리셋 메뉴: 저장·가져오기·내보내기, 앱 프리셋 폴더의 파일, 그리고 플러그인 자체 프로그램.
+    프로그램이 "폴더 / 이름" 꼴이면 폴더별 하위 메뉴로 묶는다 (OB-Xf 공장 패치처럼 수백 개일 때). */
+inline juce::PopupMenu programMenu (Session& session, te::Plugin& p, juce::Component& target, std::function<void (int)> choose,
+                                    std::function<void()> changed = {})
 {
     const auto names = session.programNames (p);
     const auto current = session.currentProgram (p);
+    const auto loaded = presets::loadedName (p);
+    const auto ptr = te::Plugin::Ptr (&p);
+    auto* near = target.getTopLevelComponent();
 
     juce::PopupMenu m;
-    juce::StringArray folders;
-    std::map<juce::String, juce::PopupMenu> byFolder;
-    for (int i = 0; i < names.size(); ++i)
+    m.addItem (juce::String::fromUTF8 ("현재 소리를 프리셋으로 저장…"), [&session, ptr, near, changed] { preset_ui::saveAs (session, *ptr, near, changed); });
+    m.addItem (juce::String::fromUTF8 ("파일에서 가져오기…"), [&session, ptr, changed] { preset_ui::importFile (session, *ptr, changed); });
     {
-        const auto name = names[i].trim();
-        if (name.contains (" / "))
+        juce::PopupMenu out;
+        out.addItem (juce::String::fromUTF8 ("Pulse 프리셋 (.pdpreset)"), [&session, ptr] { preset_ui::exportFile (session, *ptr, false); });
+        juce::StringArray native;
+        if (auto* inst = presets::instanceOf (p); inst != nullptr && dynamic_cast<WrappedProcessor*> (inst) == nullptr)
         {
-            const auto folder = name.upToFirstOccurrenceOf (" / ", false, false);
-            folders.addIfNotAlreadyThere (folder);
-            byFolder[folder].addItem (name.fromFirstOccurrenceOf (" / ", false, false), true, i == current, [choose, i] { choose (i); });
+            if (auto* bridged = dynamic_cast<bridge::BridgedInstance*> (inst))
+                native = bridged->presetExtensions();
+            else
+                native = pdbridge::presetfiles::extensionsFor (*inst);
         }
-        else
-        {
-            m.addItem (juce::String (i + 1).paddedLeft ('0', 2) + "  " + name, true, i == current, [choose, i] { choose (i); });
-        }
+        if (! native.isEmpty())
+            out.addItem (juce::String::fromUTF8 ("플러그인 형식 (.") + native[0] + ")", [&session, ptr] { preset_ui::exportFile (session, *ptr, true); });
+        m.addSubMenu (juce::String::fromUTF8 ("내보내기"), out);
     }
-    for (const auto& f : folders)
-        m.addSubMenu (f, byFolder[f]);
 
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target)
-                         .withStandardItemHeight (40)
-                         .withMaximumNumColumns (folders.isEmpty() ? 2 : 1));
+    const auto files = presets::list (p);
+    if (! files.isEmpty())
+    {
+        m.addSectionHeader (juce::String::fromUTF8 ("내 프리셋"));
+        const auto folder = presets::folderFor (p);
+        std::map<juce::String, juce::PopupMenu> sub;
+        juce::StringArray subNames;
+        for (auto& f : files)
+        {
+            const auto label = f.getFileNameWithoutExtension();
+            auto pick = [&session, ptr, f, changed]
+            {
+                juce::String error;
+                if (! presets::load (*ptr, f, error))
+                    preset_ui::tell (session, error);
+                if (changed)
+                    changed();
+            };
+            const auto ticked = label == loaded;
+            if (f.getParentDirectory() == folder)
+                m.addItem (label, true, ticked, pick);
+            else
+            {
+                const auto dir = f.getParentDirectory().getRelativePathFrom (folder);
+                subNames.addIfNotAlreadyThere (dir);
+                sub[dir].addItem (label, true, ticked, pick);
+            }
+        }
+        for (auto& d : subNames)
+            m.addSubMenu (d, sub[d]);
+    }
+
+    if (! names.isEmpty())
+    {
+        m.addSectionHeader (juce::String::fromUTF8 ("플러그인 프로그램"));
+        juce::StringArray programFolders;
+        std::map<juce::String, juce::PopupMenu> byFolder;
+        for (int i = 0; i < names.size(); ++i)
+        {
+            const auto name = names[i].trim();
+            const auto ticked = loaded.isEmpty() && i == current;
+            if (name.contains (" / "))
+            {
+                const auto folder = name.upToFirstOccurrenceOf (" / ", false, false);
+                programFolders.addIfNotAlreadyThere (folder);
+                byFolder[folder].addItem (name.fromFirstOccurrenceOf (" / ", false, false), true, ticked, [choose, i] { choose (i); });
+            }
+            else
+            {
+                m.addItem (juce::String (i + 1).paddedLeft ('0', 2) + "  " + name, true, ticked, [choose, i] { choose (i); });
+            }
+        }
+        for (const auto& f : programFolders)
+            m.addSubMenu (f, byFolder[f]);
+    }
+
+    return m;
+}
+
+inline void showProgramMenu (Session& session, te::Plugin& p, juce::Component& target, std::function<void (int)> choose,
+                             std::function<void()> changed = {})
+{
+    const auto many = session.programNames (p).size() > 40 && presets::list (p).size() < 20;
+    ui::showMenu (programMenu (session, p, target, std::move (choose), std::move (changed)),
+                  juce::PopupMenu::Options().withTargetComponent (&target)
+                            .withStandardItemHeight (40)
+                            .withMaximumNumColumns (many ? 2 : 1));
 }
 
 /** 컴포넌트 아래 어딘가에 자기 OpenGL 화면을 붙인 것이 있는지 (Vial 등). */
@@ -323,9 +530,19 @@ public:
         const auto x = (availW - shownW) * 0.5f, y = (availH - shownH) * 0.5f;
         editor_->setTopLeftPosition (0, 0);
         const auto newTransform = juce::AffineTransform::scale (transformScale).translated (std::round (x), std::round (y));
-        const auto scaleChanged = std::abs (transformScale - lastTransformScale_) > 1.0e-4f;
+        // 배율뿐 아니라 가운데 맞춤 자리(옮김)만 바뀌어도 다시 놓는다: 안 그러면 OpenGL 화면이 옛 자리에 그려진다
+        // (옆 브라우저를 열면 Vial 이 오른쪽으로 밀려 잘리고, 크게 하면 왼쪽에 붙던 문제)
+        const auto scaleChanged = std::abs (transformScale - lastTransformScale_) > 1.0e-4f
+                                  || editor_->getTransform() != newTransform;
         lastTransformScale_ = transformScale;
         editor_->setTransform (newTransform);
+        // JUCE 는 변환이 바뀔 때 '옮겨짐'을 알리지 않아 OpenGL 화면(안드로이드 Surface)이 옛 자리에 남는다.
+        // 한 화소 밀었다 되돌려 OpenGL 붙임이 새 자리를 다시 재게 한다.
+        if (scaleChanged)
+        {
+            editor_->setTopLeftPosition (1, 0);
+            editor_->setTopLeftPosition (0, 0);
+        }
 
         // 자체 OpenGL 화면(Vial 등)은 보이는 배율로 하위 부품을 화소 단위로 다시 놓는다. 변환만 바뀌면 크기 변화
         // 알림이 가지 않아 다음 프레임까지 옛 배율로 남으므로 (누른 자리와 그려진 자리가 어긋남) 바로 다시 놓게 한다.

@@ -190,7 +190,8 @@ namespace vital {
       simd_type less_than_mask = _mm_cmpgt_epi32(two, one);
       return _mm_or_si128(_mm_and_si128(less_than_mask, one), _mm_andnot_si128(less_than_mask, two));
 #elif VITAL_NEON
-      return vminq_u32(one, two);
+      // PocketDAW: SSE 경로와 같게 부호 있는 비교로 고른다.
+      return vreinterpretq_u32_s32(vminq_s32(vreinterpretq_s32_u32(one), vreinterpretq_s32_u32(two)));
 #endif
     }
 
@@ -634,7 +635,8 @@ namespace vital {
 #elif VITAL_SSE2
       return _mm_max_ps(one, two);
 #elif VITAL_NEON
-      return vmaxq_f32(one, two);
+      // PocketDAW: _mm_max_ps와 같게. one > two면 one, 아니면(NaN 포함) two.
+      return vbslq_f32(vcgtq_f32(one, two), one, two);
 #endif
     }
 
@@ -644,7 +646,8 @@ namespace vital {
 #elif VITAL_SSE2
       return _mm_min_ps(one, two);
 #elif VITAL_NEON
-      return vminq_f32(one, two);
+      // PocketDAW: _mm_min_ps와 같게. one < two면 one, 아니면(NaN 포함) two.
+      return vbslq_f32(vcltq_f32(one, two), one, two);
 #endif
     }
 
@@ -710,9 +713,9 @@ namespace vital {
       simd_type swap = _mm_shuffle_ps(sum, sum, _MM_SHUFFLE(2, 3, 0, 1));
       return _mm_cvtss_f32(_mm_add_ps(sum, swap));
 #elif VITAL_NEON
-      float32x2_t sum = vpadd_f32(vget_low_f32(value), vget_high_f32(value));
-      sum = vpadd_f32(sum, sum);
-      return vget_lane_f32(sum, 0);
+      // PocketDAW: SSE 경로와 같은 순서 (v0 + v2) + (v1 + v3)로 더한다.
+      float32x2_t sum = vadd_f32(vget_low_f32(value), vget_high_f32(value));
+      return vget_lane_f32(sum, 0) + vget_lane_f32(sum, 1);
 #endif
     }
 

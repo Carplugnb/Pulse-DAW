@@ -1,7 +1,9 @@
-# PocketDAW에서 바꾼 점 (Vital 소스 → 내장 악기 Vial)
+# PocketDAW에서 바꾼 점 (Vital 소스 → 내장 악기 VitaRM)
 
 원본: https://github.com/mtytel/vital (커밋 636ca0e, GPLv3). 원본 README의 조건에 따라
-- "Vital" 이름은 쓰지 않고, 소스가 원래 빌드하는 이름인 **Vial**을 쓴다.
+- "Vital" 이름은 쓰지 않는다. 보이는 이름은 **VitaRM**(2026-12, 예전 이름 Vial). 저장된 프로젝트와 맞도록
+  코드 안 id(`vial`)·파일 이름(`VialAdapter.cpp` 등)·데이터 폴더 이름(`Vial`)은 그대로 두고,
+  앱 프리셋 폴더는 `Presets/Vial` → `Presets/VitaRM`으로 한 번 옮긴다(`folders::renameLegacyFolders`).
 - vital.audio 계정·스토어·업데이트 서비스에 접속하는 기능은 켜지 않는다 (`NO_AUTH=1`, 다운로드·업데이트 창은 열리지 않음).
 - 무료판에 들어 있는 공장 프리셋·웨이브테이블은 넣지 않았다. 대신 PocketDAW가 만든 기본 프리셋 6개를
   `pocketdaw/VialAdapter.cpp`에서 코드로 만든다.
@@ -38,3 +40,14 @@
   칸에 맞춰 줄여 보일 때도) 누른 자리와 그려진 자리가 어긋나 터치가 엉뚱한 부품으로 갔다.
   `FullInterface`가 하위 부품마다 `1/display_scale_` 변환을 걸고(`applyPixelScalingToChildren`, `childrenChanged`),
   하위 좌표를 자기 좌표로 바꿔 팝업을 놓는 다섯 곳은 `toPixels(...)`로 화소로 되돌린다.
+
+## arm64(NEON)에서 x86(SSE)과 같은 소리 (2026-12)
+원본 그대로 arm64로 빌드하면 x86과 소리가 달랐다(파형 상관 0.56~0.81). 원인과 수정:
+- `producers/synth_oscillator.cpp` 무작위 시작 위상: 음수일 수 있는 float를 uint32_t에 바로 넣는 UB.
+  x86은 한 바퀴 돌려 넣고 arm64는 0이 되어, 무작위 위상의 절반이 0이었다 → 64비트 정수를 거쳐 넣는다.
+- NEON 함수를 SSE와 같은 의미로: `toInt`(짝수 반올림, 넘치거나 NaN이면 0x80000000), 정수 `min`(부호 있는 비교),
+  실수 `max`·`min`(NaN이면 두 번째 값), `sum`(더하는 순서 (v0+v2)+(v1+v3)), `sqrt`는 `vsqrtq_f32` 한 번에.
+- VitaRM 소스는 FMA로 합치지 않는다: unity_build 파일마다 `#pragma clang fp contract(off)`, 데스크톱 CMake는 `-ffp-contract=off`,
+  안드로이드는 앱 전체가 `-ffp-contract=fast-honor-pragmas`라 이 지시가 먹는다.
+- 확인: `tools/check_vital_neon.sh`가 SIMD 함수를 x86과 aarch64(qemu)로 돌려 비교한다 (데스크톱 CI에서도 돈다).
+  별도 검증에서 시험 패치 렌더가 x86과 상관 0.99999 이상, 잔차 SNR 49.6~108 dB였다 (남은 차이는 libm 차이).

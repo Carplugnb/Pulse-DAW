@@ -1,4 +1,8 @@
 #include "BuiltIns.h"
+#include "orchestra/OrchestraProcessor.h"
+#include "drums/PulseDrums.h"
+#include "tune/PulseTune.h"
+#include "loudness/PulseLoudness.h"
 
 // 헤더를 섞지 않으려고 생성·연결 함수만 선언해서 쓴다.
 juce::AudioProcessor* JUCE_CALLTYPE pocketdaw_createDexed(); // third_party/dexed (GPLv3)
@@ -9,15 +13,54 @@ std::unique_ptr<juce::AudioProcessor> create();
 juce::StringArray programNames (juce::AudioProcessor&);
 int currentProgram (juce::AudioProcessor&);
 void loadProgram (juce::AudioProcessor&, int);
+bool loadPresetFile (juce::AudioProcessor&, const juce::File&, juce::String&);
+}
+
+namespace pocketdaw_dexed // third_party/dexed/pocketdaw/DexedAdapter.cpp (GPLv3)
+{
+bool loadPresetFile (juce::AudioProcessor&, const juce::File&, juce::String&);
 }
 
 namespace pocketdaw_obxf // third_party/obxf/pocketdaw/ObxfAdapter.cpp (GPLv3)
 {
+    bool loadPresetFile (juce::AudioProcessor&, const juce::File&, juce::String&);
     std::unique_ptr<juce::AudioProcessor> create();
     juce::StringArray programNames (juce::AudioProcessor&);
     int currentProgram (juce::AudioProcessor&);
     void loadProgram (juce::AudioProcessor&, int);
 }
+
+// mda 플러그인들 (MIT, Paul Kellett · JUCE 이식 M.I. Hollemans): third_party/mda/pocketdaw/Mda*.cpp
+juce::AudioProcessor* pocketdaw_mda_create_EPiano(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Piano(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_JX10(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_DX10(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Ambience(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Delay(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Detune(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_RingMod(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Stereo(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Image(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Dynamics(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Limiter(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Overdrive(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Bandisto(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Degrade(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_RezFilter(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_SubSynth(); // third_party/mda (MIT)
+juce::AudioProcessor* pocketdaw_mda_create_Dither(); // third_party/mda (MIT)
+
+namespace pocketdaw_nam // third_party/nam/pocketdaw/NamAdapter.cpp (MIT)
+{
+std::unique_ptr<juce::AudioProcessor> create();
+bool loadPresetFile (juce::AudioProcessor&, const juce::File&, juce::String&);
+}
+
+// Dragonfly 리버브 (GPLv3): third_party/dragonfly/pocketdaw/Dragonfly*.cpp
+juce::AudioProcessor* pocketdaw_create_dragonfly_hall();
+juce::AudioProcessor* pocketdaw_create_dragonfly_room();
+juce::AudioProcessor* pocketdaw_create_dragonfly_plate();
+juce::AudioProcessor* pocketdaw_create_dragonfly_early();
 
 #if JUCE_INTEL
  #include <immintrin.h>
@@ -26,18 +69,123 @@ namespace pocketdaw_obxf // third_party/obxf/pocketdaw/ObxfAdapter.cpp (GPLv3)
 namespace pd
 {
 
+namespace
+{
+    /** mda 플러그인 하나 (자체 프로그램은 JUCE 프로그램 그대로, 화면은 파라미터 보기). */
+    BuiltInPlugin mda (const char* id, const char* name, const char* description, bool instrument,
+                       juce::AudioProcessor* (*create)(), const char* category = "")
+    {
+        BuiltInPlugin p;
+        p.id = id;
+        p.name = name;
+        p.description = juce::String::fromUTF8 (description);
+        p.manufacturer = "mda (Paul Kellett)";
+        p.licence = "MIT";
+        p.isInstrument = instrument;
+        p.numOutputs = 2;
+        p.create = [create] { return std::unique_ptr<juce::AudioProcessor> (create()); };
+        p.category = juce::String::fromUTF8 (category);
+        return p;
+    }
+}
+
 const std::vector<BuiltInPlugin>& builtInPlugins()
 {
-    static const std::vector<BuiltInPlugin> list {
+    static const std::vector<BuiltInPlugin> list = []
+    {
+        std::vector<BuiltInPlugin> l {
         { "dexed", "Dexed", juce::String::fromUTF8 ("DX7 FM 신스 · 프리셋 32개"), "Digital Suburban", "GPLv3", true, 2,
-          [] { return std::unique_ptr<juce::AudioProcessor> (pocketdaw_createDexed()); }, {}, {}, {} },
+          [] { return std::unique_ptr<juce::AudioProcessor> (pocketdaw_createDexed()); }, {}, {}, {},
+          { "syx" }, pocketdaw_dexed::loadPresetFile },
         { "obxf", "OB-Xf", juce::String::fromUTF8 ("OB-X 계열 아날로그 신스 · 공장 패치 600여 개"), "Surge Synth Team", "GPLv3", true, 2,
           [] { return pocketdaw_obxf::create(); },
-          pocketdaw_obxf::programNames, pocketdaw_obxf::currentProgram, pocketdaw_obxf::loadProgram },
-        { "vial", "Vial", juce::String::fromUTF8 ("스펙트럼 웨이브테이블 신스 · 기본 프리셋 6개"), "Vial", "GPLv3", true, 2,
+          pocketdaw_obxf::programNames, pocketdaw_obxf::currentProgram, pocketdaw_obxf::loadProgram,
+          { "fxp" }, pocketdaw_obxf::loadPresetFile },
+        // id는 "vial" 그대로 (저장된 프로젝트가 이 id로 악기를 찾는다). 보이는 이름만 VitaRM.
+        { "vial", "VitaRM", juce::String::fromUTF8 ("스펙트럼 웨이브테이블 신스 · arm64 네이티브 · 기본 프리셋 6개"), "Semanti Labs", "GPLv3", true, 2,
           [] { return pocketdaw_vial::create(); },
-          pocketdaw_vial::programNames, pocketdaw_vial::currentProgram, pocketdaw_vial::loadProgram },
-    };
+          pocketdaw_vial::programNames, pocketdaw_vial::currentProgram, pocketdaw_vial::loadProgram,
+          { "vital" }, pocketdaw_vial::loadPresetFile },
+        // SFZ 오케스트라 라이브러리(VSCO 2 CE · VPO)를 sfizz(BSD-2)로 연주. 라이브러리는 앱에 넣지 않고 받거나 가져온다.
+        { "orchestra", "Pulse Orchestra", juce::String::fromUTF8 ("현악·관악 오케스트라 (VSCO 2 CE · VPO) · 노트마다 주법"), "Semanti Labs",
+          "GPLv3 (sfizz BSD-2)", true, 2,
+          [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<orchestra::OrchestraProcessor>()); }, {}, {}, {} },
+        // 샘플 없이 합성하는 드럼 킷. C1부터 16음이 드럼 패드 16개와 맞는다.
+        { "drums", "Pulse Drums", juce::String::fromUTF8 ("신스 드럼 킷 (808 계열) · 패드 16개 · 킷 5가지"), "Semanti Labs", "GPLv3", true, 2,
+          [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<drums::PulseDrumsProcessor>()); }, {}, {}, {} },
+        };
+        l.push_back (mda ("mda-epiano", "mda EPiano", "로즈 계열 일렉트릭 피아노 · 프리셋 8개", true, pocketdaw_mda_create_EPiano));
+        l.push_back (mda ("mda-piano", "mda Piano", "샘플 기반 어쿠스틱 피아노 (가벼움) · 프리셋 8개", true, pocketdaw_mda_create_Piano));
+        l.push_back (mda ("mda-jx10", "mda JX10", "2오실레이터 아날로그 폴리 신스 · 프리셋 52개", true, pocketdaw_mda_create_JX10));
+        l.push_back (mda ("mda-dx10", "mda DX10", "가벼운 2오퍼레이터 FM 신스 · 프리셋 32개", true, pocketdaw_mda_create_DX10));
+        l.push_back (mda ("mda-ambience", "mda Ambience", "짧은 공간감 리버브", false, pocketdaw_mda_create_Ambience, "공간"));
+        l.push_back (mda ("mda-delay", "mda Delay", "스테레오 딜레이 (좌우 시간 따로, 피드백 톤)", false, pocketdaw_mda_create_Delay, "공간"));
+        l.push_back (mda ("mda-detune", "mda Detune", "살짝 음을 어긋나게 해 두껍게 (코러스 대신)", false, pocketdaw_mda_create_Detune, "모듈레이션"));
+        l.push_back (mda ("mda-ringmod", "mda RingMod", "링 모듈레이터 (금속성 소리)", false, pocketdaw_mda_create_RingMod, "모듈레이션"));
+        l.push_back (mda ("mda-stereo", "mda Stereo", "모노를 스테레오로 넓히기", false, pocketdaw_mda_create_Stereo, "모듈레이션"));
+        l.push_back (mda ("mda-image", "mda Image", "미드·사이드 폭과 위치 조절", false, pocketdaw_mda_create_Image, "모듈레이션"));
+        l.push_back (mda ("mda-dynamics", "mda Dynamics", "컴프레서 + 리미터 + 게이트", false, pocketdaw_mda_create_Dynamics, "다이내믹"));
+        l.push_back (mda ("mda-limiter", "mda Limiter", "간단한 피크 리미터", false, pocketdaw_mda_create_Limiter, "다이내믹"));
+        l.push_back (mda ("mda-overdrive", "mda Overdrive", "부드러운 오버드라이브", false, pocketdaw_mda_create_Overdrive, "드라이브"));
+        l.push_back (mda ("mda-bandisto", "mda Bandisto", "3밴드 디스토션", false, pocketdaw_mda_create_Bandisto, "드라이브"));
+        l.push_back (mda ("mda-degrade", "mda Degrade", "비트·샘플레이트 낮추기 (로파이)", false, pocketdaw_mda_create_Degrade, "드라이브"));
+        l.push_back (mda ("mda-rezfilter", "mda RezFilter", "레조넌스 필터 + 엔벨로프·LFO", false, pocketdaw_mda_create_RezFilter, "EQ·필터"));
+        l.push_back (mda ("mda-subsynth", "mda SubSynth", "서브 베이스 더하기", false, pocketdaw_mda_create_SubSynth, "기타"));
+        l.push_back (mda ("mda-dither", "mda Dither", "비트 줄일 때 디더 (마스터링)", false, pocketdaw_mda_create_Dither, "콘솔"));
+
+        auto dragonfly = [&l] (const char* id, const char* name, const char* description, juce::AudioProcessor* (*create)())
+        {
+            auto p = mda (id, name, description, false, create, "공간");
+            p.manufacturer = "Michael Willis";
+            p.licence = "GPLv3";
+            l.push_back (p);
+        };
+        dragonfly ("dragonfly-hall", "Dragonfly Hall", "홀 리버브 · 방·스튜디오·홀 프리셋 25개", pocketdaw_create_dragonfly_hall);
+        dragonfly ("dragonfly-room", "Dragonfly Room", "작은 방 리버브 · 프리셋 25개", pocketdaw_create_dragonfly_room);
+        dragonfly ("dragonfly-plate", "Dragonfly Plate", "플레이트 리버브 (보컬·스네어) · 프리셋 8개", pocketdaw_create_dragonfly_plate);
+        {
+            // Neural Amp Modeler: 기타 앰프 캡처(.nam)와 캐비닛 IR(.wav)을 불러 쓰는 앰프 (arm64 네이티브, 지연 0)
+            BuiltInPlugin nam;
+            nam.id = "nam";
+            nam.name = "NAM Amp";
+            nam.description = juce::String::fromUTF8 ("Neural Amp Modeler · .nam 앰프 모델 + 캐비닛 IR(.wav) · 지연 0");
+            nam.manufacturer = "Steven Atkinson";
+            nam.licence = "MIT";
+            nam.isInstrument = false;
+            nam.create = [] { return pocketdaw_nam::create(); };
+            nam.presetExtensions = { "nam", "wav" };
+            nam.loadPresetFile = pocketdaw_nam::loadPresetFile;
+            nam.category = juce::String::fromUTF8 ("드라이브");
+            l.push_back (nam);
+        }
+        dragonfly ("dragonfly-early", "Dragonfly Early Reflections", "초기 반사음만 (공간 위치감) · 8가지", pocketdaw_create_dragonfly_early);
+        {
+            // 음정 보정: x42 Fat1 / zita-AT1 의 Retuner 를 옮겨 넣었다 (FFTW 대신 juce::dsp::FFT)
+            BuiltInPlugin tune;
+            tune.id = "pulse-tune";
+            tune.name = "Pulse Tune";
+            tune.description = juce::String::fromUTF8 ("음정 보정 · 키·스케일의 가장 가까운 음으로 (x42 Fat1 · zita-AT1 기반)");
+            tune.manufacturer = "Semanti Labs";
+            tune.licence = "GPLv2+";
+            tune.isInstrument = false;
+            tune.create = [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<tune::PulseTuneProcessor>()); };
+            tune.category = juce::String::fromUTF8 ("음정");
+            l.push_back (tune);
+        }
+        {
+            BuiltInPlugin meter;
+            meter.id = "pulse-loudness";
+            meter.name = "Pulse Loudness";
+            meter.description = juce::String::fromUTF8 ("라우드니스 미터 · LUFS (순간·짧은·통합) · LRA · 트루 피크 · 목표 -14/-16/-23");
+            meter.manufacturer = "Semanti Labs";
+            meter.licence = "GPLv3";
+            meter.isInstrument = false;
+            meter.create = [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<loudness::PulseLoudnessProcessor>()); };
+            meter.category = juce::String::fromUTF8 ("미터");
+            l.push_back (meter);
+        }
+        return l;
+    }();
     return list;
 }
 

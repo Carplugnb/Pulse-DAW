@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "MenuRoute.h"
 
 namespace pd::theme
 {
@@ -62,6 +63,8 @@ inline juce::Colour outlineVariant { 0xff444746 };
 inline juce::Colour onBlue   { 0xffffffff }; // blue 위 글자
 inline juce::Colour onYellow { 0xff1c1c1e }; // yellow 위 글자
 inline juce::Colour onRed    { 0xffffffff }; // red 위 글자
+inline juce::Colour orange   { 0xffff9f0a }; // 입력 듣기 (모니터링)
+inline juce::Colour onOrange { 0xff1c1c1e };
 
 constexpr float radius = 7.0f;
 
@@ -71,6 +74,58 @@ namespace type   { constexpr float caption = 11.0f, label = 13.0f, body = 15.0f,
 // 모서리 (Material 3: 단추는 알약, 카드 16, 시트 28).
 namespace corner { constexpr float control = 100.0f, chip = 8.0f, card = 16.0f, sheet = 28.0f; }
 namespace size   { constexpr int touch = 44, control = 36, compact = 30, row = 48, header = 52; }
+
+/** 화면 밀도. 큰 화면(태블릿·접는 폰 안쪽·데스크톱)은 촘촘하게 해서 접지 않아도 다 보이게,
+    작은 화면(폰)은 손가락 크기를 지키고 대신 접기 쉽게 한다.
+    MainComponent가 창 크기가 바뀔 때마다 update()를 부르고, 화면 코드는 pick (손가락용, 촘촘)으로 크기를 고른다.
+    설정 "화면 밀도"로 자동·촘촘·넉넉을 고를 수 있다. */
+namespace density
+{
+    enum class Mode { automatic, dense, touch };
+
+    inline Mode& mode() { static Mode m = Mode::automatic; return m; }
+    inline bool& largeScreen() { static bool l = false; return l; }
+
+    /** 짧은 변 700 이상, 긴 변 1000 이상이면 큰 화면 (8인치 태블릿 1280×800부터). */
+    inline bool isLargeScreen (int width, int height)
+    {
+        return juce::jmin (width, height) >= 700 && juce::jmax (width, height) >= 1000;
+    }
+
+    /** 창 크기로 다시 정한다. 바뀌었으면 true. */
+    inline bool update (int width, int height)
+    {
+        const auto before = largeScreen();
+        largeScreen() = isLargeScreen (width, height);
+        return before != largeScreen();
+    }
+
+    /** 마우스로 쓰는 정도 (0 = 손가락, 1 = 마우스). 입력 방식이 바뀌면 화면이 이 값을 천천히 옮겨 부드럽게 바뀐다. */
+    inline float& pointerWeight() { static float w = 0.0f; return w; }
+
+    /** 지금 촘촘한 정도 (0..1). 창 크기는 바로, 마우스는 애니메이션으로. */
+    inline float weight()
+    {
+        if (mode() == Mode::dense)
+            return 1.0f;
+        if (mode() == Mode::touch)
+            return 0.0f;
+        return juce::jmax (largeScreen() ? 1.0f : 0.0f, pointerWeight());
+    }
+
+    inline bool dense() { return weight() >= 0.5f; }
+
+    /** 손가락용 크기와 촘촘한 크기 사이 (바뀌는 동안은 그 사이 값). */
+    template <typename T>
+    inline T pick (T touchSize, T denseSize)
+    {
+        const auto w = weight();
+        if constexpr (std::is_integral_v<T>)
+            return (T) juce::roundToInt ((float) touchSize + (float) (denseSize - touchSize) * w);
+        else
+            return (T) (touchSize + (denseSize - touchSize) * (T) w);
+    }
+}
 namespace motion
 {
     constexpr int fast = 120, normal = 180;
@@ -131,6 +186,8 @@ public:
     static juce::Typeface::Ptr semiboldTypeface();
 
     juce::Typeface::Ptr getTypefaceForFont (const juce::Font&) override;
+    /** 메뉴 제목: JUCE 기본은 메뉴 글꼴을 굵게(boldened) 해서 기기에서 없는 글꼴 스타일을 찾느라 멈춘다. 우리 SemiBold 로. */
+    void drawPopupMenuSectionHeader (juce::Graphics&, const juce::Rectangle<int>&, const juce::String&) override;
 
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour& background,
                                bool highlighted, bool down) override;
@@ -143,6 +200,8 @@ public:
                            float rotaryStartAngle, float rotaryEndAngle, juce::Slider&) override;
     juce::Label* createSliderTextBox (juce::Slider&) override;
     juce::Font getLabelFont (juce::Label&) override;
+    /** 속성 "singleLine" 이 켜진 라벨은 한 줄로, 넘치면 끝을 … 로 (단어 중간에서 줄을 바꾸지 않게) */
+    void drawLabel (juce::Graphics&, juce::Label&) override;
 
     juce::Font getPopupMenuFont() override;
     void drawPopupMenuBackground (juce::Graphics&, int width, int height) override;
@@ -154,6 +213,13 @@ public:
                                     int& idealWidth, int& idealHeight) override;
     int getPopupMenuBorderSize() override { return 4; }
     juce::Component* getParentComponentForMenuOptions (const juce::PopupMenu::Options&) override;
+    void preparePopupMenuWindow (juce::Component&) override;
+    /** 메뉴를 앱 화면 안의 부품으로 띄울지 (안드로이드·iOS 기본). 검사에서 데스크톱에서도 켠다. */
+   #if JUCE_ANDROID || JUCE_IOS
+    static inline bool menusInsideWindow = true;
+   #else
+    static inline bool menusInsideWindow = false;
+   #endif
 
     juce::Font getAlertWindowMessageFont() override;
     juce::Font getAlertWindowTitleFont() override;
@@ -164,3 +230,83 @@ public:
 };
 
 } // namespace pd::theme
+
+namespace pd::ui
+{
+/** 모든 길게 누르기·메뉴는 이것으로 띄운다. 시험이 어떤 메뉴가 떴는지(항목·동작)를 보고 고를 수 있게. */
+struct MenuSpy
+{
+    static inline std::function<void (const juce::PopupMenu&)> onShow;
+};
+inline void showMenu (juce::PopupMenu m, const juce::PopupMenu::Options& options)
+{
+    if (MenuSpy::onShow)
+        MenuSpy::onShow (m);
+    // 손가락으로 길게 눌러 연 메뉴는 큰 세부 창으로 (MenuRoute.h 참고)
+    if (MenuRoute::routesToSheet() && MenuRoute::sheet (m, MenuRoute::titleFor (options.getTargetComponent())))
+        return;
+    m.showMenuAsync (options);
+}
+
+/** 움직임을 끌지 (자동 시험은 끈다). */
+inline bool& animationsEnabled()
+{
+    static bool on = true;
+    return on;
+}
+
+/** 부품 안의 작은 움직임 (스위치 손잡이, 버튼 바탕, 고른 칸): 0..1 값을 감속 곡선으로 옮기며 주인을 다시 그린다.
+    움직임이 꺼져 있으면 바로 그 값이 된다. */
+class Glide : private juce::Timer
+{
+public:
+    explicit Glide (juce::Component& owner, float initial = 0.0f) : owner_ (owner), value_ (initial), from_ (initial), to_ (initial) {}
+    ~Glide() override { stopTimer(); }
+
+    float get() const { return value_; }
+    float target() const { return to_; }
+    bool running() const { return isTimerRunning(); }
+
+    void snap (float v)
+    {
+        stopTimer();
+        value_ = from_ = to_ = v;
+    }
+
+    void set (float target, int durationMs = theme::motion::normal)
+    {
+        if (juce::approximatelyEqual (target, to_))
+            return;
+        if (! animationsEnabled() || durationMs <= 0)
+        {
+            snap (target);
+            owner_.repaint();
+            return;
+        }
+        from_ = value_;
+        to_ = target;
+        durationMs_ = durationMs;
+        startMs_ = juce::Time::getMillisecondCounterHiRes();
+        startTimer (7);
+    }
+
+private:
+    void timerCallback() override
+    {
+        const auto t = (float) ((juce::Time::getMillisecondCounterHiRes() - startMs_) / (double) durationMs_);
+        value_ = from_ + (to_ - from_) * theme::motion::ease (t);
+        if (t >= 1.0f)
+        {
+            value_ = to_;
+            stopTimer();
+        }
+        owner_.repaint();
+    }
+
+    juce::Component& owner_;
+    float value_, from_, to_;
+    int durationMs_ = theme::motion::normal;
+    double startMs_ = 0.0;
+};
+} // namespace pd::ui
+

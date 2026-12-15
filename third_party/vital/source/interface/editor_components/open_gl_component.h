@@ -15,6 +15,7 @@
  */
 
 #pragma once
+#include <cstring>
 
 #include "common.h"
 #include "shaders.h"
@@ -34,6 +35,9 @@ class OpenGlComponent : public Component {
     static std::unique_ptr<OpenGLShaderProgram::Uniform> getUniform(const OpenGlWrapper& open_gl,
                                                                     const OpenGLShaderProgram& program,
                                                                     const char* name) {
+      // Pulse: 셰이더에서 내장 함수 이름과 겹치는 유니폼은 이름을 바꿔 두었다 (shaders.cpp renameBuiltinShadows)
+      if (std::strcmp(name, "mix") == 0)
+        name = "pd_mix";
       if (glGetUniformLocation(program.getProgramID(), name) >= 0)
         return std::make_unique<OpenGLShaderProgram::Uniform>(program, name);
       return nullptr;

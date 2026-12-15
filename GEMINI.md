@@ -29,7 +29,7 @@
    - 넣은 것마다 `third_party/<이름>/LICENSE`와 `POCKETDAW_CHANGES.md`(바꾼 점)를 남긴다.
 3. **넣지 않는 것**
    - Steinberg VST2 SDK. VST2는 `third_party/fst` 헤더로만 다룬다.
-   - "Vital" 이름. 반드시 "Vial"로만 쓴다. vital.audio 서비스 연결과 공장 프리셋도 넣지 않는다.
+   - "Vital" 이름. 보이는 이름은 "VitaRM"으로만 쓴다 (코드 안 id·파일 이름은 예전 이름 vial). vital.audio 서비스 연결과 공장 프리셋도 넣지 않는다.
    - 상용 제품의 이름·로고·디자인 흉내, 그리고 복사 방지(iLok 등) 우회.
 4. **바꾸지 않는 것**
    - 패키지 이름 `com.pocketdaw.app`과 앱 데이터 폴더 이름 `PocketDAW` (덮어 설치와 기존 프로젝트를 지키려고).
@@ -42,17 +42,23 @@
 
 ## 파일 위치 (지금 상태)
 
-앱 데이터 폴더는 `userApplicationDataDirectory/PocketDAW/`이고, 그 아래에 둔다.
+앱 데이터 폴더는 `userApplicationDataDirectory/PocketDAW/`이고, 모든 경로는 `src/engine/AppFolders.h`의 `pd::folders`가 정한다.
+경로를 새로 만들지 말고 이 함수들을 쓴다. 시험은 `folders::setRootForTesting()`으로 임시 폴더를 쓴다.
 
-| 폴더 | 정하는 곳 |
-|---|---|
-| `Projects/` | `Session::defaultProjectsFolder()` (`src/engine/Session.cpp`) |
-| `Samples/` | `Session::samplesFolder()` (`src/engine/Session.h`) |
-| `Plugins/Windows`, `Plugins/Native` | `bridge::userPluginsFolder()` (`src/bridge/Bridge.cpp`) |
-| `Runtimes/` | `bridge::runtimesFolder()` |
+| 폴더 | 함수 | 쓰는 곳 |
+|---|---|---|
+| `Projects/` | `folders::projects()` | `Session::defaultProjectsFolder()` |
+| `Samples/` | `folders::samples()` | `Session::samplesFolder()` |
+| `Presets/<플러그인>/` | `folders::presets (name)` | `src/engine/Presets.h` (프리셋 저장·가져오기) |
+| `Plugins/Windows`, `Plugins/Native` | `folders::plugins (windows)` | `bridge::userPluginsFolder()` |
+| `Runtimes/` | `folders::runtimes()` | `bridge::runtimesFolder()` (`POCKETDAW_RUNTIMES`가 있으면 그것) |
+| `Exports/` | `folders::exports()` | 안드로이드 내보내기 기본 자리 |
+| `Recordings/` | `folders::recordings()` | (예정) |
+| `Content/` | `folders::content()` | 내려받은 악기 팩 |
+| `Cache/` | `folders::cache()` | 업데이트 APK, 설치 파일, 임시 파일 |
 
+앱이 켜질 때 `src/Main.cpp`가 `folders::ensureAll()`과 `folders::migrateOnce()`(표시 파일 `.layout-v1`)를 부른다.
 프로젝트별 오디오는 `Session::audioFolder()`에 둔다.
 그 밖의 파일:
 - `installed-locations.txt`, `pc-bridge.json`: `Plugins/` 폴더 옆.
-- 내보내기: 사용자 음악 폴더나 임시 폴더 (`src/ui/FileTransfer.h`).
 - 화면 설정: `AppSettings.h`의 PropertiesFile.

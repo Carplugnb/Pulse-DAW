@@ -45,6 +45,14 @@ inline bool isAudioFile (const juce::File& f)
     return f.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3");
 }
 
+/** MIDI 파일 (.mid) — 샘플 목록에 같이 보이고, 끌어 놓으면 새 MIDI 트랙이 된다. */
+inline bool isMidiFile (const juce::File& f)
+{
+    return f.hasFileExtension ("mid;midi;smf");
+}
+
+inline bool isLibraryFile (const juce::File& f) { return isAudioFile (f) || isMidiFile (f); }
+
 /** 이름에서 BPM: "128bpm", "128 BPM", "_128_", "-90-" (60~200 사이 숫자만). */
 inline double bpmFromName (const juce::String& name)
 {
@@ -146,8 +154,8 @@ inline std::vector<SampleInfo> scan (const juce::File& root)
     formats.registerBasicFormats();
     std::vector<SampleInfo> list;
     for (const auto& e : juce::RangedDirectoryIterator (root, true, "*", juce::File::findFiles | juce::File::ignoreHiddenFiles))
-        if (isAudioFile (e.getFile()))
-            list.push_back (describe (e.getFile(), root, &formats));
+        if (isLibraryFile (e.getFile()))
+            list.push_back (describe (e.getFile(), root, isAudioFile (e.getFile()) ? &formats : nullptr));
     std::sort (list.begin(), list.end(), [] (const SampleInfo& a, const SampleInfo& b)
     {
         return a.folder != b.folder ? a.folder.compareNatural (b.folder) < 0 : a.name.compareNatural (b.name) < 0;
@@ -186,7 +194,7 @@ inline int importInto (const juce::File& library, const juce::File& source)
         for (int i = 0; i < zip.getNumEntries(); ++i)
         {
             auto* e = zip.getEntry (i);
-            if (e == nullptr || e->isSymbolicLink || ! isAudioFile (juce::File::getCurrentWorkingDirectory().getChildFile (e->filename))
+            if (e == nullptr || e->isSymbolicLink || ! isLibraryFile (juce::File::getCurrentWorkingDirectory().getChildFile (e->filename))
                 || e->filename.contains ("__MACOSX"))
                 continue;
             // 압축 안 경로를 안전하게 (.. 금지)
@@ -205,7 +213,7 @@ inline int importInto (const juce::File& library, const juce::File& source)
         }
         return n;
     }
-    if (isAudioFile (source))
+    if (isLibraryFile (source))
     {
         const auto target = library.getChildFile (source.getFileName());
         return source == target || source.copyFileTo (target) ? 1 : 0;
@@ -215,7 +223,7 @@ inline int importInto (const juce::File& library, const juce::File& source)
         int n = 0;
         const auto pack = library.getChildFile (source.getFileName());
         for (const auto& e : juce::RangedDirectoryIterator (source, true, "*", juce::File::findFiles))
-            if (isAudioFile (e.getFile()))
+            if (isLibraryFile (e.getFile()))
             {
                 const auto target = pack.getChildFile (e.getFile().getRelativePathFrom (source));
                 target.getParentDirectory().createDirectory();

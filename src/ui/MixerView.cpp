@@ -1,6 +1,8 @@
+#include "../engine/PerfLog.h"
 #include "MixerView.h"
 #include "AppSettings.h"
 #include "Haptics.h"
+#include "../input/PointerInput.h"
 
 namespace pd
 {
@@ -20,8 +22,9 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
     fader_.setViewportIgnoreDragFlag (true);
     fader_.setSliderSnapsToMousePosition (false); // 페이더를 끌 때 믹서가 옆으로 밀리지 않게
 
-    fader_.onDragStart = [f = faderFirst_] { *f = true; };
-    fader_.onDragEnd = [f = faderFirst_] { *f = true; };
+    // 끌기 시작·끝을 Session 에 알린다 (오토메이션 쓰기 모드에서 재생 중이면 그동안의 움직임이 기록된다)
+    fader_.onDragStart = [this] { *faderFirst_ = true; session_.beginParamGesture (volumeParam()); };
+    fader_.onDragEnd = [this] { *faderFirst_ = true; session_.endParamGesture (volumeParam()); };
     fader_.onValueChange = [this]
     {
         const auto db = (float) fader_.getValue();
@@ -47,8 +50,8 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
     pan_.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
     pan_.setWantsKeyboardFocus (false);
     pan_.setPopupDisplayEnabled (true, true, nullptr);
-    pan_.onDragStart = [f = panFirst_] { *f = true; };
-    pan_.onDragEnd = [f = panFirst_] { *f = true; };
+    pan_.onDragStart = [this] { *panFirst_ = true; session_.beginParamGesture (panParam()); };
+    pan_.onDragEnd = [this] { *panFirst_ = true; session_.endParamGesture (panParam()); };
     pan_.onValueChange = [this]
     {
         const auto p = (float) pan_.getValue();
@@ -81,8 +84,66 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
         solo_.onClick = [this] { if (auto* tr = track()) session_.setSolo (*tr, ! tr->isSolo (false)); refresh(); };
     }
 
+    // 센드 (버스 트랙 자신과 마스터에는 없다)
+    hasSends_ = ! master_ && t != nullptr && ! t->state.hasProperty ("pdBus");
+    if (hasSends_)
+        for (int i = 0; i < 2; ++i)
+        {
+            auto& sl = sends_[i];
+            addChildComponent (sl);
+            sl.setSliderStyle (juce::Slider::LinearBar);
+            sl.setRange (0.0, 100.0, 1.0);
+            sl.setWantsKeyboardFocus (false);
+            sl.setViewportIgnoreDragFlag (true);
+            sl.setSliderSnapsToMousePosition (false);
+            sl.setDoubleClickReturnValue (true, 0.0);
+            sl.textFromValueFunction = [i] (double v) { return juce::String (i == 0 ? "Rev " : "Dly ") + juce::String (juce::roundToInt (v)); };
+            sl.setColour (juce::Slider::trackColourId, (i == 0 ? theme::accent : theme::primary).withAlpha (0.55f));
+            sl.setTooltip (juce::String::fromUTF8 (i == 0 ? "리버브로 보내기" : "딜레이로 보내기"));
+            sl.onDragStart = [this, i]
+            {
+                *sendFirst_[i] = true;
+                if (auto* tr = track())
+                    session_.beginParamGesture (session_.busSendParam (*tr, i == 0 ? Session::Bus::reverb : Session::Bus::delay));
+            };
+            sl.onDragEnd = [this, i]
+            {
+                *sendFirst_[i] = true;
+                if (auto* tr = track())
+                    session_.endParamGesture (session_.busSendParam (*tr, i == 0 ? Session::Bus::reverb : Session::Bus::delay));
+            };
+            sl.onValueChange = [this, i]
+            {
+                if (auto* tr = track())
+                    session_.setBusSend (*tr, i == 0 ? Session::Bus::reverb : Session::Bus::delay, (float) sends_[i].getValue() / 100.0f,
+                                         std::exchange (*sendFirst_[i], false));
+            };
+        }
+
     addAndMakeVisible (meter_);
     refresh();
+}
+
+te::AutomatableParameter* ChannelStrip::volumeParam() const
+{
+    if (master_)
+    {
+        auto vp = session_.edit().getMasterVolumePlugin();
+        return vp != nullptr ? vp->volParam.get() : nullptr;
+    }
+    auto* tr = track();
+    return tr != nullptr ? session_.volumeOrPanParam (*tr, Session::AutoParam::volume) : nullptr;
+}
+
+te::AutomatableParameter* ChannelStrip::panParam() const
+{
+    if (master_)
+    {
+        auto vp = session_.edit().getMasterVolumePlugin();
+        return vp != nullptr ? vp->panParam.get() : nullptr;
+    }
+    auto* tr = track();
+    return tr != nullptr ? session_.volumeOrPanParam (*tr, Session::AutoParam::pan) : nullptr;
 }
 
 te::AudioTrack* ChannelStrip::track() const
@@ -119,6 +180,15 @@ void ChannelStrip::refresh()
         return;
     }
 
+    if (hasSends_)
+        if (auto* tr = track())
+            for (int i = 0; i < 2; ++i)
+            {
+                const auto v = std::round (session_.busSend (*tr, i == 0 ? Session::Bus::reverb : Session::Bus::delay) * 100.0f);
+                if (! sends_[i].isMouseButtonDown() && std::abs (sends_[i].getValue() - v) > 0.5)
+                    sends_[i].setValue (v, juce::dontSendNotification);
+            }
+
     // 값이 바뀐 것만 고친다. 그대로면 아무것도 다시 그리지 않는다 (주기적으로 불리므로).
     if (! fader_.isMouseButtonDown() && std::abs (fader_.getValue() - db) > 1.0e-3)
         fader_.setValue (db, juce::dontSendNotification);
@@ -143,10 +213,46 @@ void ChannelStrip::updateMeter()
         meter_.setLevel (session_.takePeakDb (tr));
 }
 
+void ChannelStrip::setHorizontal (bool h)
+{
+    if (horizontal_ == h)
+        return;
+    horizontal_ = h;
+    fader_.setSliderStyle (h ? juce::Slider::LinearHorizontal : juce::Slider::LinearVertical);
+    fader_.setTextBoxStyle (h ? juce::Slider::TextBoxRight : juce::Slider::TextBoxBelow, false, h ? 64 : 70, 20);
+    meter_.setHorizontal (h);
+    resized();
+    repaint();
+}
+
 void ChannelStrip::paint (juce::Graphics& g)
 {
     auto* tr = track();
     const auto selected = tr != nullptr && session_.selectedTrack() == tr;
+
+    if (horizontal_)
+    {
+        // 가로 줄: 왼쪽에 트랙 색 이름표
+        auto card = getLocalBounds().toFloat().reduced (4.0f, 3.0f);
+        theme::drawCard (g, card, selected ? theme::raised : theme::surface, 5.0f);
+        const auto colour = master_ ? theme::textDim : (tr != nullptr ? tr->getColour() : theme::lineMid);
+        const auto nameArea = nameArea_.toFloat();
+        theme::drawCard (g, nameArea, colour, 3.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.85f));
+        g.setFont (theme::font (12.5f, true));
+        const auto name = master_ ? juce::String ("Stereo Out") : (tr != nullptr ? tr->getName() : juce::String());
+        g.drawFittedText (name, nameArea.toNearestInt().reduced (8, 0), juce::Justification::centredLeft, 1, 0.7f);
+        if (tr != nullptr && ! master_)
+        {
+            auto* owner = session_.stackOf (*tr);
+            if (owner != nullptr || session_.isStack (*tr))
+            {
+                g.setColour ((owner != nullptr ? owner : tr)->getColour());
+                g.fillRoundedRectangle (card.withWidth (3.0f), 1.5f);
+            }
+        }
+        return;
+    }
 
     // Logic 채널 스트립: 짙은 회색 띠, 아래에 트랙 색 이름표 (선택되면 밝게)
     auto card = getLocalBounds().toFloat().reduced (4.0f).withTrimmedRight (4.0f).withTrimmedBottom (4.0f);
@@ -160,14 +266,65 @@ void ChannelStrip::paint (juce::Graphics& g)
     g.setFont (theme::font (12.5f, true));
     const auto name = master_ ? juce::String ("Stereo Out") : (tr != nullptr ? tr->getName() : juce::String());
     g.drawFittedText (name, nameArea.toNearestInt().reduced (4, 0), juce::Justification::centred, 1, 0.7f);
+
+    // 묶음(트랙 스택): 묶음 트랙과 그 안의 트랙들은 위쪽에 같은 색 띠를 둘러 한 무리로 보인다
+    if (tr != nullptr && ! master_)
+    {
+        auto* owner = session_.stackOf (*tr);
+        if (owner != nullptr || session_.isStack (*tr))
+        {
+            g.setColour ((owner != nullptr ? owner : tr)->getColour());
+            g.fillRoundedRectangle (card.withHeight (3.0f), 1.5f);
+        }
+    }
 }
 
 void ChannelStrip::resized()
 {
+    if (horizontal_)
+    {
+        // 두 줄: [이름표 ……… M S 팬] / [가로 페이더 (폭 전체) 값] + 얇은 미터
+        auto r = getLocalBounds().reduced (4, 3).reduced (6, 5);
+        auto top = r.removeFromTop (36);
+        const auto s = 36;
+        pan_.setBounds (top.removeFromRight (s).withSizeKeepingCentre (s, s));
+        top.removeFromRight (8);
+        if (! master_)
+        {
+            solo_.setBounds (top.removeFromRight (s));
+            top.removeFromRight (8);
+            mute_.setBounds (top.removeFromRight (s));
+            top.removeFromRight (8);
+        }
+        nameArea_ = top;
+        r.removeFromTop (2);
+        meter_.setBounds (r.removeFromBottom (4).withTrimmedRight (64));
+        fader_.setBounds (r);
+        return;
+    }
+
+    {
+        // 아래쪽 이름표 (paint 와 같은 자리): 길게 누르면 트랙 메뉴
+        const auto card = getLocalBounds().toFloat().reduced (4.0f).withTrimmedRight (4.0f).withTrimmedBottom (4.0f);
+        nameArea_ = card.withTop (card.getBottom() - 30.0f).toNearestInt();
+    }
     auto r = getLocalBounds().reduced (4).withTrimmedRight (4).withTrimmedBottom (4).reduced (6).withTrimmedTop (10).withTrimmedBottom (24);
 
     pan_.setBounds (r.removeFromTop (44).withSizeKeepingCentre (44, 44));
     r.removeFromTop (4);
+
+    // 센드 두 줄: 스트립이 높고 넓을 때만 (좁은 채널·낮은 패널에서는 인스펙터의 센드를 쓴다)
+    const auto showSends = hasSends_ && getHeight() >= 330 && getWidth() >= 80;
+    for (auto& sl : sends_)
+        sl.setVisible (showSends);
+    if (showSends)
+    {
+        for (auto& sl : sends_)
+        {
+            sl.setBounds (r.removeFromTop (26).reduced (1, 2));
+        }
+        r.removeFromTop (4);
+    }
 
     if (! master_)
     {
@@ -192,8 +349,44 @@ void ChannelStrip::resized()
     fader_.setBounds (r);
 }
 
+void ChannelStrip::mouseDown (const juce::MouseEvent& e)
+{
+    menuShown_ = false;
+    downAt_ = e.position;
+    if (track() == nullptr || ! nameArea_.contains (e.getPosition()))
+        return;
+    if (e.mods.isPopupMenu())
+    {
+        menuShown_ = true;
+        if (onTrackMenu)
+            onTrackMenu (*track(), *this);
+        return;
+    }
+    startTimer (PointerInput::longPressMs);
+}
+
+void ChannelStrip::mouseDrag (const juce::MouseEvent& e)
+{
+    if (e.position.getDistanceFrom (downAt_) > 10.0f)
+        stopTimer();
+}
+
+void ChannelStrip::timerCallback()
+{
+    stopTimer();
+    if (auto* tr = track(); tr != nullptr && onTrackMenu != nullptr)
+    {
+        menuShown_ = true;
+        haptics::heavy();
+        onTrackMenu (*tr, *this);
+    }
+}
+
 void ChannelStrip::mouseUp (const juce::MouseEvent&)
 {
+    stopTimer();
+    if (menuShown_)
+        return;
     if (auto* tr = track())
     {
         auto* clip = session_.selectedClip();
@@ -232,6 +425,15 @@ MixerView::~MixerView()
     session_.removeListener (this);
 }
 
+juce::Array<te::EditItemID> MixerView::currentBusIds() const
+{
+    juce::Array<te::EditItemID> ids;
+    for (auto which : session_.buses())
+        if (auto* b = session_.bus (which))
+            ids.add (b->itemID);
+    return ids;
+}
+
 void MixerView::rebuild()
 {
     strips_.clear();
@@ -241,9 +443,22 @@ void MixerView::rebuild()
     for (auto* t : session_.tracks())
     {
         auto* strip = strips_.add (new ChannelStrip (session_, t));
+        strip->onTrackMenu = [this] (te::AudioTrack& tr, juce::Component& target) { if (onTrackMenu) onTrackMenu (tr, target); };
         content_.addAndMakeVisible (strip);
         ids_.add (t->itemID);
     }
+
+    // 리버브 버스: 리턴 음량을 여기서 만지고, 누르면 플러그인 화면에 버스의 리버브가 뜬다
+    buses_.clear();
+    busIds_ = currentBusIds();
+    for (auto id : busIds_)
+        if (auto* b = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), id)))
+        {
+            // 버스 스트립은 트랙 스트립 뒤에 이어서 (버스가 많아도 함께 넘겨 본다), 마스터만 오른쪽에 고정
+            auto* strip = buses_.add (new ChannelStrip (session_, b));
+            strip->onTrackMenu = [this] (te::AudioTrack& tr, juce::Component& target) { if (onTrackMenu) onTrackMenu (tr, target); };
+            content_.addAndMakeVisible (strip);
+        }
 
     master_ = std::make_unique<ChannelStrip> (session_, nullptr);
     addAndMakeVisible (*master_);
@@ -256,7 +471,7 @@ void MixerView::timerCallback()
     for (auto* t : session_.tracks())
         ids.add (t->itemID);
 
-    if (ids != ids_)
+    if (ids != ids_ || currentBusIds() != busIds_)
         rebuild();
 
     if (! isShowing())
@@ -267,25 +482,59 @@ void MixerView::timerCallback()
         for (auto* s : strips_)
             s->refresh();
         master_->refresh();
+        for (auto* b : buses_)
+            b->refresh();
     }
 
     for (auto* s : strips_)
         s->updateMeter();
     master_->updateMeter();
+    for (auto* b : buses_)
+        b->updateMeter();
 }
 
 void MixerView::paint (juce::Graphics& g)
 {
+    PD_PERF ("mixer.paint");
     g.fillAll (theme::background);
+    if (rows_)
+        return;
     g.setColour (theme::separator);
-    g.fillRect (getWidth() - stripWidth - 4 - gapWidth / 2, narrowButton_.getBottom() + 6, 1, getHeight() - narrowButton_.getBottom() - 12);
+    g.fillRect (getWidth() - stripWidth() - 4 - gapWidth / 2, narrowButton_.getBottom() + 6, 1, getHeight() - narrowButton_.getBottom() - 12);
 }
 
 void MixerView::resized()
 {
     auto r = getLocalBounds().reduced (4);
+
+    // 폰 세로처럼 좁으면: 채널을 가로 줄로 위에서 아래로, 마스터는 맨 아래에 고정
+    rows_ = getWidth() < 600;
+    for (auto* s : strips_)
+        s->setHorizontal (rows_);
     if (master_ != nullptr)
-        master_->setBounds (r.removeFromRight (stripWidth));
+        master_->setHorizontal (rows_);
+    for (auto* b : buses_)
+        b->setHorizontal (rows_);
+    narrowButton_.setVisible (! rows_);
+    if (rows_)
+    {
+        viewport_.setScrollBarsShown (true, false, true, false);
+        const auto rh = ChannelStrip::rowHeight();
+        if (master_ != nullptr)
+            master_->setBounds (r.removeFromBottom (rh));
+        viewport_.setBounds (r);
+        const auto count = strips_.size() + buses_.size();
+        content_.setSize (r.getWidth() - (count * rh > r.getHeight() ? viewport_.getScrollBarThickness() : 0),
+                          juce::jmax (r.getHeight(), count * rh));
+        for (int i = 0; i < strips_.size(); ++i)
+            strips_[i]->setBounds (0, i * rh, content_.getWidth(), rh);
+        for (int i = 0; i < buses_.size(); ++i)
+            buses_[i]->setBounds (0, (strips_.size() + i) * rh, content_.getWidth(), rh);
+        return;
+    }
+    viewport_.setScrollBarsShown (false, true, false, true);
+    if (master_ != nullptr)
+        master_->setBounds (r.removeFromRight (stripWidth()));
     // 채널과 마스터 사이: 맨 위에 좁게·넓게 꺾쇠
     auto gap = r.removeFromRight (gapWidth);
     narrowButton_.setIcon (narrow_ ? icons::Kind::chevronRight : icons::Kind::chevronLeft);
@@ -294,10 +543,13 @@ void MixerView::resized()
     viewport_.setBounds (r);
     const auto h = juce::jmax (180, r.getHeight() - (viewport_.getScrollBarThickness()));
     const auto cw = channelWidth();
-    content_.setSize (juce::jmax (r.getWidth(), strips_.size() * cw), h);
+    const auto busGap = buses_.isEmpty() ? 0 : 10; // 트랙과 버스 사이 틈
+    content_.setSize (juce::jmax (r.getWidth(), strips_.size() * cw + busGap + buses_.size() * stripWidth()), h);
 
     for (int i = 0; i < strips_.size(); ++i)
         strips_[i]->setBounds (i * cw, 0, cw, h);
+    for (int i = 0; i < buses_.size(); ++i)
+        buses_[i]->setBounds (strips_.size() * cw + busGap + i * stripWidth(), 0, stripWidth(), h);
 }
 
 } // namespace pd

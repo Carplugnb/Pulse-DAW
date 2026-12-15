@@ -145,4 +145,72 @@ inline int audioThreadCount()
    #endif
 }
 
+//==============================================================================
+/** 기기 등급. 기준(권장)은 스냅드래곤 8 Elite급 (큰 코어 4개 이상 · 3 GHz 넘음 · RAM 12 GB 안팎).
+    안드로이드 기기는 갈래가 많아서, 등급마다 기본값을 조금씩 바꾸고 낮은 기기에는 처음에 안내를 띄운다. */
+enum class DeviceClass { recommended, capable, low };
+
+struct DeviceInfo
+{
+    int ramMB = 0;
+    juce::int64 topFreqKHz = 0;
+    int bigCores = 0, totalCores = 0;
+    DeviceClass klass = DeviceClass::capable;
+};
+
+/** 숫자만으로 정한다 (시험할 수 있게). 모르는 값(0)은 좋게 본다 (데스크톱 등). */
+inline DeviceClass classify (int ramMB, juce::int64 topFreqKHz, int bigCores)
+{
+    const auto ramKnown = ramMB > 0, freqKnown = topFreqKHz > 0;
+    if ((ramKnown && ramMB < 5500) || (freqKnown && topFreqKHz < 2200000) || (bigCores > 0 && bigCores < 2))
+        return DeviceClass::low;
+    if ((! ramKnown || ramMB >= 7500) && (! freqKnown || topFreqKHz >= 3000000) && (bigCores == 0 || bigCores >= 4))
+        return DeviceClass::recommended;
+    return DeviceClass::capable;
+}
+
+inline DeviceInfo deviceInfo()
+{
+    DeviceInfo d;
+    d.ramMB = juce::SystemStats::getMemorySizeInMegabytes();
+   #if JUCE_ANDROID
+    const auto cores = readCores();
+    d.totalCores = (int) cores.size();
+    for (auto& c : cores)
+        d.topFreqKHz = juce::jmax (d.topFreqKHz, c.maxFreq);
+    d.bigCores = pickAudioCores (cores, 16);
+   #else
+    d.totalCores = juce::SystemStats::getNumCpus();
+   #endif
+    d.klass = classify (d.ramMB, d.topFreqKHz, d.bigCores);
+    return d;
+}
+
+/** 등급에 맞춘 오디오 버퍼 목표 (ms). 낮은 기기는 끊김을 막으려고 넉넉하게. */
+inline double bufferTargetMs (DeviceClass c) { return c == DeviceClass::low ? 20.0 : c == DeviceClass::capable ? 12.0 : 10.0; }
+
+/** 낮은 기기에 보여 줄 안내. */
+inline juce::StringArray adviceFor (DeviceClass c)
+{
+    if (c == DeviceClass::recommended)
+        return {};
+    juce::StringArray a;
+    a.add (juce::String::fromUTF8 ("오디오 버퍼를 넉넉하게 잡았어요 (끊김 대신 조금 늦게). 설정 → 오디오에서 바꿀 수 있어요"));
+    a.add (juce::String::fromUTF8 ("쉬는 동안 무거운 트랙을 자동으로 얼려요 (설정 → 성능 → 자동 프리즈)"));
+    if (c == DeviceClass::low)
+    {
+        a.add (juce::String::fromUTF8 ("악기는 '가벼움' 칩이 붙은 것(4OSC·mda)이 편해요. VitaRM 같은 큰 신스는 트랙 수를 줄여 주세요"));
+        a.add (juce::String::fromUTF8 ("Windows 플러그인 브리지(Wine)는 무거워요. 가능하면 PC 브리지를 쓰세요"));
+        a.add (juce::String::fromUTF8 ("화면 그리기를 GPU 대신 CPU로 바꾸면 더 안정적인 기기도 있어요 (설정 → 화면)"));
+    }
+    return a;
+}
+
+inline juce::String className (DeviceClass c)
+{
+    return c == DeviceClass::recommended ? juce::String::fromUTF8 ("권장 사양")
+         : c == DeviceClass::capable     ? juce::String::fromUTF8 ("보통 사양")
+                                         : juce::String::fromUTF8 ("낮은 사양");
+}
+
 } // namespace pd::tuning

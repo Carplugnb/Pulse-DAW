@@ -1,6 +1,11 @@
 #pragma once
+#include "../engine/PerfLog.h"
 
 #include "PianoRoll.h"
+#include "ControllerLane.h"
+#include "StepGrid.h"
+#include "AudioRegionEditor.h"
+#include "Motion.h"
 #include "Widgets.h"
 #include "Components.h"
 #include "AppSettings.h"
@@ -10,12 +15,32 @@ namespace pd
 {
 
 /** 에디터 영역: 위 메뉴 막대(편집 모드 · Select · Copy · Snap · 클립 이름) + 피아노롤. */
-class EditorPanel : public juce::Component, private Session::Listener
+class EditorPanel : public juce::Component, private Session::Listener, private juce::Timer
 {
 public:
-    explicit EditorPanel (Session& s) : session_ (s), roll_ (s)
+    explicit EditorPanel (Session& s) : session_ (s), roll_ (s), lane_ (s, roll_), steps_ (s), audio_ (s)
     {
         addAndMakeVisible (roll_);
+        addChildComponent (audio_);
+        addChildComponent (lane_);
+        addChildComponent (steps_);
+
+        // 컨트롤러 레인 (세기·CC·피치 벤드): 피아노 롤 아래에 펴고 접는다
+        addAndMakeVisible (laneToggle_);
+        laneToggle_.setWantsKeyboardFocus (false);
+        laneToggle_.setClickingTogglesState (true);
+        laneToggle_.setTooltip (juce::String::fromUTF8 ("컨트롤러 레인: 세기·모듈레이션·피치 벤드 등을 아래에 그려요"));
+        laneToggle_.onClick = [this] { setLaneShown (laneToggle_.getToggleState()); };
+        laneShown_ = settings::flag ("controllerLane");
+        laneToggle_.setToggleState (laneShown_, juce::dontSendNotification);
+        laneOpen_.snap (laneShown_ ? 1.0f : 0.0f);
+        laneOpen_.onUpdate = [this] { resized(); };
+
+        // 피아노 롤 ↔ 스텝 시퀀서 (같은 리전의 노트를 다른 모양으로 본다)
+        addAndMakeVisible (stepMode_);
+        stepMode_.setWantsKeyboardFocus (false);
+        stepMode_.setTooltip (juce::String::fromUTF8 ("스텝 시퀀서 ↔ 피아노 롤: 칸을 눌러 비트를 찍어요"));
+        stepMode_.onClick = [this] { setStepMode (! stepMode_on_); };
 
         const std::pair<ModeButton*, PianoRoll::Mode> modes[] = { { &trim_, PianoRoll::Mode::trim }, { &pencil_, PianoRoll::Mode::pencil },
                                                                   { &brush_, PianoRoll::Mode::brush }, { &velocity_, PianoRoll::Mode::velocity } };
@@ -60,6 +85,12 @@ public:
         octUp_.setTooltip (juce::String::fromUTF8 ("옥타브 위로: 고른 노트 (없으면 보는 음역) (Shift+↑)"));
         octDown_.setTooltip (juce::String::fromUTF8 ("옥타브 아래로: 고른 노트 (없으면 보는 음역) (Shift+↓)"));
 
+        // 주법 (Logic의 Articulation): 악기가 주법을 내놓을 때만 보인다. 고른 노트에 붙이고, 새 노트·건반 연주의 주법도 된다.
+        addChildComponent (art_);
+        art_.setTooltip (juce::String::fromUTF8 ("주법: 고른 노트의 주법을 바꾸고, 새로 찍는 노트와 건반 연주에도 써요"));
+        art_.onClick = [this] { showArticulationMenu(); };
+        startTimerHz (3);
+
         addAndMakeVisible (title_);
         title_.setFont (theme::font (13.0f, true));
         title_.setJustificationType (juce::Justification::centredRight);
@@ -72,6 +103,29 @@ public:
     ~EditorPanel() override { session_.removeListener (this); }
 
     PianoRoll& roll() { return roll_; }
+    ControllerLane& controllerLane() { return lane_; }
+    juce::TextButton& laneButton() { return laneToggle_; }
+    bool laneShown() const { return laneShown_; }
+    /** 컨트롤러 레인을 펴고 접는다 (밀려 올라오고 내려간다). 기기에 기억한다. */
+    void setLaneShown (bool on)
+    {
+        laneShown_ = on;
+        settings::setFlag ("controllerLane", on);
+        laneToggle_.setToggleState (on, juce::dontSendNotification);
+        laneOpen_.set (on ? 1.0f : 0.0f, on ? 220 : 160);
+        resized();
+    }
+    StepGrid& stepGrid() { return steps_; }
+    juce::TextButton& stepModeButton() { return stepMode_; }
+    bool stepMode() const { return stepMode_on_; }
+    /** 스텝 시퀀서로 보기 (피아노 롤 도구들은 숨긴다). */
+    void setStepMode (bool on)
+    {
+        stepMode_on_ = on;
+        stepMode_.setButtonText (juce::String::fromUTF8 (on ? "피아노 롤" : "스텝"));
+        resized();
+        repaint();
+    }
     ModeButton& modeButton (PianoRoll::Mode m)
     {
         switch (m)
@@ -83,6 +137,8 @@ public:
         }
     }
     ModifierButton& selectButton() { return select_; }
+    juce::TextButton& articulationButton() { return art_; }
+    void refreshArticulations() { timerCallback(); }
     ModifierButton& copyButton() { return copy_; }
 
     /** 도구 줄을 접는다 (띠만 남김). 기기에 기억한다. */
@@ -100,51 +156,103 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        if (! toolsFolded_)
+        PD_PERF ("editor.paint");
+        if (! toolsFolded_ && ! audioMode_)
+        {
             paintMenuBar (g, getLocalBounds().removeFromTop (barHeightFor (getHeight())), theme::surface);
+            toolPill_.draw (g);
+        }
     }
+
+    ToolPill& toolPill() { return toolPill_; }
 
     void resized() override
     {
         auto r = getLocalBounds();
         const auto toolButtons = { (juce::Component*) &trim_, (juce::Component*) &pencil_, (juce::Component*) &brush_, (juce::Component*) &velocity_,
                                    (juce::Component*) &select_, (juce::Component*) &copy_, (juce::Component*) &snap_, (juce::Component*) &quantize_,
-                                   (juce::Component*) &octDown_, (juce::Component*) &octUp_, (juce::Component*) &title_, (juce::Component*) &fold_ };
+                                   (juce::Component*) &octDown_, (juce::Component*) &octUp_, (juce::Component*) &title_, (juce::Component*) &fold_,
+                                   (juce::Component*) &art_ };
         strip_.setVisible (toolsFolded_);
+        audio_.setVisible (audioMode_);
+        if (audioMode_)
+        {
+            // 오디오 리전: 파형 편집기가 자리를 다 쓴다 (자기 도구 줄이 있다)
+            for (auto* c : toolButtons)
+                c->setVisible (false);
+            for (juce::Component* c : { (juce::Component*) &roll_, (juce::Component*) &lane_, (juce::Component*) &steps_,
+                                        (juce::Component*) &stepMode_, (juce::Component*) &laneToggle_ })
+                c->setVisible (false);
+            if (toolsFolded_)
+                strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
+            audio_.setBounds (r);
+            toolPill_.update (false);
+            return;
+        }
+        // 피아노 롤과 그 아래 컨트롤러 레인 (열리는 동안에는 열린 만큼만 올라와 있다)
+        const auto placeEditors = [this] (juce::Rectangle<int> area)
+        {
+            steps_.setBounds (area);
+            // 낮은 화면(폰 가로)에서는 피아노 롤이 쓸 자리가 먼저다: 레인을 펴 두었어도 자리가 생길 때까지 숨는다
+            const auto roomy = area.getHeight() >= 250;
+            const auto open = stepMode_on_ || ! roomy ? 0.0f : laneOpen_.get();
+            const auto full = juce::jlimit (84, 170, area.getHeight() * 30 / 100);
+            const auto shown = juce::roundToInt ((float) full * open);
+            lane_.setVisible (shown > 0);
+            if (shown > 0)
+                lane_.setBounds (area.removeFromBottom (shown).withHeight (full));
+            roll_.setBounds (area);
+            roll_.setVisible (! stepMode_on_);
+            steps_.setVisible (stepMode_on_);
+        };
         if (toolsFolded_)
         {
             for (auto* c : toolButtons)
                 c->setVisible (false);
+            stepMode_.setVisible (false);
+            laneToggle_.setVisible (false);
             strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
-            roll_.setBounds (r);
+            placeEditors (r);
+            toolPill_.update (false);
             return;
         }
         for (auto* c : toolButtons)
             c->setVisible (true);
-        auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 4 : 6).withTrimmedBottom (1);
-        roll_.setBounds (r);
+        stepMode_.setVisible (true);
+        laneToggle_.setVisible (! stepMode_on_);
+        art_.setVisible (hasArticulations_);
+        auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 1 : theme::density::pick (3, 2)).withTrimmedBottom (1);
+        placeEditors (r);
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
+        stepMode_.setBounds (bar.removeFromRight (stepMode_on_ ? 84 : 56));
+        bar.removeFromRight (8);
+        if (stepMode_on_)
+        {
+            // 스텝 시퀀서에서는 피아노 롤 도구가 필요 없다: 리전 이름만 남긴다
+            for (auto* c : toolButtons)
+                if (c != &title_ && c != &fold_)
+                    c->setVisible (false);
+            title_.setBounds (bar);
+            toolPill_.update (false);
+            return;
+        }
 
-        const auto narrow = getWidth() < 640;
-        trim_.setButtonText (narrow ? "Trim" : "Trim");
-        pencil_.setButtonText (narrow ? "Pen" : "Pencil");
-        velocity_.setButtonText (narrow ? "Vel" : "Velocity");
-        select_.setButtonText (narrow ? "Sel" : "Select");
-
+        // 도구는 기호로 (꾹 누르면 이름·설명). 글자보다 좁아서 화면을 더 쓴다
         const auto place = [&] (juce::Component& c, int w, int gap = 4) { c.setBounds (bar.removeFromLeft (w)); bar.removeFromLeft (gap); };
-        const auto modeW = narrow ? 50 : 68;
-        place (trim_, modeW);
-        place (pencil_, modeW);
-        place (brush_, modeW);
-        place (velocity_, narrow ? 44 : 76, 12);
-        place (select_, narrow ? 44 : 64);
-        place (copy_, narrow ? 48 : 56, 12);
+        const auto toolW = juce::jmax (theme::size::control + 8, bar.getHeight() + 10);
+        place (trim_, toolW);
+        place (pencil_, toolW);
+        place (brush_, toolW);
+        place (velocity_, toolW);
+        place (laneToggle_, toolW, 12);
+        place (select_, toolW);
+        place (copy_, toolW, 12);
 
-        const auto roomForSnap = bar.getWidth() >= 92;
+        const auto roomForSnap = bar.getWidth() >= 76;
         snap_.setVisible (roomForSnap);
         if (roomForSnap)
-            place (snap_, 92);
+            place (snap_, juce::jmin (96, bar.getWidth()));
 
         const auto roomForQ = bar.getWidth() >= 44;
         quantize_.setVisible (roomForQ);
@@ -160,17 +268,30 @@ public:
             place (octUp_, theme::size::touch, 8);
         }
 
+        const auto roomForArt = hasArticulations_ && bar.getWidth() >= 96;
+        art_.setVisible (roomForArt);
+        if (roomForArt)
+            place (art_, juce::jmin (150, bar.getWidth()), 8);
+
         title_.setBounds (bar);
         title_.setVisible (bar.getWidth() > 80);
+        toolPill_.update (false);
     }
 
-    static int barHeightFor (int panelHeight) { return panelHeight < 260 ? 40 : 50; }
+    static int barHeightFor (int panelHeight) { return panelHeight < 260 ? 38 : theme::density::pick (46, 40); }
 
 private:
     void selectionChanged() override
     {
+        const auto audio = dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()) != nullptr;
+        if (audio != audioMode_)
+        {
+            audioMode_ = audio;
+            resized();
+            repaint();
+        }
         auto* clip = session_.selectedClip();
-        title_.setText (clip != nullptr ? clip->getName() + "  " + juce::String (std::floor (session_.clipStartBeat (*clip) / session_.beatsPerBar() + 1.0e-6) + 1.0, 0)
+        title_.setText (clip != nullptr ? clip->getName() + "  " + juce::String (session_.barIndexAt (session_.clipStartBeat (*clip) + 1.0e-6) + 1)
                                               + juce::String::fromUTF8 ("마디~")
                                         : juce::String(),
                         juce::dontSendNotification);
@@ -178,20 +299,90 @@ private:
 
     void editReplaced() override { selectionChanged(); }
 
+    // 주법 단추: 지금 트랙 악기의 주법 목록이 있는지, 현재 주법 이름을 주기적으로 맞춘다
+    void timerCallback() override
+    {
+        auto* source = roll_.articulationSource();
+        const auto names = source != nullptr ? source->articulationNames() : juce::StringArray();
+        const auto has = ! names.isEmpty();
+        auto label = juce::String::fromUTF8 ("주법");
+        if (has)
+        {
+            const auto common = roll_.commonArticulation (roll_.selectedNotes());
+            const auto shown = ! roll_.selectedNotes().empty() ? (common > 0 ? common - 1 : -1) : source->currentArticulation();
+            label = juce::isPositiveAndBelow (shown, names.size()) ? names[shown]
+                    : (common == 0 ? juce::String::fromUTF8 ("주법 없음") : juce::String::fromUTF8 ("주법 여러 개"));
+        }
+        if (art_.getButtonText() != label)
+            art_.setButtonText (label);
+        if (has != hasArticulations_)
+        {
+            hasArticulations_ = has;
+            resized();
+        }
+    }
+
+    void showArticulationMenu()
+    {
+        auto* source = roll_.articulationSource();
+        if (source == nullptr)
+            return;
+        const auto names = source->articulationNames();
+        const auto selected = roll_.selectedNotes();
+        const auto common = roll_.commonArticulation (selected);
+        juce::PopupMenu m;
+        m.addSectionHeader (selected.empty() ? juce::String::fromUTF8 ("새 노트·건반 연주의 주법")
+                                             : juce::String::fromUTF8 ("고른 노트 ") + juce::String ((int) selected.size()) + juce::String::fromUTF8 ("개의 주법"));
+        for (int i = 0; i < names.size(); ++i)
+        {
+            const auto ticked = selected.empty() ? source->currentArticulation() == i : common == i + 1;
+            m.addItem (names[i], true, ticked, [this, i]
+            {
+                if (auto* s = roll_.articulationSource())
+                    s->setCurrentArticulation (i);
+                if (! roll_.selectedNotes().empty())
+                    roll_.setSelectionArticulation (i + 1);
+                timerCallback();
+            });
+        }
+        if (! selected.empty())
+        {
+            m.addSeparator();
+            m.addItem (juce::String::fromUTF8 ("정하지 않음 (악기의 현재 주법을 따름)"), true, common == 0, [this] { roll_.setSelectionArticulation (0); timerCallback(); });
+        }
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&art_));
+    }
+
     IconButton fold_ { "Fold tools", icons::Kind::chevronUp };
     ui::FoldStrip strip_ { juce::String::fromUTF8 ("편집 도구"), icons::Kind::chevronDown };
     bool toolsFolded_ = false;
     Session& session_;
     PianoRoll roll_;
+    ControllerLane lane_;
+    juce::TextButton laneToggle_ { "CC" };
+    bool laneShown_ = false;
+    ui::Tween laneOpen_ { 0.0f };
+    StepGrid steps_;
+    AudioRegionEditor audio_;
+    bool audioMode_ = false;
+public:
+    AudioRegionEditor& audioEditor() { return audio_; }
+    bool audioMode() const { return audioMode_; }
+private:
+    juce::TextButton stepMode_ { juce::String::fromUTF8 ("스텝") };
+    bool stepMode_on_ = false;
     juce::TextButton octDown_ { juce::String::fromUTF8 ("8▼") }, octUp_ { juce::String::fromUTF8 ("8▲") };
-    ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 노트 선택·이동·길이 조절 (꾹 누르면 소리 듣기)"), 2001 },
-               pencil_ { "Pencil", juce::String::fromUTF8 ("Pencil: 빈 곳을 눌러 노트 추가, 노트를 눌러 삭제"), 2001 },
-               brush_ { "Brush", juce::String::fromUTF8 ("Brush: 문질러서 노트 여러 개 칠하기, 꾹 누르면 삭제"), 2001 },
-               velocity_ { "Velocity", juce::String::fromUTF8 ("Velocity: 노트를 위아래로 끌어 세기 바꾸기"), 2001 };
-    ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 여러 개 고르기 (Shift)") },
-                   copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)") };
+    ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 노트 선택·이동·길이 조절 (꾹 누르면 소리 듣기)"), 2001, icons::Kind::trimTool },
+               pencil_ { "Pencil", juce::String::fromUTF8 ("Pencil: 빈 곳을 눌러 노트 추가, 노트를 눌러 삭제"), 2001, icons::Kind::pencilTool },
+               brush_ { "Brush", juce::String::fromUTF8 ("Brush: 문질러서 노트 여러 개 칠하기, 꾹 누르면 삭제"), 2001, icons::Kind::brushTool },
+               velocity_ { "Velocity", juce::String::fromUTF8 ("Velocity: 노트를 위아래로 끌어 세기 바꾸기"), 2001, icons::Kind::velocityTool };
+    ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 여러 개 고르기 (Shift)"), icons::Kind::selectMod },
+                   copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)"), icons::Kind::copyMod };
+    ToolPill toolPill_ { *this, { &trim_, &pencil_, &brush_, &velocity_ } }; // 고른 도구를 따라 미끄러지는 바탕
     SnapButton snap_ { { { "Off", 0.0 }, { "1/4", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 }, { "1/32", 0.125 }, { "1/8T", 1.0 / 3.0 }, { "1/16T", 1.0 / 6.0 } }, 3 };
     juce::TextButton quantize_ { "Q" };
+    juce::TextButton art_ { juce::String::fromUTF8 ("주법") };
+    bool hasArticulations_ = false;
     juce::Label title_;
 };
 

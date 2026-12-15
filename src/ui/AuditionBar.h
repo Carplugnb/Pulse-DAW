@@ -126,6 +126,7 @@ public:
         r.removeFromLeft (theme::space::s);
         keyboard_.setBounds (r);
         keyboard_.setKeyWidth (juce::jlimit (22.0f, 40.0f, (float) r.getWidth() / 21.0f)); // 세 옥타브쯤
+        keyboard_.setAvailableRange (lowest_, 127); // 스크롤 버튼을 숨기면 JUCE 가 항상 범위의 첫 건반부터 그린다. 그래서 범위 자체를 옮긴다
         keyboard_.setLowestVisibleKey (lowest_); // 크기가 정해진 뒤에 (크기 0일 때는 잘린다)
     }
 
@@ -141,8 +142,9 @@ private:
         // 루프가 비었거나 너무 짧으면 지금 위치에서 2마디
         if (session_.loopEndBeat() - session_.loopStartBeat() < 1.0)
         {
-            const auto start = session_.floorToBar (session_.positionBeats());
-            session_.setLoopRange (start, start + 2.0 * session_.beatsPerBar());
+            const auto bars = session_.barMap();
+            const auto bar = bars.barAt (session_.positionBeats());
+            session_.setLoopRange (bars.barStart (bar), bars.barStart (bar + 2));
         }
         session_.setLoopEnabled (true);
         session_.seek (session_.loopStartBeat());
@@ -153,18 +155,19 @@ private:
     void showRangeMenu()
     {
         juce::PopupMenu m;
-        const auto bar = session_.beatsPerBar();
-        const auto here = session_.floorToBar (session_.positionBeats());
-        m.addItem (juce::String::fromUTF8 ("지금 마디부터 1마디"), [this, here, bar] { setRange (here, here + bar); });
-        m.addItem (juce::String::fromUTF8 ("지금 마디부터 2마디"), [this, here, bar] { setRange (here, here + 2 * bar); });
-        m.addItem (juce::String::fromUTF8 ("지금 마디부터 4마디"), [this, here, bar] { setRange (here, here + 4 * bar); });
+        const auto bars = session_.barMap();
+        const auto bar = bars.barAt (session_.positionBeats());
+        const auto here = bars.barStart (bar);
+        m.addItem (juce::String::fromUTF8 ("지금 마디부터 1마디"), [this, here, end = bars.barStart (bar + 1)] { setRange (here, end); });
+        m.addItem (juce::String::fromUTF8 ("지금 마디부터 2마디"), [this, here, end = bars.barStart (bar + 2)] { setRange (here, end); });
+        m.addItem (juce::String::fromUTF8 ("지금 마디부터 4마디"), [this, here, end = bars.barStart (bar + 4)] { setRange (here, end); });
         if (auto* clip = session_.selectedAnyClip())
         {
             const auto a = session_.clipStartBeat (*clip), b = a + session_.clipLengthBeats (*clip);
             m.addItem (juce::String::fromUTF8 ("고른 클립"), [this, a, b] { setRange (a, b); });
         }
         m.addItem (juce::String::fromUTF8 ("곡 전체"), [this] { setRange (0.0, session_.songLengthBeats()); });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&range_));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&range_));
     }
 
     void setRange (double a, double b)
@@ -174,10 +177,17 @@ private:
         refresh();
     }
 
+public:
+    /** 검사용: 건반 맨 왼쪽에 실제로 보이는 음. */
+    int firstShownKeyForTest() const { return (int) keyboard_.getLowestVisibleKey(); }
+    void shiftOctaveForTest (int dir) { shiftOctave (dir); }
+
+private:
     void shiftOctave (int dir)
     {
         haptics::tick();
         lowest_ = juce::jlimit (0, 96, lowest_ + dir * 12);
+        keyboard_.setAvailableRange (lowest_, 127); // 스크롤 버튼을 숨기면 JUCE 가 항상 범위의 첫 건반부터 그린다. 그래서 범위 자체를 옮긴다
         keyboard_.setLowestVisibleKey (lowest_);
     }
 
@@ -185,9 +195,9 @@ private:
     {
         loopPlay_.setIcon (session_.isPlaying() ? icons::Kind::pause : icons::Kind::play);
         loopPlay_.setToggleState (session_.isPlaying(), juce::dontSendNotification);
-        const auto bar = session_.beatsPerBar();
-        const auto a = (int) std::floor (session_.loopStartBeat() / bar + 1.0e-6) + 1;
-        const auto b = (int) std::ceil (session_.loopEndBeat() / bar - 1.0e-6);
+        const auto bars = session_.barMap();
+        const auto a = bars.barAt (session_.loopStartBeat() + 1.0e-6) + 1;
+        const auto b = bars.barAt (session_.loopEndBeat() - 1.0e-6) + 1; // 구간의 마지막 마디
         const auto text = (session_.loopEnabled() ? juce::String::fromUTF8 ("루프 ") : juce::String::fromUTF8 ("(꺼짐) "))
                           + juce::String (a) + (b > a ? juce::String::fromUTF8 ("–") + juce::String (b) : juce::String()) + juce::String::fromUTF8 ("마디");
         if (range_.getButtonText() != text)

@@ -2,7 +2,18 @@
 
 #include "TestUtils.h"
 #include "../ui/MainComponent.h"
+#include "../ui/MenuSheet.h"
+#include "../ui/ChordSheet.h"
+#include "../ui/BusSendsSheet.h"
+#include "../ui/SessionPlayerSheet.h"
+#include "../ui/StemSplitSheet.h"
+#include "../engine/StemSplitter.h"
+#include "../ui/MidiLearnUi.h"
+#include "../ui/PluginDetailView.h"
+#include "../ui/TempoSheet.h"
 #include "../ui/SettingsSheet.h"
+#include "../engine/Articulations.h"
+#include "../plugins/orchestra/OrchestraProcessor.h"
 
 namespace pd
 {
@@ -14,10 +25,17 @@ namespace pd
 inline int runUiTest (const juce::File& outDir)
 {
     test::Checker check;
+    // 손가락 톡 메뉴를 세부 창으로 보내는 것은 기기 시나리오에서 본다 (여기서는 메뉴를 JUCE 팝업으로 받아 항목을 고른다)
+    ui::MenuRoute::touchTapsToSheet = false;
+    // 기기처럼 화면 배율을 올려 본다 (PD_UI_SCALE=2.125: 안드로이드 태블릿). Vial 처럼 배율에 따라 그리는 부품을 PC 에서 보려고
+    if (const auto scale = juce::SystemStats::getEnvironmentVariable ("PD_UI_SCALE", {}).getFloatValue(); scale > 0.5f)
+        juce::Desktop::getInstance().setGlobalScaleFactor (scale);
     ui::animationsEnabled() = false; // 시트가 바로 열리고 닫히게
     // 접어 둔 상태는 기기에 남으므로, 시험은 다 펼친 상태에서 시작한다
     for (auto* key : { "tracksTools", "editorTools", "trackHeaders", "thumb", "inspector.track", "inspector.clip", "mixerNarrow" })
         settings::setFolded (key, false);
+    settings::setFlag ("controllerLane", false); // 컨트롤러 레인도 접힌 상태에서
+    settings::setFlag ("liveLoops", false);      // 트랙 화면에서 시작
     outDir.deleteRecursively();
     outDir.createDirectory();
 
@@ -27,6 +45,41 @@ inline int runUiTest (const juce::File& outDir)
     main->setVisible (true);
 
     const auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+
+    // 메뉴 엿보기: 시험 내내 뜬 메뉴를 모두 모아, 눌러도 아무 일도 안 하는 항목이 없는지 끝에서 본다
+    struct SeenMenu { juce::PopupMenu menu; };
+    std::vector<SeenMenu> seenMenus;
+    ui::MenuSpy::onShow = [&seenMenus] (const juce::PopupMenu& m)
+    {
+        seenMenus.push_back ({ m });
+    };
+    struct MenuEntry { juce::String text; bool enabled = false; std::function<void()> action; bool hasSub = false, custom = false; };
+    const auto entriesOf = [] (const juce::PopupMenu& menu)
+    {
+        std::vector<MenuEntry> out;
+        for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+        {
+            const auto& item = it.getItem();
+            if (item.isSeparator || item.isSectionHeader)
+                continue;
+            out.push_back ({ item.text, item.isEnabled, item.action, item.subMenu != nullptr, item.customComponent != nullptr });
+        }
+        return out;
+    };
+    const auto lastMenu = [&seenMenus] { return seenMenus.empty() ? juce::PopupMenu() : seenMenus.back().menu; };
+    /** 마지막으로 뜬 메뉴에서 text 가 들어간 항목을 고른다 (메뉴는 닫는다). */
+    const auto pickFromMenu = [&] (const juce::String& text)
+    {
+        auto menu = lastMenu();
+        ui::dismissAllMenus();
+        for (auto& e : entriesOf (menu))
+            if (e.text.contains (text) && e.enabled && e.action != nullptr)
+            {
+                e.action();
+                return true;
+            }
+        return false;
+    };
     const auto snapshot = [&] (const juce::String& name)
     {
         pump (80);
@@ -82,6 +135,12 @@ inline int runUiTest (const juce::File& outDir)
     };
 
     te::EditItemID dexedTrackId;
+    // 시험은 마우스 이벤트로 흉내 내므로, 입력 방식 맞추기는 그 시험에서만 켠다
+    settings::setAdaptToInput (false);
+    main->firstUseNoticesEnabled_ = false; // 처음 쓰는 악기 고지는 아래에서 따로 시험한다 (다른 시험 중에 시트가 뜨지 않게)
+    main->setTouchMargins (true); // 안드로이드처럼: 작은 단추 둘레 손가락 자리를 켠 채로 모든 시험을 돈다
+    main->inputMode().setEnabled (false);
+    main->inputMode().finishAnimationForTesting();
     main->setSize (1280, 820);
     pump (150);
     snapshot ("01-desktop-editor");
@@ -122,11 +181,505 @@ inline int runUiTest (const juce::File& outDir)
         main->perform (Action::undo);
         check (tracks[2]->getClips().size() == clipsOnPad, "undo removes the copy in one step");
 
-        dragPath (arrange.pointer(), arrange.rulerPointFor (5.0), arrange.rulerPointFor (11.0), K::mouse);
+        session.seek (0.0);
+        dragPath (arrange.pointer(), arrange.loopRowPointFor (5.0), arrange.loopRowPointFor (11.0), K::mouse);
         check (std::abs (session.loopStartBeat() - 4.0) < 1.0e-6 && std::abs (session.loopEndBeat() - 12.0) < 1.0e-6 && session.loopEnabled(),
-               "dragging on the ruler sets the loop to whole bars");
+               "dragging on the ruler's top (cycle) row sets the loop to whole bars");
 
-        tap (arrange.pointer(), arrange.rulerPointFor (9.3), K::mouse);
+        // 재생헤드: 손가락으로 헤드를 조금 비껴 잡아도 잡히고, 튀지 않고 따라오고, 끄는 중엔 사이클이 안 바뀐다
+        {
+            const auto loopStart = session.loopStartBeat(), loopEnd = session.loopEndBeat();
+            session.seek (8.0);
+            check (arrange.rulerHeightForTest() >= 30.0f, "the ruler is tall enough to grab (" + juce::String (arrange.rulerHeightForTest()) + ")");
+            const auto grabbed = arrange.playheadRowPointFor (8.0).translated (14.0f, 0.0f); // 손가락이 헤드 오른쪽 14px을 눌렀다
+            arrange.pointer().down (0, ev (grabbed, K::touch));
+            check (arrange.scrubbing() && std::abs (session.positionBeats() - 8.0) < 0.01, "touching near the playhead grabs it without jumping");
+            arrange.pointer().drag (0, ev (grabbed.translated ((float) arrange.pixelsPerBeat() * 6.0f, 0.0f), K::touch));
+            check (std::abs (session.positionBeats() - 14.0) < 0.05, "the grabbed playhead follows the finger (" + juce::String (session.positionBeats(), 2) + ")");
+            snapshot ("48-playhead-scrub");
+            arrange.pointer().up (0, ev (grabbed.translated ((float) arrange.pixelsPerBeat() * 6.0f, 0.0f), K::touch));
+            check (! arrange.scrubbing() && std::abs (session.positionBeats() - 14.0) < 0.05
+                       && session.loopStartBeat() == loopStart && session.loopEndBeat() == loopEnd,
+                   "letting go leaves the playhead there and the cycle untouched");
+
+            // 눈금자 아래쪽 어디서나 끌면 재생헤드가 손가락을 따라간다 (헤드까지 찾아가지 않아도)
+            dragPath (arrange.pointer(), arrange.playheadRowPointFor (2.0), arrange.playheadRowPointFor (6.0), K::touch);
+            check (std::abs (session.positionBeats() - 6.0) < 0.1 && session.loopStartBeat() == loopStart,
+                   "sliding along the ruler scrubs the playhead (" + juce::String (session.positionBeats(), 2) + ")");
+
+            // 빈 레인의 재생헤드 선을 잡아도 끈다
+            session.seek (20.0);
+            const auto onLine = arrange.pointFor (20.0, 4).translated (6.0f, 0.0f);
+            const auto clipUnder = session.tracks().size() > 4 ? session.tracks()[4]->getClips().size() : 0;
+            dragPath (arrange.pointer(), onLine, onLine.translated ((float) arrange.pixelsPerBeat() * 4.0f, 0.0f), K::touch);
+            check (std::abs (session.positionBeats() - 24.0) < 0.1 && (session.tracks().size() <= 4 || session.tracks()[4]->getClips().size() == clipUnder),
+                   "grabbing the playhead line in an empty lane drags it (" + juce::String (session.positionBeats(), 2) + ")");
+        }
+
+        // 터치가 씹히지 않게: 떼는 신호를 잃은 손가락은 다음 터치 전에 지운다 (아니면 다음 탭이 핀치로 세어져 사라진다)
+        {
+            arrange.pointer().forgetToReleaseForTesting (5, arrange.pointFor (30.0, 1));
+            check (arrange.pointer().touchCount() == 1, "a lost finger is remembered before the fix kicks in");
+            arrange.pointer().pruneStaleTouchesForTesting (0);
+            check (arrange.pointer().touchCount() == 0, "fingers that are not really down are forgotten before the next touch");
+            session.select (nullptr, nullptr);
+            tap (arrange.pointer(), arrange.pointFor (1.0, 0), K::touch);
+            check (session.selectedClip() == session.tracks()[0]->getClips().getFirst(), "the next tap lands normally");
+
+            // 리전을 길게 누르면 바로 메뉴 (삭제 등), 빈 레인을 길게 누른 채 끌면 범위 선택, 그대로 떼면 메뉴
+            auto* first = session.tracks()[0]->getClips().getFirst();
+            const auto start = session.clipStartBeat (*first);
+            const auto from = arrange.pointFor (start + 0.5, 0);
+            const auto menusBefore = arrange.menusRequestedForTest();
+            arrange.pointer().down (0, ev (from, K::touch));
+            pump (PointerInput::longPressMs + 150);
+            // 손가락 메뉴는 JUCE 팝업이 아니라 큰 세부 창으로 (팝업은 손끝 떨림에 닫히거나 항목이 눌려 버린다)
+            check (arrange.menusRequestedForTest() == menusBefore + 1 && main->overlay() != nullptr && main->overlay()->getName() == "MenuSheet",
+                   "holding a region opens its detail sheet while the finger is still down");
+            arrange.pointer().drag (0, ev (from.translated (9.0f, 7.0f), K::touch)); // 손끝이 떨리고
+            arrange.pointer().up (0, ev (from.translated (9.0f, 7.0f), K::touch));   // 떼도
+            pump (100);
+            {
+                auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+                auto* page = sheet != nullptr ? dynamic_cast<ui::MenuSheetPage*> (sheet->content()) : nullptr;
+                bool hasDelete = false;
+                for (int i = 0; page != nullptr && i < page->numRows(); ++i)
+                    hasDelete = hasDelete || page->row (i)->getButtonText() == juce::String::fromUTF8 ("삭제");
+                check (page != nullptr && hasDelete && arrange.menusRequestedForTest() == menusBefore + 1,
+                       "the sheet stays open after the finger lifts and offers delete (" + juce::String (page != nullptr ? page->numRows() : 0) + " rows)");
+                snapshot ("49-region-detail-sheet");
+                // 삭제를 누르면 리전이 지워진다 (되돌린다)
+                for (int i = 0; page != nullptr && i < page->numRows(); ++i)
+                    if (page->row (i)->getButtonText() == juce::String::fromUTF8 ("삭제"))
+                    {
+                        const auto clipsBefore = session.tracks()[0]->getClips().size();
+                        page->row (i)->triggerClick();
+                        pump (500);
+                        check (session.tracks()[0]->getClips().size() == clipsBefore - 1 && main->overlay() == nullptr,
+                               "tapping delete in the sheet deletes the region and closes the sheet");
+                        session.undoManager().undo();
+                        first = session.tracks()[0]->getClips().getFirst();
+                        break;
+                    }
+            }
+            pump (200);
+            ui::dismissAllMenus();
+            pump (300);
+            check (std::abs (session.clipStartBeat (*first) - start) < 1.0e-6, "the held region did not move");
+
+            // 빈 곳(마지막 트랙 아래쪽 빈 레인)에서 시작해 위로 끌어 여러 리전을 고른다
+            const auto emptyBeat = 40.0;
+            const auto a = arrange.pointFor (emptyBeat, 2);
+            arrange.pointer().down (0, ev (a, K::touch));
+            pump (PointerInput::longPressMs + 150);
+            check (arrange.marqueeActive() && arrange.menusRequestedForTest() == menusBefore + 1,
+                   "holding an empty lane starts a range selection instead of a menu");
+            const auto b = arrange.pointFor (0.5, 0);
+            for (int i = 1; i <= 8; ++i)
+                arrange.pointer().drag (0, ev (a + (b - a) * ((float) i / 8.0f), K::touch));
+            snapshot ("50-marquee");
+            arrange.pointer().up (0, ev (b, K::touch));
+            check ((int) arrange.selectedClips().size() >= 3 && ! arrange.marqueeActive(),
+                   "dragging after the hold selects the regions inside the box (" + juce::String ((int) arrange.selectedClips().size()) + ")");
+
+            arrange.pointer().down (0, ev (a, K::touch));
+            pump (PointerInput::longPressMs + 150);
+            arrange.pointer().up (0, ev (a, K::touch));
+            pump (100);
+            check (arrange.menusRequestedForTest() == menusBefore + 2, "hold and lift on an empty lane opens the track menu");
+            pump (200);
+            ui::dismissAllMenus();
+            pump (300);
+            check (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "menus close again");
+
+            // 템포 · 조 시트: 재생 위치에 템포 변화를 넣고, BPM을 고치고, 지운다
+            {
+                TempoPage page (session);
+                page.setSize (520, 400);
+                session.seek (16.0);
+                page.addButton().triggerClick();
+                pump (60);
+                check (page.rowCountForTest() == 2 && session.tempoPoints().size() == 2 && std::abs (session.tempoPoints()[1].beat - 16.0) < 1.0e-6,
+                       "tempo sheet: add a change at the playhead bar");
+                page.bpmStepperForTest (1).setValue (90, juce::sendNotification);
+                check (std::abs (session.bpmAt (20.0) - 90.0) < 1.0e-6 && std::abs (session.bpmAt (4.0) - session.bpm()) < 1.0e-6,
+                       "its BPM applies from that bar only");
+                main->perform (Action::showTempoTrack);
+                pump (120);
+                snapshot ("05-tempo-sheet");
+                main->showOverlay (nullptr);
+                pump (120);
+                page.removeButtonForTest (1).triggerClick();
+                pump (80);
+                check (page.rowCountForTest() == 1 && session.tempoPoints().size() == 1, "and it can be removed again");
+
+                // 박자 변화: 재생 위치(5마디)부터 3/4, 분자·분모를 고치고, 눈금자에 꼬리표가 보이고, 지운다
+                check (page.sigRowCountForTest() == 1, "the sheet lists the song's time signature");
+                page.addSigButton().triggerClick();
+                pump (80);
+                auto sigs = session.timeSignatures();
+                check (page.sigRowCountForTest() == 2 && sigs.size() == 2 && sigs[1].bar == 4 && sigs[1].numerator == 3 && sigs[1].denominator == 4,
+                       "tempo sheet: add a time signature change at the playhead bar");
+                page.numeratorStepperForTest (1).setValue (7, juce::sendNotification);
+                page.denominatorButtonForTest (1).triggerClick();
+                pump (60);
+                sigs = session.timeSignatures();
+                check (sigs.size() == 2 && sigs[1].numerator == 7 && sigs[1].denominator == 8 && session.beatsPerBarAt (20.0) == 3.5,
+                       "its numerator and denominator can be changed (" + juce::String (sigs[1].numerator) + "/" + juce::String (sigs[1].denominator) + ")");
+                page.sigBarStepperForTest (1).setValue (4, juce::sendNotification); // 4 마디부터 (0부터 세면 3)
+                pump (60);
+                check (session.timeSignatures()[1].bar == 3 && session.timeSignatures()[1].beat == 12.0, "and it can be moved to another bar");
+                main->perform (Action::showTempoTrack);
+                pump (120);
+                snapshot ("05b-time-signature-sheet");
+                main->showOverlay (nullptr);
+                main->showPanel (MainComponent::Panel::none);
+                pump (200);
+                snapshot ("05c-time-signature-ruler");
+                // 눈금자 위쪽(사이클 줄)을 끌면 바뀐 박자의 마디 선에 붙는다: 12박부터 3.5박짜리 마디
+                dragPath (arrange.pointer(), arrange.loopRowPointFor (12.5), arrange.loopRowPointFor (17.0), K::mouse);
+                check (std::abs (session.loopStartBeat() - 12.0) < 1.0e-6 && std::abs (session.loopEndBeat() - 19.0) < 1.0e-6,
+                       "the cycle snaps to the bar lines of the new signature (" + juce::String (session.loopStartBeat(), 2) + "~" + juce::String (session.loopEndBeat(), 2) + ")");
+                main->showPanel (MainComponent::Panel::editor);
+                pump (200);
+                page.sigRemoveButtonForTest (1).triggerClick();
+                pump (80);
+                check (page.sigRowCountForTest() == 1 && session.timeSignatures().size() == 1, "and the change can be removed again");
+                session.setLoopRange (4.0, 12.0);
+                session.seek (0.0);
+            }
+
+            // 트랙 헤더를 길게 눌러 집어 든 뒤 끌면 순서가 바뀐다 (되돌리기 한 번)
+            {
+                const auto firstName = session.tracks()[0]->getName();
+                const auto secondName = session.tracks()[1]->getName();
+                auto* header = arrange.headerForTest (0);
+                const juce::Point<float> grab (30.0f, 20.0f);
+                header->pointer().down (0, ev (grab, K::touch));
+                pump (PointerInput::longPressMs + 150);
+                check (header->lifted(), "holding a track header picks it up");
+                header->pointer().drag (0, ev (grab.translated (0.0f, (float) header->getHeight() * 1.1f), K::touch));
+                pump (30);
+                header->pointer().up (0, ev (grab.translated (0.0f, (float) header->getHeight() * 1.1f), K::touch));
+                pump (150);
+                check (session.tracks()[0]->getName() == secondName && session.tracks()[1]->getName() == firstName,
+                       "dragging it one row down swaps the two tracks (" + session.tracks()[0]->getName() + ", " + session.tracks()[1]->getName() + ")");
+                session.undoManager().undo();
+                pump (150);
+                check (session.tracks()[0]->getName() == firstName, "one undo puts the track back");
+            }
+
+            // 펀치 녹음: 사이클 단추를 길게 누르면 메뉴가 뜨고 (그 누름은 클릭으로 치지 않는다), 켜면 단추에 빨간 점
+            {
+                auto& cycle = main->controlBar().cycleButton();
+                const auto loopWas = session.loopEnabled();
+                const auto mouse = [&] (juce::Point<float> p, juce::ModifierKeys mods = juce::ModifierKeys::leftButtonModifier)
+                {
+                    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                             &cycle, &cycle, juce::Time::getCurrentTime(), p, juce::Time::getCurrentTime(), 1, false);
+                };
+                const juce::Point<float> centre (cycle.getWidth() * 0.5f, cycle.getHeight() * 0.5f);
+                // 메뉴는 안드로이드처럼 앱 화면 안에 띄운다 (창 관리자가 없는 시험 화면에서는 따로 뜬 메뉴 창이 포커스를 잃고 닫히기도 한다)
+                theme::LookAndFeel::menusInsideWindow = true;
+                cycle.mouseDown (mouse (centre));
+                pump (IconButton::holdMs + 250);
+                check (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0, "holding the cycle button opens its menu");
+                cycle.mouseUp (mouse (centre));
+                pump (60);
+                check (session.loopEnabled() == loopWas, "and that press does not toggle the cycle");
+                ui::dismissAllMenus();
+                pump (250);
+
+                // 짧게 눌렀다 떼면 메뉴는 뜨지 않는다
+                cycle.mouseDown (mouse (centre));
+                pump (120);
+                cycle.mouseUp (mouse (centre));
+                pump (IconButton::holdMs + 150);
+                check (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "a short press opens no menu");
+                theme::LookAndFeel::menusInsideWindow = false;
+                session.setLoopEnabled (loopWas);
+
+                // 메뉴의 "펀치 녹음"
+                auto menu = main->controlBar().cycleMenu();
+                juce::PopupMenu::MenuItemIterator it (menu);
+                int items = 0;
+                bool punchTicked = false;
+                std::function<void()> punchAction;
+                while (it.next())
+                {
+                    ++items;
+                    if (items == 2)
+                    {
+                        punchTicked = it.getItem().isTicked;
+                        punchAction = it.getItem().action;
+                    }
+                }
+                check (items == 2 && ! punchTicked && punchAction != nullptr, "the menu offers cycle and punch recording");
+                if (punchAction != nullptr)
+                    punchAction();
+                pump (120);
+                check (session.punchEnabled() && cycle.badge() == theme::red, "punch on: the cycle button gets a red dot");
+                snapshot ("49-punch-on");
+                main->perform (Action::togglePunch);
+                pump (120);
+                check (! session.punchEnabled() && cycle.badge().isTransparent(), "and off again");
+                main->snackbar().setVisible (false);
+            }
+
+            // 입력 듣기: 오디오 트랙 헤더의 "입력" 단추 (악기 트랙에는 없다)
+            {
+                session.setRecordTestInput (true); // 실제 입력 장치는 열지 않는다
+                auto* audio = session.addAudioTrack();
+                pump (250);
+                TrackHeader* header = nullptr;
+                for (int i = 0; i < arrange.numHeaders(); ++i)
+                    if (arrange.headerForTest (i)->track() == audio)
+                        header = arrange.headerForTest (i);
+                if (check (header != nullptr && audio != nullptr, "the new audio track has a header"))
+                {
+                    main->showPanel (MainComponent::Panel::none); // 다섯째 트랙까지 화면에 보이게
+                    pump (200);
+                    auto& button = header->monitorButton();
+                    check (button.isVisible() && button.getWidth() >= 44 && button.getHeight() >= 28 && ! button.getToggleState(),
+                           "an audio track header shows the input button, big enough for a finger (" + button.getBounds().toString() + ")");
+                    check (! arrange.headerForTest (0)->monitorButton().isVisible(), "instrument tracks have no input button");
+                    button.triggerClick();
+                    pump (200);
+                    check (session.isInputMonitoring (*audio) && button.getToggleState(), "tapping it turns input monitoring on");
+                    juce::AudioBuffer<float> block (1, 512);
+                    for (int i = 0; i < 512; ++i)
+                        block.setSample (0, i, 0.6f * std::sin ((float) i * 0.05f));
+                    session.feedRecordTestInput (block);
+                    pump (400);
+                    check (button.level() > 0.05f, "and the button shows the input level (" + juce::String (button.level(), 2) + ")");
+                    snapshot ("50-input-monitor");
+                    main->snackbar().setVisible (false);
+                    button.triggerClick();
+                    pump (200);
+                    check (! session.isInputMonitoring (*audio) && ! button.getToggleState(), "tapping again turns it off");
+                }
+                if (audio != nullptr)
+                    session.deleteTrack (*audio);
+                session.setRecordTestInput (false);
+                main->showPanel (MainComponent::Panel::editor);
+                pump (250);
+                check (arrange.numHeaders() == 4, "the test track is gone again");
+            }
+
+            // 트랙 스택 (묶음): 묶음 트랙 헤더의 접기 단추, 접으면 구성원 줄이 사라지고 줄 번호가 당겨진다
+            {
+                const auto before = session.tracks();
+                main->showPanel (MainComponent::Panel::none);
+                auto* stack = session.createStack ({ before[1], before[2] }, "Group");
+                pump (300);
+                const auto headerOf = [&] (te::AudioTrack* t) -> TrackHeader*
+                {
+                    for (int i = 0; i < arrange.numHeaders(); ++i)
+                        if (arrange.headerForTest (i)->track() == t)
+                            return arrange.headerForTest (i);
+                    return nullptr;
+                };
+                if (check (stack != nullptr && arrange.numHeaders() == 5 && headerOf (stack) == arrange.headerForTest (1), "a new stack shows as a row above its members"))
+                {
+                    auto* sh = headerOf (stack);
+                    auto* mh = headerOf (before[1]);
+                    check (sh->foldButton().isVisible() && sh->foldButton().getWidth() >= 30 && ! mh->foldButton().isVisible()
+                               && ! arrange.headerForTest (0)->foldButton().isVisible(),
+                           "only the stack header has the fold button (" + sh->foldButton().getBounds().toString() + ")");
+                    snapshot ("51-stack-open");
+
+                    sh->foldButton().triggerClick();
+                    pump (300);
+                    check (session.stackFolded (*stack) && arrange.numHeaders() == 3 && headerOf (before[1]) == nullptr && headerOf (before[3]) == arrange.headerForTest (2),
+                           "folding hides the member rows (" + juce::String (arrange.numHeaders()) + " rows)");
+                    snapshot ("52-stack-folded");
+                    // 줄 번호는 보이는 줄 기준: 셋째 줄을 누르면 넷째 트랙(Lead)이 골라진다
+                    tap (arrange.pointer(), arrange.pointFor (30.0, 2), K::mouse);
+                    check (session.selectedTrack() == before[3], "rows below a folded stack still map to the right track");
+                    // 묶음 줄을 두 번 눌러도 리전이 생기지 않는다
+                    tap (arrange.pointer(), arrange.pointFor (30.0, 1), K::mouse, 2);
+                    pump (60);
+                    check (stack->getClips().isEmpty() && session.selectedTrack() == stack, "double-tapping the stack row selects it but makes no region");
+
+                    headerOf (stack)->foldButton().triggerClick();
+                    pump (300);
+                    check (! session.stackFolded (*stack) && arrange.numHeaders() == 5, "unfolding brings the rows back");
+
+                    // 맨 위 트랙을 한 줄 조금 넘게 끌어 내리면 묶음 한가운데가 아니라 묶음 전체를 넘어간다
+                    auto* header = arrange.headerForTest (0);
+                    const juce::Point<float> grab (30.0f, 20.0f);
+                    const auto dy = (float) header->getHeight() * 1.2f;
+                    header->pointer().down (0, ev (grab, K::touch));
+                    pump (PointerInput::longPressMs + 150);
+                    header->pointer().drag (0, ev (grab.translated (0.0f, dy), K::touch));
+                    pump (30);
+                    header->pointer().up (0, ev (grab.translated (0.0f, dy), K::touch));
+                    pump (300);
+                    const auto now = session.tracks();
+                    check (now.size() == 5 && now[0] == stack && now[1] == before[1] && now[2] == before[2] && now[3] == before[0] && now[4] == before[3],
+                           "a track dragged onto a stack jumps over the whole stack");
+                    session.undoManager().undo();
+                    pump (300);
+                    check (session.tracks()[0] == before[0] && session.tracks()[1] == stack, "undo puts it back above the stack");
+
+                    // 구성원은 제 묶음 안에서만: 둘째 구성원을 한참 아래로 끌어도 묶음 맨 아래까지만 간다 (이미 맨 아래라 그대로)
+                    auto* last = headerOf (before[2]);
+                    last->pointer().down (0, ev (grab, K::touch));
+                    pump (PointerInput::longPressMs + 150);
+                    last->pointer().drag (0, ev (grab.translated (0.0f, dy * 2.0f), K::touch));
+                    pump (30);
+                    last->pointer().up (0, ev (grab.translated (0.0f, dy * 2.0f), K::touch));
+                    pump (300);
+                    check (session.tracks()[3] == before[2] && session.stackOf (*before[2]) == stack, "a member cannot be dragged out of its stack");
+
+                    session.dissolveStack (*stack);
+                    pump (300);
+                    check (arrange.numHeaders() == 4 && session.tracks() == before, "dissolving the stack leaves the four tracks as they were");
+                }
+                main->snackbar().setVisible (false);
+                main->showPanel (MainComponent::Panel::editor);
+                pump (250);
+                session.select (session.tracks()[0], first);
+            }
+
+            // 움직임: 스위치 · 고르기 칸 · 아이콘 단추 · 도구 바탕 · 리전 고르기·지우기 · 트랙 지우기
+            {
+                ui::animationsEnabled() = true;
+
+                ui::Toggle toggle;
+                toggle.setSize (60, 40);
+                toggle.setToggleState (true, juce::sendNotification);
+                pump (60);
+                const auto mid = toggle.knobPositionForTest();
+                pump (300);
+                check (mid > 0.05f && mid < 0.95f && toggle.knobPositionForTest() == 1.0f,
+                       "a switch knob slides across (" + juce::String (mid, 2) + " after 60 ms)");
+
+                ui::Segmented seg ({ "A", "B", "C" });
+                seg.setSize (240, 40);
+                seg.setSelected (2);
+                pump (60);
+                const auto segMid = seg.slidePositionForTest();
+                pump (320);
+                check (segMid > 0.1f && segMid < 1.95f && seg.slidePositionForTest() == 2.0f,
+                       "a segmented control slides its selection (" + juce::String (segMid, 2) + ")");
+
+                IconButton icon ("t", icons::Kind::cycle, true);
+                icon.setSize (40, 40);
+                icon.setToggleState (true, juce::dontSendNotification);
+                pump (50);
+                const auto iconMid = icon.onAmountForTest();
+                pump (250);
+                check (iconMid > 0.05f && iconMid < 0.98f && icon.onAmountForTest() == 1.0f, "an icon button's fill grows in (" + juce::String (iconMid, 2) + ")");
+
+                // 도구 바탕: Trim → Split 으로 미끄러진다
+                auto& tools = main->tracksArea();
+                auto& pill = tools.toolPill();
+                const auto trimArea = tools.getLocalArea (&tools.trimButton(), tools.trimButton().getLocalBounds()).toFloat();
+                const auto splitArea = tools.getLocalArea (&tools.splitButton(), tools.splitButton().getLocalBounds()).toFloat();
+                check (pill.current() == trimArea, "the tool pill sits behind the chosen tool");
+                tools.splitButton().triggerClick();
+                pump (70);
+                const auto pillMid = pill.current();
+                pump (300);
+                check (pill.moving() == false && pill.current() == splitArea && pillMid.getX() > trimArea.getX() + 1.0f && pillMid.getX() < splitArea.getX() - 1.0f,
+                       "and slides to the next tool (" + juce::String (pillMid.getX(), 1) + " between " + juce::String (trimArea.getX(), 1) + " and " + juce::String (splitArea.getX(), 1) + ")");
+                tools.trimButton().triggerClick();
+                pump (300);
+
+                // 리전·트랙 움직임은 복제한 트랙으로 본다 (다른 시험이 잡고 있는 트랙·리전은 지우지 않는다)
+                arrange.finishMotionForTest();
+                const auto trackCount = session.tracks().size();
+                auto* temp = session.duplicateTrack (*session.tracks()[0]); // 첫 트랙 바로 아래에 생긴다
+                pump (450);
+                if (check (temp != nullptr && session.tracks()[1] == temp && temp->getClips().size() > 0, "(a copy of the first track to play with)"))
+                {
+                    // 리전을 고르면 테두리가 한 번 퍼지고, 지우면 그 자리에서 사라진다
+                    arrange.finishMotionForTest();
+                    session.select (temp, temp->getClips().getFirst());
+                    pump (20);
+                    check (arrange.selectFlashCountForTest() == 1, "choosing a region flashes it");
+                    snapshot ("53-region-flash");
+                    pump (400);
+                    check (arrange.selectFlashCountForTest() == 0, "and the flash is gone after a moment");
+
+                    const auto clipsBefore = temp->getClips().size();
+                    main->createComponentSnapshot (main->getLocalBounds()); // 그려 두어야 지운 리전의 자리를 안다
+                    session.deleteClip (*temp->getClips().getFirst());
+                    pump (80);
+                    check (temp->getClips().size() == clipsBefore - 1 && arrange.clipGhostCountForTest() >= 1, "a deleted region fades out where it was");
+                    pump (300);
+                    check (arrange.clipGhostCountForTest() == 0, "and is gone");
+
+                    // 트랙을 지우면 그 헤더는 사라지고 아래 줄들이 미끄러져 올라온다. 되돌리면 다시 내려간다
+                    arrange.finishMotionForTest();
+                    session.deleteTrack (*temp);
+                    pump (70);
+                    const auto shift = arrange.rowShiftForTest (1);
+                    check (arrange.numHeaders() == trackCount && arrange.headerGhostCountForTest() == 1 && shift > 1.0f,
+                           "deleting a track: its header fades and the rows below slide up (" + juce::String (shift, 1) + " px to go)");
+                    snapshot ("54-track-delete-motion");
+                    pump (400);
+                    check (std::abs (arrange.rowShiftForTest (1)) < 0.01f && arrange.headerGhostCountForTest() == 0, "and they settle");
+                    session.undoManager().undo(); // 트랙 지우기를 되돌린다
+                    pump (70);
+                    check (arrange.numHeaders() == trackCount + 1 && arrange.rowShiftForTest (2) < -1.0f, "undo slides them back down");
+                    pump (400);
+                    session.undoManager().undo(); // 리전 지우기
+                    session.undoManager().undo(); // 트랙 복제
+                    pump (450);
+                    check (session.tracks().size() == trackCount, "(the copy is gone again)");
+                    main->snackbar().setVisible (false);
+                }
+                ui::animationsEnabled() = false;
+            }
+
+            // 움직임: 아래 패널과 옆 칸은 뚝 바뀌지 않고 밀려 열리고 닫힌다
+            {
+                ui::animationsEnabled() = true;
+                main->showPanel (MainComponent::Panel::editor);
+                main->showSide (MainComponent::Side::none);
+                pump (500);
+                const auto fullTracks = main->tracksArea().getHeight();
+                main->showPanel (MainComponent::Panel::none);
+                pump (60);
+                const auto mid = main->tracksArea().getHeight();
+                check (mid > fullTracks && main->editorPanel().isVisible(), "closing the panel slides: part way after 60 ms (" + juce::String (fullTracks) + " -> " + juce::String (mid) + ")");
+                snapshot ("motion-panel-closing");
+                pump (400);
+                check (! main->editorPanel().isVisible() && main->tracksArea().getHeight() > mid, "and it is gone when the slide ends");
+                main->showSide (MainComponent::Side::browser);
+                pump (70);
+                const auto sideMid = main->tracksArea().getX();
+                snapshot ("motion-side-opening");
+                pump (400);
+                check (main->tracksArea().getX() > sideMid, "the browser slides in from the side (" + juce::String (sideMid) + " -> " + juce::String (main->tracksArea().getX()) + ")");
+                main->showSide (MainComponent::Side::none);
+                main->showPanel (MainComponent::Panel::editor);
+                pump (500);
+                check (main->tracksArea().getHeight() == fullTracks, "and everything returns to the same layout");
+                ui::animationsEnabled() = false;
+            }
+
+            // 안드로이드처럼 메뉴를 앱 화면 안에 띄울 때도, 뜬 메뉴가 저절로 닫히지 않고 남아 있어야 한다
+            {
+                theme::LookAndFeel::menusInsideWindow = true;
+                arrange.showAddTrackMenu();
+                pump (700);
+                const auto modal = juce::ModalComponentManager::getInstance()->getNumModalComponents();
+                check (modal > 0, "a menu shown inside the window stays open until something is picked (" + juce::String (modal) + ")");
+                const auto tracksBefore = session.tracks().size();
+                pump (300);
+                check (session.tracks().size() == tracksBefore, "an open menu picks nothing by itself");
+                ui::dismissAllMenus();
+                pump (300);
+                theme::LookAndFeel::menusInsideWindow = false;
+            }
+            // (따로 창으로 뜨는 메뉴는 PC 에서만이고 앱에서는 쓰지 않는다: 안드로이드는 위처럼 앱 화면 안, 손가락은 세부 창)
+            session.select (session.tracks()[0], first);
+        }
+
+        tap (arrange.pointer(), arrange.playheadRowPointFor (9.3), K::mouse);
         check (std::abs (session.positionBeats() - 9.0) < 0.01, "tapping the ruler moves the playhead");
 
         tap (arrange.pointer(), arrange.rulerPointFor (4.2), K::mouse, 2);
@@ -163,6 +716,88 @@ inline int runUiTest (const juce::File& outDir)
         main->perform (Action::undo);
         main->perform (Action::undo);
         check (tracks[3]->getClips().size() == before, "undo restores them and the split");
+    }
+
+    //==========================================================================
+    // 주법 (Logic의 Articulation): 노트를 고르고 주법 단추·메뉴로 정한다
+    {
+        const auto lib = test::freshFolder ("ui-orchestra");
+        test::writeSineWav (lib.getChildFile ("tone.wav"), 0.5, 262.0);
+        for (auto* name : { "UiStrSus.sfz", "UiStrStac.sfz", "UiStrPizz.sfz" })
+            lib.getChildFile (name).replaceWithText ("<region> sample=tone.wav pitch_keycenter=60\n");
+        const auto scanned = orchestra::Library::scanFolder (lib, "user");
+
+        auto* t = session.addBuiltInTrack ("orchestra");
+        auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
+        auto* wrapped = inst != nullptr ? dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (inst)->getAudioPluginInstance()) : nullptr;
+        auto* orch = wrapped != nullptr ? dynamic_cast<orchestra::OrchestraProcessor*> (&wrapped->inner()) : nullptr;
+        if (check (orch != nullptr && scanned.size() == 1, "orchestra track for the articulation test"))
+        {
+            orch->loadInstrumentDirect (scanned[0]);
+            orch->waitUntilLoaded (20000);
+            auto* clip = session.createClip (*t, 0.0, 4.0);
+            for (int i = 0; i < 3; ++i)
+                clip->getSequence().addNote (60 + i * 2, beatPos (i * 1.0), beatLen (0.5), 100, 0, nullptr);
+            session.select (t, clip);
+            pump (80);
+            editor.refreshArticulations();
+            pump (30);
+            check (editor.articulationButton().isVisible() && editor.articulationButton().getButtonText() == juce::String::fromUTF8 ("서스테인"),
+                   "the articulation button shows when the instrument has articulations (" + editor.articulationButton().getButtonText() + ")");
+
+            focusEditor();
+            main->perform (Action::selectAll);
+            check (roll.selectedNotes().size() == 3 && roll.commonArticulation (roll.selectedNotes()) == 0, "notes start without an articulation");
+            roll.setSelectionArticulation (3); // 피치카토
+            bool allPizz = true;
+            for (auto* n : clip->getSequence().getNotes())
+                allPizz = allPizz && articulations::get (*n) == 3;
+            editor.refreshArticulations();
+            check (allPizz && editor.articulationButton().getButtonText() == juce::String::fromUTF8 ("피치카토"),
+                   "selected notes get the chosen articulation and the button shows it");
+            main->perform (Action::undo);
+            check (articulations::get (*clip->getSequence().getNotes()[0]) == 0, "undo clears the articulation in one step");
+            main->perform (Action::redo);
+
+            orch->setCurrentArticulation (1); // 스타카토
+            focusEditor();
+            main->perform (Action::selectAll); // 되돌리기가 선택을 비운다
+            main->perform (Action::duplicateSelection);
+            int pizzCopies = 0;
+            for (auto* n : clip->getSequence().getNotes())
+                pizzCopies += articulations::get (*n) == 3 ? 1 : 0;
+            check (pizzCopies == 6, "duplicated notes keep their articulation (" + juce::String (pizzCopies) + " of " + juce::String (clip->getSequence().getNumNotes()) + " notes, selected " + juce::String ((int) roll.selectedNotes().size()) + ")");
+
+            editor.modeButton (PianoRoll::Mode::pencil).setToggleState (true, juce::sendNotificationSync);
+            roll.showPitchRange (50, 80);
+            const auto beforeNotes = clip->getSequence().getNumNotes();
+            tap (roll.pointer(), roll.pointFor (3.6, 72), K::touch);
+            te::MidiNote* added = nullptr;
+            for (auto* n : clip->getSequence().getNotes())
+                if (n->getNoteNumber() == 72)
+                    added = n;
+            check (clip->getSequence().getNumNotes() == beforeNotes + 1 && added != nullptr && articulations::get (*added) == 2,
+                   "a new note gets the current articulation (staccato)");
+            editor.modeButton (PianoRoll::Mode::trim).setToggleState (true, juce::sendNotificationSync);
+            roll.showPitchRange (56, 76);
+            snapshot ("articulations-piano-roll");
+
+            // Pulse Orchestra 자체 화면
+            if (auto ed = wrapped->createInnerEditor())
+            {
+                ed->setSize (720, 440);
+                pump (30);
+                const auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+                juce::FileOutputStream out (outDir.getChildFile ("orchestra-editor.png"));
+                out.setPosition (0);
+                out.truncate();
+                juce::PNGImageFormat().writeImageToStream (image, out);
+            }
+        }
+        if (t != nullptr)
+            session.deleteTrack (*t);
+        session.undoManager().clearUndoHistory();
+        pump (50);
     }
 
     //==========================================================================
@@ -246,6 +881,8 @@ inline int runUiTest (const juce::File& outDir)
         pump (PointerInput::longPressMs + 200);
         roll.pointer().up (0, ev (roll.pointFor (0.1, 45), K::touch));
         check (seq.getNumNotes() == before, "Trim: long press previews instead of deleting");
+        ui::dismissAllMenus(); // 길게 누른 노트의 세부 창
+        pump (300);
 
         // 퀀타이즈
         tap (roll.pointer(), roll.pointFor (5.37, 76), K::mouse, 2);
@@ -278,14 +915,29 @@ inline int runUiTest (const juce::File& outDir)
     //==========================================================================
     // 보기 막대 · 플러그인 · 브라우저 · 인스펙터
     {
+        const auto wasPlaying = session.isPlaying();
         main->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
         pump (300);
-        check (session.isPlaying(), "space starts playback");
+        check (session.isPlaying(), "space starts playback" + juce::String (wasPlaying ? " (was playing)" : ""));
         main->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
         check (! session.isPlaying(), "space stops playback");
 
         main->keyPressed (juce::KeyPress ('x'));
         check (main->currentPanel() == MainComponent::Panel::mixer, "X opens the mixer");
+        // 믹서 스트립의 센드: 스트립이 충분히 높으면 팬 아래에 리버브·딜레이 센드가 보이고, 움직이면 그 트랙의 센드가 바뀐다
+        {
+            auto* track = session.tracks()[0];
+            ChannelStrip tall (session, track);
+            tall.setSize (100, 420);
+            check (tall.hasSends() && tall.sendSlider (0).isVisible() && tall.sendSlider (1).isVisible() && tall.sendSlider (0).getHeight() >= 20,
+                   "a tall mixer strip shows reverb and delay sends");
+            tall.sendSlider (1).setValue (40.0, juce::sendNotificationSync);
+            pump (100);
+            check (std::abs (session.busSend (*track, Session::Bus::delay) - 0.4f) < 0.01f, "moving the send changes that track's delay send");
+            tall.setSize (100, 250);
+            check (! tall.sendSlider (0).isVisible(), "a short strip hides them (the inspector has them too)");
+            session.setBusSend (*track, Session::Bus::delay, 0.0f, true);
+        }
         snapshot ("02-desktop-mixer");
         auto& mixer = main->mixer();
         check (mixer.numStrips() == 4, "mixer has one strip per track");
@@ -304,6 +956,18 @@ inline int runUiTest (const juce::File& outDir)
         if (reverbRow >= 0)
             browser.row (reverbRow).apply();
         check (session.effectsOf (*tracks[1]).size() == 1, "tapping an effect in the browser adds it to the selected track");
+        {
+            // 즐겨찾기: 별을 톡 → 맨 위 '즐겨찾기' 칸에 한 번 더, 다시 톡 → 빠진다
+            settings::setFavorite ("type:reverb", false);
+            browser.toggleFavorite ("type:reverb");
+            pump (60);
+            check (browser.numRows() > 1 && browser.row (0).header && browser.row (0).title == juce::String::fromUTF8 ("즐겨찾기")
+                       && browser.row (1).title == "Reverb" && browser.row (1).apply != nullptr,
+                   "a starred effect shows at the top under Favourites");
+            browser.toggleFavorite ("type:reverb");
+            pump (60);
+            check (browser.numRows() > 0 && browser.row (0).title != juce::String::fromUTF8 ("즐겨찾기"), "unstarring removes it from Favourites");
+        }
 
         pump (300);
         auto& plugins = main->pluginsArea();
@@ -314,6 +978,58 @@ inline int runUiTest (const juce::File& outDir)
         session.addEffect (*tracks[1], "airwindows_purestdrive");
         pump (400);
         check (plugins.numTiles() == 3, "Airwindows effect appears as a new tile");
+
+        // 프로그램이 없는 이펙트도 프리셋 버튼이 있고, 누르면 저장·가져오기·내보내기 메뉴가 뜬다
+        if (auto* fxTile = plugins.tile (2))
+        {
+            check (fxTile->programButton().isVisible() && fxTile->programButton().getButtonText() == juce::String::fromUTF8 ("프리셋"),
+                   "an effect tile has a preset button (" + fxTile->programButton().getButtonText() + ")");
+            juce::StringArray items;
+            if (auto* fx = session.effectsOf (*tracks[1]).getLast())
+            {
+                auto menu = programMenu (session, *fx, fxTile->programButton(), [] (int) {});
+                for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+                    items.add (it.getItem().text);
+            }
+            check (items.contains (juce::String::fromUTF8 ("현재 소리를 프리셋으로 저장…")) && items.contains (juce::String::fromUTF8 ("파일에서 가져오기…"))
+                       && items.contains (juce::String::fromUTF8 ("Pulse 프리셋 (.pdpreset)")),
+                   "the preset menu offers save, import and export (" + juce::String (items.size()) + " items)");
+            pump (200);
+        }
+        // 타일 머리의 ⋯ 단추: 바꾸기 · 옮기기 · 빼기가 바로 보인다
+        if (auto* first = plugins.tile (1))
+        {
+            check (first->moreButton().isVisible() && first->moreButton().getWidth() >= 34, "each effect tile shows a ⋯ button");
+            first->moreButton().triggerClick();
+            pump (100);
+            juce::StringArray items;
+            {
+                const auto menu = lastMenu();
+                for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+                    items.add (it.getItem().text);
+            }
+            check (items.joinIntoString ("|").contains (juce::String::fromUTF8 ("바꾸기")) && items.contains (juce::String::fromUTF8 ("빼기"))
+                       && items.contains (juce::String::fromUTF8 ("왼쪽으로 옮기기")),
+                   "the ⋯ menu offers replace, move and remove");
+            juce::PopupMenu::dismissAllActiveMenus();
+            pump (100);
+        }
+        // 이펙트 바꾸기: 첫 이펙트(Reverb) 타일 → 바꾸기 → Delay → 같은 자리(첫째)에 Delay, 개수 그대로, 되돌리기 한 번
+        if (auto* first = plugins.tile (1); first != nullptr && first->onReplace)
+        {
+            const auto before = session.effectsOf (*tracks[1]).size();
+            first->onReplace (first->pluginId());
+            pump (120);
+            check (pickFromMenu ("Delay"), "the replace menu lists effects (Delay)");
+            pump (300);
+            auto fx = session.effectsOf (*tracks[1]);
+            check (fx.size() == before && fx[0]->getPluginType() == "delay",
+                   "replacing an effect puts the new one in the same slot (" + (fx.isEmpty() ? juce::String() : fx[0]->getPluginType()) + ")");
+            main->perform (Action::undo);
+            pump (300);
+            fx = session.effectsOf (*tracks[1]);
+            check (fx.size() == before && fx[0]->getPluginType() == "reverb", "one undo brings the old effect back");
+        }
         auto* drive = session.effectsOf (*tracks[1]).getLast();
         session.movePlugin (*drive, -1);
         check (session.effectsOf (*tracks[1]).getFirst() == drive, "effects can be reordered");
@@ -328,7 +1044,8 @@ inline int runUiTest (const juce::File& outDir)
             check (d != nullptr && d->parameterView() != nullptr && d->parameterView()->numRows() > 3 && visibleIn (*d)
                        && visibleIn (main->arrange()),
                    "parameter view opens inside the plug-ins area (tracks stay visible)");
-            check (main->overlay() == nullptr, "no window covers the screen for a plug-in");
+            check (main->overlay() == nullptr, "no window covers the screen for a plug-in"
+                       + (main->overlay() != nullptr ? " (" + main->overlay()->getName() + " " + (dynamic_cast<ui::Sheet*> (main->overlay()) != nullptr ? static_cast<ui::Sheet*> (main->overlay())->title() : juce::String()) + ")" : juce::String()));
             snapshot ("04-desktop-plugin-editor");
             check (main->backPressed() && plugins.detail() == nullptr, "back returns to the plug-in tiles");
         }
@@ -368,16 +1085,21 @@ inline int runUiTest (const juce::File& outDir)
                 auto* d = plugins.detail();
                 auto* holder = d != nullptr ? d->nativeHolder() : nullptr;
                 const auto shown = holder != nullptr ? holder->getLocalArea (&holder->editor(), holder->editor().getLocalBounds()) : juce::Rectangle<int>();
-                check (holder != nullptr && holder->getLocalBounds().expanded (1).contains (shown) && visibleIn (main->arrange())
-                           && main->overlay() == nullptr,
+                check (holder != nullptr && holder->getLocalBounds().expanded (1).contains (shown) && main->overlay() == nullptr,
                        "Dexed's own screen opens inside the plug-ins area and fits it (x" + juce::String (holder != nullptr ? holder->scale() : 0.0f, 2) + ")");
+                check (main->isMaximized() && main->arrange().getHeight() < 40, "a plug-in's own screen opens full size over the tracks");
                 check (d != nullptr && d->programButton().getButtonText().startsWith ("01"), "the embedded view shows the preset");
                 snapshot ("04c-desktop-dexed-screen");
 
                 if (d != nullptr)
                 {
-                    const auto before = holder->scale();
+                    // 작게 (트랙이 다시 보인다) → 다시 크게
                     d->maximizeButton().onClick();
+                    pump (400);
+                    check (! main->isMaximized() && visibleIn (main->arrange()) && main->arrange().getHeight() > 60,
+                           "the size button shrinks it so the tracks show again");
+                    const auto before = plugins.detail()->nativeHolder()->scale();
+                    plugins.detail()->maximizeButton().onClick();
                     pump (400);
                     check (main->isMaximized() && plugins.detail()->nativeHolder()->scale() > before + 0.05f,
                            "maximize makes the plug-in screen bigger (x" + juce::String (plugins.detail()->nativeHolder()->scale(), 2) + ")");
@@ -387,6 +1109,13 @@ inline int runUiTest (const juce::File& outDir)
                     if (auto* au = plugins.detail()->auditionBar(); check (au != nullptr && au->isVisible() && au->getHeight() >= 80,
                                                                           "instrument screen has the loop-and-keys bar"))
                     {
+                        {
+                            const auto shown = au->firstShownKeyForTest();
+                            au->shiftOctaveForTest (1);
+                            check (au->firstShownKeyForTest() == shown + 12, "the octave button moves the keys that are shown (" + juce::String (shown) + " -> " + juce::String (au->firstShownKeyForTest()) + ")");
+                            au->shiftOctaveForTest (-1);
+                            check (au->firstShownKeyForTest() == shown && shown >= 36, "and back again, starting around C2 (" + juce::String (shown) + ")");
+                        }
                         if (session.isPlaying())
                             session.togglePlay();
                         au->loopPlayButton().triggerClick();
@@ -652,6 +1381,12 @@ inline int runUiTest (const juce::File& outDir)
                         check (after <= before + 0.02, "Vial text survives its OpenGL context being recreated (black "
                                                            + juce::String (before * 100.0, 1) + "% -> " + juce::String (after * 100.0, 1) + "%)");
                 }
+                // 옆 브라우저를 열면 Vial 화면이 옆으로 밀린다: 밀린 자리에 그대로 그려지는지 (기기에서 오른쪽이 잘렸다)
+                main->showSide (MainComponent::Side::browser);
+                pump (1500);
+                grabScreen ("04f3-desktop-vial-with-browser-x11");
+                main->showSide (MainComponent::Side::none);
+                pump (300);
                 main->removeFromDesktop();
                #endif
                 if (main->isMaximized())
@@ -681,6 +1416,13 @@ inline int runUiTest (const juce::File& outDir)
             const auto runtime = bridge::findRuntime ("native");
             if (vst.exists() && runtime && runtime->isAvailable())
             {
+                // 예전 실행이 남긴 다른 런타임의 같은 플러그인은 지우고 시작한다 (기기에 저장된 목록)
+                {
+                    auto& known = session.engine().getPluginManager().knownPluginList;
+                    for (auto& type : known.getTypes())
+                        if (type.fileOrIdentifier.startsWith ("bridge:") && ! type.fileOrIdentifier.startsWith ("bridge:native|"))
+                            known.removeType (type);
+                }
                 browser.showInstruments (true);
                 const auto result = browser.scanNow (*runtime, vst.getParentDirectory());
                 int row = -1;
@@ -735,7 +1477,7 @@ inline int runUiTest (const juce::File& outDir)
         snapshot ("05-desktop-inspector");
 
         main->keyPressed (juce::KeyPress ('p'));
-        check (main->currentPanel() == MainComponent::Panel::keyboard, "P opens Play Surfaces (keyboard)");
+        check (main->currentPanel() == MainComponent::Panel::keyboard, "P opens Play Panel (keyboard)");
         main->perform (Action::closeAllPanels);
         check (! main->isPanelVisible() && main->currentSide() == MainComponent::Side::none,
                "double-tapping the view bar closes everything but the tracks");
@@ -769,6 +1511,16 @@ inline int runUiTest (const juce::File& outDir)
                 exportPage->whatControl().setSelected (2, juce::sendNotification);
                 const auto o = exportPage->options();
                 check (o.format == Session::ExportOptions::Format::ogg && exportPage->stems(), "export page builds the options");
+                // 이 곡에 쓰인 악기 고지 (데모 곡의 Dexed 등)
+                const auto& used = exportPage->usedInstruments();
+                check (! used.empty() && exportPage->noticeButton().isVisible(),
+                       "the export page lists the instruments this song uses with their licences (" + juce::String ((int) used.size()) + ")");
+                exportPage->noticeButton().triggerClick();
+                pump (50);
+                auto* noticePage = dynamic_cast<notices::NoticePage*> (projectsSheet->content());
+                check (noticePage != nullptr && noticePage->text().contains (used.front().licence), "'고지 보기' opens the notices");
+                projectsSheet->back();
+                pump (50);
                 snapshot ("38-export-page");
                 projectsSheet->back();
                 pump (50);
@@ -787,6 +1539,7 @@ inline int runUiTest (const juce::File& outDir)
         main->showSide (MainComponent::Side::browser);
         main->showPanel (MainComponent::Panel::editor);
         main->browser().showSamples();
+        main->browser().mySamplesButton().triggerClick(); // 앞서 기기 시나리오가 Splice 쪽을 남겨 두었어도
         pump (100);
         auto& sb = main->browser().sampleBrowser();
         const auto src = test::freshFolder ("ui-samples");
@@ -814,9 +1567,355 @@ inline int runUiTest (const juce::File& outDir)
         session.samplesFolder().deleteRecursively();
         src.deleteRecursively();
         main->browser().showInstruments();
+        {
+            // 악기 줄을 누르면 그 소리로 짧게 들려준다 (도-미-솔-도)
+            auto& br = main->browser();
+            int row = -1;
+            for (int i = 0; i < br.rowCountForTesting() && row < 0; ++i)
+                if (br.rowPreviewsForTesting (i))
+                    row = i;
+            const auto before = br.previewsPlayed();
+            if (check (row >= 0, "instrument rows in the browser have a preview"))
+            {
+                const auto wasPlaying = session.isPlaying();
+                br.tapRowForTesting (row);
+                check (wasPlaying || br.previewsPlayed() == before + 1, "tapping an instrument plays a short preview (" + br.rowTitleAt (row) + ")");
+            }
+        }
         main->showSide (MainComponent::Side::none);
         check (main->snackbar().isVisible() && main->snackbar().isAlwaysOnTop(), "the snackbar stays above panels opened after it");
         main->snackbar().setVisible (false); // 다음 스냅샷에 남지 않게
+    }
+
+    //==========================================================================
+    // Splice: 샘플 탭 안에서 '내 샘플 | Splice' 전환 → 받은 샘플이 아래 줄에 → 알림의 '넣기' → 작게 띄우기 ↔ 붙이기
+    {
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::browser);
+        main->showPanel (MainComponent::Panel::editor);
+        main->browser().showSplice();
+        pump (100);
+        main->resized();
+        check (main->browser().getWidth() >= 500, "the browser widens for the Splice page (" + juce::String (main->browser().getWidth()) + " px)");
+        auto& sp = main->browser().splicePane();
+        check (visibleIn (sp) && ! main->browser().sampleBrowser().isVisible() && main->browser().showingSplice()
+                   && main->browser().spliceSourceButton().getHeight() >= 30,
+               "the samples tab switches to Splice inside the browser");
+        check (sp.receivedList().isVisible() && visibleIn (sp.popOutButton()) && sp.popOutButton().getHeight() >= 30,
+               "Splice shows its received samples and a pop-out button");
+
+        // 받은 소식 흉내 (안드로이드에서는 SpliceWeb.java가 보낸다): wav 하나, zip 팩 하나
+        sp.folder().createDirectory();
+        const auto wav = sp.folder().getChildFile ("Splice_Bass_Loop_140_Fm.wav");
+        test::writeSineWav (wav, 1.0, 55.0);
+        splice::injectForTesting ("start:" + wav.getFileName());
+        splice::injectForTesting ("ok:" + wav.getFullPathName());
+        sp.handleEvents();
+        pump (50);
+        check (sp.numReceived() == 1 && sp.receivedAt (0).bpm == 140.0 && main->snackbar().isVisible()
+                   && main->snackbar().actionLabel() == juce::String::fromUTF8 ("넣기"),
+               "a Splice download shows up in the list and the notice offers to put it in");
+        const auto tracksBefore = session.tracks().size();
+        session.select (nullptr, nullptr);
+        main->snackbar().triggerAction();
+        pump (50);
+        check (session.tracks().size() == tracksBefore + 1, "'넣기' puts the downloaded sample on a track");
+        while (session.tracks().size() > tracksBefore)
+            session.deleteTrack (*session.tracks().getLast());
+
+        const auto packSrc = test::freshFolder ("ui-splice-pack");
+        test::writeSineWav (packSrc.getChildFile ("Snare_Tight.wav"), 0.3, 200.0);
+        const auto zip = sp.folder().getChildFile ("Pulse Pack.zip");
+        {
+            juce::ZipFile::Builder builder;
+            builder.addFile (packSrc.getChildFile ("Snare_Tight.wav"), 0, "Snare_Tight.wav");
+            juce::FileOutputStream out (zip);
+            builder.writeToStream (out, nullptr);
+        }
+        splice::injectForTesting ("ok:" + zip.getFullPathName());
+        sp.handleEvents();
+        pump (50);
+        check (! zip.exists() && sp.numReceived() == 2, "a downloaded Splice pack is unpacked into the Splice folder");
+        packSrc.deleteRecursively();
+        splice::injectForTesting ("err:HTTP 403");
+        sp.handleEvents();
+        check (main->snackbar().isVisible(), "a failed Splice download is reported");
+        main->snackbar().setVisible (false);
+        snapshot ("44-splice-panel");
+
+        // Splice 웹 화면에서 바로 끌어오기 (데스크톱 앱 없이): 끄는 동안 이름표·놓일 곳, 놓으면 받는 대로 그 자리에
+        {
+            auto& av = main->arrange();
+            const auto scale = [&]
+            {
+                if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (sp.web().getScreenBounds()))
+                    return (float) d->scale;
+                return 1.0f;
+            }();
+            const auto toWeb = [&] (juce::Point<int> screen) { return ((screen - sp.web().getScreenPosition()).toFloat() * scale); };
+            const auto at = [&] (double beat, int track) { return av.localPointToGlobal (av.pointFor (beat, track)).roundToInt(); };
+            const auto before = session.tracks().size();
+            const auto send = [&] (const juce::String& e) { splice::injectForTesting (e); sp.handleEvents(); };
+            const auto pos = [] (juce::Point<float> p) { return juce::String (p.x) + "," + juce::String (p.y); };
+
+            // 1) 놓은 뒤에 파일이 도착하는 경우
+            send ("dragstart:Splice Kick 01");
+            send ("move:" + pos (toWeb (at (12.2, 1))));
+            check (main->dragPillForTest().isVisible() && av.dropTarget().track == -1 && std::abs (av.dropTarget().beat - 12.0) < 0.6,
+                   "dragging a Splice row shows the name tag and where it will land");
+            send ("drop:" + pos (toWeb (at (12.2, 1))));
+            check (! main->dragPillForTest().isVisible() && main->pendingSpliceDropForTest().track == -1,
+                   "dropping before the download finishes remembers the spot");
+            const auto kick = sp.folder().getChildFile ("Splice Kick 01.wav");
+            test::writeSineWav (kick, 0.4, 60.0);
+            send ("ok:" + kick.getFullPathName());
+            pump (50);
+            auto* placed = session.tracks().size() == before + 1 ? session.tracks().getLast() : nullptr;
+            check (placed != nullptr && placed->getClips().size() == 1
+                       && std::abs (session.secondsToBeats (placed->getClips()[0]->getPosition().getStart().inSeconds()) - av.dropTarget().beat) >= 0.0
+                       && main->pendingSpliceDropForTest().track == -2,
+                   "when the download arrives it goes exactly where it was dropped");
+
+            // 2) 파일이 먼저 도착하고 그 뒤에 놓는 경우 (같은 오디오 트랙 위)
+            const auto idx = session.tracks().size() - 1;
+            const auto snare = sp.folder().getChildFile ("Splice Snare 02.wav");
+            test::writeSineWav (snare, 0.3, 200.0);
+            send ("dragstart:Splice Snare 02");
+            send ("ok:" + snare.getFullPathName());
+            send ("move:" + pos (toWeb (at (20.0, idx))));
+            check (av.dropTarget().track == idx, "over an audio track the Splice drop goes into it");
+            send ("drop:" + pos (toWeb (at (20.0, idx))));
+            pump (50);
+            check (session.tracks().size() == before + 1 && session.tracks()[idx]->getClips().size() == 2,
+                   "a sample that arrived first is placed the moment it is dropped");
+
+            // 3) 트랙 화면 밖에 놓으면 넣지 않는다
+            send ("dragstart:Nowhere");
+            send ("drop:" + pos (toWeb (main->getScreenBounds().getTopLeft() + juce::Point<int> (5, 5))));
+            check (main->pendingSpliceDropForTest().track == -2 && av.dropTarget().track == -2, "dropping outside the tracks does nothing");
+            while (session.tracks().size() > before)
+                session.deleteTrack (*session.tracks().getLast());
+            av.pointer().wheel (av.getLocalBounds().getCentre().toFloat(), {}, 0.0f, 20.0f); // 맨 위로 되돌리기
+            main->snackbar().setVisible (false);
+        }
+
+        // 작게 띄우기: 브라우저에서 빠져나와 위에 뜨는 창으로, 화면 안에, 손가락에 맞는 크기
+        sp.popOutButton().triggerClick();
+        pump (400);
+        auto* w = main->spliceWindow();
+        check (w != nullptr && sp.getParentComponent() == w && sp.isFloating() && visibleIn (sp) && ! w->animating()
+                   && main->getLocalBounds().contains (w->getBounds()) && w->getWidth() >= 300 && w->getHeight() >= 300,
+               "Splice pops out into a small floating window" + (w != nullptr ? " " + w->getBounds().toString() : juce::String()));
+        if (w != nullptr)
+        {
+            check (main->browser().showingSplice() && sp.getParentComponent() != &main->browser(),
+                   "the browser keeps a 'bring it back' card while Splice floats");
+            check (w->dockButton().getHeight() >= 28 && w->collapseButton().getHeight() >= 28, "floating window buttons are big enough to tap");
+            snapshot ("45-splice-floating");
+
+            // 작은 창에서 받은 샘플을 끌어 트랙 화면에 놓기 (Splice 데스크톱 작은 창 → DAW처럼)
+            check (juce::DragAndDropContainer::findParentDragContainerFor (&sp.receivedList()) == main.get(),
+                   "received samples can be dragged out of the floating window");
+            auto& av = main->arrange();
+            const auto before = session.tracks().size();
+            using SD = juce::DragAndDropTarget::SourceDetails;
+            const SD onMidi (sampledrag::describe (sp.receivedAt (0).file), &sp.receivedList(), av.pointFor (8.0, 0).toInt());
+            // (시험에는 실제 손가락이 없어 JUCE가 끌기를 시작하지 않으므로, 시작·끝 알림을 직접 보낸다)
+            main->dragOperationStarted (onMidi);
+            bool clicks = true, childClicks = true;
+            w->getInterceptsMouseClicks (clicks, childClicks);
+            check (w->getAlpha() < 0.5f && ! clicks && ! childClicks,
+                   "dragging a sample makes the floating window see-through so tracks under it take the drop");
+            av.itemDragEnter (onMidi);
+            check (av.isInterestedInDragSource (onMidi) && av.dropTarget().track == -1 && std::abs (av.dropTarget().beat - 8.0) < 0.01,
+                   "over an instrument track the drop goes to a new audio track at the snapped beat");
+            snapshot ("47-sample-drop-preview");
+            av.itemDropped (onMidi);
+            const auto after = session.tracks().size();
+            auto* newTrack = after == before + 1 ? session.tracks().getLast() : nullptr;
+            check (newTrack != nullptr && newTrack->getClips().size() == 1
+                       && std::abs (session.secondsToBeats (newTrack->getClips()[0]->getPosition().getStart().inSeconds()) - 8.0) < 0.01,
+                   "dropping puts the sample on a new audio track at beat 9 (8.0)");
+            if (newTrack != nullptr)
+            {
+                const SD onAudio (sampledrag::describe (sp.receivedAt (1).file), &sp.receivedList(), av.pointFor (16.0, after - 1).toInt());
+                av.itemDragMove (onAudio);
+                check (av.dropTarget().track == after - 1, "over an audio track the drop goes into that track");
+                av.itemDropped (onAudio);
+                check (session.tracks().size() == after && newTrack->getClips().size() == 2, "the second sample lands on the same audio track");
+            }
+            main->dragOperationEnded (onMidi);
+            w->getInterceptsMouseClicks (clicks, childClicks);
+            check (w->getAlpha() == 1.0f && clicks && childClicks, "the floating window comes back after the drag");
+            while (session.tracks().size() > before)
+                session.deleteTrack (*session.tracks().getLast());
+
+            w->collapseButton().triggerClick();
+            pump (400);
+            check (w->collapsed() && w->getHeight() == ui::FloatingWindow::titleHeight() && ! sp.isVisible(),
+                   "collapsing leaves only the title bar");
+            w->collapseButton().triggerClick();
+            pump (400);
+            check (! w->collapsed() && w->getHeight() >= 300 && sp.isVisible(), "expanding brings the window back to its size");
+
+            w->setBounds (w->getBounds().translated (2000, 2000));
+            main->setSize (420, 880); // 폰 세로로 돌린 것처럼
+            pump (100);
+            check (main->getLocalBounds().contains (w->getBounds()), "the floating window stays on screen after a resize " + w->getBounds().toString());
+            main->setSize (1280, 800);
+            pump (100);
+
+            w->dockButton().triggerClick();
+            pump (600);
+            check (main->spliceWindow() == nullptr && sp.getParentComponent() == &main->browser() && ! sp.isFloating() && visibleIn (sp),
+                   "docking flies Splice back into the browser");
+        }
+
+        // 폰: 띄우면 브라우저 칸이 닫히고 창은 가로를 거의 다 쓴다
+        main->setSize (420, 880);
+        main->showSide (MainComponent::Side::browser);
+        main->browser().showSplice();
+        pump (100);
+        sp.popOutButton().triggerClick();
+        pump (400);
+        if (auto* pw = main->spliceWindow())
+        {
+            check (! main->sideShown (MainComponent::Side::browser) && pw->getWidth() >= 380 && main->getLocalBounds().contains (pw->getBounds()),
+                   "on a phone the floating Splice window spans the width and the timeline shows behind it " + pw->getBounds().toString());
+            snapshot ("46-splice-floating-phone");
+            pw->dockButton().triggerClick();
+            pump (600);
+        }
+        else
+            check (false, "on a phone Splice pops out too");
+        check (main->spliceWindow() == nullptr && sp.getParentComponent() == &main->browser(), "phone dock returns Splice to the browser");
+
+        main->setSize (1280, 800);
+        sp.folder().deleteRecursively();
+        main->browser().mySamplesButton().triggerClick();
+        main->browser().showInstruments();
+        main->showSide (MainComponent::Side::none);
+        main->snackbar().setVisible (false);
+        pump (50);
+    }
+
+    //==========================================================================
+    // 리전별 편집 (인스펙터): 퀀타이즈 + 스윙, 세기
+    {
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::inspector);
+        pump (100);
+        auto* t = session.tracks()[0];
+        auto* clip = session.createClip (*t, 60.0, 4.0);
+        clip->getSequence().addNote (60, te::BeatPosition::fromBeats (0.03), te::BeatDuration::fromBeats (0.2), 100, 0, nullptr);
+        clip->getSequence().addNote (62, te::BeatPosition::fromBeats (0.28), te::BeatDuration::fromBeats (0.2), 100, 0, nullptr);
+        session.select (t, clip);
+        pump (300);
+        auto& insp = main->inspector();
+        check (insp.extraButton (0).isVisible() && insp.extraButton (0).getHeight() >= 34 && insp.extraButton (0).getButtonText().startsWith ("Q"),
+               "the inspector offers quantize, swing and velocity for the selected MIDI region");
+        insp.quantizeClip();
+        const auto starts = [&] { juce::Array<double> a; for (auto* n : clip->getSequence().getNotes()) a.add (n->getStartBeat().inBeats()); a.sort(); return a; };
+        check (std::abs (starts()[0]) < 1.0e-6 && std::abs (starts()[1] - 0.25) < 1.0e-6, "quantize snaps the region's notes to 1/16");
+        while (insp.swing() != 66)
+            insp.extraButton (1).triggerClick(), pump (20);
+        check (std::abs (starts()[1] - (0.25 + 0.25 * 0.32)) < 1.0e-6, "swing 66% pushes the off-beats later (" + juce::String (starts()[1], 3) + ")");
+        insp.velocityClip (-10);
+        check (clip->getSequence().getNotes()[0]->getVelocity() == 90, "velocity -10 lowers every note in the region");
+        session.deleteClip (*clip);
+        main->showSide (MainComponent::Side::none);
+        pump (50);
+    }
+
+    //==========================================================================
+    // 이펙트: 브라우저에서 끌어 트랙에 놓기, 타일을 길게 눌러 메뉴·끌어서 순서 바꾸기
+    {
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::browser);
+        main->showPanel (MainComponent::Panel::plugins);
+        main->browser().showInstruments (false);
+        pump (100);
+        auto& br = main->browser();
+        auto& av = main->arrange();
+        int row = -1;
+        for (int i = 0; i < br.numRows(); ++i)
+            if (! br.row (i).header && br.row (i).apply != nullptr)
+            {
+                row = i;
+                break;
+            }
+        auto* target = session.tracks()[1];
+        const auto before = session.effectsOf (*target).size();
+        using SD = juce::DragAndDropTarget::SourceDetails;
+        av.pointer().wheel (av.getLocalBounds().getCentre().toFloat(), {}, 0.0f, 20.0f); // 맨 위로
+        pump (50);
+        const SD drag (sampledrag::describeRow (row, br.rowTitleAt (row)), &br, juce::Point<int> (40, (int) av.trackTopForTest (1) + 20));
+        check (row >= 0 && av.isInterestedInDragSource (drag), "browser effect rows can be dragged onto the tracks");
+        av.itemDragEnter (drag);
+        check (av.dropTarget().track == 1, "the track under the finger (header or lane) is highlighted");
+        av.itemDropped (drag);
+        pump (100);
+        check (session.effectsOf (*target).size() == before + 1 && session.selectedTrack() == target,
+               "dropping an effect on a track adds it there (" + br.rowTitleAt (row) + ")");
+
+        // 하나 더 넣고 (플러그인 영역에 놓기 = 고른 트랙), 타일을 끌어 순서를 바꾼다
+        main->pluginsArea().itemDropped (SD (sampledrag::describeRow (row + 1, br.rowTitleAt (row + 1)), &br, {}));
+        pump (300);
+        auto fx = session.effectsOf (*target);
+        if (check (fx.size() == before + 2, "dropping on the plug-ins area adds to the selected track"))
+        {
+            auto& area = main->pluginsArea();
+            PluginTile* lastTile = area.tile (area.numTiles() - 1);
+            const auto lastId = fx.getLast()->itemID;
+            const auto mk = [&] (juce::Point<float> p, juce::Point<float> down, bool isDown)
+            {
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, isDown ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(),
+                                         1.0f, 0.0f, 0.0f, 0.0f, 0.0f, lastTile, lastTile, juce::Time::getCurrentTime(), down, juce::Time::getCurrentTime(), 1, true);
+            };
+            const juce::Point<float> p0 (30.0f, 12.0f);
+            static_cast<juce::Component*> (lastTile)->mouseDown (mk (p0, p0, true));
+            lastTile->fireHoldForTesting();
+            check (lastTile->lifted(), "holding a plug-in tile lifts it");
+            const auto p1 = p0 - juce::Point<float> ((float) lastTile->getWidth(), 0.0f);
+            static_cast<juce::Component*> (lastTile)->mouseDrag (mk (p1, p0, true));
+            static_cast<juce::Component*> (lastTile)->mouseUp (mk (p1, p0, false));
+            pump (300);
+            fx = session.effectsOf (*target);
+            check (fx.size() >= 2 && fx[fx.size() - 2]->itemID == lastId, "dragging the lifted tile one slot left reorders the effects");
+        }
+        while (session.effectsOf (*target).size() > before)
+            session.removePlugin (*session.effectsOf (*target).getLast());
+        main->browser().showInstruments();
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        main->snackbar().setVisible (false);
+        pump (100);
+    }
+
+    //==========================================================================
+    // 처음 쓰는 악기 고지: 한 번 뜨고, '다시 보지 않기'면 다음에도 안 뜬다
+    {
+        main->setSize (1280, 800);
+        pump (50);
+        main->firstUseNoticesEnabled_ = true;
+        main->noticesShownThisRun_.clear();
+        for (auto& item : notices::forSession (session))
+            settings::setFlag ("notice." + item.key, false);
+        check (main->checkFirstUseNotices() && main->overlay() != nullptr, "the first time an instrument is used its licence notice shows");
+        if (auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay()))
+        {
+            auto* page = dynamic_cast<notices::NoticePage*> (sheet->content());
+            check (page != nullptr && page->text().contains ("GPLv3"), "the notice names the licence");
+            snapshot ("49-instrument-notice");
+            check (sheet->actionButton().isVisible(), "the notice sheet offers '다시 보지 않기'");
+            sheet->actionButton().triggerClick();
+            pump (400);
+        }
+        bool allSeen = true;
+        for (auto& item : notices::forSession (session))
+            allSeen = allSeen && notices::seen (item.key);
+        check (allSeen && main->overlay() == nullptr && ! main->checkFirstUseNotices(), "'다시 보지 않기' keeps it from showing again");
+        main->firstUseNoticesEnabled_ = false;
     }
 
     //==========================================================================
@@ -893,7 +1992,204 @@ inline int runUiTest (const juce::File& outDir)
                            { "10-phone-portrait", 412, 915, MainComponent::Panel::editor, MainComponent::Side::none },
                            { "11-phone-landscape", 915, 412, MainComponent::Panel::editor, MainComponent::Side::none },
                            { "12-phone-browser", 412, 915, MainComponent::Panel::none, MainComponent::Side::browser },
-                           { "13-phone-plugins", 412, 915, MainComponent::Panel::plugins, MainComponent::Side::none } };
+                           { "13-phone-plugins", 412, 915, MainComponent::Panel::plugins, MainComponent::Side::none },
+                           // 가로 전용 (2026-12): 폴더블 안쪽 화면은 거의 정사각형(약 20:18), 바깥 화면은 아주 길쭉한 가로 (약 21:9)
+                           { "14-fold-inner", 840, 756, MainComponent::Panel::editor, MainComponent::Side::browser },
+                           { "14b-fold-inner-mixer", 840, 756, MainComponent::Panel::mixer, MainComponent::Side::none },
+                           { "14c-fold-inner-plugins", 840, 756, MainComponent::Panel::plugins, MainComponent::Side::inspector },
+                           { "15-fold-cover-landscape", 968, 414, MainComponent::Panel::editor, MainComponent::Side::none },
+                           { "15b-fold-cover-browser", 968, 414, MainComponent::Panel::none, MainComponent::Side::browser } };
+
+    // 화면 밀도: 태블릿은 촘촘하게(접지 않아도 다 보이게), 폰은 손가락 크기 + 손잡이 두 번 눌러 접기
+    {
+        main->setSize (1280, 800);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        const auto tabletDense = theme::density::dense();
+        const auto tabletBar = ViewBar::heightFor (800);
+        main->setSize (412, 915);
+        pump (100);
+        const auto phoneDense = theme::density::dense();
+        check (tabletDense && ! phoneDense && tabletBar < ViewBar::heightFor (915),
+               "tablets get the dense layout, phones keep finger-sized controls (bars " + juce::String (tabletBar) + " vs "
+                   + juce::String (ViewBar::heightFor (915)) + ")");
+
+        const auto handle = main->handleArea().getCentre();
+        main->mouseDoubleClick (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), handle.toFloat(), {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                  main.get(), main.get(), juce::Time::getCurrentTime(), handle.toFloat(), juce::Time::getCurrentTime(), 2, false));
+        pump (50);
+        check (main->currentPanel() == MainComponent::Panel::none, "double-tapping the panel handle folds the lower area away on a phone");
+        main->showPanel (MainComponent::Panel::editor);
+        main->setSize (1280, 800);
+        pump (100);
+    }
+
+    // 브라우저: 쓰임새 칩·찾기 (이름만으로 찾기 어려우니), 플러그인을 보는 중이면 그 플러그인의 프리셋
+    {
+        auto& b = main->browser();
+        main->showSide (MainComponent::Side::browser);
+        b.showInstruments (false); // 이펙트 탭
+        pump (100);
+        b.toggleTag (juce::String::fromUTF8 ("보컬"));
+        juce::StringArray titles;
+        for (int i = 0; i < b.numRows(); ++i)
+            if (! b.row (i).header)
+                titles.add (b.row (i).title);
+        check (titles.contains ("Dragonfly Plate") && titles.contains ("DeEss") && ! titles.contains ("Bass Kit"),
+               juce::String::fromUTF8 ("the 보컬 chip shows vocal effects only (") + juce::String (titles.size()) + ")");
+        b.toggleTag (juce::String::fromUTF8 ("보컬"));
+        b.searchBox().setText ("reverb", true);
+        pump (50);
+        titles.clear();
+        for (int i = 0; i < b.numRows(); ++i)
+            if (! b.row (i).header)
+                titles.add (b.row (i).title);
+        check (titles.contains ("Dragonfly Hall") && titles.contains ("Reverb") && ! titles.contains ("Compressor"),
+               "searching in English finds reverbs tagged in Korean too (" + titles.joinIntoString (", ").substring (0, 80) + ")");
+        b.searchBox().setText ({}, true);
+
+        // 악기 트랙의 플러그인 화면을 열고 브라우저를 열면 프리셋 탭
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::plugins);
+        pump (100);
+        if (auto* t = session.selectedTrack())
+            if (auto* inst = session.instrumentOf (*t))
+            {
+                main->pluginsArea().openEditor (t->itemID, inst->itemID, false);
+                pump (100);
+                main->showSide (MainComponent::Side::browser);
+                pump (100);
+                int programRows = 0;
+                for (int i = 0; i < b.numRows(); ++i)
+                    if (! b.row (i).header && b.row (i).apply != nullptr)
+                        ++programRows;
+                check (b.showingPresets() && programRows >= 2,
+                       "opening the browser while a plug-in is shown lists that plug-in's presets (" + juce::String (programRows) + ")");
+                main->backPressed();
+            }
+        b.showInstruments();
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+    }
+
+    // 입력 방식에 맞추기: 키보드 단축키 → 퀵바 접기, 손가락 → 다시 펼치기 / 마우스만 오래 → 촘촘하게, 손가락 → 다시 넉넉하게
+    {
+        settings::setAdaptToInput (true);
+        settings::setThumbSide ("left");
+        auto& im = main->inputMode();
+        im.setEnabled (true);
+        main->setSize (1180, 820);
+        pump (100);
+        const auto thumbBefore = main->thumbBar().isVisible();
+        main->keyPressed (juce::KeyPress ('k')); // 메트로놈 단축키
+        main->keyPressed (juce::KeyPress ('k'));
+        im.finishAnimationForTesting();
+        const auto hidden = ! main->thumbBar().isVisible();
+        im.simulateTouch();
+        im.finishAnimationForTesting();
+        check (thumbBefore && hidden && main->thumbBar().isVisible(),
+               "keyboard shortcuts fold the thumb bar away and a touch brings it back (" + juce::String ((int) thumbBefore)
+                   + juce::String ((int) hidden) + juce::String ((int) main->thumbBar().isVisible()) + ")");
+
+        main->setSize (412, 915);
+        pump (100);
+        const auto touchBar = ViewBar::heightFor (915);
+        im.simulateMouse();
+        im.forgetTouchForTesting();
+        im.tick();
+        im.finishAnimationForTesting();
+        const auto mouseBar = ViewBar::heightFor (915);
+        const auto mouseDense = theme::density::dense();
+        im.simulateTouch();
+        im.finishAnimationForTesting();
+        check (mouseDense && mouseBar < touchBar && ! theme::density::dense() && ViewBar::heightFor (915) == touchBar,
+               "using only a mouse makes a phone layout dense; touching makes it finger-sized again ("
+                   + juce::String (touchBar) + " → " + juce::String (mouseBar) + ")");
+        settings::setAdaptToInput (false);
+        im.setEnabled (false);
+        im.finishAnimationForTesting();
+        main->setSize (1280, 800);
+        pump (100);
+    }
+
+    // 기기 부하: CPU가 한계에 가까우면 미리 알리고 가장 무거운 트랙을 얼릴 수 있게
+    {
+        auto& load = main->controlBar().loadMeter();
+        check (load.isVisible() && load.getWidth() >= 24, "the top bar shows the device load meter");
+        if (auto* t = session.tracks().getFirst())
+        {
+            session.setMeasuredTrackCpuForTesting (*t, 0.4);
+            load.feedForTesting (0.95f, 0);
+            pump (50);
+            auto& bar = main->snackbar();
+            check (bar.isVisible() && bar.actionLabel() == juce::String::fromUTF8 ("얼리기"),
+                   "near the CPU limit a notice offers to freeze the heaviest track (" + bar.text() + ")");
+            bar.setVisible (false);
+            session.setMeasuredTrackCpuForTesting (*t, 0.0);
+        }
+    }
+
+    // 도구 단추는 기호로 그리고, 꾹 누르면 이름·설명 말풍선
+    {
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        auto& pen = editor.modeButton (PianoRoll::Mode::pencil);
+        const auto hint = pen.holdHint().showNow();
+        pump (50);
+        check (pen.iconShown() && hint.startsWith ("Pencil") && pen.getWidth() < 64,
+               "tool buttons show symbols and a long press explains them (" + hint + ", " + juce::String (pen.getWidth()) + " px)");
+    }
+
+    // 폰 세로 믹서: 채널을 가로 줄로 쌓아 긴 세로를 쓴다 (페이더는 폭 거의 전체)
+    {
+        main->setSize (412, 915);
+        main->showPanel (MainComponent::Panel::mixer);
+        pump (150);
+        auto& mixer = main->mixer();
+        auto* first = mixer.numStrips() > 0 ? mixer.strip (0) : nullptr;
+        check (mixer.isRows() && first != nullptr && first->isHorizontal()
+                   && first->fader().getSliderStyle() == juce::Slider::LinearHorizontal
+                   && first->fader().getWidth() > mixer.getWidth() * 2 / 3
+                   && mixer.masterStrip().getBottom() <= mixer.getHeight(),
+               "a portrait phone mixer stacks channels as rows with wide horizontal faders ("
+                   + (first != nullptr ? juce::String (first->fader().getWidth()) : juce::String()) + " px)");
+        snapshot ("21-phone-mixer-rows");
+        main->setSize (1280, 800);
+        pump (150);
+        check (! mixer.isRows() && (first == nullptr || ! first->isHorizontal()), "tablets keep vertical channel strips");
+        main->showPanel (MainComponent::Panel::editor);
+    }
+
+    // 인체공학: 폰 세로는 재생 단추가 엄지 쪽(아래)에, 지우기는 "되돌리기" 알림으로 바로 살린다
+    {
+        main->setSize (412, 915);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        auto& row = main->controlBar().bottomRow();
+        check (row.isVisible() && row.getY() > main->getHeight() * 3 / 4 && row.getNumChildComponents() == 6,
+               "on a phone the transport row sits at the bottom, within thumb reach (" + row.getBounds().toString() + ")");
+        main->setSize (1280, 800);
+        pump (100);
+        check (! row.isVisible(), "on a tablet the transport stays in the top bar");
+
+        if (auto* t = session.selectedTrack())
+            if (auto* fx = session.addEffect (*t, te::ReverbPlugin::xmlTypeName))
+            {
+                const auto before = session.effectsOf (*t).size();
+                session.removePlugin (*fx);
+                pump (50);
+                auto& bar = main->snackbar();
+                const auto offered = bar.isVisible() && bar.actionLabel() == juce::String::fromUTF8 ("되돌리기");
+                bar.triggerAction();
+                pump (100);
+                check (offered && session.effectsOf (*t).size() == before,
+                       "removing a plug-in offers undo in the notice and undo brings it back");
+                if (auto* back = session.effectsOf (*t).getLast())
+                    session.removePlugin (*back);
+                main->snackbar().setVisible (false);
+            }
+    }
 
     // 녹음 단추: 화면 건반으로 친 것이 빨간 리전으로 자라다가 멈추면 클립이 된다
     {
@@ -969,7 +2265,7 @@ inline int runUiTest (const juce::File& outDir)
         juce::Array<juce::Rectangle<int>> placed;
         for (auto* c : parent.getChildren())
         {
-            if (! c->isVisible())
+            if (! c->isVisible() || dynamic_cast<ui::TouchMargin*> (c) != nullptr) // 손가락 자리는 보이지 않는다
                 continue;
             const auto b = c->getBounds();
             ok = ok && parent.getLocalBounds().contains (b) && b.getWidth() >= 28;
@@ -988,6 +2284,11 @@ inline int runUiTest (const juce::File& outDir)
         pump (120);
 
         check (fitsWithoutOverlap (main->controlBar()), juce::String (s.name) + ": control bar buttons fit");
+        // 프로젝트 이름은 늘 보인다: 위 막대에 자리가 있으면 거기, 없으면 LCD 아래 글자로
+        check ((main->controlBar().projectTitle().isVisible() && main->controlBar().projectTitleText() == session.projectName()
+                    && main->controlBar().projectTitle().getWidth() >= 72)
+                   || (! main->controlBar().projectTitle().isVisible() && main->controlBar().lcd().caption() == session.projectName()),
+                   juce::String (s.name) + ": the project name shows in the top bar (" + main->controlBar().projectTitleText() + ")");
 
         // 태블릿에서는 손가락으로 누르는 단추가 너무 작지 않아야 한다
         if (s.w >= 760 && s.h >= 760)
@@ -1032,7 +2333,7 @@ inline int runUiTest (const juce::File& outDir)
                                  { "fold-cover", 344, 882 }, { "fold-inner-portrait", 884, 1104 }, { "fold-inner-landscape", 1104, 884 },
                                  { "tablet-4x3-landscape", 1024, 768 }, { "tablet-4x3-portrait", 768, 1024 },
                                  { "tablet-3x2-landscape", 1200, 800 }, { "tablet-16x10-landscape", 1280, 800 },
-                                 { "tablet-8in-landscape", 962, 601 }, { "tablet-8in-portrait", 601, 962 },
+                                 { "tablet-8in-landscape", 962, 601 }, { "y700-landscape", 1024, 640 }, { "tablet-8in-portrait", 601, 962 },
                                  { "tablet-8.7in-landscape", 893, 535 }, { "tablet-8.7in-portrait", 535, 893 },
                                  { "tablet-11in-portrait", 800, 1280 },
                                  { "split-half-landscape", 640, 800 }, { "split-top-half", 1280, 400 },
@@ -1049,7 +2350,7 @@ inline int runUiTest (const juce::File& outDir)
                 return;
             for (auto* c : parent.getChildren())
             {
-                if (! c->isVisible() || c->getWidth() <= 0)
+                if (! c->isVisible() || c->getWidth() <= 0 || dynamic_cast<ui::TouchMargin*> (c) != nullptr)
                     continue;
                 if (! parent.getLocalBounds().expanded (1).contains (c->getBounds()))
                     bad.add (juce::String (typeid (*c).name()).fromLastOccurrenceOf ("pd", false, false).substring (0, 24) + "/"
@@ -1096,6 +2397,18 @@ inline int runUiTest (const juce::File& outDir)
                 problems.add ("browser: " + bad.joinIntoString ("; ").substring (0, 300));
             snapshot (juce::String ("20-") + r.name + "-browser");
             main->showSide (MainComponent::Side::none);
+            if (juce::String (r.name) == "y700-landscape")
+            {
+                // 사용자 기기 크기: 리전을 연 피아노 롤
+                if (auto* t0 = session.tracks().getFirst(); t0 != nullptr && ! t0->getClips().isEmpty())
+                {
+                    session.select (t0, t0->getClips().getFirst());
+                    main->showPanel (MainComponent::Panel::editor);
+                    pump (80);
+                    snapshot ("20-y700-landscape-editor-notes");
+                    session.select (nullptr, nullptr);
+                }
+            }
 
             check (problems.isEmpty(), juce::String ("ratio ") + r.name + " " + juce::String (r.w) + "x" + juce::String (r.h)
                                            + ": layout fits" + (problems.isEmpty() ? juce::String() : " — " + problems.joinIntoString (" | ")));
@@ -1176,7 +2489,9 @@ inline int runUiTest (const juce::File& outDir)
         pump (100);
         auto& thumb = main->thumbBar();
         const auto play = thumb.playButton().getBounds() + thumb.getPosition();
-        check (thumb.isVisible() && thumb.getX() == 0 && thumb.getWidth() >= 72 && play.getWidth() >= 60
+        // 큰 화면은 촘촘하게 (막대 60, 재생 48) — 그래도 엄지로 누르기 좋은 크기
+        const auto denseNow = theme::density::dense();
+        check (thumb.isVisible() && thumb.getX() == 0 && thumb.getWidth() >= (denseNow ? 56 : 72) && play.getWidth() >= (denseNow ? 44 : 60)
                    && play.getCentreY() > main->getHeight() / 2,
                "thumb bar sits on the left edge with a big play button in the lower half (" + play.toString() + ")");
         check (main->arrange().getScreenX() - main->getScreenX() >= thumb.getWidth(), "tracks start right of the thumb bar");
@@ -1218,8 +2533,43 @@ inline int runUiTest (const juce::File& outDir)
             static_cast<juce::Component&> (thumb.selectButton()).mouseUp (e);
             check (! main->tracksArea().selectButton().getToggleState(), "second tap releases it");
         }
+        // 표현 덧입히기 모드: 엄지 막대 단추로 켜면 오른쪽 가장자리에 슬라이더, 끄면 사라진다
+        {
+            thumb.expressionButton().setToggleState (true, juce::dontSendNotification);
+            thumb.expressionButton().onClick();
+            pump (100);
+            auto& strip = main->expressionStrip();
+            check (strip.isVisible() && strip.getRight() >= main->getWidth() - 2 && strip.getWidth() == ExpressionStrip::width
+                       && strip.getHeight() > 300 && thumb.expressionMode(),
+                   "the expression button shows a slider on the right edge (" + strip.getBounds().toString() + ")");
+            snapshot ("41-expression-strip");
+            thumb.expressionButton().setToggleState (false, juce::dontSendNotification);
+            thumb.expressionButton().onClick();
+            pump (100);
+            check (! strip.isVisible() && ! thumb.expressionMode(), "turning it off hides the slider");
+        }
         const auto thumbPlay = thumb.playButton().getBounds();
-        check (thumbPlay.getCentreY() < (int) (thumb.getHeight() * 0.9f), "play button is not at the very bottom");
+        check (thumbPlay.getCentreY() < (int) (thumb.getHeight() * 0.56f) && thumbPlay.getCentreY() > (int) (thumb.getHeight() * 0.40f),
+               "play button sits near the middle where the holding thumb rests (" + juce::String (thumbPlay.getCentreY() * 100 / juce::jmax (1, thumb.getHeight())) + "%)");
+        {
+            // Y700 가로 (약 1138×711 dp, 위 막대 아래 ~650): 단추가 아래로 몰리지 않는다 - 재생은 절반쯤, 맨 아래 단추도 화면 안
+            const auto saved = thumb.getBounds();
+            for (const auto h : { 650, 560, 900 })
+            {
+                thumb.setSize (saved.getWidth(), h);
+                int lowest = 0, highest = h;
+                for (auto* c : thumb.getChildren())
+                    if (c->isVisible() && c->getWidth() > 20)
+                    {
+                        lowest = juce::jmax (lowest, c->getBottom());
+                        highest = juce::jmin (highest, c->getY());
+                    }
+                const auto playY = thumb.playButton().getBounds().getCentreY();
+                check (playY < (int) (h * 0.55f) && playY > (int) (h * 0.35f) && lowest <= h && thumb.recordButton().getBottom() < thumb.playButton().getY(),
+                       "thumb bar " + juce::String (h) + " tall: play at " + juce::String (playY * 100 / h) + "%, buttons " + juce::String (highest) + ".." + juce::String (lowest));
+            }
+            thumb.setBounds (saved);
+        }
 
         // 피아노롤 옥타브 버튼: 고른 노트가 없으면 보는 음역을 한 옥타브 옮긴다
         {
@@ -1228,6 +2578,139 @@ inline int runUiTest (const juce::File& outDir)
             roll.octave (-1);
             check (std::abs (roll.topPitch() - (top - 12.0)) < 0.01 || roll.topPitch() < top, "piano roll octave button scrolls the view without a selection");
             roll.octave (1);
+
+            // 레가토 · 겹침 줄이기 · 노트 음소거
+            if (auto* clip = session.createClip (*session.tracks()[0], 64.0, 8.0))
+            {
+                auto& seq = clip->getSequence();
+                seq.addNote (60, beatPos (0.0), beatLen (0.5), 100, 0, nullptr);
+                seq.addNote (64, beatPos (2.0), beatLen (0.5), 100, 0, nullptr);
+                seq.addNote (67, beatPos (3.0), beatLen (0.5), 100, 0, nullptr);
+                pump (50);
+                roll.legatoSelection();
+                check (std::abs (seq.getNote (0)->getLengthBeats().inBeats() - 2.0) < 1.0e-6
+                           && std::abs (seq.getNote (1)->getLengthBeats().inBeats() - 1.0) < 1.0e-6
+                           && std::abs (seq.getNote (2)->getLengthBeats().inBeats() - 0.5) < 1.0e-6,
+                       "legato stretches each note to the next one and leaves the last alone");
+                session.undoManager().undo();
+                check (std::abs (seq.getNote (0)->getLengthBeats().inBeats() - 0.5) < 1.0e-6, "one undo restores the lengths");
+
+                seq.addNote (60, beatPos (0.25), beatLen (1.0), 100, 0, nullptr);
+                roll.trimOverlaps();
+                check (std::abs (seq.getNote (0)->getLengthBeats().inBeats() - 0.25) < 1.0e-6, "trimming overlaps cuts the earlier note where the later one of the same pitch starts");
+
+                roll.perform (Action::selectAll);
+                roll.toggleMuteSelection();
+                check (seq.getNote (0)->isMute() && seq.getNote (1)->isMute(), "mute the chosen notes");
+                roll.toggleMuteSelection();
+                check (! seq.getNote (0)->isMute(), "and unmute them again");
+                session.deleteClip (*clip);
+            }
+        }
+
+        // 컨트롤러 레인: 피아노 롤 아래에서 세기·CC·피치 벤드를 손가락으로 그린다
+        {
+            const auto panelWas = main->currentPanel();
+            const auto sideWas = main->currentSide();
+            const auto sizeWas = main->getBounds();
+            main->setSize (1280, 820);
+            main->showSide (MainComponent::Side::none);
+            main->showPanel (MainComponent::Panel::editor);
+            auto& panel = main->editorPanel();
+            auto& roll = panel.roll();
+            auto& lane = panel.controllerLane();
+            panel.setLaneShown (false);
+            pump (60);
+            const auto rollFull = roll.getHeight();
+            check (! lane.isVisible() && panel.laneButton().isVisible(), "the controller lane starts folded, with its button in the editor tools");
+
+            if (auto* clip = session.createClip (*session.tracks()[0], 96.0, 8.0))
+            {
+                auto& seq = clip->getSequence();
+                seq.addNote (60, beatPos (0.0), beatLen (0.5), 100, 0, nullptr);
+                seq.addNote (64, beatPos (1.0), beatLen (0.5), 100, 0, nullptr);
+                seq.addNote (67, beatPos (2.0), beatLen (0.5), 100, 0, nullptr);
+                pump (60);
+
+                panel.laneButton().triggerClick();
+                pump (60);
+                check (lane.isVisible() && lane.getHeight() >= 84 && lane.getY() >= roll.getBottom() - 1 && roll.getHeight() < rollFull,
+                       "the button opens the lane under the piano roll (" + juce::String (lane.getHeight()) + " px)");
+                check (lane.type() == ControllerLane::velocityType && lane.eventCount() == 3, "it opens on note velocities");
+
+                // 세기: 막대 위를 쓸면 그 노트들의 세기가 손가락 높이를 따라간다
+                dragPath (lane.pointer(), lane.pointFor (0.02, 0.25f), lane.pointFor (1.1, 0.25f), K::touch);
+                check (std::abs (seq.getNote (0)->getVelocity() - 32) <= 3 && std::abs (seq.getNote (1)->getVelocity() - 32) <= 3 && seq.getNote (2)->getVelocity() == 100,
+                       "sweeping across two note stems sets their velocity (" + juce::String (seq.getNote (0)->getVelocity()) + ", " + juce::String (seq.getNote (1)->getVelocity()) + ")");
+                session.undoManager().undo();
+                check (seq.getNote (0)->getVelocity() == 100 && seq.getNote (1)->getVelocity() == 100, "one undo takes the whole sweep back");
+
+                // 모듈레이션(CC1): 왼쪽 아래에서 오른쪽 위로 쓸면 값이 계단으로 올라간다
+                lane.setType (1);
+                check (lane.typeChip().getButtonText() == ControllerLane::nameOf (1, true) && lane.eventCount() == 0, "the chip shows the chosen controller");
+                dragPath (lane.pointer(), lane.pointFor (0.0, 0.2f), lane.pointFor (2.0, 0.8f), K::touch);
+                const auto drawn = lane.eventCount();
+                check (drawn >= 4 && lane.valueAt (0.0) > 0.1f && lane.valueAt (0.0) < 0.35f && lane.valueAt (1.99) > 0.65f && lane.valueAt (1.0) > lane.valueAt (0.0),
+                       "drawing a ramp writes rising CC values (" + juce::String (drawn) + " events, " + juce::String (lane.valueAt (0.0), 2) + " -> " + juce::String (lane.valueAt (1.99), 2) + ")");
+                int stored = -1;
+                for (auto* e : seq.getControllerEvents())
+                    if (e->getType() == 1)
+                        stored = juce::jmax (stored, e->getControllerValue());
+                check (stored > 0 && (stored & 0x7f) == 0 && (stored >> 7) <= 127, "CC values are stored the way the engine plays them (7-bit << 7)");
+                snapshot ("42-controller-lane-cc");
+
+                // 같은 자리를 다시 그리면 그 칸의 값이 바뀔 뿐 이벤트가 쌓이지 않는다
+                dragPath (lane.pointer(), lane.pointFor (0.0, 0.5f), lane.pointFor (2.0, 0.5f), K::touch);
+                check (lane.eventCount() == drawn && std::abs (lane.valueAt (1.0) - 0.5f) < 0.03f, "drawing over it replaces the values instead of piling up");
+                session.undoManager().undo();
+                check (std::abs (lane.valueAt (1.99) - 0.8f) < 0.16f, "undo brings the ramp back");
+
+                // 두 번 톡 = 그 칸 지우기
+                const auto before = lane.eventCount();
+                tap (lane.pointer(), lane.pointFor (1.0 + lane.cellBeats() * 0.5, 0.5f), K::touch, 2);
+                check (lane.eventCount() == before - 1, "a double tap erases that cell");
+
+                // 피치 벤드: 가운데 근처는 딱 가운데(0)로 붙는다
+                lane.setType (ControllerLane::pitchBendType);
+                tap (lane.pointer(), lane.pointFor (3.0, 0.51f), K::touch);
+                int bend = -1;
+                for (auto* e : seq.getControllerEvents())
+                    if (e->getType() == ControllerLane::pitchBendType)
+                        bend = e->getControllerValue();
+                check (bend == 8192, "pitch bend snaps to centre near the middle (" + juce::String (bend) + ")");
+                tap (lane.pointer(), lane.pointFor (3.5, 1.0f), K::touch);
+                check (lane.valueAt (3.6) > 0.98f, "and reaches full bend at the top");
+
+                // 서스테인: 켬/끔 두 값뿐
+                lane.setType (64);
+                tap (lane.pointer(), lane.pointFor (4.0, 0.7f), K::touch);
+                tap (lane.pointer(), lane.pointFor (5.0, 0.3f), K::touch);
+                check (lane.valueAt (4.1) > 0.99f && lane.valueAt (5.1) < 0.01f, "the sustain pedal is either down or up");
+
+                // 두 손가락으로 밀면 피아노 롤과 같이 움직인다
+                const auto scrollBefore = roll.scrollBeats();
+                lane.pointer().wheel (lane.pointFor (2.0, 0.5f), juce::ModifierKeys (juce::ModifierKeys::shiftModifier), 0.0f, -0.5f);
+                check (roll.scrollBeats() > scrollBefore, "scrolling the lane scrolls the piano roll with it");
+                lane.pointer().wheel (lane.pointFor (2.0, 0.5f), juce::ModifierKeys (juce::ModifierKeys::shiftModifier), 0.0f, 0.5f);
+
+                // 낮은 화면에서는 펴 두었어도 숨는다 (피아노 롤 자리가 먼저)
+                main->setSize (800, 360);
+                pump (60);
+                check (! lane.isVisible() && panel.laneShown(), "on a short screen the lane steps aside for the piano roll");
+                main->setSize (1280, 820);
+                pump (60);
+                check (lane.isVisible(), "and comes back when there is room");
+
+                panel.laneButton().triggerClick();
+                pump (60);
+                check (! lane.isVisible() && roll.getHeight() == rollFull, "the button folds it away again");
+                lane.setType (ControllerLane::velocityType);
+                session.deleteClip (*clip);
+            }
+            main->setBounds (sizeWas);
+            main->showSide (sideWas);
+            main->showPanel (panelWas);
+            pump (60);
         }
 
         settings::setThumbSide ("right");
@@ -1336,8 +2819,1467 @@ inline int runUiTest (const juce::File& outDir)
                "Hangul falls back to Pretendard (" + (hangul.getTypefacePtr() != nullptr ? hangul.getTypefacePtr()->getName() : juce::String ("none")) + ")");
     }
 
+    // 스텝 시퀀서: 드럼 킷 리전을 칸으로 찍는다 (같은 노트를 피아노 롤에서도 본다)
+    {
+        main->setSize (1280, 820);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        const auto tracksBefore = session.tracks().size();
+        auto* dt = session.addBuiltInTrack ("drums");
+        auto* clip = dt != nullptr ? session.createClip (*dt, 0.0, 8.0) : nullptr;
+        if (check (clip != nullptr, "drum clip for the step sequencer test"))
+        {
+            session.select (dt, clip);
+            pump (150);
+            auto& ep = main->editorPanel();
+            auto& grid = ep.stepGrid();
+            check (! ep.stepMode() && ! grid.isVisible(), "the editor starts as a piano roll");
+            ep.stepModeButton().triggerClick();
+            pump (100);
+            check (ep.stepMode() && visibleIn (grid) && ! ep.roll().isVisible(), "the step button switches to the step sequencer");
+            check (grid.basePitch() == 36 && grid.rowName (0) == "Kick" && grid.rowName (6) == "HH" && grid.totalSteps() == 32,
+                   "a drum kit shows drum names from the kick up, 16 steps per bar");
+
+            // 톡 = 켜기, 다시 톡 = 끄기
+            grid.pressAt (grid.cellBounds (0, 0).getCentre());
+            grid.release();
+            check (grid.isOn (0, 0) && clip->getSequence().getNumNotes() == 1, "tapping a step adds a note");
+            auto* n = clip->getSequence().getNotes().getFirst();
+            check (n != nullptr && n->getNoteNumber() == 36 && std::abs (n->getStartBeat().inBeats()) < 1.0e-6
+                       && std::abs (n->getLengthBeats().inBeats() - 0.25) < 1.0e-6, "it is a sixteenth-note kick at the start");
+            grid.pressAt (grid.cellBounds (0, 0).getCentre());
+            grid.release();
+            check (! grid.isOn (0, 0) && clip->getSequence().getNumNotes() == 0, "tapping it again removes the note");
+
+            // 끌기 = 죽 칠하기 (하이햇 8칸)
+            grid.pressAt (grid.cellBounds (6, 0).getCentre());
+            for (int sIdx = 1; sIdx < 8; ++sIdx)
+                grid.dragTo (grid.cellBounds (6, sIdx).getCentre());
+            grid.release();
+            check (clip->getSequence().getNumNotes() == 8 && grid.isOn (6, 7) && ! grid.isOn (6, 8), "dragging paints a run of steps");
+            session.undoManager().undo();
+            check (clip->getSequence().getNumNotes() == 0, "one undo takes back the whole stroke");
+            session.undoManager().redo();
+
+            // 켜진 칸에서 끌면 지우며 간다
+            grid.pressAt (grid.cellBounds (6, 0).getCentre());
+            grid.dragTo (grid.cellBounds (6, 1).getCentre());
+            grid.dragTo (grid.cellBounds (6, 2).getCentre());
+            grid.release();
+            check (clip->getSequence().getNumNotes() == 5 && ! grid.isOn (6, 0) && ! grid.isOn (6, 2) && grid.isOn (6, 3), "dragging from a lit step erases");
+
+            // 길게 누르면 세기
+            grid.longPress (6, 3);
+            check (grid.noteAt (6, 3) != nullptr && grid.noteAt (6, 3)->getVelocity() == 127 && grid.isOn (6, 3), "holding a lit step makes it an accent");
+
+            // 킥·스네어를 찍고, 피아노 롤로 돌아가도 같은 노트
+            for (int sIdx : { 0, 8, 16, 24 })
+                grid.setStep (0, sIdx, true);
+            for (int sIdx : { 4, 12, 20, 28 })
+                grid.setStep (2, sIdx, true);
+            pump (120);
+            snapshot ("step-sequencer");
+            check (grid.cellBounds (0, 16).getX() > grid.cellBounds (0, 15).getX() || grid.numPages() == 2, "the second bar is on the grid or on a second page");
+
+            // 편집 모드: 세기 (켜진 칸을 위로 끌면 세게) · 확률 · 반복 · 타이
+            {
+                const auto oldBounds = grid.getBounds();
+                grid.setSize (grid.getWidth(), juce::jmax (420, grid.getHeight())); // 모드 줄은 높은 화면에서만
+                grid.setMode (StepGrid::EditMode::velocity);
+                const auto c0 = grid.cellBounds (0, 0).getCentre();
+                const auto vBefore = grid.valueAt (0, 0, StepGrid::EditMode::velocity);
+                grid.pressAt (c0);
+                grid.dragTo (c0.translated (0.0f, 40.0f));
+                grid.release();
+                check (grid.valueAt (0, 0, StepGrid::EditMode::velocity) < vBefore - 10.0f && grid.isOn (0, 0),
+                       "in velocity mode dragging a step down makes it softer (" + juce::String (vBefore) + " -> "
+                           + juce::String (grid.valueAt (0, 0, StepGrid::EditMode::velocity)) + ")");
+                grid.setMode (StepGrid::EditMode::chance);
+                grid.setValue (0, 8, StepGrid::EditMode::chance, 0.5f);
+                grid.setMode (StepGrid::EditMode::repeat);
+                grid.setValue (0, 16, StepGrid::EditMode::repeat, 3.0f / 7.0f);
+                check (std::abs (grid.valueAt (0, 8, StepGrid::EditMode::chance) - 50.0f) < 1.0f && std::abs (grid.valueAt (0, 16, StepGrid::EditMode::repeat) - 4.0f) < 0.5f,
+                       "chance and repeat are set per step");
+                snapshot ("step-sequencer-repeat");
+                grid.setMode (StepGrid::EditMode::tie);
+                grid.pressAt (grid.cellBounds (2, 4).getCentre());
+                grid.release();
+                check (grid.valueAt (2, 4, StepGrid::EditMode::tie) > 1.5f, "tie mode joins a step to the next one");
+                grid.pressAt (grid.cellBounds (2, 4).getCentre());
+                grid.release();
+                check (grid.valueAt (2, 4, StepGrid::EditMode::tie) < 1.5f, "and a second tap unties it");
+                grid.setMode (StepGrid::EditMode::onOff);
+                grid.setBounds (oldBounds);
+                session.undoManager().beginNewTransaction();
+            }
+            const auto notes = clip->getSequence().getNumNotes();
+            ep.stepModeButton().triggerClick();
+            pump (100);
+            check (! ep.stepMode() && ep.roll().isVisible() && clip->getSequence().getNumNotes() == notes && notes == 13,
+                   "back in the piano roll the same notes are there");
+        }
+        if (dt != nullptr)
+            session.deleteTrack (*dt);
+        pump (150);
+        check (session.tracks().size() == tracksBefore, "step sequencer test track removed");
+        if (auto* first = session.tracks().getFirst())
+            session.select (first, nullptr);
+        main->arrange().pointer().wheel (main->arrange().getLocalBounds().getCentre().toFloat(), {}, 20.0f, 20.0f);
+        pump (50);
+    }
+
+    // 페이드: 고른 오디오 리전의 위쪽 모서리 손잡이를 안쪽으로 끌면 페이드 인·아웃이 생긴다
+    {
+        main->setSize (1280, 820);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        juce::MemoryBlock wavData;
+        {
+            juce::WavAudioFormat fmt;
+            std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::MemoryOutputStream> (wavData, false);
+            auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (1, 44100 * 4);
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                b.setSample (0, i, 0.4f * std::sin (juce::MathConstants<float>::twoPi * 220.0f * (float) i / 44100.0f));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::MemoryInputStream in (wavData.getData(), wavData.getSize(), false);
+        auto* clip = session.importAudio (in, "fade-test.wav", 0.0);
+        auto& arr = main->arrange();
+        if (check (clip != nullptr, "audio clip for the fade test"))
+        {
+            arr.trackAdded();
+            pump (200);
+            const auto index = session.tracks().indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
+            session.select (session.tracks()[index], clip);
+            pump (100);
+            const auto length = session.clipLengthBeats (*clip);
+            const auto inHandle = arr.fadeHandlePosition (*clip, index, 1);
+            dragPath (arr.pointer(), inHandle, inHandle.translated ((float) (2.0 * arr.pixelsPerBeat()), 0.0f), K::touch);
+            check (std::abs (session.clipFadeInBeats (*clip) - 2.0) < 0.3, "dragging the left handle inwards makes a fade-in ("
+                       + juce::String (session.clipFadeInBeats (*clip), 2) + " beats)");
+            const auto outHandle = arr.fadeHandlePosition (*clip, index, 2);
+            dragPath (arr.pointer(), outHandle, outHandle.translated ((float) (-1.0 * arr.pixelsPerBeat()), 0.0f), K::mouse);
+            check (std::abs (session.clipFadeOutBeats (*clip) - 1.0) < 0.3 && std::abs (session.clipLengthBeats (*clip) - length) < 1.0e-6,
+                   "dragging the right handle makes a fade-out without resizing the region (" + juce::String (session.clipFadeOutBeats (*clip), 2)
+                       + " beats, length " + juce::String (session.clipLengthBeats (*clip), 2) + " vs " + juce::String (length, 2) + ")");
+            snapshot ("audio-fades");
+            // 손잡이 밖(리전 가운데)을 끌면 평소처럼 리전이 움직인다
+            const auto startBefore = session.clipStartBeat (*clip);
+            const auto middle = arr.pointFor (startBefore + length * 0.5, index).translated (0.0f, 12.0f);
+            dragPath (arr.pointer(), middle, middle.translated ((float) (4.0 * arr.pixelsPerBeat()), 0.0f), K::mouse);
+            check (session.clipStartBeat (*clip) > startBefore + 1.0, "dragging the body still moves the region");
+            session.deleteTrack (*session.tracks()[index]);
+            pump (150);
+        }
+        arr.pointer().wheel (arr.getLocalBounds().getCentre().toFloat(), {}, 20.0f, 20.0f);
+        pump (50);
+    }
+
+    // 리버브 센드: 인스펙터의 리버브 슬라이더로 보내고, 버스 트랙은 트랙 목록에 안 보인다
+    {
+        main->setSize (1280, 820);
+        main->showSide (MainComponent::Side::inspector);
+        auto all = session.tracks();
+        session.select (all[0], nullptr);
+        pump (300);
+        auto& slider = main->inspector().reverbSlider();
+        const auto headers = main->arrange().numHeaders();
+        check (visibleIn (slider) && slider.getValue() == 0.0, "the inspector shows a reverb send at zero");
+        slider.setValue (40.0, juce::sendNotificationSync);
+        pump (300);
+        check (std::abs (session.reverbSend (*all[0]) - 0.4f) < 0.02f && session.reverbBus() != nullptr, "moving the slider sends the track to the reverb bus");
+        check (main->arrange().numHeaders() == headers && session.tracks().size() == all.size(), "the reverb bus does not appear as a track");
+        session.select (all[1], nullptr);
+        pump (300);
+        check (slider.getValue() == 0.0, "another track shows its own send amount");
+        session.select (all[0], nullptr);
+        pump (300);
+        check (std::abs (slider.getValue() - 40.0) < 1.01, "and the first track still shows 40%");
+        snapshot ("inspector-reverb-send");
+
+        // 믹서: 마스터 옆에 버스 스트립이 생기고, 누르면 플러그인 화면에 버스의 리버브가 보인다
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::mixer);
+        pump (300);
+        auto* bus = main->mixer().busStrip();
+        if (check (bus != nullptr && visibleIn (*bus) && main->mixer().numStrips() == all.size(), "the mixer shows a reverb bus strip next to the master"))
+        {
+            check (bus->getRight() <= main->mixer().masterStrip().getX() + 1, "the bus strip sits left of the master");
+            bus->fader().setValue (-6.0, juce::sendNotificationSync);
+            check (std::abs (session.reverbReturnDb() + 6.0f) < 0.2f, "the bus fader sets the reverb return level");
+            bus->fader().setValue (0.0, juce::sendNotificationSync);
+            bus->mouseUp (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                            bus, bus, juce::Time::getCurrentTime(), {}, juce::Time::getCurrentTime(), 1, false));
+            pump (100);
+            check (session.selectedTrack() == session.reverbBus() && session.effectsOf (*session.reverbBus()).size() == 1,
+                   "tapping the bus strip selects the bus so its reverb can be opened and swapped");
+            snapshot ("mixer-reverb-bus");
+        }
+        session.select (all[0], nullptr);
+        main->showPanel (MainComponent::Panel::editor);
+        main->showSide (MainComponent::Side::inspector);
+        pump (300);
+        slider.setValue (0.0, juce::sendNotificationSync);
+        main->showSide (MainComponent::Side::none);
+        pump (100);
+    }
+
+    // 드럼 패드: 건반 패널에서 패드로 바꾸면 4×4 패드가 뜨고, 여러 손가락으로 동시에 칠 수 있다
+    {
+        main->setSize (1280, 820);
+        main->showPanel (MainComponent::Panel::keyboard);
+        pump (100);
+        auto& kp = main->keyboardPanel();
+        check (! kp.padsShown(), "the keyboard panel starts with keys");
+        kp.modeButton().triggerClick();
+        pump (60);
+        auto& pads = kp.pads();
+        check (kp.padsShown() && visibleIn (pads) && pads.getWidth() > 200, "the mode button switches to drum pads");
+
+        std::vector<std::pair<int, int>> on;
+        std::vector<int> off;
+        const auto oldOn = pads.onNoteOn;
+        const auto oldOff = pads.onNoteOff;
+        pads.onNoteOn = [&] (int n, int v) { on.push_back ({ n, v }); };
+        pads.onNoteOff = [&] (int n) { off.push_back (n); };
+
+        const auto kick = pads.padBounds (0), snare = pads.padBounds (2);
+        check (kick.getY() > pads.padBounds (12).getY() && pads.padName (0) == "Kick" && pads.padName (2) == "Snare",
+               "the lowest pad is bottom-left and pads carry GM drum names");
+        pads.press (0, { kick.getCentreX(), kick.getBottom() - 3.0f });
+        pads.press (1, { snare.getCentreX(), snare.getY() + 3.0f });
+        check (on.size() == 2 && on[0].first == 36 && on[1].first == 38 && off.empty(), "two fingers play two pads at once (C1 kick, D1 snare)");
+        check (on[1].second > on[0].second + 30, "hitting the top of a pad plays harder than the bottom");
+        snapshot ("drum-pads");
+        pads.release (0);
+        pads.release (1);
+        check (off.size() == 2, "lifting the fingers ends both notes");
+
+        // 미끄러뜨리면 옆 패드로 넘어간다
+        pads.press (0, kick.getCentre());
+        const auto next = pads.padBounds (1).getCentre();
+        pads.mouseDrag (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), next, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                          &pads, &pads, juce::Time::getCurrentTime(), next, juce::Time::getCurrentTime(), 1, true));
+        check (on.size() == 4 && on.back().first == 37 && off.size() == 3 && off.back() == 36, "sliding onto the next pad retriggers there");
+        pads.allOff();
+        pads.onNoteOn = oldOn;
+        pads.onNoteOff = oldOff;
+
+        // 한 번 더 누르면 코드 스트립: 조에 맞는 일곱 화음, 위 칸일수록 높은 자리바꿈, 맨 아래는 베이스
+        kp.modeButton().triggerClick();
+        pump (60);
+        auto& chords = kp.chords();
+        check (kp.surface() == KeyboardPanel::Surface::chords && visibleIn (chords) && ! pads.isVisible() && visibleIn (kp.keyButton()),
+               "the next press shows chord strips with a key button");
+        check (chords.chordName (0) == "C" && chords.chordName (1) == "Dm" && chords.chordName (4) == "G" && chords.chordName (6) == "Bdim",
+               "C major gives C Dm Em F G Am Bdim");
+        check (chords.notesFor (0, 1) == std::vector<int> ({ 48, 52, 55 }) && chords.notesFor (0, 2) == std::vector<int> ({ 52, 55, 60 })
+                   && chords.notesFor (4, 0) == std::vector<int> ({ 43 }),
+               "zones play the triad, its inversions, and a bass note");
+        {
+            std::vector<int> played, released;
+            const auto oldChordOn = chords.onNoteOn;
+            const auto oldChordOff = chords.onNoteOff;
+            chords.onNoteOn = [&] (int n, int) { played.push_back (n); };
+            chords.onNoteOff = [&] (int n) { released.push_back (n); };
+            chords.press (0, chords.zoneBounds (5, 1).getCentre()); // Am
+            check (played == std::vector<int> ({ 57, 60, 64 }), "touching the sixth strip plays A minor");
+            chords.press (1, chords.zoneBounds (5, 0).getCentre()); // 베이스 A
+            check (played.size() == 4 && played.back() == 45, "a second finger adds the bass note");
+            snapshot ("chord-strips");
+            chords.release (0);
+            chords.release (1);
+            check (released.size() == 4, "lifting ends every note");
+            chords.setKey (9, true); // A minor
+            check (chords.keyName() == "Am" && chords.chordName (0) == "Am" && chords.chordName (2) == "C" && chords.chordName (1) == "Bdim",
+                   "A minor gives Am Bdim C …");
+            chords.setKey (0, false);
+            chords.onNoteOn = oldChordOn;
+            chords.onNoteOff = oldChordOff;
+        }
+        // 아르페지오: 코드를 누르고 있으면 음이 하나씩 차례로 난다
+        {
+            check (visibleIn (kp.arpButton()) && ! kp.arpeggio(), "chord strips offer an arpeggio switch");
+            kp.setArpeggio (true);
+            const auto before = kp.arpNotesPlayed();
+            chords.press (0, chords.zoneBounds (0, 1).getCentre()); // C 화음 세 음
+            check (kp.arpNotesPlayed() == before + 1, "with the arpeggio on, a chord starts with a single note");
+            kp.arpAdvanceForTesting();
+            kp.arpAdvanceForTesting();
+            kp.arpAdvanceForTesting();
+            check (kp.arpNotesPlayed() == before + 4, "and steps through the held notes");
+            pump (700); // 140 BPM 의 16분음표는 약 107ms. 위에서 세 걸음을 미리 당겨 썼으니 0.7초 동안 서너 번 더 난다
+            check (kp.arpNotesPlayed() >= before + 6 && kp.arpNotesPlayed() <= before + 9, "it keeps time with the tempo ("
+                       + juce::String (kp.arpNotesPlayed() - before - 4) + " notes in 0.7 s at " + juce::String (session.bpm(), 0) + " BPM)");
+            chords.release (0);
+            const auto after = kp.arpNotesPlayed();
+            pump (300);
+            check (kp.arpNotesPlayed() == after, "lifting the finger stops it");
+            kp.setArpeggio (false);
+        }
+        // 사이드 컨트롤: 노트 리피트 · 세기 고정 · 서스테인 · 벤드 · 모드
+        {
+            check (visibleIn (kp.bendStrip()) && visibleIn (kp.modStrip()) && visibleIn (kp.sustainButton()) && visibleIn (kp.repeatButton())
+                       && visibleIn (kp.velocityButton()),
+                   "the play panel shows bend, mod, sustain, repeat and velocity side controls");
+            std::vector<int> played;
+            auto oldOn = chords.onNoteOn;
+            chords.onNoteOn = [&] (int, int v) { played.push_back (v); };
+            kp.setVelocityMode (2);
+            check (kp.velocityButton().getButtonText().contains ("100"), "velocity can be fixed (" + kp.velocityButton().getButtonText() + ")");
+            kp.setRepeat (true);
+            const auto before = kp.repeatsPlayed();
+            chords.onNoteOn = oldOn;
+            chords.press (0, chords.zoneBounds (0, 1).getCentre());
+            const auto first = kp.repeatsPlayed() - before;
+            kp.repeatAdvanceForTesting();
+            check (first == 3 && kp.repeatsPlayed() - before == 6, "note repeat retriggers every held note (" + juce::String (first) + ", "
+                                                                     + juce::String (kp.repeatsPlayed() - before) + ")");
+            chords.release (0);
+            kp.setRepeat (false);
+            kp.setVelocityMode (0);
+            kp.bendStrip().setValue (0.9f, true);
+            kp.modStrip().setValue (0.4f, true);
+            kp.setSustain (true);
+            check (kp.sustainOn() && kp.bendStrip().value() > 0.8f && kp.modStrip().value() > 0.3f, "sustain, bend and mod send their controllers");
+            kp.setSustain (false);
+            kp.bendStrip().setValue (0.5f, true);
+            kp.modStrip().setValue (0.0f, true);
+            snapshot ("62-play-panel-side");
+        }
+        kp.modeButton().triggerClick();
+        pump (60);
+        check (! kp.padsShown() && ! pads.isVisible() && ! chords.isVisible() && kp.surface() == KeyboardPanel::Surface::keys, "and the next press goes back to keys");
+        main->showPanel (MainComponent::Panel::editor);
+        pump (60);
+
+        // 드럼 킷 트랙을 고르고 건반 패널을 열면 패드가 먼저 뜬다
+        const auto before = session.tracks().size();
+        auto* drumTrack = session.addBuiltInTrack ("drums");
+        if (check (drumTrack != nullptr, "Pulse Drums track for the pads test"))
+        {
+            session.select (drumTrack, nullptr);
+            main->showPanel (MainComponent::Panel::keyboard);
+            pump (80);
+            check (kp.padsShown(), "opening the keyboard panel on a drum kit track shows the pads");
+            main->showPanel (MainComponent::Panel::editor);
+            session.deleteTrack (*drumTrack);
+            pump (80);
+            check (session.tracks().size() == before, "drum test track removed");
+            if (auto* first = session.tracks().getFirst())
+                session.select (first, nullptr);
+            main->showPanel (MainComponent::Panel::keyboard);
+            pump (80);
+            check (! kp.padsShown(), "and a synth track shows the keys again");
+            main->showPanel (MainComponent::Panel::editor);
+            pump (60);
+        }
+    }
+
+    // 오토메이션: 도구를 고르면 리전 위에 곡선이 보이고, 톡 = 점 · 끌기 = 옮기기 · 두 번 톡/길게 = 지우기
+    {
+        using AP = Session::AutoParam;
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        main->setSize (1280, 820);
+        pump (100);
+        auto& area = main->tracksArea();
+        auto& arr = main->arrange();
+        arr.pointer().wheel (arr.getLocalBounds().getCentre().toFloat(), {}, 20.0f, 20.0f); // 맨 위·맨 앞으로
+        pump (30);
+        auto all = session.tracks();
+        auto& t = *all[0];
+        session.clearAutomation (t, AP::volume);
+        area.automationButton().setToggleState (true, juce::sendNotificationSync);
+        check (arr.mode() == ArrangeView::Mode::automation && area.automationParamButton().isVisible(),
+               "the automation tool switches the tracks area to automation and shows the parameter chip");
+
+        const auto clipsBefore = t.getClips().size();
+        const auto lane = arr.pointFor (2.0, 0);
+        tap (arr.pointer(), lane, K::touch);
+        auto pts = session.automation (t, AP::volume);
+        check (pts.size() == 2 && std::abs (pts[1].beat - 2.0) < 0.26, "tapping a lane in automation adds a point (plus the start anchor)");
+        check (t.getClips().size() == clipsBefore, "regions are left alone in automation");
+
+        tap (arr.pointer(), arr.pointFor (6.0, 0).translated (0.0f, 12.0f), K::touch);
+        pts = session.automation (t, AP::volume);
+        check (pts.size() == 3, "a second tap adds another point");
+
+        const auto from = arr.automationPointPosition (0, 2);
+        dragPath (arr.pointer(), from, from.translated (60.0f, -14.0f), K::touch);
+        const auto after = session.automation (t, AP::volume);
+        check (after.size() == 3 && after[2].beat > pts[2].beat + 0.2 && after[2].value > pts[2].value + 0.05f,
+               "dragging a point moves it in time and value");
+        snapshot ("automation-volume");
+
+        // 빈 곳을 손가락으로 끌면 점이 생기지 않고 화면이 움직인다
+        dragPath (arr.pointer(), arr.pointFor (10.0, 0), arr.pointFor (10.0, 0).translated (-80.0f, 0.0f), K::touch);
+        check (session.automation (t, AP::volume).size() == 3, "dragging an empty lane scrolls instead of adding points");
+        arr.pointer().wheel (arr.getLocalBounds().getCentre().toFloat(), {}, 20.0f, 20.0f);
+        pump (30);
+
+        tap (arr.pointer(), arr.automationPointPosition (0, 2), K::touch, 2);
+        check (session.automation (t, AP::volume).size() == 2, "double-tapping a point removes it");
+
+        area.chooseAutomation (AP::pan);
+        pump (50);
+        check (arr.automationParam() == AP::pan && session.automation (t, AP::pan).empty(), "the chip switches to pan automation");
+        tap (arr.pointer(), arr.pointFor (3.0, 0), K::mouse);
+        check (session.automation (t, AP::pan).size() == 2 && session.automation (t, AP::volume).size() == 2, "pan points are separate from volume points");
+        session.clearAutomation (t, AP::pan);
+        session.clearAutomation (t, AP::volume);
+        area.chooseAutomation (AP::volume);
+        pump (50);
+
+        // 악기 파라미터도 같은 방식으로: 고른 트랙만 그 파라미터를 그린다
+        te::AutomatableParameter* synthParam = nullptr;
+        juce::String synthName;
+        for (auto& target : session.automationTargets (t))
+            if (target.plugin.isNotEmpty() && synthParam == nullptr)
+            {
+                synthParam = target.param;
+                synthName = target.plugin + juce::String::fromUTF8 (" · ") + target.name;
+            }
+        if (check (synthParam != nullptr && session.automationTargets (t).size() > 2, "the track offers its instrument parameters for automation"))
+        {
+            session.select (&t, nullptr);
+            arr.setAutomationTarget (t, synthParam);
+            area.refreshAutomationChip();
+            check (arr.autoParamFor (t) == synthParam && arr.automationTargetName (t) == synthName && area.automationParamButton().getButtonText() == synthName,
+                   "choosing a plug-in parameter shows its name on the chip (" + synthName + ")");
+            check (arr.autoParamFor (*all[1]) == session.volumeOrPanParam (*all[1], AP::volume), "other tracks keep showing volume");
+            tap (arr.pointer(), arr.pointFor (2.0, 0), K::touch);
+            check (session.automationFor (synthParam).size() == 2 && session.automation (t, AP::volume).empty() && synthParam->getCurve().getNumPoints() == 2,
+                   "tapping the lane now adds points to that parameter, not to volume");
+            check (session.automationTextFor (synthParam, 0.5f).isNotEmpty(), "the plug-in reads out the value (" + session.automationTextFor (synthParam, 0.5f) + ")");
+            snapshot ("automation-plugin-param");
+            session.clearAutomationFor (synthParam);
+            area.chooseAutomation (AP::volume);
+            check (arr.autoParamFor (t) == session.volumeOrPanParam (t, AP::volume), "choosing volume goes back to the fader for that track too");
+        }
+
+        // 쓰기 모드 칩: 읽기 / 터치 / 래치. 터치로 두고 재생 중에 믹서 페이더를 끌면 그 움직임이 곡선으로 남는다
+        {
+            using Mode = Session::AutoWriteMode;
+            session.clearAutomation (t, AP::volume);
+            area.resized();
+            check (area.automationWriteButton().isVisible() && area.automationWriteButton().getButtonText() == juce::String::fromUTF8 ("읽기"),
+                   "automation shows the write-mode chip, on Read to begin with");
+            area.setAutomationWriteMode (Mode::touch);
+            check (session.automationWriteMode() == Mode::touch && area.automationWriteButton().getButtonText() == juce::String::fromUTF8 ("터치"),
+                   "choosing Touch sets the session's write mode");
+
+            const auto loopWas = session.loopEnabled();
+            session.setLoopEnabled (false);
+            session.seek (4.0);
+            session.togglePlay();
+            auto* strip = main->mixer().strip (0);
+            auto& fader = strip->fader();
+            fader.onDragStart();
+            check (session.isWritingAutomation (strip->volumeParam()), "grabbing a mixer fader while playing in Touch starts writing");
+            // 지금 값에서 확실히 다른 값으로 (앞 시험이 남긴 값과 같으면 움직임이 아니므로)
+            const auto target = (float) (fader.getValue() > -20.0 ? fader.getValue() - 12.0 : fader.getValue() + 12.0);
+            const auto beforeMove = session.automationValueAt (t, AP::volume, 5.0);
+            fader.setValue (target, juce::sendNotificationSync);
+            session.seek (4.1);
+            session.automationWriteTick();
+            session.seek (6.0);
+            session.automationWriteTick();
+            fader.onDragEnd();
+            check (! session.isWritingAnyAutomation(), "letting the fader go ends it");
+            const auto written = session.automationValueAt (t, AP::volume, 5.0);
+            const auto expected = strip->volumeParam()->valueRange.convertTo0to1 (te::decibelsToVolumeFaderPosition (target));
+            check (std::abs (written - expected) < 0.01f && std::abs (written - beforeMove) > 0.05f && session.automation (t, AP::volume).size() >= 4
+                       && std::abs (session.automationValueAt (t, AP::volume, 12.0) - beforeMove) < 0.01f,
+                   "the fader move is on the volume curve (" + juce::String (written, 3) + " vs " + juce::String (expected, 3) + ")");
+            snapshot ("automation-written");
+            session.togglePlay();
+            session.seek (0.0);
+            session.setLoopEnabled (loopWas);
+
+            area.trimButton().setToggleState (true, juce::sendNotificationSync);
+            area.resized();
+            check (area.automationWriteButton().isVisible(), "while a write mode is on, the chip stays visible in other tools too");
+            area.setAutomationWriteMode (Mode::read);
+            check (! area.automationWriteButton().isVisible(), "back on Read it hides outside automation");
+            session.clearAutomation (t, AP::volume);
+            area.automationButton().setToggleState (true, juce::sendNotificationSync);
+        }
+        area.trimButton().setToggleState (true, juce::sendNotificationSync);
+        check (arr.mode() == ArrangeView::Mode::trim && ! area.automationParamButton().isVisible(), "back to trim hides the automation chip");
+    }
+
+    // 마커: 곡의 자리에 이름을 붙이고, 깃발을 톡하면 그 자리로 간다
+    {
+        main->setSize (1280, 820);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        auto& arr = main->arrange();
+        arr.pointer().wheel (arr.getLocalBounds().getCentre().toFloat(), {}, 20.0f, 20.0f);
+        pump (50);
+        check (session.markers().empty() && ! session.seekToMarker (1), "a new project has no markers");
+        const auto chorus = session.addMarker (8.0, "Chorus");
+        const auto intro = session.addMarker (0.0, "Intro");
+        const auto all = session.markers();
+        check (all.size() == 2 && chorus == 0 && intro == 0 && all[0].name == "Intro" && all[1].name == "Chorus" && std::abs (all[1].beat - 8.0) < 1.0e-9,
+               "markers are listed in song order");
+        pump (60);
+        const auto flag = arr.markerBounds (1);
+        check (flag.getWidth() > 20.0f && flag.getY() < 20.0f && std::abs (flag.getX() - arr.pointFor (8.0, 0).x) < 1.5f, "a marker shows as a flag on the ruler at its bar");
+        session.seek (2.0);
+        tap (arr.pointer(), flag.getCentre(), K::touch);
+        check (std::abs (session.positionBeats() - 8.0) < 0.01, "tapping a marker flag jumps there");
+        check (session.seekToMarker (-1) && std::abs (session.positionBeats()) < 0.01 && session.seekToMarker (1) && std::abs (session.positionBeats() - 8.0) < 0.01,
+               "previous / next marker moves the playhead between them");
+        session.renameMarker (1, "Hook");
+        session.moveMarker (1, 12.0);
+        check (session.markers()[1].name == "Hook" && std::abs (session.markers()[1].beat - 12.0) < 1.0e-9, "markers can be renamed and moved");
+        snapshot ("markers");
+        session.undoManager().undo();
+        check (std::abs (session.markers()[1].beat - 8.0) < 1.0e-9, "moving a marker can be undone");
+        session.removeMarker (0);
+        session.removeMarker (0);
+        check (session.markers().empty(), "markers can be removed");
+        session.seek (0.0);
+    }
+
+    // 낮은 화면 (폴드 커버 968x414, 가로 전용): 새 화면들이 들어가고 손가락이 닿는 크기를 지키는지
+    {
+        main->setSize (968, 414);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::keyboard);
+        pump (150);
+        auto& kp = main->keyboardPanel();
+        kp.setSurface (KeyboardPanel::Surface::pads);
+        pump (80);
+        check (kp.pads().padBounds (0).getHeight() >= 20.0f && kp.modeButton().getBottom() <= kp.getHeight() && kp.modeButton().getHeight() >= 28,
+               "drum pads and the mode button fit the fold cover screen (pad height " + juce::String (kp.pads().padBounds (0).getHeight(), 0) + ")");
+        snapshot ("cover-drum-pads");
+        kp.setSurface (KeyboardPanel::Surface::chords);
+        pump (80);
+        check (kp.chords().zoneBounds (0, 0).getHeight() >= 20.0f && kp.chords().zoneBounds (0, 1).getHeight() >= 24.0f,
+               "chord strips keep touchable zones on the cover screen (" + juce::String (kp.chords().zoneBounds (0, 1).getHeight(), 0) + ")");
+        snapshot ("cover-chord-strips");
+        kp.setSurface (KeyboardPanel::Surface::keys);
+
+        auto* dt = session.addBuiltInTrack ("drums");
+        auto* clip = dt != nullptr ? session.createClip (*dt, 0.0, 4.0) : nullptr;
+        if (clip != nullptr)
+        {
+            session.select (dt, clip);
+            main->showPanel (MainComponent::Panel::editor);
+            auto& ep = main->editorPanel();
+            ep.setStepMode (true);
+            pump (150);
+            auto& grid = ep.stepGrid();
+            check (grid.cellBounds (0, 0).getHeight() >= 24.0f && grid.visibleRows() >= 4 && grid.cellBounds (0, 15).getRight() <= (float) grid.getWidth() + 1.0f,
+                   "the step grid keeps finger-sized rows on the cover screen (" + juce::String (grid.visibleRows()) + " rows of "
+                       + juce::String (grid.cellBounds (0, 0).getHeight(), 0) + ")");
+            grid.setStep (0, 0, true);
+            grid.setStep (2, 4, true);
+            snapshot ("cover-step-sequencer");
+            ep.setStepMode (false);
+        }
+        if (dt != nullptr)
+            session.deleteTrack (*dt);
+        if (auto* first = session.tracks().getFirst())
+            session.select (first, nullptr);
+        main->setSize (1280, 820);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (150);
+    }
+
+    //==========================================================================
+    // Loop Grid: 트랙 화면 ↔ 격자. 빈 칸 두 번 톡 = 빈 루프, 칸 톡 = 틀기/멈추기, 장면 단추, 트랙 멈춤 단추
+    {
+        auto& area = main->tracksArea();
+        auto& ll = area.liveLoops();
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        area.liveLoopsButton().setToggleState (true, juce::sendNotificationSync);
+        pump (250);
+        check (area.liveLoopsShown() && ll.isVisible() && ! main->arrange().isVisible() && settings::flag ("liveLoops")
+                   && area.launchQuantisationButton().isVisible() && area.stopAllCellsButton().isVisible() && ! area.splitButton().isVisible(),
+               "the Loop Grid button swaps the tracks area for the loop grid and its own tools");
+        const auto rows = session.liveLoopTracks();
+        int row = -1;
+        for (int i = 0; i < rows.size(); ++i)
+            if (! session.isAudioTrack (*rows[i]))
+            {
+                row = i;
+                break;
+            }
+        check (rows.size() == session.tracks().size() && ll.cellBounds (0, 0).getWidth() >= 80.0f && ll.cellBounds (0, 0).getHeight() >= 56.0f,
+               "every track has a row of finger-sized cells (" + juce::String (ll.cellBounds (0, 0).getWidth(), 0) + "x" + juce::String (ll.cellBounds (0, 0).getHeight(), 0) + ")");
+        if (check (row >= 0, "an instrument track row in the grid"))
+        {
+            auto* t = rows[row];
+            const auto wasSelected = session.selectedAnyClip();
+            tap (ll.pointer(), ll.cellCentre (row, 1), K::touch, 2);
+            auto* loop = dynamic_cast<te::MidiClip*> (session.cellClip (*t, 1));
+            check (loop != nullptr && session.cellState (*t, 1) == Session::CellState::stopped && session.selectedAnyClip() == loop,
+                   "double-tapping an empty cell makes an empty loop and opens it in the editor");
+            if (loop != nullptr)
+            {
+                loop->getSequence().addNote (60, te::BeatPosition(), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+                loop->getSequence().addNote (64, te::BeatPosition::fromBeats (2.0), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+            }
+            pump (60);
+            snapshot ("live-loops-grid");
+
+            tap (ll.pointer(), ll.cellCentre (row, 1), K::touch);
+            const auto launched = session.cellState (*t, 1);
+            check (session.isPlaying() && (launched == Session::CellState::queued || launched == Session::CellState::playing) && session.selectedAnyClip() == loop,
+                   "tapping a loop starts playback, queues it for the next bar and opens it in the editor");
+            check (main->pianoRoll().playheadInClip() >= 0.0 && main->pianoRoll().playheadInClip() < 4.0, "the editor follows the loop, not the arrangement");
+            snapshot ("live-loops-queued");
+            tap (ll.pointer(), ll.cellCentre (row, 1), K::touch);
+            check (session.cellState (*t, 1) == Session::CellState::stopped, "tapping it again before it starts cancels it");
+
+            tap (ll.pointer(), ll.sceneButton (1).getCentre(), K::touch);
+            const auto scene = session.cellState (*t, 1);
+            check (scene == Session::CellState::queued || scene == Session::CellState::playing, "the scene button launches the scene's loops");
+            tap (ll.pointer(), ll.trackStopButton (row).getCentre(), K::touch);
+            check (session.cellState (*t, 1) == Session::CellState::stopped, "the track's stop button stops its loops");
+
+            tap (ll.pointer(), ll.cellCentre (row, 1), K::touch);
+            area.stopAllCellsButton().triggerClick();
+            pump (50);
+            check (session.cellState (*t, 1) == Session::CellState::stopped, "stop all stops every loop");
+            area.backToArrangementButton().triggerClick();
+            pump (60);
+            check (! session.trackFollowsCells (*t), "back to the arrangement hands the tracks back to their regions");
+            if (session.isPlaying())
+                session.togglePlay();
+            pump (30);
+
+            // 끌면 격자가 움직인다 (장면이 많아 화면을 넘을 때)
+            if (loop != nullptr)
+                session.copyCellToCell (*loop, *t, 12);
+            pump (40);
+            const auto before = ll.cellBounds (0, 0);
+            dragPath (ll.pointer(), ll.cellCentre (0, 3), ll.cellCentre (0, 3) - juce::Point<float> (200.0f, 0.0f), K::touch);
+            check (session.liveLoopColumns() >= 14 && ll.cellBounds (0, 0).getX() < before.getX() - 100.0f && session.cellState (*rows[0], 3) == Session::CellState::empty
+                       && ! session.isPlaying(),
+                   "dragging scrolls the grid instead of launching (" + juce::String (before.getX() - ll.cellBounds (0, 0).getX(), 0) + " px)");
+            dragPath (ll.pointer(), ll.cellCentre (0, 1), ll.cellCentre (0, 1) + juce::Point<float> (400.0f, 0.0f), K::touch);
+            check (std::abs (ll.cellBounds (0, 0).getX() - before.getX()) < 0.5f, "and back");
+
+            main->perform (Action::undo);
+            main->perform (Action::undo);
+            check (session.cellClip (*t, 1) == nullptr && session.cellClip (*t, 12) == nullptr, "undo takes the new loops back out");
+            session.select (t, wasSelected);
+        }
+        area.liveLoopsButton().setToggleState (false, juce::sendNotificationSync);
+        pump (200);
+        check (! area.liveLoopsShown() && ! ll.isVisible() && main->arrange().isVisible() && ! settings::flag ("liveLoops") && area.splitButton().isVisible(),
+               "and the same button goes back to the tracks view");
+    }
+
+    //==========================================================================
+    // 코드 트랙: 눈금자 아래 줄. 빈 곳 톡 = 코드 고르기 시트, 코드 끌기 = 옮기기, 코드 톡 = 바꾸기·지우기
+    {
+        auto& arr = main->arrange();
+        session.clearChords (0.0, 1.0e9);
+        const auto top = arr.trackTopForTest (0);
+        session.setChordTrackShown (true);
+        pump (60);
+        const auto laneH = arr.trackTopForTest (0) - top;
+        check (arr.chordLaneVisible() && laneH >= 26.0f && arr.rulerHeightForTest() >= 30.0f,
+               "the chord track shows as a lane under the ruler (" + juce::String (laneH, 0) + " px) and the tracks move down");
+
+        tap (arr.pointer(), arr.chordLanePointFor (4.3), K::touch);
+        pump (120);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        auto* page = sheet != nullptr ? dynamic_cast<ChordPage*> (sheet->content()) : nullptr;
+        if (check (page != nullptr, "tapping the empty lane opens the chord picker"))
+        {
+            page->rootButton (9).triggerClick();
+            page->kindButton (chords::Quality::min7).triggerClick();
+            page->bassButton (7).triggerClick();
+            pump (40);
+            const auto events = session.chordEvents();
+            check (events.size() == 1 && std::abs (events[0].beat - 4.0) < 1.0e-6 && session.chordName (events[0].chord) == "Am7/G"
+                       && page->soundingNotesForTest() >= 4,
+                   "picking the root, kind and bass writes the chord at once and plays it (" + (events.empty() ? juce::String ("-") : session.chordName (events[0].chord)) + ")");
+            page->rootBassButton().triggerClick();
+            pump (20);
+            snapshot ("chord-picker");
+            page->doneButton().triggerClick();
+            pump (400);
+            check (main->overlay() == nullptr && session.chordEvents().size() == 1 && session.chordName (session.chordEvents()[0].chord) == "Am7", "done closes the picker");
+            main->perform (Action::undo);
+            check (session.chordEvents().empty(), "one undo takes back everything picked in that sheet");
+            main->perform (Action::redo);
+        }
+
+        session.setChord (0.0, *chords::parse ("C"));
+        session.setChord (8.0, *chords::parse ("F"));
+        pump (40);
+        snapshot ("chord-track");
+
+        // 끌어서 옮기기
+        dragPath (arr.pointer(), arr.chordLanePointFor (4.5), arr.chordLanePointFor (12.5), K::touch);
+        pump (30);
+        auto events = session.chordEvents();
+        check (events.size() == 3 && std::abs (events[2].beat - 12.0) < 1.0e-6 && session.chordName (events[2].chord) == "Am7"
+                   && session.chordName (events[1].chord) == "F",
+               "dragging a chord moves it along the bars");
+        main->perform (Action::undo);
+
+        // 코드를 톡 = 바꾸기 시트 (지우기 단추가 있다)
+        tap (arr.pointer(), arr.chordLanePointFor (0.5), K::touch);
+        pump (120);
+        sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        page = sheet != nullptr ? dynamic_cast<ChordPage*> (sheet->content()) : nullptr;
+        if (check (page != nullptr && page->removeButton().isVisible() && page->chord() == *chords::parse ("C"), "tapping a chord opens it for changes"))
+        {
+            page->removeButton().triggerClick();
+            pump (400);
+            check (main->overlay() == nullptr && session.chordEvents().size() == 2 && session.chordIndexAt (0.5) == -1, "and it can be deleted there");
+            main->perform (Action::undo);
+        }
+
+        // 길게 누르면 코드 트랙 메뉴
+        const auto menus = arr.menusRequestedForTest();
+        arr.pointer().down (0, ev (arr.chordLanePointFor (8.5), K::mouse, 1, juce::ModifierKeys (juce::ModifierKeys::popupMenuClickModifier)));
+        arr.pointer().up (0, ev (arr.chordLanePointFor (8.5), K::mouse, 1, juce::ModifierKeys (juce::ModifierKeys::popupMenuClickModifier)));
+        pump (60);
+        check (arr.menusRequestedForTest() == menus + 1, "a long press on the lane opens the chord track menu");
+        ui::dismissAllMenus();
+        pump (60);
+
+        session.clearChords (0.0, 1.0e9);
+        session.setChordTrackShown (false);
+        pump (60);
+        check (! arr.chordLaneVisible() && std::abs (arr.trackTopForTest (0) - top) < 0.5f, "hiding the chord track gives the space back");
+    }
+
+    //==========================================================================
+    // MIDI 배우기: 설정 → MIDI 컨트롤러 → 배우기 시작 → 위쪽 띠 → 화면의 페이더를 움직이고 CC → 이어짐 → 끝
+    {
+        session.clearMidiMappings();
+        main->showSettingsMenu();
+        pump (250);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        if (check (sheet != nullptr, "(settings open)"))
+        {
+            sheet->push ("MIDI", std::make_unique<MidiAssignmentsPage> (session, [sheet] { sheet->close(); }));
+            pump (120);
+            auto* page = dynamic_cast<MidiAssignmentsPage*> (sheet->content());
+            check (page != nullptr && page->rowsForTest() == 0, "the assignments page lists none yet");
+            if (page != nullptr)
+                page->learnButton().triggerClick();
+            pump (450);
+        }
+        check (session.midiLearnActive() && main->overlay() == nullptr && main->midiLearnBanner().isVisible(),
+               "learn closes the settings and shows a banner while the rest of the screen stays usable");
+        auto* first = session.tracks()[0];
+        const auto before = first->getVolumePlugin()->volParam->getCurrentNormalisedValue();
+        session.setVolumeDb (*first, -9.0f, true); // 화면의 페이더처럼
+        pump (200);
+        snapshot ("midi-learn-banner");
+        session.handleControllerMessage (juce::MidiMessage::controllerEvent (1, 74, 100));
+        pump (80);
+        check (session.midiMappings().size() == 1 && session.midiMappings()[0].controller == 74 && main->midiLearnBanner().isVisible(),
+               "moving a fader and then a controller assigns it, and learning goes on for the next");
+        main->midiLearnBanner().doneButton().triggerClick();
+        pump (150);
+        check (! session.midiLearnActive() && ! main->midiLearnBanner().isVisible(), "done ends learning");
+        session.handleControllerMessage (juce::MidiMessage::controllerEvent (1, 74, 0));
+        session.handleControllerMessage (juce::MidiMessage::controllerEvent (1, 74, 5));
+        check (std::abs (first->getVolumePlugin()->volParam->getCurrentNormalisedValue() - 5.0f / 127.0f) < 0.01f, "the controller now moves that fader");
+        main->perform (Action::undo); // 손잡이를 돌린 것 (한 단계)
+        main->perform (Action::undo); // 할당
+        check (session.midiMappings().empty(), "undo takes back the turn and then the assignment");
+        main->perform (Action::undo); // 페이더
+        check (std::abs (first->getVolumePlugin()->volParam->getCurrentNormalisedValue() - before) < 0.01f, "(and the fader)");
+    }
+
+    //==========================================================================
+    // 사이드체인: 컴프레서 화면의 머리줄에 "사이드체인" 칩, 고르면 "SC: 트랙"
+    {
+        auto* target = session.tracks()[0];
+        auto* source = session.tracks()[1];
+        if (auto* comp = session.addEffect (*target, te::CompressorPlugin::xmlTypeName))
+        {
+            PluginDetailView view (session, *target, *comp, nullptr);
+            view.setSize (900, 520);
+            pump (40);
+            check (view.sidechainButton().isVisible() && view.sidechainButton().getWidth() >= 90 && view.sidechainButton().getButtonText() == ui::u8 ("사이드체인"),
+                   "a compressor shows a sidechain chip in its header");
+            session.setSidechainSource (*comp, source);
+            pump (400);
+            check (view.sidechainButton().getButtonText() == ui::u8 ("SC: ") + source->getName(), "and it names the source track once chosen");
+            main->perform (Action::undo);
+            main->perform (Action::undo);
+            pump (400);
+            check (session.sidechainSource (*comp) == nullptr, "(undone)");
+        }
+        else
+            check (false, "(a compressor on the first track)");
+    }
+
+    //==========================================================================
+    // 흐름 점검: 사람이 손가락으로 하는 그대로 — + 로 트랙 추가, 헤더·리전·빈 레인·노트·칸·코드를 길게 눌러 메뉴에서 지우기,
+    // 패널·시트를 들어갔다 뒤로 가기로 나오기. 하나하나 되돌리기까지.
+    {
+        auto& area = main->tracksArea();
+        auto& arr = main->arrange();
+        main->showPanel (MainComponent::Panel::editor);
+        pump (150);
+        const auto hold = [&] (PointerInput& in, juce::Point<float> p)
+        {
+            in.down (0, ev (p, K::touch));
+            pump (PointerInput::longPressMs + 120);
+            in.up (0, ev (p, K::touch));
+            pump (60);
+        };
+        const auto menusNow = [&] { return (int) seenMenus.size(); };
+
+        // + 단추: 폴더(묶음)가 아니라 새 트랙 메뉴가 뜨고, 고르면 트랙이 하나 생긴다
+        {
+            const auto before = session.tracks().size();
+            const auto shown = menusNow();
+            area.addButton().triggerClick();
+            pump (80);
+            auto entries = entriesOf (lastMenu());
+            juce::StringArray top;
+            const auto addMenu = lastMenu();
+            for (juce::PopupMenu::MenuItemIterator it (addMenu); it.next();)
+                if (! it.getItem().isSectionHeader && ! it.getItem().isSeparator)
+                    top.add (it.getItem().text);
+            check (menusNow() == shown + 1 && top.size() > 5 && top[0].startsWith ("MIDI") && top[1].startsWith (ui::u8 ("오디오 트랙")) && top[2].startsWith (ui::u8 ("드럼 트랙"))
+                       && top[3].startsWith ("Pulse Band"),
+                   "+ opens the new-track menu: MIDI, audio, drums first, then Pulse Band players right there (" + juce::String (top.size()) + ": " + top.joinIntoString (" | ") + ")");
+            check (pickFromMenu ("MIDI"), "(pick MIDI track)");
+            pump (300);
+            check (session.tracks().size() == before + 1 && ! session.isStack (*session.tracks().getLast()), "and it adds one ordinary track, not a folder");
+            main->perform (Action::undo);
+            pump (200);
+            check (session.tracks().size() == before, "undo takes it away");
+        }
+
+        // 트랙 헤더를 길게: 메뉴 → 트랙 삭제 → 되돌리기
+        {
+            auto* t = session.duplicateTrack (*session.tracks()[0]); // 다른 시험이 붙잡은 트랙은 건드리지 않게 복제본으로
+            pump (300);
+            const auto rows = session.visibleTracks();
+            const auto index = rows.indexOf (t);
+            auto* header = index >= 0 ? arr.header (index) : nullptr;
+            if (check (header != nullptr, "(a duplicated track's header)"))
+            {
+                const auto before = session.tracks().size();
+                const auto shown = menusNow();
+                hold (header->pointer(), header->getLocalBounds().toFloat().getCentre().withX (30.0f));
+                check (menusNow() == shown + 1, "holding a track header opens its menu");
+                check (pickFromMenu (ui::u8 ("트랙 삭제")), "the menu has 'delete track'");
+                pump (300);
+                check (session.tracks().size() == before - 1, "and it deletes the track");
+                main->perform (Action::undo);
+                pump (300);
+                check (session.tracks().size() == before, "undo brings it back");
+                if (auto* again = session.tracks().getLast())
+                    session.deleteTrack (*again);
+                pump (300);
+            }
+        }
+
+        // 화면에 보이는 줄 하나 (앞 시험이 위아래로 굴려 두었을 수 있다)
+        int visibleRow = -1;
+        {
+            const auto rows = session.visibleTracks();
+            for (int i = 0; i < rows.size() && visibleRow < 0; ++i)
+                if (! session.isStack (*rows[i]) && ! session.isAudioTrack (*rows[i]) && arr.trackTopForTest (i) > arr.rulerHeightForTest() + 4.0f
+                    && arr.trackTopForTest (i) + 40.0f < (float) arr.getHeight())
+                    visibleRow = i;
+        }
+
+        // 리전을 길게: 메뉴 → 삭제 → 되돌리기
+        if (check (visibleRow >= 0, "(a track row on screen)"))
+        {
+            auto* t = session.visibleTracks()[visibleRow];
+            const auto viewStart = arr.scrollBeats();
+            auto* c = session.createClip (*t, std::ceil (viewStart) + 1.0, 2.0);
+            pump (60);
+            arr.finishMotionForTest();
+            if (check (c != nullptr, "(a region in view)"))
+            {
+                const auto before = t->getClips().size();
+                const auto shown = menusNow();
+                hold (arr.pointer(), arr.pointFor (session.clipStartBeat (*c) + 0.5, visibleRow));
+                check (menusNow() == shown + 1, "holding a region opens its menu");
+                juce::StringArray texts;
+                for (auto& e : entriesOf (lastMenu()))
+                    texts.add (e.text);
+                check (texts.contains (ui::u8 ("삭제")) && texts.contains (ui::u8 ("이름 바꾸기…")), "the region menu offers rename and delete (" + juce::String (texts.size()) + " items)");
+                check (pickFromMenu (ui::u8 ("삭제")), "(pick delete)");
+                pump (100);
+                check (t->getClips().size() == before - 1, "and it deletes the region");
+                main->perform (Action::undo);
+                pump (100);
+                check (t->getClips().size() == before, "undo brings it back");
+                main->perform (Action::undo); // 만든 리전도
+                pump (60);
+            }
+
+            // 빈 레인을 길게 눌렀다 떼면: 트랙 메뉴 → 여기에 새 클립
+            const auto before = t->getClips().size();
+            const auto shown = menusNow();
+            const auto emptyAt = arr.pointFor (0.0, visibleRow).withX ((float) arr.getWidth() - 30.0f); // 화면 오른쪽 끝 (곡이 끝난 뒤)
+            arr.setScrollBeatsForTest (session.songLengthBeats() + 4.0);
+            pump (40);
+            hold (arr.pointer(), emptyAt);
+            juce::StringArray texts;
+            for (auto& e : entriesOf (lastMenu()))
+                texts.add (e.text);
+            if (menusNow() == shown + 1 && texts.contains (ui::u8 ("삭제")))
+                check (false, "(the empty-lane hold landed on a region)");
+            else
+            {
+                check (menusNow() == shown + 1 && pickFromMenu (ui::u8 ("여기에 새 클립")),
+                       "holding an empty lane offers a new region there (" + texts.joinIntoString (" | ") + ")");
+                pump (100);
+                check (t->getClips().size() == before + 1, "and makes one");
+                main->perform (Action::undo);
+                pump (100);
+            }
+        }
+
+        // 피아노 롤의 노트를 길게: 메뉴 → 삭제
+        {
+            auto* t = session.tracks()[1];
+            auto* clip = dynamic_cast<te::MidiClip*> (t->getClips().getFirst());
+            if (check (clip != nullptr && clip->getSequence().getNumNotes() > 0, "(a region with notes in the editor)"))
+            {
+                session.select (t, clip);
+                main->showPanel (MainComponent::Panel::editor);
+                pump (200);
+                auto* n = clip->getSequence().getNotes().getFirst();
+                const auto notes = clip->getSequence().getNumNotes();
+                const auto shown = menusNow();
+                hold (roll.pointer(), roll.pointFor (n->getStartBeat().inBeats() + n->getLengthBeats().inBeats() * 0.4, n->getNoteNumber()));
+                check (menusNow() == shown + 1, "holding a note opens its menu");
+                check (pickFromMenu (ui::u8 ("삭제")) && clip->getSequence().getNumNotes() == notes - 1, "and delete there removes the note");
+                main->perform (Action::undo);
+                check (clip->getSequence().getNumNotes() == notes, "undo puts it back");
+            }
+        }
+
+        // Loop Grid 칸을 길게: 메뉴 → 지우기, 그리고 트랙 화면으로 나오기
+        {
+            area.liveLoopsButton().setToggleState (true, juce::sendNotificationSync);
+            pump (200);
+            auto& ll = area.liveLoops();
+            const auto rows = session.liveLoopTracks();
+            int row = -1;
+            for (int i = 0; i < rows.size() && row < 0; ++i)
+                if (! session.isAudioTrack (*rows[i]))
+                    row = i;
+            if (check (row >= 0, "(an instrument row in the grid)"))
+            {
+                session.createCellLoop (*rows[row], 2, 4.0);
+                pump (60);
+                const auto shown = menusNow();
+                hold (ll.pointer(), ll.cellCentre (row, 2));
+                check (menusNow() == shown + 1 && pickFromMenu (ui::u8 ("지우기")) && session.cellClip (*rows[row], 2) == nullptr,
+                       "holding a loop cell offers delete and it works");
+                main->perform (Action::undo);
+                check (session.cellClip (*rows[row], 2) != nullptr, "undo puts the loop back");
+                main->perform (Action::undo);
+            }
+            area.liveLoopsButton().setToggleState (false, juce::sendNotificationSync);
+            pump (200);
+            check (arr.isVisible() && ! ll.isVisible(), "and the tracks view comes back");
+        }
+
+        // 코드 줄의 코드를 길게: 메뉴 → 지우기
+        {
+            session.setChord (0.0, *chords::parse ("C"));
+            pump (80);
+            const auto shown = menusNow();
+            hold (arr.pointer(), arr.chordLanePointFor (0.5));
+            check (menusNow() == shown + 1 && pickFromMenu (ui::u8 ("지우기")) && session.chordEvents().empty(), "holding a chord offers delete and it works");
+            main->perform (Action::undo);
+            session.clearChords (0.0, 1.0e9);
+            session.setChordTrackShown (false);
+            pump (80);
+        }
+
+        // 믹서 스트립 이름을 길게: 트랙 메뉴 (삭제까지)
+        {
+            main->showPanel (MainComponent::Panel::mixer);
+            pump (300);
+            auto& mixer = main->mixer();
+            auto* strip = mixer.numStrips() > 0 ? mixer.strip (0) : nullptr;
+            if (check (strip != nullptr, "(a mixer strip)"))
+            {
+                const auto shown = menusNow();
+                const auto p = strip->nameArea().getCentre().toFloat();
+                const auto me = [&] (juce::Point<float> at)
+                {
+                    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                             strip, strip, juce::Time::getCurrentTime(), at, juce::Time::getCurrentTime(), 1, false);
+                };
+                strip->mouseDown (me (p));
+                pump (PointerInput::longPressMs + 150);
+                strip->mouseUp (me (p));
+                juce::StringArray texts;
+                for (auto& e : entriesOf (lastMenu()))
+                    texts.add (e.text);
+                check (menusNow() == shown + 1 && texts.contains (ui::u8 ("트랙 삭제")) && texts.contains (ui::u8 ("트랙 복제")),
+                       "holding a mixer strip's name opens the track menu (" + juce::String (menusNow() - shown) + ": " + texts.joinIntoString (" | ") + ")");
+                ui::dismissAllMenus();
+                pump (100);
+            }
+        }
+
+        // 패널·옆 칸: 들어갔다가 뒤로 가기로 하나씩 나오면 처음 화면
+        {
+            while (main->backPressed())
+                pump (250);
+            const auto fullTracks = main->tracksArea().getBounds();
+            for (auto panel : { MainComponent::Panel::editor, MainComponent::Panel::plugins, MainComponent::Panel::mixer, MainComponent::Panel::keyboard })
+            {
+                main->showPanel (panel);
+                pump (300);
+                const auto opened = main->currentPanel() == panel;
+                main->backPressed();
+                pump (350);
+                check (opened && main->currentPanel() == MainComponent::Panel::none && main->tracksArea().getBounds() == fullTracks,
+                       "panel " + juce::String ((int) panel) + " opens and back closes it, leaving the same layout");
+            }
+            for (auto side : { MainComponent::Side::browser, MainComponent::Side::inspector })
+            {
+                main->showSide (side);
+                pump (300);
+                main->backPressed();
+                pump (350);
+                check (main->tracksArea().getBounds() == fullTracks, "side " + juce::String ((int) side) + " opens and back closes it");
+            }
+        }
+
+        // 시트: 설정 → 안쪽 페이지 → 뒤로 → 뒤로 = 닫힘. 코드 고르기·템포 시트도
+        {
+            main->showSettingsMenu();
+            pump (250);
+            if (auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay()))
+            {
+                sheet->push ("MIDI", std::make_unique<MidiAssignmentsPage> (session, [sheet] { sheet->close(); }));
+                pump (150);
+                main->backPressed();
+                pump (250);
+                check (main->overlay() != nullptr && dynamic_cast<MidiAssignmentsPage*> (sheet->content()) == nullptr, "back from an inner settings page returns to settings");
+                main->backPressed();
+                pump (400);
+            }
+            check (main->overlay() == nullptr, "and back again closes settings");
+            for (int which = 0; which < 2; ++which)
+            {
+                if (which == 0)
+                    main->showTempoTrack();
+                else
+                    main->showChordSheet (0.0, -1);
+                pump (250);
+                const auto opened = main->overlay() != nullptr;
+                main->backPressed();
+                pump (400);
+                check (opened && main->overlay() == nullptr && session.chordEvents().empty(),
+                       juce::String (which == 0 ? "tempo" : "chord") + " sheet opens and back closes it without changing anything");
+            }
+        }
+        main->showPanel (MainComponent::Panel::editor);
+        pump (200);
+    }
+
+    //==========================================================================
+    // 자유 버스: 인스펙터 → 버스 센드 시트 → + 새 버스 → 보내기 → 이펙트 열기 (플러그인 화면), 믹서에 버스 스트립, 길게 눌러 지우기
+    {
+        auto* t = session.tracks()[0];
+        session.select (t, nullptr);
+        main->showSide (MainComponent::Side::inspector);
+        pump (250);
+        check (main->inspector().moreSendsButton().isVisible(), "the inspector has a bus sends button");
+        main->inspector().moreSendsButton().triggerClick();
+        pump (250);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        auto* page = sheet != nullptr ? dynamic_cast<BusSendsPage*> (sheet->content()) : nullptr;
+        if (check (page != nullptr && page->rowCount() >= 2, "it opens the sends sheet with reverb and delay"))
+        {
+            const auto rowsBefore = page->rowCount();
+            const auto busesBefore = session.buses().size();
+            page->addButton().triggerClick();
+            pump (350);
+            check (page->rowCount() == rowsBefore + 1 && session.buses().size() == busesBefore + 1, "+ new bus adds a row");
+            const auto row = page->rowCount() - 1;
+            const auto made = page->busOfRow (row);
+            page->sendSlider (row).setValue (40.0, juce::sendNotificationSync);
+            check (std::abs (session.busSend (*t, made) - 0.4f) < 0.01f, "the slider sends the track to it");
+            snapshot ("bus-sends");
+            page->openButton (row).triggerClick();
+            pump (450);
+            check (main->overlay() == nullptr && main->currentPanel() == MainComponent::Panel::plugins && session.selectedTrack() == session.bus (made),
+                   "its effects button opens the bus in the plug-ins area");
+            main->showPanel (MainComponent::Panel::mixer);
+            pump (300);
+            auto& mixer = main->mixer();
+            ChannelStrip* strip = nullptr;
+            for (int i = 0; i < mixer.numBusStrips(); ++i)
+                if (mixer.busStrip (i)->track() == session.bus (made))
+                    strip = mixer.busStrip (i);
+            if (check (strip != nullptr, "the mixer shows the new bus strip"))
+            {
+                snapshot ("mixer-buses");
+                const auto shown = (int) seenMenus.size();
+                const auto p = strip->nameArea().getCentre().toFloat();
+                const auto me = [&] (juce::Point<float> at)
+                {
+                    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                             strip, strip, juce::Time::getCurrentTime(), at, juce::Time::getCurrentTime(), 1, false);
+                };
+                strip->mouseDown (me (p));
+                pump (PointerInput::longPressMs + 150);
+                strip->mouseUp (me (p));
+                check ((int) seenMenus.size() == shown + 1 && pickFromMenu (ui::u8 ("버스 지우기")) && session.bus (made) == nullptr
+                           && session.busSend (*t, made) == 0.0f,
+                       "holding the bus strip offers delete, which removes the bus and its sends");
+                main->perform (Action::undo);
+                pump (300);
+                check (session.bus (made) != nullptr, "undo brings it back");
+                session.deleteBus (made);
+                pump (300);
+            }
+        }
+        main->showPanel (MainComponent::Panel::editor);
+        main->showSide (MainComponent::Side::none);
+        pump (250);
+    }
+
+    //==========================================================================
+    // 손가락 자리 (TouchMargin): 작은 M 단추 바로 왼쪽을 눌러도 M 이 눌리고, 옆의 진짜 부품(볼륨)은 가로채지 않는다
+    {
+        main->setSize (1280, 800);
+        main->showSide (MainComponent::Side::none);
+        main->showPanel (MainComponent::Panel::editor);
+        main->tracksArea().setLiveLoopsShown (false); // 트랙 화면으로 (Loop Grid 가 열려 있으면 트랙 머리가 숨는다)
+        main->arrange().setHeadersFolded (false);
+        main->arrange().scrollToTrackForTest (0);
+        main->arrange().finishMotionForTest();
+        pump (500); // 1/3초마다 붙는다
+        auto* header = main->arrange().header (0);
+        auto* track = session.visibleTracks()[0];
+        juce::String why;
+        for (juce::Component* c = header != nullptr ? (juce::Component*) &header->muteButton() : nullptr; c != nullptr; c = c->getParentComponent())
+            if (! c->isVisible())
+                why << juce::String (typeid (*c).name()).fromLastOccurrenceOf ("pd", false, false) << " hidden; ";
+        if (check (header != nullptr && track != nullptr && why.isEmpty() && header->muteButton().getWidth() > 0,
+                   "(a track header with M on screen " + why + ")"))
+        {
+            auto& mute = header->muteButton();
+            const auto left = header->getLocalPoint (&mute, juce::Point<int> (-5, mute.getHeight() / 2));
+            auto* hit = header->getComponentAt (left);
+            auto* margin = dynamic_cast<ui::TouchMargin*> (hit);
+            check (margin != nullptr && margin->target() == &mute, "5px left of M lands on M's finger margin");
+            const auto touchArea = ui::TouchMargin::touchBoundsOf (mute);
+            check (touchArea.getWidth() >= 44 && touchArea.getHeight() >= 40,
+                   "M's touch area is finger sized (" + juce::String (touchArea.getWidth()) + "x" + juce::String (touchArea.getHeight()) + " for a "
+                       + juce::String (mute.getWidth()) + "x" + juce::String (mute.getHeight()) + " button)");
+            if (margin != nullptr)
+            {
+                const auto wasMuted = track->isMuted (false);
+                const auto p = margin->getLocalPoint (header, left).toFloat();
+                const auto& src = juce::Desktop::getInstance().getMainMouseSource();
+                const auto now = juce::Time::getCurrentTime();
+                const juce::MouseEvent down (src, p, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, margin, margin, now, p, now, 1, false);
+                const juce::MouseEvent up (src, p, juce::ModifierKeys(), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, margin, margin, now, p, now, 1, false);
+                margin->mouseDown (down);
+                margin->mouseUp (up);
+                pump (100);
+                check (track->isMuted (false) != wasMuted, "a tap on the margin toggles M");
+                session.setMute (*track, wasMuted);
+            }
+            // 볼륨 슬라이더 위는 볼륨 (M 의 손가락 자리가 덮어도)
+            auto& volume = header->volumeSlider();
+            if (volume.isVisible() && volume.getWidth() > 0)
+            {
+                const auto onVolume = header->getLocalPoint (&volume, juce::Point<int> (volume.getWidth() / 2, volume.getHeight() / 2));
+                check (header->getComponentAt (onVolume) == &volume, "touching the volume slider still gets the slider");
+            }
+        }
+    }
+
+    //==========================================================================
+    // Pulse Band: + → Band Drums 를 고르면 드럼 트랙과 연주한 리전이 생기고 설정 시트가 열린다.
+    // 스타일 · 복잡도 · 필인 · 다르게 연주가 리전을 바로 바꾸고, 리전 메뉴에서 다시 열린다
+    {
+        main->showPanel (MainComponent::Panel::editor);
+        pump (200);
+        auto& area = main->tracksArea();
+        const auto tracksBefore = session.tracks().size();
+        const auto shown = (int) seenMenus.size();
+        area.addButton().triggerClick();
+        pump (80);
+        bool pickedDrummer = false;
+        if ((int) seenMenus.size() == shown + 1)
+        {
+            auto menu = lastMenu();
+            ui::dismissAllMenus();
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next() && ! pickedDrummer;)
+                if (it.getItem().text.startsWith (ui::u8 ("Pulse Band 드러머")) && it.getItem().action != nullptr)
+                {
+                    it.getItem().action();
+                    pickedDrummer = true;
+                }
+        }
+        check (pickedDrummer, "the + menu has the Pulse Band drummer right at the top level");
+        pump (700);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        auto* page = sheet != nullptr ? dynamic_cast<SessionPlayerPage*> (sheet->content()) : nullptr;
+        te::MidiClip* clip = nullptr;
+        if (session.tracks().size() == tracksBefore + 1)
+            for (auto* c : session.tracks().getLast()->getClips())
+                if (session.isSessionPlayer (*c))
+                    clip = dynamic_cast<te::MidiClip*> (c);
+        if (check (page != nullptr && clip != nullptr && clip->getSequence().getNumNotes() > 20,
+                   "it adds a drum track with a played region and opens the player sheet"))
+        {
+            snapshot ("session-player");
+            const auto notes = [&] { return clip->getSequence().getNumNotes(); };
+            const auto simpleCount = [&] { page->complexitySlider().setValue (0.1, juce::sendNotificationSync); return notes(); }();
+            page->complexitySlider().setValue (0.95, juce::sendNotificationSync);
+            check (notes() > simpleCount, "the complexity slider plays more notes (" + juce::String (simpleCount) + " → " + juce::String (notes()) + ")");
+            page->styleControl().setSelected (4, juce::sendNotification);
+            pump (100);
+            check (session.playerSettings (*clip)->style == 4 && clip->getName().contains ("House"), "picking a style replays it in that style");
+            const auto before = session.playerSettings (*clip)->seed;
+            page->againButton().triggerClick();
+            pump (100);
+            check (session.playerSettings (*clip)->seed != before, "play differently changes the take");
+            page->fillsToggle().triggerClick();
+            pump (100);
+            check (! session.playerSettings (*clip)->fills, "the fills switch turns fills off");
+            main->perform (Action::undo);
+            pump (500);
+            check (session.playerSettings (*clip)->fills && page->fillsToggle().getToggleState(), "undo turns them back on and the sheet follows");
+            main->backPressed();
+            pump (400);
+
+            // 리전을 길게 누른 메뉴에서 다시 연다
+            const auto menus = (int) seenMenus.size();
+            auto& arrange = main->arrange();
+            const auto row = session.visibleTracks().indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
+            arrange.setScrollBeatsForTest (juce::jmax (0.0, session.clipStartBeat (*clip) - 1.0));
+            arrange.scrollToTrackForTest (row);
+            pump (100);
+            arrange.finishMotionForTest();
+            {
+                const auto p = arrange.pointFor (session.clipStartBeat (*clip) + 1.5, row);
+                arrange.pointer().down (0, ev (p, K::touch));
+                pump (PointerInput::longPressMs + 120);
+                arrange.pointer().up (0, ev (p, K::touch));
+                pump (100);
+            }
+            check ((int) seenMenus.size() == menus + 1 && pickFromMenu (ui::u8 ("플레이어 설정")), "the region menu has player settings");
+            pump (300);
+            sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+            check (sheet != nullptr && dynamic_cast<SessionPlayerPage*> (sheet->content()) != nullptr, "which opens the sheet again");
+            main->backPressed();
+            pump (400);
+
+            // 리전을 늘리면 이어서 연주한다
+            const auto len = session.clipLengthBeats (*clip);
+            const auto beforeNotes = notes();
+            session.resizeClip (*clip, len + 8.0);
+            check (notes() > beforeNotes, "lengthening the region plays on into the new bars");
+        }
+        while (session.tracks().size() > tracksBefore)
+            session.deleteTrack (*session.tracks().getLast());
+        pump (300);
+    }
+
+    //==========================================================================
+    // 오디오 리전 편집기 + Flex: 오디오 리전을 고르면 에디터가 파형으로 바뀌고, Flex 를 켜고 트랜지언트를 끌면 옮겨진다
+    {
+        const auto wav = folder.getChildFile ("ui-clicks.wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (1, 44100 * 4);
+            b.clear();
+            for (int k = 1; k < 8; ++k)
+                for (int i = 0; i < 441; ++i)
+                    b.setSample (0, k * 22050 + i, 0.8f * std::sin (juce::MathConstants<float>::twoPi * 1000.0f * (float) i / 44100.0f));
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::FileInputStream in (wav);
+        auto* clip = session.importAudio (in, "ui-clicks.wav", 0.0, nullptr);
+        if (check (clip != nullptr, "(an audio region of clicks)"))
+        {
+            session.setClipFollowsTempo (*clip, false);
+            session.select (dynamic_cast<te::AudioTrack*> (clip->getTrack()), clip);
+            main->showPanel (MainComponent::Panel::editor);
+            pump (300);
+            auto& ep = main->editorPanel();
+            auto& ae = ep.audioEditor();
+            check (ep.audioMode() && ae.isVisible() && ! main->pianoRoll().isVisible() && ae.clip() == clip,
+                   "selecting an audio region turns the editor into its waveform");
+            snapshot ("audio-editor");
+            ae.flexButton().triggerClick();
+            pump (60);
+            check (session.clipFlexOn (*clip), "the TimeBend button turns flex on");
+            const auto from = ae.transientPoint (2); // 1.5초의 딸깍
+            const auto to = from.translated (60.0f, 0.0f);
+            dragPath (ae.pointer(), from, to, K::touch);
+            pump (60);
+            const auto markers = session.flexMarkers (*clip);
+            check (markers.size() == 3 && std::abs (markers[1].sourceSeconds - 1.5) < 0.02 && markers[1].warpSeconds > 1.6,
+                   "dragging a transient makes a marker and moves it ("
+                       + (markers.size() == 3 ? juce::String (markers[1].sourceSeconds, 2) + " -> " + juce::String (markers[1].warpSeconds, 2) : juce::String ((int) markers.size())) + ")");
+            snapshot ("audio-editor-flex");
+            main->perform (Action::undo);
+            check (session.flexMarkers (*clip).size() == 2, "one undo takes the drag and the new marker back");
+            tap (ae.pointer(), ae.transientPoint (4).translated (5.0f, 0.0f), K::touch);
+            check (session.flexMarkers (*clip).size() == 3 && std::abs (session.flexMarkers (*clip)[1].warpSeconds - 2.5) < 0.02,
+                   "tapping near a transient puts a marker right on it");
+            const auto shown = (int) seenMenus.size();
+            const auto handle = ae.markerHandle (1);
+            ae.pointer().down (0, ev (handle, K::touch));
+            pump (PointerInput::longPressMs + 120);
+            ae.pointer().up (0, ev (handle, K::touch));
+            check ((int) seenMenus.size() == shown + 1 && pickFromMenu (ui::u8 ("마커 지우기")) && session.flexMarkers (*clip).size() == 2,
+                   "holding a marker offers delete");
+            session.deleteClip (*clip);
+            pump (200);
+            check (! ep.audioMode(), "and the editor goes back to the piano roll");
+        }
+    }
+
+    // Stem Separator: 오디오 리전을 길게 → "Stem Separator" → 시트에서 셋만 골라 나누기 → 리전 위 진행 · 아래 띠 → 끝나면 새 트랙 셋
+    if (stems::findModelFile().existsAsFile())
+    {
+        const auto wav = folder.getChildFile ("ui-song.wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (2).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (2, 44100 * 6);
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                const auto t = (float) i / 44100.0f, beat = std::fmod (t, 0.5f);
+                const auto v = 0.5f * std::sin (juce::MathConstants<float>::twoPi * 55.0f * t) * 0.5f
+                               + 0.6f * std::sin (juce::MathConstants<float>::twoPi * 60.0f * beat) * std::exp (-beat / 0.08f);
+                b.setSample (0, i, v);
+                b.setSample (1, i, v);
+            }
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::FileInputStream in (wav);
+        auto* clip = session.importAudio (in, "ui-song.wav", 0.0, nullptr);
+        if (check (clip != nullptr, "(an audio region to split)"))
+        {
+            clip->setName ("Song");
+            main->showPanel (MainComponent::Panel::editor);
+            pump (200);
+            auto& arrange = main->arrange();
+            const auto row = session.visibleTracks().indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
+            arrange.setScrollBeatsForTest (0.0);
+            arrange.scrollToTrackForTest (row);
+            pump (100);
+            arrange.finishMotionForTest();
+            const auto menus = (int) seenMenus.size();
+            const auto p = arrange.pointFor (session.clipStartBeat (*clip) + 1.0, row);
+            arrange.pointer().down (0, ev (p, K::touch));
+            pump (PointerInput::longPressMs + 120);
+            arrange.pointer().up (0, ev (p, K::touch));
+            pump (100);
+            check ((int) seenMenus.size() == menus + 1 && pickFromMenu ("Stem Separator"), "the audio region menu has Stem Separator");
+            pump (300);
+            auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+            auto* page = sheet != nullptr ? dynamic_cast<StemSplitPage*> (sheet->content()) : nullptr;
+            if (check (page != nullptr && page->splitButton().isEnabled(), "it opens the stem sheet with all four picked"))
+            {
+                snapshot ("stem-splitter");
+                page->toggle (3).triggerClick(); // 나머지는 빼고
+                pump (50);
+                check (page->splitButton().getButtonText().contains ("3"), "unpicking one says it will make three");
+                const auto before = session.tracks().size();
+                page->splitButton().triggerClick();
+                pump (400);
+                check (main->overlay() == nullptr && session.stemSplitProgress() >= 0.0f, "split closes the sheet and starts in the background");
+                bool barShown = false;
+                for (int i = 0; i < 1200 && session.stemSplitProgress() >= 0.0f; ++i)
+                {
+                    pump (100);
+                    barShown = barShown || main->stemProgressBar().isVisible();
+                    if (i == 10)
+                        snapshot ("stem-splitting");
+                }
+                pump (1300); // 세션이 1초마다 끝났는지 본다
+                check (barShown && ! main->stemProgressBar().isVisible(), "a progress strip shows while it works and goes away after");
+                check (session.tracks().size() == before + 3 && clip->isMuted(), "three stem tracks appear and the original is muted");
+                snapshot ("stem-split-done");
+                const auto undoList = session.undoManager().getUndoDescriptions().joinIntoString (" | ").substring (0, 200);
+                juce::String topKinds;
+                {
+                    juce::Array<const juce::UndoableAction*> acts;
+                    session.undoManager().getActionsInCurrentTransaction (acts);
+                    std::map<std::string, int> kinds;
+                    for (auto* a : acts)
+                        ++kinds[typeid (*a).name()];
+                    for (auto& [k, n] : kinds)
+                        topKinds << k << " x" << n << " ";
+                }
+                main->perform (Action::undo);
+                pump (200);
+                check (session.tracks().size() == before && ! clip->isMuted(), "one undo takes them away (" + juce::String (session.tracks().size() - before)
+                                                                                      + " extra tracks, muted " + juce::String ((int) clip->isMuted()) + ", undo: "
+                                                                                      + session.undoManager().getUndoDescription() + "; top: " + topKinds + "; before: " + undoList + ")");
+            }
+            session.deleteClip (*clip);
+            pump (200);
+        }
+    }
+
+    // 트랙 추가: 누르자마자 "추가하는 중" 줄이 먼저 보이고, 곧이어 실제 트랙이 생긴다
+    {
+        auto& arr = main->arrange();
+        const auto before = session.tracks().size();
+        arr.addTrackSoon ("Keys", [&session] { session.addInstrumentTrack (InstrumentPreset::keys); });
+        check (arr.isAddingTrack() && session.tracks().size() == before, "adding a track shows a placeholder row first");
+        arr.addTrackSoon ("Keys", [&session] { session.addInstrumentTrack (InstrumentPreset::keys); }); // 연타는 무시
+        {
+            // 여기서는 기다리지 않고 바로 찍는다 (기다리면 그 사이에 트랙이 생긴다)
+            const auto image = main->createComponentSnapshot (main->getLocalBounds(), true, 1.0f);
+            juce::FileOutputStream out (outDir.getChildFile ("track-adding.png"));
+            out.setPosition (0);
+            out.truncate();
+            juce::PNGImageFormat().writeImageToStream (image, out);
+        }
+        pump (200);
+        check (! arr.isAddingTrack() && session.tracks().size() == before + 1, "the track is added right after (double taps add one)");
+    }
+
+    // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)
+    {
+        juce::StringArray dead;
+        for (auto& seen : seenMenus)
+            for (auto& e : entriesOf (seen.menu))
+                if (! e.custom && ((e.enabled && e.action == nullptr && ! e.hasSub) || e.text.trim().isEmpty()))
+                    dead.addIfNotAlreadyThere (e.text.isEmpty() ? juce::String ("(no text)") : e.text);
+        check (dead.isEmpty(), "every item in the " + juce::String ((int) seenMenus.size()) + " menus shown does something ("
+                                   + dead.joinIntoString (" | ") + ")");
+        ui::MenuSpy::onShow = nullptr;
+    }
+
     main.reset();
     folder.deleteRecursively();
+    std::cout << perf::Log::get().report() << std::endl;
     return check.finish ("UITEST");
 }
 

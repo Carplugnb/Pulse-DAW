@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../engine/PerfLog.h"
 #include "PluginDetailView.h"
 
 namespace pd
@@ -23,13 +24,12 @@ public:
             source_ = (ext->desc.pluginFormatName == bridge::formatName ? juce::String::fromUTF8 ("VST3 브리지") : ext->desc.pluginFormatName)
                       + juce::String::fromUTF8 (" · ") + ext->desc.manufacturerName;
 
-        if (! session_.programNames (p).isEmpty())
-        {
-            addAndMakeVisible (program_);
-            program_.onClick = [this] { showProgramMenu(); };
-            updateProgramText();
-            startTimerHz (2);
-        }
+        // 프리셋 버튼은 늘 둔다 (저장·가져오기·내보내기·자체 프로그램)
+        hasPrograms_ = ! session_.programNames (p).isEmpty();
+        addAndMakeVisible (program_);
+        program_.onClick = [this] { showProgramMenu(); };
+        updateProgramText();
+        startTimerHz (2);
 
         if (hasNativeEditor (p))
         {
@@ -57,15 +57,24 @@ public:
         }
         left_.onClick = [this] { if (auto* pl = plugin()) session_.movePlugin (*pl, -1); if (onChanged) onChanged(); };
         right_.onClick = [this] { if (auto* pl = plugin()) session_.movePlugin (*pl, 1); if (onChanged) onChanged(); };
+        remove_.setIconColour (theme::red.withAlpha (0.85f));
         remove_.onClick = [this] { if (auto* pl = plugin()) session_.removePlugin (*pl); if (onChanged) onChanged(); };
 
         addAndMakeVisible (edit_);
         edit_.onClick = [this] { if (onOpenEditor) onOpenEditor (pluginId_); };
+
+        // 바꾸기 · 옮기기 · 빼기를 한곳에 (길게 누르지 않아도 보이게)
+        addAndMakeVisible (more_);
+        more_.setTitle (instrument_ ? juce::String::fromUTF8 ("악기 메뉴 - 바꾸기") : juce::String::fromUTF8 ("이펙트 메뉴 - 바꾸기 · 옮기기 · 빼기"));
+        more_.onClick = [this] { haptics::tick(); showTileMenu(); };
     }
 
     std::function<void()> onChanged;
+    /** 바꾸기: 이펙트는 같은 자리에 다른 이펙트, 악기는 브라우저의 악기 목록 */
+    std::function<void (te::EditItemID)> onReplace;
     std::function<void (te::EditItemID)> onOpenEditor, onOpenNativeEditor;
     juce::Button& programButton() { return program_; }
+    juce::Button& moreButton() { return more_; }
     juce::Button& nativeButton() { return native_; }
     te::EditItemID pluginId() const { return pluginId_; }
 
@@ -96,7 +105,7 @@ public:
 
         g.setColour (enabled ? theme::text : theme::textDim);
         g.setFont (theme::font (14.0f, true));
-        g.drawFittedText (name_, card.toNearestInt().withHeight ((int) headerHeight).reduced (10, 0).withTrimmedRight (40),
+        g.drawFittedText (name_, card.toNearestInt().withHeight ((int) headerHeight).reduced (10, 0).withTrimmedRight (82),
                           juce::Justification::centredLeft, 1, 0.7f);
         g.setColour (theme::textDim);
         g.setFont (theme::small (10.5f));
@@ -109,6 +118,7 @@ public:
     {
         auto card = getLocalBounds().reduced (2).withTrimmedRight (5).withTrimmedBottom (5);
         power_.setBounds (card.getRight() - 42, card.getY() + 4, 38, (int) headerHeight - 6);
+        more_.setBounds (power_.getX() - 40, card.getY() + 4, 38, (int) headerHeight - 6);
 
         auto body = card.withTrimmedTop ((int) headerHeight + 20).reduced (8, 4);
         auto footer = body.removeFromBottom (40);
@@ -118,29 +128,43 @@ public:
             footer.removeFromRight (4);
             native_.setBounds (footer.removeFromRight (52));
         }
-        if (program_.isVisible())
-        {
-            auto row = body.removeFromBottom (38);
-            body.removeFromBottom (4);
-            program_.setBounds (row);
-        }
         if (! instrument_)
         {
             left_.setBounds (footer.removeFromLeft (36));
             footer.removeFromLeft (3);
             right_.setBounds (footer.removeFromLeft (36));
-            footer.removeFromLeft (3);
+            // 빼기는 옮기기와 떼어 둔다 (잘못 누르지 않게). 눌러도 알림의 "되돌리기"로 바로 살린다
+            footer.removeFromLeft (juce::jmin (14, juce::jmax (3, footer.getWidth() - 36 - 64)));
             remove_.setBounds (footer.removeFromLeft (36));
         }
+        // 자체 프로그램이 있으면 이름을 보이는 넓은 줄, 없으면 아래 줄 빈자리에 작은 "프리셋" 버튼 (노브 자리를 줄이지 않게)
+        if (hasPrograms_ || footer.getWidth() < 64)
+        {
+            auto row = body.removeFromBottom (38);
+            body.removeFromBottom (4);
+            program_.setBounds (row);
+        }
+        else
+        {
+            footer.removeFromRight (4);
+            footer.removeFromLeft (4);
+            program_.setBounds (footer.removeFromRight (juce::jmin (96, footer.getWidth())));
+        }
 
-        const auto columns = 2;
-        const auto rows = (knobs_.size() + columns - 1) / columns;
+        // 낮은 칸에서는 노브가 점처럼 줄어들었다: 한 칸이 64px 아래로 줄면 옆으로 칸을 늘리고, 그래도 모자라면 앞쪽 노브만
+        constexpr int minCell = 64;
+        const auto maxRows = juce::jmax (1, body.getHeight() / minCell);
+        const auto columns = juce::jlimit (2, 3, (knobs_.size() + maxRows - 1) / maxRows);
+        const auto shown = juce::jmin (knobs_.size(), maxRows * columns);
+        for (int i = 0; i < knobs_.size(); ++i)
+            knobs_[i]->setVisible (i < shown);
+        const auto rows = (shown + columns - 1) / columns;
         if (rows == 0)
             return;
 
         const auto cellW = body.getWidth() / columns;
         const auto cellH = juce::jmin (96, body.getHeight() / rows);
-        for (int i = 0; i < knobs_.size(); ++i)
+        for (int i = 0; i < shown; ++i)
             knobs_[i]->setBounds (body.getX() + (i % columns) * cellW, body.getY() + (i / columns) * cellH, cellW, cellH);
     }
 
@@ -167,11 +191,106 @@ private:
                 if (auto* pl = plugin())
                     session_.setProgram (*pl, i);
                 updateProgramText();
+            }, [safe = juce::Component::SafePointer<juce::Component> (this), this] { if (safe != nullptr) updateProgramText(); });
+    }
+
+    // 타일(머리·빈 곳)을 길게 누르면 메뉴(빼기 등), 길게 누른 채 옆으로 끌면 순서 바꾸기. 마우스는 바로 끌어도 된다.
+    void showTileMenu()
+    {
+        juce::PopupMenu m;
+        m.addItem (juce::String::fromUTF8 ("열기"), [this] { if (onOpenEditor) onOpenEditor (pluginId_); });
+        m.addItem (power_.getToggleState() ? juce::String::fromUTF8 ("끄기 (바이패스)") : juce::String::fromUTF8 ("켜기"), [this] { power_.triggerClick(); });
+        if (! instrument_)
+        {
+            m.addItem (juce::String::fromUTF8 ("다른 이펙트로 바꾸기 (같은 자리에)"), [this, id = pluginId_]
+            {
+                if (onReplace)
+                    onReplace (id);
             });
+            m.addItem (juce::String::fromUTF8 ("왼쪽으로 옮기기"), [this] { left_.triggerClick(); });
+            m.addItem (juce::String::fromUTF8 ("오른쪽으로 옮기기"), [this] { right_.triggerClick(); });
+            m.addSeparator();
+            m.addItem (juce::String::fromUTF8 ("빼기"), [this] { remove_.triggerClick(); });
+        }
+        else if (onReplace)
+            m.addItem (juce::String::fromUTF8 ("다른 악기로 바꾸기"), [this, id = pluginId_] { onReplace (id); });
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (44));
+    }
+
+    void setLifted (bool on)
+    {
+        lifted_ = on;
+        setAlpha (on ? 0.75f : 1.0f);
+        if (! on)
+            setTransform ({});
+        // 든 동안에는 옆으로 밀어도 목록이 스크롤되지 않게
+        if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+            vp->setScrollOnDragMode (on ? juce::Viewport::ScrollOnDragMode::never : juce::Viewport::ScrollOnDragMode::nonHover);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        holdFired_ = movedWhileLifted_ = false;
+        if (e.mods.isPopupMenu())
+        {
+            holdFired_ = true;
+            showTileMenu();
+            return;
+        }
+        hold_.onFire = [this]
+        {
+            holdFired_ = true;
+            haptics::heavy();
+            setLifted (true);
+        };
+        hold_.startTimer (450);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const auto dx = e.getDistanceFromDragStartX();
+        if (! lifted_)
+        {
+            if (std::abs (dx) > 8 || std::abs (e.getDistanceFromDragStartY()) > 8)
+            {
+                hold_.stopTimer();
+                // 마우스는 길게 누르지 않아도 바로 든다 (손가락은 스크롤과 구분하려고 길게 눌러야 한다)
+                if (! e.source.isTouch() && ! instrument_ && std::abs (dx) > 8)
+                    setLifted (true);
+            }
+            if (! lifted_)
+                return;
+        }
+        if (instrument_)
+            return;
+        movedWhileLifted_ = movedWhileLifted_ || std::abs (dx) > 10;
+        setTransform (juce::AffineTransform::translation ((float) dx, 0.0f));
+        toFront (false);
     }
 
     void mouseUp (const juce::MouseEvent& e) override
     {
+        hold_.stopTimer();
+        if (lifted_)
+        {
+            const auto steps = instrument_ ? 0 : juce::roundToInt ((float) e.getDistanceFromDragStartX() / (float) juce::jmax (1, getWidth()));
+            const auto wasMoved = movedWhileLifted_;
+            setLifted (false);
+            if (steps != 0)
+            {
+                haptics::click();
+                if (auto* pl = plugin())
+                    for (int i = 0; i < std::abs (steps); ++i)
+                        session_.movePlugin (*pl, steps > 0 ? 1 : -1);
+                if (onChanged)
+                    onChanged();
+            }
+            else if (! wasMoved && holdFired_)
+                showTileMenu(); // 길게 누르고 그대로 뗐다
+            return;
+        }
+        if (holdFired_)
+            return;
         // 타일 머리(이름)를 톡 누르면 플러그인 화면을 연다 (Logic과 같음)
         if (e.mouseWasClicked() && e.getPosition().y < (int) headerHeight + 6 && onOpenNativeEditor != nullptr && onOpenEditor != nullptr)
         {
@@ -186,21 +305,59 @@ private:
     const te::EditItemID trackId_, pluginId_;
     const bool instrument_;
     juce::String name_, source_;
+    struct HoldTimer : juce::Timer
+    {
+        std::function<void()> onFire;
+        void timerCallback() override { stopTimer(); if (onFire) onFire(); }
+    } hold_;
+    bool lifted_ = false, holdFired_ = false, movedWhileLifted_ = false;
+public:
+    bool lifted() const { return lifted_; }
+    /** 시험용: 길게 누른 것처럼 */
+    void fireHoldForTesting() { hold_.stopTimer(); if (hold_.onFire) hold_.onFire(); }
+private:
     juce::OwnedArray<ParamKnob> knobs_;
     IconButton power_ { "Bypass", icons::Kind::power, true };
+    IconButton more_ { "More", icons::Kind::more };
     IconButton left_ { "Move left", icons::Kind::left }, right_ { "Move right", icons::Kind::right },
                remove_ { "Remove", icons::Kind::close };
     juce::TextButton edit_ { juce::String::fromUTF8 ("편집") };
     juce::TextButton native_ { juce::String::fromUTF8 ("화면") };
     juce::TextButton program_;
+    bool hasPrograms_ = false;
 };
 
 /** Plug-ins 영역: 선택한 트랙의 악기 + 이펙트 타일을 가로로 늘어놓고, 끝에 '이펙트 추가'.
     타일에서 플러그인을 열면 이 영역 안에 그 플러그인 화면이 붙어서 뜬다 (Logic for iPad처럼).
     위의 트랙·재생은 그대로 쓸 수 있고, 크게 보기를 누르면 아래 영역이 커진다. */
-class PluginsArea : public juce::Component, private Session::Listener, private juce::Timer
+class PluginsArea : public juce::Component, public juce::DragAndDropTarget, private Session::Listener, private juce::Timer
 {
 public:
+    /** 플러그인 자리는 그대로인데 속(인스턴스 · 노브)이 바뀌었을 때 (브리지 플러그인이 뒤에서 다 떴을 때) */
+    void refreshTiles() { rebuild(); }
+    // 브라우저의 이펙트·악기 줄을 여기에 놓으면 고른 트랙에 들어간다
+    std::function<void (const juce::var&)> onRowDropped;
+    bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("pulse-row:"); }
+    void itemDragEnter (const SourceDetails&) override { dropHover_ = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override { dropHover_ = false; repaint(); }
+    void itemDropped (const SourceDetails& d) override
+    {
+        dropHover_ = false;
+        repaint();
+        if (onRowDropped)
+            onRowDropped (d.description);
+    }
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (dropHover_)
+        {
+            g.setColour (theme::primary.withAlpha (0.12f));
+            g.fillRect (getLocalBounds());
+            g.setColour (theme::primary);
+            g.drawRect (getLocalBounds(), 2);
+        }
+    }
+    bool dropHover_ = false;
     explicit PluginsArea (Session& s) : session_ (s)
     {
         setOpaque (true);
@@ -223,35 +380,113 @@ public:
 
     /** 플러그인 화면을 열거나 닫았을 때 (MainComponent가 아래 영역 크기·화면 그리기 방식을 맞춘다). */
     std::function<void (bool opened)> onDetailChanged;
+    /** '+ 이펙트' 메뉴의 '쓰임새·이름으로 찾기' (브라우저 이펙트 탭을 연다). */
+    std::function<void()> onBrowseEffects;
     /** 자체 화면을 만들기 직전 (MainComponent가 OpenGL 그리기를 잠깐 내려놓는다). */
     std::function<void()> onBeforeNativeEditor;
     /** 크게 보기 단추. */
     std::function<void()> onToggleMaximize;
+    /** 악기 바꾸기: 브라우저의 악기 목록을 연다 (MainComponent) */
+    std::function<void()> onPickInstrument;
 
-    void showAddMenu()
+    /** 이펙트 고르기 메뉴. replacing 이 있으면 그 이펙트를 같은 자리에서 바꾼다 (되돌리기 한 번). */
+    void showAddMenu (te::EditItemID replacing = {})
     {
         auto* track = session_.selectedTrack();
         if (track == nullptr)
             return;
 
+        // Logic처럼: 분류별 하위 메뉴 + 맨 위에 최근 쓴 것과 '쓰임새로 찾기'
         juce::PopupMenu menu;
+        if (replacing.isValid())
+            if (auto old = te::findPluginForID (session_.edit(), replacing))
+                menu.addSectionHeader (old->getName() + juce::String::fromUTF8 (" 바꾸기"));
+        // 넣은 뒤: 바꾸는 중이면 옛 자리로 옮기고 옛 것은 뺀다
+        const auto placed = [this, replacing] (te::Plugin* made)
+        {
+            if (made == nullptr || ! replacing.isValid())
+                return;
+            auto* t = session_.selectedTrack();
+            auto old = te::findPluginForID (session_.edit(), replacing);
+            if (t == nullptr || old == nullptr)
+                return;
+            const auto fx = session_.effectsOf (*t);
+            const auto from = fx.indexOf (made), to = fx.indexOf (old.get());
+            for (int i = from; i > to && i >= 0; --i)
+                session_.movePlugin (*made, -1);
+            session_.removePlugin (*old);
+        };
+        const auto addType = [this, placed, replacing] (const juce::String& type)
+        {
+            if (auto* t = session_.selectedTrack())
+                session_.batch (replacing.isValid() ? "Replace effect" : "Add effect", [&]
+                {
+                    if (auto* made = session_.addEffect (*t, type))
+                    {
+                        settings::noteRecentEffect ("type:" + type);
+                        placed (made);
+                    }
+                });
+            rebuild();
+        };
+        const auto addBuiltIn = [this, placed, replacing] (const juce::String& id)
+        {
+            if (auto* t = session_.selectedTrack())
+                if (auto* b = findBuiltIn (id))
+                    session_.batch (replacing.isValid() ? "Replace effect" : "Add effect", [&]
+                    {
+                        if (auto* made = session_.addEffectPlugin (*t, describe (*b)))
+                        {
+                            settings::noteRecentEffect ("builtin:" + id);
+                            placed (made);
+                        }
+                    });
+            rebuild();
+        };
+
+        if (onBrowseEffects)
+            menu.addItem (juce::String::fromUTF8 ("쓰임새·이름으로 찾기…"), [this] { onBrowseEffects(); });
+
+        const auto recent = settings::recentEffects();
+        if (! recent.isEmpty())
+        {
+            menu.addSectionHeader (juce::String::fromUTF8 ("최근"));
+            for (const auto& key : recent)
+            {
+                const auto value = key.fromFirstOccurrenceOf (":", false, false);
+                if (key.startsWith ("type:"))
+                {
+                    if (auto* e = findEffect (value))
+                        menu.addItem (juce::String (e->name) + "  (" + e->source + ")", [addType, value] { addType (value); });
+                }
+                else if (auto* b = findBuiltIn (value))
+                {
+                    menu.addItem (b->name, [addBuiltIn, value] { addBuiltIn (value); });
+                }
+            }
+            menu.addSeparator();
+        }
+
         std::map<juce::String, juce::PopupMenu> byCategory;
         juce::StringArray order;
         for (const auto& e : builtInEffects())
         {
             const auto cat = juce::String::fromUTF8 (e.category);
             order.addIfNotAlreadyThere (cat);
-            byCategory[cat].addItem (juce::String (e.name) + "  (" + e.source + ")", [this, type = juce::String (e.type)]
-            {
-                if (auto* t = session_.selectedTrack())
-                    session_.addEffect (*t, type);
-                rebuild();
-            });
+            byCategory[cat].addItem (juce::String (e.name) + "  (" + e.source + ")", [addType, type = juce::String (e.type)] { addType (type); });
+        }
+        for (const auto& b : builtInPlugins())
+        {
+            if (b.isInstrument)
+                continue;
+            const auto cat = b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
+            order.addIfNotAlreadyThere (cat);
+            byCategory[cat].addItem (b.name + "  (" + b.licence + ")", [addBuiltIn, id = b.id] { addBuiltIn (id); });
         }
         for (const auto& cat : order)
             menu.addSubMenu (cat, byCategory[cat]);
 
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add_).withStandardItemHeight (40));
+        ui::showMenu (menu, juce::PopupMenu::Options().withTargetComponent (&add_).withStandardItemHeight (40));
     }
 
     int numTiles() const { return tiles_.size(); }
@@ -398,7 +633,8 @@ private:
             t->setBounds (x, 0, w, h);
             x += w + 6;
         }
-        add_.setBounds (x + 4, 8, 110, juce::jmin (h - 16, 120));
+        // 알약 단추 (예전 큰 동그라미는 자리만 차지했다)
+        add_.setBounds (x + 4, 8, 112, theme::density::pick (48, 40));
         content_.setSize (juce::jmax (viewport_.getWidth(), x + 124), h);
     }
 
@@ -448,6 +684,7 @@ private:
 
     void rebuild()
     {
+    PD_PERF ("plugins.rebuild");
         tiles_.clear();
         shownIds_ = currentIds();
 
@@ -460,6 +697,16 @@ private:
                                                                             { if (safe) safe->rebuild(); }); };
                 tile->onOpenEditor = [this, trackId = t->itemID] (te::EditItemID id) { openDefault (trackId, id); };
                 tile->onOpenNativeEditor = [this, trackId = t->itemID] (te::EditItemID id) { openEditor (trackId, id, true); };
+                tile->onReplace = [this, instrument] (te::EditItemID id)
+                {
+                    if (instrument)
+                    {
+                        if (onPickInstrument)
+                            onPickInstrument();
+                    }
+                    else
+                        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PluginsArea> (this), id] { if (safe) safe->showAddMenu (id); });
+                };
                 content_.addAndMakeVisible (tile);
             };
 

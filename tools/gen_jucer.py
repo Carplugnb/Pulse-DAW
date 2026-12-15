@@ -18,8 +18,18 @@ version_code = _v[0] * 10000 + _v[1] * 100 + _v[2]
 # 자체 업데이트: 설치 결과를 받는 PocketUpdate$Receiver (android/java). 속성 안에 들어가므로 XML 이스케이프.
 from xml.sax.saxutils import quoteattr
 # 화면에 보이는 이름은 Pulse, 아이콘은 android/res의 적응형 아이콘. (패키지 이름·데이터 폴더는 PocketDAW 그대로: 덮어 설치와 기존 프로젝트를 지키려고)
+# 액티비티: 실행 아이콘(MAIN) + Firebase Test Lab 게임 루프(TEST_LOOP, 실기기 시나리오 src/tests/DeviceScenario).
+# Projucer 는 첫 intent-filter 에 MAIN 을 채우므로 MAIN 을 먼저 적는다.
 manifest_xml = quoteattr('<manifest><application android:label="Pulse" android:icon="@mipmap/ic_launcher"><receiver android:name="com.pocketdaw.app.PocketUpdate$Receiver" '
-                         'android:exported="false"/></application></manifest>')
+                         'android:exported="false"/>'
+                         # 게임 루프 시나리오 수: 1 조작성 · 2 Windows 플러그인(Wine+Box64) · 3 곡 하나 끝까지 만들기
+                         '<meta-data android:name="com.google.test.loops" android:value="3"/>'
+                         '<activity><intent-filter><action android:name="android.intent.action.MAIN"/>'
+                         '<category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
+                         '<intent-filter><action android:name="com.google.intent.action.TEST_LOOP"/>'
+                         '<category android:name="android.intent.category.DEFAULT"/>'
+                         '<data android:mimeType="application/javascript"/></intent-filter></activity>'
+                         '</application></manifest>')
 
 juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats", "juce_audio_processors",
                 "juce_audio_processors_headless", "juce_audio_utils", "juce_core", "juce_data_structures", "juce_dsp",
@@ -27,7 +37,7 @@ juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats",
 tracktion_modules = ["tracktion_core", "tracktion_engine", "tracktion_graph"]
 defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "JUCE_USE_MP3AUDIOFORMAT=1", "TRACKTION_AIR_WINDOWS=1", "TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1", "JUCE_PLUGINHOST_VST3=0",
            # OB-Xf가 쓰는 라이브러리 설정 (OB-Xf 자체 설정은 third_party/obxf/pocketdaw/ObxfConfig.h)
-           "FMT_HEADER_ONLY=1", "SST_COMMAND_CTRL_SAME_KEY=1", "SST_PLUGININFRA_HAS_VERSION_INFORMATION=1", "LINUX=1"]
+           "LIBFV3_FLOAT=1", "NAM_SAMPLE_FLOAT=1", "NAM_ENABLE_A2_FAST=1", "EIGEN_MPL2_ONLY=1", "FMT_HEADER_ONLY=1", "SST_COMMAND_CTRL_SAME_KEY=1", "SST_PLUGININFRA_HAS_VERSION_INFORMATION=1", "LINUX=1"]
 
 header_paths = ";".join("../../" + p for p in [  # Builds/Android 기준 (Projucer가 app 폴더 기준으로 다시 맞춘다)
     "third_party/dexed/shim/android", "third_party/dexed/shim/inc", "third_party/dexed/source",
@@ -41,7 +51,18 @@ header_paths = ";".join("../../" + p for p in [  # Builds/Android 기준 (Projuc
     "third_party/obxf/libs/sst-cpputils/include", "third_party/obxf/libs/sst-plugininfra/include",
     "third_party/obxf/libs/sst-plugininfra/libs/strnatcmp",
     # Vial (Vital 소스): 묶음 빌드 파일(unity_build)만 컴파일하고 나머지는 이 경로들로 포함된다
-    "third_party/vital/pocketdaw/android", "third_party/vital/pocketdaw", "third_party/vital/third_party"]
+    "third_party/vital/pocketdaw/android", "third_party/vital/pocketdaw", "third_party/vital/third_party",
+    # Dragonfly 리버브 DSP + freeverb3, DPF 대신 쓰는 작은 헤더
+    "third_party/dragonfly/common", "third_party/dragonfly/pocketdaw", "third_party/dragonfly/pocketdaw/shim",
+    # Neural Amp Modeler 코어 + Eigen + nlohmann json
+    "third_party/nam", "third_party/nam/NAM", "third_party/nam/Dependencies/nlohmann", "third_party/nam/eigen"]
+    # sfizz (Pulse Orchestra의 SFZ 엔진, BSD-2): 이름이 겹치는 헤더(Voice.h·Tuning.h·Tunings.h)가 있어서 다른 악기 경로보다 뒤에 둔다.
+    # Tunings.h는 Dexed의 헤더 전용 판을 같이 쓰고, simde는 OB-Xf의 것을 같이 쓴다.
+    + ["third_party/sfizz/" + d for d in [
+        "pocketdaw", "src", "src/sfizz", "src/sfizz/utility/spin_mutex", "src/sfizz/utility/bit_array",
+        "external/st_audiofile/src", "external/st_audiofile/thirdparty/stb_vorbis", "libs/dr_libs", "libs/libaiff",
+        "libs/pugixml", "libs/abseil", "external/spline", "external/kiss_fft", "external/cpuid/src", "external/cpuid/platform/src",
+        "external/atomic_queue/include", "external/hiir", "external/jsl/include", "external/threadpool"]]
     + ["third_party/vital/source/" + d for d in [
         "common", "common/wavetable", "interface/editor_components", "interface/editor_sections",
         "interface/look_and_feel", "interface/wavetable", "interface/wavetable/editors", "interface/wavetable/overlays",
@@ -80,6 +101,7 @@ x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000D0}" name="dexed">\n'
 x += group(dexed / "source", 3, "0000000000D1")
 x += group(dexed / "libs" / "MTS-ESP" / "Client", 3, "0000000000D2", "MTS-ESP")
 x += group(dexed / "libs" / "surgesynthteam_tuningui", 3, "0000000000D3")
+x += group(dexed / "pocketdaw", 3, "0000000000D4")
 x += '    </GROUP>\n'
 
 # 내장 악기 OB-Xf (GPLv3)
@@ -100,6 +122,40 @@ for f in sorted((vital / "source" / "unity_build").glob("*.cpp")) + [vital / "po
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
 x += '    </GROUP>\n'
 
+# 내장 악기·이펙트 mda (MIT): 플러그인마다 묶음 파일 하나 (소스는 상대 경로로 포함된다)
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000B0}" name="mda">\n'
+for f in sorted((root / "third_party" / "mda" / "pocketdaw").glob("*.cpp")):
+    x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
+x += '    </GROUP>\n'
+
+# 내장 앰프 Neural Amp Modeler (MIT)
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000A8}" name="nam">\n'
+for f in sorted((root / "third_party" / "nam" / "NAM").rglob("*.cpp")) + [root / "third_party" / "nam" / "pocketdaw" / "NamAdapter.cpp"]:
+    x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
+x += '    </GROUP>\n'
+
+# 내장 리버브 Dragonfly (GPLv3) + freeverb3 일부
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000A0}" name="dragonfly">\n'
+for f in sorted((root / "third_party" / "dragonfly" / "pocketdaw").glob("*.cpp")) + sorted((root / "third_party" / "dragonfly" / "common" / "freeverb").glob("*.cpp")):
+    x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
+x += '    </GROUP>\n'
+
+# 음정 보정 Pulse Tune: x42 Fat1 / zita-AT1 의 Retuner (GPLv2+, FFTW 대신 juce::dsp::FFT)
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000A9}" name="fat1">\n'
+for f in sorted((root / "third_party" / "fat1").glob("*.cc")):
+    x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
+x += '    </GROUP>\n'
+
+# sfizz (BSD-2): 컴파일할 파일은 third_party/sfizz/pocketdaw/sources.txt 하나에 적는다 (CMakeLists.txt와 같은 목록)
+sfizz = root / "third_party" / "sfizz"
+x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000B1}" name="sfizz">\n'
+for line in (sfizz / "pocketdaw" / "sources.txt").read_text(encoding="utf-8").splitlines():
+    line = line.strip()
+    if line and not line.startswith("#"):
+        f = sfizz / line
+        x += f'      <FILE id="{fid()}" name="{f.name}" compile="1" resource="0" file="{f.relative_to(root).as_posix()}"/>\n'
+x += '    </GROUP>\n'
+
 x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000F0}" name="resources">\n'
 for f in sorted((root / "resources" / "fonts").glob("*.ttf")):
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="0" resource="1" file="resources/fonts/{f.name}"/>\n'
@@ -114,19 +170,23 @@ for f in sorted((dexed / "assets" / "ui").iterdir()) + [dexed / "assets" / "buil
 x += '    </GROUP>\n  </MAINGROUP>\n  <MODULES>\n'
 for m in juce_modules + tracktion_modules:
     x += f'    <MODULE id="{m}" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>\n'
-# -ffp-contract=fast: arm64 NEON의 FMA를 문장 사이에서도 쓰게 한다 (신스 DSP가 빨라짐, 결과 차이는 반올림 수준).
+# -ffp-contract=fast-honor-pragmas: arm64 NEON의 FMA를 문장 사이에서도 쓰게 한다 (신스 DSP가 빨라짐, 결과 차이는 반올림 수준).
+# 다만 소스의 `#pragma clang fp contract(off)`는 지킨다 (VitaRM은 x86과 같은 소리를 내려고 FMA를 끈다).
 # -fno-math-errno: sqrt·exp 같은 수학 함수가 errno를 안 쓰므로 인라인된다.
 # targetSdk 28: 안드로이드 10+ 규칙(앱 데이터 폴더의 파일 실행 금지)은 targetSdk 29부터 걸린다.
 # Wine 브리지는 런타임 묶음 안의 Box64·Wine이 서로를 실행해야 해서 Termux·Winlator처럼 28로 둔다.
+# 외부 저장소 읽기: 다운로드 폴더의 런타임 묶음 · 샘플을 경로로 바로 연다 (실기기 시나리오도 이 길로 받는다).
 x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPORTFORMATS>\n'
       '    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="28"\n'
-      '                   extraCompilerFlags="-fno-char8_t -include AppConfig.h -fno-math-errno -ffp-contract=fast"\n'
-      '                   androidScreenOrientation="unspecified" androidInternetNeeded="1"\n'
-      '                   androidBluetoothNeeded="1" microphonePermissionNeeded="0"\n'
-      '                   androidVibratePermissionNeeded="1"\n'
-      '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES"\n'
+      '                   extraCompilerFlags="-fno-char8_t -include AppConfig.h -fno-math-errno -ffp-contract=fast-honor-pragmas"\n'
+      '                   androidScreenOrientation="landscape" androidInternetNeeded="1"\n'
+      '                   androidBluetoothNeeded="1" microphonePermissionNeeded="1"\n'
+      '                   androidVibratePermissionNeeded="1" androidExternalReadNeeded="1"\n'
+      '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"\n'
       '                   androidAdditionalJavaFolders="android/java"\n'
       '                   androidAdditionalResourceFolders="android/res"\n'
+      # Stem Separator 모델 (CI 가 tools/fetch_stem_model.sh 로 만든다. 없으면 빈 폴더)
+      '                   androidExtraAssetsFolder="Builds/android-assets"\n'
       f'                   androidVersionCode="{version_code}"\n'
       f'                   androidManifestCustomXmlElements={manifest_xml}>\n'
       '      <CONFIGURATIONS>\n'

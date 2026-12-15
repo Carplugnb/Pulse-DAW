@@ -113,7 +113,7 @@ namespace plugin_import
                 }
             if (! hasPlugin && ! setups.isEmpty())
             {
-                const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PocketDAW-setup")
+                const auto temp = folders::cache().getChildFile ("setup")
                                       .getChildFile (source.getFileNameWithoutExtension());
                 temp.deleteRecursively();
                 temp.createDirectory();
@@ -296,7 +296,7 @@ public:
                 // 뒤에서 돌리는 동안 지워지지 않게 따로 둔다
                 if (f == local && ! url.isLocalFile())
                 {
-                    const auto keep = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PocketDAW-setup").getChildFile (f.getFileName());
+                    const auto keep = folders::cache().getChildFile ("setup").getChildFile (f.getFileName());
                     keep.getParentDirectory().createDirectory();
                     f.copyFileTo (keep);
                     installers.add (keep);
@@ -431,7 +431,7 @@ private:
                 if (! r.ok)
                     for (const auto& line : r.log)
                         DBG (line);
-                if (f.isAChildOf (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PocketDAW-setup")))
+                if (f.isAChildOf (folders::cache().getChildFile ("setup")))
                     f.deleteFile();
             }
             juce::MessageManager::callAsync ([done = onDone, results] { done (results); });

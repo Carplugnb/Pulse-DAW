@@ -5,14 +5,14 @@
 by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지·데이터 폴더 이름은 PocketDAW를 그대로 쓴다.
 
 안드로이드(aarch64)에서 PC DAW 수준의 작곡 환경을 목표로 하는 DAW.
-아이패드 Logic Pro처럼 위에는 트랙, 아래에는 에디터·믹서·건반을 두고, 터치와 키보드·마우스를 같은 수준으로 지원한다.
+위에는 트랙, 아래에는 에디터·믹서·건반을 두고, 터치와 키보드·마우스를 같은 수준으로 지원한다.
 
 - 엔진: [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) (Waveform DAW의 엔진)
 - UI·플랫폼: JUCE 9, C++20
 - 글꼴: Google Sans Flex, Pretendard(한글) (모두 SIL OFL 1.1)
 - 라이선스: GPL-3.0-or-later (아래 "라이선스" 참고)
 
-## 화면 구성 (Logic Pro for iPad와 같은 배치)
+## 화면 구성
 
 ```
 ┌ 컨트롤 막대: 프로젝트 · 되돌리기 | 처음으로 · 정지 · 재생 · LCD(위치·템포) · 루프 · 메트로놈 | 설정 ┐
@@ -22,7 +22,7 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
 └ 보기 막대: 브라우저 · 인스펙터 | 에디터 · 플러그인 · 믹서 · 건반 (두 번 탭 = 다 닫기, 위로 끌기 = 건반) ┘
 ```
 
-화면 모양도 Logic Pro for iPad 원판을 따른다: 어두운 회색 바탕, 트랙 색 리전(머리줄 + 어두운 노트 선),
+화면 모양: 어두운 회색 바탕, 트랙 색 리전(머리줄 + 어두운 노트 선),
 노란 사이클, 흰 재생선, 파란 뮤트·노란 솔로, 세기에 따라 색이 바뀌는 피아노롤 노트(보라→초록→노랑→빨강),
 켜진 버튼은 밝은 회색. 글꼴은 Pretendard.
 
@@ -33,7 +33,7 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
 
 - **Tracks 영역**: 악기 트랙 추가·삭제·이름·색, 뮤트·솔로·볼륨, 클립 만들기·이동(다른 트랙으로도)·길이·복제·삭제
   - 편집 모드 **Trim**(기본)·**Split**(누른 자리에서 자르기), 보조 버튼 **Select**(여러 개 고르기)·**Copy**(끌면 복사)
-  - 보조 버튼은 Logic처럼 톡 = 켜고 끄기, 누른 채 다른 손가락으로 편집 = 그동안만 켜짐
+  - 보조 버튼: 톡 = 켜고 끄기, 누른 채 다른 손가락으로 편집 = 그동안만 켜짐
   - Snap(자동·마디·박·1/8·1/16), 눈금자 톡 = 이동, 끌기 = 루프 구간, **두 번 톡 = 거기서 재생/정지**
 - **피아노롤** (에디터): 모드 **Trim·Pencil·Brush·Velocity**, 보조 버튼 Select·Copy, Snap(1/4~1/32, 셋잇단), Q(퀀타이즈)
   - Trim: 노트 이동·길이(앞·뒤 끝), 꾹 누르면 소리 듣기, 선택된 노트를 다시 톡 = 바로가기 메뉴
@@ -41,11 +41,11 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
   - 마우스: 빈 곳 끌기 = 사각형 선택, 더블클릭·Ctrl+클릭 = 추가, 우클릭 = 메뉴, Shift = Select, Alt = Copy
   - 클립을 열면 클립 길이에 맞게 자동 확대, 자체 눈금자·루프·재생 위치
 - **플러그인 영역**: 트랙의 악기와 이펙트를 타일로(켜기/끄기, 주요 노브, 순서 바꾸기, 빼기, 프리셋)
-  - 타일 이름을 톡 하거나 '화면'·'편집'을 누르면 Logic for iPad처럼 **아래 영역 안에** 플러그인 화면이 붙어서 뜬다.
+  - 타일 이름을 톡 하거나 '화면'·'편집'을 누르면 **아래 영역 안에** 플러그인 화면이 붙어서 뜬다.
     위의 트랙·재생은 그대로 쓰고, 머리줄에서 뒤로 · 프리셋(◀ ▶) · 켜기/끄기 · 자체 화면↔파라미터 · 크게 보기
-  - 크기를 바꿀 수 있는 화면(Vial·OB-Xf)은 그 크기로 다시 그리고, 아닌 것(Dexed)은 비율을 지켜 맞춘다
+  - 크기를 바꿀 수 있는 화면(VitaRM·OB-Xf)은 그 크기로 다시 그리고, 아닌 것(Dexed)은 비율을 지켜 맞춘다
 - **터치·속도**: 재생 위치가 움직일 때는 그 줄만 다시 그리고, 미터·헤더·스트립은 바뀐 때만 그린다.
-  안드로이드는 앱 화면을 GPU(OpenGL)로 그린다 (설정 ⚙에서 끌 수 있음). OpenGL로 그리는 플러그인 화면(Vial)이
+  안드로이드는 앱 화면을 GPU(OpenGL)로 그린다 (설정 ⚙에서 끌 수 있음). OpenGL로 그리는 플러그인 화면(VitaRM)이
   보이는 동안만 소프트웨어로 돌아간다 (두 OpenGL 화면이 겹치지 않게). 트랙 헤더를 위아래로 밀면 스크롤,
   피아노롤 빈 곳 두 번 톡 = 음 넣기, 슬라이더는 손가락이 스쳐도 값이 튀지 않음, 재생 단추는 누르는 순간 반응
 - **브라우저**: 악기(4OSC 프리셋 5종 + 오픈소스 신스, 탭 = 지금 트랙에 / + = 새 트랙) · 이펙트 35종(분야별)
@@ -61,9 +61,20 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
 - **내장 오픈소스 신스** (VST3로 따로 빌드하지 않고 앱 안에 컴파일해서 arm64에서 바로 돈다, 자체 화면 그대로)
   - **Dexed** (DX7 FM 신스, GPLv3) — 프리셋 32개, 파라미터 184개 전부 엔진에 연결
   - **OB-Xf** (OB-X 계열 가상 아날로그, Surge Synth Team, GPLv3) — 공장 패치 621개를 폴더별 메뉴로
-  - **Vial** (Vital 소스로 만든 스펙트럼 웨이브테이블 신스, GPLv3) — OpenGL 화면 그대로, PocketDAW 기본 프리셋 6개 +
-    Vial 데이터 폴더의 `.vital` 프리셋. Vital 무료판 공장 프리셋은 재배포가 안 돼서 들어 있지 않다.
-    안드로이드에서는 Vial 화면 안의 파일 열기·저장 창은 아직 쓸 수 없다 (모달 창이 없어서)
+  - **VitaRM** (Vital 소스로 만든 스펙트럼 웨이브테이블 신스, GPLv3) — OpenGL 화면 그대로, PocketDAW 기본 프리셋 6개 +
+    VitaRM 데이터 폴더의 `.vital` 프리셋. Vital 무료판 공장 프리셋은 재배포가 안 돼서 들어 있지 않다.
+    안드로이드에서는 VitaRM 화면 안의 파일 열기·저장 창은 아직 쓸 수 없다 (모달 창이 없어서)
+  - **mda** (Paul Kellett, JUCE 이식 M.I. Hollemans, MIT) — EPiano(로즈), Piano, JX10(아날로그 폴리), DX10(FM).
+    가볍고 프리셋이 들어 있다 (8·8·52·32개)
+- **Pulse Orchestra** (내장 악기, sfizz BSD-2): VSCO 2 CE(CC0)·Virtual Playing Orchestra 같은 SFZ 오케스트라 라이브러리로
+  현악·목관·금관을 연주한다. 라이브러리는 앱에 넣지 않고 악기 화면에서 받거나(VSCO, GitHub) zip을 가져온다(VPO·기타 SFZ).
+  주법별 SFZ 파일을 한 악기로 묶어 **노트마다 주법**을 고른다: 피아노롤에서 노트를 고르고
+  메뉴 막대의 **주법** 단추나 노트 메뉴 → 주법. 새로 찍는 노트와 건반 연주는 지금 고른 주법을 쓰고, 노트 안에 짧은 이름(Stac·Pizz)이 보인다.
+  라이선스 고지는 악기 화면의 '고지'와 `docs/INSTRUMENT_NOTICES.md`
+- **Stem Separator** (오디오 리전을 길게 → Stem Separator): 노래를 보컬 · 드럼 · 베이스 · 나머지로 나눠 원래 트랙 아래 새 트랙들에
+  놓는다 (리전 설정은 원래와 같게, 원래 리전은 음소거, 되돌리기 한 번). 기기 안에서만 도는 AI 모델 Spleeter 4stems(MIT, Deezer)를
+  C++ 로 직접 돌린다 (추론 라이브러리 없음). 모델(약 80MB)은 저장소에 넣지 않고 CI 가 `tools/fetch_stem_model.sh` 로 받아
+  APK 에셋에 넣는다. Spleeter 와 달리 11kHz 위도 나눠서 넷을 더하면 원래 소리가 된다
 - **MIDI 녹음** (녹음 단추 · R): 선택한 트랙에 화면 건반·외부 MIDI 건반으로 친 것을 녹음. 녹음 중엔 빨간 리전이 자라며
   노트가 보이고, 멈추면 마디 단위 클립이 된다. 루프를 켜면 돌 때마다 같은 구간에 겹쳐 쌓인다(오버더브). 되돌리기 한 번
 - **가져오기·내보내기** (프로젝트 창, 트랙 + 메뉴): MIDI 파일 가져오기(트랙·채널마다 악기 트랙, 빈 프로젝트면 템포도),
@@ -74,11 +85,23 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
 - **화면 비율**: 폰(20:9·좁은 폰·접는 폰 바깥), 접는 폰 안쪽, 4:3·3:2·16:10 태블릿, 화면 분할, 작은 창, 16:9, 21:9를
   자동 시험으로 확인한다. 폰 가로처럼 낮고 넓은 화면에서는 보기 막대가 왼쪽 세로 레일로 옮겨 위아래 공간을 넓힌다
 - **믹서**: 트랙별 페이더·팬·뮤트·솔로·레벨 미터 + 마스터 / **건반**: 화면 건반(멀티 터치)
-- **내장 이펙트 35종** (전부 앱 안에 컴파일, arm64에서 에뮬레이션 없음)
+- **내장 이펙트 53종** (전부 앱 안에 컴파일, arm64에서 에뮬레이션 없음)
   - Tracktion: EQ, Low/High Pass, Compressor, Reverb, Delay, Chorus, Phaser, Pitch Shift
   - Airwindows(MIT): EQ, Highpass 2, Air, Bass Kit, Pressure 4, ButterComp 2, VariMu, DeEss, PocketVerbs,
     Nonlinear Space, Tape Delay, StarChild, Chorus Ensemble, Tremolo, Vibrato, Wider, Density, Purest Drive,
     Drive, Mojo, Spiral 2, DeRez 2, ToTape 5, IronOxide 5, Console 5 Channel/Buss, Focus
+  - mda(MIT): Ambience, Delay, Detune, RingMod, Stereo, Image, Dynamics, Limiter, Overdrive, Bandisto, Degrade,
+    RezFilter, SubSynth, Dither
+  - Dragonfly(GPLv3): Hall, Room, Plate, Early Reflections 리버브 (원래 프리셋 25·25·8·8개)
+  - Pulse Tune: 음정 보정 (x42 Fat1 / zita-AT1 의 Retuner, GPLv2+) · 키·스케일
+  - NAM Amp(MIT, Neural Amp Modeler): 기타·베이스 앰프 캡처(.nam)와 캐비닛 IR(.wav), arm64 네이티브·지연 0
+- 화면 방향: 안드로이드는 가로 전용(양쪽 가로, `userLandscape`). 한 손으로 기기를 잡고(엄지 막대) 다른 손으로 작업하는 것을 기본으로 한다.
+  폴더블 안쪽 화면(약 20:18)과 바깥 화면(약 21:9 가로)도 시험 화면에 넣었다.
+- 위 막대에 프로젝트 이름 (누르면 프로젝트 화면). 자리가 없으면 LCD 아래 글자로 보인다.
+- 샘플 브라우저의 Splice: 샘플 탭에서 '내 샘플 | Splice'로 바꾸면 Splice 웹이 그대로 열린다 (로그인·결제는 Splice 화면에서 직접).
+  웹에서 받은 샘플·팩은 Samples/Splice로 들어와 '받은 샘플' 줄과 알림의 '넣기'로 바로 쓴다. '작게 띄우기'로 타임라인 위 작은 창에서 고를 수 있다.
+- **프리셋**: 어느 플러그인이든 지금 소리를 프리셋으로 저장·불러오기, 파일에서 가져오기(.vital·.syx·.fxp·.fxb·.vstpreset),
+  내보내기. 앱 전용 폴더 `Presets/<플러그인>`에 모인다
 - **프로젝트**: 자동 저장(15초마다·앱이 백그라운드로 갈 때·종료할 때), 목록·열기·새 이름 저장·삭제, WAV 내보내기
 - **외부 MIDI 건반**: USB·블루투스 MIDI 입력이 선택한 트랙으로 자동 연결
 - **엄지 막대**: 태블릿·가로 화면 가장자리에 큰 재생(원형)·녹음·처음으로·사이클·실행 취소. 쥔 손 엄지가 쉬는 높이에 모아
@@ -94,10 +117,10 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
   - 오디오 그래프는 큰 코어 수만큼만 나눠 돌린다 (작은 코어 A510/A520 등이 블록마다 늦게 끝나 전체를 붙잡지 않게,
     `cpu_capacity`로 판별, 없으면 최대 주파수로)
   - Oboe 스트림에 ADPF 성능 힌트 (Android 13+, 부하가 갑자기 늘 때 클럭을 미리 올린다)
-  - Vial 화면은 화면 주사율에 맞춰(vsync) 그린다 (프레임 제한 없이 그리면 발열로 클럭이 내려가 오디오까지 끊긴다)
-  - 안드로이드 빌드는 `-O3`, `-ffp-contract=fast`(NEON FMA), `-fno-math-errno`, 내장 악기는 디노멀 끔
+  - VitaRM 화면은 화면 주사율에 맞춰(vsync) 그린다 (프레임 제한 없이 그리면 발열로 클럭이 내려가 오디오까지 끊긴다)
+  - 안드로이드 빌드는 `-O3`, `-ffp-contract=fast-honor-pragmas`(NEON FMA, VitaRM은 x86과 같은 소리를 내려고 끔), `-fno-math-errno`, 내장 악기는 디노멀 끔
 
-## 단축키 (Logic Pro 배치)
+## 단축키
 
 | 키 | 동작 | 키 | 동작 |
 |---|---|---|---|
@@ -171,12 +194,12 @@ NDK는 JUCE가 맞춘 28.1을 쓴다 (최신 NDK의 AAudio 헤더는 JUCE에 든
 src/
   Main.cpp                  앱 시작, --selftest / --uitest, 안드로이드 수명주기(백그라운드 시 저장, 뒤로 가기)
   engine/Session.*          Tracktion Engine(Engine + Edit)을 감싼 층: 트랙·클립·트랜스포트·저장·프리셋·미터
-  input/Actions.h           Action 목록과 단축키 테이블 (Logic Pro 키 배치)
+  input/Actions.h           Action 목록과 단축키 테이블
   input/PointerInput.h      마우스·터치·펜 → 공통 제스처 (길게 누르기, 핀치, 휠)
   engine/PluginCatalog.h    내장 이펙트 목록
   plugins/BuiltIns.*        앱 안에 넣은 오픈소스 플러그인 목록 + 'PocketDAW' 플러그인 형식 (Tracktion에 외부 플러그인처럼 보임)
   bridge/Bridge.*           플러그인 브리지 DAW 쪽: 런타임, 폴더 검사, 'Bridge' 형식, 브리지 너머의 플러그인
-  ui/MainComponent.*        전체 배치 (Logic 배치), 단축키 분배
+  ui/MainComponent.*        전체 배치, 단축키 분배
   ui/ControlBar.h           컨트롤 막대와 LCD
   ui/ViewBar.h              보기 막대
   ui/TracksArea.h           Tracks 메뉴 막대 + ArrangeView
@@ -198,7 +221,11 @@ src/
 resources/fonts/            Google Sans Flex·Pretendard 글꼴과 라이선스
 third_party/dexed/          Dexed 소스 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/obxf/           OB-Xf 소스와 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
-third_party/vital/          Vial(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
+third_party/vital/          VitaRM(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
+third_party/mda/            mda 악기·이펙트 (MIT, 원본 그대로 + pocketdaw/ 묶음 파일)
+third_party/dragonfly/      Dragonfly 리버브 DSP와 freeverb3 일부 (바꾼 점은 POCKETDAW_CHANGES.md)
+third_party/fat1/           x42 Fat1 의 Retuner·Resampler (GPLv2+, 바꾼 점은 POCKETDAW_CHANGES.md)
+third_party/nam/            Neural Amp Modeler Core (MIT) + Eigen 3.4 헤더 (MPL2) + nlohmann json (MIT)
 bridge/                     브리지 규약(Protocol.h)과 호스트 프로그램 PocketDAWBridge
 tests/plugin/               브리지 검사용 VST3 신스 PDTestSynth
 tools/gen_jucer.py          안드로이드용 PocketDAW.jucer 생성기
@@ -262,18 +289,18 @@ PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ Po
 서드파티 가상악기 지원 검토와 내장 악기 짝 맞추기 표는 `docs/PLUGINS.md`.
 
 
-1. **내장 포팅**: 오픈소스 신스를 앱 안에 직접 컴파일해 넣는다. 에뮬레이션 없음. Dexed·OB-Xf·Vial 완료, 다음 후보는 Surge XT.
+1. **내장 포팅**: 오픈소스 신스를 앱 안에 직접 컴파일해 넣는다. 에뮬레이션 없음. Dexed·OB-Xf·VitaRM 완료, 다음 후보는 Surge XT.
 2. **호환성 레이어**: Wine + FEX/Box64로 Windows VST3를 별도 프로세스에서 돌리고 공유 메모리로 오디오를 주고받는다 (yabridge 방식).
    브리지(프로토콜·호스트·DAW 쪽)는 완료. 안드로이드용 Wine 런타임 연결이 남았다.
 3. **PC 브리지**: 위 둘로 안 되는 플러그인은 PC에서 돌리고 네트워크로 연결한다.
 
 ## 로드맵
 
-할 일은 GitHub 이슈로 관리한다 (Logic Pro for iPad와 비교한 빠진 기능 48개, 마일스톤 M1~M7).
+할 일은 GitHub 이슈로 관리한다 (빠진 기능 48개, 마일스톤 M1~M7).
 
 
-1. ~~아이패드 Logic Pro식 화면, 멀티 트랙, 프로젝트 저장~~ (v0.3)
-1. ~~Logic 조작법(편집 모드·보조 버튼·보기 막대), 내장 이펙트 35종~~ (v0.4)
+1. ~~태블릿 화면 배치, 멀티 트랙, 프로젝트 저장~~ (v0.3)
+1. ~~조작법(편집 모드·보조 버튼·보기 막대), 내장 이펙트 35종~~ (v0.4)
 1. ~~오픈소스 신스 내장 첫 단계: Dexed, 플러그인 자체 화면, 프로그램 선택~~ (v0.5)
 2. 안드로이드 실기기 빌드와 레이턴시 튜닝
 3. ~~MIDI 녹음, 오디오 파일 가져오기, MIDI 파일 입출력~~ (v0.8) / 남은 것: 마이크 녹음, 오토메이션, 센드·버스, 카운트인
@@ -292,9 +319,13 @@ Dexed는 GPLv3다 (Pascal Gauthier 외, `third_party/dexed/LICENSE`).
 OB-Xf는 GPLv3다 (Surge Synth Team, 원작 OB-Xd는 2DaT·discoDSP, `third_party/obxf/LICENSE`).
 OB-Xf가 쓰는 fmt(MIT), simde(MIT), sst 라이브러리(MIT/GPLv3)는 각 폴더의 라이선스를 따른다. Dexed가 쓰는 tuning-library와
 surgesynthteam_tuningui는 MIT, MTS-ESP 클라이언트는 ODDSound의 0BSD식 허가 라이선스다 (각 폴더의 LICENSE).
-Vial은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들었다. 원작자의 요청에 따라 "Vital" 이름으로
-배포하지 않고, vital.audio 서비스에 접속하지 않는다. Vial이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),
+VitaRM은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들었다. 원작자의 요청에 따라 "Vital" 이름으로
+배포하지 않고, vital.audio 서비스에 접속하지 않는다. VitaRM이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),
 kissfft(BSD), Lato·Montserrat·Droid Sans Mono 글꼴(OFL/Apache)은 각 라이선스를 따른다.
 타임 스트레치는 Tracktion Engine에 들어 있는 Signalsmith Stretch(MIT)를 쓴다.
+Stem Separator 모델은 Deezer의 Spleeter 4stems다 (MIT, https://github.com/deezer/spleeter). 저장소에는 변환 도구만 있고 모델은 빌드할 때 받는다.
+Pulse Orchestra의 SFZ 엔진은 sfizz(BSD-2, `third_party/sfizz`)이고, 같이 들어 있는 Abseil(Apache-2.0), pugixml(MIT),
+dr_libs·stb_vorbis(퍼블릭 도메인/MIT) 등은 각 폴더의 라이선스를 따른다. 오케스트라 샘플 라이브러리는 앱에 들어 있지 않다
+(VSCO 2 CE는 CC0, VPO는 virtualplaying.com의 조건, `docs/INSTRUMENT_NOTICES.md`).
 글꼴 Google Sans Flex와 Pretendard는 SIL Open Font License 1.1이다 (`resources/fonts/OFL-*.txt`).
 Google Sans Flex는 가변 글꼴에서 고정 굵기(Regular·Medium·Display)로 뽑은 것이다.

@@ -1,5 +1,6 @@
 // 파일 주고받기: MIDI 파일 가져오기·내보내기, 오디오 파일 가져오기 (오디오 트랙)
 #include "Session.h"
+#include "PerfLog.h"
 
 namespace pd
 {
@@ -43,6 +44,14 @@ namespace
 }
 
 //==============================================================================
+int Session::importMidiFile (const juce::File& f, double atBeat)
+{
+    juce::FileInputStream in (f);
+    if (! in.openedOk())
+        return 0;
+    return importMidi (in, f.getFileName(), juce::jmax (0.0, atBeat));
+}
+
 int Session::importMidi (juce::InputStream& in, const juce::String& fileName, double atBeat)
 {
     juce::MidiFile file;
@@ -69,44 +78,74 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
             break;
         }
 
-    // 첫 박자표 (FF 58)
-    int fileSigNum = 0, fileSigDen = 4;
-    for (int t = 0; t < file.getNumTracks() && fileSigNum == 0; ++t)
+    // 박자표 (FF 58): 곡 처음 것과 그 뒤의 박자 변화들
+    struct FileSig { double beat; int n, d; };
+    std::vector<FileSig> fileSigs;
+    for (int t = 0; t < file.getNumTracks() && fileSigs.empty(); ++t)
         for (auto* e : *file.getTrack (t))
             if (e->message.isTimeSignatureMetaEvent())
             {
                 int n = 4, d = 4;
                 e->message.getTimeSignatureInfo (n, d);
                 if (n >= 1 && n <= 32 && (d == 2 || d == 4 || d == 8 || d == 16))
-                {
-                    fileSigNum = n;
-                    fileSigDen = d;
-                }
-                break;
+                    fileSigs.push_back ({ e->message.getTimeStamp() / tpq, n, d });
             }
 
     int created = 0;
     batch ("Import MIDI", [&]
     {
         if (emptyProject && fileBpm >= 20.0 && fileBpm <= 400.0)
-            setBpm (std::round (fileBpm * 100.0) / 100.0);
-        if (emptyProject && fileSigNum > 0)
         {
-            auto* sig = edit_->tempoSequence.getTimeSig (0);
-            sig->numerator = fileSigNum;
-            sig->denominator = fileSigDen;
+            setBpm (std::round (fileBpm * 100.0) / 100.0);
+            // 곡 중간의 템포 변화도 그 박 자리 그대로 (빈 프로젝트일 때만: 있던 곡의 템포는 건드리지 않는다)
+            auto& ts = edit_->tempoSequence;
+            for (auto* e : tempos)
+            {
+                if (! e->message.isTempoMetaEvent())
+                    continue;
+                const auto beat = e->message.getTimeStamp() / tpq + atBeat;
+                const auto bpm = 60.0 / e->message.getTempoSecondsPerQuarterNote();
+                if (beat < 0.001 || bpm < 20.0 || bpm > 400.0)
+                    continue;
+                bool taken = false;
+                for (int i = 0; i < ts.getNumTempos(); ++i)
+                    taken = taken || std::abs (ts.getTempo (i)->getStartBeat().inBeats() - beat) < 1.0e-6;
+                if (! taken)
+                    ts.insertTempo (te::BeatPosition::fromBeats (beat), std::round (bpm * 100.0) / 100.0, 1.0f);
+            }
+        }
+        if (emptyProject && ! fileSigs.empty())
+        {
+            // 파일의 박자표를 그대로 옮긴다 (있던 박자 변화는 지우고)
+            for (int i = (int) timeSignatures().size(); --i >= 1;)
+                removeTimeSignature (i);
+            if (fileSigs.front().beat > 0.01)
+                setTimeSignatureAt (0, 4, 4);
+            for (const auto& sig : fileSigs)
+            {
+                if (sig.beat <= 0.01)
+                    setTimeSignatureAt (0, sig.n, sig.d);
+                else
+                    addTimeSignature (sig.beat + 0.01, sig.n, sig.d); // 그 박이 든 마디부터
+            }
         }
 
         // 타입 0 파일은 채널별로 나눠 트랙을 만든다
-        std::vector<std::pair<juce::String, juce::MidiMessageSequence>> parts;
+        struct Part { juce::String label; juce::MidiMessageSequence notes, controllers; };
+        std::vector<Part> parts;
         for (int t = 0; t < file.getNumTracks(); ++t)
         {
             const auto& seq = *file.getTrack (t);
             const auto name = trackNameOf (seq);
-            std::map<int, juce::MidiMessageSequence> byChannel;
+            std::map<int, juce::MidiMessageSequence> byChannel, controllersByChannel;
             for (auto* e : seq)
+            {
                 if (e->message.isNoteOnOrOff())
                     byChannel[e->message.getChannel()].addEvent (e->message);
+                // 컨트롤러·피치 벤드·채널 압력도 같이 가져온다 (같은 채널의 노트 클립에 붙는다)
+                else if (e->message.isController() || e->message.isPitchWheel() || e->message.isChannelPressure())
+                    controllersByChannel[e->message.getChannel()].addEvent (e->message);
+            }
 
             for (auto& [channel, notes] : byChannel)
             {
@@ -115,7 +154,7 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                     label = (channel == 10 ? juce::String ("Drums")
                                            : (name.isNotEmpty() ? name : fileName.upToLastOccurrenceOf (".", false, false)))
                             + (byChannel.size() > 1 && channel != 10 ? " " + juce::String (channel) : juce::String());
-                parts.push_back ({ label, notes });
+                parts.push_back ({ label, notes, controllersByChannel[channel] });
             }
         }
 
@@ -123,8 +162,10 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
         for (auto* t : tracks())
             taken.add (t->getName());
 
-        for (auto& [label, notes] : parts)
+        for (auto& part : parts)
         {
+            auto& label = part.label;
+            auto& notes = part.notes;
             notes.sort();
             notes.updateMatchedPairs();
 
@@ -164,6 +205,21 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                     seq.addNote (e->message.getNoteNumber(), beatPos (atBeat + on - from), beatLen (juce::jmax (1.0 / 64.0, off - on)),
                                  e->message.getVelocity(), 0, &undoManager());
                 }
+
+            // 컨트롤러: 클립 범위 안의 것만. 클립이 시작하기 전의 값은 클립 처음으로 당겨 둔다 (재생하면 그 값에서 시작하게)
+            for (auto* e : part.controllers)
+            {
+                const auto& m = e->message;
+                const auto local = juce::jmax (0.0, atBeat + m.getTimeStamp() / tpq - from);
+                if (local >= to - from)
+                    continue;
+                if (m.isController())
+                    seq.addControllerEvent (beatPos (local), m.getControllerNumber(), m.getControllerValue() << 7, &undoManager());
+                else if (m.isPitchWheel())
+                    seq.addControllerEvent (beatPos (local), te::MidiControllerEvent::pitchWheelType, m.getPitchWheelValue(), &undoManager());
+                else if (m.isChannelPressure())
+                    seq.addControllerEvent (beatPos (local), te::MidiControllerEvent::channelPressureType, m.getChannelPressureValue() << 7, &undoManager());
+            }
             ++created;
         }
     });
@@ -179,12 +235,32 @@ bool Session::exportMidi (juce::OutputStream& out, te::MidiClip* onlyClip)
     // 0번 트랙: 템포·박자
     {
         juce::MidiMessageSequence conductor;
-        auto tempo = juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / bpm()));
-        tempo.setTimeStamp (0);
-        conductor.addEvent (tempo);
-        auto sig = juce::MidiMessage::timeSignatureMetaEvent (timeSigNumerator(), timeSigDenominator());
-        sig.setTimeStamp (0);
-        conductor.addEvent (sig);
+        // 템포 트랙의 변화를 모두 (리전 하나만 내보낼 때는 곡 처음 템포만)
+        for (const auto& point : tempoPoints())
+        {
+            if (onlyClip != nullptr && point.beat > 1.0e-6)
+                break;
+            auto tempo = juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / point.bpm));
+            tempo.setTimeStamp (std::round (point.beat * ticksPerQuarter));
+            conductor.addEvent (tempo);
+        }
+        // 박자표와 박자 변화 (리전 하나만 내보낼 때는 그 리전 자리의 박자표 하나)
+        if (onlyClip != nullptr)
+        {
+            const auto& here = barMap().segmentAt (clipStartBeat (*onlyClip));
+            auto sig = juce::MidiMessage::timeSignatureMetaEvent (here.numerator, here.denominator);
+            sig.setTimeStamp (0);
+            conductor.addEvent (sig);
+        }
+        else
+        {
+            for (const auto& segment : barMap().segments)
+            {
+                auto sig = juce::MidiMessage::timeSignatureMetaEvent (segment.numerator, segment.denominator);
+                sig.setTimeStamp (std::round (segment.beat * ticksPerQuarter));
+                conductor.addEvent (sig);
+            }
+        }
         file.addTrack (conductor);
     }
 
@@ -204,6 +280,27 @@ bool Session::exportMidi (juce::OutputStream& out, te::MidiClip* onlyClip)
             off.setTimeStamp (std::round ((end - offsetBeats) * ticksPerQuarter));
             seq.addEvent (on);
             seq.addEvent (off);
+        }
+
+        // 컨트롤러·피치 벤드·채널 압력 (노트별 애프터터치는 주법을 담는 데 쓰므로 내보내지 않는다)
+        for (auto* e : clip.getSequence().getControllerEvents())
+        {
+            const auto beat = clipStart + e->getBeatPosition().inBeats();
+            if (beat < clipStart - 1.0e-9 || beat >= clipEnd - 1.0e-9)
+                continue;
+            const auto type = e->getType();
+            const auto value = e->getControllerValue();
+            juce::MidiMessage m;
+            if (juce::isPositiveAndBelow (type, 128))
+                m = juce::MidiMessage::controllerEvent (channel, type, juce::jlimit (0, 127, value >> 7));
+            else if (type == te::MidiControllerEvent::pitchWheelType)
+                m = juce::MidiMessage::pitchWheel (channel, juce::jlimit (0, 16383, value));
+            else if (type == te::MidiControllerEvent::channelPressureType)
+                m = juce::MidiMessage::channelPressureChange (channel, juce::jlimit (0, 127, value >> 7));
+            else
+                continue;
+            m.setTimeStamp (std::round ((beat - offsetBeats) * ticksPerQuarter));
+            seq.addEvent (m);
         }
     };
 
@@ -281,7 +378,7 @@ std::vector<te::Clip*> Session::pasteClips (te::AudioTrack& target, double atBea
         for (const auto& item : clipboard_)
         {
             auto* track = all[juce::jlimit (0, all.size() - 1, base + item.trackOffset)];
-            if (track == nullptr)
+            if (track == nullptr || isStack (*track)) // 묶음 트랙에는 리전을 두지 않는다
                 continue;
 
             auto n = item.state.createCopy();
@@ -298,18 +395,75 @@ std::vector<te::Clip*> Session::pasteClips (te::AudioTrack& target, double atBea
     return pasted;
 }
 
+void Session::moveTrackAfter (te::Track& track, te::Track* preceding)
+{
+    if (preceding != nullptr)
+    {
+        edit_->moveTrack (&track, te::TrackInsertPoint (nullptr, preceding));
+        return;
+    }
+
+    // 맨 위로: 첫 트랙의 자리로 옮긴다. 엔진의 moveTrack 은 "앞 트랙 없음"을 "프로젝트의 첫 자식 다음"으로 여기는데,
+    // 새로 만든 프로젝트는 첫 자식이 곧 첫 트랙이라서 그대로 맡기면 둘째 자리에서 더 올라가지 못한다.
+    const auto all = tracks();
+    if (all.isEmpty() || all.getFirst() == &track)
+        return;
+    auto parent = track.state.getParent();
+    const auto from = parent.indexOf (track.state);
+    const auto to = parent.indexOf (all.getFirst()->state);
+    if (from >= 0 && to >= 0 && from != to && all.getFirst()->state.getParent() == parent)
+        parent.moveChild (from, to, &undoManager());
+}
+
 void Session::moveTrack (te::AudioTrack& track, int delta)
 {
-    const auto all = tracks();
-    const auto index = all.indexOf (&track);
-    const auto target = index + delta;
-    if (index < 0 || delta == 0 || ! juce::isPositiveAndBelow (target, all.size()))
+    if (delta == 0)
+        return;
+
+    // 묶음의 구성원은 그 묶음 안에서만 자리를 바꾼다 (묶음 밖으로 빼는 것은 "묶음에서 빼기")
+    if (auto* stack = stackOf (track))
+    {
+        const auto members = stackMembers (*stack);
+        const auto index = members.indexOf (&track);
+        const auto target = juce::jlimit (0, members.size() - 1, index + delta);
+        if (index < 0 || target == index)
+            return;
+        newTransaction ("Move track");
+        te::Track* preceding = target < index ? (target > 0 ? (te::Track*) members[target - 1] : (te::Track*) stack) : (te::Track*) members[target];
+        moveTrackAfter (track, preceding);
+        notifySelection();
+        return;
+    }
+
+    // 그 밖의 트랙은 "덩어리" 단위로 움직인다: 묶음은 구성원까지 한 덩어리라서, 묶음 한가운데에 끼어들지 않고 통째로 넘어간다
+    struct Unit { te::AudioTrack* head = nullptr; te::Track* last = nullptr; };
+    std::vector<Unit> units;
+    for (auto* t : tracks())
+    {
+        if (stackOf (*t) != nullptr && ! units.empty())
+            units.back().last = t;
+        else
+            units.push_back ({ t, t });
+    }
+    int index = -1;
+    for (size_t i = 0; i < units.size(); ++i)
+        if (units[i].head == &track)
+            index = (int) i;
+    const auto target = juce::jlimit (0, (int) units.size() - 1, index + delta);
+    if (index < 0 || target == index)
         return;
 
     newTransaction ("Move track");
-    // 앞에 올 트랙: 위로 가면 target-1, 아래로 가면 target 자리의 트랙
-    te::Track* preceding = delta < 0 ? (target > 0 ? all[target - 1] : nullptr) : all[target];
-    edit_->moveTrack (&track, te::TrackInsertPoint (nullptr, preceding));
+    // 앞에 올 트랙: 위로 가면 target-1 덩어리의 끝, 아래로 가면 target 덩어리의 끝
+    te::Track* preceding = target < index ? (target > 0 ? units[(size_t) target - 1].last : nullptr) : units[(size_t) target].last;
+    const auto members = isStack (track) ? stackMembers (track) : juce::Array<te::AudioTrack*>();
+    moveTrackAfter (track, preceding);
+    te::Track* previous = &track;
+    for (auto* m : members)
+    {
+        moveTrackAfter (*m, previous);
+        previous = m;
+    }
     notifySelection();
 }
 
@@ -323,6 +477,9 @@ void Session::setClipName (te::Clip& clip, const juce::String& name)
 
 te::AudioTrack* Session::duplicateTrack (te::AudioTrack& source)
 {
+    if (isStack (source))
+        return duplicateStack (source); // 묶음은 구성원까지 통째로
+
     te::AudioTrack* result = nullptr;
     batch ("Duplicate track", [&]
     {
@@ -337,6 +494,7 @@ te::AudioTrack* Session::duplicateTrack (te::AudioTrack& source)
                 if (t != result)
                     taken.add (t->getName());
             result->setName (uniqueName (source.getName(), taken));
+            adoptCopiedTrack (*result, stackOf (source)); // 묶음 안의 트랙을 복제하면 사본도 같은 묶음으로 나간다
             select (result, nullptr);
         }
     });
@@ -408,6 +566,7 @@ te::WaveAudioClip* Session::addSample (const juce::File& sample, double atBeat, 
 
 te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::String& fileName, double atBeat, te::AudioTrack* into)
 {
+    PD_PERF ("session.importAudio");
     lastImportError_.clear();
     newTransaction ("Import audio"); // 앞 작업과 섞이지 않게 (묶음 안이면 묶음을 따른다)
     auto folder = audioFolder();
@@ -481,7 +640,7 @@ te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::Stri
     te::WaveAudioClip* result = nullptr;
     batch ("Import audio", [&]
     {
-        auto* track = into;
+        auto* track = into != nullptr && isStack (*into) ? nullptr : into; // 묶음 트랙 위에 놓으면 새 트랙을 만든다
         if (track == nullptr)
         {
             const auto existing = tracks();
@@ -575,8 +734,8 @@ bool Session::exportDawProject (juce::OutputStream& out)
     tempo->setAttribute ("max", "400");
     auto* sig = transport->createNewChildElement ("TimeSignature");
     sig->setAttribute ("id", id());
-    sig->setAttribute ("numerator", timeSigNumerator());
-    sig->setAttribute ("denominator", timeSigDenominator());
+    sig->setAttribute ("numerator", barMap().segments.front().numerator); // 곡 처음의 박자표
+    sig->setAttribute ("denominator", barMap().segments.front().denominator);
 
     auto* structure = project.createNewChildElement ("Structure");
     const auto masterChannelId = "master";
@@ -731,7 +890,7 @@ bool Session::exportReaperProject (juce::OutputStream& out)
     const auto q = [] (const juce::String& s) { return "\"" + s.replace ("\"", "'") + "\""; };
 
     rpp << "<REAPER_PROJECT 0.1 \"6.0/PocketDAW\" 0" << nl;
-    rpp << "  TEMPO " << num (bpm()) << " " << timeSigNumerator() << " " << timeSigDenominator() << nl;
+    rpp << "  TEMPO " << num (bpm()) << " " << barMap().segments.front().numerator << " " << barMap().segments.front().denominator << nl;
     rpp << "  SAMPLERATE 48000 0 0" << nl;
 
     for (auto* t : tracks())

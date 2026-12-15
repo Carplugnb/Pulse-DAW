@@ -1,4 +1,20 @@
+#include "RegionParamsSheet.h"
+#include "TrackParamsSheet.h"
+#include "MenuSheet.h"
+#include "TempoSheet.h"
+#include "ChordSheet.h"
+#include "BusSendsSheet.h"
+#include "SessionPlayerSheet.h"
+#include "TunerSheet.h"
+#include "../engine/PerfLog.h"
+#if defined (__ANDROID__)
+ #include <sys/resource.h>
+ #include <unistd.h>
+ #include <android/log.h>
+#endif
 #include "MainComponent.h"
+#include "../engine/DeviceTuning.h"
+#include "SystemInfo.h"
 #include "SettingsSheet.h"
 #include "PluginImport.h"
 #include "PcBridgePage.h"
@@ -15,6 +31,24 @@ MainComponent::MainComponent (Session& s)
     setWantsKeyboardFocus (true);
 
     addAndMakeVisible (controlBar_);
+    addChildComponent (controlBar_.bottomRow()); // 폰 세로: 재생 단추 줄을 엄지 쪽 아래에
+    inputMode_.setEnabled (settings::adaptToInput());
+    inputMode_.onLayoutChange = [this] { resized(); repaint(); };
+    // 플러그인 노브(ParamKnob)를 잡고 놓는 것을 오토메이션 쓰기로 넘긴다
+    paramGestureHook() = [this] (te::AutomatableParameter& p, bool begin)
+    {
+        if (begin)
+            session_.beginParamGesture (&p);
+        else
+            session_.endParamGesture (&p);
+    };
+    addAndMakeVisible (ripple_);
+    const auto relayout = [this] { applyShown(); resized(); repaint(); };
+    panelOpen_.onUpdate = relayout;
+    sideOpen_.onUpdate = relayout;
+    panelOpen_.onFinish = [this] { updateCovering(); };
+    sideOpen_.onFinish = [this] { updateCovering(); };
+    panelFade_.onUpdate = [this] { applyShown(); };
     addAndMakeVisible (viewBar_);
     addChildComponent (thumbBar_);
     addAndMakeVisible (tracks_);
@@ -23,9 +57,80 @@ MainComponent::MainComponent (Session& s)
         addChildComponent (c);
 
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
+    tracks_.liveLoops().onOpenEditor = [this] { showPanel (Panel::editor); };
+    tracks_.arrange().onEditChord = [this] (double beat, int index) { showChordSheet (beat, index); };
+    inspector_.onShowSends = [this] { if (auto* t = session_.selectedTrack()) showBusSends (*t); };
+    // 믹서 스트립을 길게: 트랙 화면 헤더와 같은 트랙 메뉴를 그 스트립 자리에
+    mixer_.onTrackMenu = [this] (te::AudioTrack& t, juce::Component& target)
+    {
+        if (const auto which = session_.busOfTrack (t))
+        {
+            // 버스 스트립: 이펙트 · 이름 · 지우기
+            const auto b = *which;
+            juce::PopupMenu m;
+            m.addSectionHeader (t.getName());
+            m.addItem (ui::u8 ("이펙트 열기"), [this, b] { openBus (b); });
+            m.addItem (ui::u8 ("이름 바꾸기…"), [this, b]
+            {
+                auto* w = new juce::AlertWindow (ui::u8 ("버스 이름"), {}, juce::MessageBoxIconType::NoIcon);
+                w->addTextEditor ("name", session_.busName (b));
+                w->addButton (ui::u8 ("확인"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+                w->addButton (ui::u8 ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, b] (int result)
+                {
+                    if (result == 1)
+                        session_.setBusName (b, w->getTextEditorContents ("name"));
+                }), true);
+            });
+            m.addSeparator();
+            m.addItem (ui::u8 ("버스 지우기 (보내던 센드도)"), [this, b] { session_.deleteBus (b); });
+            ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&target).withStandardItemHeight (44));
+            return;
+        }
+        auto& arrange = tracks_.arrange();
+        const auto index = session_.visibleTracks().indexOf (&t);
+        if (auto* header = index >= 0 ? arrange.header (index) : nullptr)
+            header->showMenu (&target);
+    };
+    tracks_.arrange().onShowTuner = [this] { perform (Action::showTuner); };
+    plugins_.onPickInstrument = [this]
+    {
+        showSide (Side::browser);
+        browser_.showInstruments (true);
+    };
+    tracks_.arrange().onPickInstrument = [this]
+    {
+        // 빈 MIDI 트랙을 만든 뒤: 악기를 바로 고를 수 있게 브라우저 악기 목록을 연다 (톡 = 그 트랙 악기를 바꾼다)
+        showSide (Side::browser);
+        browser_.showInstruments (true);
+    };
     browser_.onEffectAdded = [this] { showPanel (Panel::plugins); };
+    plugins_.onBrowseEffects = [this]
+    {
+        showSide (Side::browser);
+        browser_.showInstruments (false);
+        browser_.searchBox().grabKeyboardFocus();
+    };
     plugins_.onDetailChanged = [this] (bool opened)
     {
+        browser_.focusChanged();
+        // 플러그인 자체 화면(VitaRM · OB-Xf · Dexed …)은 바로 크게 연다. 닫으면 원래대로
+        if (opened && plugins_.detail() != nullptr && plugins_.detail()->isNative() && ! maximized_)
+        {
+            autoMaximized_ = true;
+            if (side_ != Side::none)
+                showSide (Side::none);
+            setMaximized (true);
+            updateCovering();
+            juce::Timer::callAfterDelay (1000, [safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateCovering(); });
+            return;
+        }
+        if (! opened && autoMaximized_)
+        {
+            autoMaximized_ = false;
+            if (maximized_)
+                setMaximized (false);
+        }
         // 플러그인 화면을 열면 아래 영역을 넉넉하게 (Logic처럼 위 트랙은 그대로 보인다)
         if (opened && ! maximized_ && panelFraction_ < 0.56f)
         {
@@ -54,22 +159,236 @@ MainComponent::MainComponent (Session& s)
             gl_.detach();
     };
     plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
+    // 손가락으로 길게 눌러 연 메뉴는 큰 세부 창으로 (팝업 메뉴는 손끝 떨림에 닫히거나 항목이 눌려 버린다)
+    ui::MenuRoute::sheet = [this] (const juce::PopupMenu& m, const juce::String& title)
+    {
+        showOverlay (ui::makeMenuSheet (m, title.isNotEmpty() ? title : ui::u8 ("메뉴")));
+        return true;
+    };
+    ui::MenuRoute::closeSheet = [this]
+    {
+        if (overlay_ != nullptr && overlay_->getName() == "MenuSheet")
+            showOverlay (nullptr);
+    };
     controlBar_.onSettings = [this] { showSettingsMenu(); };
     browser_.onAddPlugins = [this] { showPluginImport(); };
     browser_.onNotice = [this] (const juce::String& t) { notify (t); };
+    arrange().onRowDropped = [this] (const juce::var& d, int trackIndex)
+    {
+        const auto tracks = session_.visibleTracks(); // 트랙 화면의 줄 번호 (접힌 묶음의 구성원은 줄이 없다)
+        if (! browser_.performRowDrop (d, juce::isPositiveAndBelow (trackIndex, tracks.size()) ? tracks[trackIndex] : nullptr))
+            notify (ui::u8 ("여기에는 넣을 수 없어요"));
+        else if (trackIndex < 0)
+            arrange().trackAdded();
+    };
+    plugins_.onRowDropped = [this] (const juce::var& d)
+    {
+        if (! browser_.performRowDrop (d, session_.selectedTrack()))
+            notify (ui::u8 ("트랙을 먼저 골라 주세요"));
+    };
+    browser_.splicePane().onPopOut = [this] { popOutSplice(); };
+    browser_.splicePane().onWebDrag = [this] (SplicePane::WebDrag phase, juce::Point<int> screen, const juce::String& name)
+    {
+        handleSpliceWebDrag (phase, screen, name);
+    };
+    browser_.splicePane().onDragFileReady = [this] (const juce::File& f)
+    {
+        // 놓은 지 2분 안에 받아진 것만 그 자리에 (받기가 실패했다 나중에 다른 걸 받으면 엉뚱한 데 들어가지 않게)
+        if (pendingSpliceDrop_.track > -2 && juce::Time::getMillisecondCounterHiRes() - pendingSpliceDrop_.atMs < 120000.0)
+        {
+            placeSpliceSample (f, pendingSpliceDrop_);
+            pendingSpliceDrop_ = {};
+        }
+        else
+            spliceDragFile_ = f; // 아직 손가락을 놓지 않았다: 놓을 때 넣는다
+    };
+    addChildComponent (dragPill_);
+    browser_.splicePane().onDock = [this] { dockSplice(); };
+    browser_.splicePane().onDownloaded = [this] (const juce::File& f)
+    {
+        // 받자마자 '넣기' 한 번이면 재생 위치에 (고른 오디오 트랙, 없으면 새 트랙)
+        juce::Component::SafePointer<MainComponent> safe (this);
+        snackbar_.show (ui::u8 ("Splice에서 받았어요: ") + f.getFileNameWithoutExtension(), ui::u8 ("넣기"), [safe, f]
+        {
+            if (safe == nullptr || ! f.existsAsFile())
+                return;
+            if (samples::isMidiFile (f))
+            {
+                if (safe->session_.importMidiFile (f, safe->session_.positionBeats()) > 0)
+                    safe->arrange().trackAdded();
+                return;
+            }
+            const auto info = samples::describe (f, f.getParentDirectory());
+            auto* clip = safe->session_.addSample (f, safe->session_.positionBeats(), info.bpm, true);
+            if (clip == nullptr)
+                safe->notify (safe->session_.lastImportError());
+        });
+    };
     browser_.onPcBridge = [this] { showPcBridge(); };
+    browser_.onWideChanged = [this] { resized(); };
+    // 프리셋 탭: 열린 플러그인 화면이 있으면 그 플러그인, 없으면 고른 트랙의 악기
+    browser_.focusedPlugin = [this]() -> te::Plugin*
+    {
+        if (auto* d = plugins_.detail(); d != nullptr && d->pluginStillExists())
+            return &d->plugin();
+        if (auto* t = session_.selectedTrack())
+            return session_.instrumentOf (*t);
+        return nullptr;
+    };
+    browser_.onSavePreset = [this] (te::Plugin& p) { preset_ui::saveAs (session_, p, this, [this] { browser_.focusChanged(); }); };
+    browser_.onImportPreset = [this] (te::Plugin& p) { preset_ui::importFile (session_, p, [this] { browser_.focusChanged(); }); };
     session_.setCountInBars (settings::countInBars());
     thumbFolded_ = settings::folded ("thumb");
     addChildComponent (thumbStrip_);
     thumbStrip_.onOpen = [this] { setThumbFolded (false); };
+    session_.setMidiMergeRecording (settings::midiMerge());
     thumbBar_.onFold = [this] { setThumbFolded (true); };
+    // 표현 덧입히기: 엄지 막대에서 모드를 켜면 오른쪽 가장자리에 슬라이더, 녹음 단추를 누르고 있는 동안 재생하며 CC 를 다시 쓴다
+    addChildComponent (expressionStrip_);
+    keyboard_.onCapture = [this] { perform (Action::captureFlashback); };
+    thumbBar_.onExpressionMode = [this] (bool on)
+    {
+        if (! on && session_.isWritingExpression())
+            session_.endExpressionWrite();
+        expressionStrip_.setWriting (false);
+        expressionStrip_.setVisible (on);
+        if (on)
+            notify (ui::u8 ("녹음 단추를 누르고 있는 동안 오른쪽 슬라이더로 고른 트랙의 표현을 덧입혀요"));
+        resized();
+    };
+    thumbBar_.onExpressionHold = [this] (bool down)
+    {
+        if (down)
+        {
+            if (session_.beginExpressionWrite (expressionStrip_.controller(), expressionStrip_.value()))
+                expressionStrip_.setWriting (true);
+            else
+                notify (ui::u8 ("악기(MIDI) 트랙을 먼저 골라 주세요"));
+            return;
+        }
+        if (! session_.isWritingExpression())
+            return;
+        expressionStrip_.setWriting (false);
+        const auto written = session_.endExpressionWrite();
+        if (written == 0)
+            notify (ui::u8 ("지나간 구간에 MIDI 리전이 없어서 아무것도 쓰지 않았어요"));
+        tracks_.repaint();
+        editor_.repaint();
+    };
+    expressionStrip_.onValue = [this] (float v)
+    {
+        if (session_.isWritingExpression())
+            session_.expressionValue (v);
+    };
     addChildComponent (snackbar_);
+    addChildComponent (stemProgress_); // Stem Separator 로 나누는 동안만
+    stemProgress_.onTick = [this] { tracks_.arrange().repaint(); };
+    session_.onStemSplitDone = [safe = juce::Component::SafePointer<MainComponent> (this)] (bool ok, const juce::String& t)
+    {
+        if (safe == nullptr)
+            return;
+        safe->tracks_.arrange().repaint();
+        if (ok)
+        {
+            // 새 트랙들이 화면 아래에 생겨 안 보일 수 있다: 트랙 줄이 새로 만들어진 뒤 보이게 스크롤
+            juce::Timer::callAfterDelay (200, [safe]
+            {
+                if (safe == nullptr)
+                    return;
+                const auto rows = safe->session_.visibleTracks();
+                int first = -1, last = -1;
+                for (const auto& id : safe->session_.lastStemTracks())
+                    for (int i = 0; i < rows.size(); ++i)
+                        if (rows[i]->itemID == id)
+                        {
+                            first = first < 0 ? i : juce::jmin (first, i);
+                            last = juce::jmax (last, i);
+                        }
+                safe->tracks_.arrange().revealRows (first, last);
+            });
+            haptics::click();
+            safe->snackbar_.show (t, ui::u8 ("되돌리기"), [safe] { if (safe != nullptr) safe->perform (Action::undo); });
+        }
+        else
+            safe->snackbar_.show (t);
+    };
+    addChildComponent (learnBanner_); // MIDI 배우기 중에만 보인다
+    session_.onMidiLearnt = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& t)
+    {
+        haptics::click();
+        if (safe != nullptr)
+            safe->notify (ui::u8 ("이었어요: ") + t);
+    };
+    // 기기 부하가 한계에 가까우면 미리 알리고, 가장 무거운 트랙을 바로 얼릴 수 있게
+    controlBar_.loadMeter().onWarning = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& text, te::AudioTrack* heaviest)
+    {
+        if (safe == nullptr)
+            return;
+        if (heaviest == nullptr)
+        {
+            safe->notify (text);
+            return;
+        }
+        const auto id = heaviest->itemID;
+        safe->snackbar_.show (text, ui::u8 ("얼리기"), [safe, id]
+        {
+            if (safe != nullptr)
+                if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (safe->session_.edit(), id)))
+                    safe->session_.startFreeze (*t);
+        });
+    };
+
+    // 뒤에서 얼리기가 끝나면
+    session_.onFreezeFinished = [safe = juce::Component::SafePointer<MainComponent> (this)] (te::AudioTrack& t, bool ok, const juce::String& message)
+    {
+        if (safe == nullptr)
+            return;
+        safe->tracks_.repaint();
+        if (! ok)
+            safe->notify (t.getName() + ui::u8 (" 얼리기: ") + message);
+        else if (safe->session_.isAutoFrozen (t))
+            safe->notify (t.getName() + ui::u8 (" 트랙을 얼려 CPU를 아꼈어요 · 고르면 다시 녹아요"));
+        else
+            safe->notify (t.getName() + ui::u8 (" 트랙을 얼렸어요"));
+    };
+
+    // 지우기는 잘못 눌렀을 때 바로 되돌릴 수 있게 알림에 "되돌리기"를 단다
+    session_.onRemoved = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& t)
+    {
+        if (safe != nullptr)
+            safe->snackbar_.show (t, ui::u8 ("되돌리기"), [safe] { if (safe != nullptr) safe->perform (Action::undo); });
+    };
     session_.onAudioNotice = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::String& t)
     {
         if (safe != nullptr)
             safe->notify (t);
     };
     haptics::setEnabled (settings::haptics());
+
+    // 앱이 죽었었거나 깨진 파일을 백업으로 되살렸으면 알린다
+    if (const auto recovered = session_.takeRecoveryMessage(); recovered.isNotEmpty())
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this), recovered]
+                                         { if (safe != nullptr) safe->notify (recovered); });
+
+   #if JUCE_ANDROID
+    // 기기 갈래가 많아서: 권장(스냅드래곤 8 Elite급)보다 낮으면 처음 한 번 안내한다
+    if (! settings::flag ("deviceNoticeShown"))
+    {
+        const auto info = tuning::deviceInfo();
+        if (info.klass != tuning::DeviceClass::recommended)
+        {
+            settings::setFlag ("deviceNoticeShown", true);
+            juce::String text = ui::u8 ("이 기기는 ") + tuning::className (info.klass) + ui::u8 ("이에요. 이렇게 맞췄어요:\n");
+            for (const auto& a : tuning::adviceFor (info.klass))
+                text << "\n• " << a;
+            juce::MessageManager::callAsync ([text]
+            {
+                juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (juce::String::fromUTF8 ("기기 안내"))
+                                                  .withMessage (text).withButton ("OK", 1), nullptr);
+            });
+        }
+    }
+   #endif
     startTimerHz (30);
 
    #if JUCE_ANDROID
@@ -110,6 +429,16 @@ MainComponent::MainComponent (Session& s)
     {
         transfer_.importMidi (0.0, [this] (bool ok, const juce::String& m) { report (ok, m); });
     };
+    tracks_.arrange().onShowPlayer = [this] (te::MidiClip& c) { showSessionPlayer (c); };
+    tracks_.arrange().onShowRegionParams = [this] (te::Clip& c)
+    {
+        showOverlay (std::make_unique<ui::Sheet> (c.getName().isNotEmpty() ? c.getName() : ui::u8 ("리전 설정"), std::make_unique<RegionParamsPage> (session_, c)));
+    };
+    TrackHeader::onShowTrackParams = [this] (te::AudioTrack& t)
+    {
+        showOverlay (std::make_unique<ui::Sheet> (t.getName(), std::make_unique<TrackParamsPage> (session_, t)));
+    };
+    tracks_.arrange().onSplitStems = [this] (te::AudioClipBase& c) { showStemSplit (c); };
     tracks_.arrange().onExportClipMidi = [this]
     {
         if (auto* clip = session_.selectedClip())
@@ -125,11 +454,29 @@ MainComponent::MainComponent (Session& s)
     updateVisibility();
     updateTouchDiagnostics();
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateRenderer(); });
+
+    snackbar_.avoidBelow = [this] { const auto h = handleArea(); return h.isEmpty() ? 0 : h.getY(); };
+
+    // 브리지 플러그인(Wine · Box64 · PC)은 뒤에서 띄운다: 다 뜨거나 실패하면 알린다
+    bridge::BridgeFormat::onLoaded = [this] (const juce::String& name, const juce::String& error)
+    {
+        notify (error.isEmpty() ? name + ui::u8 (" 준비됐어요")
+                                : name + ui::u8 ("을(를) 열지 못했어요: ") + error);
+        repaint();
+        plugins_.refreshTiles();
+    };
 }
 
 MainComponent::~MainComponent()
 {
+    ui::MenuRoute::sheet = nullptr;
+    ui::MenuRoute::closeSheet = nullptr;
+    TrackHeader::onShowTrackParams = nullptr;
+    bridge::BridgeFormat::onLoaded = nullptr;
+    snackbar_.avoidBelow = nullptr;
+    paramGestureHook() = nullptr;
     session_.onAudioNotice = nullptr;
+    session_.onMidiLearnt = nullptr;
     if (touchProbe_ != nullptr)
         juce::Desktop::getInstance().removeGlobalMouseListener (touchProbe_.get());
     plugins_.closeDetail (false);
@@ -149,12 +496,29 @@ bool MainComponent::perform (Action action)
         case Action::togglePlay:      session_.togglePlay(); return true;
         case Action::stopAndRewind:   session_.stopAndRewind(); return true;
         case Action::toggleRecord:
+           #if JUCE_ANDROID
+            // 처음 녹음할 때 한 번: 백그라운드 제한 때문에 녹음·내보내기가 끊기지 않게 풀어 달라고 묻는다
+            if (! session_.isRecording() && ! settings::flag ("askedBattery") && ! systeminfo::batteryUnrestricted())
+            {
+                settings::setFlag ("askedBattery", true);
+                juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle (ui::u8 ("백그라운드 제한"))
+                                                  .withMessage (ui::u8 ("다른 앱을 잠깐 볼 때 녹음·내보내기가 끊기지 않게, 이 앱을 배터리 최적화에서 빼 주세요.\n"
+                                                                        "삼성 기기는 앱 정보 → 배터리 → '제한 없음'도 골라 주세요 (절전 앱 목록에서 빠져요)."))
+                                                  .withButton (ui::u8 ("풀기"), 1).withButton (ui::u8 ("나중에"), 0),
+                                              [] (int result) { if (result == 1) systeminfo::requestBatteryUnrestricted(); });
+            }
+           #endif
             if (! session_.isRecording() && session_.selectedTrack() == nullptr && ! session_.tracks().isEmpty())
                 session_.select (session_.tracks().getFirst(), nullptr);
             session_.toggleRecording();
             tracks_.repaint();
             return true;
         case Action::toggleLoop:      session_.setLoopEnabled (! session_.loopEnabled()); tracks_.repaint(); return true;
+        case Action::togglePunch:
+            session_.setPunchEnabled (! session_.punchEnabled());
+            tracks_.repaint();
+            snackbar_.show (session_.punchEnabled() ? ui::u8 ("펀치 녹음 켬 — 사이클 구간에서만 녹음해요 (눈금자의 빨간 띠)") : ui::u8 ("펀치 녹음 끔"));
+            return true;
         case Action::toggleMetronome: session_.setMetronomeEnabled (! session_.metronomeEnabled()); return true;
         case Action::save:            session_.save(); return true;
 
@@ -164,6 +528,15 @@ bool MainComponent::perform (Action action)
         case Action::togglePlugins:   toggle (Panel::plugins); return true;
         case Action::toggleBrowser:   showSide (side_ == Side::browser ? Side::none : Side::browser); return true;
         case Action::toggleInspector: showSide (side_ == Side::inspector ? Side::none : Side::inspector); return true;
+
+        case Action::captureFlashback:
+            if (auto* made = session_.captureFlashback())
+            {
+                notify (ui::u8 ("방금 연주를 리전으로 넣었어요 (") + juce::String (made->getSequence().getNotes().size()) + ui::u8 ("음)"));
+                return true;
+            }
+            notify (ui::u8 ("넣을 연주가 없어요. 녹음 안 하고 친 것만 넣을 수 있어요"));
+            return true;
 
         case Action::closeAllPanels:
             panel_ = Panel::none;
@@ -175,12 +548,21 @@ bool MainComponent::perform (Action action)
             showProjects();
             return true;
 
+        case Action::showTempoTrack:
+            showTempoTrack();
+            return true;
+
+        case Action::showTuner:
+            showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("튜너"), std::make_unique<TunerPage>()));
+            return true;
+
         case Action::undo:
         case Action::redo:
         {
             // 피아노롤이 되돌리기와 함께 노트 선택도 정리한다.
             const auto ok = editor_.roll().perform (action);
             tracks_.repaint();
+            editor_.repaint(); // 컨트롤러 레인도
             return ok;
         }
 
@@ -197,7 +579,12 @@ bool MainComponent::perform (Action action)
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
     if (const auto action = keyMap_.lookup (key))
-        return perform (*action);
+    {
+        const auto handled = perform (*action);
+        if (handled)
+            inputMode_.noteKeyboardShortcut(); // 실제 키보드로 쓰는 중 → 퀵바를 접는다
+        return handled;
+    }
 
     return false;
 }
@@ -237,6 +624,7 @@ bool MainComponent::backPressed()
 
 void MainComponent::showOverlay (std::unique_ptr<juce::Component> c)
 {
+    PD_PERF ("main.showOverlay");
     overlay_ = std::move (c);
     if (overlay_ != nullptr)
     {
@@ -245,10 +633,15 @@ void MainComponent::showOverlay (std::unique_ptr<juce::Component> c)
         overlay_->toFront (true);
 
         if (auto* editor = dynamic_cast<OverlayBase*> (overlay_.get()))
-            editor->onClose = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
-                                                                        { if (safe) safe->showOverlay (nullptr); }); };
+            editor->onClose = [this, closing = overlay_.get()]
+            {
+                // 닫히는 그 창일 때만 치운다 (메뉴 창의 항목이 새 창을 연 뒤에 닫힘이 끝나도 새 창은 남게)
+                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this), closing]
+                                                 { if (safe && safe->overlay_.get() == closing) safe->showOverlay (nullptr); });
+            };
     }
     updateCovering();
+    snackbar_.place (true); // 먼저 떠 있던 알림이 새 시트의 아래쪽 줄을 가리지 않게
 }
 
 void MainComponent::report (bool ok, const juce::String& message)
@@ -256,7 +649,60 @@ void MainComponent::report (bool ok, const juce::String& message)
     // 잘 됐으면 결과가 화면에 보이므로 조용히, 안 됐을 때만 알린다
     tracks_.repaint();
     if (! ok)
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "PocketDAW", message);
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Pulse", message);
+}
+
+void MainComponent::showTempoTrack()
+{
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("템포 · 박자 · 조"), std::make_unique<TempoPage> (session_)));
+}
+
+void MainComponent::showChordSheet (double beat, int index)
+{
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("코드"), nullptr);
+    auto* raw = sheet.get();
+    sheet->setContent (std::make_unique<ChordPage> (session_, beat, index, [raw] { raw->close(); }));
+    showOverlay (std::move (sheet));
+}
+
+void MainComponent::showStemSplit (te::AudioClipBase& clip)
+{
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("Stem Separator · ") + clip.getName(), nullptr);
+    auto* raw = sheet.get();
+    sheet->setContent (std::make_unique<StemSplitPage> (session_, clip, [raw] { raw->close(); }));
+    showOverlay (std::move (sheet));
+}
+
+void MainComponent::showSessionPlayer (te::MidiClip& clip)
+{
+    if (! session_.isSessionPlayer (clip))
+        return;
+    auto sheet = std::make_unique<ui::Sheet> (clip.getName(), nullptr);
+    sheet->setContent (std::make_unique<SessionPlayerPage> (session_, clip));
+    showOverlay (std::move (sheet));
+}
+
+void MainComponent::showBusSends (te::AudioTrack& track)
+{
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("버스 센드 · ") + track.getName(), nullptr);
+    auto* raw = sheet.get();
+    auto page = std::make_unique<BusSendsPage> (session_, track);
+    page->onOpenBus = [this, raw] (Session::Bus b)
+    {
+        raw->close();
+        openBus (b);
+    };
+    sheet->setContent (std::move (page));
+    showOverlay (std::move (sheet));
+}
+
+void MainComponent::openBus (Session::Bus which)
+{
+    if (auto* t = session_.ensureBusForUi (which))
+    {
+        session_.select (t, nullptr);
+        showPanel (Panel::plugins);
+    }
 }
 
 void MainComponent::showSettingsMenu()
@@ -288,24 +734,140 @@ void MainComponent::updateTouchDiagnostics()
 
 void MainComponent::timerCallback()
 {
+    perf::Log::get().tick();
+    PD_PERF ("main.timer");
+    // 자동 프리즈 (1초마다): 재생을 멈추고 화면을 한동안 안 만졌을 때 무거운 트랙 하나를 얼린다
+    // 뒤에서 얼리는 중이면 트랙 머리의 진행률을 자주 고친다
+    if (session_.anyFreezing() && freezeTicks_ % 8 == 0)
+        tracks_.repaint();
+    // 작은 단추 · 슬라이더에 손가락 자리(48dp)를 붙인다 (새로 생긴 부품을 위해 1/3초마다. 터치 화면에서만)
+    // Splice 창을 열고 닫으면 GPU 그리기를 내려놓거나 다시 붙인다
+    if (freezeTicks_ % 5 == 0 && wantsGpu() != gl_.isAttached())
+        updateCovering();
+    if (touchMargins_ && freezeTicks_ % 10 == 0)
+    {
+        PD_PERF ("main.touchMargins");
+        ui::TouchMargin::installAll (*this);
+    }
+    if (++freezeTicks_ % 30 == 0)
+    {
+        {
+            PD_PERF ("timer.settings");
+            inputMode_.setEnabled (settings::adaptToInput());
+            inputMode_.tick();
+            session_.setAutoFreezeEnabled (settings::autoFreeze());
+        }
+        {
+            PD_PERF ("timer.notices");
+            checkFirstUseNotices();
+        }
+        // 녹음을 못 시작했거나(권한·장치) 입력이 없었으면 알려 준다
+        if (const auto error = session_.lastRecordError(); error != shownRecordError_)
+        {
+            shownRecordError_ = error;
+            if (error.isNotEmpty())
+                snackbar_.show (error);
+            tracks_.repaint();
+        }
+        PD_PERF ("timer.autofreeze");
+        const auto lastTouch = juce::Desktop::getInstance().getMainMouseSource().getLastMouseDownTime();
+        const auto idle = (juce::Time::getCurrentTime() - lastTouch).inSeconds();
+        if (auto* frozen = session_.autoFreezeTick (idle))
+        {
+            juce::ignoreUnused (frozen); // 뒤에서 얼리는 중: 끝나면 onFreezeFinished가 알린다
+            tracks_.repaint();
+        }
+    }
+
+    renderProbeTick();
+
     // 메트로놈 진동: 소리와 같은 조건 (메트로놈 켜짐·카운트인, "녹음할 때만"이면 녹음 중에만)
+    PD_PERF ("timer.haptics");
     haptics::MetronomePulse::State st;
     const auto clicking = session_.metronomeEnabled() || session_.isCountingIn();
     const auto allowed = ! session_.metronomeRecordingOnly() || session_.isRecording();
     st.active = settings::metronomeHaptics() && session_.isPlaying() && clicking && allowed;
     if (st.active)
     {
-        st.beat = session_.positionBeats();
-        st.bpm = session_.bpm();
-        st.unit = session_.beatUnit();
-        st.perBar = session_.beatsPerBar();
-        if (auto* d = session_.deviceManager().getCurrentAudioDevice())
+        // 재생 위치의 박자 구간 기준으로 (박자 변화가 있으면 구간마다 다시 센다)
+        const auto pos = session_.positionBeats();
+        const auto segment = session_.barMap().segmentAt (pos);
+        st.beat = pos - segment.beat;
+        st.bpm = session_.bpmAt (pos);
+        st.unit = segment.unit();
+        st.perBar = segment.perBar();
+        // 출력 지연은 1초에 한 번만 묻는다 (기기에 따라 오디오 장치에 묻는 것이 느리다)
+        if (hapticLatencyMs_ < 0.0 || freezeTicks_ % 30 == 1)
         {
-            const auto rate = juce::jmax (1.0, d->getCurrentSampleRate());
-            st.latencyMs = 1000.0 * (d->getOutputLatencyInSamples() + d->getCurrentBufferSizeSamples()) / rate;
+            PD_PERF ("timer.latency");
+            hapticLatencyMs_ = 0.0;
+            if (auto* d = session_.deviceManager().getCurrentAudioDevice())
+            {
+                const auto rate = juce::jmax (1.0, d->getCurrentSampleRate());
+                hapticLatencyMs_ = 1000.0 * (d->getOutputLatencyInSamples() + d->getCurrentBufferSizeSamples()) / rate;
+            }
         }
+        st.latencyMs = hapticLatencyMs_;
     }
     pulse_.update (st);
+}
+
+/** 이 기기에서 GPU 그리기와 소프트웨어 그리기 중 어느 쪽이 덜 멈추는지 잰다 (안드로이드, 앱을 켠 뒤 한 번).
+    화면 전체를 여덟 번씩 다시 그리며 타이머 간격(= 메시지 스레드가 막힌 시간)을 모아 기록에 남긴다.
+    GPU 종류(Adreno·Mali·Xclipse)마다 결과가 달라서, 실기기 자동 시험 기록으로 기본값을 정하려는 것. */
+void MainComponent::renderProbeTick()
+{
+   #if JUCE_ANDROID
+    constexpr int startTick = 150, warm = 4, shots = 8; // 켜고 5초 뒤
+    if (probePhase_ == 0)
+    {
+        // 두 기기(Pixel Tablet · Galaxy Tab S10+)에서 GPU 와 소프트웨어가 비슷하게 나와 기본은 끔.
+        // 다른 기기를 볼 때만 설정 파일의 renderProbe 를 켠다 (재는 동안 화면이 1초쯤 깜빡인다).
+        if (! settings::flag ("renderProbe") || freezeTicks_ < startTick || ! settings::gpuRendering())
+            return;
+        if (overlay_ != nullptr || session_.isPlaying())
+            return; // 조용할 때만
+        probePhase_ = 1;
+        probeStep_ = 0;
+        probeSum_[0] = probeSum_[1] = probeMax_[0] = probeMax_[1] = probeFrame_[0] = probeFrame_[1] = 0.0;
+    }
+    if (probePhase_ == 3)
+        return;
+
+    auto& log = perf::Log::get();
+    const auto mode = probePhase_ - 1; // 0 GPU, 1 소프트웨어
+    if (probeStep_ >= warm)
+    {
+        probeSum_[mode] += log.lastGapMs;
+        probeMax_[mode] = juce::jmax (probeMax_[mode], log.lastGapMs);
+        probeFrame_[mode] += log.lastFrameMs;
+    }
+    if (++probeStep_ < warm + shots + 1)
+    {
+        repaint();
+        return;
+    }
+
+    probeStep_ = 0;
+    if (probePhase_ == 1)
+    {
+        probePhase_ = 2;
+        probeForceSoftware_ = true;
+        updateCovering();
+        repaint();
+        return;
+    }
+
+    probeForceSoftware_ = false;
+    probePhase_ = 3;
+    updateCovering();
+    repaint();
+    const auto line = [&] (int m) { return juce::String (juce::roundToInt (probeSum_[m] / shots)) + "/" + juce::String (juce::roundToInt (probeMax_[m]))
+                                           + " paint " + juce::String (juce::roundToInt (probeFrame_[m] / shots)); };
+    log.log ("PROBE " + juce::String (getWidth()) + "x" + juce::String (getHeight()) + " scale "
+             + juce::String (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->scale, 2)
+             + " | gpu gap avg/max " + line (0) + " | sw gap avg/max " + line (1) + " (ms, 30Hz tick = 33)");
+   #endif
 }
 
 void MainComponent::showPluginImport()
@@ -353,13 +915,42 @@ static bool gpuUiSupported()
    #endif
 }
 
+void MainComponent::RenderPriority::renderOpenGL()
+{
+    if (raised)
+        return;
+    raised = true;
+   #if JUCE_ANDROID
+    // android.os.Process.THREAD_PRIORITY_DISPLAY (-4) 와 URGENT_DISPLAY (-8) 사이. 오디오 스레드(-16 이하)보다는 낮게.
+    const auto tid = (id_t) gettid();
+    const auto before = getpriority (PRIO_PROCESS, tid);
+    const auto ok = setpriority (PRIO_PROCESS, tid, -6) == 0;
+    // 그리는 스레드에서 부르므로 기록(메시지 스레드 것)은 건드리지 않고 logcat 에만 남긴다
+    __android_log_print (ANDROID_LOG_WARN, "PulsePerf", "GL render thread nice %d -> %d%s", before,
+                         getpriority (PRIO_PROCESS, tid), ok ? "" : " (failed)");
+   #endif
+}
+
+bool MainComponent::spliceWebShowing()
+{
+    auto& web = browser_.splicePane().web();
+    if (! web.created())
+        return false;
+    for (juce::Component* c = &web; c != nullptr; c = c->getParentComponent())
+        if (! c->isVisible() || c == this)
+            return c == this;
+    return false;
+}
+
 bool MainComponent::wantsGpu()
 {
     if (! gpuUiSupported())
         return false;
 
     const auto pluginGLVisible = panel_ == Panel::plugins && plugins_.hasOpenGLEditor() && ! coveredNow();
-    return settings::gpuRendering() && ! pluginGLVisible;
+    // Splice 웹 화면(안드로이드 WebView)이 보이는 동안도 GPU 그리기를 내려놓는다: 앱 화면의 OpenGL SurfaceView 가
+    // 나중에 붙으면 WebView 자리에 구멍을 뚫어 Splice 창이 빈 칸으로 보였다 (Y700 실기기)
+    return settings::gpuRendering() && ! pluginGLVisible && ! spliceWebShowing() && ! probeForceSoftware_;
 }
 
 void MainComponent::dropGpuIfNeeded()
@@ -370,11 +961,13 @@ void MainComponent::dropGpuIfNeeded()
 
 void MainComponent::updateCovering()
 {
+    PD_PERF ("main.updateCovering");
     dropGpuIfNeeded();
     plugins_.setNativeEditorCovered (coveredNow());
 
     if (wantsGpu() && ! gl_.isAttached())
     {
+        gl_.setRenderer (&renderPriority_);
         gl_.setComponentPaintingEnabled (true);
         gl_.setContinuousRepainting (false);
         gl_.attachTo (*this);
@@ -397,6 +990,7 @@ void MainComponent::showAudioSettings()
 //==============================================================================
 void MainComponent::showPanel (Panel p)
 {
+    PD_PERF ("main.showPanel");
     if (p != panel_)
         maximized_ = false;
 
@@ -406,19 +1000,36 @@ void MainComponent::showPanel (Panel p)
 
 void MainComponent::showSide (Side s)
 {
+    PD_PERF ("main.showSide");
+    // 플러그인 화면을 보는 중에 브라우저를 열면 그 플러그인의 프리셋부터 (Logic처럼)
+    if (s == Side::browser && side_ != Side::browser && panel_ == Panel::plugins && plugins_.detail() != nullptr)
+        browser_.showPresets();
     side_ = s;
     updateVisibility();
 }
 
 void MainComponent::updateVisibility()
 {
+    PD_PERF ("main.updateVisibility");
     dropGpuIfNeeded(); // OpenGL 플러그인 화면이 다시 보이기 전에 내려놓는다
-    editor_.setVisible (panel_ == Panel::editor);
-    plugins_.setVisible (panel_ == Panel::plugins);
-    mixer_.setVisible (panel_ == Panel::mixer);
-    keyboard_.setVisible (panel_ == Panel::keyboard);
-    browser_.setVisible (side_ == Side::browser);
-    inspector_.setVisible (side_ == Side::inspector);
+
+    // 아래 패널: 열리면 밀려 올라오고 닫히면 내려간다. 다른 패널로 바꾸면 새 패널이 짧게 또렷해진다
+    if (panel_ != Panel::none)
+    {
+        if (panel_ != shownPanel_ && panelOpen_.get() > 0.5f)
+        {
+            panelFade_.snap (0.0f);
+            panelFade_.set (1.0f, theme::motion::fast);
+        }
+        shownPanel_ = panel_;
+    }
+    panelOpen_.set (panel_ != Panel::none ? 1.0f : 0.0f, panel_ != Panel::none ? 240 : 170);
+
+    // 옆 칸(브라우저·인스펙터): 옆에서 밀려 나온다
+    if (side_ != Side::none)
+        shownSide_ = side_;
+    sideOpen_.set (side_ != Side::none ? 1.0f : 0.0f, side_ != Side::none ? 240 : 170);
+    applyShown();
 
     viewBar_.setState (side_ == Side::browser, side_ == Side::inspector, panel_ == Panel::editor,
                        panel_ == Panel::plugins, panel_ == Panel::mixer, panel_ == Panel::keyboard);
@@ -428,13 +1039,41 @@ void MainComponent::updateVisibility()
     updateCovering();
 }
 
+void MainComponent::applyShown()
+{
+    const auto panel = panel_ != Panel::none || panelOpen_.get() > 0.0f ? shownPanel_ : Panel::none;
+    editor_.setVisible (panel == Panel::editor);
+    plugins_.setVisible (panel == Panel::plugins);
+    mixer_.setVisible (panel == Panel::mixer);
+    keyboard_.setVisible (panel == Panel::keyboard);
+    const auto side = side_ != Side::none || sideOpen_.get() > 0.0f ? shownSide_ : Side::none;
+    browser_.setVisible (side == Side::browser);
+    inspector_.setVisible (side == Side::inspector);
+
+    const auto fade = panelFade_.get();
+    for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_, (juce::Component*) &keyboard_ })
+        if (! juce::approximatelyEqual (c->getAlpha(), c->isVisible() ? fade : 1.0f))
+            c->setAlpha (c->isVisible() ? fade : 1.0f);
+}
+
+int MainComponent::fullSideWidth() const
+{
+    // 폰 세로처럼 좁으면 트랙 위를 덮고, 넓으면 옆에 붙인다.
+    if (getWidth() < 700)
+        return middleArea().getWidth();
+    // Splice 웹 화면은 좁으면 쓰기 어렵다: 화면의 거의 절반까지 넓힌다
+    if (side_ == Side::browser && browser_.wantsWide())
+        return juce::jlimit (320, juce::jmax (320, getWidth() / 2), getWidth() * 9 / 20);
+    return juce::jlimit (260, 320, getWidth() / 4);
+}
+
 int MainComponent::sideWidth() const
 {
-    if (side_ == Side::none)
+    const auto open = side_ != Side::none ? juce::jmax (sideOpen_.get(), 0.001f) : sideOpen_.get();
+    if (open <= 0.0f)
         return 0;
 
-    // 폰 세로처럼 좁으면 트랙 위를 덮고, 넓으면 옆에 붙인다.
-    return getWidth() < 700 ? middleArea().getWidth() : juce::jlimit (260, 320, getWidth() / 4);
+    return juce::jmax (1, juce::roundToInt ((float) fullSideWidth() * open));
 }
 
 int MainComponent::thumbWidth() const
@@ -442,9 +1081,16 @@ int MainComponent::thumbWidth() const
     // 폰 세로처럼 좁으면 위 막대의 재생 버튼으로 충분하고, 가로 공간이 더 귀하다
     if (settings::thumbSide() == "off" || getWidth() < 600)
         return 0;
-    if (thumbFolded_)
-        return 22; // 가장자리 띠
-    return ThumbBar::widthFor (getHeight());
+    // 키보드로 쓰는 중이면 퀵바를 접는다 (슬쩍 밀려 들어가게, 손가락으로 만지면 다시 나온다)
+    const auto full = thumbFolded_ ? 22 : ThumbBar::widthFor (getHeight()); // 접혔으면 가장자리 띠
+    return juce::roundToInt ((float) full * (1.0f - inputMode_.quickBarHide()));
+}
+
+int MainComponent::bottomRowHeight() const
+{
+    if (railMode())
+        return 0;
+    return juce::roundToInt ((float) ControlBar::bottomRowHeightFor (getWidth()) * (1.0f - inputMode_.quickBarHide()));
 }
 
 void MainComponent::setThumbFolded (bool f)
@@ -467,13 +1113,14 @@ juce::Rectangle<int> MainComponent::middleArea() const
     if (railMode())
         r.removeFromLeft (ViewBar::railWidth);
     else
-        r.removeFromBottom (ViewBar::heightFor (getHeight()));
+        r.removeFromBottom (ViewBar::heightFor (getHeight()) + bottomRowHeight());
     return r;
 }
 
 juce::Rectangle<int> MainComponent::handleArea() const
 {
-    if (panel_ == Panel::none)
+    const auto open = panel_ != Panel::none ? juce::jmax (panelOpen_.get(), 0.001f) : panelOpen_.get();
+    if (open <= 0.0f)
         return {};
 
     auto r = middleArea();
@@ -484,15 +1131,26 @@ juce::Rectangle<int> MainComponent::handleArea() const
     // 낮은 화면(폰 가로)에서는 아래 영역을 조금 더 크게
     const auto fraction = maximized_ ? 0.86f : (getHeight() < 520 ? juce::jmax (panelFraction_, 0.5f) : panelFraction_);
     const auto minPanel = getHeight() < 520 ? 140 : 180;
-    const auto panelHeight = juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
-                                           (int) (available * fraction));
-    return { r.getX(), r.getBottom() - panelHeight - handleHeight, r.getWidth(), handleHeight };
+    // 플러그인 자체 화면을 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다)
+    const auto fullPlugin = maximized_ && panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr && const_cast<PluginsArea&> (plugins_).detail()->isNative();
+    auto panelHeight = fullPlugin ? juce::jmax (minPanel, available - handleHeight())
+                                  : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
+                                                  (int) (available * fraction));
+    // 믹서는 페이더가 움직일 길이가 있어야 한다 (8인치 태블릿 가로에서 페이더가 손가락 한 마디만 했다)
+    if ((panel_ == Panel::mixer || panel_ == Panel::plugins) && ! maximized_)
+        panelHeight = juce::jmax (panelHeight, juce::jmin (330, available - 130));
+    // 열리는 중이면 그만큼만 올라와 있다 (패널 자체는 제 크기 그대로, 아래로 밀려나 있다)
+    const auto risen = juce::roundToInt ((float) (panelHeight + handleHeight()) * open);
+    return { r.getX(), r.getBottom() - risen, r.getWidth(), handleHeight() };
 }
 
 void MainComponent::resized()
 {
+    PD_PERF ("main.resized");
+    theme::density::update (getWidth(), getHeight()); // 큰 화면이면 촘촘하게 (아래 크기 계산이 모두 이것을 본다)
     auto r = getLocalBounds();
     controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));
+    learnBanner_.setBounds (juce::Rectangle<int> (juce::jmin (640, getWidth() - 24), 56).withCentre ({ getWidth() / 2, controlBar_.getBottom() + 40 }));
     // 엄지 막대는 맨 바깥 가장자리에, 위 막대 아래부터 화면 끝까지
     const auto tw = thumbWidth();
     thumbBar_.setVisible (tw > 0 && ! thumbFolded_);
@@ -500,7 +1158,10 @@ void MainComponent::resized()
     if (tw > 0)
     {
         thumbBar_.setOnRight (thumbOnRight());
-        const auto area = thumbOnRight() ? r.removeFromRight (tw) : r.removeFromLeft (tw);
+        auto area = thumbOnRight() ? r.removeFromRight (tw) : r.removeFromLeft (tw);
+        // 접히는 동안에도 단추 배치는 그대로, 가장자리 밖으로 미끄러져 들어간다
+        const auto full = thumbFolded_ ? 22 : ThumbBar::widthFor (getHeight());
+        area = thumbOnRight() ? area.withWidth (full) : area.withLeft (area.getRight() - full);
         thumbStrip_.setChevron (thumbOnRight() ? icons::Kind::chevronLeft : icons::Kind::chevronRight);
         if (thumbFolded_)
             thumbStrip_.setBounds (area);
@@ -509,6 +1170,17 @@ void MainComponent::resized()
     }
     viewBar_.setVertical (railMode());
     viewBar_.setBounds (railMode() ? r.removeFromLeft (ViewBar::railWidth) : r.removeFromBottom (ViewBar::heightFor (getHeight())));
+    if (const auto bh = bottomRowHeight(); bh > 0)
+    {
+        // 접히는 동안: 높이는 그대로 두고 아래 보기 막대 뒤로 미끄러져 들어간다
+        controlBar_.bottomRow().setVisible (true);
+        controlBar_.bottomRow().setBounds (r.removeFromBottom (bh).withHeight (ControlBar::bottomRowHeightFor (getWidth())));
+        viewBar_.toFront (false);
+    }
+    else
+    {
+        controlBar_.bottomRow().setVisible (false);
+    }
     if (overlay_ != nullptr)
         overlay_->setBounds (getLocalBounds());
     if (touchProbe_ != nullptr)
@@ -517,35 +1189,261 @@ void MainComponent::resized()
     const auto side = sideWidth();
     if (side > 0)
     {
-        const auto sideBounds = r.withWidth (side);
+        // 열리는 동안에도 안쪽 배치는 다 열린 폭 그대로 두고, 왼쪽 밖에서 밀려 들어오게 한다 (내용이 찌그러지지 않게)
+        const auto full = fullSideWidth();
+        const auto sideBounds = r.withWidth (full).translated (side - full, 0);
         browser_.setBounds (sideBounds);
         inspector_.setBounds (sideBounds);
         if (getWidth() >= 700)
             r.removeFromLeft (side);
     }
 
-    if (panel_ == Panel::none)
+    const auto raiseBars = [this]
+    {
+        // 밀려 들어오는 칸이 가장자리 막대 위로 지나가지 않게 막대를 그 위에 둔다
+        browser_.toFront (false);
+        inspector_.toFront (false);
+        thumbBar_.toFront (false);
+        thumbStrip_.toFront (false);
+        if (expressionStrip_.isVisible())
+        {
+            // 오른쪽 가장자리 (오른손), 위 막대 아래부터 아래 막대 위까지 트랙 · 패널 위에 덮는다
+            auto m = middleArea();
+            expressionStrip_.setBounds (m.removeFromRight (ExpressionStrip::width));
+            expressionStrip_.toFront (false);
+        }
+        controlBar_.bottomRow().toFront (false);
+        viewBar_.toFront (false);
+        controlBar_.toFront (false);
+        raiseFloating();
+        if (overlay_ != nullptr)
+            overlay_->toFront (false);
+        ripple_.setBounds (getLocalBounds());
+        ripple_.toFront (false);
+    };
+
+    const auto handle = handleArea();
+    if (handle.isEmpty())
     {
         tracks_.setBounds (r);
+        raiseBars();
         return;
     }
 
-    const auto handle = handleArea();
     tracks_.setBounds (r.withBottom (handle.getY()));
-    const auto panel = r.withTop (handle.getBottom());
+    // 패널은 다 열렸을 때의 높이 그대로: 닫히는 동안에는 아래 막대 뒤로 내려간다
+    const auto panelHeightFull = panelOpen_.get() > 0.0f && panelOpen_.get() < 1.0f
+                                     ? juce::roundToInt ((float) (r.getBottom() - handle.getY()) / panelOpen_.get()) - handle.getHeight()
+                                     : r.getBottom() - handle.getBottom();
+    const auto panel = juce::Rectangle<int> (r.getX(), handle.getBottom(), r.getWidth(), juce::jmax (1, panelHeightFull));
 
     for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_, (juce::Component*) &keyboard_ })
         c->setBounds (panel);
 
     // 좁은 화면에서 옆 칸은 맨 위에 덮는다.
-    browser_.toFront (false);
-    inspector_.toFront (false);
-    if (overlay_ != nullptr)
-        overlay_->toFront (false);
+    raiseBars();
+    snackbar_.place(); // 아래 영역이 열리고 닫히면 알림 자리도 따라간다
+}
+
+void MainComponent::handleSpliceWebDrag (SplicePane::WebDrag phase, juce::Point<int> screen, const juce::String& name)
+{
+    auto& av = arrange();
+    const auto local = av.getLocalPoint (nullptr, screen).toFloat();
+    // 트랙 화면이 보이는지 (isShowing은 창이 데스크톱에 있어야 해서 여기선 부모들이 보이는지만 본다)
+    const auto arrangeVisible = [&]
+    {
+        for (juce::Component* c = &av; c != nullptr && c != this; c = c->getParentComponent())
+            if (! c->isVisible())
+                return false;
+        return true;
+    }();
+    switch (phase)
+    {
+        case SplicePane::WebDrag::start:
+            spliceDragFile_ = juce::File();
+            pendingSpliceDrop_ = {};
+            dragPill_.image = sampledrag::pill (name);
+            dragPill_.setSize (dragPill_.image.getWidth(), dragPill_.image.getHeight());
+            dragPill_.setVisible (true);
+            dragPill_.toFront (false);
+            [[fallthrough]];
+        case SplicePane::WebDrag::move:
+        {
+            const auto p = getLocalPoint (nullptr, screen);
+            dragPill_.setTopLeftPosition (p.x - dragPill_.getWidth() / 2, p.y - dragPill_.getHeight() - 18);
+            av.setDropPreview (arrangeVisible ? av.dropTargetAt (local, name) : ArrangeView::DropTarget {});
+            break;
+        }
+        case SplicePane::WebDrag::drop:
+        {
+            dragPill_.setVisible (false);
+            const auto target = arrangeVisible ? av.dropTargetAt (local, name) : ArrangeView::DropTarget {};
+            av.setDropPreview ({});
+            if (target.track < -1)
+            {
+                notify (ui::u8 ("트랙 화면 위에 놓으면 그 자리에 들어가요"));
+                break;
+            }
+            const PendingDrop drop { target.track, target.beat, juce::Time::getMillisecondCounterHiRes() };
+            if (spliceDragFile_.existsAsFile())
+            {
+                placeSpliceSample (spliceDragFile_, drop);
+                spliceDragFile_ = juce::File();
+            }
+            else
+            {
+                pendingSpliceDrop_ = drop;
+                notify (ui::u8 ("Splice에서 받는 중… 받는 대로 그 자리에 넣을게요"));
+            }
+            break;
+        }
+        case SplicePane::WebDrag::cancel:
+            dragPill_.setVisible (false);
+            av.setDropPreview ({});
+            break;
+    }
+}
+
+void MainComponent::placeSpliceSample (const juce::File& f, const PendingDrop& drop)
+{
+    if (samples::isMidiFile (f))
+    {
+        if (session_.importMidiFile (f, drop.beat) > 0)
+        {
+            haptics::click();
+            arrange().trackAdded();
+            notify (ui::u8 ("Splice MIDI를 새 트랙에 넣었어요: ") + f.getFileNameWithoutExtension());
+        }
+        return;
+    }
+    const auto info = samples::describe (f, f.getParentDirectory());
+    const auto tracks = session_.visibleTracks(); // 트랙 화면의 줄 번호
+    auto* into = juce::isPositiveAndBelow (drop.track, tracks.size()) ? tracks[drop.track] : nullptr;
+    if (into == nullptr)
+        session_.select (nullptr, nullptr); // 새 오디오 트랙으로
+    if (session_.addSample (f, drop.beat, info.bpm, true, into) != nullptr)
+    {
+        haptics::click();
+        if (into == nullptr)
+            arrange().trackAdded(); // 새 트랙이 보이게
+        notify (ui::u8 ("Splice 샘플을 넣었어요: ") + info.name);
+    }
+    else
+        notify (session_.lastImportError());
+}
+
+bool MainComponent::checkFirstUseNotices()
+{
+    if (! firstUseNoticesEnabled_ || overlay_ != nullptr)
+        return false; // 다른 화면을 보고 있으면 기다린다
+    std::vector<notices::Item> fresh;
+    for (auto& item : notices::forSession (session_))
+        if (! notices::seen (item.key) && ! noticesShownThisRun_.contains (item.key))
+            fresh.push_back (item);
+    if (fresh.empty())
+        return false;
+
+    juce::StringArray keys;
+    for (auto& i : fresh)
+        keys.add (i.key);
+    noticesShownThisRun_.addArray (keys);
+
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("악기 라이선스 고지"),
+                                              std::make_unique<notices::NoticePage> (fresh, ui::u8 ("이 기기에서 처음 쓰는 악기예요. 만든 이가 정한 조건을 알려 드려요.")));
+    juce::Component::SafePointer<MainComponent> safe (this);
+    sheet->setAction (ui::u8 ("다시 보지 않기"), [safe, keys]
+    {
+        for (auto& k : keys)
+            notices::markSeen (k);
+        if (safe != nullptr && safe->overlay_ != nullptr)
+            if (auto* s = dynamic_cast<ui::Sheet*> (safe->overlay_.get()))
+                s->close();
+    });
+    showOverlay (std::move (sheet));
+    return true;
+}
+
+void MainComponent::raiseFloating()
+{
+    if (spliceWindow_ != nullptr)
+    {
+        spliceWindow_->keepInside();
+        spliceWindow_->toFront (false);
+    }
+}
+
+juce::Rectangle<int> MainComponent::floatingSpliceBounds() const
+{
+    // 아래 막대들 위, 엄지 반대쪽 아래 모서리. 폰은 가로를 거의 다 쓰고 높이는 절반 가까이.
+    auto area = getLocalBounds().withTrimmedTop (ControlBar::heightFor (getWidth(), getHeight()))
+                                .withTrimmedBottom (bottomRowHeight() + (railMode() ? 0 : ViewBar::heightFor (getHeight())))
+                                .reduced (theme::space::s);
+    if (getWidth() < 600)
+        return area.removeFromBottom ((int) (area.getHeight() * 0.5f));
+    const auto w = juce::jlimit (300, 440, (int) (getWidth() * 0.34f));
+    const auto h = juce::jlimit (320, 600, (int) (area.getHeight() * 0.7f));
+    // 엄지 막대가 오른쪽이면 창은 왼쪽에 (단추를 가리지 않게)
+    auto box = area.removeFromBottom (h);
+    return thumbWidth() > 0 && thumbOnRight() ? box.removeFromLeft (w) : box.removeFromRight (w);
+}
+
+void MainComponent::popOutSplice()
+{
+    auto& pane = browser_.splicePane();
+    if (spliceWindow_ != nullptr || pane.getParentComponent() != &browser_)
+        return;
+    const auto from = getLocalArea (&browser_, pane.getBounds());
+    spliceWindow_ = std::make_unique<ui::FloatingWindow> ("Splice");
+    spliceWindow_->onDock = [this] { dockSplice(); };
+    addChildComponent (*spliceWindow_);
+    pane.setFloating (true);
+    spliceWindow_->setContent (&pane);
+    browser_.refreshTab();
+    // 좁은 화면은 브라우저 칸을 닫아 타임라인이 보이게 (큰 화면은 그대로)
+    if (getWidth() < 700)
+        showSide (Side::none);
+    spliceWindow_->open (from, floatingSpliceBounds());
+    raiseFloating();
+}
+
+void MainComponent::dockSplice()
+{
+    if (spliceWindow_ == nullptr || spliceWindow_->animating())
+        return;
+    // 브라우저의 Splice 자리로 날아가 돌아간다
+    if (side_ != Side::browser)
+        showSide (Side::browser);
+    browser_.showSplice();
+    const auto target = getLocalArea (&browser_, browser_.getLocalBounds().reduced (10, 90));
+    juce::Component::SafePointer<MainComponent> safe (this);
+    spliceWindow_->close (target, [safe]
+    {
+        juce::MessageManager::callAsync ([safe]
+        {
+            if (safe == nullptr || safe->spliceWindow_ == nullptr)
+                return;
+            safe->spliceWindow_->setContent (nullptr);
+            safe->browser_.reclaimSplice();
+            safe->spliceWindow_.reset();
+        });
+    });
+}
+
+void MainComponent::paintOverChildren (juce::Graphics&)
+{
+    perf::Log::get().frameEnd();
 }
 
 void MainComponent::paint (juce::Graphics& g)
 {
+    perf::Log::get().frameBegin();
+    {
+        const auto clip = g.getClipBounds();
+        auto& ctx = perf::Log::get().frameContext;
+        ctx.clear();
+        ctx << getWidth() << "x" << getHeight() << " clip " << clip.getWidth() << "x" << clip.getHeight()
+            << " panel " << (int) panel_ << " side " << (int) side_ << (overlay_ != nullptr ? " overlay" : "");
+    }
     g.fillAll (theme::background);
 
     if (panel_ != Panel::none)
@@ -578,6 +1476,17 @@ void MainComponent::mouseDown (const juce::MouseEvent& e)
 
     if (! hasKeyboardFocus (true))
         grabKeyboardFocus();
+}
+
+void MainComponent::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    // 손잡이를 두 번 누르면 아래 영역을 접는다 (폰에서 트랙을 넓게 보려고). 다시 열기는 아래 막대 버튼으로.
+    if (e.eventComponent == this && handleArea().expanded (0, 10).contains (e.getPosition()))
+    {
+        draggingHandle_ = false;
+        haptics::tick();
+        hidePanel();
+    }
 }
 
 void MainComponent::mouseDrag (const juce::MouseEvent& e)

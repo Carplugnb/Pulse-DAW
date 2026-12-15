@@ -12,6 +12,9 @@ namespace pd
 class LevelMeter : public juce::Component
 {
 public:
+    /** 가로 미터 (폰 세로의 가로 채널 줄에서): 왼쪽에서 오른쪽으로 찬다. */
+    void setHorizontal (bool h) { if (horizontal_ != h) { horizontal_ = h; repaint(); } }
+
     void setLevel (float db)
     {
         const auto decayed = shown_ - 1.2f; // 프레임당 dB 감소
@@ -19,7 +22,7 @@ public:
         shown_ = juce::jmax (db, decayed, -60.0f);
 
         // 보이는 막대 높이가 바뀔 때만 다시 그린다 (조용할 땐 그리지 않는다)
-        const auto px = [this] (float v) { return juce::roundToInt (juce::jlimit (0.0f, 1.0f, (v + 60.0f) / 66.0f) * (float) getHeight()); };
+        const auto px = [this] (float v) { return juce::roundToInt (juce::jlimit (0.0f, 1.0f, (v + 60.0f) / 66.0f) * (float) (horizontal_ ? getWidth() : getHeight())); };
         if (px (before) != px (shown_) || (before > -0.1f) != (shown_ > -0.1f))
             repaint();
     }
@@ -31,6 +34,17 @@ public:
         g.fillRoundedRectangle (r, 2.0f);
 
         const auto norm = juce::jlimit (0.0f, 1.0f, (shown_ + 60.0f) / 66.0f);
+        if (horizontal_)
+        {
+            g.setGradientFill (juce::ColourGradient (theme::meterLow, r.getX(), r.getY(), theme::meterHigh, r.getRight() - r.getWidth() * 0.1f, r.getY(), false));
+            g.fillRoundedRectangle (r.withWidth (r.getWidth() * norm), 2.0f);
+            if (shown_ > -0.1f)
+            {
+                g.setColour (theme::red);
+                g.fillRect (r.withLeft (r.getRight() - 4.0f));
+            }
+            return;
+        }
         auto bar = r.withTop (r.getBottom() - r.getHeight() * norm);
         g.setGradientFill (juce::ColourGradient (theme::meterHigh, r.getX(), r.getY() + r.getHeight() * 0.1f,
                                                  theme::meterLow, r.getX(), r.getBottom(), false));
@@ -45,34 +59,59 @@ public:
 
 private:
     float shown_ = -60.0f;
+    bool horizontal_ = false;
 };
 
 /** 채널 스트립 하나. track이 없으면 마스터. */
-class ChannelStrip : public juce::Component
+class ChannelStrip : public juce::Component, private juce::Timer
 {
 public:
     ChannelStrip (Session&, te::AudioTrack* track);
+    /** 이름 칸을 길게 누르거나 오른쪽 클릭: 트랙 메뉴 (이름·색·악기·복제·삭제…, 트랙 화면 헤더와 같은 메뉴). */
+    std::function<void (te::AudioTrack&, juce::Component& target)> onTrackMenu;
+    juce::Rectangle<int> nameArea() const { return nameArea_; }
 
     te::AudioTrack* track() const;
+    /** 이 스트립의 음량·팬 파라미터 (마스터면 마스터의 것). */
+    te::AutomatableParameter* volumeParam() const;
+    te::AutomatableParameter* panParam() const;
     bool isMaster() const { return master_; }
     void refresh();
     void updateMeter();
 
     juce::Slider& fader() { return fader_; }
     juce::Slider& panKnob() { return pan_; }
+    /** 센드 슬라이더 (0 = 리버브, 1 = 딜레이). 버스·마스터 스트립에는 없다. */
+    juce::Slider& sendSlider (int bus) { return sends_[bus]; }
+    bool hasSends() const { return hasSends_; }
+    /** 가로 줄 모양 (폰 세로): 이름 · M S · 팬 · 가로 페이더 · 가로 미터. */
+    void setHorizontal (bool);
+    bool isHorizontal() const { return horizontal_; }
+    static int rowHeight() { return 82; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
 
 private:
+    void timerCallback() override;
+    bool menuShown_ = false;
+    juce::Point<float> downAt_;
     juce::String lastState_;
     Session& session_;
     const te::EditItemID id_;
     const bool master_;
     juce::Slider fader_, pan_;
+    // 센드: 리버브·딜레이 버스로 보내는 양 (트랙 스트립만). 스트립이 충분히 높을 때 팬 아래에 보인다
+    juce::Slider sends_[2];
+    std::shared_ptr<bool> sendFirst_[2] { std::make_shared<bool> (true), std::make_shared<bool> (true) };
+    bool hasSends_ = false;
     juce::TextButton mute_ { "M" }, solo_ { "S" };
     LevelMeter meter_;
+    bool horizontal_ = false;
+    juce::Rectangle<int> nameArea_;
     std::shared_ptr<bool> faderFirst_ = std::make_shared<bool> (true);
     std::shared_ptr<bool> panFirst_ = std::make_shared<bool> (true);
 };
@@ -90,10 +129,18 @@ public:
     int numStrips() const { return strips_.size(); }
     ChannelStrip* strip (int i) { return strips_[i]; }
     ChannelStrip& masterStrip() { return *master_; }
+    /** 스트립의 트랙 메뉴 (MainComponent 가 트랙 화면 헤더의 메뉴를 이 스트립 자리에 띄운다). */
+    std::function<void (te::AudioTrack&, juce::Component& target)> onTrackMenu;
+    /** 리버브 버스 스트립 (센드를 한 번이라도 쓰면 마스터 옆에 생긴다). 없으면 nullptr. */
+    ChannelStrip* busStrip() { return buses_.getFirst(); }
+    int numBusStrips() const { return buses_.size(); }
+    ChannelStrip* busStrip (int i) { return buses_[i]; }
     /** 좁은 채널 (M·S를 세로로, 폭 64): 채널이 많을 때 공간 아끼기. 기기에 기억한다. */
     void setNarrow (bool);
     bool isNarrow() const { return narrow_; }
     IconButton& narrowButton() { return narrowButton_; }
+    /** 폰 세로처럼 좁고 길면 채널을 가로 줄로 위아래에 쌓는다 (세로 공간을 쓰려고). */
+    bool isRows() const { return rows_; }
 
 private:
     void editReplaced() override { rebuild(); }
@@ -106,13 +153,17 @@ private:
     juce::Component content_;
     juce::OwnedArray<ChannelStrip> strips_;
     std::unique_ptr<ChannelStrip> master_;
+    juce::OwnedArray<ChannelStrip> buses_;
+    juce::Array<te::EditItemID> busIds_;
+    juce::Array<te::EditItemID> currentBusIds() const;
     juce::Array<te::EditItemID> ids_;
     int tick_ = 0;
 
-    static constexpr int stripWidth = 100, narrowWidth = 64, gapWidth = 38;
-    bool narrow_ = false;
+    static constexpr int narrowWidth = 64, gapWidth = 38;
+    static int stripWidth() { return theme::density::pick (100, 96); } // 큰 화면은 한 화면에 채널을 더 많이
+    bool narrow_ = false, rows_ = false;
     IconButton narrowButton_ { "Narrow channels", icons::Kind::chevronLeft };
-    int channelWidth() const { return narrow_ ? narrowWidth : stripWidth; }
+    int channelWidth() const { return narrow_ ? narrowWidth : stripWidth(); }
 };
 
 } // namespace pd

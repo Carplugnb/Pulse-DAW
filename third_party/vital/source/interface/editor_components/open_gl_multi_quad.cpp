@@ -153,6 +153,8 @@ void OpenGlMultiQuad::render(OpenGlWrapper& open_gl, bool animate) {
   else
     alpha_color_mult = current_alpha_mult_;
 
+  if (color_uniform_ == nullptr) // Pulse: 셰이더가 이 기기에서 안 만들어졌으면 그리지 않는다 (죽지 않게)
+    return;
   color_uniform_->set(color_.getFloatRed(), color_.getFloatGreen(),
                       color_.getFloatBlue(), alpha_color_mult * color_.getFloatAlpha());
 

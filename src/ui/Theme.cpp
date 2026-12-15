@@ -1,4 +1,5 @@
 #include "Theme.h"
+#include "Motion.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "BinaryData.h"
 #include <map>
@@ -68,7 +69,8 @@ juce::Font display (float height)
 
 juce::Font small (float height, bool semibold)
 {
-    return font (height, semibold);
+    // 설명 글은 손에 든 태블릿에서도 읽히게 12보다 작게 하지 않는다
+    return font (juce::jmax (12.0f, height), semibold);
 }
 
 namespace
@@ -304,16 +306,24 @@ juce::Typeface::Ptr LookAndFeel::getTypefaceForFont (const juce::Font& f)
     return LookAndFeel_V4::getTypefaceForFont (f);
 }
 
+void LookAndFeel::preparePopupMenuWindow (juce::Component& window)
+{
+    // 메뉴는 뚝 나타나지 않고 위쪽을 축으로 살짝 커지며 뜬다 (화면 안에 띄울 때만: 따로 뜬 창은 창 관리자가 맡는다)
+    if (window.getParentComponent() != nullptr)
+        ui::popIn (window);
+}
+
 juce::Component* LookAndFeel::getParentComponentForMenuOptions (const juce::PopupMenu::Options& o)
 {
-   #if JUCE_ANDROID || JUCE_IOS
     // 안드로이드에서 메뉴를 따로 창으로 띄우면 창을 만드는 데 눈에 띄게 걸린다 (메뉴 뒤 동작이 굼떠 보임).
-    // 앱 화면 안의 부품으로 띄워 바로 열리게 한다.
-    if (auto* p = o.getParentComponent())
-        return p;
-    if (auto* t = o.getTargetComponent())
-        return t->getTopLevelComponent();
-   #endif
+    // 앱 화면 안의 부품으로 띄워 바로 열리게 한다. (데스크톱 검사에서도 같은 길을 켜 볼 수 있다)
+    if (menusInsideWindow)
+    {
+        if (auto* p = o.getParentComponent())
+            return p;
+        if (auto* t = o.getTargetComponent())
+            return t->getTopLevelComponent();
+    }
     return o.getParentComponent();
 }
 
@@ -458,6 +468,14 @@ juce::Font LookAndFeel::getPopupMenuFont()
     return font (15.0f);
 }
 
+void LookAndFeel::drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& name)
+{
+    g.setFont (font (13.0f, true));
+    g.setColour (textDim);
+    g.drawFittedText (name, area.getX() + 16, area.getY(), area.getWidth() - 24, (int) ((float) area.getHeight() * 0.85f),
+                      juce::Justification::bottomLeft, 1);
+}
+
 void LookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
 {
     g.fillAll (surfaceHigh); // M3 메뉴: surface container, 모서리 4
@@ -566,4 +584,29 @@ void LookAndFeel::drawTextEditorOutline (juce::Graphics& g, int width, int heigh
     }
 }
 
+} // namespace pd::theme
+
+
+namespace pd::theme
+{
+void LookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
+{
+    if (! (bool) label.getProperties().getWithDefault ("singleLine", false) || label.isBeingEdited())
+    {
+        juce::LookAndFeel_V4::drawLabel (g, label);
+        return;
+    }
+    g.fillAll (label.findColour (juce::Label::backgroundColourId));
+    const auto alpha = label.isEnabled() ? 1.0f : 0.5f;
+    g.setColour (label.findColour (juce::Label::textColourId).withMultipliedAlpha (alpha));
+    const auto font = getLabelFont (label);
+    auto area = getLabelBorderSize (label).subtractedFrom (label.getLocalBounds());
+    // 조금 좁히는 것까지는 괜찮고, 그래도 넘치면 … 로
+    auto f = font;
+    const auto width = juce::GlyphArrangement::getStringWidth (font, label.getText());
+    if (width > (float) area.getWidth())
+        f.setHorizontalScale (juce::jmax (0.85f, (float) area.getWidth() / juce::jmax (1.0f, width)));
+    g.setFont (f);
+    g.drawText (label.getText(), area, label.getJustificationType().getOnlyHorizontalFlags() | juce::Justification::verticallyCentred, true);
+}
 } // namespace pd::theme

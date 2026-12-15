@@ -342,6 +342,8 @@ namespace installer
         }
 
         const auto c = driveC (*runner);
+        // Wine은 접두 폴더의 상위 폴더가 없으면 접두를 못 만들고 멈춘다 (예: ~/.cache가 없는 새 계정).
+        runner->winePrefix().createDirectory();
         const auto before = snapshot (c);
         const auto commands = silentCommands (res.kind, runner->toHostPath (file));
 

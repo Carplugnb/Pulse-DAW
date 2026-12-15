@@ -18,6 +18,7 @@ namespace pd
 class OverlayBase : public juce::Component
 {
 public:
+    OverlayBase() { getProperties().set ("pdOverlay", true); }
     std::function<void()> onClose;
 };
 } // namespace pd
@@ -25,12 +26,7 @@ public:
 namespace pd::ui
 {
 
-/** 움직임을 끌지 (자동 시험은 끈다). */
-inline bool& animationsEnabled()
-{
-    static bool on = true;
-    return on;
-}
+// animationsEnabled() 와 Glide 는 Theme.h 에 있다 (아이콘 버튼도 쓴다)
 
 //==============================================================================
 enum class Variant { primary, secondary, ghost, destructive };
@@ -69,30 +65,40 @@ class Toggle : public juce::Button
 public:
     Toggle() : juce::Button ({}) { setClickingTogglesState (true); setWantsKeyboardFocus (false); }
 
+    /** 검사용: 손잡이가 얼마나 켜짐 쪽에 가 있는지 (0..1). */
+    float knobPositionForTest() const { return on_.get(); }
+
+    void buttonStateChanged() override
+    {
+        // M3 스위치: 손잡이가 미끄러지며 커지고 트랙 색이 바뀐다
+        on_.set (getToggleState() ? 1.0f : 0.0f, 200);
+    }
+
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
         const auto on = getToggleState();
+        const auto k = on_.get();
         // M3 스위치: 트랙 52×32. 꺼짐 = 테두리 + 작은 손잡이 16, 켜짐 = primary 트랙 + 큰 손잡이 24, 누르면 28
         auto track = getLocalBounds().toFloat().withSizeKeepingCentre (52.0f, 32.0f);
         const auto alpha = isEnabled() ? 1.0f : 0.38f;
-        g.setColour ((on ? theme::primary : theme::surfaceHighest).withMultipliedAlpha (alpha));
+        g.setColour (theme::surfaceHighest.interpolatedWith (theme::primary, k).withMultipliedAlpha (alpha));
         g.fillRoundedRectangle (track, 16.0f);
-        if (! on)
+        if (k < 1.0f)
         {
-            g.setColour (theme::outline.withMultipliedAlpha (alpha));
+            g.setColour (theme::outline.withMultipliedAlpha (alpha * (1.0f - k)));
             g.drawRoundedRectangle (track.reduced (1.0f), 15.0f, 2.0f);
         }
-        const auto d = down ? 28.0f : (on ? 24.0f : 16.0f);
-        const auto cx = on ? track.getRight() - 16.0f : track.getX() + 16.0f;
+        const auto d = down ? 28.0f : 16.0f + 8.0f * k;
+        const auto cx = track.getX() + 16.0f + (track.getWidth() - 32.0f) * k;
         const auto knob = juce::Rectangle<float> (d, d).withCentre ({ cx, track.getCentreY() });
         if (highlighted || down)
         {
             g.setColour ((on ? theme::primary : theme::text).withAlpha (down ? 0.10f : 0.08f));
             g.fillEllipse (juce::Rectangle<float> (40.0f, 40.0f).withCentre (knob.getCentre()));
         }
-        g.setColour ((on ? theme::onPrimary : theme::outline).withMultipliedAlpha (alpha));
+        g.setColour (theme::outline.interpolatedWith (theme::onPrimary, k).withMultipliedAlpha (alpha));
         g.fillEllipse (knob);
-        if (on)
+        if (on && k > 0.6f)
         {
             // 켜짐 손잡이 안의 체크 (M3 아이콘 스위치)
             auto box = knob.withSizeKeepingCentre (12.0f, 12.0f);
@@ -100,10 +106,13 @@ public:
             tick.startNewSubPath (box.getX(), box.getCentreY());
             tick.lineTo (box.getX() + 4.5f, box.getBottom() - 1.5f);
             tick.lineTo (box.getRight(), box.getY() + 1.5f);
-            g.setColour (theme::onPrimaryContainer.interpolatedWith (theme::primaryContainer, 0.7f));
+            g.setColour (theme::onPrimaryContainer.interpolatedWith (theme::primaryContainer, 0.7f).withMultipliedAlpha ((k - 0.6f) / 0.4f));
             g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
     }
+
+private:
+    Glide on_ { *this };
 };
 
 //==============================================================================
@@ -121,10 +130,13 @@ public:
         if (i == selected_)
             return;
         selected_ = i;
+        slide_.set ((float) i, 220); // 고른 칸의 바탕이 새 칸으로 미끄러진다
         repaint();
         if (n != juce::dontSendNotification && onChange)
             onChange (i);
     }
+    /** 검사용: 고른 칸 바탕이 지금 있는 자리 (칸 번호, 움직이는 중이면 사이 값). */
+    float slidePositionForTest() const { return slide_.get(); }
     int selected() const { return selected_; }
     int numOptions() const { return options_.size(); }
 
@@ -137,21 +149,24 @@ public:
         const auto alpha = isEnabled() ? 1.0f : 0.38f;
         const auto w = box.getWidth() / (float) juce::jmax (1, options_.size());
         g.setFont (theme::font (theme::type::label, true));
+        {
+            // 고른 칸 바탕 (움직이는 중이면 두 칸 사이). 알약 테두리 안으로 잘라 양 끝 칸도 둥글게
+            juce::Graphics::ScopedSaveState save (g);
+            juce::Path outline;
+            outline.addRoundedRectangle (box, rad);
+            g.reduceClipRegion (outline);
+            g.setColour (theme::secondaryContainer.withMultipliedAlpha (alpha));
+            g.fillRect (juce::Rectangle<float> (box.getX() + w * slide_.get(), box.getY(), w, box.getHeight()));
+        }
         for (int i = 0; i < options_.size(); ++i)
         {
             auto cell = juce::Rectangle<float> (box.getX() + w * (float) i, box.getY(), w, box.getHeight());
-            if (i == selected_)
-            {
-                juce::Path p;
-                p.addRoundedRectangle (cell.getX(), cell.getY(), cell.getWidth(), cell.getHeight(), rad, rad,
-                                       i == 0, i == options_.size() - 1, i == 0, i == options_.size() - 1);
-                g.setColour (theme::secondaryContainer.withMultipliedAlpha (alpha));
-                g.fillPath (p);
-            }
-            g.setColour ((i == selected_ ? theme::onSecondaryContainer : theme::text).withMultipliedAlpha (alpha));
+            // 글자색은 바탕이 그 칸에 얼마나 와 있는지에 따라
+            const auto cover = juce::jlimit (0.0f, 1.0f, 1.0f - std::abs (slide_.get() - (float) i));
+            g.setColour (theme::text.interpolatedWith (theme::onSecondaryContainer, cover).withMultipliedAlpha (alpha));
             auto label = cell.reduced (6.0f, 0.0f);
             const auto textW = juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label, true), options_[i]);
-            if (i == selected_ && textW + 22.0f < label.getWidth())
+            if (i == selected_ && ! slide_.running() && textW + 22.0f < label.getWidth())
             {
                 // 체크 + 글자를 가운데로
                 const auto total = textW + 22.0f;
@@ -184,6 +199,7 @@ public:
 private:
     juce::StringArray options_;
     int selected_ = 0;
+    Glide slide_ { *this, 0.0f };
 };
 
 //==============================================================================
@@ -343,7 +359,8 @@ private:
     {
         if (r.section)
             return theme::space::xxl + theme::space::s;
-        return r.hint.isNotEmpty() ? theme::size::row + theme::space::m : theme::size::row + theme::space::xs;
+        const auto row = theme::density::pick (theme::size::row, 42);
+        return r.hint.isNotEmpty() ? row + theme::space::m : row + theme::space::xs;
     }
 
     std::vector<Row> rows_;
@@ -427,19 +444,63 @@ class Snackbar : public juce::Component, private juce::Timer
 public:
     // 옆 칸·아래 영역이 나중에 열려도 가려지지 않게 늘 위에
     Snackbar() { setInterceptsMouseClicks (true, false); setVisible (false); setAlwaysOnTop (true); }
+    /** 이 높이(부모 좌표) 아래는 덮지 않는다 (0 = 없음). 아래 영역의 위쪽 끝을 준다. */
+    std::function<int()> avoidBelow;
+
+    /** 알림 + 오른쪽 동작 단추 (예: "되돌리기"). 동작이 있으면 조금 더 오래 보인다. */
+    void show (const juce::String& text, const juce::String& actionLabel, std::function<void()> action)
+    {
+        show (text);
+        actionLabel_ = actionLabel;
+        action_ = std::move (action);
+        startTimer (6000);
+        repaint();
+    }
 
     void show (const juce::String& text)
     {
         text_ = text;
+        actionLabel_.clear();
+        action_ = nullptr;
         setVisible (true);
         toFront (false);
+        place();
+        repaint();
+        startTimer (3500);
+    }
+
+    /** 자리 다시 잡기: 시트가 새로 열리거나 닫히면 그 위를 덮지 않게 (MainComponent가 부른다).
+        시트가 열리면 단순 알림은 치우고(시트 제목을 가리지 않게), 되돌리기 같은 단추가 있는 알림만 위로 옮긴다. */
+    void place (bool overlayJustChanged = false)
+    {
+        if (! isVisible())
+            return;
+        if (overlayJustChanged && actionLabel_.isEmpty())
+        {
+            if (auto* p = getParentComponent())
+                for (auto* c : p->getChildren())
+                    if (c != this && c->isVisible() && c->getProperties()["pdOverlay"])
+                    {
+                        setVisible (false);
+                        stopTimer();
+                        return;
+                    }
+        }
         if (auto* p = getParentComponent())
         {
             const auto w = juce::jmin (560, p->getWidth() - 32);
-            setBounds (p->getLocalBounds().withSizeKeepingCentre (w, 48).withY (p->getHeight() - 48 - 88));
+            // 아래에서 올라온 시트 · 메뉴가 떠 있으면 그 위를 덮지 않게 화면 위쪽에
+            bool overlayOpen = false;
+            for (auto* c : p->getChildren())
+                overlayOpen = overlayOpen || (c != this && c->isVisible() && c->getProperties()["pdOverlay"]);
+            auto y = overlayOpen ? 12 : p->getHeight() - 48 - 88;
+            // 아래 영역(건반 · 피아노 롤)이 열려 있으면 그 위로: 알림이 건반을 덮어 첫 음이 안 눌렸다
+            if (! overlayOpen && avoidBelow)
+                if (const auto limit = avoidBelow(); limit > 0)
+                    y = juce::jmax (12, juce::jmin (y, limit - 48 - 8));
+            setBounds (p->getLocalBounds().withSizeKeepingCentre (w, 48).withY (y));
+            toFront (false);
         }
-        repaint();
-        startTimer (3500);
     }
     juce::String text() const { return text_; }
 
@@ -448,16 +509,40 @@ public:
         const auto r = getLocalBounds().toFloat();
         g.setColour (juce::Colour (0xffe3e3e3)); // inverse surface
         g.fillRoundedRectangle (r, 4.0f);
+        auto area = getLocalBounds().reduced (16, 4);
+        if (actionLabel_.isNotEmpty())
+        {
+            g.setColour (theme::primary.darker (0.4f));
+            g.setFont (theme::font (theme::type::label, true));
+            g.drawText (actionLabel_, actionArea(), juce::Justification::centred);
+            area.setRight (actionArea().getX() - 8);
+        }
         g.setColour (juce::Colour (0xff303030));
         g.setFont (theme::font (theme::type::label));
-        g.drawFittedText (text_, getLocalBounds().reduced (16, 4), juce::Justification::centredLeft, 2, 0.9f);
+        g.drawFittedText (text_, area, juce::Justification::centredLeft, 2, 0.9f);
     }
 
-    void mouseUp (const juce::MouseEvent&) override { setVisible (false); }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        auto action = actionArea().contains (e.getPosition()) ? action_ : nullptr;
+        setVisible (false);
+        if (action)
+            action();
+    }
+
+    juce::String actionLabel() const { return actionLabel_; }
+    /** 시험용: 동작 단추를 누른 것처럼 */
+    void triggerAction() { auto a = action_; setVisible (false); if (a) a(); }
 
 private:
+    juce::Rectangle<int> actionArea() const
+    {
+        // 손가락이 닿게 높이 전체 · 폭 넉넉히
+        return actionLabel_.isEmpty() ? juce::Rectangle<int>() : getLocalBounds().removeFromRight (juce::jmax (96, (int) actionLabel_.length() * 14 + 32));
+    }
     void timerCallback() override { stopTimer(); setVisible (false); }
-    juce::String text_;
+    juce::String text_, actionLabel_;
+    std::function<void()> action_;
 };
 
 //==============================================================================
@@ -533,7 +618,9 @@ public:
         back_.onClick = [this] { back(); };
         action_.onClick = [this] { if (! pages_.empty() && pages_.back().action) pages_.back().action(); };
         push (title, std::move (content));
-        setWantsKeyboardFocus (false);
+        // 시트 자신이 포커스를 받는다. 받지 않으면 시트를 띄울 때 포커스가 안의 첫 글자 칸으로 넘어가
+        // 안드로이드 화면 키보드가 저절로 올라와 화면을 가린다 (글자 칸은 직접 눌렀을 때만 키보드가 뜨게).
+        setWantsKeyboardFocus (true);
         startOpening();
     }
 
@@ -616,6 +703,8 @@ public:
     int depth() const { return (int) pages_.size(); }
     juce::String title() const { return pages_.empty() ? juce::String() : pages_.back().title; }
     juce::Component* content() const { return pages_.empty() ? nullptr : pages_.back().content.get(); }
+    /** 오른쪽 위 행동 버튼 (시험·단축용). */
+    juce::Button& actionButton() { return action_; }
     bool isCompact() const { return getWidth() < 600; }
 
     /** 시트 판 (화면 안 좌표, 움직임 반영 전). */

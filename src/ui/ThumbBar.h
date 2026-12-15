@@ -1,4 +1,5 @@
 #pragma once
+#include "../engine/PerfLog.h"
 
 #include "Haptics.h"
 
@@ -26,7 +27,25 @@ public:
         play_.setTriggeredOnMouseDown (true);
         record_.setTriggeredOnMouseDown (true);
         play_.onClick = [this] { haptics::click(); target_.perform (Action::togglePlay); refresh(); };
-        record_.onClick = [this] { haptics::click(); target_.perform (Action::toggleRecord); refresh(); };
+        record_.onClick = [this]
+        {
+            if (expressionMode_)
+                return; // 표현 덧입히기: 누르고 있는 동안만 (아래 mouseDown · mouseUp)
+            haptics::click();
+            target_.perform (Action::toggleRecord);
+            refresh();
+        };
+        record_.addMouseListener (this, false);
+        expr_.setClickingTogglesState (true);
+        expr_.setTooltip (juce::String::fromUTF8 ("표현 덧입히기: 녹음 단추를 누르고 있는 동안 오른쪽 슬라이더로 CC 를 다시 써요"));
+        expr_.setOnColours (theme::red, theme::onRed);
+        expr_.onClick = [this]
+        {
+            haptics::tick();
+            setExpressionMode (expr_.getToggleState());
+            if (onExpressionMode)
+                onExpressionMode (expressionMode_);
+        };
         undo_.onClick = [this] { haptics::tick(); target_.perform (Action::undo); };
 
         for (auto* b : { &back_, &forward_ })
@@ -78,13 +97,25 @@ public:
         fold_.setIcon (r ? icons::Kind::chevronRight : icons::Kind::chevronLeft);
         repaint();
     }
+    /** 표현 덧입히기 모드를 켜고 끌 때 · 그 모드에서 녹음 단추를 누르고(true) 뗄 때(false). */
+    std::function<void (bool)> onExpressionMode, onExpressionHold;
+    void setExpressionMode (bool on)
+    {
+        expressionMode_ = on;
+        expr_.setToggleState (on, juce::dontSendNotification);
+        record_.setTooltip (on ? juce::String::fromUTF8 ("누르고 있는 동안 재생하며 표현을 덧입혀요") : juce::String::fromUTF8 ("녹음 (R)"));
+        refresh();
+    }
+    bool expressionMode() const { return expressionMode_; }
+    juce::Button& expressionButton() { return expr_; }
+
     /** 접기 꺾쇠를 눌렀을 때. */
     std::function<void()> onFold;
     IconButton& foldButton() { return fold_; }
     void setMagnet (bool on) { magnet_.setToggleState (on, juce::dontSendNotification); }
     bool magnetOn() const { return magnet_.getToggleState(); }
 
-    static int widthFor (int screenHeight) { return screenHeight < 520 ? 64 : 80; }
+    static int widthFor (int screenHeight) { return screenHeight < 520 ? 64 : theme::density::pick (80, 60); }
 
     juce::Button& playButton() { return play_; }
     juce::Button& recordButton() { return record_; }
@@ -96,6 +127,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        PD_PERF ("thumb.paint");
         g.fillAll (theme::surface);
         g.setColour (theme::separator);
         g.fillRect (onRight_ ? 0 : getWidth() - 1, 0, 1, getHeight());
@@ -122,58 +154,94 @@ public:
 
         // 위에서 아래로: [Select, Copy] [자석, ◀, ▶, 실행 취소] [녹음, 재생]
         // 낮은 화면에서는 덜 쓰는 것부터 뺀다: 실행 취소 → 자석 → Copy → ◀ ▶ → Select
-        juce::Array<juce::Component*> mods { &select_, &copy_ };
+        juce::Array<juce::Component*> mods { &expr_, &copy_, &select_ }; // Select 가 녹음 바로 위 (가장 자주 누른 채로 쓴다)
         juce::Array<juce::Component*> moves { &magnet_, &back_, &forward_, &undo_ };
-        const auto totalFor = [&]
-        {
-            const auto n = mods.size() + moves.size();
-            const auto groups = (mods.isEmpty() ? 0 : 1) + (moves.isEmpty() ? 0 : 1);
-            return big + mid + gap + n * (small + gap) + groups * groupGap;
-        };
-        for (auto* c : { (juce::Component*) &undo_, (juce::Component*) &magnet_, (juce::Component*) &copy_,
-                         (juce::Component*) &back_, (juce::Component*) &forward_, (juce::Component*) &select_ })
-            if (totalFor() > available)
-            {
-                mods.removeAllInstancesOf (c);
-                moves.removeAllInstancesOf (c);
-            }
         for (auto* c : all())
             if (c != &play_ && c != &record_)
-                c->setVisible (mods.contains (c) || moves.contains (c));
-        if (totalFor() > available)
+                c->setVisible (true); // 아래에서 자리에 맞춰 덜 쓰는 것부터 다시 뺀다
+        if (big + mid + 2 * gap > available)
         {
-            const auto k = (float) juce::jmax (0, available - gap) / (float) (big + mid);
+            const auto k = (float) juce::jmax (0, available - 2 * gap) / (float) (big + mid);
             big = (int) ((float) big * k);
             mid = (int) ((float) mid * k);
         }
 
-        // 왼손으로 쥐었을 때 엄지가 닿는 곳: 무리의 가운데를 높이의 56% 지점에 (너무 아래라는 의견 반영)
-        const auto total = totalFor();
-        auto y = juce::jlimit (top, juce::jmax (top, getHeight() - total - theme::space::s),
-                               (int) ((float) getHeight() * 0.56f) - total / 2);
+        // 왼손으로 쥐었을 때 엄지가 닿는 곳: 재생을 높이의 절반 바로 위(48%)에 고정한다. 바로 위에 녹음.
+        // 다른 무리는 위에 자리가 있으면 위에, 모자라면 재생 아래로 (아래로 쌓아 내려가지 않게 - Y700 에서 재생이 85% 까지 내려갔었다)
+        // 위에서 아래로: [◀ ▶ 자석 실행 취소] [Select Copy 표현] [녹음] [재생] (넘치면 [재생] 아래에 [Select …] [◀ …])
         dividers_.clear();
-        const auto place = [&] (juce::Component& c, int size)
+        const auto playY = juce::jlimit (top + mid + 2 * gap, juce::jmax (top + mid + 2 * gap, getHeight() - big - theme::space::s),
+                                         (int) ((float) getHeight() * 0.48f) - big / 2);
+        const auto recordY = playY - 2 * gap - mid;
+        const auto aboveSpace = recordY - top;
+        const auto belowStart = playY + big + gap + groupGap;
+        const auto belowSpace = getHeight() - theme::space::s - belowStart;
+
+        // 단추 줄 (위에서 아래 차례): 옮기기 무리 다음 편집 무리. 위 칸에 녹음 가까운 것부터 넣고, 넘치는 앞쪽은 재생 아래로
+        struct Item { juce::Component* c; int group; };
+        std::vector<Item> items;
+        const auto collect = [&]
         {
-            c.setBounds ((w - size) / 2, y, size, size);
-            y += size + gap;
+            items.clear();
+            for (auto* c : moves) items.push_back ({ c, 0 });
+            for (auto* c : mods) items.push_back ({ c, 1 });
         };
-        for (auto* c : mods)
-            place (*c, small);
-        if (! mods.isEmpty())
+        const auto span = [&] (size_t from, size_t to) // 단추들이 차지하는 높이 (사이 간격 포함)
         {
-            dividers_.add (y - gap + groupGap / 2);
-            y += groupGap;
-        }
-        for (auto* c : moves)
-            place (*c, small);
-        if (! moves.isEmpty())
+            int h = 0;
+            for (auto i = from; i < to; ++i)
+                h += small + (i > from ? (items[i].group != items[i - 1].group ? gap + groupGap : gap) : 0);
+            return h;
+        };
+        size_t split = 0; // [0, split) 은 아래, [split, n) 은 위
+        const auto arrange = [&]
         {
-            dividers_.add (y - gap + groupGap / 2);
-            y += groupGap;
+            collect();
+            split = items.size();
+            while (split > 0 && span (split - 1, items.size()) + gap + groupGap <= aboveSpace)
+                --split;
+            return span (0, split) <= belowSpace;
+        };
+        // 다 안 들어가면 덜 쓰는 것부터 뺀다 (◀ ▶ 는 같이)
+        const std::vector<std::vector<juce::Component*>> dropOrder { { &undo_ }, { &magnet_ }, { &copy_ }, { &back_, &forward_ }, { &expr_ }, { &select_ } };
+        for (const auto& drop : dropOrder)
+        {
+            if (arrange())
+                break;
+            for (auto* c : drop)
+            {
+                mods.removeAllInstancesOf (c);
+                moves.removeAllInstancesOf (c);
+                c->setVisible (false);
+            }
         }
-        place (record_, mid);
-        y += gap;
-        place (play_, big);
+        arrange();
+
+        const auto placeRun = [&] (size_t from, size_t to, int y)
+        {
+            for (auto i = from; i < to; ++i)
+            {
+                if (i > from && items[i].group != items[i - 1].group)
+                {
+                    dividers_.add (y - gap + (gap + groupGap) / 2);
+                    y += groupGap;
+                }
+                items[i].c->setBounds ((w - small) / 2, y, small, small);
+                y += small + gap;
+            }
+        };
+        if (split < items.size())
+        {
+            placeRun (split, items.size(), recordY - groupGap - gap - span (split, items.size()));
+            dividers_.add (recordY - groupGap / 2 - gap / 2);
+        }
+        record_.setBounds ((w - mid) / 2, recordY, mid, mid);
+        play_.setBounds ((w - big) / 2, playY, big, big);
+        if (split > 0)
+        {
+            dividers_.add (playY + big + gap / 2 + groupGap / 2);
+            placeRun (0, split, belowStart);
+        }
     }
 
 private:
@@ -243,7 +311,7 @@ private:
 
     juce::Array<juce::Component*> all()
     {
-        return { &select_, &copy_, &magnet_, &back_, &forward_, &undo_, &record_, &play_ };
+        return { &select_, &copy_, &expr_, &magnet_, &back_, &forward_, &undo_, &record_, &play_ };
     }
 
     void step (int direction)
@@ -253,8 +321,11 @@ private:
         double target;
         if (magnet_.getToggleState())
         {
-            const auto bar = session_.beatsPerBar();
-            target = direction > 0 ? std::floor (pos / bar + 1.0e-6) * bar + bar : std::ceil (pos / bar - 1.0e-6) * bar - bar;
+            // 다음·앞 마디 선으로 (박자 변화를 따라)
+            const auto bars = session_.barMap();
+            target = direction > 0 ? bars.barStart (bars.barAt (pos + 1.0e-6) + 1) : bars.barStart (bars.barAt (pos - 1.0e-6));
+            if (direction < 0 && pos - bars.floorToBar (pos) < 1.0e-6)
+                target = bars.barStart (bars.barAt (pos + 1.0e-6) - 1);
         }
         else
             target = pos + direction;
@@ -263,12 +334,37 @@ private:
 
     void timerCallback() override { refresh(); }
 
+    // 표현 덧입히기 모드의 녹음 단추: 누르는 동안만
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.eventComponent == &record_ && expressionMode_ && ! holding_)
+        {
+            holding_ = true;
+            haptics::click();
+            if (onExpressionHold)
+                onExpressionHold (true);
+            refresh();
+        }
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (e.eventComponent == &record_ && holding_)
+        {
+            holding_ = false;
+            haptics::tick();
+            if (onExpressionHold)
+                onExpressionHold (false);
+            refresh();
+        }
+    }
+
     void refresh()
     {
         const auto playing = session_.isPlaying();
         play_.setIcon (playing ? icons::Kind::pause : icons::Kind::play);
         play_.setToggleState (playing, juce::dontSendNotification);
-        record_.setToggleState (session_.isRecording(), juce::dontSendNotification);
+        record_.setToggleState (expressionMode_ ? session_.isWritingExpression()
+                                                : session_.isRecording() || session_.isPreparingRecording(), juce::dontSendNotification);
         // 편집 막대에서 바꾼 보조 버튼 상태도 보여 준다 (누르고 있는 동안은 손대지 않음)
         if (! select_.isMouseButtonDown() && selectModifierOn)
             select_.setToggleState (selectModifierOn(), juce::dontSendNotification);
@@ -283,6 +379,8 @@ private:
     IconButton back_ { "Back", icons::Kind::left }, forward_ { "Forward", icons::Kind::right },
                magnet_ { "Snap", icons::Kind::magnet }, undo_ { "Undo", icons::Kind::undo };
     ThumbModifier select_ { "Select", icons::Kind::selectMod, *this }, copy_ { "Copy", icons::Kind::copyMod, *this };
+    IconButton expr_ { "Expression", icons::Kind::automationTool };
+    bool expressionMode_ = false, holding_ = false;
     juce::Array<int> dividers_;
     bool onRight_ = false;
 };

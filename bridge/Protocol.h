@@ -99,6 +99,8 @@ namespace msg
     constexpr const char* getState = "getState";   // → data
     constexpr const char* setState = "setState";   // data
     constexpr const char* setProgram = "setProgram"; // index → program
+    constexpr const char* loadPreset = "loadPreset"; // name, data → program  (.fxp·.fxb·.vstpreset)
+    constexpr const char* savePreset = "savePreset"; // → data, ext
     constexpr const char* paramText = "paramText"; // index, value → text
     constexpr const char* textToValue = "textToValue"; // index, text → value
     constexpr const char* showEditor = "showEditor";

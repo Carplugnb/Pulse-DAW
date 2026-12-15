@@ -11,7 +11,9 @@ namespace pd
 namespace icons
 {
     enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod,
-                      chevronUp, chevronDown, chevronLeft, chevronRight };
+                      trimTool, pencilTool, brushTool, velocityTool, splitTool, automationTool,
+                      chevronUp, chevronDown, chevronLeft, chevronRight,
+                      home, refresh, popOut, dock, liveLoops, tracksView, more };
 
     inline juce::Path make (Kind kind)
     {
@@ -27,6 +29,23 @@ namespace icons
                 break;
             case Kind::stop:
                 p.addRoundedRectangle (0.24f, 0.24f, 0.52f, 0.52f, 0.06f);
+                break;
+            case Kind::more:
+                // 더 보기: 가로 점 세 개
+                for (int i = 0; i < 3; ++i)
+                    p.addEllipse (0.18f + (float) i * 0.25f, 0.42f, 0.15f, 0.15f);
+                break;
+            case Kind::liveLoops:
+                // Loop Grid: 칸 격자 (3 × 3, 둥근 칸)
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 3; ++c)
+                        p.addRoundedRectangle (0.17f + (float) c * 0.23f, 0.17f + (float) r * 0.23f, 0.19f, 0.19f, 0.04f);
+                break;
+            case Kind::tracksView:
+                // 트랙 화면: 가로로 놓인 리전 줄
+                p.addRoundedRectangle (0.14f, 0.2f, 0.5f, 0.15f, 0.04f);
+                p.addRoundedRectangle (0.36f, 0.43f, 0.5f, 0.15f, 0.04f);
+                p.addRoundedRectangle (0.22f, 0.66f, 0.42f, 0.15f, 0.04f);
                 break;
             case Kind::record:
                 p.addEllipse (0.24f, 0.24f, 0.52f, 0.52f);
@@ -169,6 +188,68 @@ namespace icons
                 p.addRectangle (0.635f, 0.16f, 0.13f, 0.1f);
                 break;
             }
+            case Kind::trimTool: // 화살표 (고르기·옮기기·길이)
+                p.startNewSubPath (0.3f, 0.16f);
+                p.lineTo (0.3f, 0.78f);
+                p.lineTo (0.45f, 0.64f);
+                p.lineTo (0.56f, 0.86f);
+                p.lineTo (0.66f, 0.81f);
+                p.lineTo (0.55f, 0.6f);
+                p.lineTo (0.74f, 0.6f);
+                p.closeSubPath();
+                break;
+            case Kind::pencilTool: // 연필 (빗금 막대 + 뾰족한 끝)
+            {
+                juce::Path body;
+                body.addRectangle (0.0f, -0.07f, 0.5f, 0.14f);
+                body.addTriangle (0.5f, -0.07f, 0.5f, 0.07f, 0.64f, 0.0f);
+                body.applyTransform (juce::AffineTransform::rotation (juce::MathConstants<float>::pi * 0.75f).translated (0.72f, 0.28f));
+                p.addPath (body);
+                break;
+            }
+            case Kind::brushTool: // 붓 (손잡이 + 둥근 털)
+            {
+                juce::Path b;
+                b.addRectangle (0.0f, -0.05f, 0.38f, 0.1f);
+                b.addEllipse (0.36f, -0.11f, 0.3f, 0.22f);
+                b.applyTransform (juce::AffineTransform::rotation (juce::MathConstants<float>::pi * 0.75f).translated (0.74f, 0.26f));
+                p.addPath (b);
+                p.addEllipse (0.16f, 0.7f, 0.14f, 0.1f);
+                break;
+            }
+            case Kind::velocityTool: // 높이가 다른 막대 (세기)
+                p.addRectangle (0.2f, 0.6f, 0.12f, 0.22f);
+                p.addRectangle (0.44f, 0.4f, 0.12f, 0.42f);
+                p.addRectangle (0.68f, 0.2f, 0.12f, 0.62f);
+                break;
+            case Kind::automationTool: // 꺾은선과 점 (오토메이션 곡선)
+            {
+                juce::Path line;
+                line.startNewSubPath (0.14f, 0.7f);
+                line.lineTo (0.38f, 0.34f);
+                line.lineTo (0.62f, 0.6f);
+                line.lineTo (0.86f, 0.26f);
+                juce::PathStrokeType (0.07f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, line);
+                for (auto c : { juce::Point<float> (0.38f, 0.34f), juce::Point<float> (0.62f, 0.6f) })
+                    p.addEllipse (c.x - 0.09f, c.y - 0.09f, 0.18f, 0.18f);
+                break;
+            }
+            case Kind::splitTool: // 가위
+            {
+                juce::Path blades;
+                blades.startNewSubPath (0.3f, 0.18f);
+                blades.lineTo (0.62f, 0.62f);
+                blades.startNewSubPath (0.7f, 0.18f);
+                blades.lineTo (0.38f, 0.62f);
+                juce::PathStrokeType (0.08f).createStrokedPath (p, blades);
+                juce::Path rings;
+                rings.addEllipse (0.2f, 0.62f, 0.2f, 0.2f);
+                rings.addEllipse (0.6f, 0.62f, 0.2f, 0.2f);
+                juce::Path rs;
+                juce::PathStrokeType (0.07f).createStrokedPath (rs, rings);
+                p.addPath (rs);
+                break;
+            }
             case Kind::selectMod: // 점선 사각형 (여러 개 고르기)
             {
                 juce::Path box;
@@ -244,6 +325,41 @@ namespace icons
                 juce::PathStrokeType (0.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
                 break;
             }
+            case Kind::home: // 지붕 있는 집
+            {
+                juce::Path s;
+                s.startNewSubPath (0.2f, 0.48f); s.lineTo (0.5f, 0.22f); s.lineTo (0.8f, 0.48f);
+                s.startNewSubPath (0.3f, 0.42f); s.lineTo (0.3f, 0.78f); s.lineTo (0.7f, 0.78f); s.lineTo (0.7f, 0.42f);
+                juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                break;
+            }
+            case Kind::refresh: // 돌아가는 화살표
+            {
+                juce::Path s;
+                s.addCentredArc (0.5f, 0.52f, 0.25f, 0.25f, 0.0f, 0.5f, juce::MathConstants<float>::twoPi - 0.2f, true);
+                juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                p.addTriangle (0.5f, 0.15f, 0.5f, 0.39f, 0.68f, 0.27f);
+                break;
+            }
+            case Kind::popOut: // 작은 창으로 띄우기: 네모 + 오른쪽 위로 나가는 화살표
+            case Kind::dock:   // 다시 붙이기: 네모 + 안으로 들어오는 화살표
+            {
+                juce::Path s;
+                s.startNewSubPath (0.46f, 0.22f); s.lineTo (0.24f, 0.22f); s.lineTo (0.24f, 0.78f);
+                s.lineTo (0.78f, 0.78f); s.lineTo (0.78f, 0.56f);
+                if (kind == Kind::popOut)
+                {
+                    s.startNewSubPath (0.5f, 0.52f); s.lineTo (0.8f, 0.22f);
+                    s.startNewSubPath (0.6f, 0.2f); s.lineTo (0.8f, 0.2f); s.lineTo (0.8f, 0.4f);
+                }
+                else
+                {
+                    s.startNewSubPath (0.8f, 0.2f); s.lineTo (0.52f, 0.48f);
+                    s.startNewSubPath (0.52f, 0.3f); s.lineTo (0.52f, 0.48f); s.lineTo (0.7f, 0.48f);
+                }
+                juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                break;
+            }
             case Kind::back: // < 꺾쇠
             {
                 juce::Path s;
@@ -271,8 +387,9 @@ namespace icons
     }
 }
 
-/** 아이콘 하나짜리 버튼. 토글이면 켜졌을 때 포인트 컬러로 칠한다. */
-class IconButton : public juce::Button
+/** 아이콘 하나짜리 버튼. 토글이면 켜졌을 때 포인트 컬러로 칠한다.
+    onHold 를 주면 길게 누르거나(0.45초) 마우스 오른쪽 단추로 누를 때 그것을 부르고, 그 누름은 클릭으로 치지 않는다. */
+class IconButton : public juce::Button, private juce::Timer
 {
 public:
     IconButton (const juce::String& name, icons::Kind kind, bool isToggle = false)
@@ -281,6 +398,70 @@ public:
         setClickingTogglesState (isToggle);
         setTooltip (name);
         setWantsKeyboardFocus (false);
+    }
+
+    /** 길게 누르기 · 오른쪽 클릭 (더 많은 선택지 메뉴 등). */
+    std::function<void()> onHold;
+    static constexpr int holdMs = 450;
+
+    /** 오른쪽 위 작은 점 (딸린 모드가 켜져 있다는 표시). 투명색이면 없음. */
+    void setBadge (juce::Colour c)
+    {
+        if (c != badge_)
+        {
+            badge_ = c;
+            repaint();
+        }
+    }
+    juce::Colour badge() const { return badge_; }
+
+    void buttonStateChanged() override
+    {
+        // 켜지면 바탕이 가운데서 커지며 나타나고, 꺼지면 줄며 사라진다
+        on_.set (getToggleState() ? 1.0f : 0.0f, 160);
+    }
+
+    /** 검사용: 켜짐 바탕이 얼마나 나와 있는지 (0..1). */
+    float onAmountForTest() const { return on_.get(); }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        held_ = false;
+        if (onHold != nullptr && e.mods.isPopupMenu())
+        {
+            held_ = true;
+            onHold();
+            return;
+        }
+        juce::Button::mouseDown (e);
+        if (onHold != nullptr && ! getTriggeredOnMouseDown())
+        {
+            pressed_ = true;
+            startTimer (holdMs);
+        }
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (held_)
+            return;
+        if (isTimerRunning() && (e.getDistanceFromDragStart() > 12 || ! getLocalBounds().expanded (8).contains (e.getPosition())))
+            stopTimer(); // 밀고 있거나 단추 밖으로 나갔으면 길게 누르기가 아니다
+        juce::Button::mouseDrag (e);
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        stopTimer();
+        pressed_ = false;
+        if (held_)
+        {
+            // 길게 눌러 메뉴를 띄웠으면 손을 뗄 때 클릭이 따라 나가지 않게
+            held_ = false;
+            setState (buttonNormal);
+            return;
+        }
+        juce::Button::mouseUp (e);
     }
 
     void setIcon (icons::Kind kind)
@@ -307,19 +488,26 @@ public:
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
         // M3 아이콘 버튼: 평소엔 바탕 없이 아이콘만, 켜지면 tonal 바탕, 누르면 상태 레이어.
-        const auto on = getToggleState();
+        // 켜고 꺼질 때 바탕은 가운데서 커지거나 줄고, 아이콘 색은 그사이를 지난다
+        const auto k = on_.get();
         auto fill = juce::Colours::transparentBlack;
-        auto iconColour = offIcon_;
+        const auto iconColour = offIcon_.interpolatedWith (tintOnly_ ? theme::primary : onIcon_, k);
 
-        if (on)
-        {
-            fill = tintOnly_ ? juce::Colours::transparentBlack : onFill_;
-            iconColour = tintOnly_ ? theme::primary : onIcon_;
-        }
+        if (k > 0.0f && ! tintOnly_)
+            fill = onFill_;
 
         auto r = getLocalBounds().toFloat();
         if (! fill.isTransparent())
-            theme::drawButtonShape (g, r, fill, down, isEnabled());
+        {
+            const auto scale = 0.7f + 0.3f * k;
+            const auto grown = r.withSizeKeepingCentre (r.getWidth() * scale, r.getHeight() * scale);
+            if (k < 1.0f && (down || (highlighted && isEnabled())))
+            {
+                g.setColour (iconColour.withAlpha (down ? 0.10f : 0.08f));
+                g.fillRoundedRectangle (r.reduced (1.0f), r.getHeight() * 0.5f - 1.0f);
+            }
+            theme::drawButtonShape (g, grown, fill.withMultipliedAlpha (juce::jmin (1.0f, k * 1.4f)), down, isEnabled());
+        }
         else if (down || (highlighted && isEnabled()))
         {
             // M3 아이콘 버튼: 바탕 없이 상태 레이어만 (원)
@@ -341,12 +529,33 @@ public:
 
         g.setColour (isEnabled() ? iconColour : theme::textDim.withAlpha (0.5f));
         g.fillPath (path);
+
+        if (! badge_.isTransparent())
+        {
+            const auto d = juce::jlimit (6.0f, 9.0f, body.getHeight() * 0.2f);
+            const auto dot = juce::Rectangle<float> (d, d).withCentre ({ iconArea.getRight() + d * 0.3f, iconArea.getY() - d * 0.1f });
+            g.setColour (theme::surface);
+            g.fillEllipse (dot.expanded (1.5f));
+            g.setColour (badge_);
+            g.fillEllipse (dot);
+        }
     }
 
 private:
+    void timerCallback() override
+    {
+        stopTimer();
+        if (onHold == nullptr || ! pressed_)
+            return;
+        held_ = true;
+        setState (buttonNormal);
+        onHold();
+    }
+
     icons::Kind kind_;
-    bool tintOnly_ = false;
-    juce::Colour onFill_ = theme::selected, onIcon_ = theme::onSelected, offIcon_ = theme::text;
+    ui::Glide on_ { *this };
+    bool tintOnly_ = false, held_ = false, pressed_ = false;
+    juce::Colour onFill_ = theme::selected, onIcon_ = theme::onSelected, offIcon_ = theme::text, badge_;
 };
 
 } // namespace pd

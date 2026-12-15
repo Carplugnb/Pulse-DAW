@@ -14,6 +14,7 @@ enum class Action
     togglePlay,
     stopAndRewind,
     toggleRecord,
+    captureFlashback,
     undo,
     redo,
     deleteSelection,
@@ -31,12 +32,15 @@ enum class Action
     octaveUp,
     octaveDown,
     toggleLoop,
+    togglePunch,
     toggleMetronome,
     toggleEditor,
     toggleMixer,
     toggleKeyboard,
     save,
     showProjects,
+    showTempoTrack,
+    showTuner,
     quantize,
     toggleBrowser,
     toggleInspector,
@@ -96,11 +100,12 @@ public:
         m.bind (K (K::upKey, M::shiftModifier, 0), Action::octaveUp);
         m.bind (K (K::downKey, M::shiftModifier, 0), Action::octaveDown);
         m.bind (K ('r', 0, 0), Action::toggleRecord);     // Logic: Record
+        m.bind (K ('R', M::shiftModifier, 0), Action::captureFlashback); // 방금 연주 넣기
         m.bind (K ('c', 0, 0), Action::toggleLoop);       // Logic: Cycle
         m.bind (K ('k', 0, 0), Action::toggleMetronome);  // Logic: Metronome
         m.bind (K ('e', 0, 0), Action::toggleEditor);     // Logic: Editor
         m.bind (K ('x', 0, 0), Action::toggleMixer);      // Logic: Mixer
-        m.bind (K ('p', 0, 0), Action::toggleKeyboard);     // Play Surfaces
+        m.bind (K ('p', 0, 0), Action::toggleKeyboard);     // Play Panel
         m.bind (K ('q', 0, 0), Action::quantize);           // Logic: Quantize
         m.bind (K ('y', 0, 0), Action::toggleBrowser);      // Logic: Browser
         m.bind (K ('i', 0, 0), Action::toggleInspector);    // Logic: Inspector

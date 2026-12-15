@@ -1,13 +1,18 @@
 #pragma once
 
+#include "../engine/PerfLog.h"
+#include "../engine/AppFolders.h"
 #include "../engine/Session.h"
 #include "AppSettings.h"
 #include "AudioSettingsSheet.h"
 #include "Components.h"
+#include "MidiLearnUi.h"
 #include "ControlBar.h"
 #include "Haptics.h"
 #include "Updater.h"
 #include "Version.h"
+#include "SystemInfo.h"
+#include "../engine/DeviceTuning.h"
 
 namespace pd
 {
@@ -111,7 +116,7 @@ private:
         if (! updater::installAllowed())
         {
             // 안드로이드 8+: 이 앱이 설치를 요청하도록 한 번 허용해야 한다
-            say (ui::u8 ("설정에서 'PocketDAW 앱 설치 허용'을 켠 뒤 다시 '설치'를 눌러 주세요"));
+            say (ui::u8 ("설정에서 'Pulse 앱 설치 허용'을 켠 뒤 다시 '설치'를 눌러 주세요"));
             updater::openInstallPermissionSettings();
             set (State::ready, ui::u8 ("설치"));
             return;
@@ -171,15 +176,24 @@ public:
         text_.setText (ui::u8 (
             "Pulse (PocketDAW) — GPL-3.0-or-later\n\n"
             "Tracktion Engine (GPLv3), JUCE (AGPLv3)\n"
-            "Dexed (GPLv3), OB-Xf (GPLv3, Surge Synth Team), Vial — Vital 소스 기반 (GPLv3)\n"
-            "Airwindows 이펙트 (MIT, Chris Johnson)\n"
+            "Dexed (GPLv3), OB-Xf (GPLv3, Surge Synth Team), VitaRM — Vital 소스 기반 포크 (GPLv3, Matt Tytel)\n"
+            "mda 플러그인 (MIT, Paul Kellett · M.I. Hollemans), Dragonfly 리버브 (GPLv3, Michael Willis) + freeverb3 (GPLv2+)\n"
+            "Pulse Tune 음정 보정: x42 Fat1 (GPLv2+, Robin Gareus) · zita-AT1 (Fons Adriaensen)\n"
+            "Neural Amp Modeler Core (MIT, Steven Atkinson) + Eigen (MPL-2.0) + nlohmann json (MIT)\n"
+            "Pulse Orchestra 엔진 sfizz (BSD-2) + Abseil (Apache-2.0) · pugixml · dr_libs · stb_vorbis 등\n"
+            "Airwindows 이펙트 (MIT, Chris Johnson), VST2 헤더 FST (GPLv3)\n"
+            "Stem Separator 모델: Spleeter 4stems (MIT, Deezer)\n"
             "글꼴: Google Sans Flex, Pretendard (SIL OFL 1.1)\n\n"
-            "Vital은 Matt Tytel의 상표이며 Vial은 Vital 소스로 만든 별도 빌드예요. "
+            "샘플 라이브러리 (앱에 들어 있지 않고 받거나 가져와요): VSCO 2 CE (CC0, Versilian Studios), "
+            "Virtual Playing Orchestra (무료, Paul Battersby · 원본 샘플 출처는 Pulse Orchestra 화면의 '고지'). "
+            "쓰인 악기의 고지는 처음 불러올 때와 오디오 내보내기 화면에서도 보여 드려요.\n\n"
+            "Vital은 Matt Tytel의 상표이며 VitaRM은 Vital 소스로 만든 별도 빌드예요. "
             "각 구성 요소의 라이선스 전문은 소스 저장소의 LICENSE 파일에 있어요."));
         addAndMakeVisible (text_);
     }
 
-    int preferredHeight (int) override { return 320; }
+    int preferredHeight (int) override { return 460; }
+    void setText (const juce::String& t) { text_.setText (t, false); }
     void resized() override { text_.setBounds (getLocalBounds().reduced (theme::space::l, theme::space::m)); }
 
 private:
@@ -205,8 +219,24 @@ public:
         countIn_.setSelected (session_.countInBars());
         countIn_.onChange = [this] (int i) { session_.setCountInBars (i); settings::setCountInBars (i); };
         addRow (ui::u8 ("카운트인"), countIn_, 220, ui::u8 ("멈춘 상태에서 녹음을 누르면 먼저 세고 시작해요"));
+        punch_.setToggleState (session_.punchEnabled(), juce::dontSendNotification);
+        punch_.onClick = [this]
+        {
+            session_.setPunchEnabled (punch_.getToggleState());
+            if (onLayoutChanged)
+                onLayoutChanged(); // 눈금자의 구간 색을 바로 바꾼다
+        };
+        addRow (ui::u8 ("펀치 녹음"), punch_, 60,
+                ui::u8 ("사이클 구간에서만 녹음해요. 한 마디 앞에서 재생을 시작하고 구간 끝에서 저절로 멈춰요 (사이클 단추를 길게 눌러도 켜져요)"));
         clickVolume_.setValue (juce::roundToInt (session_.metronomeVolume() * 10.0f));
         clickVolume_.onChange = [this] (int v) { session_.setMetronomeVolume ((float) v / 10.0f); };
+        merge_.setToggleState (settings::midiMerge(), juce::dontSendNotification);
+        merge_.onClick = [this]
+        {
+            settings::setMidiMerge (merge_.getToggleState());
+            session_.setMidiMergeRecording (merge_.getToggleState());
+        };
+        addRow (ui::u8 ("MIDI 겹쳐 녹음 = 합치기"), merge_, 60, ui::u8 ("이미 있는 리전 위에 녹음하면 새 리전 대신 그 리전에 음을 더해요"));
         addRow (ui::u8 ("메트로놈 음량"), clickVolume_, 160);
         accent_.setToggleState (session_.metronomeAccent(), juce::dontSendNotification);
         accent_.onClick = [this] { session_.setMetronomeAccent (accent_.getToggleState()); };
@@ -231,7 +261,61 @@ public:
         };
         addRow (ui::u8 ("엄지 버튼"), thumb_, 260, ui::u8 ("쥔 손 엄지로 재생·녹음 (태블릿·가로 화면)"));
 
+        addSection (ui::u8 ("MIDI 컨트롤러"));
+        ui::style (midiMap_, ui::Variant::secondary);
+        midiMap_.onClick = [this]
+        {
+            sheet_.push (ui::u8 ("MIDI 컨트롤러 할당"), std::make_unique<MidiAssignmentsPage> (session_, [this] { sheet_.close(); }));
+        };
+        addRow (ui::u8 ("할당 · 배우기"), midiMap_, 0, ui::u8 ("컨트롤러의 손잡이·페이더를 볼륨·팬·악기 노브에 이어요"));
+
+        addSection (ui::u8 ("성능"));
+        autoFreeze_.setToggleState (settings::autoFreeze(), juce::dontSendNotification);
+        autoFreeze_.onClick = [this] { settings::setAutoFreeze (autoFreeze_.getToggleState()); };
+        addRow (ui::u8 ("자동 프리즈"), autoFreeze_, 60,
+                ui::u8 ("재생을 멈추고 쉬는 동안 무거운 트랙을 오디오로 미리 렌더해 CPU를 아껴요. 트랙을 고르면 다시 녹아요"));
+       #if JUCE_ANDROID
+        ui::style (battery_, ui::Variant::secondary);
+        battery_.setButtonText (systeminfo::batteryUnrestricted() ? ui::u8 ("풀려 있음") : ui::u8 ("풀기"));
+        battery_.onClick = [] { systeminfo::requestBatteryUnrestricted(); };
+        addRow (ui::u8 ("백그라운드 제한"), battery_, 110,
+                ui::u8 ("다른 앱을 볼 때 녹음·내보내기·렌더가 끊기지 않게 배터리 최적화에서 빼요"));
+        ui::style (appInfo_, ui::Variant::secondary);
+        appInfo_.onClick = [] { systeminfo::openAppSettings(); };
+        addRow (ui::u8 ("앱 정보 열기"), appInfo_, 110, ui::u8 ("삼성: 배터리 → '제한 없음'을 고르면 절전 앱 목록에서 빠져요"));
+       #endif
+
         addSection (ui::u8 ("화면"));
+        {
+            const auto d = settings::density();
+            density_.setSelected (d == "dense" ? 1 : d == "touch" ? 2 : 0);
+        }
+        density_.onChange = [this] (int i)
+        {
+            settings::setDensity (i == 1 ? "dense" : i == 2 ? "touch" : "auto");
+            settings::applyDensity();
+            if (onLayoutChanged)
+                onLayoutChanged();
+        };
+        addRow (ui::u8 ("화면 밀도"), density_, 260, ui::u8 ("자동: 태블릿은 촘촘하게(접지 않아도 다 보이게), 폰은 손가락 크기로"));
+        adapt_.setToggleState (settings::adaptToInput(), juce::dontSendNotification);
+        adapt_.onClick = [this] { settings::setAdaptToInput (adapt_.getToggleState()); };
+        addRow (ui::u8 ("입력 방식에 맞추기"), adapt_, 60,
+                ui::u8 ("마우스만 1분 넘게 쓰면 촘촘하게, 키보드 단축키를 쓰면 퀵바를 접어요. 손가락으로 만지면 바로 돌아와요"));
+        preview_.setToggleState (settings::browserPreview(), juce::dontSendNotification);
+        preview_.onClick = [this] { settings::setBrowserPreview (preview_.getToggleState()); };
+        addRow (ui::u8 ("브라우저 미리듣기"), preview_, 60, ui::u8 ("악기 · 프리셋을 고르면 도-미-솔-도로 짧게 들려줘요 (재생 중에는 조용히)"));
+        immersive_.setToggleState (settings::immersive(), juce::dontSendNotification);
+        immersive_.onClick = [this]
+        {
+            settings::setImmersive (immersive_.getToggleState());
+            if (settings::onImmersiveChanged())
+                settings::onImmersiveChanged()();
+        };
+        addRow (ui::u8 ("전체 화면"), immersive_, 60, ui::u8 ("상태 막대와 아래 작업 표시줄을 숨겨 작업 공간을 넓혀요. 가장자리에서 쓸면 잠깐 나와요"));
+        catch_.setToggleState (settings::catchPlayhead(), juce::dontSendNotification);
+        catch_.onClick = [this] { settings::setCatchPlayhead (catch_.getToggleState()); };
+        addRow (ui::u8 ("재생 위치 따라가기"), catch_, 60, ui::u8 ("재생 중 재생 위치가 화면 밖으로 나가면 트랙 · 피아노 롤 · 오디오 편집기가 한 쪽 넘어가요"));
         haptic_.setToggleState (settings::haptics(), juce::dontSendNotification);
         haptic_.onClick = [this]
         {
@@ -269,6 +353,20 @@ public:
         version_.setColour (juce::Label::textColourId, theme::textDim);
         version_.setJustificationType (juce::Justification::centredRight);
         addRow (ui::u8 ("버전"), version_);
+        {
+            const auto info = tuning::deviceInfo();
+            const auto chip = systeminfo::deviceAndChip();
+            const auto family = systeminfo::chipFamily (chip[2]);
+            device_.setText (chip[1] + (chip[2].isNotEmpty() ? juce::String (juce::String::fromUTF8 (" · ")) + chip[2] + (family.isNotEmpty() ? " (" + family + ")" : juce::String()) : juce::String())
+                                 + juce::String (juce::String::fromUTF8 (" · ")) + tuning::className (info.klass) + juce::String::fromUTF8 (" · RAM ") + juce::String (info.ramMB / 1024.0, 1) + " GB"
+                                 + (info.topFreqKHz > 0 ? juce::String (juce::String::fromUTF8 (" · ")) + juce::String (info.topFreqKHz / 1.0e6, 2) + " GHz" : juce::String())
+                                 + juce::String (juce::String::fromUTF8 (" · ")) + juce::String (info.totalCores) + juce::String::fromUTF8 ("코어"),
+                             juce::dontSendNotification);
+            device_.setFont (theme::small (theme::type::label));
+            device_.setColour (juce::Label::textColourId, theme::textDim);
+            device_.setJustificationType (juce::Justification::centredRight);
+            addRow (ui::u8 ("이 기기"), device_, 0, ui::u8 ("권장: 스냅드래곤 8 Elite급. 낮은 사양이면 버퍼를 넉넉하게 잡아요"));
+        }
         ui::style (licenses_, ui::Variant::secondary);
         licenses_.onClick = [this] { sheet_.push (ui::u8 ("오픈소스 라이선스"), std::make_unique<LicensesPage>()); };
         update_.onMessage = [this] (const juce::String& m) { updateMessage_.setText (m, juce::dontSendNotification); };
@@ -278,6 +376,19 @@ public:
         addRow (ui::u8 ("업데이트"), update_, 150);
         addWide (updateMessage_);
         addRow (ui::u8 ("오픈소스 라이선스"), licenses_, 120);
+        perf_.setButtonText (ui::u8 ("보기"));
+        ui::style (perf_, ui::Variant::secondary);
+        perf_.onClick = [this]
+        {
+            const auto text = perf::Log::get().report();
+            juce::SystemClipboard::copyTextToClipboard (text);
+            folders::exports().createDirectory();
+            folders::exports().getChildFile ("pulse-perf.txt").replaceWithText (text);
+            auto page = std::make_unique<LicensesPage>();
+            page->setText (ui::u8 ("(클립보드에 복사했고 Exports/pulse-perf.txt로도 저장했어요)\n\n") + text);
+            sheet_.push (ui::u8 ("성능 기록"), std::move (page));
+        };
+        addRow (ui::u8 ("성능 기록"), perf_, 120, ui::u8 ("느리거나 끊길 때 열어서 붙여넣어 보내 주세요"));
     }
 
     UpdateButton& updateButton() { return update_; }
@@ -304,15 +415,17 @@ private:
     Session& session_;
     ui::Sheet& sheet_;
     std::function<void()> restyle_;
-    juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") };
+    juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") };
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
-    ui::Toggle metronome_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_;
+    ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_, catch_, merge_, immersive_, preview_;
     ui::Segmented countIn_ { juce::StringArray { juce::String::fromUTF8 ("없음"), juce::String::fromUTF8 ("1마디"), juce::String::fromUTF8 ("2마디") } };
     ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
     juce::TextButton signature_;
+    ui::Segmented density_ { juce::StringArray { juce::String::fromUTF8 ("자동"), juce::String::fromUTF8 ("촘촘"), juce::String::fromUTF8 ("넉넉") } };
     ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
-    juce::Label version_, updateMessage_;
+    juce::TextButton battery_, appInfo_ { juce::String::fromUTF8 ("열기") };
+    juce::Label device_, version_, updateMessage_;
     UpdateButton update_;
 };
 

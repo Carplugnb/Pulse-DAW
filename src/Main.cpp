@@ -1,8 +1,10 @@
+#include <cstdlib>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "engine/Session.h"
 #include "tests/PaintBench.h"
 #include "tests/SelfTest.h"
 #include "tests/UiTest.h"
+#include "tests/DeviceScenario.h"
 #include "ui/AppSettings.h"
 #include "ui/MainComponent.h"
 #include "ui/Theme.h"
@@ -21,6 +23,8 @@ public:
 
        #if JUCE_ANDROID || JUCE_IOS
         setFullScreen (true);
+        applyImmersive();
+        settings::onImmersiveChanged() = [this] { applyImmersive(); };
         // 상태 막대·내비게이션 막대·카메라 구멍 밑으로 화면이 들어가지 않게 (회전·막대 숨김 때 다시 잰다)
         startTimer (400);
        #else
@@ -33,7 +37,29 @@ public:
         getContentComponent()->grabKeyboardFocus();
     }
 
+    ~MainWindow() override
+    {
+        settings::onImmersiveChanged() = nullptr;
+        if (juce::Desktop::getInstance().getKioskModeComponent() == this)
+            juce::Desktop::getInstance().setKioskModeComponent (nullptr);
+    }
+
     MainComponent& main() { return *static_cast<MainComponent*> (getContentComponent()); }
+
+    /** 전체 화면 (설정): 시스템 막대를 숨기는 키오스크 모드 (안드로이드는 몰입 모드) */
+    void applyImmersive()
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        auto& desktop = juce::Desktop::getInstance();
+        if (settings::immersive())
+            desktop.setKioskModeComponent (this, false);
+        else if (desktop.getKioskModeComponent() == this)
+        {
+            desktop.setKioskModeComponent (nullptr);
+            setFullScreen (true);
+        }
+       #endif
+    }
 
     /** 색을 다시 정하고 화면을 처음부터 다시 만든다 (배경화면 색을 켜고 끌 때. 위젯마다 들고 있는 색까지 새로 받도록). */
     void restyle()
@@ -51,7 +77,11 @@ public:
     {
         auto border = DocumentWindow::getContentComponentBorder();
        #if JUCE_ANDROID || JUCE_IOS
-        const auto ins = safeInsets();
+        auto ins = safeInsets();
+        // 전체 화면(몰입)에서 가로로 쓸 때: 위쪽 남은 띠는 상태 막대가 아니라 태블릿의 창 손잡이(•••) 자리라 화면을 비워 둘 이유가 없다.
+        // 가로 화면의 노치·펀치홀은 왼쪽·오른쪽 띠로 오므로 그것은 그대로 지킨다.
+        if (settings::immersive() && getWidth() > getHeight() && ins.getTop() <= 48)
+            ins.setTop (0);
         border = { border.getTop() + ins.getTop(), border.getLeft() + ins.getLeft(),
                    border.getBottom() + ins.getBottom(), border.getRight() + ins.getRight() };
        #endif
@@ -103,6 +133,15 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+       #if JUCE_ANDROID
+        // 일부 기기(안드로이드 15 에뮬레이터 등)는 HOME 이 비어 있다. 내장 신스(OB-Xf 등)가 HOME 아래에 공장 패치를 풀다가
+        // 예외로 앱이 죽었다 (Firebase Test Lab). 비었거나 쓸 수 없으면 앱 자료 폴더로 둔다.
+        {
+            const auto* home = std::getenv ("HOME");
+            if (home == nullptr || *home == 0 || ! juce::File (juce::String::fromUTF8 (home)).hasWriteAccess())
+                ::setenv ("HOME", juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getFullPathName().toRawUTF8(), 1);
+        }
+       #endif
         // 기본은 Material 3 (자동 시험도 이 모양으로 찍는다). 시험에서는 배경화면 색을 쓰지 않는다.
         theme::setUseDynamicColour (false);
         theme::apply();
@@ -134,15 +173,36 @@ public:
        #endif
 
         theme::setUseDynamicColour (settings::dynamicColour());
+        settings::applyDensity();
         theme::apply();
         lookAndFeel_.refresh();
 
+        // 앱 전용 폴더를 갖추고, 예전 자리에 남은 것을 한 번 정리한다 (엔진을 만들기 전에)
+        folders::ensureAll();
+        folders::migrateOnce();
+        folders::renameLegacyFolders();
+
         session_ = std::make_unique<Session> (Session::defaultProjectsFolder(), true);
         window_ = std::make_unique<MainWindow> ("Pulse", *session_); // 보이는 이름 (내부 이름·데이터 폴더는 PocketDAW 그대로)
+
+        // 실기기 조작성 시나리오: Test Lab 게임 루프(안드로이드) 또는 --scenario (PC)
+        if (commandLine.contains ("--scenario") || DeviceScenario::launchedAsTestLoop())
+            scenario_ = std::make_unique<DeviceScenario> (*session_, window_->main(), DeviceScenario::defaultOutputFolder(), [this]
+            {
+                juce::MessageManager::callAsync ([this]
+                {
+                    scenario_.reset();
+                    if (session_ != nullptr)
+                        session_->save();
+                    DeviceScenario::finishActivity();
+                    quit();
+                });
+            });
     }
 
     void shutdown() override
     {
+        scenario_.reset();
         window_.reset();
         session_.reset(); // 바뀐 게 있으면 여기서 저장된다
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
@@ -169,6 +229,7 @@ public:
 private:
     theme::LookAndFeel lookAndFeel_;
     std::unique_ptr<Session> session_;
+    std::unique_ptr<DeviceScenario> scenario_;
     std::unique_ptr<MainWindow> window_;
 };
 

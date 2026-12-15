@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <map>
 #include "../ui/Haptics.h"
+#include "../ui/MenuRoute.h"
 
 namespace pd
 {
@@ -40,7 +41,11 @@ public:
         virtual void pointerHover (const PointerEvent&) {}
         /** 손가락·버튼이 모두 떨어졌을 때 항상 한 번 (길게 누르기 뒤에도). 미리듣기 끄기 등에 쓴다. */
         virtual void pointerFinished() {}
+        /** 길게 누르기 (0.45초, 손은 아직 화면에) 또는 마우스 오른쪽 단추: 메뉴·삭제 등. 이 뒤의 끌기·떼기는 오지 않는다. */
         virtual void contextRequested (const PointerEvent&) {}
+        /** 길게 누르기가 걸렸을 때 먼저 묻는다. true를 돌려주면 메뉴를 띄우지 않고 그 손가락으로 계속 끌 수 있다
+            (빈 곳을 길게 눌러 범위 선택 등). 그 뒤 움직이지 않고 떼면 contextRequested가 온다. */
+        virtual bool longPressBegan (const PointerEvent&) { return false; }
         /** deltaPx: 내용이 움직여야 하는 픽셀 양. scale: 1보다 크면 확대. */
         virtual void panZoom (juce::Point<float> /*centre*/, juce::Point<float> /*deltaPx*/, float /*scaleX*/, float /*scaleY*/) {}
     };
@@ -62,7 +67,14 @@ public:
     }
 
     // ---- 컴포넌트의 mouse* 콜백에서 그대로 넘긴다 ----
-    void mouseDown (const juce::MouseEvent& e)  { down (e.source.getIndex(), toEvent (e)); }
+    void mouseDown (const juce::MouseEvent& e)
+    {
+        // 떼는 신호를 못 받은 손가락(시스템 제스처·다른 창이 가져감 등)이 남아 있으면, 다음 한 손가락이
+        // 두 번째 손가락(핀치)으로 잘못 세어져 그 터치가 통째로 씹힌다. 실제로 눌려 있지 않은 것은 지운다.
+        if (kindOf (e) == PointerKind::touch)
+            pruneStaleTouches (e.source.getIndex());
+        down (e.source.getIndex(), toEvent (e));
+    }
     void mouseDrag (const juce::MouseEvent& e)  { drag (e.source.getIndex(), toEvent (e)); }
     void mouseUp (const juce::MouseEvent& e)    { up (e.source.getIndex(), toEvent (e)); }
 
@@ -105,6 +117,8 @@ public:
         if (touches_.size() == 1)
         {
             swallowed_ = false;
+            longArmed_ = false;
+            menuOnUp_ = false;
             primaryIndex_ = index;
             pressStart_ = ev;
             startTimer (longPressMs);
@@ -113,6 +127,8 @@ public:
         else if (touches_.size() == 2)
         {
             stopTimer();
+            longArmed_ = false;
+            menuOnUp_ = false; // 두 손가락이면 메뉴 대신 핀치
             if (! swallowed_)
                 listener_.pointerCancel();
 
@@ -137,8 +153,12 @@ public:
             if (index != primaryIndex_)
                 return;
 
-            if (ev.pos.getDistanceFrom (pressStart_.pos) > touchSlop)
-                stopTimer();
+            const auto moved = ev.pos.getDistanceFrom (pressStart_.pos);
+            if (moved > touchSlop)
+                stopTimer(); // 길게 누르기 전에 움직이면 그냥 끌기
+            // 길게 누른 뒤 메뉴를 기다리며 손끝이 조금 미끄러지는 건 봐 준다 (실기기에서 0.5초 넘게 누르면 1~2mm 는 흔하다)
+            if (longArmed_ && moved > armedSlop)
+                longArmed_ = false;
         }
 
         if (! swallowed_)
@@ -162,11 +182,54 @@ public:
             }
         }
 
-        if (! swallowed_)
+        if (menuOnUp_)
+        {
+            // 터치로 길게 눌러 메뉴: 손가락을 뗀 뒤에 띄운다. 누르는 동안 손끝 아래에 뜨면 JUCE 메뉴는 손끝의 작은 떨림을
+            // 끌기로 보고 뗄 때 손끝 아래 항목(복제 등)을 눌러 버리거나 그냥 닫혀 버린다 (Y700 실기기에서 메뉴가 안 뜨는 것처럼 보였다)
+            menuOnUp_ = false;
+            swallowed_ = false;
+            longArmed_ = false;
+            requestContext (pressStart_);
+            listener_.pointerFinished();
+            return;
+        }
+
+        if (longArmed_ && ! swallowed_)
+        {
+            // 길게 누르고 그대로 뗐다 = 메뉴 (누르는 동안 메뉴가 떠서 끌기를 먹어 버리지 않게, 뗄 때 연다)
+            longArmed_ = false;
+            listener_.pointerCancel();
+            requestContext (pressStart_);
+        }
+        else if (! swallowed_)
             listener_.pointerUp (ev);
 
         swallowed_ = false;
+        longArmed_ = false;
         listener_.pointerFinished();
+    }
+
+    /** 길게 누르기 · 오른쪽 단추 메뉴. 손가락이면 그동안 연 메뉴가 세부 창으로 간다. */
+    void requestContext (const PointerEvent& ev)
+    {
+        if (ev.kind == PointerKind::touch)
+        {
+            const ui::MenuRoute::ScopedTouch touch;
+            listener_.contextRequested (ev);
+        }
+        else
+            listener_.contextRequested (ev);
+    }
+
+    /** 지금 몸짓을 없던 일로: 이 손가락의 남은 끌기·떼기는 무시된다 (길게 누르기·메뉴도). */
+    void cancelGesture()
+    {
+        stopTimer();
+        longArmed_ = false;
+        menuOnUp_ = false;
+        if (! swallowed_)
+            listener_.pointerCancel();
+        swallowed_ = true;
     }
 
     void wheel (juce::Point<float> pos, juce::ModifierKeys mods, float deltaX, float deltaY)
@@ -188,6 +251,33 @@ public:
 
 private:
     static constexpr float touchSlop = 10.0f;
+    static constexpr float armedSlop = 24.0f;
+    bool longArmed_ = false;
+    bool menuOnUp_ = false;
+
+    void pruneStaleTouches (int except)
+    {
+        for (auto it = touches_.begin(); it != touches_.end();)
+        {
+            auto* src = juce::Desktop::getInstance().getMouseSource (it->first);
+            if (it->first != except && (src == nullptr || ! src->isDragging()))
+                it = touches_.erase (it);
+            else
+                ++it;
+        }
+        if (touches_.empty())
+            swallowed_ = false;
+    }
+
+public:
+    /** 시험용: 길게 누르기가 걸려 있는지 (뗄 때 메뉴). */
+    bool longPressArmed() const { return longArmed_; }
+    /** 시험용: 기억하고 있는 손가락 수. */
+    int touchCount() const { return (int) touches_.size(); }
+    /** 시험용: 떼는 신호 없이 사라진 손가락을 흉내 낸다. */
+    void forgetToReleaseForTesting (int index, juce::Point<float> at) { touches_[index] = at; }
+    void pruneStaleTouchesForTesting (int except) { pruneStaleTouches (except); }
+private:
     static constexpr float wheelPixels = 240.0f;
 
     void timerCallback() override
@@ -196,10 +286,18 @@ private:
 
         if (touches_.size() == 1 && ! swallowed_)
         {
-            swallowed_ = true;
             haptics::heavy(); // 길게 누르기가 걸렸다는 손끝 신호
+            if (listener_.longPressBegan (pressStart_))
+            {
+                longArmed_ = true; // 듣는 쪽이 이어서 끈다 (움직이지 않고 떼면 메뉴)
+                return;
+            }
+            swallowed_ = true;
             listener_.pointerCancel();
-            listener_.contextRequested (pressStart_);
+            if (pressStart_.kind == PointerKind::touch && ui::MenuRoute::sheet == nullptr)
+                menuOnUp_ = true; // JUCE 팝업 메뉴뿐이면 뗄 때 띄운다 (위 up 참고)
+            else
+                requestContext (pressStart_); // 세부 창은 누르는 동안 바로 뜬다 (뗀 손가락은 이 부품이 받아 버린다)
         }
     }
 

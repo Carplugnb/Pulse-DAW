@@ -5,6 +5,7 @@
 #include "../engine/Session.h"
 #include "../input/Actions.h"
 #include "../input/PointerInput.h"
+#include "../plugins/ArticulationSource.h"
 
 namespace pd
 {
@@ -51,6 +52,19 @@ public:
     void setSnapEnabled (bool on) { snapOn_ = on; }
     bool snapEnabled() const { return snapOn_; }
     void quantizeSelection();
+    /** 강제 레가토: 고른 노트(없으면 전부)를 같은 음높이와 상관없이 다음 노트가 시작할 때까지 늘인다. */
+    void legatoSelection();
+    /** 겹침 줄이기: 같은 음높이에서 뒤 노트와 겹치는 앞 노트를 뒤 노트 시작에서 끊는다. */
+    void trimOverlaps();
+    /** 노트 음소거 켜고 끄기 (자리는 그대로, 소리만 안 난다). */
+    void toggleMuteSelection();
+
+    /** 주법: 고른 노트에 번호를 붙인다 (1부터, 0 = 정하지 않음). 되돌리기 한 번. */
+    void setSelectionArticulation (int articulation);
+    /** 노트들이 같은 주법이면 그 번호, 섞였으면 -1. */
+    int commonArticulation (const std::set<te::MidiNote*>&) const;
+    /** 지금 클립 트랙의 악기가 주법을 내놓으면 그것 (Pulse Orchestra 등). */
+    ArticulationSource* articulationSource() const;
 
     /** 이 음역이 세로로 꽉 차게 보이도록 확대·이동한다. */
     void showPitchRange (int lowPitch, int highPitch)
@@ -80,11 +94,20 @@ public:
     void octave (int direction);
     double topPitch() const { return topPitch_; }
     double pixelsPerBeat() const { return pixelsPerBeat_; }
+    /** 화면 왼쪽 끝에 보이는 박 (리전 안에서의 박). 컨트롤러 레인이 같은 가로 보기를 쓴다. */
+    double scrollBeats() const { return scrollBeats_; }
+    double clipLengthBeats() const { return clipLength(); }
+    double playheadInClip() const { return localPlayhead(); }
+    /** 컨트롤러 레인에서 두 손가락으로 민 것·핀치를 넘겨받는다 (가로만). */
+    void panZoomFromLane (juce::Point<float> centre, float deltaX, float scaleX) { panZoom ({ centre.x, rulerHeight + 1.0f }, { deltaX, 0.0f }, scaleX, 1.0f); }
     double rowHeight() const { return rowHeight_; }
     juce::Point<float> pointFor (double beat, int pitch) const { return { beatToX (beat), pitchToY (pitch) + (float) rowHeight_ * 0.5f }; }
     juce::Point<float> rulerPointFor (double beat) const { return { beatToX (beat), rulerHeight * 0.5f }; }
 
-    static constexpr float rulerHeight = 24.0f;
+    // 눈금자: 손가락으로 재생헤드를 잡기 좋게 (36, 촘촘하면 28)
+    float rulerHeight = 24.0f;
+    bool rulerGrabbedHead_ = false;
+    float rulerOffset_ = 0.0f;
     static constexpr float keyWidth = 56.0f;
 
 private:
@@ -99,6 +122,7 @@ private:
     void pointerHover (const PointerEvent&) override;
     void pointerFinished() override { stopPreview(); }
     void contextRequested (const PointerEvent&) override;
+    bool longPressBegan (const PointerEvent&) override;
     void panZoom (juce::Point<float>, juce::Point<float>, float, float) override;
 
     void timerCallback() override;
@@ -115,6 +139,12 @@ private:
     double minLength() const { return grid_ > 0.0 ? grid_ : 1.0 / 32.0; }
 
     te::MidiList* list() const;
+public:
+    /** 고른 노트 묶음을 바로 뒤에 times 번 이어 붙인다 (되돌리기 한 번). */
+    void repeatSelection (int times);
+    /** 고른 노트(없으면 전부)를 그 근음 · 스케일(scaleList 번호)의 가장 가까운 음으로. 옮긴 수. */
+    int scaleQuantize (int root, int scaleIndex);
+private:
     const juce::Array<te::MidiNote*>& noteArray() const;
     double clipLength() const;
     double clipStart() const;
@@ -183,5 +213,8 @@ private:
     int previewPitch_ = -1;
     double lastPlayhead_ = -1.0;
 };
+
+/** Logic처럼 세기를 색으로: 약하면 보라·파랑, 중간 초록·노랑, 세면 주황·빨강 (피아노 롤 노트와 세기 레인이 같이 쓴다). */
+juce::Colour velocityColour (int velocity);
 
 } // namespace pd

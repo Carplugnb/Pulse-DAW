@@ -1,0 +1,111 @@
+#pragma once
+#include "../ui/MainComponent.h"
+#include <atomic>
+#include <deque>
+#include <thread>
+
+namespace pd
+{
+
+/** 실기기 조작성 시나리오 (Firebase Test Lab "게임 루프" 로 켜진다. PC 는 `--scenario`).
+    진짜 창에 터치를 넣어(손가락과 같은 길: 창 → 부품 찾기 → 메뉴 · 시트) 정해진 순서로 써 보고
+    걸린 시간 · 소리 · 녹음 · 터치 대상 크기(mm) · Stem Separator 속도를 재서 로그(태그 PulseScenario)와
+    결과 폴더(요약 · 화면 PNG)에 남긴다. 끝나면 앱을 닫는다. */
+class DeviceScenario : private juce::Timer
+{
+public:
+    DeviceScenario (Session&, MainComponent&, juce::File outDir, std::function<void()> onFinished);
+    ~DeviceScenario() override;
+
+    /** 안드로이드: 게임 루프로 켜졌는지 (TEST_LOOP 인텐트). */
+    static bool launchedAsTestLoop();
+    /** 몇 번 시나리오인지 (게임 루프 인텐트의 scenario, PC 는 PD_SCENARIO): 1 조작성 · 2 Windows 플러그인 · 3 곡 만들기 */
+    static int scenarioNumber();
+    /** 결과 폴더: 안드로이드는 /sdcard/Android/data/<패키지>/files/scenario (Test Lab 이 가져간다). */
+    static juce::File defaultOutputFolder();
+    /** 안드로이드: 액티비티를 닫는다 (게임 루프가 끝났다고 알린다). */
+    static void finishActivity();
+
+private:
+    juce::Component::SafePointer<juce::Slider> vitKnob_;
+    double vitKnobValue_ = 0;
+    struct Step
+    {
+        int delayMs = 0;
+        std::function<void()> run;
+        std::function<bool()> until; // 있으면 참이 될 때까지 (또는 timeoutMs) 기다린다
+        int timeoutMs = 0;
+        juce::String name;
+    };
+    void then (int delayMs, std::function<void()> fn) { steps_.push_back ({ delayMs, std::move (fn), {}, 0, {} }); }
+    void waitUntil (const juce::String& name, int timeoutMs, std::function<bool()> cond) { steps_.push_back ({ 100, {}, std::move (cond), timeoutMs, name }); }
+    void timerCallback() override;
+    void build();
+    void buildWine();  // 2: Wine + Box64 런타임 설치 · 접두 · 검사 · 플러그인 띄우기 · 소리 · 화면 멈춤
+    void buildSong();  // 3: 곡 하나를 처음부터 끝까지 (DeviceScenarioSong.cpp)
+    /** 기다리는 동안 화면 스레드가 얼마나 멈췄는지 · 메모리 · 자식 프로세스를 재서 남긴다 */
+    void watchHealth (const juce::String& phase);
+    int number_ = 1;
+    double lastPoll_ = 0.0, worstGapMs_ = 0.0;
+    juce::uint32 lastHealthLog_ = 0;
+    std::atomic<bool> bgDone_ { false };
+    juce::String bgResult_;
+    std::thread bgThread_;
+
+    // 터치 (창 기준 좌표)
+    juce::ComponentPeer* peer() const;
+    juce::Point<float> toPeer (juce::Component&, juce::Point<float> local) const;
+    void touch (juce::Point<float> peerPos, bool down, int index = 0);
+    void move (juce::Point<float> peerPos, int index = 0);
+    void send (juce::Point<float> screen, bool down, int index, int button, juce::ComponentPeer* target = nullptr);
+    /** 톡 (누르고 80ms 뒤 뗀다) · 길게 (700ms) · 끌기 */
+    void tapAt (juce::Point<float> peerPos);
+    void tapOn (juce::Component&);
+    void pressOn (juce::Component&, int ms);
+    void holdAt (juce::Point<float> peerPos);
+    void dragAt (juce::Point<float> from, juce::Point<float> to, int ms);
+
+    // 화면 찾기
+    juce::Component* findByTitle (const juce::String& text, bool exact = false) const;
+    juce::Component* findByTooltip (const juce::String& prefix) const;
+    juce::Component& top() const { return *main_.getTopLevelComponent(); }
+
+    void check (bool ok, const juce::String& what);
+    /** 마지막으로 뜬 메뉴(하위 메뉴까지)에서 그 글자로 시작하는 항목을 직접 고른다 (손가락으로 안 될 때 이어 가려고). */
+    bool invokeMenuItem (const juce::String& text);
+    juce::AlertWindow* visibleAlert() const;
+    void dismissAlert (juce::AlertWindow&);
+    void log (const juce::String& line);
+    void snap (const juce::String& name);
+    void auditTouchTargets (const juce::String& screen);
+    double mmPerPixel() const;
+    static juce::int64 peakMemoryKb();
+
+    Session& session_;
+    MainComponent& main_;
+    juce::File out_;
+    std::function<void()> onFinished_;
+    std::deque<Step> steps_;
+    juce::uint32 stepStarted_ = 0;
+    bool waited_ = false;
+    int dismissAttempts_ = 0;
+    bool muteBefore_ = false;
+    int marginRow_ = 0;
+    double sliderBefore_ = 0.0, zoomBefore_ = 0.0;
+    juce::Point<float> pinchCentre_;
+    int ok_ = 0, failed_ = 0;
+    juce::StringArray report_;
+    juce::int64 startedAt_ = 0;
+    // 재는 동안 쓰는 값
+    double t0_ = 0.0, beat0_ = 0.0;
+    float peak_ = -100.0f;
+    int xruns0_ = 0, menus_ = 0;
+    int tracksBefore_ = 0;
+    te::EditItemID songClip_, joinTrack_;
+    juce::String menuText_;
+    juce::PopupMenu lastMenu_;
+    std::thread songThread_;
+    std::atomic<bool> songReady_ { false };
+};
+
+} // namespace pd

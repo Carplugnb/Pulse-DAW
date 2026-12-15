@@ -1,0 +1,135 @@
+// 기기 상태와 시스템 설정. 안드로이드는 PocketSystem.java를 JNI로 부른다.
+#define JUCE_CORE_INCLUDE_JNI_HELPERS 1
+#include <juce_core/juce_core.h>
+#include "SystemInfo.h"
+
+namespace pd::systeminfo
+{
+
+juce::String chipFamily (const juce::String& chip)
+{
+    const auto c = chip.toLowerCase();
+    if (c.contains ("qualcomm") || c.contains ("snapdragon") || c.startsWith ("sm") || c.contains (" sm"))
+        return "Snapdragon";
+    if (c.contains ("mediatek") || c.contains ("dimensity") || c.contains ("mt6"))
+        return "Dimensity";
+    if (c.contains ("exynos") || c.contains ("s5e") || c.contains ("samsung"))
+        return "Exynos";
+    if (c.contains ("tensor") || c.contains ("google"))
+        return "Tensor";
+    return {};
+}
+
+#if JUCE_ANDROID
+namespace
+{
+    jclass systemClass (JNIEnv* env)
+    {
+        static jclass cls = nullptr;
+        if (cls == nullptr)
+        {
+            if (auto local = env->FindClass ("com/pocketdaw/app/PocketSystem"))
+            {
+                cls = (jclass) env->NewGlobalRef (local);
+                env->DeleteLocalRef (local);
+            }
+            if (env->ExceptionCheck())
+                env->ExceptionClear();
+        }
+        return cls;
+    }
+
+    template <typename Fn>
+    auto call (Fn fn, decltype (fn (nullptr, nullptr)) fallback)
+    {
+        auto* env = juce::getEnv();
+        auto cls = env != nullptr ? systemClass (env) : nullptr;
+        if (cls == nullptr)
+            return fallback;
+        auto result = fn (env, cls);
+        if (env->ExceptionCheck())
+        {
+            env->ExceptionClear();
+            return fallback;
+        }
+        return result;
+    }
+}
+
+bool batteryUnrestricted()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> bool
+    {
+        auto m = env->GetStaticMethodID (cls, "isIgnoringBatteryOptimizations", "(Landroid/content/Context;)Z");
+        return m != nullptr && env->CallStaticBooleanMethod (cls, m, juce::getAppContext().get());
+    }, true);
+}
+
+void requestBatteryUnrestricted()
+{
+    call ([] (JNIEnv* env, jclass cls) -> bool
+    {
+        if (auto m = env->GetStaticMethodID (cls, "requestIgnoreBatteryOptimizations", "(Landroid/content/Context;)V"))
+            env->CallStaticVoidMethod (cls, m, juce::getAppContext().get());
+        return true;
+    }, false);
+}
+
+void openAppSettings()
+{
+    call ([] (JNIEnv* env, jclass cls) -> bool
+    {
+        if (auto m = env->GetStaticMethodID (cls, "openAppSettings", "(Landroid/content/Context;)V"))
+            env->CallStaticVoidMethod (cls, m, juce::getAppContext().get());
+        return true;
+    }, false);
+}
+
+int thermalStatus()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> int
+    {
+        auto m = env->GetStaticMethodID (cls, "thermalStatus", "(Landroid/content/Context;)I");
+        return m != nullptr ? (int) env->CallStaticIntMethod (cls, m, juce::getAppContext().get()) : -1;
+    }, -1);
+}
+
+juce::int64 availableMemoryMB()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> juce::int64
+    {
+        auto m = env->GetStaticMethodID (cls, "availableMemoryMB", "(Landroid/content/Context;)J");
+        return m != nullptr ? (juce::int64) env->CallStaticLongMethod (cls, m, juce::getAppContext().get()) : 0;
+    }, (juce::int64) 0);
+}
+
+juce::StringArray deviceAndChip()
+{
+    const auto text = call ([] (JNIEnv* env, jclass cls) -> juce::String
+    {
+        auto m = env->GetStaticMethodID (cls, "chipName", "()Ljava/lang/String;");
+        if (m == nullptr)
+            return {};
+        auto s = (jstring) env->CallStaticObjectMethod (cls, m);
+        const auto r = juce::juceString (s);
+        env->DeleteLocalRef (s);
+        return r;
+    }, juce::String());
+    return juce::StringArray::fromTokens (text, "|", {});
+}
+
+#else
+
+bool batteryUnrestricted() { return true; }
+void requestBatteryUnrestricted() {}
+void openAppSettings() {}
+int thermalStatus() { return -1; }
+juce::int64 availableMemoryMB() { return 0; }
+juce::StringArray deviceAndChip()
+{
+    return { juce::SystemStats::getDeviceManufacturer(), juce::SystemStats::getDeviceDescription(), juce::SystemStats::getCpuModel() };
+}
+
+#endif
+
+} // namespace pd::systeminfo

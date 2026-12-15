@@ -1,4 +1,6 @@
 #pragma once
+#include "StemSplitSheet.h"
+#include "TouchMargin.h"
 
 #include <juce_opengl/juce_opengl.h>
 #include "../engine/Session.h"
@@ -11,10 +13,16 @@
 #include "PluginsArea.h"
 #include "ProjectBrowser.h"
 #include "ThumbBar.h"
+#include "ExpressionStrip.h"
+#include "InputMode.h"
 #include "Haptics.h"
 #include "SidePanels.h"
 #include "TracksArea.h"
 #include "ViewBar.h"
+#include "FloatingWindow.h"
+#include "LicenceNotices.h"
+#include "Motion.h"
+#include "MidiLearnUi.h"
 
 namespace pd
 {
@@ -28,7 +36,7 @@ namespace pd
       └ 보기 막대 (브라우저 · 인스펙터 | 에디터 · 플러그인 · 믹서 · 건반) ─────────┘
 
     키보드 단축키는 여기서 Action으로 바꿔서, 마지막으로 만진 영역(트랙 또는 에디터)에 보낸다. */
-class MainComponent : public juce::Component, public ActionTarget, private Session::Listener, private juce::Timer
+class MainComponent : public juce::Component, public juce::DragAndDropContainer, public ActionTarget, private Session::Listener, private juce::Timer
 {
 public:
     enum class Panel { none, editor, plugins, mixer, keyboard };
@@ -44,9 +52,11 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
 
     void showPanel (Panel);
@@ -69,18 +79,34 @@ public:
     // ---- 테스트용 ----
     TracksArea& tracksArea() { return tracks_; }
     ArrangeView& arrange() { return tracks_.arrange(); }
+    StemProgressBar& stemProgressBar() { return stemProgress_; }
+    /** 손가락 자리(TouchMargin) 켜기: 안드로이드는 처음부터, PC 는 시험에서 켠다. */
+    void setTouchMargins (bool on) { touchMargins_ = on; if (on) ui::TouchMargin::installAll (*this); }
     EditorPanel& editorPanel() { return editor_; }
     PianoRoll& pianoRoll() { return editor_.roll(); }
     MixerView& mixer() { return mixer_; }
     PluginsArea& pluginsArea() { return plugins_; }
     BrowserPanel& browser() { return browser_; }
+    KeyboardPanel& keyboardPanel() { return keyboard_; }
     InspectorPanel& inspector() { return inspector_; }
     ControlBar& controlBar() { return controlBar_; }
+    InputModeTracker& inputMode() { return inputMode_; }
     ViewBar& viewBar() { return viewBar_; }
     ThumbBar& thumbBar() { return thumbBar_; }
+    ExpressionStrip& expressionStrip() { return expressionStrip_; }
 
     /** 프로젝트 시트 (목록·새로·열기·저장·가져오기·내보내기). */
     void showProjects();
+    /** 템포 변화 목록과 프로젝트 조 (글로벌 트랙). */
+    void showTempoTrack();
+    /** 코드 트랙의 코드 고르기 시트 (index -1 = 그 박에 새 코드). */
+    void showChordSheet (double beat, int index);
+    /** 트랙의 버스 센드 시트 (자유 버스 만들기 포함). */
+    void showBusSends (te::AudioTrack&);
+    void showSessionPlayer (te::MidiClip&);
+    void showStemSplit (te::AudioClipBase&);
+    /** 버스의 이펙트를 플러그인 화면에 연다. */
+    void openBus (Session::Bus);
     /** 플러그인 추가 시트 (파일을 앱 안으로 받기). */
     void showPluginImport();
     /** PC 브리지 (iLok 등 PC에서 돌리기) */
@@ -89,12 +115,13 @@ public:
     bool isMaximized() const { return maximized_; }
     bool isRenderingWithGpu() const { return gl_.isAttached(); }
     void toggleMaximized() { setMaximized (! maximized_); }
+    /** 위 트랙과 아래 영역 사이 손잡이 (시험에서도 쓴다). */
+    juce::Rectangle<int> handleArea() const;
 
 private:
-    void selectionChanged() override {}
+    void selectionChanged() override { browser_.focusChanged(); }
     void editReplaced() override { repaint(); }
     void updateVisibility();
-    juce::Rectangle<int> handleArea() const;
     /** 폰 가로처럼 낮고 넓으면 보기 막대를 왼쪽 세로 레일로 (아래 막대 높이만큼 위아래 공간이 는다). */
     bool railMode() const { return getHeight() < 520 && getWidth() >= getHeight() * 1.45; }
     juce::Rectangle<int> middleArea() const;
@@ -110,6 +137,7 @@ private:
     void updateRenderer() { updateCovering(); }
     bool coveredNow() const;
     bool wantsGpu();
+    bool spliceWebShowing();
     void dropGpuIfNeeded();
     void setMaximized (bool);
 
@@ -119,6 +147,7 @@ private:
     ControlBar controlBar_;
     ViewBar viewBar_;
     ThumbBar thumbBar_;
+    ExpressionStrip expressionStrip_;
 
     /** 터치 진단 (설정에서 켬): 모든 손가락·마우스 이벤트가 어느 부품으로 갔는지 위에 적는다. */
     struct TouchProbe : public juce::Component
@@ -162,32 +191,117 @@ private:
     haptics::MetronomePulse pulse_; // 메트로놈 진동
     ui::FoldStrip thumbStrip_ { {}, icons::Kind::chevronRight }; // 접힌 엄지 막대 (가장자리 띠)
     ui::Snackbar snackbar_;
+    StemProgressBar stemProgress_ { session_ };
+   #if JUCE_ANDROID
+    bool touchMargins_ = true;
+   #else
+    bool touchMargins_ = juce::SystemStats::getEnvironmentVariable ("PD_TOUCH_MARGINS", {}).isNotEmpty();
+   #endif
+    MidiLearnBanner learnBanner_ { session_ };
     bool thumbFolded_ = false;
 public:
     void setThumbFolded (bool);
     /** 아래에 잠깐 알림. */
     void notify (const juce::String& text) { snackbar_.show (text); }
+    int freezeTicks_ = 0;
+    InputModeTracker inputMode_;
+    int bottomRowHeight() const;
     ui::Snackbar& snackbar() { return snackbar_; }
+    MidiLearnBanner& midiLearnBanner() { return learnBanner_; }
+    /** Splice 작게 띄우기 / 다시 붙이기. */
+    void popOutSplice();
+    void dockSplice();
+    ui::FloatingWindow* spliceWindow() { return spliceWindow_.get(); }
+    bool sideShown (Side s) const { return side_ == s; }
+
+    /** 처음 쓰는 악기의 라이선스 고지 (묶음별 한 번, '다시 보지 않기'). 띄웠으면 true. */
+    bool checkFirstUseNotices();
+    juce::StringArray noticesShownThisRun_;
+    bool firstUseNoticesEnabled_ = true; // 시험에서 끄고 따로 시험한다
+
+    /** Splice 웹에서 끌어온 샘플: 놓은 자리 (받기가 끝나면 거기 넣는다), 먼저 받아진 파일. */
+    struct PendingDrop { int track = -2; double beat = 0.0; double atMs = 0.0; };
+    PendingDrop pendingSpliceDrop_;
+    juce::File spliceDragFile_;
+    void handleSpliceWebDrag (SplicePane::WebDrag, juce::Point<int> screen, const juce::String& name);
+    void placeSpliceSample (const juce::File&, const PendingDrop&);
+    /** 손가락을 따라다니는 이름표. */
+    struct DragPill : juce::Component
+    {
+        juce::Image image;
+        DragPill() { setInterceptsMouseClicks (false, false); setAlwaysOnTop (true); }
+        void paint (juce::Graphics& g) override { g.drawImageAt (image, 0, 0); }
+    };
+    DragPill dragPill_;
+    const PendingDrop& pendingSpliceDropForTest() const { return pendingSpliceDrop_; }
+    DragPill& dragPillForTest() { return dragPill_; }
+    /** 샘플을 끄는 동안 작은 Splice 창은 반투명해지고 손이 통과한다 (창 아래 트랙에도 놓을 수 있게). */
+    void dragOperationStarted (const juce::DragAndDropTarget::SourceDetails&) override
+    {
+        if (spliceWindow_ != nullptr)
+        {
+            spliceWindow_->setAlpha (0.35f);
+            spliceWindow_->setInterceptsMouseClicks (false, false);
+            // 안드로이드 WebView는 JUCE 투명도를 따르지 않으니 끄는 동안 잠깐 숨긴다
+            browser_.splicePane().web().setVisible (false);
+        }
+    }
+    void dragOperationEnded (const juce::DragAndDropTarget::SourceDetails&) override
+    {
+        if (spliceWindow_ != nullptr)
+        {
+            spliceWindow_->setAlpha (1.0f);
+            spliceWindow_->setInterceptsMouseClicks (true, true);
+            browser_.splicePane().web().setVisible (true);
+        }
+    }
+    juce::Rectangle<int> floatingSpliceBounds() const;
     bool thumbFolded() const { return thumbFolded_; }
     ui::FoldStrip& thumbStrip() { return thumbStrip_; }
 private:
     void timerCallback() override;
     InspectorPanel inspector_;
     std::unique_ptr<juce::Component> overlay_;
+    std::unique_ptr<ui::FloatingWindow> spliceWindow_;
+    void raiseFloating();
     juce::OpenGLContext gl_;
+    /** GPU로 그리는 스레드의 우선순위를 화면 그리기 수준으로 올린다 (안드로이드).
+        기본 우선순위로 두면 스케줄러가 작은 코어에 올려, 화면 한 장에 수백 ms가 걸리고 그동안
+        메시지 스레드(터치 처리)도 같이 막힌다. */
+    struct RenderPriority final : juce::OpenGLRenderer
+    {
+        void newOpenGLContextCreated() override { raised = false; }
+        void renderOpenGL() override;
+        void openGLContextClosing() override {}
+        bool raised = false;
+    } renderPriority_;
+    void renderProbeTick();
+    int probePhase_ = 0, probeStep_ = 0;
+    bool probeForceSoftware_ = false;
+    double probeSum_[2] {}, probeMax_[2] {}, probeFrame_[2] {};
+    double hapticLatencyMs_ = -1.0;
+    juce::String shownRecordError_;
     FileTransfer transfer_ { session_ };
     void report (bool ok, const juce::String& message);
 
     Panel panel_ = Panel::editor;
     Side side_ = Side::none;
+    // 열리고 닫히는 움직임: 0 = 닫힘, 1 = 다 열림. 닫히는 동안에는 직전에 보이던 것을 계속 그린다
+    ui::Tween panelOpen_ { 1.0f }, sideOpen_ { 0.0f }, panelFade_ { 1.0f };
+    Panel shownPanel_ = Panel::editor;
+    Side shownSide_ = Side::none;
+    ui::RippleLayer ripple_;
+    int fullSideWidth() const;
+    void applyShown();
     float panelFraction_ = 0.46f;
     float fractionBeforeDetail_ = 0.0f;
-    bool maximized_ = false;
+    bool maximized_ = false, autoMaximized_ = false;
     float dragStartFraction_ = 0.0f;
     bool draggingHandle_ = false;
     enum class Area { arrange, editor } lastArea_ = Area::arrange;
 
-    static constexpr int handleHeight = 20; // 손가락으로 잡기 좋게
+    // 손가락으로 잡기 좋게 (큰 화면은 얇게, 잡는 범위는 위아래로 10씩 더 넓다)
+    static int handleHeight() { return theme::density::pick (20, 14); }
 };
 
 } // namespace pd

@@ -1,6 +1,9 @@
+#include "../engine/PerfLog.h"
 #include "PianoRoll.h"
 #include "Haptics.h"
+#include "AppSettings.h"
 #include "Theme.h"
+#include "../engine/Articulations.h"
 
 namespace pd
 {
@@ -61,6 +64,12 @@ double PianoRoll::clipStart() const
 
 double PianoRoll::localPlayhead() const
 {
+    // Loop Grid 칸의 루프는 편곡의 재생 위치와 따로 돈다: 도는 동안 루프 안의 위치, 아니면 루프 맨 앞
+    if (auto* clip = session_.selectedClip(); clip != nullptr && clip->getClipSlot() != nullptr)
+    {
+        const auto at = session_.cellPlayheadBeats (*clip);
+        return at >= 0.0 ? at : clip->getLoopStartBeats().inBeats();
+    }
     return session_.positionBeats() - clipStart();
 }
 
@@ -179,6 +188,7 @@ void PianoRoll::clampView()
 
 void PianoRoll::resized()
 {
+    rulerHeight = theme::density::pick (36.0f, 28.0f);
     if (! sizedOnce_ && getHeight() > 0 && getWidth() > 0)
     {
         sizedOnce_ = true;
@@ -239,6 +249,10 @@ te::MidiNote* PianoRoll::addNote (int pitch, double start, double length, int ve
     beginEdit ("Add note");
     auto* note = l->addNote (juce::jlimit (0, 127, pitch), beatPos (juce::jmax (0.0, start)),
                              beatLen (juce::jmax (minLength(), length)), velocity, 0, &session_.undoManager());
+    // 주법을 고를 수 있는 악기면 지금 고른 주법을 새 노트에 붙인다 (Logic처럼 노트마다 주법 번호)
+    if (note != nullptr)
+        if (auto* source = articulationSource(); source != nullptr && ! source->articulationNames().isEmpty())
+            articulations::set (*note, source->currentArticulation() + 1, &session_.undoManager());
     repaint();
     return note;
 }
@@ -284,7 +298,10 @@ void PianoRoll::duplicateSelection()
     for (auto* n : selection_)
         if (auto* copy = l->addNote (n->getNoteNumber(), beatPos (startOf (*n) + span), n->getLengthBeats(),
                                      n->getVelocity(), n->getColour(), &session_.undoManager()))
+        {
+            articulations::set (*copy, articulations::get (*n), &session_.undoManager());
             copies.insert (copy);
+        }
 
     selection_ = copies;
     repaint();
@@ -340,6 +357,160 @@ void PianoRoll::quantizeSelection()
     repaint();
 }
 
+void PianoRoll::repeatSelection (int times)
+{
+    pruneSelection();
+    auto* l = list();
+    if (l == nullptr || selection_.empty() || times < 1)
+        return;
+    // 고른 노트 묶음(첫 시작 ~ 마지막 끝, 격자에 올림)을 바로 뒤에 times 번 이어 붙인다
+    double lo = 1.0e12, hi = 0.0;
+    for (auto* n : selection_)
+    {
+        lo = std::min (lo, startOf (*n));
+        hi = std::max (hi, startOf (*n) + n->getLengthBeats().inBeats());
+    }
+    const auto grid = juce::jmax (1.0e-3, grid_);
+    // 한 박 넘게 걸치면 박 단위로 올림 (3.5박 패턴 → 4박마다), 짧으면 격자 단위로
+    const auto unit = hi - lo >= 1.0 ? 1.0 : grid;
+    const auto span = juce::jmax (unit, std::ceil ((hi - lo) / unit - 1.0e-6) * unit);
+    auto& um = session_.undoManager();
+    um.beginNewTransaction ("Repeat notes");
+    ++editCount_;
+    std::vector<te::MidiNote*> originals (selection_.begin(), selection_.end());
+    std::set<te::MidiNote*> made;
+    for (int r = 1; r <= times; ++r)
+        for (auto* n : originals)
+            if (auto* copy = l->addNote (n->getNoteNumber(), te::BeatPosition::fromBeats (startOf (*n) + span * r), n->getLengthBeats(),
+                                         n->getVelocity(), n->getColour(), &um))
+                made.insert (copy);
+    selection_ = made;
+    repaint();
+}
+
+/** 스케일: 반음 단위 음계 (근음 0 기준) */
+static const std::vector<std::pair<const char*, std::vector<int>>>& scaleList()
+{
+    static const std::vector<std::pair<const char*, std::vector<int>>> s {
+        { "장조", { 0, 2, 4, 5, 7, 9, 11 } },
+        { "단조 (자연)", { 0, 2, 3, 5, 7, 8, 10 } },
+        { "화성 단조", { 0, 2, 3, 5, 7, 8, 11 } },
+        { "가락 단조", { 0, 2, 3, 5, 7, 9, 11 } },
+        { "도리안", { 0, 2, 3, 5, 7, 9, 10 } },
+        { "프리지안", { 0, 1, 3, 5, 7, 8, 10 } },
+        { "리디안", { 0, 2, 4, 6, 7, 9, 11 } },
+        { "믹솔리디안", { 0, 2, 4, 5, 7, 9, 10 } },
+        { "장조 펜타토닉", { 0, 2, 4, 7, 9 } },
+        { "단조 펜타토닉", { 0, 3, 5, 7, 10 } },
+        { "블루스", { 0, 3, 5, 6, 7, 10 } },
+    };
+    return s;
+}
+
+int PianoRoll::scaleQuantize (int root, int scaleIndex)
+{
+    pruneSelection();
+    if (! juce::isPositiveAndBelow (scaleIndex, (int) scaleList().size()))
+        return 0;
+    const auto& degrees = scaleList()[(size_t) scaleIndex].second;
+    auto targets = selection_.empty() ? std::set<te::MidiNote*> (noteArray().begin(), noteArray().end()) : selection_;
+    const auto inScale = [&] (int pitch) { return std::find (degrees.begin(), degrees.end(), ((pitch - root) % 12 + 12) % 12) != degrees.end(); };
+    auto& um = session_.undoManager();
+    int moved = 0;
+    for (auto* n : targets)
+    {
+        const auto p = n->getNoteNumber();
+        if (inScale (p))
+            continue;
+        // 가장 가까운 음계 음 (같은 거리면 위로)
+        int best = p;
+        for (int d = 1; d <= 6; ++d)
+        {
+            if (p + d <= 127 && inScale (p + d)) { best = p + d; break; }
+            if (p - d >= 0 && inScale (p - d)) { best = p - d; break; }
+        }
+        if (best != p)
+        {
+            if (moved == 0)
+            {
+                um.beginNewTransaction ("Scale quantize");
+                ++editCount_;
+            }
+            n->setNoteNumber (best, &um);
+            ++moved;
+        }
+    }
+    repaint();
+    return moved;
+}
+
+void PianoRoll::legatoSelection()
+{
+    pruneSelection();
+    auto targets = selection_.empty() ? std::set<te::MidiNote*> (noteArray().begin(), noteArray().end()) : selection_;
+    if (targets.size() < 2)
+        return;
+
+    // 시작이 다른 노트들 중 바로 다음에 시작하는 노트까지 (화음은 함께 늘어난다)
+    std::vector<double> starts;
+    for (auto* n : targets)
+        starts.push_back (startOf (*n));
+    std::sort (starts.begin(), starts.end());
+
+    auto& um = session_.undoManager();
+    um.beginNewTransaction ("Force legato");
+    ++editCount_;
+    for (auto* n : targets)
+    {
+        const auto next = std::upper_bound (starts.begin(), starts.end(), startOf (*n) + 1.0e-6);
+        if (next != starts.end())
+            n->setStartAndLength (n->getStartBeat(), beatLen (*next - startOf (*n)), &um);
+    }
+    repaint();
+}
+
+void PianoRoll::trimOverlaps()
+{
+    pruneSelection();
+    const auto targets = selection_.empty() ? std::set<te::MidiNote*> (noteArray().begin(), noteArray().end()) : selection_;
+    auto& um = session_.undoManager();
+    bool opened = false;
+    for (auto* n : targets)
+    {
+        auto end = startOf (*n) + lengthOf (*n);
+        for (auto* other : noteArray())
+            if (other != n && other->getNoteNumber() == n->getNoteNumber() && startOf (*other) > startOf (*n) + 1.0e-6 && startOf (*other) < end - 1.0e-6)
+                end = startOf (*other);
+        if (end < startOf (*n) + lengthOf (*n) - 1.0e-6)
+        {
+            if (! opened)
+            {
+                um.beginNewTransaction ("Trim overlaps");
+                ++editCount_;
+                opened = true;
+            }
+            n->setStartAndLength (n->getStartBeat(), beatLen (end - startOf (*n)), &um);
+        }
+    }
+    repaint();
+}
+
+void PianoRoll::toggleMuteSelection()
+{
+    pruneSelection();
+    if (selection_.empty())
+        return;
+    bool anyAudible = false;
+    for (auto* n : selection_)
+        anyAudible = anyAudible || ! n->isMute();
+    auto& um = session_.undoManager();
+    um.beginNewTransaction (anyAudible ? "Mute notes" : "Unmute notes");
+    ++editCount_;
+    for (auto* n : selection_)
+        n->setMute (anyAudible, &um);
+    repaint();
+}
+
 void PianoRoll::rememberOriginals()
 {
     originals_.clear();
@@ -350,14 +521,12 @@ void PianoRoll::rememberOriginals()
 //==============================================================================
 bool PianoRoll::perform (Action action)
 {
-    auto& um = session_.undoManager();
-
     switch (action)
     {
         case Action::undo:
         case Action::redo:
         {
-            const auto ok = action == Action::undo ? um.undo() : um.redo();
+            const auto ok = action == Action::undo ? session_.undo() : session_.redo();
             // 되돌리면 노트 객체가 새로 만들어질 수 있어서 선택은 비운다.
             selection_.clear();
             hovered_ = nullptr;
@@ -433,6 +602,12 @@ void PianoRoll::pointerDown (const PointerEvent& ev)
             return;
         }
 
+        // 재생헤드 근처를 누르면 헤드를 잡고 바로 따라오게 (튀지 않게 잡은 거리를 기억)
+        const auto headX = beatToX (localPlayhead());
+        rulerGrabbedHead_ = std::abs (ev.pos.x - headX) <= (ev.kind == PointerKind::touch ? 28.0f : 10.0f);
+        rulerOffset_ = rulerGrabbedHead_ ? headX - ev.pos.x : 0.0f;
+        if (rulerGrabbedHead_)
+            haptics::tick();
         drag_ = Drag::ruler;
         return;
     }
@@ -578,8 +753,11 @@ void PianoRoll::pointerDrag (const PointerEvent& ev)
     switch (drag_)
     {
         case Drag::ruler:
-            if (moved_)
+            if (rulerGrabbedHead_)
+                session_.seek (juce::jmax (0.0, clipStart() + xToBeat (ev.pos.x + rulerOffset_)));
+            else if (moved_)
                 session_.seek (clipStart() + juce::jmax (0.0, snap (xToBeat (ev.pos.x))));
+            repaint();
             break;
 
         case Drag::audition:
@@ -633,7 +811,8 @@ void PianoRoll::pointerDrag (const PointerEvent& ev)
             {
                 copiesMade_ = true;
                 for (const auto& o : originals_)
-                    list()->addNote (o.pitch, beatPos (o.start), beatLen (o.length), o.velocity, 0, &um);
+                    if (auto* copy = list()->addNote (o.pitch, beatPos (o.start), beatLen (o.length), o.velocity, 0, &um))
+                        articulations::set (*copy, articulations::get (*o.note), &um);
             }
 
             for (const auto& o : originals_)
@@ -720,7 +899,7 @@ void PianoRoll::pointerUp (const PointerEvent& ev)
     switch (drag_)
     {
         case Drag::ruler:
-            if (! moved_)
+            if (! moved_ && ! rulerGrabbedHead_)
                 session_.seek (clipStart() + juce::jmax (0.0, snap (xToBeat (ev.pos.x))));
             break;
 
@@ -816,20 +995,27 @@ void PianoRoll::contextRequested (const PointerEvent& ev)
 
     auto* hit = noteAt (ev.pos);
 
-    if (ev.kind == PointerKind::touch)
+    if (ev.kind == PointerKind::touch && hit != nullptr && (mode_ == Mode::pencil || mode_ == Mode::brush))
     {
-        // 길게 누르기: Trim·Velocity는 소리 듣기(손을 뗄 때까지), Pencil·Brush는 삭제 (Logic과 같음)
-        if (hit != nullptr)
-        {
-            if (mode_ == Mode::pencil || mode_ == Mode::brush)
-                deleteNotes ({ hit });
-            else
-                startPreview (hit->getNoteNumber());
-            return;
-        }
+        deleteNotes ({ hit }); // Pencil·Brush: 길게 누르면 삭제 (Logic과 같음)
+        return;
     }
 
+    stopPreview();
     showNoteMenu (ev.pos, hit);
+}
+
+/** Trim·Velocity 에서 노트를 길게: 누르고 있는 동안 소리를 듣고, 그대로 떼면 노트 메뉴 (삭제·복제·퀀타이즈…), 이어서 끌면 그냥 옮기기. */
+bool PianoRoll::longPressBegan (const PointerEvent& ev)
+{
+    if (ev.kind != PointerKind::touch || mode_ == Mode::pencil || mode_ == Mode::brush
+        || ev.pos.y < rulerHeight || ev.pos.x < keyWidth || list() == nullptr)
+        return false;
+    auto* hit = noteAt (ev.pos);
+    if (hit == nullptr)
+        return false;
+    startPreview (hit->getNoteNumber());
+    return true;
 }
 
 void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
@@ -859,10 +1045,29 @@ void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
         m.addItem (u8 ("삭제"), withChosen ([this] { perform (Action::deleteSelection); }));
         m.addItem (u8 ("복제"), withChosen ([this] { perform (Action::duplicateSelection); }));
         m.addItem (u8 ("퀀타이즈"), withChosen ([this] { quantizeSelection(); }));
+        m.addItem (u8 ("음소거 켜기/끄기"), withChosen ([this] { toggleMuteSelection(); }));
+        m.addItem (u8 ("레가토 (다음 노트까지 늘이기)"), withChosen ([this] { legatoSelection(); }));
+        m.addItem (u8 ("겹침 줄이기"), withChosen ([this] { trimOverlaps(); }));
+        {
+            juce::PopupMenu repeat;
+            for (const auto n : { 1, 2, 3, 4, 8 })
+                repeat.addItem (juce::String (n) + u8 ("번"), withChosen ([this, n] { repeatSelection (n); }));
+            m.addSubMenu (u8 ("뒤에 이어 반복"), repeat);
+        }
         m.addItem (u8 ("한 옥타브 위로"), withChosen ([this] { nudge (0.0, 12); }));
         m.addItem (u8 ("한 옥타브 아래로"), withChosen ([this] { nudge (0.0, -12); }));
         m.addItem (u8 ("반음 위로"), withChosen ([this] { nudge (0.0, 1); }));
         m.addItem (u8 ("반음 아래로"), withChosen ([this] { nudge (0.0, -1); }));
+        if (auto* source = articulationSource(); source != nullptr && ! source->articulationNames().isEmpty())
+        {
+            juce::PopupMenu arts;
+            const auto names = source->articulationNames();
+            const auto common = commonArticulation (chosen);
+            arts.addItem (u8 ("정하지 않음 (악기의 현재 주법)"), true, common == 0, withChosen ([this] { setSelectionArticulation (0); }));
+            for (int i = 0; i < names.size(); ++i)
+                arts.addItem (names[i], true, common == i + 1, withChosen ([this, i] { setSelectionArticulation (i + 1); }));
+            m.addSubMenu (u8 ("주법"), arts);
+        }
         m.addSeparator();
     }
     else
@@ -875,10 +1080,28 @@ void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
             transactionOpen_ = false;
         });
     }
+    {
+        // 스케일에 맞추기: 프로젝트 조의 근음으로 (고른 노트, 없으면 전부)
+        juce::PopupMenu scales;
+        const auto root = session_.keyRoot();
+        static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+        for (int i = 0; i < (int) scaleList().size(); ++i)
+        {
+            const auto chosen = selection_;
+            scales.addItem (juce::String (names[root]) + " " + u8 (scaleList()[(size_t) i].first), [this, chosen, root, i]
+            {
+                selection_ = chosen;
+                scaleQuantize (root, i);
+            });
+        }
+        m.addSubMenu (hasSelection ? u8 ("고른 노트를 스케일에 맞추기") : u8 ("모든 노트를 스케일에 맞추기"), scales);
+    }
     m.addItem (u8 ("모두 선택"), [this] { perform (Action::selectAll); });
     m.addItem (u8 ("모두 퀀타이즈"), [this] { selection_.clear(); quantizeSelection(); });
+    m.addItem (u8 ("모두 레가토"), [this] { selection_.clear(); legatoSelection(); });
+    m.addItem (u8 ("모든 겹침 줄이기"), [this] { selection_.clear(); trimOverlaps(); });
 
-    m.showMenuAsync (juce::PopupMenu::Options()
+    ui::showMenu (m, juce::PopupMenu::Options()
                          .withTargetComponent (this)
                          .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (1, 1).withPosition (pos.toInt()))));
 }
@@ -910,6 +1133,19 @@ void PianoRoll::timerCallback()
     const auto pos = localPlayhead();
     if (! juce::approximatelyEqual (pos, lastPlayhead_))
     {
+        // 재생 위치 따라가기: 재생 중 화면 밖으로 나가면 한 쪽 넘긴다 (손으로 만지는 중이면 두지 않는다)
+        if (session_.isPlaying() && settings::catchPlayhead() && drag_ == Drag::none && pos >= 0.0 && pos <= clipLength() + 1.0e-6)
+        {
+            const auto x = beatToX (pos);
+            if (x > (float) getWidth() - 24.0f || x < (float) keyWidth)
+            {
+                scrollBeats_ = juce::jmax (0.0, pos - 1.0);
+                clampView();
+                lastPlayhead_ = pos;
+                repaint();
+                return;
+            }
+        }
         // 재생 위치 줄만 다시 그린다 (전체를 다시 그리면 안드로이드에서 터치가 굼떠진다).
         const auto strip = [this] (double beat)
         {
@@ -928,8 +1164,7 @@ void PianoRoll::timerCallback()
 }
 
 //==============================================================================
-/** Logic처럼 노트 색으로 세기를 보여 준다: 약하면 보라·파랑, 중간 초록·노랑, 세면 주황·빨강. */
-static juce::Colour velocityColour (int velocity)
+juce::Colour velocityColour (int velocity)
 {
     static const juce::Colour stops[] = { juce::Colour (0xff7d5cf0), juce::Colour (0xff3a9cff), juce::Colour (0xff3fd068),
                                           juce::Colour (0xfff4c430), juce::Colour (0xffff8a2a), juce::Colour (0xffff453a) };
@@ -940,6 +1175,7 @@ static juce::Colour velocityColour (int velocity)
 
 void PianoRoll::paint (juce::Graphics& g)
 {
+    PD_PERF ("pianoroll.paint");
     g.fillAll (theme::background);
 
     const auto w = (float) getWidth();
@@ -964,19 +1200,18 @@ void PianoRoll::paint (juce::Graphics& g)
             g.fillRect (keyWidth, y + rowH - 1.0f, w - keyWidth, 1.0f);
         }
 
+        // 격자: 칸(스냅) 선은 옅게, 박자 단위 선은 조금 진하게, 마디 선은 가장 진하게. 마디는 곡의 박자 변화를 따른다
         const auto unit = grid_ > 0.0 ? grid_ : 0.25;
         const auto showFine = pixelsPerBeat_ * unit >= 10.0;
-        const auto sigUnit = session_.beatUnit(), perBar = session_.beatsPerBar();
-        const auto step = showFine ? unit : sigUnit;
-        const auto onMultiple = [] (double v, double m) { const auto q = v / m; return std::abs (q - std::round (q)) < 1.0e-6; };
-        for (auto beat = std::floor (scrollBeats_); beatToX (beat) < w; beat += step)
+        const auto bars = session_.barMap();
+        const auto viewEnd = scrollBeats_ + (w - keyWidth) / pixelsPerBeat_;
+        if (showFine)
+            for (auto beat = std::floor (scrollBeats_ / unit) * unit; beat < viewEnd; beat += unit)
+                theme::gridLine (g, (float) beatToX (beat), (float) rulerHeight, h, theme::line);
+        bars.forEachLine (clipStart() + scrollBeats_, clipStart() + viewEnd, true, [&] (double absolute, bool isBar, int)
         {
-            const auto absolute = clipStart() + beat;
-            const auto isBeat = onMultiple (absolute, sigUnit);
-            const auto isBar = onMultiple (absolute, perBar);
-            theme::gridLine (g, (float) beatToX (beat), (float) rulerHeight, h,
-                             isBar ? theme::lineStrong : isBeat ? theme::lineMid : theme::line);
-        }
+            theme::gridLine (g, (float) beatToX (absolute - clipStart()), (float) rulerHeight, h, isBar ? theme::lineStrong : theme::lineMid);
+        });
 
         // 클립 끝 바깥은 어둡게
         const auto endX = beatToX (clipLength());
@@ -988,6 +1223,10 @@ void PianoRoll::paint (juce::Graphics& g)
             g.fillRect (endX - 0.5f, rulerHeight, 1.0f, h);
         }
 
+        juce::StringArray artShort;
+        if (auto* source = articulationSource())
+            artShort = source->articulationShortNames();
+
         for (auto* n : noteArray())
         {
             auto b = noteBounds (*n).reduced (0.5f, 1.0f);
@@ -996,7 +1235,7 @@ void PianoRoll::paint (juce::Graphics& g)
 
             const auto selected = selection_.count (n) > 0;
             const auto velocity = (float) n->getVelocity() / 127.0f;
-            auto c = velocityColour (n->getVelocity());
+            auto c = n->isMute() ? theme::textDim.withAlpha (0.45f) : velocityColour (n->getVelocity()); // 음소거한 노트는 회색
             if (selected)
                 c = c.interpolatedWith (juce::Colours::white, 0.55f);
             else if (n == hovered_)
@@ -1015,6 +1254,15 @@ void PianoRoll::paint (juce::Graphics& g)
 
             g.setColour (selected ? juce::Colours::white : juce::Colours::black.withAlpha (0.55f));
             g.drawRoundedRectangle (b, corner, selected ? 1.5f : 1.0f);
+
+            // 주법 짧은 이름 (노트가 넉넉할 때만)
+            if (const auto art = articulations::get (*n); art > 0 && juce::isPositiveAndBelow (art - 1, artShort.size())
+                                                            && b.getWidth() > 26.0f && b.getHeight() >= 9.0f)
+            {
+                g.setColour (juce::Colours::black.withAlpha (0.78f));
+                g.setFont (theme::small (juce::jmin (11.0f, b.getHeight()), true));
+                g.drawText (artShort[art - 1], b.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
+            }
         }
 
         if (drag_ == Drag::velocity && moved_ && dragNote_ != nullptr && exists (dragNote_))
@@ -1055,12 +1303,14 @@ void PianoRoll::paint (juce::Graphics& g)
         }
 
         g.setFont (theme::small (11.0f, true));
-        const auto perBar = session_.beatsPerBar();
-        for (int bar = (int) std::floor ((clipStart() + scrollBeats_) / perBar); beatToX (bar * perBar - clipStart()) < w; ++bar)
+        const auto rulerBars = session_.barMap();
+        const auto perBar = rulerBars.perBarAt (clipStart() + scrollBeats_);
+        const auto rulerEnd = clipStart() + scrollBeats_ + (w - keyWidth) / pixelsPerBeat_;
+        for (int bar = rulerBars.barAt (clipStart() + scrollBeats_); rulerBars.barStart (bar) < rulerEnd; ++bar)
         {
             if (pixelsPerBeat_ * perBar < 36.0 && bar % 2 != 0)
                 continue;
-            const auto x = beatToX (bar * perBar - clipStart());
+            const auto x = beatToX (rulerBars.barStart (bar) - clipStart());
             const auto absoluteBar = bar + 1;
             g.setColour (theme::textDim);
             g.fillRect (x, rulerHeight - 7.0f, 1.0f, 7.0f);
@@ -1129,6 +1379,48 @@ void PianoRoll::paint (juce::Graphics& g)
                           getLocalBounds().withTrimmedLeft ((int) keyWidth).withTrimmedTop ((int) rulerHeight).reduced (20),
                           juce::Justification::centred, 3);
     }
+}
+
+} // namespace pd
+
+namespace pd
+{
+
+ArticulationSource* PianoRoll::articulationSource() const
+{
+    if (auto* clip = session_.selectedClip())
+        if (auto* track = clip->getAudioTrack())
+            return articulations::sourceFor (session_, *track);
+    return nullptr;
+}
+
+int PianoRoll::commonArticulation (const std::set<te::MidiNote*>& notes) const
+{
+    int common = -1;
+    for (auto* n : notes)
+    {
+        if (! exists (n))
+            continue;
+        const auto a = articulations::get (*n);
+        if (common == -1)
+            common = a;
+        else if (common != a)
+            return -1;
+    }
+    return common;
+}
+
+void PianoRoll::setSelectionArticulation (int articulation)
+{
+    pruneSelection();
+    if (selection_.empty())
+        return;
+    auto& um = session_.undoManager();
+    um.beginNewTransaction ("Set articulation");
+    ++editCount_;
+    for (auto* n : selection_)
+        articulations::set (*n, articulation, &um);
+    repaint();
 }
 
 } // namespace pd

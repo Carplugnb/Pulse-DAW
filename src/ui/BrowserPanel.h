@@ -1,10 +1,15 @@
 #pragma once
+#include "../engine/PerfLog.h"
 #include "SampleBrowser.h"
+#include "SplicePane.h"
 #include "Haptics.h"
 #include "AppSettings.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/PluginCatalog.h"
+#include "../engine/PluginTags.h"
+#include "../engine/Presets.h"
+#include "../engine/PresetCatalog.h"
 #include "../engine/Session.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
@@ -21,7 +26,7 @@ class BrowserPanel : public juce::Component, private juce::ListBoxModel
 public:
     explicit BrowserPanel (Session& s) : session_ (s)
     {
-        for (auto* b : { &instruments_, &effects_, &samplesTab_ })
+        for (auto* b : { &instruments_, &effects_, &presetsTab_, &samplesTab_ })
         {
             addAndMakeVisible (*b);
             b->setRadioGroupId (4001);
@@ -30,8 +35,41 @@ public:
             b->onClick = [this] { showTab(); };
         }
         instruments_.setToggleState (true, juce::dontSendNotification);
+
+        // 찾기: 이름뿐 아니라 쓰임새·분류·만든 곳으로도 (한국어·영어 둘 다)
+        addAndMakeVisible (search_);
+        search_.setTextToShowWhenEmpty (juce::String::fromUTF8 ("찾기 (예: 보컬 리버브, 따뜻하게, piano)"), theme::textDim);
+        search_.setFont (theme::font (14.0f));
+        search_.setJustification (juce::Justification::centredLeft);
+        search_.setIndents (12, 0);
+        search_.onTextChange = [this] { rebuildRows(); };
+        search_.onEscapeKey = [this] { search_.clear(); rebuildRows(); };
+        addAndMakeVisible (chipsView_);
+        chipsView_.setViewedComponent (&chipsContent_, false);
+        chipsView_.setScrollBarsShown (false, false, false, true);
+        chipsView_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
+
         addChildComponent (samples_);
         samples_.onNotice = [this] (const juce::String& t) { if (onNotice) onNotice (t); };
+
+        // 샘플 탭 안의 출처: 내 샘플 | Splice (마지막에 본 쪽을 기억)
+        for (auto* b : { &mySamples_, &spliceSource_ })
+        {
+            addChildComponent (*b);
+            b->setRadioGroupId (4002);
+            b->setClickingTogglesState (true);
+            b->setWantsKeyboardFocus (false);
+            b->onClick = [this] { settings::setFlag ("sampleSourceSplice", spliceSource_.getToggleState()); showTab(); };
+        }
+        mySamples_.setConnectedEdges (juce::Button::ConnectedOnRight);
+        spliceSource_.setConnectedEdges (juce::Button::ConnectedOnLeft);
+        (settings::flag ("sampleSourceSplice") ? spliceSource_ : mySamples_).setToggleState (true, juce::dontSendNotification);
+        addChildComponent (splice_);
+        splice_.onNotice = [this] (const juce::String& t) { if (onNotice) onNotice (t); };
+        bringSpliceBack_.setButtonText (juce::String::fromUTF8 ("Splice 창을 여기로 가져오기"));
+        ui::style (bringSpliceBack_, ui::Variant::secondary);
+        bringSpliceBack_.onClick = [this] { if (splice_.onDock) splice_.onDock(); };
+        addChildComponent (bringSpliceBack_);
 
         addAndMakeVisible (list_);
         list_.setModel (this);
@@ -39,6 +77,14 @@ public:
         list_.setColour (juce::ListBox::backgroundColourId, theme::surface);
         list_.setOutlineThickness (0);
         rebuildRows();
+        updateChips();
+    }
+
+    /** 고른 트랙·열린 플러그인이 바뀌었을 때 (프리셋 탭이면 다시 채운다). */
+    void focusChanged()
+    {
+        if (presetsTab_.getToggleState() && isShowing())
+            rebuildRows();
     }
 
     ~BrowserPanel() override
@@ -50,8 +96,72 @@ public:
     /** 화면 아래 알림 (샘플을 넣었을 때 등). */
     std::function<void (const juce::String&)> onNotice;
     SampleBrowser& sampleBrowser() { return samples_; }
+    SplicePane& splicePane() { return splice_; }
+    /** 샘플 탭의 Splice 쪽으로 (시험·단축용). */
+    void showSplice() { samplesTab_.setToggleState (true, juce::dontSendNotification); spliceSource_.setToggleState (true, juce::sendNotificationSync); showTab(); }
+    bool showingSplice() const { return samplesTab_.getToggleState() && spliceSource_.getToggleState(); }
+    juce::Button& spliceSourceButton() { return spliceSource_; }
+    juce::Button& mySamplesButton() { return mySamples_; }
+    /** 끌어 온 줄을 트랙에 놓았다: 그 트랙을 고르고 톡 누른 것처럼 넣는다 (target이 없으면 새 트랙). */
+    bool performRowDrop (const juce::var& description, te::AudioTrack* target)
+    {
+        const auto index = sampledrag::rowIndexOf (description);
+        if (! juce::isPositiveAndBelow (index, (int) rows_.size()) || rows_[(size_t) index].title != sampledrag::rowTitleOf (description))
+            return false;
+        const auto r = rows_[(size_t) index]; // 넣으면 목록이 다시 만들어질 수 있어 복사해 둔다
+        if (target != nullptr && r.apply != nullptr)
+        {
+            session_.select (target, nullptr);
+            r.apply();
+            return true;
+        }
+        if (r.addTrack != nullptr)
+        {
+            r.addTrack();
+            return true;
+        }
+        if (r.apply != nullptr && session_.selectedTrack() != nullptr)
+        {
+            r.apply();
+            return true;
+        }
+        return false;
+    }
+    sampledrag::ListDragStarter& rowDragStarter() { return rowDrag_; }
+    /** 줄을 눌렀을 때와 같다 (더하기 · 별 말고 줄 본문). 시험용. */
+    void tapRowForTesting (int i)
+    {
+        if (! juce::isPositiveAndBelow (i, (int) rows_.size()) || rows_[(size_t) i].header || rows_[(size_t) i].apply == nullptr)
+            return;
+        const auto preview = rows_[(size_t) i].preview;
+        rows_[(size_t) i].apply();
+        if (preview)
+            previewSound();
+    }
+    bool rowPreviewsForTesting (int i) const { return juce::isPositiveAndBelow (i, (int) rows_.size()) && rows_[(size_t) i].preview; }
+    int rowCountForTesting() const { return (int) rows_.size(); }
+    juce::String rowTitleAt (int i) const { return juce::isPositiveAndBelow (i, (int) rows_.size()) ? rows_[(size_t) i].title : juce::String(); }
+
+    /** Splice가 작은 창으로 나간 뒤 탭을 다시 맞춘다. */
+    void refreshTab() { showTab(); }
+    /** 작은 창에 가 있던 Splice를 다시 받는다. */
+    void reclaimSplice()
+    {
+        addChildComponent (splice_);
+        splice_.setFloating (false);
+        showTab();
+    }
     /** 샘플 탭으로 (시험·단축용). */
     void showSamples() { samplesTab_.setToggleState (true, juce::sendNotificationSync); showTab(); }
+    /** 프리셋 탭: 지금 보고 있는 플러그인(없으면 고른 트랙의 악기)의 프리셋. */
+    void showPresets() { presetsTab_.setToggleState (true, juce::sendNotificationSync); showTab(); }
+    bool showingPresets() const { return presetsTab_.getToggleState(); }
+    /** 지금 보고 있는 플러그인 (MainComponent가 정한다: 열린 플러그인 화면, 없으면 고른 트랙의 악기). */
+    std::function<te::Plugin*()> focusedPlugin;
+    juce::TextEditor& searchBox() { return search_; }
+    /** 시험용: 칩을 누른 것처럼 (같은 칩을 다시 누르면 꺼진다) */
+    void toggleTag (const juce::String& tag) { activeTag_ = activeTag_ == tag ? juce::String() : tag; updateChips(); rebuildRows(); }
+    juce::String activeTag() const { return activeTag_; }
     void showInstruments() { instruments_.setToggleState (true, juce::sendNotificationSync); showTab(); }
 
     /** 이펙트를 넣었을 때 (Plug-ins 영역을 열 수 있게). */
@@ -112,6 +222,7 @@ public:
     }
 
     bool isScanning() const { return scanThread_ != nullptr && scanThread_->isThreadRunning(); }
+    const juce::String& lastScanMessage() const { return lastScanMessage_; }
 
     struct Row
     {
@@ -119,6 +230,10 @@ public:
         juce::String title, subtitle;
         std::function<void()> apply, addTrack;
         int hidden = 0;      // 접힌 섹션 머리: 숨긴 항목 수
+        juce::StringArray tags = {}; // 쓰임새 꼬리표 (찾기·칩)
+        bool ticked = false;         // 프리셋 탭: 지금 불러온 것
+        juce::String key = {};       // 즐겨찾기 열쇠 (없으면 별이 없다)
+        bool preview = false;        // 고르면 그 소리로 짧게 들려준다 (악기 · 프리셋)
     };
 
     /** 섹션 머리를 톡 = 그 섹션 접기 ↔ 펴기 (기기에 기억). */
@@ -127,6 +242,40 @@ public:
         settings::setFolded ("browser." + title, ! settings::folded ("browser." + title));
         haptics::tick();
         rebuildRows();
+    }
+
+    /** 악기 · 프리셋을 고르면 그 소리로 짧게 (도-미-솔-도 펼침화음) 들려준다. 재생 중이거나 설정에서 끄면 조용히. */
+    void previewSound()
+    {
+        if (! settings::browserPreview() || session_.isPlaying() || session_.isRecording())
+            return;
+        ++previewGeneration_;
+        const auto generation = previewGeneration_;
+        static const int notes[] = { 60, 64, 67, 72 };
+        // 악기가 막 바뀌었으면 소리를 만들 준비가 될 때까지 잠깐 기다린다
+        for (int i = 0; i < 4; ++i)
+        {
+            juce::Timer::callAfterDelay (180 + i * 140, [safe = juce::Component::SafePointer<BrowserPanel> (this), generation, n = notes[i]]
+            {
+                if (safe != nullptr && safe->previewGeneration_ == generation)
+                    safe->session_.previewNoteOn (n, 92);
+            });
+            juce::Timer::callAfterDelay (180 + i * 140 + (i == 3 ? 700 : 520), [safe = juce::Component::SafePointer<BrowserPanel> (this), n = notes[i]]
+            {
+                if (safe != nullptr)
+                    safe->session_.previewNoteOff (n);
+            });
+        }
+        ++previewsPlayed_;
+    }
+    int previewsPlayed() const { return previewsPlayed_; }
+
+    /** 즐겨찾기 넣기 · 빼기 (별 단추) */
+    void toggleFavorite (const juce::String& key)
+    {
+        settings::setFavorite (key, ! settings::isFavorite (key));
+        haptics::tick();
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this)] { if (safe != nullptr) safe->rebuildRows(); });
     }
 
     int numRows() const { return (int) rows_.size(); }
@@ -138,6 +287,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        PD_PERF ("browser.paint");
         g.fillAll (theme::surface);
         g.setColour (theme::separator);
         g.fillRect (getWidth() - 1, 0, 1, getHeight());
@@ -150,21 +300,49 @@ public:
     {
         auto r = getLocalBounds().withTrimmedRight (2).reduced (10, 0);
         r.removeFromTop (42);
-        auto tabs = r.removeFromTop (40);
-        const auto tw = (tabs.getWidth() - 12) / 3;
-        instruments_.setBounds (tabs.removeFromLeft (tw));
-        tabs.removeFromLeft (6);
-        effects_.setBounds (tabs.removeFromLeft (tw));
-        tabs.removeFromLeft (6);
+        auto tabs = r.removeFromTop (theme::density::pick (40, 34));
+        list_.setRowHeight (theme::density::pick (52, 42));
+        const auto tw = (tabs.getWidth() - 3 * 4) / 4;
+        for (auto* b : { &instruments_, &effects_, &presetsTab_ })
+        {
+            b->setBounds (tabs.removeFromLeft (tw));
+            tabs.removeFromLeft (4);
+        }
         samplesTab_.setBounds (tabs);
         r.removeFromTop (8);
+        if (samplesTab_.getToggleState())
+        {
+            auto src = r.removeFromTop (theme::density::pick (40, 32));
+            mySamples_.setBounds (src.removeFromLeft (src.getWidth() / 2));
+            spliceSource_.setBounds (src);
+            r.removeFromTop (6);
+        }
         samples_.setBounds (r.withTrimmedBottom (8));
+        if (splice_.getParentComponent() == this)
+            splice_.setBounds (r.withTrimmedBottom (8));
+        bringSpliceBack_.setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth() - 24, 280), 44));
+
+        const auto listMode = ! samplesTab_.getToggleState();
+        search_.setVisible (listMode);
+        chipsView_.setVisible (listMode && ! chips_.empty());
+        if (listMode)
+        {
+            search_.setBounds (r.removeFromTop (theme::density::pick (40, 34)));
+            r.removeFromTop (6);
+            if (! chips_.empty())
+            {
+                chipsView_.setBounds (r.removeFromTop (theme::density::pick (40, 36)));
+                layoutChips();
+                r.removeFromTop (4);
+            }
+        }
         list_.setBounds (r);
     }
 
 private:
     void rebuildRows()
     {
+    PD_PERF ("browser.rebuildRows");
         rows_.clear();
 
         if (instruments_.getToggleState())
@@ -182,6 +360,9 @@ private:
                                        }
                                    },
                                    [this, p] { session_.addInstrumentTrack (p); } });
+                rows_.back().tags = tags::tagsFor ("4osc:" + presetName (p));
+                rows_.back().key = "4osc:" + presetName (p);
+                rows_.back().preview = true;
             }
 
             rows_.push_back ({ true, juce::String::fromUTF8 ("오픈소스 신스"), {}, {}, {} });
@@ -197,33 +378,124 @@ private:
                                            session_.setBuiltInInstrument (*t, id);
                                    },
                                    [this, id = b.id] { session_.addBuiltInTrack (id); } });
+                rows_.back().tags = tags::tagsFor (b.id);
+                rows_.back().key = "builtin:" + b.id;
+                rows_.back().preview = true;
             }
 
             addBridgeRows (true);
         }
+        else if (presetsTab_.getToggleState())
+        {
+            buildPresetRows();
+        }
         else
         {
-            juce::String lastCategory;
+            // 분류별로: 엔진 이펙트(Tracktion·Airwindows) 다음에 같은 분류의 내장 오픈소스 이펙트(mda 등)
+            juce::StringArray categories;
+            std::map<juce::String, std::vector<Row>> byCategory;
             for (const auto& e : builtInEffects())
             {
                 const auto cat = juce::String::fromUTF8 (e.category);
-                if (cat != lastCategory)
-                {
-                    rows_.push_back ({ true, cat, {}, {}, {} });
-                    lastCategory = cat;
-                }
-
-                rows_.push_back ({ false, e.name, e.source,
-                                   [this, type = juce::String (e.type)]
-                                   {
-                                       if (auto* t = session_.selectedTrack())
-                                           if (session_.addEffect (*t, type) != nullptr && onEffectAdded)
-                                               onEffectAdded();
-                                   },
-                                   {} });
+                categories.addIfNotAlreadyThere (cat);
+                byCategory[cat].push_back ({ false, e.name, e.source,
+                                             [this, type = juce::String (e.type)]
+                                             {
+                                                 if (auto* t = session_.selectedTrack())
+                                                     if (session_.addEffect (*t, type) != nullptr)
+                                                     {
+                                                         settings::noteRecentEffect ("type:" + type);
+                                                         if (onEffectAdded)
+                                                             onEffectAdded();
+                                                     }
+                                             },
+                                             {} });
+                byCategory[cat].back().tags = tags::tagsFor (e.type);
+                byCategory[cat].back().key = "type:" + juce::String (e.type);
+            }
+            for (const auto& b : builtInPlugins())
+            {
+                if (b.isInstrument)
+                    continue;
+                const auto cat = b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
+                categories.addIfNotAlreadyThere (cat);
+                byCategory[cat].push_back ({ false, b.name, b.description + juce::String::fromUTF8 (" · ") + b.licence,
+                                             [this, desc = describe (b), id = b.id]
+                                             {
+                                                 if (auto* t = session_.selectedTrack())
+                                                 {
+                                                     if (session_.addEffectPlugin (*t, desc) == nullptr)
+                                                         showError (desc.name, session_.lastPluginError());
+                                                     else
+                                                     {
+                                                         settings::noteRecentEffect ("builtin:" + id);
+                                                         if (onEffectAdded)
+                                                             onEffectAdded();
+                                                     }
+                                                 }
+                                             },
+                                             {} });
+                byCategory[cat].back().tags = tags::tagsFor (b.id);
+                byCategory[cat].back().key = "builtin:" + b.id;
+            }
+            for (const auto& cat : categories)
+            {
+                rows_.push_back ({ true, cat, {}, {}, {} });
+                for (auto& r : byCategory[cat])
+                    rows_.push_back (r);
             }
 
             addBridgeRows (false);
+        }
+
+        // 즐겨찾기: 별 표시한 것을 맨 위에 한 번 더 (넣은 순서대로)
+        if (! presetsTab_.getToggleState())
+        {
+            std::vector<Row> favs;
+            for (const auto& key : settings::favorites())
+                for (const auto& r : rows_)
+                    if (! r.header && r.key == key)
+                    {
+                        favs.push_back (r);
+                        break;
+                    }
+            if (! favs.empty())
+            {
+                favs.insert (favs.begin(), Row { true, juce::String::fromUTF8 ("즐겨찾기"), {}, {}, {} });
+                rows_.insert (rows_.begin(), favs.begin(), favs.end());
+            }
+        }
+
+        // 찾기·칩: 이름·설명·꼬리표로 거르고, 맞는 것이 없는 섹션은 뺀다 (이때는 접기를 무시)
+        const auto query = search_.getText().trim();
+        if (query.isNotEmpty() || activeTag_.isNotEmpty())
+        {
+            std::vector<Row> filtered;
+            Row header;
+            bool headerPending = false;
+            for (auto& r : rows_)
+            {
+                if (r.header)
+                {
+                    header = r;
+                    headerPending = true;
+                    continue;
+                }
+                const auto text = r.title + " " + r.subtitle + " " + header.title + " " + r.tags.joinIntoString (" ");
+                const auto tagOk = activeTag_.isEmpty() || r.tags.contains (activeTag_) || tags::matches (activeTag_, text);
+                if (r.apply == nullptr || ! tagOk || (query.isNotEmpty() && ! tags::matches (query, text)))
+                    continue;
+                if (headerPending)
+                {
+                    filtered.push_back (header);
+                    headerPending = false;
+                }
+                filtered.push_back (r);
+            }
+            rows_ = std::move (filtered);
+            list_.updateContent();
+            list_.repaint();
+            return;
         }
 
         // 접힌 섹션의 항목은 빼고, 머리에 숨긴 개수를 적는다
@@ -249,6 +521,13 @@ private:
     }
 
     /** 브리지 (다른 OS용 플러그인) 항목: 런타임 상태, 검사 버튼, 찾은 플러그인들. */
+    /** 브리지 플러그인은 뒤에서 뜬다: 기다리는 동안 무엇을 하는지 알린다 */
+    void noticeLoading (const juce::PluginDescription& d)
+    {
+        if (bridge::BridgeFormat::loadingCount.load() > 0 && onNotice)
+            onNotice (d.name + juce::String::fromUTF8 (" 띄우는 중… Windows 플러그인은 처음 한 번 몇 분 걸릴 수 있어요. 그동안 다른 작업을 해도 돼요"));
+    }
+
     void addBridgeRows (bool instruments)
     {
         const auto runtimes = bridge::findRuntimes();
@@ -270,18 +549,26 @@ private:
                     where = r.name;
 
             Row row { false, d.name, d.manufacturerName + juce::String::fromUTF8 (" · ") + where, {}, {} };
+            row.tags = juce::StringArray::fromTokens (d.category, "|", {});
+            row.key = "bridge:" + d.fileOrIdentifier;
             if (instruments)
             {
                 row.apply = [this, d]
                 {
                     if (auto* t = session_.selectedTrack())
+                    {
                         if (! session_.setInstrumentPlugin (*t, d))
                             showError (d.name, session_.lastPluginError());
+                        else
+                            noticeLoading (d);
+                    }
                 };
                 row.addTrack = [this, d]
                 {
                     if (session_.addPluginTrack (d) == nullptr)
                         showError (d.name, session_.lastPluginError());
+                    else
+                        noticeLoading (d);
                 };
             }
             else
@@ -292,8 +579,12 @@ private:
                     {
                         if (session_.addEffectPlugin (*t, d) == nullptr)
                             showError (d.name, session_.lastPluginError());
-                        else if (onEffectAdded)
-                            onEffectAdded();
+                        else
+                        {
+                            noticeLoading (d);
+                            if (onEffectAdded)
+                                onEffectAdded();
+                        }
                     }
                 };
             }
@@ -349,6 +640,9 @@ private:
 public:
     /** PC 브리지 설정 열기 */
     std::function<void()> onPcBridge;
+    /** Splice 화면이 보이게 되거나 가려질 때 (옆 칸을 넓히려고). */
+    std::function<void()> onWideChanged;
+    bool wantsWide() const { return showingSplice() && splice_.getParentComponent() == this; }
 
     /** PC의 플러그인 목록을 받아 엔진 목록에 넣는다 (뒤에서). */
     void fetchPcPlugins()
@@ -492,6 +786,8 @@ private:
     juce::String lastScanMessage_, installMessage_;
     bool installing_ = false;
 
+    int previewGeneration_ = 0, previewsPlayed_ = 0;
+    bool lastWide_ = false;
     int getNumRows() override { return (int) rows_.size(); }
 
     void paintListBoxItem (int index, juce::Graphics& g, int width, int height, bool) override
@@ -520,15 +816,20 @@ private:
 
         // Logic 목록: 평평한 줄 + 아래 구분선, 고른 줄은 밝게
         auto area = juce::Rectangle<int> (width, height);
-        if (index == hoverRow_)
+        if (index == hoverRow_ || r.ticked)
         {
-            g.setColour (theme::raised);
+            g.setColour (r.ticked ? theme::primary.withAlpha (0.18f) : theme::raised);
             g.fillRoundedRectangle (area.reduced (2, 1).toFloat(), 6.0f);
+        }
+        if (r.ticked)
+        {
+            g.setColour (theme::primary);
+            g.fillRoundedRectangle (juce::Rectangle<float> (2.0f, 6.0f, 3.0f, (float) height - 12.0f), 1.5f);
         }
         g.setColour (theme::separator);
         g.fillRect (area.removeFromBottom (1).withTrimmedLeft (12));
 
-        auto text = area.reduced (12, 6);
+        auto text = area.reduced (12, theme::density::pick (6, 4));
         if (r.addTrack != nullptr)
         {
             const auto plus = text.removeFromRight (30).toFloat().withSizeKeepingCentre (24.0f, 24.0f);
@@ -538,9 +839,26 @@ private:
             g.fillRect (plus.withSizeKeepingCentre (10.0f, 1.5f));
             g.fillRect (plus.withSizeKeepingCentre (1.5f, 10.0f));
         }
+        if (r.key.isNotEmpty())
+        {
+            // 즐겨찾기 별 (톡 = 넣기 · 빼기)
+            const auto box = text.removeFromRight (34).toFloat().withSizeKeepingCentre (20.0f, 20.0f);
+            juce::Path star;
+            star.addStar (box.getCentre(), 5, 4.2f, 9.5f, 0.0f);
+            if (settings::isFavorite (r.key))
+            {
+                g.setColour (theme::yellow);
+                g.fillPath (star);
+            }
+            else
+            {
+                g.setColour (theme::textDim);
+                g.strokePath (star, juce::PathStrokeType (1.3f));
+            }
+        }
 
         g.setColour (theme::text);
-        g.setFont (theme::font (15.0f, true));
+        g.setFont (theme::font (theme::density::pick (15.0f, 14.0f), true));
         g.drawText (r.title, text.removeFromTop (text.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
         g.setColour (theme::textDim);
         g.setFont (theme::small (11.0f));
@@ -561,10 +879,21 @@ private:
 
         const auto& r = rows_[(size_t) index];
         const auto onPlus = r.addTrack != nullptr && e.x > list_.getVisibleRowWidth() - 48;
+        const auto starRight = list_.getVisibleRowWidth() - 12 - (r.addTrack != nullptr ? 30 : 0);
+        if (! onPlus && r.key.isNotEmpty() && e.x > starRight - 40 && e.x <= starRight + 4)
+        {
+            toggleFavorite (r.key);
+            return;
+        }
         if (onPlus)
             r.addTrack();
         else if (r.apply != nullptr)
+        {
+            const auto preview = r.preview;
             r.apply();
+            if (preview)
+                previewSound();
+        }
 
         hoverRow_ = index;
         list_.repaint();
@@ -572,15 +901,221 @@ private:
 
     Session& session_;
     juce::TextButton instruments_ { juce::String::fromUTF8 ("악기") }, effects_ { juce::String::fromUTF8 ("이펙트") },
-                     samplesTab_ { juce::String::fromUTF8 ("샘플") };
+                     presetsTab_ { juce::String::fromUTF8 ("프리셋") }, samplesTab_ { juce::String::fromUTF8 ("샘플") };
+    juce::TextEditor search_;
+    juce::Viewport chipsView_;
+    juce::Component chipsContent_;
+    std::vector<std::unique_ptr<juce::TextButton>> chips_;
+    juce::String activeTag_;
     SampleBrowser samples_ { session_ };
+    juce::TextButton mySamples_ { juce::String::fromUTF8 ("내 샘플") }, spliceSource_ { "Splice" }, bringSpliceBack_;
+    SplicePane splice_ { session_, samples_.preview() };
+
+    /** 프리셋 탭: 보고 있는 플러그인의 내 프리셋(앱 폴더) + 플러그인 자체 프로그램. 톡 = 불러오기. */
+    void buildPresetRows()
+    {
+        auto* p = focusedPlugin != nullptr ? focusedPlugin() : nullptr;
+        if (p == nullptr)
+        {
+            rows_.push_back ({ false, juce::String::fromUTF8 ("플러그인을 골라 주세요"),
+                               juce::String::fromUTF8 ("트랙을 고르거나 플러그인 화면을 열면 그 프리셋이 여기 보여요"), {}, {} });
+            return;
+        }
+
+        const auto ptr = te::Plugin::Ptr (p);
+        const auto loaded = presets::loadedName (*p);
+        rows_.push_back ({ true, p->getName() + juce::String::fromUTF8 (" · 내 프리셋"), {}, {}, {} });
+        rows_.push_back ({ false, juce::String::fromUTF8 ("지금 소리를 저장…"), juce::String::fromUTF8 ("앱의 프리셋 폴더에"),
+                           [this, ptr] { preset_ui_saveAs (*ptr); }, {} });
+        rows_.push_back ({ false, juce::String::fromUTF8 ("파일에서 가져오기…"), presets::patternsFor (*p).replace ("*", "") + juce::String::fromUTF8 (" · 프리셋 팩 zip"),
+                           [this, ptr] { preset_ui_import (*ptr); }, {} });
+
+        // 무료 프리셋 받는 곳: 만든 이의 페이지를 열고, 받은 zip을 위 '파일에서 가져오기'로 고르면 한 번에 들어간다
+        if (auto* inst = presets::instanceOf (*p))
+            if (auto* wrapped = dynamic_cast<WrappedProcessor*> (inst); wrapped != nullptr && wrapped->info() != nullptr)
+            {
+                const auto sources = presetcatalog::sourcesFor (wrapped->info()->id);
+                const auto downloads = presetcatalog::downloadsFor (wrapped->info()->id);
+                if (! sources.empty() || ! downloads.empty())
+                    rows_.push_back ({ true, juce::String::fromUTF8 ("무료 프리셋 받기"), {}, {}, {} });
+                for (const auto& d : downloads)
+                {
+                    const auto have = presets::folderFor (*p).getChildFile (juce::File::createLegalFileName (d.packName)).isDirectory();
+                    // 기본으로 넣는 묶음: 이 악기의 프리셋을 처음 볼 때 한 번 저절로 받는다 (실패하면 줄을 눌러 다시)
+                    if (! have && download_ == nullptr && ! settings::flag ("autoPack." + d.packName))
+                    {
+                        settings::setFlag ("autoPack." + d.packName, true);
+                        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this), ptr, d]
+                        {
+                            if (safe != nullptr)
+                                safe->startPresetDownload (*ptr, d);
+                        });
+                    }
+                    rows_.push_back ({ false, have ? d.name.replace (juce::String::fromUTF8 ("받기"), juce::String::fromUTF8 ("다시 받기")) : d.name,
+                                       download_ != nullptr ? juce::String::fromUTF8 ("받는 중…") : d.terms,
+                                       [this, ptr, d] { startPresetDownload (*ptr, d); }, {} });
+                    rows_.back().ticked = have;
+                }
+                for (const auto& src : sources)
+                    rows_.push_back ({ false, src.name + juce::String::fromUTF8 (" ↗"), src.terms,
+                                       [url = src.url] { juce::URL (url).launchInDefaultBrowser(); }, {} });
+            }
+        for (auto& f : presets::list (*p))
+        {
+            const auto name = f.getFileNameWithoutExtension();
+            const auto folder = f.getParentDirectory() == presets::folderFor (*p) ? juce::String() : f.getParentDirectory().getFileName() + juce::String::fromUTF8 (" · ");
+            rows_.push_back ({ false, name, folder + f.getFileExtension().substring (1),
+                               [this, ptr, f]
+                               {
+                                   juce::String error;
+                                   if (! presets::load (*ptr, f, error) && onNotice)
+                                       onNotice (error);
+                                   rebuildRows();
+                               }, {} });
+            rows_.back().ticked = name == loaded;
+            rows_.back().tags = tags::tagsFor (presets::keyOf (*p));
+            rows_.back().preview = ! p->isSynth() ? false : true;
+        }
+
+        const auto names = session_.programNames (*p);
+        const auto current = session_.currentProgram (*p);
+        juce::String lastFolder;
+        for (int i = 0; i < names.size(); ++i)
+        {
+            const auto name = names[i].trim();
+            const auto folder = name.contains (" / ") ? name.upToFirstOccurrenceOf (" / ", false, false) : juce::String::fromUTF8 ("플러그인 프로그램");
+            if (folder != lastFolder)
+            {
+                rows_.push_back ({ true, folder, {}, {}, {} });
+                lastFolder = folder;
+            }
+            rows_.push_back ({ false, name.contains (" / ") ? name.fromFirstOccurrenceOf (" / ", false, false) : name, p->getName(),
+                               [this, ptr, i] { session_.setProgram (*ptr, i); rebuildRows(); }, {} });
+            rows_.back().ticked = loaded.isEmpty() && i == current;
+            rows_.back().preview = p->isSynth();
+        }
+    }
+
+    /** 앱이 원래 배포처에서 바로 받아 프리셋 폴더에 풀어 넣는다 (받는 동안 다른 작업 가능). */
+    struct PresetDownload : juce::URL::DownloadTaskListener
+    {
+        std::unique_ptr<juce::URL::DownloadTask> task;
+        std::function<void (bool ok)> onDone;
+        void finished (juce::URL::DownloadTask*, bool ok) override
+        {
+            juce::MessageManager::callAsync ([cb = onDone, ok] { if (cb) cb (ok); });
+        }
+    };
+    std::unique_ptr<PresetDownload> download_;
+
+    void startPresetDownload (te::Plugin& p, const presetcatalog::Download& d)
+    {
+        if (download_ != nullptr)
+            return;
+        const auto zip = folders::cache().getChildFile ("preset-download.zip");
+        zip.getParentDirectory().createDirectory();
+        zip.deleteFile();
+        download_ = std::make_unique<PresetDownload>();
+        const auto ptr = te::Plugin::Ptr (&p);
+        juce::Component::SafePointer<BrowserPanel> safe (this);
+        download_->onDone = [safe, ptr, d, zip] (bool ok)
+        {
+            if (safe == nullptr)
+                return;
+            juce::String error;
+            const auto n = ok ? presets::importPack (*ptr, zip, error, d.skip, d.packName) : 0;
+            zip.deleteFile();
+            if (safe->onNotice)
+                safe->onNotice (n > 0 ? juce::String (n) + juce::String::fromUTF8 ("개 뱅크를 넣었어요 · ") + d.packName
+                                      : (ok ? error : juce::String::fromUTF8 ("받지 못했어요. 인터넷 연결을 확인해 주세요")));
+            safe->download_.reset();
+            safe->rebuildRows();
+        };
+        download_->task = juce::URL (d.url).downloadToFile (zip, juce::URL::DownloadTaskOptions().withListener (download_.get()));
+        if (download_->task == nullptr)
+        {
+            download_.reset();
+            if (onNotice)
+                onNotice (juce::String::fromUTF8 ("받기를 시작하지 못했어요"));
+            return;
+        }
+        if (onNotice)
+            onNotice (juce::String::fromUTF8 ("받는 중… ") + d.packName);
+        rebuildRows();
+    }
+
+    // 프리셋 저장·가져오기는 PluginControls의 preset_ui를 쓴다 (MainComponent가 이어 준다)
+public:
+    std::function<void (te::Plugin&)> onSavePreset, onImportPreset;
+private:
+    void preset_ui_saveAs (te::Plugin& p) { if (onSavePreset) onSavePreset (p); }
+    void preset_ui_import (te::Plugin& p) { if (onImportPreset) onImportPreset (p); }
+
+    /** 탭마다 쓰임새 칩 (악기·이펙트). 하나를 누르면 그것만, 다시 누르면 다 보인다. */
+    void updateChips()
+    {
+        const auto wanted = instruments_.getToggleState() ? tags::instrumentChips()
+                          : effects_.getToggleState()     ? tags::effectChips() : juce::StringArray();
+        juce::StringArray have;
+        for (auto& c : chips_)
+            have.add (c->getButtonText());
+        if (have != wanted)
+        {
+            chips_.clear();
+            for (const auto& t : wanted)
+            {
+                auto b = std::make_unique<juce::TextButton> (t);
+                b->setClickingTogglesState (false);
+                b->setWantsKeyboardFocus (false);
+                b->onClick = [this, t] { haptics::tick(); toggleTag (t); };
+                chipsContent_.addAndMakeVisible (*b);
+                chips_.push_back (std::move (b));
+            }
+            if (! wanted.contains (activeTag_))
+                activeTag_.clear();
+        }
+        for (auto& c : chips_)
+            c->setToggleState (c->getButtonText() == activeTag_, juce::dontSendNotification);
+        resized();
+    }
+
+    void layoutChips()
+    {
+        int x = 0;
+        const auto h = chipsView_.getHeight();
+        for (auto& c : chips_)
+        {
+            const auto w = juce::jmax (48, (int) juce::GlyphArrangement::getStringWidth (theme::font (13.0f), c->getButtonText()) + 28);
+            c->setBounds (x, 1, w, h - 2);
+            x += w + 6;
+        }
+        chipsContent_.setSize (juce::jmax (x, chipsView_.getWidth()), h);
+    }
 
     void showTab()
     {
+        updateChips();
         const auto samples = samplesTab_.getToggleState();
-        samples_.setVisible (samples);
+        const auto useSplice = samples && spliceSource_.getToggleState();
+        if (const auto wide = samples && useSplice; wide != lastWide_)
+        {
+            lastWide_ = wide;
+            if (onWideChanged)
+                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this)]
+                                                 { if (safe != nullptr && safe->onWideChanged) safe->onWideChanged(); });
+        }
+        const auto spliceHere = splice_.getParentComponent() == this;
+        mySamples_.setVisible (samples);
+        spliceSource_.setVisible (samples);
+        samples_.setVisible (samples && ! useSplice);
+        if (spliceHere)
+            splice_.setVisible (useSplice);
+        bringSpliceBack_.setVisible (useSplice && ! spliceHere);
         list_.setVisible (! samples);
-        if (samples)
+        resized();
+        if (useSplice)
+            splice_.activate();
+        else if (samples)
             samples_.rescan();
         else
         {
@@ -590,6 +1125,16 @@ private:
     }
     juce::ListBox list_;
     std::vector<Row> rows_;
+    // 악기·이펙트 줄을 잡아 트랙에 끌어 놓기 (Logic처럼)
+    sampledrag::ListDragStarter rowDrag_ { list_, [this] (int row) -> sampledrag::ListDragStarter::Item
+    {
+        if (! juce::isPositiveAndBelow (row, (int) rows_.size()) || presetsTab_.getToggleState())
+            return {};
+        const auto& r = rows_[(size_t) row];
+        if (r.header || (r.apply == nullptr && r.addTrack == nullptr))
+            return {};
+        return { sampledrag::describeRow (row, r.title), r.title };
+    } };
     int hoverRow_ = -1;
 };
 

@@ -40,10 +40,13 @@ for lib in ld-linux-aarch64.so.1 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 
 done
 patchelf --set-interpreter "$placeholder/aarch64-libs/ld-linux-aarch64.so.1" "$pack/box64/box64"
 
-# WINE_URL을 주지 않으면 Kron4ek/Wine-Builds 최신 배포의 기본 amd64 빌드를 쓴다.
+# WINE_URL을 주지 않으면 Kron4ek/Wine-Builds 최신 배포의 amd64 "wow64" 빌드를 쓴다.
+# 새 WoW64 빌드는 32비트 프로그램도 64비트 프로세스 안에서 돌린다 (lib/wine/i386-unix 가 없다).
+# 예전 방식 빌드는 접두를 만들 때(wineboot) 32비트 wine(i386-unix)을 띄우는데, Box64 는 32비트를 못 돌려
+# ("BOX32 ... i386-unix/wine is not an executable") 안드로이드에서 접두가 안 만들어졌다.
 if [ -z "${WINE_URL:-}" ]; then
     WINE_URL="$(curl -fsSL https://api.github.com/repos/Kron4ek/Wine-Builds/releases/latest \
-        | python3 -c 'import json,sys; a=[x["browser_download_url"] for x in json.load(sys.stdin)["assets"]]; print(next(u for u in a if u.endswith("-amd64.tar.xz") and "staging" not in u and "wow64" not in u))')"
+        | python3 -c 'import json,sys; a=[x["browser_download_url"] for x in json.load(sys.stdin)["assets"]]; w=[u for u in a if u.endswith("-amd64-wow64.tar.xz") and "staging" not in u]; o=[u for u in a if u.endswith("-amd64.tar.xz") and "staging" not in u]; print((w or o)[0])')"
 fi
 echo "== Wine: $WINE_URL =="
 curl -fsSL -o "$work/wine.tar.xz" "$WINE_URL"
@@ -77,6 +80,7 @@ cat > "$pack/runtime.json" <<'JSON'
     "BOX64_NOBANNER": "1",
     "BOX64_LOG": "0",
     "WINEPREFIX": "{root}/prefix",
+    "WINEARCH": "win64",
     "WINEDEBUG": "-all",
     "WINEDLLOVERRIDES": "winex11.drv=;winewayland.drv=;mscoree=;mshtml=",
     "HOME": "{root}/home",

@@ -29,6 +29,18 @@
 
 #include "../Protocol.h"
 #include "../NetFrames.h"
+#include "../PresetFiles.h"
+
+/** 작업 폴더를 플러그인 파일(또는 .vst3 묶음) 옆으로. 경로가 아니면(LV2 URI 등) 그대로 둔다. */
+static void useFolderOf (const juce::String& fileOrIdentifier)
+{
+    if (! juce::File::isAbsolutePath (fileOrIdentifier))
+        return;
+    const juce::File f (fileOrIdentifier);
+    const auto folder = f.isDirectory() && ! f.hasFileExtension ("vst3;lv2") ? f : f.getParentDirectory();
+    if (folder.isDirectory())
+        folder.setAsCurrentWorkingDirectory();
+}
 
 using namespace juce;
 
@@ -67,6 +79,7 @@ AudioPluginFormatManager& formats()
 int runScan (const String& path, const File& out)
 {
     OwnedArray<PluginDescription> found;
+    useFolderOf (path); // 검사(인스턴스 생성)도 같은 이유로 플러그인 옆에서
     for (auto* format : formats().getFormats())
         if (format->fileMightContainThisPluginType (path))
             format->findAllTypesForFile (found, path);
@@ -286,6 +299,9 @@ private:
                 const ScopedLock sl (processLock);
                 prepare ((double) v["sampleRate"], (int) v["blockSize"]);
             }
+            // DAW 가 한 블록 늦게 받아 쓰면(에뮬레이션 길) 블록 사이에 돌며 기다릴 까닭이 없다: 잠들어 기다린다.
+            // Box64 · Wine 위에서 돌며 기다리면 큰 코어 하나를 계속 태워 기기가 뜨거워지고 앱이 느려졌다.
+            relaxedWait = (bool) v.getProperty ("relaxed", false);
             startAudio();
             reply.setProperty ("latency", plugin->getLatencySamples(), nullptr);
         }
@@ -310,6 +326,22 @@ private:
             if (auto* block = v["data"].getBinaryData())
                 plugin->setStateInformation (block->getData(), (int) block->getSize());
             reply.setProperty ("program", plugin->getCurrentProgram(), nullptr);
+        }
+        else if (v.hasType (msg::loadPreset))
+        {
+            if (auto* block = v["data"].getBinaryData())
+                ok = pdbridge::presetfiles::load (*plugin, v["name"].toString(), *block);
+            if (! ok)
+                error = "this preset file does not fit the plug-in";
+            reply.setProperty ("program", plugin->getCurrentProgram(), nullptr);
+        }
+        else if (v.hasType (msg::savePreset))
+        {
+            MemoryBlock data;
+            const auto ext = pdbridge::presetfiles::save (*plugin, data);
+            ok = ext.isNotEmpty();
+            reply.setProperty ("ext", ext, nullptr);
+            reply.setProperty ("data", var (data), nullptr);
         }
         else if (v.hasType (msg::setProgram))
         {
@@ -420,6 +452,9 @@ private:
             }
             desc = *pick;
         }
+        // 플러그인을 만들기 전에 작업 폴더를 플러그인 옆으로 (box64 + Wine에서는 시작 작업 폴더가 'unix\\home\\...'처럼 깨져,
+        // Surge XT는 GetCurrentDirectoryW를 되풀이 부르다 스택이 넘쳐 죽었다)
+        useFolderOf (desc.fileOrIdentifier);
         plugin = formats().createPluginInstance (desc, sampleRate, blockSize, error);
         if (plugin == nullptr)
             return false;
@@ -438,6 +473,7 @@ private:
         reply.setProperty ("latency", p.getLatencySamples(), nullptr);
         reply.setProperty ("tail", p.getTailLengthSeconds(), nullptr);
         reply.setProperty ("hasEditor", p.hasEditor(), nullptr);
+        reply.setProperty ("presetExts", pdbridge::presetfiles::extensionsFor (p).joinIntoString (";"), nullptr);
         reply.setProperty ("program", p.getCurrentProgram(), nullptr);
 
         for (int i = 0; i < p.getNumPrograms(); ++i)
@@ -557,10 +593,14 @@ private:
 
     void startAudio()
     {
+        // 실시간 우선순위는 권한이 있어야 받는다 (root·rtkit). 안 되면 스레드가 아예 안 떠서
+        // 소리가 안 나므로, 그때는 보통 스레드의 가장 높은 우선순위로 띄운다.
         if (shm != nullptr && ! isThreadRunning())
-            startRealtimeThread (RealtimeOptions{}.withPriority (10));
+            if (! startRealtimeThread (RealtimeOptions{}.withPriority (10)))
+                startThread (Priority::highest);
     }
 
+    std::atomic<bool> relaxedWait { false };
     void stopAudio() { stopThread (2000); }
 
     void run() override
@@ -577,6 +617,14 @@ private:
             {
                 s.hostHeartbeat.fetch_add (1, std::memory_order_relaxed);
                 // 바로 앞까지 블록이 오던 중이면 잠깐 돌며 기다리고, 오래 쉬면 CPU를 놓아준다.
+                if (relaxedWait)
+                {
+                    if (++idle < 50)
+                        cpuPause();
+                    else
+                        Thread::sleep (1);
+                    continue;
+                }
                 if (++idle < 2000)
                     cpuPause();
                 else if (idle < 20000)
@@ -1044,6 +1092,8 @@ public:
 
     void initialise (const String&) override
     {
+        // 시작하자마자 정상 작업 폴더로 (Wine이 넘겨준 작업 폴더가 깨져 있을 수 있다)
+        File::getSpecialLocation (File::currentExecutableFile).getParentDirectory().setAsCurrentWorkingDirectory();
         SystemStats::setApplicationCrashHandler ([] (void*)
         {
             const File file (SystemStats::getEnvironmentVariable ("POCKETDAW_BRIDGE_LOG", {}));

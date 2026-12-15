@@ -5,6 +5,7 @@
 #include "Components.h"
 #include "Haptics.h"
 #include "FileTransfer.h"
+#include "LicenceNotices.h"
 
 namespace pd
 {
@@ -66,7 +67,7 @@ public:
         juce::String detail;
         detail << juce::String::fromUTF8 ("트랙 ") << info_.tracks;
         if (info_.bpm > 0.0)
-            detail << "  ·  " << juce::String (info_.bpm, 0) << " BPM";
+            detail << juce::String::fromUTF8 ("  ·  ") << juce::String (info_.bpm, 0) << " BPM";
         g.drawText (detail, text.removeFromTop (theme::space::l + theme::space::xxs), juce::Justification::centredLeft, true);
     }
 
@@ -146,7 +147,8 @@ private:
 class ExportPage : public ui::FormList
 {
 public:
-    ExportPage()
+    /** used: 이 곡에 쓰인 악기 고지 (내보내기 화면 아래에 접어서, 샘플 라이브러리면 한 줄 안내). */
+    explicit ExportPage (std::vector<notices::Item> used = {}) : used_ (std::move (used))
     {
         addSection (ui::u8 ("무엇을"));
         addRow (ui::u8 ("범위"), what_, 300);
@@ -160,8 +162,25 @@ public:
         addRow (ui::u8 ("노멀라이즈"), normalise_, 60, ui::u8 ("가장 큰 소리를 -0.3 dB에 맞춰요"));
         tail_.setValue (2);
         addRow (ui::u8 ("끝 여유"), tail_, 160, ui::u8 ("리버브·딜레이 꼬리 (초)"));
+
+        if (! used_.empty())
+        {
+            addSection (ui::u8 ("이 곡에 쓰인 악기"));
+            juce::StringArray names;
+            for (auto& i : used_)
+                names.add (i.title + " (" + i.licence + ")");
+            const auto line = notices::sampleLine (used_);
+            noticeButton_.setButtonText (line.isNotEmpty() ? line + ui::u8 (" · 고지 보기") : ui::u8 ("고지 보기"));
+            ui::style (noticeButton_, line.isNotEmpty() ? ui::Variant::secondary : ui::Variant::ghost);
+            noticeButton_.onClick = [this] { if (onShowNotices) onShowNotices (used_); };
+            addRow (ui::u8 ("라이선스"), noticeButton_, 320, names.joinIntoString (juce::String::fromUTF8 (" · ")));
+        }
         updateEnabled();
     }
+
+    std::function<void (const std::vector<notices::Item>&)> onShowNotices;
+    const std::vector<notices::Item>& usedInstruments() const { return used_; }
+    juce::TextButton& noticeButton() { return noticeButton_; }
 
     Session::ExportOptions options() const
     {
@@ -196,6 +215,8 @@ private:
     ui::Segmented rate_ { juce::StringArray { juce::String::fromUTF8 ("장치"), "44.1k", "48k", "96k" } };
     ui::Toggle normalise_;
     ui::Stepper tail_ { 0, 10, [] (int v) { return juce::String (v) + juce::String::fromUTF8 ("초"); } };
+    std::vector<notices::Item> used_;
+    juce::TextButton noticeButton_;
 };
 
 class ProjectBrowser : public juce::Component, public ui::SheetContent
@@ -388,7 +409,7 @@ private:
         });
         m.addSeparator();
         m.addItem (ui::u8 ("삭제…"), f != session_.currentFile(), false, [this, f] { confirmDelete (f); });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&card.moreButton()).withStandardItemHeight (theme::size::row));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&card.moreButton()).withStandardItemHeight (theme::size::row));
     }
 
     void showExportPage()
@@ -398,8 +419,13 @@ private:
             transfer_.exportWav ([this] (bool, const juce::String& msg) { done (msg); });
             return;
         }
-        auto page = std::make_unique<ExportPage>();
+        auto page = std::make_unique<ExportPage> (notices::forSession (session_));
         auto* p = page.get();
+        p->onShowNotices = [this] (const std::vector<notices::Item>& items)
+        {
+            if (sheet != nullptr)
+                sheet->push (ui::u8 ("악기 라이선스 고지"), std::make_unique<notices::NoticePage> (items));
+        };
         sheet->push (ui::u8 ("오디오 내보내기"), std::move (page), ui::u8 ("내보내기"), [this, p]
         {
             const auto o = p->options();
@@ -452,7 +478,7 @@ private:
         {
             transfer_.importAudio (session_.positionBeats(), [this] (bool, const juce::String& msg) { done (msg); });
         });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&import_).withStandardItemHeight (theme::size::row));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&import_).withStandardItemHeight (theme::size::row));
     }
 
     void showExportMenu()
@@ -467,7 +493,7 @@ private:
         {
             showExportPage();
         });
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&export_).withStandardItemHeight (theme::size::row));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&export_).withStandardItemHeight (theme::size::row));
     }
 
     /** 이름 바꾸기 페이지: 입력칸 하나. */

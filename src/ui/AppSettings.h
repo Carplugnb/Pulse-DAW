@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_data_structures/juce_data_structures.h>
+#include "Theme.h"
 
 namespace pd::settings
 {
@@ -30,6 +31,50 @@ inline void setDynamicColour (bool on) { file().setValue ("dynamicColour", on); 
 
 /** 엄지 막대 위치: "left" / "right" / "off". 기본은 왼쪽 (오른손은 화면을 만지고 왼손 엄지로 재생). */
 inline juce::String thumbSide() { return file().getValue ("thumbSide", "left"); }
+
+/** 자동 프리즈: 쉬는 동안 무거운 트랙을 오디오로 미리 렌더해 둔다 (CPU·배터리 아끼기). */
+inline bool autoFreeze() { return file().getBoolValue ("autoFreeze", true); }
+inline void setAutoFreeze (bool on) { file().setValue ("autoFreeze", on); file().saveIfNeeded(); }
+
+/** 입력 방식에 맞추기: 마우스만 오래 쓰면 촘촘하게, 키보드 단축키를 쓰면 퀵바 접기 (손가락으로 만지면 되돌림). */
+inline bool adaptToInput() { return file().getBoolValue ("adaptToInput", true); }
+inline void setAdaptToInput (bool on) { file().setValue ("adaptToInput", on); file().saveIfNeeded(); }
+
+/** 최근에 넣은 이펙트 ("type:reverb" 또는 "builtin:mda-delay"), 최근 것이 앞. */
+inline juce::StringArray recentEffects() { return juce::StringArray::fromTokens (file().getValue ("recentEffects", {}), "\n", {}); }
+inline void noteRecentEffect (const juce::String& key)
+{
+    auto list = recentEffects();
+    list.removeString (key);
+    list.insert (0, key);
+    while (list.size() > 6)
+        list.remove (list.size() - 1);
+    file().setValue ("recentEffects", list.joinIntoString ("\n"));
+    file().saveIfNeeded();
+}
+
+/** 브라우저 즐겨찾기 ("4osc:Bass", "builtin:vial", "type:reverb", "bridge:<식별자>"), 넣은 순서대로. */
+inline juce::StringArray favorites() { return juce::StringArray::fromTokens (file().getValue ("favorites", {}), "\n", {}); }
+inline bool isFavorite (const juce::String& key) { return key.isNotEmpty() && favorites().contains (key); }
+inline void setFavorite (const juce::String& key, bool on)
+{
+    auto list = favorites();
+    list.removeString (key);
+    if (on)
+        list.add (key);
+    file().setValue ("favorites", list.joinIntoString ("\n"));
+    file().saveIfNeeded();
+}
+
+/** 화면 밀도: "auto"(큰 화면은 촘촘·폰은 넉넉), "dense", "touch". */
+inline juce::String density() { return file().getValue ("density", "auto"); }
+inline void setDensity (const juce::String& d) { file().setValue ("density", d); file().saveIfNeeded(); }
+inline void applyDensity()
+{
+    const auto d = density();
+    theme::density::mode() = d == "dense" ? theme::density::Mode::dense
+                            : d == "touch" ? theme::density::Mode::touch : theme::density::Mode::automatic;
+}
 inline void setThumbSide (const juce::String& side) { file().setValue ("thumbSide", side); file().saveIfNeeded(); }
 
 /** 터치 진단: 손가락·마우스가 어느 부품에 닿았는지 화면 위에 적는다 (기기에서 문제 찾기용). */
@@ -37,6 +82,22 @@ inline bool touchDiagnostics() { return file().getBoolValue ("touchDiagnostics",
 inline void setTouchDiagnostics (bool on) { file().setValue ("touchDiagnostics", on); file().saveIfNeeded(); }
 
 /** 단추·스냅·길게 누르기 햅틱. */
+// MIDI 를 이미 있는 리전 위에 녹음할 때 그 리전에 합치기 (끄면 새 리전)
+inline bool midiMerge() { return file().getBoolValue ("midiMerge", false); }
+inline void setMidiMerge (bool on) { file().setValue ("midiMerge", on); file().saveIfNeeded(); }
+
+// 재생 위치 따라가기 (Catch Playhead): 재생 중 재생 위치가 화면 밖으로 나가면 트랙 · 피아노 롤 · 오디오 편집기가 한 쪽 넘긴다
+inline bool catchPlayhead() { return file().getBoolValue ("catchPlayhead", true); }
+/** 브라우저에서 악기 · 프리셋을 고르면 짧게 들려주기 */
+inline bool browserPreview() { return file().getBoolValue ("browserPreview", true); }
+inline void setBrowserPreview (bool on) { file().setValue ("browserPreview", on); file().saveIfNeeded(); }
+/** 전체 화면: 상태 막대 · 내비게이션(작업 표시줄) 막대를 숨기고 그 자리까지 앱을 그린다 (가장자리에서 쓸면 잠깐 나온다). */
+inline bool immersive() { return file().getBoolValue ("immersive", true); }
+inline void setImmersive (bool on) { file().setValue ("immersive", on); file().saveIfNeeded(); }
+/** 전체 화면을 바꾼 것을 창에 알린다 (Main.cpp 가 정한다) */
+inline std::function<void()>& onImmersiveChanged() { static std::function<void()> f; return f; }
+inline void setCatchPlayhead (bool on) { file().setValue ("catchPlayhead", on); file().saveIfNeeded(); }
+
 inline bool haptics() { return file().getBoolValue ("haptics", true); }
 inline void setHaptics (bool on) { file().setValue ("haptics", on); file().saveIfNeeded(); }
 
@@ -45,6 +106,10 @@ inline bool metronomeHaptics() { return file().getBoolValue ("metronomeHaptics",
 inline void setMetronomeHaptics (bool on) { file().setValue ("metronomeHaptics", on); file().saveIfNeeded(); }
 
 /** 접어 둔 것 (도구 줄·트랙 헤더·엄지 막대·인스펙터 섹션 …). 기기에 기억한다. */
+/** 한 번만 할 일 표시 (안내를 보였는지 등). */
+inline bool flag (const juce::String& key) { return file().getBoolValue ("flag." + key, false); }
+inline void setFlag (const juce::String& key, bool on) { file().setValue ("flag." + key, on); file().saveIfNeeded(); }
+
 inline bool folded (const juce::String& key) { return file().getBoolValue ("fold." + key, false); }
 inline void setFolded (const juce::String& key, bool on) { file().setValue ("fold." + key, on); file().saveIfNeeded(); }
 

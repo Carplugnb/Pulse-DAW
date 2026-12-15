@@ -68,7 +68,7 @@ private:
         {
             const auto rate = d->getCurrentSampleRate();
             const auto ms = rate > 0.0 ? 1000.0 * d->getCurrentBufferSizeSamples() / rate : 0.0;
-            text << juce::String (rate / 1000.0, 1) << " kHz  ·  " << d->getCurrentBufferSizeSamples()
+            text << juce::String (rate / 1000.0, 1) << juce::String::fromUTF8 (" kHz  ·  ") << d->getCurrentBufferSizeSamples()
                  << ui::u8 (" 샘플  ·  버퍼 ") << juce::String (ms, 1) << ui::u8 (" ms  ·  왕복 약 ")
                  << juce::String (session_.roundTripLatencyMs(), 0) << " ms";
         }

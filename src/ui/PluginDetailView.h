@@ -17,6 +17,8 @@ public:
         : session_ (s), plugin_ (&plugin), trackId_ (track.itemID), colour_ (track.getColour()), name_ (plugin.getName())
     {
         setOpaque (true);
+        // 이 플러그인 화면(자체 GUI 포함)에서 손잡이를 잡고 놓는 것을 오토메이션 쓰기가 알 수 있게
+        session_.watchPluginGestures (plugin);
         native_ = nativeEditor != nullptr;
         canShowNative_ = hasNativeEditor (plugin) && dynamic_cast<bridge::BridgedInstance*> (instanceOf (plugin)) == nullptr;
         isInstrument_ = s.instrumentOf (track) == &plugin;
@@ -39,14 +41,18 @@ public:
         power_.setToggleState (plugin.isEnabled(), juce::dontSendNotification);
         power_.onClick = [this] { session_.setPluginEnabled (*plugin_, power_.getToggleState()); repaint(); };
 
+        // 프리셋 버튼은 늘 둔다 (저장·가져오기·내보내기). 플러그인 자체 프로그램이 있으면 ◀ ▶도.
+        addAndMakeVisible (program_);
+        program_.onClick = [this]
+        {
+            showProgramMenu (session_, *plugin_, program_, [this] (int i) { session_.setProgram (*plugin_, i); updateProgram(); },
+                             [safe = juce::Component::SafePointer<PluginDetailView> (this)] { if (safe != nullptr) safe->updateProgram(); });
+        };
+        updateProgram();
         if (! session_.programNames (plugin).isEmpty())
         {
-            for (auto* b : { (juce::Component*) &program_, (juce::Component*) &prev_, (juce::Component*) &next_ })
+            for (auto* b : { (juce::Component*) &prev_, (juce::Component*) &next_ })
                 addAndMakeVisible (b);
-            program_.onClick = [this]
-            {
-                showProgramMenu (session_, *plugin_, program_, [this] (int i) { session_.setProgram (*plugin_, i); updateProgram(); });
-            };
             prev_.onClick = [this] { stepProgram (-1); };
             next_.onClick = [this] { stepProgram (1); };
             updateProgram();
@@ -78,6 +84,16 @@ public:
             addAndMakeVisible (*audition_);
         }
 
+        // 사이드체인: 받을 수 있는 플러그인(컴프레서 등)만. 고른 트랙의 소리로 이 플러그인을 움직인다
+        if (session_.canSidechain (*plugin_))
+        {
+            ui::style (sidechain_, ui::Variant::secondary);
+            sidechain_.setTooltip (juce::String::fromUTF8 ("사이드체인 — 다른 트랙(킥 같은)의 소리로 이 플러그인을 움직여요"));
+            sidechain_.onClick = [this] { showSidechainMenu(); };
+            addAndMakeVisible (sidechain_);
+            refreshSidechain();
+        }
+
         addAndMakeVisible (maximize_);
         maximize_.setTooltip (juce::String::fromUTF8 ("크게 보기"));
         maximize_.onClick = [this] { if (onToggleMaximize) onToggleMaximize(); };
@@ -88,6 +104,7 @@ public:
     ~PluginDetailView() override
     {
         body_.reset(); // 자체 화면을 플러그인보다 먼저 지운다
+        session_.unwatchPluginGestures (*plugin_);
     }
 
     std::function<void()> onBack, onToggleMaximize;
@@ -163,16 +180,24 @@ public:
             mode_->setBounds (header.removeFromRight ((getWidth() < 620 ? 62 : 80) * views_.size()).reduced (0, 2));
             header.removeFromRight (8);
         }
+        if (sidechain_.isVisible())
+        {
+            sidechain_.setBounds (header.removeFromRight (juce::jlimit (90, 170, header.getWidth() / 4)).reduced (0, 2));
+            header.removeFromRight (8);
+        }
 
         if (program_.isVisible())
         {
             // 좁으면 이름 칸을 줄이고 프리셋을 넓게
             const auto programWidth = juce::jlimit (150, 380, header.getWidth() - juce::jmin (220, header.getWidth() / 3));
             auto programArea = header.removeFromRight (programWidth);
-            next_.setBounds (programArea.removeFromRight (button));
-            programArea.removeFromRight (4);
-            prev_.setBounds (programArea.removeFromLeft (button));
-            programArea.removeFromLeft (4);
+            if (next_.isVisible())
+            {
+                next_.setBounds (programArea.removeFromRight (button));
+                programArea.removeFromRight (4);
+                prev_.setBounds (programArea.removeFromLeft (button));
+                programArea.removeFromLeft (4);
+            }
             program_.setBounds (programArea);
             header.removeFromRight (8);
         }
@@ -187,6 +212,31 @@ public:
     }
 
     AuditionBar* auditionBar() { return audition_.get(); }
+    juce::TextButton& sidechainButton() { return sidechain_; }
+
+    void refreshSidechain()
+    {
+        auto* source = session_.sidechainSource (*plugin_);
+        sidechain_.setButtonText (source != nullptr ? juce::String::fromUTF8 ("SC: ") + source->getName() : juce::String::fromUTF8 ("사이드체인"));
+        ui::style (sidechain_, source != nullptr ? ui::Variant::primary : ui::Variant::secondary);
+    }
+
+    void showSidechainMenu()
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader (juce::String::fromUTF8 ("사이드체인 소스"));
+        auto* current = session_.sidechainSource (*plugin_);
+        m.addItem (juce::String::fromUTF8 ("끄기"), current != nullptr, current == nullptr, [this] { session_.setSidechainSource (*plugin_, nullptr); refreshSidechain(); });
+        for (auto* t : session_.tracks())
+            if (t != plugin_->getOwnerTrack())
+                m.addItem (t->getName(), true, t == current, [this, id = t->itemID]
+                {
+                    if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), id)))
+                        session_.setSidechainSource (*plugin_, track);
+                    refreshSidechain();
+                });
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (sidechain_).withStandardItemHeight (44));
+    }
 
     static constexpr int headerHeight = 52;
 
@@ -227,6 +277,8 @@ private:
     void timerCallback() override
     {
         updateProgram();
+        if (sidechain_.isVisible())
+            refreshSidechain(); // 되돌리기 등으로 바뀌었을 수 있다
         if (power_.getToggleState() != plugin_->isEnabled())
         {
             power_.setToggleState (plugin_->isEnabled(), juce::dontSendNotification);
@@ -250,7 +302,7 @@ private:
     IconButton back_ { "Back", icons::Kind::back }, power_ { "Bypass", icons::Kind::power, true },
                prev_ { "Previous preset", icons::Kind::left }, next_ { "Next preset", icons::Kind::right },
                maximize_ { "Maximize", icons::Kind::expand };
-    juce::TextButton program_;
+    juce::TextButton program_, sidechain_;
 };
 
 } // namespace pd
