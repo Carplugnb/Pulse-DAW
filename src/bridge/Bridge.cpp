@@ -2,6 +2,9 @@
 #include <mutex>
 #if ! JUCE_WINDOWS
  #include <unistd.h>
+ #include <fcntl.h>
+ #include <signal.h>
+ #include <sys/wait.h>
 #endif
 #include "../../bridge/NetFrames.h"
 #include "../engine/AppFolders.h"
@@ -179,6 +182,158 @@ juce::File Runtime::winePrefix() const
     return fromEnv.isNotEmpty() ? juce::File (fromEnv) : juce::File ("~/.wine");
 }
 
+
+#if ! JUCE_WINDOWS
+/** juce::ChildProcess 대신 (같은 쓰임새). 안드로이드 앱 프로세스에서는 자식이 끝나기 전에 다른 쪽이 거둬 가
+    waitpid 가 ECHILD 를 돌려준다. JUCE 는 그걸 "끝남, 코드 0" 으로 읽어서 wineboot · 검사가 시작하자마자 끝난 것처럼
+    되었다 ("wineboot exit 0 in 0 s", "플러그인을 찾지 못했어요 (코드 0)"). 여기서는 /proc/<pid> 로 살아 있는지 본다. */
+class BridgeChild
+{
+public:
+    static constexpr int wantStdOut = 1, wantStdErr = 2;
+    ~BridgeChild() { closePipe(); }
+
+    bool start (const juce::StringArray& args, int streamFlags = wantStdOut | wantStdErr)
+    {
+        if (args.isEmpty())
+            return false;
+        closePipe();
+        int fds[2] = { -1, -1 };
+        if (streamFlags != 0 && pipe (fds) != 0)
+            return false;
+        std::vector<std::string> storage;
+        for (auto& a : args)
+            storage.push_back (a.toStdString());
+        std::vector<char*> argv;
+        for (auto& a : storage)
+            argv.push_back (a.data());
+        argv.push_back (nullptr);
+
+        const auto child = fork();
+        if (child < 0)
+        {
+            if (fds[0] >= 0) { ::close (fds[0]); ::close (fds[1]); }
+            return false;
+        }
+        if (child == 0)
+        {
+            if (fds[1] >= 0)
+            {
+                if ((streamFlags & wantStdOut) != 0) dup2 (fds[1], STDOUT_FILENO); else { const int n = open ("/dev/null", O_WRONLY); dup2 (n, STDOUT_FILENO); }
+                if ((streamFlags & wantStdErr) != 0) dup2 (fds[1], STDERR_FILENO); else { const int n = open ("/dev/null", O_WRONLY); dup2 (n, STDERR_FILENO); }
+                ::close (fds[0]);
+                ::close (fds[1]);
+            }
+            execvp (argv[0], argv.data());
+            _exit (127);
+        }
+        pid_ = child;
+        exitCode_ = 0;
+        if (fds[1] >= 0)
+        {
+            ::close (fds[1]);
+            readFd_ = fds[0];
+            fcntl (readFd_, F_SETFL, fcntl (readFd_, F_GETFL) | O_NONBLOCK);
+        }
+        return true;
+    }
+
+    bool isRunning()
+    {
+        if (pid_ <= 0)
+            return false;
+        int state = 0;
+        const auto r = waitpid (pid_, &state, WNOHANG);
+        if (r == 0)
+            return true;
+        if (r == pid_)
+        {
+            exitCode_ = WIFEXITED (state) ? (juce::uint32) WEXITSTATUS (state) : 255u;
+            pid_ = 0;
+            return false;
+        }
+        // 다른 쪽이 거둬 갔다: /proc 으로 본다 (좀비 'Z' 는 끝난 것)
+        const auto stat = juce::File ("/proc/" + juce::String (pid_) + "/stat").loadFileAsString();
+        const auto alive = stat.isNotEmpty() && stat.fromLastOccurrenceOf (")", false, false).trimStart()[0] != 'Z';
+        if (! alive)
+            pid_ = 0;
+        return alive;
+    }
+
+    bool waitForProcessToFinish (int timeoutMs)
+    {
+        const auto until = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
+        while (isRunning())
+        {
+            drainInto (pending_);
+            if (timeoutMs >= 0 && juce::Time::getMillisecondCounter() > until)
+                return false;
+            juce::Thread::sleep (20);
+        }
+        return true;
+    }
+
+    bool kill()
+    {
+        if (pid_ > 0)
+            ::kill (pid_, SIGKILL);
+        return true;
+    }
+
+    juce::uint32 getExitCode() const { return exitCode_; }
+
+    /** 막히지 않는다: 지금 있는 만큼 (앞서 모아 둔 것 먼저) */
+    int readProcessOutput (void* dest, int numBytes)
+    {
+        drainInto (pending_);
+        const auto n = juce::jmin ((int) pending_.getSize(), numBytes);
+        if (n > 0)
+        {
+            std::memcpy (dest, pending_.getData(), (size_t) n);
+            pending_.removeSection (0, (size_t) n);
+        }
+        return n;
+    }
+
+    juce::String readAllProcessOutput()
+    {
+        waitForProcessToFinish (-1);
+        drainInto (pending_);
+        auto text = juce::String::fromUTF8 (static_cast<const char*> (pending_.getData()), (int) pending_.getSize());
+        pending_.reset();
+        return text;
+    }
+
+private:
+    void drainInto (juce::MemoryBlock& into)
+    {
+        if (readFd_ < 0)
+            return;
+        char buffer[4096];
+        for (;;)
+        {
+            const auto n = ::read (readFd_, buffer, sizeof (buffer));
+            if (n <= 0)
+                break;
+            into.append (buffer, (size_t) n);
+        }
+    }
+    void closePipe()
+    {
+        if (readFd_ >= 0)
+            ::close (readFd_);
+        readFd_ = -1;
+    }
+
+    pid_t pid_ = 0;
+    int readFd_ = -1;
+    juce::uint32 exitCode_ = 0;
+    juce::MemoryBlock pending_;
+};
+#else
+using BridgeChild = juce::ChildProcess;
+#endif
+
 /** 뒤에서 오래 도는 일(접두 만들기 · 검사)은 낮은 우선순위로: Box64 가 큰 코어를 다 차지해 화면과 소리가 끊겼다 */
 static juce::StringArray niced (juce::StringArray cmd, const Runtime& r)
 {
@@ -229,9 +384,9 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
         return true;
 
     r.winePrefix().createDirectory();
-    juce::ChildProcess child;
+    BridgeChild child;
     const auto cmd = niced (r.programCommand ({ "wineboot", "-i" }), r);
-    if (! child.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+    if (! child.start (cmd, BridgeChild::wantStdOut | BridgeChild::wantStdErr))
     {
         log = "wineboot did not start";
         return false;
@@ -808,7 +963,7 @@ static juce::Array<juce::PluginDescription> scanOne (const Runtime& r, const juc
 {
     const auto out = juce::File::getSpecialLocation (juce::File::tempDirectory)
                          .getNonexistentChildFile ("pocketdaw-scan", ".xml");
-    juce::ChildProcess child;
+    BridgeChild child;
     if (! child.start (niced (r.command ({ "--scan", r.toHostPath (plugin), "--out", r.toHostPath (out) }), r), 0))
     {
         error = u8 ("브리지를 실행하지 못했어요");
@@ -1196,7 +1351,7 @@ private:
         pending_.clear();
     }
 
-    juce::ChildProcess child_;
+    BridgeChild child_;
     bool remote_ = false;
     std::unique_ptr<AudioLink> audio_;
     Server server_ { *this };
