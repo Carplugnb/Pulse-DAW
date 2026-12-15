@@ -173,6 +173,23 @@ void DeviceScenario::buildWine()
             niceVersion.addArray ({ "/system/bin/nice", "-n", "10", r->launcher[0], "--version" });
             auto wineVersion = envOnly;
             wineVersion.addArray ({ r->launcher[0], r->launcher.size() > 1 ? r->launcher[1] : juce::String(), "--version" });
+            // 셸로 감싸서 신호로 죽었는지(128+신호) 보이게
+            const auto root = r->launcher[0].upToLastOccurrenceOf ("/box64/", false, false);
+            const auto envText = envOnly.joinIntoString (" ", 1).replace (";", "\\;");
+            const auto ld = root + "/aarch64-libs/ld-linux-aarch64.so.1";
+            auto shProbe = [] (const juce::String& line) { return juce::StringArray { "/system/bin/sh", "-c", line + " 2>&1; echo rc=$?" }; };
+            for (const auto& probe : { shProbe (ld.quoted() + " --version | head -1"),
+                                       shProbe (ld.quoted() + " --list " + r->launcher[0].quoted()),
+                                       shProbe ("/system/bin/env " + envText + " " + r->launcher[0].quoted() + " --version"),
+                                       shProbe ("/system/bin/env " + envText + " GLIBC_TUNABLES=glibc.pthread.rseq=0 " + r->launcher[0].quoted() + " --version"),
+                                       shProbe ("/system/bin/env " + envText + " BOX64_LOG=2 BOX64_NOBANNER=0 " + r->launcher[0].quoted() + " " + r->launcher[1].quoted() + " --version | tail -20"),
+                                       shProbe ("cat /proc/self/status | grep -i seccomp; getprop ro.build.version.sdk") })
+            {
+                juce::ChildProcess c;
+                if (c.start (probe, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+                    log ("probe2 " + probe[2].fromLastOccurrenceOf ("Runtimes/wine", false, false).substring (0, 60) + ": "
+                         + c.readAllProcessOutput().trim().replace ("\n", " | ").substring (0, 900));
+            }
             for (const auto& probe : { version, niceVersion, wineVersion,
                                        juce::StringArray { r->launcher[0], "--version" },
                                        juce::StringArray { "/system/bin/sh", "-c", "id; ls -l " + r->launcher[0].quoted() + "; uname -a" } })
