@@ -9,6 +9,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 #include "AppFolders.h"
 #include "TempoDetect.h"
+#include "PitchDetect.h"
 
 namespace pd
 {
@@ -345,6 +346,16 @@ public:
     /** 짐작한 빠르기를 쓴다. setProject: 프로젝트 템포를 그 값으로 (리전은 원래 빠르기 그대로 들린다).
         아니면 리전이 프로젝트 템포를 따라가게 (원래 bpm 이라고 알려 주고 늘이고 줄인다). 되돌리기 한 번. */
     void applyClipTempo (te::AudioClipBase&, double bpm, bool setProject);
+
+    //==============================================================================
+    // 음높이 편집 (단선율 오디오): 음을 찾아 하나씩 위아래로 옮기거나 가장 가까운 반음에 맞춘다.
+    // 원본은 두고 고친 소리를 새 파일로 써서 리전이 그 파일을 쓰게 한다 (되돌리기 한 번에 원래 파일로).
+    /** 리전 파일의 음들 (파일 안의 초). 한 번 재면 파일마다 기억한다. */
+    std::vector<pitch::Note> pitchNotes (te::AudioClipBase&);
+    /** 음마다 옮길 반음 (소수 = 센트). 0 은 건너뛴다. 성공하면 true. */
+    bool shiftPitchNotes (te::AudioClipBase&, const std::vector<std::pair<pitch::Note, float>>& shifts);
+    /** 모든 음을 가장 가까운 반음으로 (strength 1 = 딱 맞게, 0.5 = 반만). 고친 음 수. */
+    int correctPitch (te::AudioClipBase&, float strength = 1.0f);
     /** 그 자리에서 오디오로 (Bounce in Place): 리전 하나를 그 트랙의 악기·이펙트·볼륨을 거쳐 오디오로 렌더해,
         바로 아래 새 오디오 트랙의 같은 자리에 놓고 원래 리전은 음소거한다. 실패하면 nullptr 과 lastImportError(). */
     te::WaveAudioClip* bounceInPlace (te::Clip&);
@@ -1062,6 +1073,7 @@ private:
     std::map<std::pair<int, int>, std::vector<te::AutomatableParameter::Ptr>> mappingCache_;
     bool mappingCacheDirty_ = true;
     std::map<juce::String, std::vector<double>> transientCache_;
+    std::map<juce::String, std::vector<pitch::Note>> pitchCache_;
     te::EditItemID lastRegionParamsClip_, lastTrackParamsTrack_;
     double lastRegionParamsMs_ = 0.0, lastTrackParamsMs_ = 0.0;
     struct ExpressionPoint { double beat = 0.0; float value = 0.0f; };

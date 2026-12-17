@@ -4381,6 +4381,70 @@ inline int runUiTest (const juce::File& outDir)
         }
     }
 
+    // 음높이 편집: 노래한 줄 (A3 · C4+30센트 · E4) → 음높이 단추 → 음 막대 셋 → 가운데 막대를 끌어 2 반음 위로 → 되돌리기 → 반음에 맞추기
+    {
+        const auto wav = folder.getChildFile ("ui-voice.wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (1, (int) (44100 * 2.2));
+            b.clear();
+            for (auto [start, length, midi] : { std::tuple<double, double, double> { 0.2, 0.5, 57.0 }, { 0.75, 0.5, 60.3 }, { 1.3, 0.6, 64.0 } })
+            {
+                double phase = 0.0;
+                const auto f0 = 440.0 * std::pow (2.0, (midi - 69.0) / 12.0);
+                for (int i = 0; i < (int) (length * 44100); ++i)
+                {
+                    const auto t = i / 44100.0;
+                    phase += juce::MathConstants<double>::twoPi * f0 / 44100.0;
+                    const auto env = juce::jmin (1.0, t / 0.02) * juce::jmin (1.0, (length - t) / 0.03);
+                    b.setSample (0, (int) (start * 44100) + i, (float) (env * 0.3 * (std::sin (phase) + 0.5 * std::sin (2 * phase))));
+                }
+            }
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::FileInputStream in (wav);
+        auto* clip = session.importAudio (in, "ui-voice.wav", 0.0, nullptr);
+        if (check (clip != nullptr, "(a sung line)"))
+        {
+            session.setClipFollowsTempo (*clip, false);
+            session.select (dynamic_cast<te::AudioTrack*> (clip->getTrack()), clip);
+            main->showPanel (MainComponent::Panel::editor);
+            pump (300);
+            auto& ae = main->editorPanel().audioEditor();
+            ae.pitchButton().triggerClick();
+            for (int i = 0; i < 100 && ! ae.notesReady(); ++i)
+                pump (50);
+            check (ae.pitchMode() && ae.notesReady() && ae.numNotes() == 3, "the pitch button shows the three sung notes as bars (" + juce::String (ae.numNotes()) + ")");
+            snapshot ("audio-editor-pitch");
+            if (ae.numNotes() == 3)
+            {
+                const auto original = clip->getAudioFile().getFile();
+                const auto from = ae.noteBounds (1).getCentre();
+                const auto to = from.translated (0.0f, -ae.pixelsPerSemitone() * 1.8f);
+                dragPath (ae.pointer(), from, to, K::touch);
+                pump (100);
+                check (clip->getAudioFile().getFile() != original && std::abs (ae.note (1).midi - 62.0f) < 0.1f,
+                       "dragging the middle note up lands it right on D4 (" + juce::String (ae.note (1).midi, 2) + ")");
+                for (int i = 0; i < 100 && ! ae.notesReady(); ++i)
+                    pump (50);
+                snapshot ("audio-editor-pitch-moved");
+                main->perform (Action::undo);
+                pump (100);
+                check (clip->getAudioFile().getFile() == original, "one undo puts the recording back");
+                ae.correctButton().triggerClick();
+                for (int i = 0; i < 100 && ! ae.notesReady(); ++i)
+                    pump (50);
+                check (ae.numNotes() == 3 && std::abs (ae.note (1).cents()) < 6.0f, "'반음에 맞추기' pulls the sharp note onto C4 (" + juce::String (ae.numNotes() == 3 ? ae.note (1).cents() : 99.0f, 0) + " cents)");
+            }
+            ae.pitchButton().triggerClick();
+            session.deleteClip (*clip);
+            pump (200);
+        }
+    }
+
     // Stem Separator: 오디오 리전을 길게 → "Stem Separator" → 시트에서 셋만 골라 나누기 → 리전 위 진행 · 아래 띠 → 끝나면 새 트랙 셋
     if (stems::findModelFile().existsAsFile())
     {

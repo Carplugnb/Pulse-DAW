@@ -1557,6 +1557,119 @@ inline void selfTestTempo (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 음높이 편집: 단선율 녹음에서 음 찾기, 음 하나 옮기기 (길이 · 앞뒤 그대로), 가장 가까운 반음에 맞추기, 되돌리기. PD_SELFTEST_ONLY=pitch */
+inline void selfTestPitch (test::Checker& check)
+{
+    constexpr double rate = 44100.0;
+    // 목소리 비슷한 소리: 배음 몇 개 + 비브라토 조금, 음 사이 50ms 쉼
+    struct Sung { double start, length; float midi; };
+    const std::vector<Sung> sung { { 0.20, 0.50, 57.0f }, { 0.75, 0.50, 60.3f }, { 1.30, 0.60, 64.0f } }; // A3, C4 + 30센트, E4
+    std::vector<float> x ((size_t) (rate * 2.2), 0.0f);
+    for (const auto& n : sung)
+    {
+        double phase = 0.0;
+        const auto f0 = 440.0 * std::pow (2.0, (n.midi - 69.0) / 12.0);
+        const auto from = (int) (n.start * rate), count = (int) (n.length * rate);
+        for (int i = 0; i < count; ++i)
+        {
+            const auto t = i / rate;
+            const auto vib = 1.0 + 0.003 * std::sin (juce::MathConstants<double>::twoPi * 5.5 * t);
+            phase += juce::MathConstants<double>::twoPi * f0 * vib / rate;
+            const auto env = juce::jmin (1.0, t / 0.02) * juce::jmin (1.0, (n.length - t) / 0.03);
+            x[(size_t) (from + i)] = (float) (env * 0.3 * (std::sin (phase) + 0.5 * std::sin (2 * phase) + 0.25 * std::sin (3 * phase)));
+        }
+    }
+    const auto found = pitch::detectNotes (x.data(), (int) x.size(), rate);
+    {
+        juce::StringArray text;
+        bool ok = found.size() == sung.size();
+        for (size_t i = 0; i < found.size(); ++i)
+        {
+            text.add (pitch::noteName (found[i].nearest()) + juce::String (found[i].cents() >= 0 ? "+" : "") + juce::String (juce::roundToInt (found[i].cents())));
+            if (i < sung.size())
+                ok = ok && std::abs (found[i].midi - sung[i].midi) < 0.15f && std::abs (found[i].start - sung[i].start) < 0.05
+                     && std::abs (found[i].end - (sung[i].start + sung[i].length)) < 0.06;
+        }
+        check (ok, "the notes of a sung line are found with their pitch and timing (" + text.joinIntoString (" ") + ")");
+    }
+
+    const auto folder = test::freshFolder ("pitch");
+    Session session (folder, false);
+    session.newProject (false);
+    const auto wav = folder.getChildFile ("voice.wav");
+    {
+        juce::AudioBuffer<float> buffer (1, (int) x.size());
+        buffer.copyFrom (0, 0, x.data(), (int) x.size());
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (wav);
+        if (auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (1).withBitsPerSample (24)))
+            w->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+    }
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "voice.wav", 0.0);
+    check (clip != nullptr, "a sung line is imported");
+    if (clip == nullptr)
+        return;
+    const auto originalFile = clip->getAudioFile().getFile();
+    const auto notes = session.pitchNotes (*clip);
+    check (notes.size() == 3, "the region shows its three notes (" + juce::String ((int) notes.size()) + ")");
+    if (notes.size() != 3)
+        return;
+
+    const auto readBack = [&] (te::AudioClipBase& c)
+    {
+        std::vector<float> y;
+        std::unique_ptr<juce::AudioFormatReader> r (session.engine().getAudioFileFormatManager().readFormatManager.createReaderFor (c.getAudioFile().getFile()));
+        if (r == nullptr)
+            return y;
+        juce::AudioBuffer<float> b (1, (int) r->lengthInSamples);
+        r->read (&b, 0, b.getNumSamples(), 0, true, false);
+        y.assign (b.getReadPointer (0), b.getReadPointer (0) + b.getNumSamples());
+        return y;
+    };
+    const auto freqAt = [&] (const std::vector<float>& y, double t)
+    {
+        const auto from = (int) (t * rate);
+        return from + 4096 < (int) y.size() ? pitch::frequencyOf (y.data() + from, 4096, rate) : 0.0f;
+    };
+
+    // 가운데 음 (C4+30) 을 2 반음 올린다 → D4+30 (약 298 Hz), 앞뒤 음은 그대로
+    check (session.shiftPitchNotes (*clip, { { notes[1], 2.0f } }), "moving the middle note up two semitones works");
+    const auto y = readBack (*clip);
+    const auto expected = 440.0 * std::pow (2.0, (62.3 - 69.0) / 12.0);
+    const auto f0 = freqAt (y, 0.35), f1 = freqAt (y, 0.95), f2 = freqAt (y, 1.55);
+    check (clip->getAudioFile().getFile() != originalFile && std::abs (f1 - expected) < expected * 0.01
+               && std::abs (f0 - 220.0f) < 2.5f && std::abs (f2 - 329.6f) < 3.5f,
+           "only that note moves (" + juce::String (f0, 1) + " · " + juce::String (f1, 1) + " (want " + juce::String (expected, 1) + ") · " + juce::String (f2, 1) + " Hz)");
+    {
+        // 길이 그대로, 다른 음 자리의 소리는 원래와 같다 (구간 밖은 손대지 않는다)
+        double diff = 0.0;
+        for (int i = (int) (0.25 * rate); i < (int) (0.65 * rate); ++i)
+            diff = juce::jmax (diff, (double) std::abs (y[(size_t) i] - x[(size_t) i]));
+        check (y.size() == x.size() && diff < 0.002, "the length and the other notes stay exactly as they were (max diff " + juce::String (diff, 4) + ")");
+        // 이음매에 튀는 소리가 없다 (이웃 샘플 차가 원래 소리 최대치보다 많이 크지 않다)
+        double jump = 0.0, jumpOrig = 0.0;
+        for (size_t i = 1; i < y.size(); ++i)
+        {
+            jump = juce::jmax (jump, (double) std::abs (y[i] - y[i - 1]));
+            jumpOrig = juce::jmax (jumpOrig, (double) std::abs (x[i] - x[i - 1]));
+        }
+        check (jump < jumpOrig * 2.0 + 0.01, "no clicks where the moved note joins (" + juce::String (jump, 3) + " vs " + juce::String (jumpOrig, 3) + ")");
+    }
+    session.undo();
+    check (clip->getAudioFile().getFile() == originalFile, "one undo brings the original recording back");
+
+    // 가장 가까운 반음에 맞추기: C4+30 → C4
+    const auto fixedCount = session.correctPitch (*clip, 1.0f);
+    const auto after = session.pitchNotes (*clip);
+    juce::String cents;
+    for (auto& n : after)
+        cents << juce::roundToInt (n.cents()) << " ";
+    check (fixedCount >= 1 && after.size() == 3 && std::abs (after[1].cents()) < 6.0f,
+           "correcting pitch pulls the sharp note onto C4 (" + juce::String (fixedCount) + " fixed, cents " + cents.trim() + ")");
+    folder.deleteRecursively();
+}
+
 /** 리전·노트 편집 묶음: 빈틈 없애기 · 음높이별로 나누기 · 노트 반복 · 스케일에 맞추기. PD_SELFTEST_ONLY=edits */
 inline void selfTestEdits (test::Checker& check)
 {
@@ -2283,9 +2396,16 @@ inline int runSelfTest()
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "pitch")
+    {
+        selfTestPitch (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "tempo")
     {
         selfTestTempo (check);
+    selfTestPitch (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
