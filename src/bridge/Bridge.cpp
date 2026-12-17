@@ -1247,7 +1247,23 @@ public:
             return {};
         }
 
-        if (! p->child_.start (r.command ({ "--connect", juce::String (p->server_.getBoundPort()) }), 0))
+        auto cmd = r.command ({ "--connect", juce::String (p->server_.getBoundPort()) });
+       #if ! JUCE_WINDOWS
+        // 들여다보기: 브리지 출력을 파일로 남긴다
+        if (const auto dbg = wineDebugFolder(); dbg != juce::File())
+        {
+            const auto log = dbg.getChildFile ("bridge-" + juce::Time::getCurrentTime().formatted ("%H%M%S") + ".txt");
+           #if JUCE_ANDROID
+            const juce::String shell ("/system/bin/sh");
+           #else
+            const juce::String shell ("/bin/sh");
+           #endif
+            juce::StringArray wrapped { shell, "-c", "exec \"$0\" \"$@\" > '" + log.getFullPathName() + "' 2>&1" };
+            wrapped.addArray (cmd);
+            cmd = wrapped;
+        }
+       #endif
+        if (! p->child_.start (cmd, 0))
         {
             error = u8 ("브리지를 실행하지 못했어요");
             return {};
