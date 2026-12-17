@@ -48,6 +48,8 @@ public:
         pitch_.onClick = [this]
         {
             pitchMode_ = ! pitchMode_;
+            if (pitchMode_)
+                takeMode_ = false;
             haptics::tick();
             if (pitchMode_)
                 requestNotes();
@@ -70,6 +72,20 @@ public:
             }
         };
         addAndMakeVisible (correct_);
+        // 테이크: 루프 녹음의 바퀴들을 줄로 보고, 줄을 손가락으로 쓸어 그 구간에 그 테이크를 고른다 (컴핑)
+        takes_.setTooltip (ui::u8 ("테이크: 줄을 쓸어 그 구간에 그 테이크를 골라요"));
+        takes_.onClick = [this]
+        {
+            takeMode_ = ! takeMode_;
+            if (takeMode_)
+                pitchMode_ = false;
+            zoom_ = 1.0;
+            scroll_ = 0.0;
+            haptics::tick();
+            refreshButtons();
+            repaint();
+        };
+        addChildComponent (takes_);
         startTimerHz (20);
     }
 
@@ -87,8 +103,38 @@ public:
 
     // ---- 배치 (시험에서도 쓴다): 리전 안의 박 ↔ x ----
     juce::Rectangle<float> waveArea() const { return getLocalBounds().toFloat().withTrimmedTop (barH + rulerH).reduced (8.0f, 6.0f); }
-    double startBeat() const { auto* c = clip(); return c != nullptr ? session_.clipStartBeat (*c) : 0.0; }
-    double lengthBeats() const { auto* c = clip(); return c != nullptr ? juce::jmax (0.25, session_.clipLengthBeats (*c)) : 1.0; }
+    double startBeat() const
+    {
+        auto* c = clip();
+        if (c == nullptr)
+            return 0.0;
+        if (takeMode_)
+            if (const auto g = group(); ! g.empty())
+                return session_.clipStartBeat (*g.front());
+        return session_.clipStartBeat (*c);
+    }
+    double lengthBeats() const
+    {
+        auto* c = clip();
+        if (c == nullptr)
+            return 1.0;
+        if (takeMode_)
+            if (const auto g = group(); ! g.empty())
+                return juce::jmax (0.25, session_.clipStartBeat (*g.back()) + session_.clipLengthBeats (*g.back()) - session_.clipStartBeat (*g.front()));
+        return juce::jmax (0.25, session_.clipLengthBeats (*c));
+    }
+    /** 테이크 고르기: 같은 녹음의 조각들. */
+    std::vector<te::AudioClipBase*> group() const { auto* c = clip(); return c != nullptr ? session_.takeGroup (*c) : std::vector<te::AudioClipBase*>(); }
+    int takeCount() const { auto* c = clip(); return c != nullptr ? session_.clipTakeCount (*c) : 0; }
+    juce::Rectangle<float> laneBounds (int take) const
+    {
+        const auto a = waveArea();
+        const auto n = juce::jmax (1, takeCount());
+        const auto h = a.getHeight() / (float) n;
+        return { a.getX(), a.getY() + h * (float) take, a.getWidth(), h };
+    }
+    bool takeMode() const { return takeMode_; }
+    juce::TextButton& takesButton() { return takes_; }
     float beatToX (double beat) const
     {
         const auto a = waveArea();
@@ -164,6 +210,8 @@ public:
         bar.removeFromLeft (6);
         pitch_.setBounds (bar.removeFromLeft (76));
         bar.removeFromLeft (6);
+        takes_.setBounds (bar.removeFromLeft (76));
+        bar.removeFromLeft (6);
         // 모드에 맞는 보조 단추 하나 (TimeBend: 마커 지우기, 음높이: 음 맞추기)
         reset_.setBounds (bar.removeFromLeft (120));
         correct_.setBounds (reset_.getBounds());
@@ -229,7 +277,9 @@ public:
             g.fillRoundedRectangle (area, 6.0f);
             const auto colour = session_.clipColour (*c).isTransparent() ? theme::blue : session_.clipColour (*c);
             g.setColour (colour.withAlpha (0.85f));
-            if (thumb != nullptr && thumb->getTotalLength() > 0.0)
+            if (takeMode_ && takeCount() >= 2 && thumb != nullptr)
+                paintTakes (g, *c, *thumb, area, colour);
+            else if (thumb != nullptr && thumb->getTotalLength() > 0.0)
             {
                 const auto mid = area.getCentreY(), half = area.getHeight() * 0.46f;
                 for (float x = area.getX(); x < area.getRight(); x += 1.0f)
@@ -243,7 +293,7 @@ public:
                 }
             }
             // 트랜지언트: 아래쪽 짧은 눈금 (Flex 가 켜져 있으면 진하게)
-            g.setColour (theme::text.withAlpha (flexOn ? 0.55f : 0.25f));
+            g.setColour (theme::text.withAlpha (takeMode_ ? 0.0f : flexOn ? 0.55f : 0.25f));
             for (auto t : session_.transientSeconds (*c))
             {
                 const auto x = secondsToX (session_.flexWarpAt (*c, t));
@@ -274,7 +324,7 @@ public:
             g.setColour (theme::playhead);
             g.fillRect (px - 0.5f, barH, 1.0f, (float) getHeight() - barH);
         }
-        if (! flexOn && ! pitchMode_)
+        if (! flexOn && ! pitchMode_ && ! takeMode_)
         {
             g.setColour (theme::textDim);
             g.setFont (theme::small (12.0f));
@@ -343,6 +393,105 @@ private:
     }
 
     juce::File currentFile() const { auto* c = clip(); return c != nullptr ? c->getAudioFile().getFile() : juce::File(); }
+
+    void paintTakes (juce::Graphics& g, te::AudioClipBase& c, juce::AudioThumbnail& thumb, juce::Rectangle<float> area, juce::Colour colour)
+    {
+        const auto pieces = group();
+        if (pieces.empty())
+            return;
+        auto& first = *pieces.front();
+        const auto n = takeCount();
+        for (int k = 0; k < n; ++k)
+        {
+            const auto lane = laneBounds (k);
+            g.setColour (k % 2 == 0 ? theme::surface : theme::surface.brighter (0.04f));
+            g.fillRect (lane);
+            // 이 테이크가 골라진 구간 (밝게)
+            for (auto* p : pieces)
+                if (session_.clipTake (*p) == k)
+                {
+                    const auto x0 = beatToX (session_.clipStartBeat (*p)), x1 = beatToX (session_.clipStartBeat (*p) + session_.clipLengthBeats (*p));
+                    g.setColour (colour.withAlpha (0.28f));
+                    g.fillRect (juce::Rectangle<float> (x0, lane.getY(), x1 - x0, lane.getHeight()));
+                }
+            // 파형: 화면 세로줄마다 그 테이크의 파일 시각
+            const auto mid = lane.getCentreY(), half = lane.getHeight() * 0.42f;
+            for (float x = area.getX(); x < area.getRight(); x += 1.0f)
+            {
+                const auto b0 = xToBeat (x), b1 = xToBeat (x + 1.0f);
+                const auto s0 = session_.takeSourceSeconds (first, k, b0), s1 = session_.takeSourceSeconds (first, k, b1);
+                if (s1 <= 0.0 || s0 >= thumb.getTotalLength())
+                    continue;
+                bool chosen = false;
+                for (auto* p : pieces)
+                    if (session_.clipTake (*p) == k && b0 >= session_.clipStartBeat (*p) && b0 < session_.clipStartBeat (*p) + session_.clipLengthBeats (*p))
+                        chosen = true;
+                float lo = 0.0f, hi = 0.0f;
+                thumb.getApproximateMinMax (juce::jmax (0.0, s0), juce::jmax (s0 + 1.0e-4, s1), 0, lo, hi);
+                g.setColour (chosen ? colour : theme::textDim.withAlpha (0.55f));
+                g.fillRect (x, mid - hi * half, 1.0f, juce::jmax (1.0f, (hi - lo) * half));
+            }
+            g.setColour (theme::text);
+            g.setFont (theme::small (11.0f, true));
+            g.drawText (ui::u8 ("테이크 ") + juce::String (k + 1), lane.reduced (6.0f, 2.0f), juce::Justification::topLeft, false);
+            g.setColour (theme::separator);
+            g.fillRect (lane.getX(), lane.getBottom() - 1.0f, lane.getWidth(), 1.0f);
+        }
+        // 쓸고 있는 구간
+        if (sweepLane_ >= 0)
+        {
+            const auto lane = laneBounds (sweepLane_);
+            const auto x0 = juce::jmin (sweepFrom_, sweepTo_), x1 = juce::jmax (sweepFrom_, sweepTo_);
+            g.setColour (theme::text.withAlpha (0.25f));
+            g.fillRect (juce::Rectangle<float> (x0, lane.getY(), juce::jmax (2.0f, x1 - x0), lane.getHeight()));
+            g.setColour (theme::text);
+            g.drawRect (juce::Rectangle<float> (x0, lane.getY(), juce::jmax (2.0f, x1 - x0), lane.getHeight()), 1.5f);
+        }
+        juce::ignoreUnused (c);
+    }
+
+    int laneAt (juce::Point<float> p) const
+    {
+        for (int k = 0; k < takeCount(); ++k)
+            if (laneBounds (k).contains (p))
+                return k;
+        return -1;
+    }
+
+    /** 쓸어 고른 구간 (박, 1/16 박자에 붙인다). */
+    void applySweep (int lane, float xa, float xb, bool tapped)
+    {
+        auto* c = clip();
+        if (c == nullptr || lane < 0)
+            return;
+        double from = xToBeat (juce::jmin (xa, xb)), to = xToBeat (juce::jmax (xa, xb));
+        if (tapped)
+        {
+            // 톡 = 그 조각 전체를 그 테이크로
+            for (auto* p : group())
+                if (from >= session_.clipStartBeat (*p) && from < session_.clipStartBeat (*p) + session_.clipLengthBeats (*p))
+                {
+                    from = session_.clipStartBeat (*p);
+                    to = from + session_.clipLengthBeats (*p);
+                }
+        }
+        else
+        {
+            from = std::round (from * 4.0) / 4.0;
+            to = std::round (to * 4.0) / 4.0;
+        }
+        from = juce::jmax (from, startBeat());
+        to = juce::jmin (to, startBeat() + lengthBeats());
+        if (to - from < 0.05)
+            return;
+        auto* track = dynamic_cast<te::AudioTrack*> (c->getTrack());
+        session_.compTake (*c, from, to, lane);
+        // 고른 자리의 조각을 고른 채로 (합쳐지며 원래 조각이 없어졌을 수 있다)
+        for (auto* p : session_.takeGroup (*c))
+            if (from >= session_.clipStartBeat (*p) - 1.0e-4 && from < session_.clipStartBeat (*p) + session_.clipLengthBeats (*p))
+                session_.select (track, p);
+        haptics::tick();
+    }
 
     /** 음 찾기는 뒤에서 (수십 초 녹음이면 1초 넘게 걸린다). 끝나면 그린다. */
     void requestNotes()
@@ -502,6 +651,12 @@ private:
                 dragNote_ = noteAt (ev.pos, ev.kind);
             return;
         }
+        if (takeMode_ && takeCount() >= 2)
+        {
+            sweepLane_ = laneAt (ev.pos);
+            sweepFrom_ = sweepTo_ = ev.pos.x;
+            return;
+        }
         dragMarker_ = markerAt (ev.pos, ev.kind);
         pendingTransient_ = dragMarker_ < 0 && session_.clipFlexOn (*c) ? transientNear (ev.pos.x, ev.kind == PointerKind::touch ? 16.0f : 8.0f) : -1.0;
     }
@@ -513,6 +668,12 @@ private:
         auto* c = clip();
         if (c == nullptr || ! moved_)
             return;
+        if (takeMode_ && sweepLane_ >= 0)
+        {
+            sweepTo_ = juce::jlimit (waveArea().getX(), waveArea().getRight(), ev.pos.x);
+            repaint();
+            return;
+        }
         if (pitchMode_ && dragNote_ >= 0)
         {
             // 위아래로: 반음 단위로 붙는다 (끝 높이가 딱 반음이 되게)
@@ -561,6 +722,15 @@ private:
 
     void pointerUp (const PointerEvent& ev) override
     {
+        if (takeMode_)
+        {
+            const auto lane = sweepLane_;
+            sweepLane_ = -1;
+            if (lane >= 0)
+                applySweep (lane, sweepFrom_, moved_ ? sweepTo_ : sweepFrom_, ! moved_);
+            repaint();
+            return;
+        }
         if (pitchMode_)
         {
             const auto note = dragNote_;
@@ -589,6 +759,7 @@ private:
 
     void pointerCancel() override
     {
+        sweepLane_ = -1;
         dragNote_ = -1;
         dragShift_ = 0.0f;
         dragMarker_ = -1;
@@ -660,11 +831,17 @@ private:
         reset_.setEnabled (c != nullptr && on && session_.flexMarkers (*c).size() > 2);
         ui::style (pitch_, pitchMode_ ? ui::Variant::primary : ui::Variant::secondary);
         pitch_.setEnabled (c != nullptr);
-        reset_.setVisible (! pitchMode_);
+        reset_.setVisible (! pitchMode_ && ! takeMode_);
         correct_.setVisible (pitchMode_);
         correct_.setEnabled (c != nullptr && notesReady() && ! notes_.empty());
         if (pitchMode_ && c != nullptr && currentFile() != notesFile_)
             requestNotes();
+        const auto hasTakes = c != nullptr && session_.clipTakeCount (*c) >= 2;
+        takes_.setVisible (hasTakes);
+        if (! hasTakes)
+            takeMode_ = false;
+        ui::style (takes_, takeMode_ ? ui::Variant::primary : ui::Variant::secondary);
+        flex_.setEnabled (c != nullptr && ! pitchMode_ && ! takeMode_);
     }
 
     void selectionChanged() override
@@ -716,7 +893,10 @@ private:
     juce::File thumbFile_;
     juce::TextButton flex_ { "TimeBend" }, reset_ { ui::u8 ("마커 지우기") }, fit_ { ui::u8 ("전체 보기") },
         pitch_ { ui::u8 ("음높이") }, correct_ { ui::u8 ("반음에 맞추기") };
-    bool pitchMode_ = false, notesPending_ = false;
+    juce::TextButton takes_ { ui::u8 ("테이크") };
+    bool pitchMode_ = false, notesPending_ = false, takeMode_ = false;
+    int sweepLane_ = -1;
+    float sweepFrom_ = 0.0f, sweepTo_ = 0.0f;
     std::vector<pitch::Note> notes_;
     juce::File notesFile_, pendingFile_;
     float lowMidi_ = 48.0f, highMidi_ = 72.0f, dragShift_ = 0.0f;

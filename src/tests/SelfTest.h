@@ -1670,6 +1670,78 @@ inline void selfTestPitch (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 테이크 쓸어 고르기 (컴핑): 구간을 다른 테이크로, 이어지는 같은 테이크는 다시 하나로, 들리는 소리, 되돌리기. PD_SELFTEST_ONLY=comp */
+inline void selfTestComp (test::Checker& check)
+{
+    constexpr double rate = 44100.0;
+    const auto folder = test::freshFolder ("comp");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    // 테이크 셋 (2초씩, 4박): 220 · 330 · 440 Hz
+    const float freqs[] = { 220.0f, 330.0f, 440.0f };
+    const auto wav = folder.getChildFile ("takes.wav");
+    {
+        juce::AudioBuffer<float> b (1, (int) (rate * 6.0));
+        for (int k = 0; k < 3; ++k)
+            for (int i = 0; i < (int) (rate * 2.0); ++i)
+                b.setSample (0, k * (int) (rate * 2.0) + i, 0.4f * std::sin (juce::MathConstants<float>::twoPi * freqs[k] * (float) i / (float) rate));
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (wav);
+        if (auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (1).withBitsPerSample (24)))
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "takes.wav", 0.0);
+    if (! check (clip != nullptr, "(a recording with three takes)"))
+        return;
+    session.setClipFollowsTempo (*clip, false);
+    // 루프 녹음이 남기는 것과 같게: 마지막 테이크를 들려준다
+    clip->state.setProperty ("pdTakeBase", 0.0, nullptr);
+    clip->state.setProperty ("pdTakeLen", 2.0, nullptr);
+    clip->state.setProperty ("pdTakeCount", 3, nullptr);
+    clip->state.setProperty ("pdTake", 2, nullptr);
+    clip->setPosition ({ { te::TimePosition(), te::TimePosition::fromSeconds (2.0) }, te::TimeDuration::fromSeconds (4.0) });
+    session.undoManager().clearUndoHistory();
+
+    const auto takesNow = [&]
+    {
+        juce::StringArray t;
+        for (auto* p : session.takeGroup (*clip))
+            t.add (juce::String (session.clipStartBeat (*p), 1) + ":" + juce::String (session.clipTake (*p) + 1));
+        return t.joinIntoString (" ");
+    };
+    const auto heard = [&] (double seconds)
+    {
+        auto group = session.takeGroup (*clip);
+        std::vector<te::Clip*> clips (group.begin(), group.end());
+        const auto file = session.renderClipsToTempFile (clips, 0.0, 4.0, false, 0.0);
+        std::unique_ptr<juce::AudioFormatReader> r (session.engine().getAudioFileFormatManager().readFormatManager.createReaderFor (file));
+        float f = 0.0f;
+        if (r != nullptr)
+        {
+            juce::AudioBuffer<float> b ((int) r->numChannels, 4096);
+            r->read (&b, 0, 4096, (juce::int64) (seconds * r->sampleRate), true, true);
+            f = pitch::frequencyOf (b.getReadPointer (0), 4096, r->sampleRate);
+        }
+        file.deleteFile();
+        return f;
+    };
+
+    session.compTake (*clip, 1.0, 2.0, 0);
+    check (takesNow() == "0.0:3 1.0:1 2.0:3", "sweeping beats 2~3 on take 1 cuts the region and plays take 1 there (" + takesNow() + ")");
+    const auto a = heard (0.1), b = heard (0.6), c = heard (1.4);
+    check (std::abs (a - 440.0f) < 4.0f && std::abs (b - 220.0f) < 3.0f && std::abs (c - 440.0f) < 4.0f,
+           "you hear take 3, then take 1, then take 3 again (" + juce::String (a, 0) + " · " + juce::String (b, 0) + " · " + juce::String (c, 0) + " Hz)");
+    session.compTake (*clip, 2.0, 4.0, 1);
+    check (takesNow() == "0.0:3 1.0:1 2.0:2", "sweeping the rest on take 2 (" + takesNow() + ")");
+    session.compTake (*session.takeGroup (*clip).front(), 0.0, 4.0, 2);
+    check (takesNow() == "0.0:3", "sweeping it all on one take joins the pieces back into one region (" + takesNow() + ")");
+    session.undo();
+    check (takesNow() == "0.0:3 1.0:1 2.0:2", "one undo brings back the comp before (" + takesNow() + ")");
+    folder.deleteRecursively();
+}
+
 /** 리전·노트 편집 묶음: 빈틈 없애기 · 음높이별로 나누기 · 노트 반복 · 스케일에 맞추기. PD_SELFTEST_ONLY=edits */
 inline void selfTestEdits (test::Checker& check)
 {
@@ -2396,9 +2468,16 @@ inline int runSelfTest()
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "comp")
+    {
+        selfTestComp (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "pitch")
     {
         selfTestPitch (check);
+    selfTestComp (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }

@@ -627,6 +627,12 @@ public:
     int clipTakeCount (const te::Clip&) const;
     int clipTake (const te::Clip&) const;
     void setClipTake (te::Clip&, int take);
+    /** 같은 녹음(같은 파일 · 테이크 있음) 에서 잘라 낸 조각들 (그 트랙, 시작 순). */
+    std::vector<te::AudioClipBase*> takeGroup (te::Clip&);
+    /** 쓸어 고르기 (컴핑): fromBeat~toBeat 를 그 테이크로. 조각을 잘라 고르고, 같은 테이크로 이어지는 조각은 다시 하나로. 되돌리기 한 번. */
+    void compTake (te::Clip& anyPiece, double fromBeat, double toBeat, int take);
+    /** 그 테이크의 그 박 자리가 녹음 파일의 몇 초인지 (테이크 줄 그림에 쓴다). */
+    double takeSourceSeconds (const te::Clip& anyPiece, int take, double beat) const;
 
     /** 트랙 색. */
     void setTrackColour (te::AudioTrack&, juce::Colour);

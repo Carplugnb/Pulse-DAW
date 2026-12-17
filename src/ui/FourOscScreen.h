@@ -554,7 +554,7 @@ public:
         viewport_.setScrollBarThickness (8);
         viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
 
-        pages_ = std::make_unique<ui::Segmented> (juce::StringArray { u8 ("오실레이터"), u8 ("필터 · 엔벨로프"), u8 ("LFO · 연주"), u8 ("이펙트") });
+        pages_ = std::make_unique<ui::Segmented> (juce::StringArray { u8 ("오실레이터"), u8 ("필터 · 엔벨로프"), u8 ("모듈레이션"), u8 ("이펙트 · 연주") });
         pages_->onChange = [this] (int i) { lastPage() = i; layoutSections(); };
         pages_->setSelected (lastPage());
         addChildComponent (*pages_);
@@ -707,6 +707,37 @@ public:
             add (std::move (sec), 2);
         }
 
+        // 모드 엔벨로프 2개: 음을 누를 때마다 도는 ADSR 을 보낼 곳으로 (음높이 내려 찍기 · 필터 쓸기 같은 것)
+        for (int e = 0; e < synth.modEnvParams.size(); ++e)
+        {
+            auto* me = synth.modEnvParams[e];
+            const auto index = synth.lfoParams.size() + e; // 보낼 곳 번호: LFO 1 · 2 다음 (4OSC 의 env1 · env2)
+            auto sec = std::make_unique<Section> (u8 ("모드 엔벨로프 ") + juce::String (e + 1), 3);
+            sec->setMinWidth (250);
+            sec->add (std::make_unique<Knob> (me->modAttack.get(), u8 ("어택"), time));
+            sec->add (std::make_unique<Knob> (me->modDecay.get(), u8 ("디케이"), time));
+            sec->add (std::make_unique<Knob> (me->modSustain.get(), u8 ("서스테인"), pct));
+            sec->add (std::make_unique<Knob> (me->modRelease.get(), u8 ("릴리즈"), time));
+            auto amount = std::make_unique<Knob> (nullptr, u8 ("보내는 양"), [] (float v) { return signedPercent (v, 100.0f); }, true);
+            amount->slider().setRange (-1.0, 1.0);
+            amount->slider().setValue (0.0, juce::dontSendNotification);
+            amount->slider().setDoubleClickReturnValue (true, 0.0);
+            amount->onChange = [this, index] { applyLfoAmount (index); };
+            lfoAmounts_.push_back (&sec->add (std::move (amount)));
+            auto target = std::make_unique<juce::TextButton>();
+            ui::style (*target, ui::Variant::secondary);
+            target->onClick = [this, index] { showLfoTargets (index); };
+            sec->setFooter (target.get());
+            sec->setGraph (std::make_unique<Graph> ([this, e] (juce::Graphics& g, juce::Rectangle<float> r)
+            {
+                auto* mp = synth_->modEnvParams[e];
+                drawEnvelope (g, r, mp->modAttack->getCurrentValue(), mp->modDecay->getCurrentValue(),
+                              mp->modSustain->getCurrentValue() / 100.0f, mp->modRelease->getCurrentValue());
+            }));
+            lfoTargets_.push_back (std::move (target));
+            add (std::move (sec), 2);
+        }
+
         // 연주: 보이스 방식 · 글라이드 · 세기 감도 · 전체 음량
         {
             auto sec = std::make_unique<Section> (u8 ("연주"), 3);
@@ -738,7 +769,7 @@ public:
                 g.setFont (theme::small (10.0f));
                 g.drawText (u8 ("세기 → 소리 크기"), r, juce::Justification::topLeft);
             }));
-            add (std::move (sec), 2);
+            add (std::move (sec), 3);
         }
 
         // 이펙트: 디스토션 · 코러스 · 딜레이 · 리버브 (칸마다 켜기)
@@ -826,14 +857,38 @@ public:
         return t;
     }
 
-    /** 이 LFO 가 지금 보내는 곳 (없으면 nullptr). */
-    te::AutomatableParameter* lfoTarget (int lfo) const
+    /** 모듈레이션 소스 번호 (0 · 1 = LFO, 2 · 3 = 모드 엔벨로프) 가 지금 보내는 곳들. */
+    juce::Array<te::AutomatableParameter*> lfoTargets (int source) const
     {
-        const auto src = (te::FourOscPlugin::ModSource) (te::FourOscPlugin::lfo1 + lfo);
+        juce::Array<te::AutomatableParameter*> found;
+        const auto src = (te::FourOscPlugin::ModSource) (te::FourOscPlugin::lfo1 + source);
         for (auto& t : lfoTargetsList())
             if (synth_->getModulationDepth (src, t.param) >= -1.0f)
-                return t.param;
-        return nullptr;
+                found.add (t.param);
+        return found;
+    }
+    /** 첫 보낼 곳 (없으면 nullptr). */
+    te::AutomatableParameter* lfoTarget (int source) const { const auto all = lfoTargets (source); return all.isEmpty() ? nullptr : all.getFirst(); }
+
+    /** 보낼 곳 하나를 더하거나 뺀다 (여러 곳에 같은 양으로). */
+    void toggleLfoTarget (int source, te::AutomatableParameter* param)
+    {
+        const auto src = (te::FourOscPlugin::ModSource) (te::FourOscPlugin::lfo1 + source);
+        if (synth_->getModulationDepth (src, param) >= -1.0f)
+            synth_->clearModulation (src, param);
+        else
+        {
+            const auto amount = (float) lfoAmounts_[(size_t) source]->slider().getValue();
+            synth_->setModulationDepth (src, param, std::abs (amount) < 0.01f ? 0.5f : amount);
+        }
+        static_cast<te::Plugin*> (synth_)->flushPluginStateToValueTree();
+        session_.edit().markAsChanged();
+        syncLfoTargets();
+    }
+    juce::String sourceName (int source) const
+    {
+        const auto lfos = synth_->lfoParams.size();
+        return source < lfos ? "LFO " + juce::String (source + 1) : fourosc::u8 ("모드 엔벨로프 ") + juce::String (source - lfos + 1);
     }
 
     void setLfoTarget (int lfo, te::AutomatableParameter* param, float amount)
@@ -1088,9 +1143,9 @@ private:
 
     void applyLfoAmount (int lfo)
     {
-        auto* p = lfoTarget (lfo);
+        const auto targets = lfoTargets (lfo);
         const auto amount = (float) lfoAmounts_[(size_t) lfo]->slider().getValue();
-        if (p == nullptr)
+        if (targets.isEmpty())
         {
             // 보낼 곳 없이 양을 돌리면 밝기로 보낸다 (가장 흔한 쓰임)
             if (std::abs (amount) > 0.01f)
@@ -1098,22 +1153,19 @@ private:
             return;
         }
         const auto src = (te::FourOscPlugin::ModSource) (te::FourOscPlugin::lfo1 + lfo);
-        synth_->setModulationDepth (src, p, amount);
+        for (auto* p : targets)
+            synth_->setModulationDepth (src, p, amount);
         amountDirty_ = true;
     }
 
     void showLfoTargets (int lfo)
     {
         juce::PopupMenu m;
-        m.addSectionHeader ("LFO " + juce::String (lfo + 1) + fourosc::u8 (" 보낼 곳"));
-        auto* current = lfoTarget (lfo);
-        m.addItem (fourosc::u8 ("없음"), true, current == nullptr, [this, lfo] { setLfoTarget (lfo, nullptr, 0.0f); });
+        m.addSectionHeader (sourceName (lfo) + fourosc::u8 (" 보낼 곳 (여러 곳 고르기)"));
+        const auto current = lfoTargets (lfo);
+        m.addItem (fourosc::u8 ("없음 (모두 끊기)"), true, current.isEmpty(), [this, lfo] { setLfoTarget (lfo, nullptr, 0.0f); });
         for (auto& t : lfoTargetsList())
-            m.addItem (t.name, true, current == t.param, [this, lfo, p = t.param]
-            {
-                const auto amount = (float) lfoAmounts_[(size_t) lfo]->slider().getValue();
-                setLfoTarget (lfo, p, std::abs (amount) < 0.01f ? 0.5f : amount);
-            });
+            m.addItem (t.name, true, current.contains (t.param), [this, lfo, p = t.param] { toggleLfoTarget (lfo, p); });
         ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (lfoTargets_[(size_t) lfo].get()).withStandardItemHeight (44));
     }
 
@@ -1122,11 +1174,14 @@ private:
         const auto targets = lfoTargetsList();
         for (int i = 0; i < (int) lfoTargets_.size(); ++i)
         {
-            auto* p = lfoTarget (i);
+            const auto all = lfoTargets (i);
+            auto* p = all.isEmpty() ? nullptr : all.getFirst();
             juce::String name = fourosc::u8 ("없음");
             for (auto& t : targets)
                 if (t.param == p)
                     name = t.name;
+            if (all.size() > 1)
+                name << fourosc::u8 (" 외 ") << (all.size() - 1);
             const auto text = fourosc::u8 ("보낼 곳: ") + name;
             if (lfoTargets_[(size_t) i]->getButtonText() != text)
                 lfoTargets_[(size_t) i]->setButtonText (text);

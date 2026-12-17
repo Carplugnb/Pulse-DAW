@@ -1063,7 +1063,7 @@ inline int runUiTest (const juce::File& outDir)
             check (main->isMaximized(), "the synth screen opens big (like other plug-in screens)");
             if (screen != nullptr)
             {
-                check (screen->numSections() == 14, "the screen has 4 oscillators, filter, 2 envelopes, 2 LFOs, play and 4 effects ("
+                check (screen->numSections() == 16, "the screen has 4 oscillators, filter, 2 envelopes, 2 LFOs, 2 mod envelopes, play and 4 effects ("
                                                         + juce::String (screen->numSections()) + ")");
                 // 보이는 칸은 화면 안에, 서로 안 겹치고, 노브는 손가락 크기
                 const auto layoutOk = [&] (const juce::String& where)
@@ -1143,6 +1143,17 @@ inline int runUiTest (const juce::File& outDir)
                        "LFO 1 can be sent to the filter (" + screen->lfoTargetButton (0).getButtonText() + ")");
                 screen->lfoAmountKnob (0).slider().setValue (-0.25, juce::sendNotificationSync);
                 check (std::abs (fourOsc->getModulationDepth (te::FourOscPlugin::lfo1, fourOsc->filterFreq) + 0.25f) < 1.0e-3, "the amount knob changes how much");
+                // 한 LFO 를 여러 곳에: 펄스 폭도 더하면 두 곳에 같은 양
+                screen->toggleLfoTarget (0, fourOsc->oscParams[0]->pulseWidth.get());
+                check (screen->lfoTargets (0).size() == 2 && screen->lfoTargetButton (0).getButtonText().contains (juce::String::fromUTF8 ("외 1"))
+                           && std::abs (fourOsc->getModulationDepth (te::FourOscPlugin::lfo1, fourOsc->oscParams[0]->pulseWidth) + 0.25f) < 1.0e-3,
+                       "an LFO can go to two places at once (" + screen->lfoTargetButton (0).getButtonText() + ")");
+                // 모드 엔벨로프 1 → 음높이 (내려 찍는 킥 · 베이스)
+                screen->setLfoTarget (2, fourOsc->oscParams[0]->tune.get(), 0.6f);
+                check (std::abs (fourOsc->getModulationDepth (te::FourOscPlugin::env1, fourOsc->oscParams[0]->tune) - 0.6f) < 1.0e-3
+                           && screen->findSection (juce::String::fromUTF8 ("모드 엔벨로프 1")) != nullptr,
+                       "mod envelope 1 can bend the pitch of oscillator 1");
+                screen->setLfoTarget (2, nullptr, 0.0f);
                 layoutOk ("LFO page");
                 snapshot ("04i3-desktop-4osc-lfo");
                 screen->setLfoTarget (0, nullptr, 0.0f);
@@ -4440,6 +4451,62 @@ inline int runUiTest (const juce::File& outDir)
                 check (ae.numNotes() == 3 && std::abs (ae.note (1).cents()) < 6.0f, "'반음에 맞추기' pulls the sharp note onto C4 (" + juce::String (ae.numNotes() == 3 ? ae.note (1).cents() : 99.0f, 0) + " cents)");
             }
             ae.pitchButton().triggerClick();
+            session.deleteClip (*clip);
+            pump (200);
+        }
+    }
+
+    // 테이크 쓸어 고르기: 테이크 셋 녹음 → 편집기 '테이크' → 줄 셋 → 테이크 1 줄을 2~3박 쓸기 → 그 구간만 테이크 1
+    {
+        const auto wav = folder.getChildFile ("ui-takes.wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (1, 44100 * 6);
+            for (int k = 0; k < 3; ++k)
+                for (int i = 0; i < 88200; ++i)
+                    b.setSample (0, k * 88200 + i, (0.2f + 0.2f * (float) k) * std::sin (juce::MathConstants<float>::twoPi * (220.0f + 110.0f * (float) k) * (float) i / 44100.0f)
+                                                       * (0.6f + 0.4f * std::sin ((float) i / 2000.0f * (float) (k + 1))));
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::FileInputStream in (wav);
+        auto* clip = session.importAudio (in, "ui-takes.wav", 0.0, nullptr);
+        if (check (clip != nullptr, "(a recording with three takes)"))
+        {
+            session.setClipFollowsTempo (*clip, false);
+            const auto spb = 60.0 / session.bpm();
+            clip->state.setProperty ("pdTakeBase", 0.0, nullptr);
+            clip->state.setProperty ("pdTakeLen", 2.0, nullptr);
+            clip->state.setProperty ("pdTakeCount", 3, nullptr);
+            clip->state.setProperty ("pdTake", 2, nullptr);
+            clip->setPosition ({ { te::TimePosition(), te::TimePosition::fromSeconds (2.0) }, te::TimeDuration::fromSeconds (4.0) });
+            // 녹음이 끝나 테이크가 생기면 리전을 다시 고른다 (시험 창은 화면에 안 떠서 편집기의 0.5초 다시 보기가 돌지 않는다)
+            session.select (dynamic_cast<te::AudioTrack*> (clip->getTrack()), nullptr);
+            session.select (dynamic_cast<te::AudioTrack*> (clip->getTrack()), clip);
+            auto& ae = main->editorPanel().audioEditor();
+            main->showPanel (MainComponent::Panel::editor);
+            pump (200);
+            check (ae.takesButton().isVisible(), "a region with takes shows the takes button");
+            ae.takesButton().triggerClick();
+            pump (100);
+            snapshot ("audio-editor-takes");
+            const auto lane = ae.laneBounds (0);
+            const auto beats = 2.0 / spb;
+            const auto from = juce::Point<float> (ae.beatToX (beats * 0.25), lane.getCentreY());
+            const auto to = juce::Point<float> (ae.beatToX (beats * 0.5), lane.getCentreY());
+            dragPath (ae.pointer(), from, to, K::touch);
+            pump (100);
+            juce::StringArray takes;
+            for (auto* p : session.takeGroup (*clip))
+                takes.add (juce::String (session.clipTake (*p) + 1));
+            check (takes.joinIntoString (" ") == "3 1 3", "sweeping the take 1 lane picks take 1 for that stretch only (" + takes.joinIntoString (" ") + ")");
+            snapshot ("audio-editor-takes-comped");
+            main->perform (Action::undo);
+            pump (100);
+            check (session.takeGroup (*clip).size() == 1, "one undo puts the region back whole");
+            ae.takesButton().triggerClick();
             session.deleteClip (*clip);
             pump (200);
         }
