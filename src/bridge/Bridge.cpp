@@ -411,6 +411,38 @@ bool isPrefixReady (const Runtime& r)
     return prefix.getChildFile ("system.reg").existsAsFile() && prefix.getChildFile ("drive_c").isDirectory();
 }
 
+/** 화면 없는 기기(안드로이드)에서는 Wine 그래픽 드라이버를 null 로 둔다. 드라이버가 없으면 창을 하나도 못 만들어서
+    (JUCE 의 숨은 메시지 창 포함) 브리지가 앱의 명령을 처리하지 못하고 "플러그인을 여는 중에 브리지가 응답하지
+    않았어요"로 끝났다 (TB322FC). null 드라이버는 화면 없이 창을 만들어 준다. 한 번만 (표시 파일). */
+static void useNullGraphics (const Runtime& r, juce::String& log)
+{
+    if (! r.launcher.joinIntoString (" ").containsIgnoreCase ("box64"))
+        return;
+    const auto marker = r.winePrefix().getChildFile (".null-graphics");
+    for (int attempt = 0; attempt < 2 && ! marker.existsAsFile(); ++attempt)
+    {
+        if (attempt > 0)
+            juce::Thread::sleep (2000); // 막 끝난 wineboot 의 wineserver 가 내려가는 중이면 한 번 실패한다
+        BridgeChild child;
+        if (! child.start (niced (r.programCommand ({ "reg", "add", "HKCU\\Software\\Wine\\Drivers", "/v", "Graphics", "/d", "null", "/f" }), r),
+                           BridgeChild::wantStdOut | BridgeChild::wantStdErr))
+            return;
+        if (! child.waitForProcessToFinish (180 * 1000))
+        {
+            child.kill();
+            log << "\nreg add Graphics=null timed out";
+            return;
+        }
+        juce::StringArray lines;
+        for (const auto& line : juce::StringArray::fromLines (child.readAllProcessOutput()))
+            if (! line.contains ("Error initializing native") && line.trim().isNotEmpty())
+                lines.add (line);
+        log << "\nreg add Graphics=null exit " << (int) child.getExitCode() << ": " << lines.joinIntoString (" | ").getLastCharacters (600);
+        if (child.getExitCode() == 0)
+            marker.create();
+    }
+}
+
 bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
 {
     static std::mutex m; // 두 곳(검사 · 플러그인 띄우기)이 동시에 wineboot 를 돌리면 접두가 깨진다
@@ -438,7 +470,10 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
         r.winePrefix().getChildFile ("tmp").createDirectory();
     }
     if (isPrefixReady (r))
+    {
+        useNullGraphics (r, log);
         return true;
+    }
 
     r.winePrefix().createDirectory();
     BridgeChild child;
@@ -501,6 +536,8 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
     // wineboot 가 끝나도 wineserver 가 레지스트리를 몇 초 뒤에 쓴다
     for (int i = 0; i < 100 && ! isPrefixReady (r); ++i)
         juce::Thread::sleep (200);
+    if (isPrefixReady (r))
+        useNullGraphics (r, log);
     return isPrefixReady (r);
 }
 
