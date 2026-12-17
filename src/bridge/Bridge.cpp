@@ -429,6 +429,13 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
         if (! f.isSymbolicLink() && ::access (f.getFullPathName().toRawUTF8(), X_OK) != 0)
             f.setExecutePermission (true);
    #endif
+    // 들여다보기: reset-prefix 파일이 있으면 접두를 지우고 새로 만든다 (한 번만)
+    if (const auto dbg = wineDebugFolder(); dbg != juce::File() && dbg.getChildFile ("reset-prefix").existsAsFile())
+    {
+        dbg.getChildFile ("reset-prefix").deleteFile();
+        r.winePrefix().deleteRecursively();
+        r.winePrefix().getChildFile ("tmp").createDirectory();
+    }
     if (isPrefixReady (r))
         return true;
 
@@ -1036,13 +1043,44 @@ static juce::Array<juce::PluginDescription> scanOne (const Runtime& r, const juc
     const auto out = juce::File::getSpecialLocation (juce::File::tempDirectory)
                          .getNonexistentChildFile ("pocketdaw-scan", ".xml");
     BridgeChild child;
-    if (! child.start (niced (r.command ({ "--scan", r.toHostPath (plugin), "--out", r.toHostPath (out) }), r), 0))
+    const auto dbg = wineDebugFolder();
+    if (! child.start (niced (r.command ({ "--scan", r.toHostPath (plugin), "--out", r.toHostPath (out) }), r),
+                       dbg != juce::File() ? BridgeChild::wantStdOut | BridgeChild::wantStdErr : 0))
     {
         error = u8 ("브리지를 실행하지 못했어요");
         return {};
     }
 
-    if (! child.waitForProcessToFinish (timeoutMs))
+    bool finished = true;
+    if (dbg != juce::File())
+    {
+        // 들여다보기: 검사 출력 전체를 남긴다
+        juce::FileOutputStream dump (dbg.getChildFile ("scan-" + juce::Time::getCurrentTime().formatted ("%H%M%S") + ".txt"));
+        const auto started = juce::Time::getMillisecondCounter();
+        char buffer[4096];
+        for (;;)
+        {
+            const auto running = child.isRunning();
+            const auto n = child.readProcessOutput (buffer, (int) sizeof (buffer));
+            if (n > 0 && dump.openedOk() && dump.getPosition() < 300 * 1024 * 1024)
+                dump.write (buffer, (size_t) n);
+            if (! running && n <= 0)
+                break;
+            if ((int) (juce::Time::getMillisecondCounter() - started) > timeoutMs)
+            {
+                finished = false;
+                break;
+            }
+            if (n <= 0)
+                juce::Thread::sleep (50);
+        }
+    }
+    else
+    {
+        finished = child.waitForProcessToFinish (timeoutMs);
+    }
+
+    if (! finished)
     {
         child.kill();
         error = u8 ("검사 시간이 너무 오래 걸려요");
