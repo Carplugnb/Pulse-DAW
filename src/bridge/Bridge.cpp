@@ -91,6 +91,26 @@ static bool makeSymlink (const juce::File& link, const juce::String& target)
 
 namespace
 {
+    /** 기기에서 Wine 을 들여다볼 때: 앱 외부 폴더에 wine-env.txt (KEY=VALUE 줄) 를 adb 로 넣으면
+        그 값이 Wine 환경에 더해지고(WINEDEBUG 등), wineboot 출력 전체가 같은 폴더에 남는다. 없으면 아무 일도 없다. */
+    juce::File wineDebugFolder()
+    {
+       #if JUCE_ANDROID
+        for (const auto& f : { juce::File ("/storage/emulated/0/Android/data/com.pocketdaw.app/files"),
+                               juce::File ("/sdcard/Android/data/com.pocketdaw.app/files") })
+            if (f.getChildFile ("wine-env.txt").existsAsFile())
+                return f;
+       #else
+        if (const auto dir = juce::SystemStats::getEnvironmentVariable ("PD_WINE_DEBUG_DIR", {}); dir.isNotEmpty())
+            if (juce::File (dir).getChildFile ("wine-env.txt").existsAsFile())
+                return juce::File (dir);
+       #endif
+        return {};
+    }
+}
+
+namespace
+{
     /** Wine 런타임을 띄우기 전 준비 (box64 + Wine 검증에서 찾은 것):
         - XDG_RUNTIME_DIR 폴더가 없으면 Wine 9가 시작하자마자 'double free or corruption'으로 죽는다 → 런타임 안에 만들어 넘긴다.
         - Serum 데이터 폴더(Documents/Xfer/Serum 2 Presets 등)를 앱 프리셋 폴더에 이어, 파일 탐색기로 프리셋을 넣고 뺄 수 있게. */
@@ -118,6 +138,16 @@ namespace
             if (! found)
                 env.add (juce::String ("WINEDLLOVERRIDES=") + lean);
         }
+
+        if (const auto dbg = wineDebugFolder(); dbg != juce::File())
+            for (const auto& line : juce::StringArray::fromLines (dbg.getChildFile ("wine-env.txt").loadFileAsString()))
+                if (const auto key = line.upToFirstOccurrenceOf ("=", false, false).trim(); key.isNotEmpty() && line.contains ("="))
+                {
+                    for (int i = env.size(); --i >= 0;)
+                        if (env[i].startsWith (key + "="))
+                            env.remove (i);
+                    env.add (line.trim());
+                }
 
         const auto hasOwn = std::any_of (env.begin(), env.end(), [] (const juce::String& e) { return e.startsWith ("XDG_RUNTIME_DIR="); });
         const juce::File inherited (juce::SystemStats::getEnvironmentVariable ("XDG_RUNTIME_DIR", {}));
@@ -412,10 +442,28 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
     }
     const auto started = juce::Time::getMillisecondCounter();
     juce::MemoryOutputStream out;
+    std::unique_ptr<juce::FileOutputStream> dump;
+    if (const auto dbg = wineDebugFolder(); dbg != juce::File())
+    {
+        const auto f = dbg.getChildFile ("wineboot-" + juce::Time::getCurrentTime().formatted ("%H%M%S") + ".txt");
+        dump = std::make_unique<juce::FileOutputStream> (f);
+        if (dump->openedOk())
+            *dump << "command: " << cmd.joinIntoString (" ") << "\n";
+        else
+            dump.reset();
+    }
     char buffer[4096];
     while (child.isRunning())
     {
         const auto n = child.readProcessOutput (buffer, (int) sizeof (buffer));
+        if (n > 0 && dump != nullptr && dump->getPosition() < 300 * 1024 * 1024)
+            dump->write (buffer, (size_t) n);
+        if (n > 0 && out.getDataSize() > 4 * 1024 * 1024)
+        {
+            const auto tail = out.toString().getLastCharacters (64 * 1024);
+            out.reset();
+            out << tail;
+        }
         if (n > 0)
             out.write (buffer, (size_t) n);
         else
