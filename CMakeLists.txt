@@ -74,6 +74,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/TempoDetect.cpp
     src/engine/PitchDetect.cpp
     src/engine/PitchEdit.cpp
+    src/engine/Mastering.cpp
     src/engine/LiveLoops.cpp
     src/engine/Chords.cpp
     src/engine/ChordTrack.cpp

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MasteringPage.h"
+
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../engine/Session.h"
 #include "Components.h"
@@ -584,6 +586,13 @@ private:
     void showExportMenu()
     {
         juce::PopupMenu m;
+        if (sheet != nullptr)
+            m.addItem (ui::u8 ("마스터링 도우미 (음량 · 톤 맞추기)…"), [this]
+            {
+                auto page = std::make_unique<MasteringPage> (session_);
+                page->onMessage = [this] (const juce::String& msg) { done (msg); };
+                sheet->push (ui::u8 ("마스터링 도우미"), std::make_unique<ui::Scroller> (std::move (page)));
+            });
         m.addItem (ui::u8 ("오디오 (WAV·FLAC·OGG·스템)…"), [this] { showExportPage(); });
         m.addItem (ui::u8 ("MIDI 파일 (모든 트랙)…"), [this] { transfer_.exportMidi (nullptr, [this] (bool, const juce::String& msg) { done (msg); }); });
         m.addSectionHeader (ui::u8 ("다른 DAW로"));

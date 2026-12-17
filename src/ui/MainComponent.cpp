@@ -18,6 +18,7 @@
 #include "SettingsSheet.h"
 #include "PluginImport.h"
 #include "PcBridgePage.h"
+#include "MasteringPage.h"
 #include "AppSettings.h"
 
 namespace pd
@@ -60,6 +61,7 @@ MainComponent::MainComponent (Session& s)
     tracks_.liveLoops().onOpenEditor = [this] { showPanel (Panel::editor); };
     tracks_.arrange().onEditChord = [this] (double beat, int index) { showChordSheet (beat, index); };
     inspector_.onShowSends = [this] { if (auto* t = session_.selectedTrack()) showBusSends (*t); };
+    mixer_.onMastering = [this] { showMastering(); };
     // 믹서 스트립을 길게: 트랙 화면 헤더와 같은 트랙 메뉴를 그 스트립 자리에
     mixer_.onTrackMenu = [this] (te::AudioTrack& t, juce::Component& target)
     {
@@ -927,6 +929,13 @@ void MainComponent::showPcBridge()
     auto page = std::make_unique<PcBridgePage> (session_.engine());
     page->onConnected = [this] { browser_.rescanAfterImport(); };
     showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("PC 브리지"), std::move (page)));
+}
+
+void MainComponent::showMastering()
+{
+    auto page = std::make_unique<MasteringPage> (session_);
+    page->onMessage = [this] (const juce::String& msg) { snackbar_.show (msg); };
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("마스터링 도우미"), std::make_unique<ui::Scroller> (std::move (page))));
 }
 
 void MainComponent::showProjects()

@@ -12,6 +12,7 @@
 #include "../ui/PluginDetailView.h"
 #include "../ui/TempoSheet.h"
 #include "../ui/SettingsSheet.h"
+#include "../ui/MasteringPage.h"
 #include "../engine/Articulations.h"
 #include "../plugins/orchestra/OrchestraProcessor.h"
 
@@ -4510,6 +4511,186 @@ inline int runUiTest (const juce::File& outDir)
             session.deleteClip (*clip);
             pump (200);
         }
+    }
+
+    // 마스터링 도우미: 믹서 마스터의 "마스터링" → 시트 → 듣고 맞추기 → 마스터에 Pulse Master, 결과 · 손보기 슬라이더
+    {
+        const auto wav = folder.getChildFile ("ui-mix.wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (2).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (2, 44100 * 8);
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                const auto t = (float) i / 44100.0f;
+                const auto beat = std::fmod (t, 0.5f);
+                const auto kick = std::sin (juce::MathConstants<float>::twoPi * 60.0f * beat) * std::exp (-beat * 8.0f);
+                const auto pad = 0.15f * (std::sin (juce::MathConstants<float>::twoPi * 220.0f * t) + std::sin (juce::MathConstants<float>::twoPi * 330.0f * t));
+                b.setSample (0, i, 0.08f * (kick + pad));
+                b.setSample (1, i, 0.08f * (kick + pad * 0.8f));
+            }
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::FileInputStream in (wav);
+        auto* clip = session.importAudio (in, "ui-mix.wav", 0.0, nullptr);
+        if (check (clip != nullptr, "(a quiet mix for mastering)"))
+        {
+            main->showPanel (MainComponent::Panel::mixer);
+            pump (200);
+            auto& button = main->mixer().masterStrip().masteringButton();
+            check (button.isVisible() && button.getWidth() >= 44 && button.getHeight() >= 32, "the master strip has a Mastering button (" + juce::String (button.getWidth()) + "x" + juce::String (button.getHeight()) + ")");
+            button.triggerClick();
+            pump (150);
+            auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+            ui::Scroller* scroller = nullptr;
+            if (sheet != nullptr)
+                for (auto* c : sheet->getChildren())
+                    if (auto* sc = dynamic_cast<ui::Scroller*> (c); sc != nullptr && sc->isVisible())
+                        scroller = sc;
+            auto* page = scroller != nullptr ? dynamic_cast<MasteringPage*> (&scroller->form()) : nullptr;
+            check (page != nullptr && sheet->title() == juce::String::fromUTF8 ("마스터링 도우미"), "it opens the mastering assistant");
+            if (page != nullptr)
+            {
+                check (! page->knob (1).isEnabled(), "before listening there is nothing to tweak");
+                snapshot ("mastering-before");
+                page->runNow();
+                pump (100);
+                const auto& plan = page->lastPlan();
+                check (plan.ok && std::abs (plan.afterLufs + 14.0f) < 0.8f && plan.afterPeakDb <= -0.8f,
+                       "listen & match: " + page->loudnessText());
+                auto* proc = MasteringPage::processorOf (session.masterChainPlugin());
+                check (proc != nullptr && page->knob (0).isEnabled() && std::abs ((float) page->knob (0).getValue() - proc->input().get()) < 0.1f,
+                       "Pulse Master is on the master and the sliders show its values");
+                page->knob (1).setValue (2.0, juce::sendNotificationSync);
+                check (proc != nullptr && std::abs (proc->low().get() - 2.0f) < 0.05f, "moving the bass slider changes the master's bass");
+                snapshot ("mastering-after");
+                sheet->close();
+                pump (100);
+                main->perform (Action::undo);
+                pump (50);
+                check (session.masterChainPlugin() == nullptr, "one undo takes the assistant's master off");
+            }
+            session.deleteClip (*clip);
+            main->showPanel (MainComponent::Panel::editor);
+            pump (100);
+        }
+    }
+
+    // 악보 보기: MIDI 리전 → 편집기 "악보" → 오선보 (마디 · 음표), 다시 누르면 피아노 롤
+    {
+        auto* midiClip = [&]() -> te::MidiClip*
+        {
+            for (auto* t : session.tracks())
+                for (auto* c : t->getClips())
+                    if (auto* mc = dynamic_cast<te::MidiClip*> (c); mc != nullptr && mc->getSequence().getNumNotes() > 3)
+                        return mc;
+            return nullptr;
+        }();
+        if (check (midiClip != nullptr, "(a MIDI region with notes)"))
+        {
+            session.select (dynamic_cast<te::AudioTrack*> (midiClip->getTrack()), midiClip);
+            main->showPanel (MainComponent::Panel::editor);
+            pump (100);
+            auto& ed = main->editorPanel();
+            check (ed.scoreModeButton().isVisible(), "the editor has a Score button");
+            ed.scoreModeButton().triggerClick();
+            pump (200);
+            auto& sv = ed.scoreView();
+            sv.refreshNow();
+            int notesShown = 0;
+            for (auto& m : sv.currentScore().measures)
+                for (auto& st : m.staves)
+                    for (auto& it : st)
+                        notesShown += it.rest ? 0 : (int) it.pitches.size();
+            check (ed.scoreMode() && sv.isVisible() && ! ed.roll().isVisible() && sv.numSystems() > 0 && notesShown >= midiClip->getSequence().getNumNotes(),
+                   "the region shows as a score (" + juce::String ((int) sv.currentScore().measures.size()) + " bars, " + juce::String (notesShown) + " notes)");
+            snapshot ("score-view");
+            const auto target = session.clipStartBeat (*midiClip) + 1.0;
+            const auto pt = sv.pointForBeat (target);
+            check (pt.x > 0.0f, "beats have a place on the page");
+            ed.scoreModeButton().triggerClick();
+            pump (100);
+            check (! ed.scoreMode() && ed.roll().isVisible(), "pressing it again goes back to the piano roll");
+        }
+    }
+
+    // TalkBack: 리전 · 트랙 헤더 · 칸 고르기 · 이름 없는 단추가 없는지
+    {
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        auto& arr = main->arrange();
+        arr.syncRegionProxiesNow();
+        check (arr.numRegionProxies() > 0, "every region on screen gets a TalkBack spot (" + juce::String (arr.numRegionProxies()) + ")");
+        if (auto* p = arr.regionProxy (0))
+        {
+            check (p->getTitle().contains (juce::String::fromUTF8 ("마디부터")) && p->getTitle().contains (juce::String::fromUTF8 ("리전")),
+                   "it reads track, region and bars: " + p->getTitle());
+            session.select (nullptr, nullptr);
+            p->perform (juce::AccessibilityActionType::press);
+            pump (50);
+            auto* sel = session.selectedAnyClip();
+            check (sel != nullptr && p->getTitle().contains (sel->getName()), "double-tap selects that region");
+            arr.syncRegionProxiesNow();
+            bool saysSelected = false;
+            for (int i = 0; i < arr.numRegionProxies(); ++i)
+                saysSelected = saysSelected || arr.regionProxy (i)->getTitle().endsWith (juce::String::fromUTF8 ("선택됨"));
+            check (saysSelected, "and then it reads as selected");
+            const auto menusBefore = arr.menusRequestedForTest();
+            if (auto* p2 = arr.regionProxy (0))
+                p2->perform (juce::AccessibilityActionType::showMenu);
+            pump (150);
+            check (arr.menusRequestedForTest() == menusBefore + 1, "the menu action opens the region menu");
+            if (auto* sh = dynamic_cast<ui::Sheet*> (main->overlay()))
+                sh->close();
+            juce::PopupMenu::dismissAllActiveMenus();
+            pump (100);
+        }
+        // 트랙 헤더
+        std::function<void (juce::Component&, std::function<void (juce::Component&)>)> walk = [&] (juce::Component& c, std::function<void (juce::Component&)> fn)
+        {
+            fn (c);
+            for (auto* ch : c.getChildren())
+                walk (*ch, fn);
+        };
+        juce::StringArray headerTitles;
+        walk (arr, [&] (juce::Component& c) { if (auto* h = dynamic_cast<TrackHeader*> (&c)) headerTitles.add (h->accessibilityProxy().getTitle()); });
+        check (! headerTitles.isEmpty() && headerTitles[0].startsWith (juce::String::fromUTF8 ("트랙 ")), "track headers read as \"" + headerTitles[0] + "\"");
+        // 칸 고르기
+        ui::Segmented seg (juce::StringArray { "A", "B", "C" });
+        seg.setBounds (0, 0, 300, 40);
+        seg.optionProxy (2)->perform (juce::AccessibilityActionType::press);
+        auto* op = seg.optionProxy (2);
+        check (seg.selected() == 2 && op->role() == juce::AccessibilityRole::radioButton && op->isChecked != nullptr && op->isChecked() && ! seg.optionProxy (0)->isChecked(),
+               "segmented choices are radio buttons TalkBack can pick and read as checked");
+        // 보이는 단추 · 슬라이더에 모두 읽을 이름이 있다 (편집기 · 믹서 · 악보)
+        for (auto panel : { MainComponent::Panel::editor, MainComponent::Panel::mixer })
+        {
+        main->showPanel (panel);
+        pump (150);
+        juce::StringArray unnamed;
+        walk (*main, [&] (juce::Component& c)
+        {
+            if (! c.isShowing() && ! c.isVisible())
+                return;
+            for (auto* p = c.getParentComponent(); p != nullptr; p = p->getParentComponent())
+                if (! p->isVisible())
+                    return;
+            if (auto* b = dynamic_cast<juce::Button*> (&c))
+            {
+                if (b->getTitle().isEmpty() && b->getButtonText().trim().isEmpty())
+                    unnamed.add ("button " + juce::String (typeid (*b).name()) + " @" + b->getBounds().toString() + " in " + juce::String (b->getParentComponent() != nullptr ? typeid (*b->getParentComponent()).name() : ""));
+            }
+            else if (auto* sl = dynamic_cast<juce::Slider*> (&c))
+            {
+                if (sl->getTitle().isEmpty())
+                    unnamed.add ("slider @" + sl->getBounds().toString() + " in " + juce::String (sl->getParentComponent() != nullptr ? typeid (*sl->getParentComponent()).name() : ""));
+            }
+        });
+        check (unnamed.isEmpty(), juce::String (panel == MainComponent::Panel::mixer ? "mixer: " : "editor: ") + "every visible button and slider has a name TalkBack can read" + (unnamed.isEmpty() ? juce::String() : " (" + juce::String (unnamed.size()) + ": " + unnamed.joinIntoString (" | ").substring (0, 1500) + ")"));
+        }
+        main->showPanel (MainComponent::Panel::editor);
     }
 
     // Stem Separator: 오디오 리전을 길게 → "Stem Separator" → 시트에서 셋만 골라 나누기 → 리전 위 진행 · 아래 띠 → 끝나면 새 트랙 셋

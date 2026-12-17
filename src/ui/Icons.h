@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Theme.h"
+#include "A11y.h"
 
 namespace pd
 {
@@ -397,6 +398,7 @@ public:
     {
         setClickingTogglesState (isToggle);
         setTooltip (name);
+        setTitle (a11y::titleFor (name)); // TalkBack 은 한국어 이름을 읽는다
         setWantsKeyboardFocus (false);
     }
 
@@ -469,6 +471,11 @@ public:
         if (kind != kind_)
         {
             kind_ = kind;
+            // 재생 단추는 멈춤 모양이 되면 "일시 정지"로 읽는다
+            if (kind == icons::Kind::pause)
+                setTitle (juce::String::fromUTF8 ("일시 정지"));
+            else if (kind == icons::Kind::play)
+                setTitle (juce::String::fromUTF8 ("재생"));
             repaint();
         }
     }

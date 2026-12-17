@@ -348,6 +348,25 @@ public:
     void applyClipTempo (te::AudioClipBase&, double bpm, bool setProject);
 
     //==============================================================================
+    // 마스터링 도우미: 믹스를 한 번 렌더해 듣고 (음량 · 톤 · 다이내믹 · 넓이), 마스터 끝의 Pulse Master 값을 정한다.
+    struct MasterPlan
+    {
+        bool ok = false;
+        juce::String error;
+        float targetLufs = -14.0f, ceilingDb = -1.0f;
+        float beforeLufs = -70.0f, beforePeakDb = -100.0f; // 듣기 전 (Pulse Master 없이)
+        float afterLufs = -70.0f, afterPeakDb = -100.0f;   // 맞춘 뒤 (같은 처리를 앱 안에서 돌려 잰 값)
+        float input = 0.0f, low = 0.0f, mid = 0.0f, presence = 0.0f, air = 0.0f, glue = 0.3f, width = 1.0f;
+        std::array<float, 9> bandDeviation {};             // 63 Hz ~ 16 kHz 옥타브: 보통 곡보다 몇 dB 많은지
+    };
+    /** 소리 (스테레오)를 듣고 값을 정한다. 렌더 없이, 시험용으로도 쓴다. */
+    static MasterPlan planMaster (const juce::AudioBuffer<float>&, double sampleRate, float targetLufs, float ceilingDb = -1.0f);
+    /** 곡을 렌더해 듣고, 마스터에 Pulse Master 를 넣거나 (있으면) 값을 바꾼다. 되돌리기 한 번. 메시지 스레드에서 기다린다. */
+    MasterPlan masterAssist (float targetLufs, float ceilingDb = -1.0f);
+    /** 마스터 체인의 Pulse Master (없으면 nullptr). */
+    te::Plugin* masterChainPlugin() const;
+
+    //==============================================================================
     // 음높이 편집 (단선율 오디오): 음을 찾아 하나씩 위아래로 옮기거나 가장 가까운 반음에 맞춘다.
     // 원본은 두고 고친 소리를 새 파일로 써서 리전이 그 파일을 쓰게 한다 (되돌리기 한 번에 원래 파일로).
     /** 리전 파일의 음들 (파일 안의 초). 한 번 재면 파일마다 기억한다. */

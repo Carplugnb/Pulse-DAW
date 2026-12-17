@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Icons.h"
+#include "A11y.h"
 #include "Theme.h"
 
 /** 공통 컴포넌트 (docs/DESIGN.md). 화면마다 따로 만들지 말고 여기 것을 쓴다. */
@@ -120,9 +121,27 @@ private:
 class Segmented : public juce::Component
 {
 public:
-    explicit Segmented (juce::StringArray options) : options_ (std::move (options)) {}
+    explicit Segmented (juce::StringArray options) : options_ (std::move (options))
+    {
+        // TalkBack: 칸마다 하나씩 짚고 두 번 톡으로 고른다 (라디오 단추처럼)
+        for (int i = 0; i < options_.size(); ++i)
+        {
+            auto* p = proxies_.add (new a11y::Proxy (juce::AccessibilityRole::radioButton));
+            p->setTitle (options_[i]);
+            p->onPress = [this, i] { setSelected (i, juce::sendNotification); };
+            p->isChecked = [this, i] { return selected_ == i; };
+            addAndMakeVisible (p);
+        }
+    }
 
     std::function<void (int)> onChange;
+    a11y::Proxy* optionProxy (int i) { return proxies_[i]; }
+    void resized() override
+    {
+        const auto w = (float) getWidth() / (float) juce::jmax (1, options_.size());
+        for (int i = 0; i < proxies_.size(); ++i)
+            proxies_[i]->setBounds (juce::Rectangle<float> (w * (float) i, 0.0f, w, (float) getHeight()).toNearestInt());
+    }
 
     void setSelected (int i, juce::NotificationType n = juce::dontSendNotification)
     {
@@ -200,6 +219,7 @@ private:
     juce::StringArray options_;
     int selected_ = 0;
     Glide slide_ { *this, 0.0f };
+    juce::OwnedArray<a11y::Proxy> proxies_;
 };
 
 //==============================================================================
@@ -219,6 +239,7 @@ public:
         plus_.onClick = [this] { setValue (value_ + 1, juce::sendNotification); };
         minus_.setRepeatSpeed (400, 80);
         plus_.setRepeatSpeed (400, 80);
+        updateTitles();
     }
 
     std::function<void (int)> onChange;
@@ -229,6 +250,7 @@ public:
         if (v == value_)
             return;
         value_ = v;
+        updateTitles();
         repaint();
         if (n != juce::dontSendNotification && onChange)
             onChange (v);
@@ -251,6 +273,13 @@ public:
     }
 
 private:
+    /** TalkBack: − · + 단추가 지금 값을 함께 읽는다 ("줄이기, 지금 2초"). */
+    void updateTitles()
+    {
+        const auto now = format_ ? format_ (value_) : juce::String (value_);
+        minus_.setTitle (u8 ("줄이기, 지금 ") + now);
+        plus_.setTitle (u8 ("늘리기, 지금 ") + now);
+    }
     int min_, max_, value_ = 0;
     std::function<juce::String (int)> format_;
     juce::TextButton minus_ { juce::String::fromUTF8 ("−") }, plus_ { "+" };
@@ -270,6 +299,11 @@ public:
     void addRow (const juce::String& label, juce::Component& control, int controlWidth = 0, const juce::String& hint = {})
     {
         addAndMakeVisible (control);
+        // TalkBack: 줄 이름을 컨트롤 이름으로 (따로 붙인 이름이 없으면)
+        if (control.getTitle().isEmpty())
+            control.setTitle (label);
+        if (control.getDescription().isEmpty() && hint.isNotEmpty())
+            control.setDescription (hint);
         rows_.push_back ({ label, &control, false, hint, controlWidth });
     }
 
@@ -278,6 +312,13 @@ public:
     {
         addAndMakeVisible (control);
         rows_.push_back ({ {}, &control, false, {}, -1 });
+    }
+
+    /** 라벨 없이 정한 높이로 한 줄 (그래프 등). */
+    void addTall (juce::Component& control, int height)
+    {
+        addAndMakeVisible (control);
+        rows_.push_back ({ {}, &control, false, {}, -1, height });
     }
 
     int preferredHeight() const
@@ -330,7 +371,9 @@ public:
             if (r.control != nullptr)
             {
                 auto area = juce::Rectangle<int> (0, y, getWidth(), h).reduced (theme::space::l, 0);
-                if (r.controlWidth < 0)
+                if (r.height > 0)
+                    r.control->setBounds (area);
+                else if (r.controlWidth < 0)
                     r.control->setBounds (area.withSizeKeepingCentre (area.getWidth(), theme::size::control + theme::space::xs));
                 else
                 {
@@ -352,11 +395,14 @@ private:
         bool section;
         juce::String hint;
         int controlWidth = 0;
+        int height = 0;
     };
 
     int labelWidth() const { return juce::jlimit (110, 220, getWidth() / 3); }
     static int rowHeight (const Row& r)
     {
+        if (r.height > 0)
+            return r.height;
         if (r.section)
             return theme::space::xxl + theme::space::s;
         const auto row = theme::density::pick (theme::size::row, 42);
@@ -459,6 +505,7 @@ public:
 
     void show (const juce::String& text)
     {
+        a11y::announce (text);
         text_ = text;
         actionLabel_.clear();
         action_ = nullptr;

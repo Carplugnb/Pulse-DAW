@@ -70,6 +70,9 @@ public:
     /** 이름 칸을 길게 누르거나 오른쪽 클릭: 트랙 메뉴 (이름·색·악기·복제·삭제…, 트랙 화면 헤더와 같은 메뉴). */
     std::function<void (te::AudioTrack&, juce::Component& target)> onTrackMenu;
     juce::Rectangle<int> nameArea() const { return nameArea_; }
+    /** 마스터 스트립의 "마스터링" 단추 (마스터링 도우미). */
+    std::function<void()> onMastering;
+    juce::TextButton& masteringButton() { return mastering_; }
 
     te::AudioTrack* track() const;
     /** 이 스트립의 음량·팬 파라미터 (마스터면 마스터의 것). */
@@ -104,6 +107,7 @@ private:
     const te::EditItemID id_;
     const bool master_;
     juce::Slider fader_, pan_;
+    juce::TextButton mastering_ { juce::String::fromUTF8 ("마스터링") };
     // 센드: 리버브·딜레이 버스로 보내는 양 (트랙 스트립만). 스트립이 충분히 높을 때 팬 아래에 보인다
     juce::Slider sends_[2];
     std::shared_ptr<bool> sendFirst_[2] { std::make_shared<bool> (true), std::make_shared<bool> (true) };
@@ -131,6 +135,8 @@ public:
     ChannelStrip& masterStrip() { return *master_; }
     /** 스트립의 트랙 메뉴 (MainComponent 가 트랙 화면 헤더의 메뉴를 이 스트립 자리에 띄운다). */
     std::function<void (te::AudioTrack&, juce::Component& target)> onTrackMenu;
+    /** 마스터 스트립의 "마스터링" 단추. */
+    std::function<void()> onMastering;
     /** 리버브 버스 스트립 (센드를 한 번이라도 쓰면 마스터 옆에 생긴다). 없으면 nullptr. */
     ChannelStrip* busStrip() { return buses_.getFirst(); }
     int numBusStrips() const { return buses_.size(); }

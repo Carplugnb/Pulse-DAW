@@ -46,6 +46,7 @@ public:
         bpm_.setSliderStyle (juce::Slider::LinearBar);
         bpm_.setRange (40.0, 300.0, 1.0);
         bpm_.setTextValueSuffix (" BPM");
+        bpm_.setTitle (juce::String::fromUTF8 ("템포"));
         bpm_.setWantsKeyboardFocus (false);
         bpm_.setColour (juce::Slider::textBoxTextColourId, theme::lcdText);
         bpm_.setColour (juce::Slider::backgroundColourId, theme::lcdField);

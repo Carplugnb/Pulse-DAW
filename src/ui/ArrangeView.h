@@ -150,6 +150,10 @@ private:
     juce::String lastName_;
     juce::Colour lastColour_;
     juce::String lastState_;
+    // TalkBack: 헤더 전체 (단추들 뒤): "트랙 Keys, 선택됨" · 두 번 톡 = 고르기 · 메뉴 동작 = 트랙 메뉴
+    a11y::Proxy a11y_ { juce::AccessibilityRole::button };
+public:
+    a11y::Proxy& accessibilityProxy() { return a11y_; }
 };
 
 /** 어레인지(트랙) 화면: 위 눈금자, 왼쪽 트랙 헤더, 오른쪽 클립 레인.
@@ -218,6 +222,12 @@ public:
     std::function<void (te::AudioClipBase&)> onSplitStems;
     /** 리전 메뉴의 "빠르기 찾기". */
     std::function<void (te::AudioClipBase&)> onDetectTempo;
+
+    /** TalkBack: 화면에 보이는 리전마다 보이지 않는 자리 ("Keys 트랙 MIDI 리전 Verse, 5마디부터 4마디"). 0.5초마다 맞춘다. */
+    int numRegionProxies() const { return regionProxies_.size(); }
+    a11y::Proxy* regionProxy (int i) { return regionProxies_[i]; }
+    /** 시험용: 기다리지 않고 지금 맞춘다. */
+    void syncRegionProxiesNow() { syncRegionProxies(); }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -385,6 +395,9 @@ private:
         return snap_ > 0.0 ? snap_ : (pixelsPerBeat_ >= 16.0 ? 1.0 : bar);
     }
     juce::Rectangle<float> clipBounds (const te::Clip&, int trackIndex) const;
+    void syncRegionProxies();
+    juce::OwnedArray<a11y::Proxy> regionProxies_;
+    juce::String regionProxyKey_;
     Hit hitTest (juce::Point<float>, PointerKind) const;
     void repaintPlayheadStrip (float oldX, float newX);
     void renameClip (te::EditItemID);

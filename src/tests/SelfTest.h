@@ -23,6 +23,8 @@
 #include "../ui/KeyboardPanel.h"
 #include "../plugins/tune/PulseTune.h"
 #include "../plugins/loudness/PulseLoudness.h"
+#include "../plugins/master/PulseMaster.h"
+#include "../engine/Score.h"
 #include "../ui/Version.h"
 #include "../engine/Presets.h"
 #include "../ui/SystemInfo.h"
@@ -1742,6 +1744,155 @@ inline void selfTestComp (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 마스터링 도우미: 음량을 목표에 맞추고 피크를 천장 아래로, 밝은 곡은 고역을 줄이고 어두운 곡은 올린다. PD_SELFTEST_ONLY=master */
+inline void selfTestMaster (test::Checker& check)
+{
+    constexpr double rate = 44100.0;
+    // 킥 · 화음 · 하이햇이 있는 12초 믹스. tone: 하이햇(고역) 크기
+    const auto makeMix = [&] (float hats, float chordGain, float level)
+    {
+        juce::AudioBuffer<float> b (2, (int) (rate * 12.0));
+        juce::Random rnd (7);
+        float hp = 0.0f, lastNoise = 0.0f;
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const auto t = (float) i / (float) rate;
+            const auto beat = std::fmod (t, 0.5f);
+            const auto kick = std::sin (juce::MathConstants<float>::twoPi * (55.0f + 60.0f * std::exp (-beat * 30.0f)) * beat) * std::exp (-beat * 9.0f);
+            float chord = 0.0f;
+            for (auto f : { 220.0f, 277.2f, 329.6f, 440.0f })
+                for (int h = 1; h <= 6; ++h)
+                    chord += std::sin (juce::MathConstants<float>::twoPi * f * (float) h * t) / (float) (h * h);
+            const auto noise = rnd.nextFloat() * 2.0f - 1.0f;
+            hp = 0.5f * (hp + noise - lastNoise); // 아주 거친 고역 통과
+            lastNoise = noise;
+            const auto hatPos = std::fmod (t + 0.25f, 0.25f);
+            const auto hat = hp * std::exp (-hatPos * 40.0f) * hats;
+            const auto c = chord * 0.12f * chordGain;
+            b.setSample (0, i, level * (0.6f * kick + c + hat));
+            b.setSample (1, i, level * (0.6f * kick + c * 0.9f - hat * 0.7f));
+        }
+        return b;
+    };
+
+    const auto mix = makeMix (0.6f, 1.0f, 0.12f);
+    auto plan = Session::planMaster (mix, rate, -14.0f, -1.0f);
+    check (plan.ok && plan.beforeLufs < -20.0f, "the assistant hears a quiet mix (" + juce::String (plan.beforeLufs, 1) + " LUFS)");
+    check (plan.ok && std::abs (plan.afterLufs + 14.0f) < 0.5f, "and brings it to -14 LUFS (" + juce::String (plan.afterLufs, 1) + ", input +" + juce::String (plan.input, 1) + " dB)");
+    check (plan.ok && plan.afterPeakDb <= -0.8f, "the true peak stays under the -1 dB ceiling (" + juce::String (plan.afterPeakDb, 2) + " dBTP)");
+    const auto loud = Session::planMaster (mix, rate, -9.0f, -1.0f);
+    check (loud.ok && std::abs (loud.afterLufs + 9.0f) < 1.2f && loud.afterPeakDb <= -0.8f,
+           "a loud master (-9 LUFS) still keeps the ceiling (" + juce::String (loud.afterLufs, 1) + " LUFS, " + juce::String (loud.afterPeakDb, 2) + " dBTP)");
+
+    const auto bright = Session::planMaster (makeMix (6.0f, 0.5f, 0.05f), rate, -14.0f);
+    const auto dull = Session::planMaster (makeMix (0.0f, 1.0f, 0.12f), rate, -14.0f);
+    check (bright.ok && bright.air < 0.0f, "a harsh, hat-heavy mix gets less air (" + juce::String (bright.air, 1) + " dB, presence " + juce::String (bright.presence, 1) + ")");
+    check (dull.ok && dull.air + dull.presence > 0.0f, "a dull mix gets more top (air " + juce::String (dull.air, 1) + ", presence " + juce::String (dull.presence, 1) + ")");
+    juce::AudioBuffer<float> silent (2, (int) rate * 4);
+    silent.clear();
+    check (! Session::planMaster (silent, rate, -14.0f).ok, "silence is refused with a message");
+
+    // 프로젝트에서: 렌더 → 마스터에 Pulse Master → 내보낸 곡이 목표 음량
+    const auto folder = test::freshFolder ("master");
+    Session session (folder, false);
+    session.newProject (false);
+    const auto wav = folder.getChildFile ("mix.wav");
+    {
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (wav);
+        if (auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (2).withBitsPerSample (24)))
+            w->writeFromAudioSampleBuffer (mix, 0, mix.getNumSamples());
+    }
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "mix.wav", 0.0);
+    if (! check (clip != nullptr, "(a mix in a project)"))
+        return;
+    session.setClipFollowsTempo (*clip, false);
+    session.undoManager().clearUndoHistory();
+    const auto exportedLufs = [&]
+    {
+        const auto f = folder.getChildFile ("out.wav");
+        Session::ExportOptions o;
+        o.bitDepth = 32;
+        session.exportAudio (f, o);
+        std::unique_ptr<juce::AudioFormatReader> r (session.engine().getAudioFileFormatManager().readFormatManager.createReaderFor (f));
+        if (r == nullptr)
+            return -100.0f;
+        juce::AudioBuffer<float> b (2, (int) r->lengthInSamples);
+        r->read (&b, 0, b.getNumSamples(), 0, true, true);
+        loudness::PulseLoudnessProcessor meter;
+        meter.setPlayConfigDetails (2, 2, r->sampleRate, b.getNumSamples());
+        meter.prepareToPlay (r->sampleRate, b.getNumSamples());
+        juce::MidiBuffer midi;
+        meter.processBlock (b, midi);
+        return meter.integrated();
+    };
+    const auto first = session.masterAssist (-14.0f);
+    auto* chain = session.masterChainPlugin();
+    check (first.ok && chain != nullptr, "the assistant puts Pulse Master on the master" + (first.error.isNotEmpty() ? " (" + first.error + ")" : juce::String()));
+    auto& list = session.edit().getMasterPluginList();
+    check (chain != nullptr && list.indexOf (chain) < list.size() - 1 && dynamic_cast<te::LevelMeterPlugin*> (list[list.size() - 1]) != nullptr,
+           "before the master meter");
+    const auto out = exportedLufs();
+    check (std::abs (out + 14.0f) < 0.8f, "the exported song is at -14 LUFS (" + juce::String (out, 1) + ")");
+    const auto second = session.masterAssist (-9.0f);
+    int count = 0;
+    for (auto* p : list)
+        count += builtInIdOf (*p) == "pulse-master" ? 1 : 0;
+    check (second.ok && count == 1, "asking again changes the same Pulse Master, no second copy");
+    session.undo();
+    check (session.masterChainPlugin() != nullptr, "one undo goes back to the first settings");
+    session.undo();
+    check (session.masterChainPlugin() == nullptr, "another undo takes it off");
+    folder.deleteRecursively();
+}
+
+/** 악보: 마디 나누기 · 쉼표 · 붙임줄 · 높은/낮은음자리표 · 조표에 맞춘 음 이름. PD_SELFTEST_ONLY=score */
+inline void selfTestScore (test::Checker& check)
+{
+    BarMap bars;
+    std::vector<score::InNote> notes {
+        { 0.0, 1.0, 60 }, { 1.0, 0.98, 64 }, { 2.03, 1.97, 67 },  // 도 미 솔(2분) — 살짝 어긋나도 16분에 맞춘다
+        { 6.0, 4.0, 72 },                                          // 2마디 셋째 박부터 3마디까지 (붙임줄)
+        { 0.0, 4.0, 48 }                                           // 낮은 도 온음표
+    };
+    const auto sc = score::build (notes, bars, 0.0, 12.0, 0, false);
+    check (sc.treble && sc.bass && sc.measures.size() == 3, "three bars on a grand staff (" + juce::String ((int) sc.measures.size()) + ")");
+    const auto line = [] (const std::vector<score::Item>& items)
+    {
+        juce::StringArray t;
+        for (auto& it : items)
+            t.add ((it.rest ? juce::String ("r") : juce::String (it.pitches.empty() ? 0 : it.pitches.front())) + "/" + juce::String (it.value * (it.dotted ? 1.5 : 1.0), 2) + (it.tieToNext ? "~" : ""));
+        return t.joinIntoString (" ");
+    };
+    if (sc.measures.size() == 3)
+    {
+        check (line (sc.measures[0].staves[0]) == "60/1.00 64/1.00 67/2.00", "bar 1: C E quarter notes, G half (" + line (sc.measures[0].staves[0]) + ")");
+        check (line (sc.measures[1].staves[0]) == "r/2.00 72/2.00~", "bar 2: half rest, then C5 tied over the bar line (" + line (sc.measures[1].staves[0]) + ")");
+        check (line (sc.measures[2].staves[0]) == "72/2.00 r/2.00", "bar 3: the tied half and a half rest (" + line (sc.measures[2].staves[0]) + ")");
+        check (line (sc.measures[0].staves[1]) == "48/4.00" && line (sc.measures[1].staves[1]) == "r/4.00", "the low C is a whole note in the bass clef, then whole rests");
+    }
+    const auto dotted = score::build ({ { 0.0, 1.5, 62 }, { 1.5, 0.5, 64 } }, bars, 0.0, 4.0, 0, false);
+    check (! dotted.measures.empty() && line (dotted.measures[0].staves[0]) == "62/1.50 64/0.50 r/2.00" && dotted.measures[0].staves[0][0].dotted,
+           "a dotted quarter and an eighth (" + (dotted.measures.empty() ? juce::String() : line (dotted.measures[0].staves[0])) + ")");
+    check (! dotted.bass, "notes above middle C need only the treble clef");
+    // 조표: F 장조는 플랫 하나, Bb 은 조표로 (임시표 없이); G 장조에서는 A#
+    check (score::fifthsForKey (5, false) == -1 && score::fifthsForKey (7, false) == 1 && score::fifthsForKey (9, true) == 0 && score::fifthsForKey (2, true) == -1,
+           "key signatures: F = 1 flat, G = 1 sharp, A minor = none, D minor = 1 flat");
+    const auto bb = score::spell (70, -1);
+    const auto as = score::spell (70, 1);
+    check (bb.step == 6 && bb.alter == -1 && score::keyAlter (6, -1) == -1 && as.step == 5 && as.alter == 1,
+           "70 is Bb in F major (in the key signature) and A# in G major");
+    check (score::staffPosition (score::spell (64, 0), true) == 0 && score::staffPosition (score::spell (43, 0), false) == 0 && score::staffPosition (score::spell (60, 0), true) == -2,
+           "E4 sits on the treble bottom line, G2 on the bass bottom line, middle C one ledger line below");
+    // 3/4 박자
+    BarMap waltz;
+    waltz.segments.front().numerator = 3;
+    const auto w = score::build ({ { 0.0, 3.0, 67 } }, waltz, 0.0, 6.0, 0, false);
+    check (w.measures.size() == 2 && line (w.measures[0].staves[0]) == "67/3.00" && w.measures[0].staves[0][0].dotted && line (w.measures[1].staves[0]) == "r/4.00" && std::abs (w.measures[1].staves[0][0].length - 3.0) < 1.0e-6,
+           "in 3/4 a full bar is a dotted half, an empty one a whole-bar rest");
+}
+
 /** 리전·노트 편집 묶음: 빈틈 없애기 · 음높이별로 나누기 · 노트 반복 · 스케일에 맞추기. PD_SELFTEST_ONLY=edits */
 inline void selfTestEdits (test::Checker& check)
 {
@@ -2485,6 +2636,18 @@ inline int runSelfTest()
     {
         selfTestTempo (check);
     selfTestPitch (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "score")
+    {
+        selfTestScore (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "master")
+    {
+        selfTestMaster (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -6272,6 +6435,8 @@ inline int runSelfTest()
     selfTestJoin (check);
     selfTestEdits (check);
     selfTestTempo (check);
+    selfTestMaster (check);
+    selfTestScore (check);
     selfTestExpression (check);
 
     // Loop Grid (따로 연 프로젝트에서)

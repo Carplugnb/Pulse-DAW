@@ -122,6 +122,8 @@ public:
     void showPluginImport();
     /** PC 브리지 (iLok 등 PC에서 돌리기) */
     void showPcBridge();
+    /** 마스터링 도우미 (믹서 마스터의 "마스터링" · 프로젝트 내보내기 메뉴). */
+    void showMastering();
     juce::Component* overlay() { return overlay_.get(); }
     bool isMaximized() const { return maximized_; }
     bool isRenderingWithGpu() const { return gl_.isAttached(); }

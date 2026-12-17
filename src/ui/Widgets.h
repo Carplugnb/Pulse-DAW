@@ -148,9 +148,25 @@ public:
     void update (bool /*animateHint*/ = true)
     {
         ModeButton* on = nullptr;
+        bool hiddenOn = false;
         for (auto* b : buttons_)
-            if (b->getToggleState() && b->isVisible())
+        {
+            if (! b->getToggleState())
+                continue;
+            if (b->isVisible())
                 on = b;
+            else
+                hiddenOn = true;
+        }
+        // 켜진 단추가 숨었으면 (스텝 · 악보 보기에서 도구를 숨길 때) 바탕도 지운다
+        if (on == nullptr && hiddenOn)
+        {
+            stopTimer();
+            from_ = to_ = {};
+            onButton_ = nullptr;
+            owner_.repaint();
+            return;
+        }
         // 무리 안에서 단추를 바꾸는 동안 잠깐 아무것도 켜져 있지 않다 (앞의 것이 먼저 꺼진다): 그 사이에는 그대로 둔다
         if (on == nullptr)
             return;
