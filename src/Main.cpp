@@ -272,6 +272,8 @@ public:
     /** 안드로이드에서 앱이 뒤로 가거나 다른 앱으로 넘어갈 때. 언제 꺼질지 모르니 바로 저장한다. */
     void suspended() override
     {
+        if (window_ != nullptr && ! window_->main().homeShown())
+            window_->main().captureThumbnail();
         if (session_ != nullptr)
         {
             if (session_->isPlaying())

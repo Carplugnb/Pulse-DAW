@@ -89,10 +89,12 @@ public:
     {
         file_ = f;
         info_ = info;
+        shot_ = thumbs::load (f);
         repaint();
     }
 
     bool isCompact() const { return getWidth() < 560; }
+    bool hasPreview() const { return shot_.isValid(); }
 
     void paint (juce::Graphics& g) override
     {
@@ -105,21 +107,9 @@ public:
         else
             inner.removeFromRight (buttonsWidth() + theme::space::l);
 
-        // 트랙 색 띠 (카드와 같은 모양, 크게)
-        auto strip = inner.removeFromLeft (juce::jmin (inner.getWidth() / 3, 180)).toFloat().reduced (0.0f, 4.0f);
-        const auto n = juce::jmin (8, info_.colours.size());
-        if (n == 0)
-        {
-            g.setColour (theme::lineStrong);
-            g.fillRoundedRectangle (strip.withHeight (4.0f).withY (strip.getBottom() - 4.0f), 2.0f);
-        }
-        for (int i = 0; i < n; ++i)
-        {
-            const auto w = strip.getWidth() / (float) n;
-            const auto h = strip.getHeight() * (0.35f + 0.65f * (float) ((i * 37 + 11) % 10) / 10.0f);
-            g.setColour (info_.colours[i]);
-            g.fillRoundedRectangle (strip.getX() + w * (float) i + 1.5f, strip.getBottom() - h, w - 3.0f, h, 3.0f);
-        }
+        // 미리 보기: 작업 화면 그림 (없으면 트랙 색 띠) + BPM
+        auto strip = inner.removeFromLeft (juce::jmin (inner.getWidth() / 3, 240)).toFloat();
+        thumbs::drawPreview (g, strip, shot_, info_, 10.0f);
         inner.removeFromLeft (theme::space::l);
 
         g.setColour (theme::textDim);
@@ -135,7 +125,7 @@ public:
         juce::String meta;
         meta << ProjectCard::whenText (file_.getLastModificationTime()) << ui::u8 ("  ·  트랙 ") << info_.tracks;
         if (info_.bpm > 0.0)
-            meta << ui::u8 ("  ·  ") << juce::String (info_.bpm, 0) << " BPM";
+            meta << ui::u8 ("  ·  ") << thumbs::bpmText (info_.bpm);
         g.drawText (meta, text.removeFromTop (18), juce::Justification::centredLeft, true);
     }
 
@@ -172,6 +162,7 @@ private:
 
     juce::File file_;
     Session::ProjectInfo info_;
+    juce::Image shot_;
     juce::TextButton open_ { ui::u8 ("이어서 하기") }, export_ { ui::u8 ("내보내기") };
     IconButton more_ { "More", icons::Kind::more };
 };
@@ -450,6 +441,8 @@ private:
         m.addItem (ui::u8 ("복제"), [this, f]
         {
             const auto copy = session_.duplicateProject (f);
+            if (copy.existsAsFile())
+                thumbs::copy (f, copy, false);
             refresh();
             say (copy.existsAsFile() ? copy.getFileNameWithoutExtension() + ui::u8 (" 을(를) 만들었어요.") : ui::u8 ("복제하지 못했어요."));
         });
@@ -466,7 +459,10 @@ private:
         auto* s = sheet.get();
         sheet->setAction (ui::u8 ("완료"), [this, f, p, s]
         {
+            const auto target = f.getSiblingFile (juce::File::createLegalFileName (p->text().trim()) + f.getFileExtension());
             const auto ok = session_.renameProject (f, p->text());
+            if (ok && target != f && target.existsAsFile())
+                thumbs::copy (f, target, true);
             s->close();
             refresh();
             say (ok ? ui::u8 ("이름을 바꿨어요.") : ui::u8 ("같은 이름의 프로젝트가 이미 있어요."));

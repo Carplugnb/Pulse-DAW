@@ -100,6 +100,8 @@ public:
     void showProjects();
     /** 첫 화면 (프로젝트 목록 · 새로 만들기). 작업 중인 곡은 저장하고 재생은 멈춘다. */
     void showHome();
+    /** 지금 프로젝트의 미리 보기 그림 (첫 화면 카드) 을 찍어 둔다. */
+    void captureThumbnail();
     /** 첫 화면을 닫고 작업 화면으로. */
     void closeHome();
     bool homeShown() const { return home_ != nullptr && home_->isVisible(); }
@@ -270,6 +272,7 @@ private:
     InspectorPanel inspector_;
     std::unique_ptr<juce::Component> overlay_;
     std::unique_ptr<HomeScreen> home_;
+    bool workSeen_ = false;
     std::unique_ptr<ui::FloatingWindow> spliceWindow_;
     void raiseFloating();
     juce::OpenGLContext gl_;

@@ -905,12 +905,26 @@ void MainComponent::showProjects()
     showOverlay (std::move (sheet));
 }
 
+void MainComponent::captureThumbnail()
+{
+    // 작업 화면에 한 번이라도 들어간 뒤에만 (켜자마자 첫 화면일 때는 아직 그릴 것이 없다)
+    if (! workSeen_ || session_.currentFile() == juce::File() || tracks_.getWidth() < 100 || tracks_.getHeight() < 60)
+        return;
+    // 도구 줄은 빼고 눈금 · 트랙 · 리전만 (작업 화면을 알아볼 수 있는 부분)
+    auto area = tracks_.getLocalBounds();
+    const auto arrangeTop = tracks_.getLocalPoint (&arrange(), juce::Point<int>()).y;
+    if (arrangeTop > 0 && arrangeTop < area.getHeight() / 2)
+        area.removeFromTop (arrangeTop);
+    thumbs::save (session_.currentFile(), tracks_.createComponentSnapshot (area, true, 1.0f));
+}
+
 void MainComponent::showHome()
 {
     if (session_.isPlaying())
         session_.togglePlay();
     if (session_.hasUnsavedChanges())
         session_.save();
+    captureThumbnail();
 
     if (home_ == nullptr)
     {
@@ -944,6 +958,7 @@ void MainComponent::closeHome()
         return;
     // 첫 화면의 단추가 부르므로 지우지 않고 숨긴다 (다시 열 때 그대로 쓴다)
     home_->setVisible (false);
+    workSeen_ = true;
     if (spliceWindow_ != nullptr)
         spliceWindow_->setVisible (true);
     resized();

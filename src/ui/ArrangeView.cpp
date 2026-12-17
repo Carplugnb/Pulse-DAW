@@ -2061,6 +2061,18 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                     if (onShowRegionParams)
                         onShowRegionParams (*c);
             });
+        // 오디오 리전: Stem Separator 는 위쪽에 (폰 · 탭에서 메뉴를 밀지 않고 보이게)
+        if (dynamic_cast<te::AudioClipBase*> (hit.clip) != nullptr)
+        {
+            const auto busy = session_.stemSplitProgress() >= 0.0f;
+            m.addItem (busy ? u8 ("Stem Separator - 다른 리전을 나누는 중") : u8 ("Stem Separator - 보컬 · 드럼 · 베이스 · 나머지로 나누기"),
+                       ! busy && dynamic_cast<te::WaveAudioClip*> (hit.clip) != nullptr, false, [this, id]
+            {
+                if (auto* c = dynamic_cast<te::AudioClipBase*> (te::findClipForID (session_.edit(), id)))
+                    if (onSplitStems)
+                        onSplitStems (*c);
+            });
+        }
         m.addItem (u8 ("이 트랙의 빈틈 없애기 (뒤 리전을 당기기)"), [this, trackId = hit.track->itemID, from = session_.clipStartBeat (*hit.clip)]
         {
             if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId)))
@@ -2171,15 +2183,6 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                               }));
             edit.addSubMenu (u8 ("게인 (") + (db > 0 ? "+" : "") + juce::String (db) + " dB)", gain);
             m.addSubMenu (u8 ("오디오 편집"), edit);
-            // Stem Separator: 보컬 · 드럼 · 베이스 · 나머지로
-            const auto busy = session_.stemSplitProgress() >= 0.0f;
-            m.addItem (busy ? u8 ("Stem Separator - 다른 리전을 나누는 중") : u8 ("Stem Separator - 보컬 · 드럼 · 베이스 · 나머지로 나누기"),
-                       ! busy && dynamic_cast<te::WaveAudioClip*> (hit.clip) != nullptr, false, [this, id]
-            {
-                if (auto* c = dynamic_cast<te::AudioClipBase*> (te::findClipForID (session_.edit(), id)))
-                    if (onSplitStems)
-                        onSplitStems (*c);
-            });
         }
         // Loop Grid: 이 리전을 그 트랙의 칸(장면)에 넣는다
         {

@@ -1711,6 +1711,9 @@ inline int runUiTest (const juce::File& outDir)
                 ++backs;
             check (main->homeShown(), "back from the work screen returns to the home screen (" + juce::String (backs) + " presses)");
             check (! main->backPressed(), "back on the home screen leaves the app");
+            pump (100);
+            check (thumbs::fileFor (session.currentFile()).existsAsFile() && home->continueCard().hasPreview(),
+                   "leaving the work screen keeps a screenshot of the project for its card");
 
             home->templateTile (2)->triggerClick(); // 밴드 반주
             pump (80);
