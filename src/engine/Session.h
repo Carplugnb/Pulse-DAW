@@ -115,6 +115,12 @@ public:
 
     /** 새 프로젝트. withDemo면 바로 소리를 들어 볼 수 있는 4트랙 데모를 넣는다. */
     void newProject (bool withDemo);
+    /** 첫 화면의 새로 만들기 틀.
+        empty: 건반 트랙 하나 · beat: 드럼 패드 + 베이스 + 건반 (빈 4마디) · band: Pulse Band 드럼·베이스·건반 연주자
+        · recording: 녹음할 오디오 트랙 + 반주 건반 · demo: 들어 볼 수 있는 데모 곡. */
+    enum class ProjectTemplate { empty, beat, band, recording, demo };
+    void newProject (ProjectTemplate);
+    static juce::String templateName (ProjectTemplate);
     bool open (const juce::File&);
     bool save();
 

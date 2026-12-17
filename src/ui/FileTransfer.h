@@ -15,6 +15,9 @@ public:
 
     using Done = std::function<void (bool ok, const juce::String& message)>;
 
+    /** 다음 가져오기에서 파일을 고른 뒤, 읽기 직전에 한 번 부른다 (고르기를 취소하면 부르지 않는다). */
+    std::function<void()> beforeUse;
+
     void importMidi (double atBeat, Done done)
     {
         open (u8 ("MIDI 파일 가져오기"), "*.mid;*.midi;*.smf", [this, atBeat, done] (const juce::URL& url, const juce::String& name)
@@ -112,11 +115,15 @@ private:
     {
         chooser_ = std::make_unique<juce::FileChooser> (title, juce::File(), patterns);
         chooser_->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                               [use] (const juce::FileChooser& fc)
+                               [this, use] (const juce::FileChooser& fc)
                                {
                                    const auto url = fc.getURLResult();
+                                   auto before = std::move (beforeUse);
+                                   beforeUse = nullptr;
                                    if (url.isEmpty())
                                        return;
+                                   if (before)
+                                       before();
                                    juce::String name;
                                    if (url.isLocalFile())
                                        name = url.getLocalFile().getFileName();

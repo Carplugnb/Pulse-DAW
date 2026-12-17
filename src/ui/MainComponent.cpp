@@ -115,7 +115,7 @@ MainComponent::MainComponent (Session& s)
     {
         browser_.focusChanged();
         // 플러그인 자체 화면(VitaRM · OB-Xf · Dexed …)은 바로 크게 연다. 닫으면 원래대로
-        if (opened && plugins_.detail() != nullptr && plugins_.detail()->isNative() && ! maximized_)
+        if (opened && plugins_.detail() != nullptr && plugins_.detail()->isOwnScreen() && ! maximized_)
         {
             autoMaximized_ = true;
             if (side_ != Side::none)
@@ -545,7 +545,7 @@ bool MainComponent::perform (Action action)
             return true;
 
         case Action::showProjects:
-            showProjects();
+            showHome();
             return true;
 
         case Action::showTempoTrack:
@@ -578,6 +578,9 @@ bool MainComponent::perform (Action action)
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
+    if (homeShown())
+        return false; // 첫 화면에서는 작업 단축키(재생 등)를 쓰지 않는다
+
     if (const auto action = keyMap_.lookup (key))
     {
         const auto handled = perform (*action);
@@ -600,6 +603,9 @@ bool MainComponent::backPressed()
         return true;
     }
 
+    if (homeShown())
+        return false; // 첫 화면에서 뒤로 = 앱을 내린다
+
 
     if (auto* d = plugins_.detail(); d != nullptr && panel_ == Panel::plugins)
     {
@@ -619,7 +625,9 @@ bool MainComponent::backPressed()
         return true;
     }
 
-    return false;
+    // 작업 화면에서 더 닫을 것이 없으면 첫 화면으로 (Logic for iPad 처럼)
+    showHome();
+    return true;
 }
 
 void MainComponent::showOverlay (std::unique_ptr<juce::Component> c)
@@ -897,11 +905,58 @@ void MainComponent::showProjects()
     showOverlay (std::move (sheet));
 }
 
+void MainComponent::showHome()
+{
+    if (session_.isPlaying())
+        session_.togglePlay();
+    if (session_.hasUnsavedChanges())
+        session_.save();
+
+    if (home_ == nullptr)
+    {
+        home_ = std::make_unique<HomeScreen> (session_);
+        home_->onEnter = [this] { closeHome(); };
+        home_->onSettings = [this] { showSettingsMenu(); };
+        home_->onAudioSettings = [this] { showAudioSettings(); };
+        home_->showSheet = [this] (std::unique_ptr<ui::Sheet> sheet) { showOverlay (std::move (sheet)); };
+        home_->notify = [this] (const juce::String& text) { notify (text); };
+        addChildComponent (*home_);
+    }
+    if (overlay_ != nullptr)
+        showOverlay (nullptr);
+    // 안드로이드 WebView(Splice)는 앱 화면 위에 떠 있으니 가린다
+    if (spliceWebShowing())
+        showSide (Side::none);
+    if (spliceWindow_ != nullptr)
+        spliceWindow_->setVisible (false);
+
+    snackbar_.setVisible (false); // 작업 화면의 알림(되돌리기 등)은 첫 화면에서 뜻이 없다
+    home_->setBounds (getLocalBounds());
+    home_->setVisible (true);
+    home_->toFront (false);
+    home_->refresh();
+    updateCovering();
+}
+
+void MainComponent::closeHome()
+{
+    if (home_ == nullptr || ! home_->isVisible())
+        return;
+    // 첫 화면의 단추가 부르므로 지우지 않고 숨긴다 (다시 열 때 그대로 쓴다)
+    home_->setVisible (false);
+    if (spliceWindow_ != nullptr)
+        spliceWindow_->setVisible (true);
+    resized();
+    updateCovering();
+    repaint();
+    grabKeyboardFocus();
+}
+
 bool MainComponent::coveredNow() const
 {
     // 폰처럼 좁으면 옆 칸이 아래 영역을 덮는다
     const auto sideCovers = side_ != Side::none && getWidth() < 700;
-    return overlay_ != nullptr || sideCovers;
+    return overlay_ != nullptr || sideCovers || homeShown();
 }
 
 /** 안드로이드는 기본으로 GPU로 그린다. 데스크톱은 시험할 때만 (환경 변수 POCKETDAW_GPU_UI=1). */
@@ -1132,7 +1187,7 @@ juce::Rectangle<int> MainComponent::handleArea() const
     const auto fraction = maximized_ ? 0.86f : (getHeight() < 520 ? juce::jmax (panelFraction_, 0.5f) : panelFraction_);
     const auto minPanel = getHeight() < 520 ? 140 : 180;
     // 플러그인 자체 화면을 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다)
-    const auto fullPlugin = maximized_ && panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr && const_cast<PluginsArea&> (plugins_).detail()->isNative();
+    const auto fullPlugin = maximized_ && panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr && const_cast<PluginsArea&> (plugins_).detail()->isOwnScreen();
     auto panelHeight = fullPlugin ? juce::jmax (minPanel, available - handleHeight())
                                   : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
                                                   (int) (available * fraction));
@@ -1216,6 +1271,11 @@ void MainComponent::resized()
         viewBar_.toFront (false);
         controlBar_.toFront (false);
         raiseFloating();
+        if (home_ != nullptr)
+        {
+            home_->setBounds (getLocalBounds());
+            home_->toFront (false);
+        }
         if (overlay_ != nullptr)
             overlay_->toFront (false);
         ripple_.setBounds (getLocalBounds());

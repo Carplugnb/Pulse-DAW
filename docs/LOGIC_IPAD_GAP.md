@@ -154,3 +154,11 @@ Logic Pro for iPad 비교 문서의 큰 기능은 다 들어갔다. 남은 것�
 - 이름: Logic 고유 기능 이름을 그대로 쓰지 않게 바꿨다 (Live Loops → Loop Grid, Session Player → Pulse Band,
   Drummer · Bass Player · Keyboard Player → Band Drums · Band Bass · Band Keys, Stem Splitter → Stem Separator,
   Flex → TimeBend, Play Surfaces → Play Panel, Chord ID → Chord Finder). 위 비교 표의 이름은 Logic 쪽 기능을 가리킨다
+
+- 2026-12-17
+  - 첫 화면: 켜면 프로젝트 목록 (이어서 작업 카드 · 새로 만들기 템플릿 6개: 빈 곡 · 비트 · 밴드 반주 · 녹음 · 데모 · 파일로 시작 ·
+    모든 프로젝트 검색 · 정렬 · 이름 바꾸기 · 복제 · 삭제 · 내보내기). 위 막대 왼쪽 집 단추 · 뒤로 가기 끝에서 돌아온다
+  - 4OSC 신스 화면: 자체 화면이 없던 내장 신스에 오실레이터 4 · 필터(곡선) · 엔벨로프 2(ADSR 그림) · LFO 2(보낼 곳 · 양) ·
+    연주(모노 · 레가토 · 폴리, 세기 곡선) · 이펙트 4 를 칸으로. 높이가 모자라면 쪽(오실레이터 · 필터 · LFO · 이펙트)으로 나눈다
+  - Windows 플러그인 런타임 미리 준비: 켜고 8초 뒤 Wi-Fi 에서 받아(SHA256 확인) 깔고 wineboot 까지 해 둔다.
+    설정에서 끌 수 있고, 브라우저 Windows 플러그인 줄에서 지금 받기

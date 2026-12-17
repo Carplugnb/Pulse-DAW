@@ -1,0 +1,52 @@
+#pragma once
+
+#include <juce_core/juce_core.h>
+
+namespace pd::bridge::setup
+{
+
+/** Windows 플러그인용 런타임(Wine + Box64)을 미리 깔아 둔다 (안드로이드).
+
+    CI 가 main 에서 묶음과 latest.json 을 R2 에 올린다 (.github/workflows/bridge-windows.yml):
+        <downloadBase>/runtimes/wine-box64/latest.json
+        { "id": "wine-box64", "version": "1a2b3c4", "url": "https://…/runtimes/wine-box64/….zip", "size": 228611641, "sha256": "…" }
+
+    앱을 켜면 뒤에서 확인해, 없거나 낡았으면 받아서 깔고 (Wi-Fi 같은 요금 없는 연결에서만, 아니면 "지금 받기"를 기다린다)
+    Windows 준비(wineboot)까지 해 둔다. 그래서 처음 Windows 플러그인을 고를 때 기다리지 않는다.
+    APK 에 넣지 않는 까닭: 묶음이 220 MB 넘게 커서 앱을 업데이트할 때마다 다시 받게 된다. */
+enum class Stage { idle, checking, waitingForWifi, downloading, installing, preparing, ready, failed };
+
+struct Status
+{
+    Stage stage = Stage::idle;
+    float progress = 0.0f;          // downloading: 0..1
+    juce::int64 bytes = 0, total = 0;
+    juce::String version, message;  // message: 사용자에게 보일 한 줄
+};
+
+Status status();
+/** 한 줄 설명 (설정 · 플러그인 목록에 보인다). */
+juce::String describe (const Status&);
+
+/** 뒤에서 확인하고 필요하면 받는다. userAsked 면 요금 있는 연결에서도 받는다. 이미 하는 중이면 아무것도 안 한다. */
+void start (bool userAsked);
+/** 앱을 켤 때 (안드로이드만, 시험 · 시나리오에서는 부르지 않는다). 설정에서 끄면 아무것도 안 한다. */
+void startAtLaunch();
+/** 앱을 닫을 때 받던 것을 멈춘다. */
+void stop();
+
+bool autoDownloadEnabled();
+void setAutoDownloadEnabled (bool);
+
+/** 깔린 Wine 런타임의 판 (없으면 빈 문자열). */
+juce::String installedVersion();
+/** latest.json 주소 (환경 변수 PD_RUNTIME_BASE 로 바꿀 수 있다: 시험용). */
+juce::String latestUrl();
+/** 지금 연결이 데이터 요금이 드는 연결인지 (안드로이드 ConnectivityManager). 데스크톱은 false. */
+bool isMeteredNetwork();
+
+/** 상태가 바뀌면 메시지 스레드에서 부른다 (화면을 새로 그리게). */
+void addListener (std::function<void()>* callback);
+void removeListener (std::function<void()>* callback);
+
+} // namespace pd::bridge::setup

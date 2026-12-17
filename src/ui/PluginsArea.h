@@ -31,7 +31,7 @@ public:
         updateProgramText();
         startTimerHz (2);
 
-        if (hasNativeEditor (p))
+        if (hasNativeEditor (p) || hasPulseScreen (p))
         {
             addAndMakeVisible (native_);
             native_.onClick = [this] { if (onOpenNativeEditor) onOpenNativeEditor (pluginId_); };
@@ -584,7 +584,7 @@ public:
             editor = createNativeEditor (*p);
         }
 
-        detail_ = std::make_unique<PluginDetailView> (session_, *t, *p, std::move (editor), view == PluginDetailView::View::quick);
+        detail_ = std::make_unique<PluginDetailView> (session_, *t, *p, std::move (editor), view);
         detail_->onBack = [this] { closeDetailAsync(); };
         detail_->onToggleMaximize = [this] { if (onToggleMaximize) onToggleMaximize(); };
         detail_->onSwitchView = [this, trackId, pluginId] (PluginDetailView::View v)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginControls.h"
+#include "FourOscScreen.h"
 
 namespace pd
 {
@@ -13,19 +14,24 @@ public:
     /** 보기: 간단히(악기 핵심 노브·프리셋·건반) / 화면(플러그인 자체 화면) / 파라미터(전체 목록). */
     enum class View { quick = 0, native = 1, params = 2 };
 
-    PluginDetailView (Session& s, te::AudioTrack& track, te::Plugin& plugin, EditorPtr nativeEditor, bool quick = false)
+    PluginDetailView (Session& s, te::AudioTrack& track, te::Plugin& plugin, EditorPtr nativeEditor, View requested = View::params)
         : session_ (s), plugin_ (&plugin), trackId_ (track.itemID), colour_ (track.getColour()), name_ (plugin.getName())
     {
         setOpaque (true);
         // 이 플러그인 화면(자체 GUI 포함)에서 손잡이를 잡고 놓는 것을 오토메이션 쓰기가 알 수 있게
         session_.watchPluginGestures (plugin);
         native_ = nativeEditor != nullptr;
-        canShowNative_ = hasNativeEditor (plugin) && dynamic_cast<bridge::BridgedInstance*> (instanceOf (plugin)) == nullptr;
+        // 자체 화면이 없는 4OSC 는 Pulse 가 그린 화면을 '화면' 으로 쓴다
+        const auto pulseScreen = hasPulseScreen (plugin);
+        canShowNative_ = pulseScreen || (hasNativeEditor (plugin) && dynamic_cast<bridge::BridgedInstance*> (instanceOf (plugin)) == nullptr);
         isInstrument_ = s.instrumentOf (track) == &plugin;
-        view_ = native_ ? View::native : (quick && isInstrument_ ? View::quick : View::params);
+        pulseScreen_ = ! native_ && pulseScreen && requested == View::native;
+        view_ = native_ || pulseScreen_ ? View::native : (requested == View::quick && isInstrument_ ? View::quick : View::params);
 
         if (native_)
             body_ = std::make_unique<EmbeddedEditorHolder> (std::move (nativeEditor));
+        else if (pulseScreen_)
+            body_ = std::make_unique<FourOscScreen> (s, *dynamic_cast<te::FourOscPlugin*> (&plugin));
         else if (view_ == View::quick)
             body_ = std::make_unique<QuickView> (s, plugin);
         else
@@ -117,6 +123,9 @@ public:
     te::EditItemID trackId() const { return trackId_; }
     te::Plugin& plugin() { return *plugin_; }
     bool isNative() const { return native_; }
+    /** 플러그인 화면 (자체 화면이거나 Pulse 가 그린 신스 화면): 크게 연다. */
+    bool isOwnScreen() const { return native_ || pulseScreen_; }
+    FourOscScreen* fourOscScreen() { return pulseScreen_ ? static_cast<FourOscScreen*> (body_.get()) : nullptr; }
     bool pluginStillExists() const { return plugin_->getOwnerTrack() != nullptr; }
 
     EmbeddedEditorHolder* nativeHolder() { return native_ ? static_cast<EmbeddedEditorHolder*> (body_.get()) : nullptr; }
@@ -291,7 +300,7 @@ private:
     const te::EditItemID trackId_;
     juce::Colour colour_;
     juce::String name_;
-    bool native_ = false, canShowNative_ = false, usesGL_ = false, isInstrument_ = false;
+    bool native_ = false, canShowNative_ = false, usesGL_ = false, isInstrument_ = false, pulseScreen_ = false;
     View view_ = View::params;
     juce::Array<View> views_;
     std::unique_ptr<ui::Segmented> mode_;

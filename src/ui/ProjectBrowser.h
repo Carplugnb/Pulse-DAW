@@ -10,6 +10,24 @@
 namespace pd
 {
 
+/** 프로젝트 이름 바꾸기 페이지 (시트 안): 입력칸 하나. */
+struct ProjectRenamePage : public juce::Component, public ui::SheetContent
+{
+    explicit ProjectRenamePage (const juce::String& name)
+    {
+        editor.setText (name, false);
+        editor.setFont (theme::font (theme::type::body));
+        editor.setIndents (theme::space::m, (theme::size::control - 18) / 2);
+        editor.setSelectAllWhenFocused (true);
+        addAndMakeVisible (editor);
+    }
+    juce::String text() const { return editor.getText(); }
+    int preferredHeight (int) override { return theme::size::control + theme::space::xxl * 2; }
+    void resized() override { editor.setBounds (getLocalBounds().reduced (theme::space::l, theme::space::xl).withHeight (theme::size::control)); }
+    void visibilityChanged() override { if (isShowing()) editor.grabKeyboardFocus(); }
+    juce::TextEditor editor;
+};
+
 /** 프로젝트 카드 하나: 톡 = 바로 열기, 꾹 누르기·⋯ = 이름 바꾸기·복제·삭제. */
 class ProjectCard : public juce::Component, private juce::Timer
 {
@@ -444,7 +462,7 @@ private:
     {
         if (sheet == nullptr)
             return;
-        auto page = std::make_unique<RenamePage> (f.getFileNameWithoutExtension());
+        auto page = std::make_unique<ProjectRenamePage> (f.getFileNameWithoutExtension());
         auto* p = page.get();
         sheet->push (ui::u8 ("이름 바꾸기"), std::move (page), ui::u8 ("완료"), [this, f, p]
         {
@@ -495,24 +513,6 @@ private:
         });
         ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&export_).withStandardItemHeight (theme::size::row));
     }
-
-    /** 이름 바꾸기 페이지: 입력칸 하나. */
-    struct RenamePage : public juce::Component, public ui::SheetContent
-    {
-        explicit RenamePage (const juce::String& name)
-        {
-            editor.setText (name, false);
-            editor.setFont (theme::font (theme::type::body));
-            editor.setIndents (theme::space::m, (theme::size::control - 18) / 2);
-            editor.setSelectAllWhenFocused (true);
-            addAndMakeVisible (editor);
-        }
-        juce::String text() const { return editor.getText(); }
-        int preferredHeight (int) override { return theme::size::control + theme::space::xxl * 2; }
-        void resized() override { editor.setBounds (getLocalBounds().reduced (theme::space::l, theme::space::xl).withHeight (theme::size::control)); }
-        void visibilityChanged() override { if (isShowing()) editor.grabKeyboardFocus(); }
-        juce::TextEditor editor;
-    };
 
     Session& session_;
     juce::Array<juce::File> files_;

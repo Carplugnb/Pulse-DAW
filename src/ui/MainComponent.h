@@ -12,6 +12,7 @@
 #include "MixerView.h"
 #include "PluginsArea.h"
 #include "ProjectBrowser.h"
+#include "HomeScreen.h"
 #include "ThumbBar.h"
 #include "ExpressionStrip.h"
 #include "InputMode.h"
@@ -97,6 +98,12 @@ public:
 
     /** 프로젝트 시트 (목록·새로·열기·저장·가져오기·내보내기). */
     void showProjects();
+    /** 첫 화면 (프로젝트 목록 · 새로 만들기). 작업 중인 곡은 저장하고 재생은 멈춘다. */
+    void showHome();
+    /** 첫 화면을 닫고 작업 화면으로. */
+    void closeHome();
+    bool homeShown() const { return home_ != nullptr && home_->isVisible(); }
+    HomeScreen* home() { return home_.get(); }
     /** 템포 변화 목록과 프로젝트 조 (글로벌 트랙). */
     void showTempoTrack();
     /** 코드 트랙의 코드 고르기 시트 (index -1 = 그 박에 새 코드). */
@@ -262,6 +269,7 @@ private:
     void timerCallback() override;
     InspectorPanel inspector_;
     std::unique_ptr<juce::Component> overlay_;
+    std::unique_ptr<HomeScreen> home_;
     std::unique_ptr<ui::FloatingWindow> spliceWindow_;
     void raiseFloating();
     juce::OpenGLContext gl_;

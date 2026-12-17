@@ -90,6 +90,7 @@ target_sources(PocketDAW PRIVATE
     third_party/fat1/resampler.cc
     third_party/fat1/resampler-table.cc
     src/bridge/Bridge.cpp
+    src/bridge/RuntimeSetup.cpp
     src/ui/ArrangeView.cpp
     src/ui/MainComponent.cpp
     src/ui/MixerView.cpp
@@ -137,6 +138,7 @@ target_link_libraries(PocketDAW PRIVATE
     juce::juce_audio_devices
     juce::juce_audio_processors
     juce::juce_audio_utils
+    juce::juce_cryptography
     juce::juce_recommended_config_flags)
 
 target_compile_options(PocketDAW PRIVATE

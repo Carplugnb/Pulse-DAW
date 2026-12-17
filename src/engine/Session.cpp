@@ -563,10 +563,28 @@ juce::File Session::uniqueProjectFile (const juce::String& baseName) const
 
 void Session::newProject (bool withDemo)
 {
+    newProject (withDemo ? ProjectTemplate::demo : ProjectTemplate::empty);
+}
+
+juce::String Session::templateName (ProjectTemplate t)
+{
+    switch (t)
+    {
+        case ProjectTemplate::beat:      return "Beat";
+        case ProjectTemplate::band:      return "Band";
+        case ProjectTemplate::recording: return "Recording";
+        case ProjectTemplate::demo:      return "Demo";
+        case ProjectTemplate::empty:     break;
+    }
+    return "Untitled";
+}
+
+void Session::newProject (ProjectTemplate kind)
+{
     if (edit_ != nullptr && hasUnsavedChanges())
         save();
 
-    const auto file = uniqueProjectFile (withDemo ? "Demo" : "Untitled");
+    const auto file = uniqueProjectFile (templateName (kind));
     auto created = te::createEmptyEdit (engine_, file);
     for (auto* t : te::getAudioTracks (*created)) // 빈 Edit에 기본으로 들어 있는 트랙은 지우고 우리 트랙으로 채운다
         created->deleteTrack (t);
@@ -574,15 +592,72 @@ void Session::newProject (bool withDemo)
     installEdit (std::move (created), file);
     configureNewEdit();
 
-    if (withDemo)
+    switch (kind)
     {
-        seedDemo();
-    }
-    else
-    {
-        auto* t = addInstrumentTrack (InstrumentPreset::keys);
-        if (auto* clip = createClip (*t, 0.0, 16.0))
-            select (t, clip);
+        case ProjectTemplate::demo:
+            seedDemo();
+            break;
+
+        case ProjectTemplate::beat:
+        {
+            // 드럼 패드 · 베이스 · 건반에 빈 4마디 리전을 깔아 두고 드럼을 고른 채로 연다 (바로 찍어 넣게)
+            auto* drums = addBuiltInTrack ("drums");
+            if (drums != nullptr)
+                drums->setName ("Drums");
+            auto* bass = addInstrumentTrack (InstrumentPreset::bass, "Bass");
+            auto* keys = addInstrumentTrack (InstrumentPreset::keys, "Keys");
+            te::MidiClip* first = nullptr;
+            for (auto* t : { drums, bass, keys })
+                if (t != nullptr)
+                    if (auto* c = createClip (*t, 0.0, 16.0); first == nullptr)
+                        first = c;
+            if (drums != nullptr && first != nullptr)
+                select (drums, first);
+            break;
+        }
+
+        case ProjectTemplate::band:
+        {
+            // Pulse Band 세 연주자 (코드 트랙을 따른다. 코드가 없으면 프로젝트 조의 으뜸 화음)
+            const std::pair<PlayerKind, const char*> players[] = { { PlayerKind::drums, "Drums" }, { PlayerKind::bass, "Bass" }, { PlayerKind::keys, "Keys" } };
+            te::AudioTrack* firstTrack = nullptr;
+            te::MidiClip* firstClip = nullptr;
+            for (const auto& [kindOf, name] : players)
+            {
+                auto* t = kindOf == PlayerKind::drums ? addBuiltInTrack ("drums")
+                                                      : addInstrumentTrack (kindOf == PlayerKind::bass ? InstrumentPreset::bass : InstrumentPreset::keys);
+                if (t == nullptr)
+                    continue;
+                t->setName (name);
+                PlayerSettings settings;
+                settings.kind = kindOf;
+                auto* c = createSessionPlayer (*t, settings);
+                if (firstTrack == nullptr)
+                    firstTrack = t, firstClip = c;
+            }
+            if (firstTrack != nullptr)
+                select (firstTrack, firstClip);
+            break;
+        }
+
+        case ProjectTemplate::recording:
+        {
+            // 목소리·악기를 받을 오디오 트랙 하나 + 반주를 칠 건반 (오디오 트랙을 고른 채로: 녹음 단추가 바로 그 트랙에)
+            auto* keys = addInstrumentTrack (InstrumentPreset::keys, "Keys");
+            if (keys != nullptr)
+                createClip (*keys, 0.0, 16.0);
+            if (auto* voice = addAudioTrack ("Vocal"))
+                select (voice, nullptr);
+            break;
+        }
+
+        case ProjectTemplate::empty:
+        {
+            auto* t = addInstrumentTrack (InstrumentPreset::keys);
+            if (auto* clip = createClip (*t, 0.0, 16.0))
+                select (t, clip);
+            break;
+        }
     }
 
     undoManager().clearUndoHistory();

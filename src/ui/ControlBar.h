@@ -168,7 +168,7 @@ public:
 
         play_.setTintOnly (true);
         cycle_.setOnColours (theme::yellow, theme::onYellow);
-        menu_.setTooltip (juce::String::fromUTF8 ("프로젝트 (Ctrl+O)"));
+        menu_.setTooltip (juce::String::fromUTF8 ("프로젝트 목록 (Ctrl+O)"));
         undo_.setTooltip (juce::String::fromUTF8 ("되돌리기 (Ctrl+Z)"));
         redo_.setTooltip (juce::String::fromUTF8 ("다시 실행 (Ctrl+Shift+Z)"));
         rewind_.setTooltip (juce::String::fromUTF8 ("처음으로"));
@@ -397,7 +397,7 @@ private:
 
     Session& session_;
     ActionTarget& target_;
-    IconButton menu_ { "Projects", icons::Kind::menu },
+    IconButton menu_ { "Projects", icons::Kind::home },
                undo_ { "Undo", icons::Kind::undo },
                redo_ { "Redo", icons::Kind::redo },
                rewind_ { "Go to start", icons::Kind::rewind },

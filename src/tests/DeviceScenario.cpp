@@ -654,6 +654,22 @@ void DeviceScenario::build()
         else
             check (false, "an audio output device is open");
         check (peer() != nullptr, "the app window is on screen");
+        // 첫 화면 (켜면 보이는 프로젝트 목록)
+        main_.showHome();
+    });
+    then (700, [this]
+    {
+        check (main_.homeShown(), "the home screen shows");
+        snap ("00-home");
+        auditTouchTargets ("home");
+        if (auto* h = main_.home())
+            tapOn (h->continueCard().openButton()); // 손가락으로 '이어서 하기'
+    });
+    then (600, [this]
+    {
+        check (! main_.homeShown(), "'이어서 하기' opens the work screen");
+        if (main_.homeShown())
+            main_.closeHome();
         snap ("01-start");
         auditTouchTargets ("start");
     });

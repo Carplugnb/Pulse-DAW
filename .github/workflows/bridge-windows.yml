@@ -104,3 +104,42 @@ jobs:
           (cd bridge-win && zip -q ../PocketDAWBridge-windows-x64.zip PocketDAWBridge.exe)
           aws s3 cp PocketDAWBridge-windows-x64.zip "s3://$BUCKET/pc-bridge/PocketDAWBridge-windows-x64.zip" \
             --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --content-type application/zip --cache-control "no-cache, max-age=0"
+
+  # 안드로이드 앱이 뒤에서 미리 받아 까는 Wine 런타임 (src/bridge/RuntimeSetup.cpp): R2 에 묶음과 latest.json 을 올린다
+  # (main 만, R2 비밀값이 있을 때). 주소: <공개 주소>/runtimes/wine-box64/latest.json
+  publish-wine-runtime:
+    needs: wine-runtime
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pocketdaw-wine-runtime
+          path: rt
+      - name: R2에 올리기 (Wine 런타임)
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          BUCKET: pocketdaw-releases
+          DOWNLOAD_BASE: https://pocketdaw.semanti-symptom.org
+        run: |
+          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::notice::R2 비밀값이 없어 Wine 런타임 올리기는 건너뛰어요"
+            exit 0
+          fi
+          ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          VERSION="${GITHUB_SHA::7}"
+          FILE="pocketdaw-wine-runtime-$VERSION.zip"
+          SIZE=$(stat -c %s rt/pocketdaw-wine-runtime.zip)
+          SHA=$(sha256sum rt/pocketdaw-wine-runtime.zip | cut -d' ' -f1)
+          aws s3 cp rt/pocketdaw-wine-runtime.zip "s3://$BUCKET/runtimes/wine-box64/$FILE" --endpoint-url "$ENDPOINT" \
+            --content-type application/zip --cache-control "public, max-age=31536000, immutable"
+          printf '{ "id": "wine-box64", "version": "%s", "url": "%s/runtimes/wine-box64/%s", "size": %s, "sha256": "%s" }\n' \
+            "$VERSION" "$DOWNLOAD_BASE" "$FILE" "$SIZE" "$SHA" > latest.json
+          cat latest.json
+          aws s3 cp latest.json "s3://$BUCKET/runtimes/wine-box64/latest.json" --endpoint-url "$ENDPOINT" \
+            --content-type application/json --cache-control "no-cache, max-age=0"
