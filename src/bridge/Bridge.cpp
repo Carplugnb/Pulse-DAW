@@ -121,18 +121,19 @@ namespace
             return env;
 
         // 에뮬레이션(Box64)에서는 Wine 프로세스 하나하나가 수백 MB 를 먹는다. 접두 만들기(wineboot)가 띄우는
-        // explorer · plugplay · svchost · winedevice(×3) · iexplore 까지 합치면 10개 남짓이 한꺼번에 떠서
+        // plugplay · svchost · winedevice(×3) · iexplore 까지 합치면 10개 남짓이 한꺼번에 떠서
         // 4GB 기기(TB370FU)는 메모리가 바닥나고, 안드로이드는 앱의 자식 프로세스를 정리(phantom process)해 버렸다.
-        // 플러그인을 띄우는 데는 이것들이 필요 없어서 끈다 (PC에서 접두 만들기 · 검사 확인, 동시 프로세스 10 → 4).
+        // 플러그인을 띄우는 데는 이것들이 필요 없어서 끈다 (PC에서 접두 만들기 · 검사 확인, 동시 프로세스 10 → 5).
+        // explorer 는 남긴다: 데스크톱 창을 만드는 프로세스라 끄면 창(숨은 메시지 창 포함)을 만드는 플러그인이 실패할 수 있다.
         if (r.launcher.joinIntoString (" ").containsIgnoreCase ("box64"))
         {
-            static const char* lean = "explorer.exe=d;plugplay.exe=d;iexplore.exe=d;winemenubuilder.exe=d;winedevice.exe=d;svchost.exe=d";
+            static const char* lean = "plugplay.exe=d;iexplore.exe=d;winemenubuilder.exe=d;winedevice.exe=d;svchost.exe=d";
             bool found = false;
             for (auto& e : env)
                 if (e.startsWith ("WINEDLLOVERRIDES="))
                 {
                     found = true;
-                    if (! e.contains ("explorer.exe"))
+                    if (! e.contains ("plugplay.exe"))
                         e << (e.endsWithChar ('=') ? "" : ";") << lean;
                 }
             if (! found)

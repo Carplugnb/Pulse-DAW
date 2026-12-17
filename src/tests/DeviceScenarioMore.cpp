@@ -116,7 +116,12 @@ void DeviceScenario::buildWine()
     // 1. 런타임 묶음 설치 (이미 있으면 건너뛴다)
     then (300, [this]
     {
-        if (auto r = wineRuntime(); r && r->isAvailable())
+        // reinstall-runtime 파일을 넣으면 깔린 묶음이 있어도 새로 깐다 (한 번)
+        const auto reinstall = downloadsFile ("reinstall-runtime");
+        const auto force = reinstall.existsAsFile();
+        if (force)
+            reinstall.deleteFile();
+        if (auto r = wineRuntime(); ! force && r && r->isAvailable())
         {
             log ("wine runtime already installed");
             bgDone_ = true;

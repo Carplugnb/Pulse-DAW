@@ -83,13 +83,29 @@ tar -xf "$work/wine.tar.xz" -C "$work/wine-unpack"
 mv "$work"/wine-unpack/* "$pack/wine"
 
 echo "== x86_64 라이브러리 =="
-pkgs=(libc6 libgcc-s1 libstdc++6 zlib1g libbz2-1.0 libfreetype6 libpng16-16t64 libbrotli1 liblzma5)
+# libfreetype6 은 harfbuzz 를 NEEDED 로 가진다. 빠지면 Wine 의 글꼴 초기화가 빈 함수 포인터를 불러 죽고
+# (Box64 "Ask to run at NULL"), 그 바람에 window station/데스크톱이 안 만들어져 wineboot 가 끝없이 돈다
+# (TB322FC 실기기에서 확인). 리눅스 PC에서는 시스템 라이브러리가 대신 쓰여 드러나지 않았다.
+pkgs=(libc6 libgcc-s1 libstdc++6 zlib1g libbz2-1.0 libfreetype6 libpng16-16t64 libbrotli1 liblzma5
+      libharfbuzz0b libglib2.0-0t64 libgraphite2-3 libpcre2-8-0 libfontconfig1 libexpat1)
 (cd "$work/debs" && apt-get download "${pkgs[@]}" || { sudo apt-get update -q && apt-get download "${pkgs[@]}"; })
 for d in "$work"/debs/*.deb; do dpkg-deb -x "$d" "$work/root"; done
 cp -a "$work"/root/usr/lib/x86_64-linux-gnu/*.so* "$pack/x86_64-libs/" 2>/dev/null || true
 cp -a "$work"/root/lib/x86_64-linux-gnu/*.so* "$pack/x86_64-libs/" 2>/dev/null || true
 cp -aL "$work"/root/usr/lib64/ld-linux-x86-64.so.2 "$pack/x86_64-libs/" 2>/dev/null \
     || cp -aL "$work"/root/lib64/ld-linux-x86-64.so.2 "$pack/x86_64-libs/"
+
+# 빠진 x86_64 라이브러리가 없는지 확인 (Wine 의 unix 쪽 .so 와 x86_64-libs 의 NEEDED)
+missing=0
+for so in "$pack"/x86_64-libs/*.so* "$pack"/wine/lib/wine/x86_64-unix/*.so; do
+    [ -f "$so" ] || continue
+    for need in $(readelf -d "$so" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+        if [ ! -e "$pack/x86_64-libs/$need" ] && [ ! -e "$pack/wine/lib/wine/x86_64-unix/$need" ]; then
+            echo "!! $(basename "$so") 가 찾는 $need 가 없어요"; missing=1
+        fi
+    done
+done
+[ "$missing" = 0 ] && echo "x86_64 라이브러리: 빠진 것 없음"
 
 cp "$bridge_exe" "$pack/PocketDAWBridge.exe"
 mkdir -p "$pack/prefix" "$pack/home"
@@ -110,7 +126,7 @@ cat > "$pack/runtime.json" <<'JSON'
     "WINEPREFIX": "{root}/prefix",
     "WINEARCH": "win64",
     "WINEDEBUG": "-all",
-    "WINEDLLOVERRIDES": "winex11.drv=;winewayland.drv=;mscoree=;mshtml=;explorer.exe=d;plugplay.exe=d;iexplore.exe=d;winemenubuilder.exe=d;winedevice.exe=d;svchost.exe=d",
+    "WINEDLLOVERRIDES": "winex11.drv=;winewayland.drv=;mscoree=;mshtml=;plugplay.exe=d;iexplore.exe=d;winemenubuilder.exe=d;winedevice.exe=d;svchost.exe=d",
     "HOME": "{root}/home",
     "TMPDIR": "{root}/home"
   },
