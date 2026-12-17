@@ -351,6 +351,112 @@ void DeviceScenario::buildWine()
             session_.togglePlay();
         snap ("w4-played");
     });
+
+    // 5. 사용자가 가진 Windows 플러그인 하나 더 (extra-plugin.zip + extra-plugin.txt 의 첫 줄 = 플러그인 이름).
+    //    상용 플러그인은 앱에 넣지 않고, 시험할 때만 기기로 보낸다
+    then (300, [this]
+    {
+        extraZip_ = downloadsFile ("extra-plugin.zip");
+        const auto nameFile = downloadsFile ("extra-plugin.txt");
+        extraName_ = nameFile.existsAsFile() ? nameFile.loadFileAsString().trim().upToFirstOccurrenceOf ("\n", false, false).trim() : juce::String();
+        const auto r = wineRuntime();
+        if (! extraZip_.existsAsFile() || extraName_.isEmpty() || ! r || r->pluginFolders.isEmpty())
+            return log ("no extra plug-in to try");
+        const auto folder = r->pluginFolders.getFirst();
+        juce::ZipFile zip (extraZip_);
+        const auto result = zip.uncompressTo (folder, true);
+        check (result.wasOk(), extraName_ + " goes into the Windows VST3 folder (" + result.getErrorMessage() + ")");
+        worstGapMs_ = 0.0;
+        lastPoll_ = 0.0;
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        main_.showSide (MainComponent::Side::browser);
+        main_.browser().showInstruments();
+        main_.browser().rescanAfterImport();
+    });
+    waitUntil ("extra plug-in scan", 10 * 60 * 1000, [this] { watchHealth ("scanning extra"); return extraName_.isEmpty() || ! main_.browser().isScanning(); });
+    then (300, [this]
+    {
+        if (extraName_.isEmpty())
+            return;
+        const juce::PluginDescription* found = nullptr;
+        const auto known = bridge::knownBridgedPlugins (session_.engine());
+        juce::StringArray names;
+        for (auto& d : known)
+        {
+            names.add (d.name);
+            if (d.name.containsIgnoreCase (extraName_))
+                found = &d;
+        }
+        log ("extra scan took " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s: " + main_.browser().lastScanMessage() + " [" + names.joinIntoString (", ") + "]");
+        check (found != nullptr, extraName_ + " is found through Wine + Box64");
+        if (found == nullptr)
+            return;
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        auto* t = session_.addPluginTrack (*found);
+        check (t != nullptr, extraName_ + " goes on a new track (" + session_.lastPluginError() + ")");
+        if (t != nullptr)
+            joinTrack_ = t->itemID;
+        else
+            extraName_.clear();
+    });
+    waitUntil ("extra plug-in loads", 8 * 60 * 1000, [this]
+    {
+        watchHealth ("loading extra");
+        if (extraName_.isEmpty())
+            return true;
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        return ext == nullptr || ext->getAudioPluginInstance() != nullptr || ! ext->isInitialisingAsync();
+    });
+    then (300, [this]
+    {
+        if (extraName_.isEmpty())
+            return;
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;
+        log (extraName_ + " start took " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s"
+             + (ext != nullptr && ext->getLoadError().isNotEmpty() ? ", error: " + ext->getLoadError() : juce::String()));
+        check (inst != nullptr && inst->isAlive(), extraName_ + " runs in Wine + Box64");
+        if (t == nullptr || inst == nullptr)
+        {
+            extraName_.clear();
+            return;
+        }
+        log (extraName_ + ": " + juce::String (inst->getParameters().size()) + " parameters, " + juce::String (inst->getNumPrograms()) + " programs");
+        auto* clip = session_.createClip (*t, 0.0, 16.0);
+        for (int i = 0; i < 16; ++i)
+            clip->getSequence().addNote (57 + (i % 4) * 3, te::BeatPosition::fromBeats (i * 1.0), te::BeatDuration::fromBeats (0.8), 110, 0, nullptr);
+        session_.setSolo (*t, true);
+        session_.seek (0.0);
+        if (! session_.isPlaying())
+            session_.togglePlay();
+        if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+            xruns0_ = dev->getXRunCount();
+        peak_ = -100.0f;
+        session_.takePeakDb (nullptr);
+        snap ("x1-loaded");
+    });
+    for (int i = 0; i < 40; ++i)
+        then (250, [this] { if (extraName_.isNotEmpty()) peak_ = juce::jmax (peak_, session_.takePeakDb (nullptr)); watchHealth ("playing extra"); });
+    then (100, [this]
+    {
+        if (extraName_.isEmpty())
+            return;
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;
+        check (peak_ > -40.0f, extraName_ + " is heard (peak " + juce::String (peak_, 1) + " dB)");
+        if (inst != nullptr)
+            log (extraName_ + " late blocks: " + juce::String (inst->numLateBlocks()) + ", alive " + juce::String (inst->isAlive() ? "yes" : "no"));
+        if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+            log (extraName_ + " xruns: " + juce::String (dev->getXRunCount() - xruns0_));
+        if (t != nullptr)
+            session_.setSolo (*t, false);
+        if (session_.isPlaying())
+            session_.togglePlay();
+        snap ("x2-played");
+    });
 }
 
 } // namespace pd

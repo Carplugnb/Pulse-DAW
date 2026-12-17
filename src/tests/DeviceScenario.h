@@ -50,6 +50,8 @@ private:
     juce::uint32 lastHealthLog_ = 0;
     std::atomic<bool> bgDone_ { false };
     juce::String bgResult_;
+    juce::File extraZip_;
+    juce::String extraName_;
     std::thread bgThread_;
 
     // 터치 (창 기준 좌표)
