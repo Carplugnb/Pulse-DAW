@@ -37,8 +37,16 @@ public:
             native_.onClick = [this] { if (onOpenNativeEditor) onOpenNativeEditor (pluginId_); };
         }
 
+        // 간단히 보기와 같은 한국어 이름을 쓴다 (밝기 · 울림 …)
+        const auto smart = smartParameters (p, 32);
         for (auto* param : mainParameters (p, instrument_ ? 6 : 4))
-            addAndMakeVisible (knobs_.add (new ParamKnob (*param, false)));
+        {
+            auto* knob = knobs_.add (new ParamKnob (*param, false));
+            for (auto& sp : smart)
+                if (sp.param == param && sp.label != param->getParameterName())
+                    knob->setDisplayName (sp.label);
+            addAndMakeVisible (knob);
+        }
 
         addAndMakeVisible (power_);
         power_.setClickingTogglesState (true);

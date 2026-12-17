@@ -110,6 +110,9 @@ public:
 
     /** 파라미터 값이 바뀌었으면 노브를 따라가게 한다. */
     void refresh() { timerCallback(); }
+    /** 보이는 이름 (내장 신스는 한국어 이름으로). */
+    void setDisplayName (const juce::String& n) { name_ = n; repaint(); }
+    const juce::String& displayName() const { return name_; }
 
     juce::Slider& slider() { return slider_; }
 
