@@ -2,6 +2,9 @@
 // 시나리오 3 (곡 하나 끝까지)은 DeviceScenarioSong.cpp.
 #include "DeviceScenario.h"
 #include "../bridge/Bridge.h"
+#if ! defined (_WIN32)
+ #include <dirent.h>
+#endif
 #include "../engine/AppFolders.h"
 
 namespace pd
@@ -14,11 +17,18 @@ namespace
     {
         int count = 0;
         juce::int64 rssKb = 0;
-        for (const auto& entry : juce::RangedDirectoryIterator (juce::File ("/proc"), false, "*", juce::File::findDirectories))
+        juce::Array<juce::File> dirs;
+       #if ! defined (_WIN32)
+        if (auto* d = ::opendir ("/proc"))
         {
-            const auto dir = entry.getFile();
-            if (! dir.getFileName().containsOnly ("0123456789"))
-                continue;
+            while (auto* e = ::readdir (d))
+                if (e->d_name[0] >= '1' && e->d_name[0] <= '9')
+                    dirs.add (juce::File ("/proc/" + juce::String (e->d_name)));
+            ::closedir (d);
+        }
+       #endif
+        for (const auto& dir : dirs)
+        {
             juce::MemoryBlock raw;
             if (! dir.getChildFile ("cmdline").loadFileAsData (raw) || raw.getSize() == 0)
                 continue;
@@ -106,7 +116,12 @@ void DeviceScenario::buildWine()
     // 1. 런타임 묶음 설치 (이미 있으면 건너뛴다)
     then (300, [this]
     {
-        if (auto r = wineRuntime(); r && r->isAvailable())
+        // reinstall-runtime 파일을 넣으면 깔린 묶음이 있어도 새로 깐다 (한 번)
+        const auto reinstall = downloadsFile ("reinstall-runtime");
+        const auto force = reinstall.existsAsFile();
+        if (force)
+            reinstall.deleteFile();
+        if (auto r = wineRuntime(); ! force && r && r->isAvailable())
         {
             log ("wine runtime already installed");
             bgDone_ = true;
@@ -157,6 +172,54 @@ void DeviceScenario::buildWine()
             return;
         }
         log ("prefix ready before: " + juce::String (bridge::isPrefixReady (*r) ? "yes" : "no"));
+        // 진단: Box64 가 이 기기에서 뜨는지, 명령이 어떻게 생겼는지
+        {
+            const auto cmd = r->programCommand ({ "wineboot", "-i" });
+            log ("wineboot command: " + cmd.joinIntoString (" ").substring (0, 600));
+            log ("wineboot command tail: " + cmd.joinIntoString (" ").substring (600));
+            auto envOnly = cmd;
+            const auto at = envOnly.indexOf (r->launcher[0]);
+            if (at > 0)
+                envOnly.removeRange (at, envOnly.size() - at);
+            auto version = envOnly;
+            version.add (r->launcher[0]);
+            version.add ("--version");
+            auto niceVersion = envOnly;
+            niceVersion.addArray ({ "/system/bin/nice", "-n", "10", r->launcher[0], "--version" });
+            auto wineVersion = envOnly;
+            wineVersion.addArray ({ r->launcher[0], r->launcher.size() > 1 ? r->launcher[1] : juce::String(), "--version" });
+            // 셸로 감싸서 신호로 죽었는지(128+신호) 보이게
+            const auto root = r->launcher[0].upToLastOccurrenceOf ("/box64/", false, false);
+            const auto envText = envOnly.joinIntoString (" ", 1).replace (";", "\\;");
+            const auto ld = root + "/aarch64-libs/ld-linux-aarch64.so.1";
+            auto shProbe = [] (const juce::String& line) { return juce::StringArray { "/system/bin/sh", "-c", line + " 2>&1; echo rc=$?" }; };
+            for (const auto& probe : { shProbe (ld.quoted() + " --version | head -1"),
+                                       shProbe (ld.quoted() + " --list " + r->launcher[0].quoted()),
+                                       shProbe ("/system/bin/env " + envText + " " + r->launcher[0].quoted() + " --version"),
+                                       shProbe ("/system/bin/env " + envText + " GLIBC_TUNABLES=glibc.pthread.rseq=0 " + r->launcher[0].quoted() + " --version"),
+                                       shProbe ("/system/bin/env " + envText + " BOX64_LOG=2 BOX64_NOBANNER=0 " + r->launcher[0].quoted() + " " + r->launcher[1].quoted() + " --version | tail -20"),
+                                       shProbe ("cat /proc/self/status | grep -i seccomp; getprop ro.build.version.sdk") })
+            {
+                juce::ChildProcess c;
+                if (c.start (probe, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+                    log ("probe2 " + probe[2].fromLastOccurrenceOf ("Runtimes/wine", false, false).substring (0, 60) + ": "
+                         + c.readAllProcessOutput().trim().replace ("\n", " | ").substring (0, 900));
+            }
+            for (const auto& probe : { version, niceVersion, wineVersion,
+                                       juce::StringArray { r->launcher[0], "--version" },
+                                       juce::StringArray { "/system/bin/sh", "-c", "id; ls -l " + r->launcher[0].quoted() + "; uname -a" } })
+            {
+                juce::ChildProcess c;
+                if (c.start (probe, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+                {
+                    const auto text = c.readAllProcessOutput();
+                    log ("probe " + probe.joinIntoString (" ").fromLastOccurrenceOf ("Runtimes/wine", false, false).substring (0, 80) + " exit " + juce::String ((int) c.getExitCode()) + ": "
+                         + text.trim().replace ("\n", " | ").substring (0, 400));
+                }
+                else
+                    log ("probe " + probe[0] + " did not start");
+            }
+        }
         t0_ = juce::Time::getMillisecondCounterHiRes();
         worstGapMs_ = 0.0;
         lastPoll_ = 0.0;
