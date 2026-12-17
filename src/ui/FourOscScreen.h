@@ -435,7 +435,9 @@ public:
     int widthFor (int h) const { return juce::jmax (minWidth_, columnsFor (h) * cellSize (h) + 2 * pad); }
     int cellFor (int h) const { return cellSize (h); }
     void setMinWidth (int w) { minWidth_ = w; }
-    bool showsGraph (int h) const { return graph_ != nullptr && rawArea (h) - graphMin - 6 >= minCell; }
+    bool showsGraph (int h) const { return graph_ != nullptr && graphAllowed_ && rawArea (h) - graphMin - 6 >= minCell; }
+    /** 화면이 좁으면 그림을 빼고 노브만 (칸을 다 보이게). */
+    void setGraphAllowed (bool a) { graphAllowed_ = a; }
 
     /** 이 높이에서 칸 격자 줄 · 칸 수. */
     int rowsFor (int h) const
@@ -457,7 +459,7 @@ public:
         auto r = getLocalBounds().reduced (pad, 0).removeFromTop (titleHeight);
         g.setColour (on_ ? theme::text : theme::textDim);
         g.setFont (theme::font (13.0f, true));
-        g.drawFittedText (title_, r.withTrimmedRight (power_ != nullptr ? 34 : 0), juce::Justification::centredLeft, 1, 0.7f);
+        g.drawFittedText (title_, r.withTrimmedRight (power_ != nullptr ? 48 : 0), juce::Justification::centredLeft, 1, 0.7f);
     }
 
     void resized() override
@@ -466,7 +468,7 @@ public:
         auto r = getLocalBounds().reduced (pad, 0);
         auto titleRow = r.removeFromTop (titleHeight);
         if (power_ != nullptr)
-            power_->setBounds (titleRow.removeFromRight (titleHeight + 6).withSizeKeepingCentre (titleHeight + 6, titleHeight + 2));
+            power_->setBounds (titleRow.removeFromRight (48).withTrimmedRight (-pad + 2)); // 손가락 크기 (44 이상)
         r.removeFromBottom (pad - 2);
         if (controls_ != nullptr)
         {
@@ -499,7 +501,7 @@ public:
             cells_[(size_t) i]->setBounds (grid.getX() + (i % cols) * cellW, grid.getY() + (i / cols) * cellH, cellW, cellH);
     }
 
-    static constexpr int titleHeight = 30, pad = 10, minCell = 70, maxCell = 100, graphMin = 48;
+    static constexpr int titleHeight = 44, pad = 10, minCell = 70, maxCell = 100, graphMin = 48;
 
 private:
     /** 제목 · 조작 줄 · 아래 단추를 뺀 높이 (그림 + 칸 격자). */
@@ -526,6 +528,7 @@ private:
 
     juce::String title_;
     int minColumns_ = 2, minWidth_ = 0, cellLimit_ = 0, rowCap_ = 0;
+    bool graphAllowed_ = true;
     std::vector<std::unique_ptr<Knob>> knobs_;
     std::vector<std::unique_ptr<ChoiceCell>> choices_;
     std::vector<juce::Component*> cells_;
@@ -899,12 +902,12 @@ private:
     {
         int rows = 1, rowH = 0, cellLimit = 0, rowCap = 0, width = 0;
         std::vector<int> rowOf;
-        bool fits = false;
+        bool fits = false, graphs = true;
     };
 
     /** 이 칸들을 w×h 안에 놓을 방법. 화면 줄 수(1~3)마다, 칸 격자를 덜 쌓는 것(노브가 크다)부터 해 보고,
         조금 넘치면 노브를 살짝 줄여 맞춘다. 끝까지 안 들어가면 가장 좁은 것으로 두고 옆으로 민다. */
-    Plan plan (const std::vector<fourosc::Section*>& secs, int w, int h) const
+    Plan plan (const std::vector<fourosc::Section*>& secs, int w, int h, bool mayDropGraphs) const
     {
         constexpr int gap = 8, margin = 8, minRow = 226;
         const auto maxRows = juce::jlimit (1, 3, (h - 2 * margin + gap) / (minRow + gap));
@@ -974,15 +977,25 @@ private:
         // 그림이 없는 칸들(이펙트)은 낮게 여러 줄로 놓는 편이 덜 빈다
         const auto anyGraph = std::any_of (secs.begin(), secs.end(), [] (auto* s) { return s->graph() != nullptr; });
         Plan p, best;
-        for (int i = 1; i <= maxRows; ++i)
+        // 그림을 둔 채로 먼저, 안 되면 그림을 빼고 (옆으로 밀지 않고 칸이 다 보이게)
+        for (auto graphs : { true, false })
         {
-            const auto rows = anyGraph ? i : maxRows + 1 - i;
-            for (int cap = 1; cap <= 4; ++cap)
-                if (attempt (rows, cap, true, p))
-                    return p;
-            if (attempt (rows, 0, true, p))
-                return p;
+            if (! graphs && (! anyGraph || ! mayDropGraphs))
+                break;
+            for (auto* s : secs)
+                s->setGraphAllowed (graphs);
+            for (int i = 1; i <= maxRows; ++i)
+            {
+                const auto rows = anyGraph ? i : maxRows + 1 - i;
+                for (int cap = 1; cap <= 4; ++cap)
+                    if (attempt (rows, cap, true, p))
+                        return (p.graphs = graphs, p);
+                if (attempt (rows, 0, true, p))
+                    return (p.graphs = graphs, p);
+            }
         }
+        for (auto* s : secs)
+            s->setGraphAllowed (true);
         attempt (maxRows, 0, false, best);
         return best;
     }
@@ -999,18 +1012,18 @@ private:
             all.push_back (s.get());
 
         // 다 들어가면 한 화면에, 아니면 쪽(오실레이터 · 필터 … )으로 나눈다
-        auto chosen = plan (all, area.getWidth(), area.getHeight());
+        auto chosen = plan (all, area.getWidth(), area.getHeight(), false); // 다 한 화면에: 그림은 빼지 않는다
         std::vector<fourosc::Section*> shown = all;
         if (! chosen.fits)
         {
             pages_->setVisible (true);
-            auto bar = area.removeFromTop (44).reduced (margin, 5);
+            auto bar = area.removeFromTop (54).reduced (margin, 5); // 손가락 크기 쪽 단추 (44)
             pages_->setBounds (bar.withSizeKeepingCentre (juce::jmin (bar.getWidth(), 560), bar.getHeight()));
             shown.clear();
             for (size_t i = 0; i < sections_.size(); ++i)
                 if (pageOf_[i] == pages_->selected())
                     shown.push_back (sections_[i].get());
-            chosen = plan (shown, area.getWidth(), area.getHeight());
+            chosen = plan (shown, area.getWidth(), area.getHeight(), true);
         }
         else
             pages_->setVisible (false);
@@ -1021,6 +1034,7 @@ private:
             s->setVisible (std::find (shown.begin(), shown.end(), s.get()) != shown.end());
         for (auto* s : shown)
         {
+            s->setGraphAllowed (chosen.graphs);
             s->setCellLimit (chosen.cellLimit);
             s->setRowCap (chosen.rowCap);
         }

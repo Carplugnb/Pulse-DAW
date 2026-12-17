@@ -1165,13 +1165,20 @@ inline int runUiTest (const juce::File& outDir)
 
                 // 탭 · 폰 크기에서도 칸이 들어간다 (넘치면 쪽으로 나눈다)
                 const auto oldBounds = main->getBounds();
-                for (auto [w, h, name] : { std::tuple<int, int, const char*> { 1024, 640, "y700" }, { 900, 400, "phone-landscape" } })
+                for (auto [w, h, name] : { std::tuple<int, int, const char*> { 1024, 640, "y700" }, { 1105, 692, "tb322" }, { 900, 400, "phone-landscape" } })
                 {
                     main->setSize (w, h);
                     pump (300);
                     screen->showPage (0);
                     pump (100);
                     layoutOk (name);
+                    if (w > 1100)
+                    {
+                        // 실기기 탭(TB322, 1105×692)에서는 오실레이터 넷이 옆으로 밀지 않고 다 보인다
+                        auto* viewed = screen->viewport().getViewedComponent();
+                        check (viewed != nullptr && viewed->getWidth() <= screen->viewport().getWidth(),
+                               juce::String (name) + ": all four oscillators fit without scrolling sideways");
+                    }
                     snapshot (juce::String ("04i5-4osc-") + name);
                 }
                 main->setBounds (oldBounds);
