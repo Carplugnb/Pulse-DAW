@@ -114,6 +114,8 @@ public:
     void showBusSends (te::AudioTrack&);
     void showSessionPlayer (te::MidiClip&);
     void showStemSplit (te::AudioClipBase&);
+    /** 오디오 리전의 빠르기를 찾아 맞추기 (프로젝트 템포 · 리전 따라가기). */
+    void showClipTempo (te::AudioClipBase&);
     /** 버스의 이펙트를 플러그인 화면에 연다. */
     void openBus (Session::Bus);
     /** 플러그인 추가 시트 (파일을 앱 안으로 받기). */

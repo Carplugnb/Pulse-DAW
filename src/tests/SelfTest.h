@@ -1462,6 +1462,101 @@ inline void selfTestJoin (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 빠르기 찾기: 만든 드럼 박에서 BPM 을 맞히는지 (반 박 · 두 배 실수 없이), 맞추기 두 가지. PD_SELFTEST_ONLY=tempo */
+inline void selfTestTempo (test::Checker& check)
+{
+    // 킥(낮은 사인 감쇠) · 스네어(잡음) · 하이햇(짧은 잡음) 으로 4/4 박을 만든다
+    const auto makeBeat = [] (double bpm, double seconds, double rate, bool swingHats, unsigned seed)
+    {
+        juce::Random rng ((juce::int64) seed);
+        std::vector<float> x ((size_t) (seconds * rate), 0.0f);
+        const auto beat = 60.0 / bpm;
+        const auto lead = 0.137; // 박이 0초에서 시작하지 않게
+        for (int b = 0; lead + b * beat < seconds; ++b)
+        {
+            const auto t0 = lead + b * beat;
+            const auto addHit = [&] (double t, int kind, float gain)
+            {
+                const auto start = (size_t) (t * rate);
+                const auto len = (size_t) ((kind == 0 ? 0.25 : kind == 1 ? 0.15 : 0.04) * rate);
+                for (size_t i = 0; i < len && start + i < x.size(); ++i)
+                {
+                    const auto tt = (double) i / rate;
+                    float v = 0.0f;
+                    if (kind == 0)
+                        v = (float) (std::sin (juce::MathConstants<double>::twoPi * (55.0 + 80.0 * std::exp (-tt * 30.0)) * tt) * std::exp (-tt * 12.0));
+                    else
+                        v = (rng.nextFloat() * 2.0f - 1.0f) * (float) std::exp (-tt * (kind == 1 ? 25.0 : 90.0));
+                    x[start + i] += gain * v;
+                }
+            };
+            addHit (t0, (b % 2 == 0) ? 0 : 1, 0.8f);
+            addHit (t0 + beat * (swingHats ? 0.6 : 0.5), 2, 0.3f);
+            addHit (t0, 2, 0.25f);
+        }
+        for (auto& v : x)
+            v += (rng.nextFloat() * 2.0f - 1.0f) * 0.01f;
+        return x;
+    };
+
+    juce::StringArray results, wrong;
+    for (auto [bpm, swing] : { std::pair<double, bool> { 128.0, false }, { 93.0, true }, { 174.0, false }, { 70.0, false }, { 120.0, false }, { 140.0, true } })
+    {
+        const auto x = makeBeat (bpm, 30.0, 44100.0, swing, (unsigned) bpm);
+        const auto g = tempo::detect (x.data(), (int) x.size(), 44100.0);
+        results.add (juce::String (bpm, 0) + "->" + juce::String (g.bpm, 1) + "(" + juce::String (g.confidence, 2) + ")");
+        // 70 BPM 에 8분 하이햇은 140 으로 들어도 맞다 (두 배는 고를 수 있게 메뉴에 있다)
+        const auto ok = std::abs (g.bpm - bpm) <= 0.6 || (bpm < 80.0 && std::abs (g.bpm - bpm * 2.0) <= 1.0);
+        if (! ok || g.confidence < 0.3f)
+            wrong.add (juce::String (bpm, 0));
+    }
+    check (wrong.isEmpty(), "the tempo of drum beats is found to within half a BPM (" + results.joinIntoString (", ") + ")");
+
+    {
+        juce::Random rng (3);
+        std::vector<float> noise (44100 * 20);
+        for (auto& v : noise)
+            v = rng.nextFloat() * 2.0f - 1.0f;
+        const auto g = tempo::detect (noise.data(), (int) noise.size(), 44100.0);
+        check (g.confidence < 0.3f, "steady noise is not mistaken for a beat (confidence " + juce::String (g.confidence, 2) + ")");
+    }
+
+    // 리전에서 찾고 맞추기
+    const auto folder = test::freshFolder ("tempo");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    const auto wav = folder.getChildFile ("beat-100.wav");
+    {
+        const auto x = makeBeat (100.0, 19.2, 44100.0, false, 9);
+        juce::AudioBuffer<float> buffer (1, (int) x.size());
+        buffer.copyFrom (0, 0, x.data(), (int) x.size());
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (wav);
+        if (auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (24)))
+            w->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+    }
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "beat-100.wav", 0.0);
+    check (clip != nullptr, "a 100 BPM drum loop is imported");
+    if (clip == nullptr)
+        return;
+    const auto guess = session.detectClipTempo (*clip);
+    check (std::abs (guess.bpm - 100.0) < 0.6, "its tempo is found from the region (" + juce::String (guess.bpm, 2) + " BPM)");
+    session.applyClipTempo (*clip, guess.bpm, true);
+    check (std::abs (session.bpm() - 100.0) < 0.6 && std::abs (clip->getPosition().getLength().inSeconds() - 19.2) < 0.05,
+           "the project takes the loop's tempo and the loop plays at its own speed (" + juce::String (session.bpm(), 1) + " BPM, "
+               + juce::String (clip->getPosition().getLength().inSeconds(), 2) + " s)");
+    check (std::abs (session.clipLengthBeats (*clip) - 32.0) < 0.3, "so 19.2 s at 100 BPM fills 8 bars (" + juce::String (session.clipLengthBeats (*clip), 2) + " beats)");
+    session.undo();
+    check (std::abs (session.bpm() - 120.0) < 0.01, "one undo puts the project tempo back");
+    session.applyClipTempo (*clip, guess.bpm, false);
+    check (session.clipFollowsTempo (*clip) && std::abs (session.clipLengthBeats (*clip) - 32.0) < 0.3,
+           "or the loop follows the project tempo and becomes 8 bars at 120 BPM (" + juce::String (session.clipLengthBeats (*clip), 2) + " beats, "
+               + juce::String (clip->getPosition().getLength().inSeconds(), 2) + " s)");
+    folder.deleteRecursively();
+}
+
 /** 리전·노트 편집 묶음: 빈틈 없애기 · 음높이별로 나누기 · 노트 반복 · 스케일에 맞추기. PD_SELFTEST_ONLY=edits */
 inline void selfTestEdits (test::Checker& check)
 {
@@ -2185,6 +2280,12 @@ inline int runSelfTest()
         selfTestEdits (check);
     selfTestTune (check);
     selfTestLoudness (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "tempo")
+    {
+        selfTestTempo (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -5971,6 +6072,7 @@ inline int runSelfTest()
     // 리전 합치기 · 표현 덧입히기
     selfTestJoin (check);
     selfTestEdits (check);
+    selfTestTempo (check);
     selfTestExpression (check);
 
     // Loop Grid (따로 연 프로젝트에서)

@@ -216,6 +216,8 @@ public:
     std::function<void (te::Clip&)> onShowRegionParams;
     /** 리전 메뉴의 Stem Separator (나눌 넷을 고르는 시트를 연다). */
     std::function<void (te::AudioClipBase&)> onSplitStems;
+    /** 리전 메뉴의 "빠르기 찾기". */
+    std::function<void (te::AudioClipBase&)> onDetectTempo;
 
     void paint (juce::Graphics&) override;
     void resized() override;

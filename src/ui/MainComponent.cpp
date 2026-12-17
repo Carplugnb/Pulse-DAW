@@ -439,6 +439,43 @@ MainComponent::MainComponent (Session& s)
         showOverlay (std::make_unique<ui::Sheet> (t.getName(), std::make_unique<TrackParamsPage> (session_, t)));
     };
     tracks_.arrange().onSplitStems = [this] (te::AudioClipBase& c) { showStemSplit (c); };
+    tracks_.arrange().onDetectTempo = [this] (te::AudioClipBase& c) { showClipTempo (c); };
+    // 오디오를 가져오면 (곡의 첫 오디오이고 8초 넘으면) 빠르기를 짐작해서 맞출지 묻는다
+    session_.onAudioImported = [this] (te::WaveAudioClip& clip)
+    {
+        int audioClips = 0;
+        for (auto* t : session_.tracks())
+            for (auto* c : t->getClips())
+                audioClips += dynamic_cast<te::AudioClipBase*> (c) != nullptr ? 1 : 0;
+        if (audioClips != 1 || clip.getPosition().getLength().inSeconds() < 8.0)
+            return;
+        const auto id = clip.itemID;
+        const auto file = clip.getAudioFile().getFile();
+        juce::Component::SafePointer<MainComponent> safe (this);
+        juce::Thread::launch ([safe, id, file, &engine = session_.engine()]
+        {
+            std::unique_ptr<juce::AudioFormatReader> reader (engine.getAudioFileFormatManager().readFormatManager.createReaderFor (file));
+            const auto guess = reader != nullptr ? tempo::detect (*reader, 90.0) : tempo::Guess();
+            juce::MessageManager::callAsync ([safe, id, guess]
+            {
+                if (safe == nullptr || ! guess.found() || guess.confidence < 0.3f)
+                    return;
+                auto& session = safe->session_;
+                if (std::abs (guess.bpm - session.bpm()) < 0.5)
+                    return;
+                const auto bpm = guess.bpm;
+                safe->snackbar_.show (ui::u8 ("이 소리는 약 ") + juce::String (bpm, std::abs (bpm - std::round (bpm)) < 0.01 ? 0 : 1)
+                                          + ui::u8 (" BPM 이에요"),
+                                      ui::u8 ("프로젝트를 맞추기"), [safe, id, bpm]
+                {
+                    if (safe == nullptr)
+                        return;
+                    if (auto* c = dynamic_cast<te::AudioClipBase*> (te::findClipForID (safe->session_.edit(), id)))
+                        safe->session_.applyClipTempo (*c, bpm, true);
+                });
+            });
+        });
+    };
     tracks_.arrange().onExportClipMidi = [this]
     {
         if (auto* clip = session_.selectedClip())
@@ -1596,4 +1633,46 @@ void MainComponent::mouseUp (const juce::MouseEvent& e)
     draggingHandle_ = false;
 }
 
+} // namespace pd
+
+namespace pd
+{
+void MainComponent::showClipTempo (te::AudioClipBase& clip)
+{
+    const auto guess = session_.detectClipTempo (clip);
+    if (! guess.found())
+    {
+        snackbar_.show (ui::u8 ("빠르기를 찾지 못했어요 (박이 뚜렷한 소리가 아니에요)"));
+        return;
+    }
+    const auto id = clip.itemID;
+    const auto text = [] (double b) { return juce::String (b, std::abs (b - std::round (b)) < 0.01 ? 0 : 1) + " BPM"; };
+    juce::PopupMenu m;
+    m.addSectionHeader (ui::u8 ("이 소리: 약 ") + text (guess.bpm) + (guess.confidence < 0.35f ? ui::u8 (" (확실하지 않아요)") : juce::String()));
+    juce::Component::SafePointer<MainComponent> safe (this);
+    const auto apply = [safe, id] (double bpm, bool project)
+    {
+        if (safe == nullptr)
+            return;
+        if (auto* c = dynamic_cast<te::AudioClipBase*> (te::findClipForID (safe->session_.edit(), id)))
+            safe->session_.applyClipTempo (*c, bpm, project);
+    };
+    for (auto bpm : { guess.bpm, guess.bpm * 0.5, guess.bpm * 2.0 })
+    {
+        if (bpm < 40.0 || bpm > 260.0)
+            continue;
+        const auto main = bpm == guess.bpm;
+        juce::PopupMenu sub;
+        sub.addItem (ui::u8 ("프로젝트 템포를 ") + text (bpm) + ui::u8 (" 으로 (리전은 그대로 들린다)"), [apply, bpm] { apply (bpm, true); });
+        sub.addItem (ui::u8 ("리전이 지금 템포 ") + text (session_.bpm()) + ui::u8 (" 를 따라가게"), [apply, bpm] { apply (bpm, false); });
+        if (main)
+        {
+            m.addItem (ui::u8 ("프로젝트 템포를 ") + text (bpm) + ui::u8 (" 으로"), [apply, bpm] { apply (bpm, true); });
+            m.addItem (ui::u8 ("리전이 지금 템포 ") + text (session_.bpm()) + ui::u8 (" 를 따라가게"), [apply, bpm] { apply (bpm, false); });
+        }
+        else
+            m.addSubMenu (ui::u8 ("사실은 ") + text (bpm) + ui::u8 (" 이면"), sub);
+    }
+    ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&tracks_.arrange()).withStandardItemHeight (theme::size::row));
+}
 } // namespace pd

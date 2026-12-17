@@ -2072,6 +2072,12 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                     if (onSplitStems)
                         onSplitStems (*c);
             });
+            m.addItem (u8 ("빠르기(BPM) 찾기 · 맞추기"), [this, id]
+            {
+                if (auto* c = dynamic_cast<te::AudioClipBase*> (te::findClipForID (session_.edit(), id)))
+                    if (onDetectTempo)
+                        onDetectTempo (*c);
+            });
         }
         m.addItem (u8 ("이 트랙의 빈틈 없애기 (뒤 리전을 당기기)"), [this, trackId = hit.track->itemID, from = session_.clipStartBeat (*hit.clip)]
         {

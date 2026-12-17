@@ -8,6 +8,7 @@
 #include "Chords.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include "AppFolders.h"
+#include "TempoDetect.h"
 
 namespace pd
 {
@@ -98,6 +99,8 @@ public:
     void checkAudioDevices();
     /** 화면에 잠깐 띄울 알림 (예: "USB 오디오로 바꿨어요"). */
     std::function<void (const juce::String&)> onAudioNotice;
+    /** 오디오 파일을 가져와 리전이 생겼을 때 (빠르기 짐작 · 맞추기 제안에 쓴다). */
+    std::function<void (te::WaveAudioClip&)> onAudioImported;
     /** 플러그인·트랙을 지웠을 때 (화면은 "되돌리기" 단추가 있는 알림을 띄운다). */
     std::function<void (const juce::String&)> onRemoved;
     /** 지금 장치의 왕복 지연 (입력+출력+버퍼, ms). 장치가 없으면 0. */
@@ -337,6 +340,11 @@ public:
     /** 템포 따라가기: 켜면 프로젝트 템포가 바뀌어도 리전이 박 자리·박 길이를 지키며 늘었다 줄었다 한다. */
     void setClipFollowsTempo (te::AudioClipBase&, bool);
     bool clipFollowsTempo (const te::AudioClipBase&) const;
+    /** 리전 소리(원본 파일)의 빠르기를 짐작한다 (BPM · 첫 박 · 믿을 만한 정도). 수십 ms. */
+    tempo::Guess detectClipTempo (te::AudioClipBase&);
+    /** 짐작한 빠르기를 쓴다. setProject: 프로젝트 템포를 그 값으로 (리전은 원래 빠르기 그대로 들린다).
+        아니면 리전이 프로젝트 템포를 따라가게 (원래 bpm 이라고 알려 주고 늘이고 줄인다). 되돌리기 한 번. */
+    void applyClipTempo (te::AudioClipBase&, double bpm, bool setProject);
     /** 그 자리에서 오디오로 (Bounce in Place): 리전 하나를 그 트랙의 악기·이펙트·볼륨을 거쳐 오디오로 렌더해,
         바로 아래 새 오디오 트랙의 같은 자리에 놓고 원래 리전은 음소거한다. 실패하면 nullptr 과 lastImportError(). */
     te::WaveAudioClip* bounceInPlace (te::Clip&);

@@ -390,7 +390,10 @@ void DeviceScenario::buildWine()
         log ("extra scan took " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s: " + main_.browser().lastScanMessage() + " [" + names.joinIntoString (", ") + "]");
         check (found != nullptr, extraName_ + " is found through Wine + Box64");
         if (found == nullptr)
+        {
+            extraName_.clear();
             return;
+        }
         t0_ = juce::Time::getMillisecondCounterHiRes();
         auto* t = session_.addPluginTrack (*found);
         check (t != nullptr, extraName_ + " goes on a new track (" + session_.lastPluginError() + ")");

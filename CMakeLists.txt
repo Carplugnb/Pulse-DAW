@@ -71,6 +71,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/Interchange.cpp
     src/engine/Stacks.cpp
     src/engine/AudioEdit.cpp
+    src/engine/TempoDetect.cpp
     src/engine/LiveLoops.cpp
     src/engine/Chords.cpp
     src/engine/ChordTrack.cpp
