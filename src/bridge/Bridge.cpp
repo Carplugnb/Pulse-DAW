@@ -947,7 +947,26 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
             replaceBytesSameLength (f, "/tmp/.wine-%u", "./tmp/wine-%u");
    #endif
 
-    target.deleteRecursively();
+    // 예전 설치를 지운다. Wine 은 접두 안에 쓰기 금지 폴더를 만들기도 해서(그러면 안의 파일을 못 지운다)
+    // 먼저 쓰기 권한을 돌려놓고, 그래도 남으면 옆으로 치워 둔다 (다음 설치 때 다시 지운다).
+    const auto clearOld = [] (const juce::File& dir)
+    {
+        if (! dir.exists() && ! dir.isSymbolicLink())
+            return;
+       #if ! JUCE_WINDOWS
+        if (! dir.isSymbolicLink())
+            for (const auto& d : dir.findChildFiles (juce::File::findDirectories, true))
+                if (! d.isSymbolicLink())
+                    ::chmod (d.getFullPathName().toRawUTF8(), 0700);
+        ::chmod (dir.getFullPathName().toRawUTF8(), 0700);
+       #endif
+        dir.deleteRecursively (false);
+    };
+    for (const auto& old : runtimesFolder().findChildFiles (juce::File::findDirectories, false, target.getFileName() + ".old-*"))
+        clearOld (old);
+    clearOld (target);
+    if (target.exists())
+        target.moveFileTo (target.getSiblingFile (target.getFileName() + ".old-" + juce::String (juce::Time::currentTimeMillis())));
     if (! unpacked.moveFileTo (target))
     {
         error = u8 ("런타임을 옮기지 못했어요");
