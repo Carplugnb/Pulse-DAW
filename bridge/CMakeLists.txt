@@ -31,7 +31,7 @@ juce_add_gui_app(PocketDAWBridge
     NEEDS_CURL FALSE
     NEEDS_WEB_BROWSER FALSE)
 
-target_sources(PocketDAWBridge PRIVATE host/BridgeHostMain.cpp)
+target_sources(PocketDAWBridge PRIVATE host/BridgeHostMain.cpp host/RemoteScreen.cpp)
 target_include_directories(PocketDAWBridge PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../third_party/fst)
 
 target_compile_definitions(PocketDAWBridge PRIVATE

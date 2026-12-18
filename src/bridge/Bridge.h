@@ -171,8 +171,11 @@ public:
     double getTailLengthSeconds() const override { return tail_; }
     bool acceptsMidi() const override { return acceptsMidi_; }
     bool producesMidi() const override { return producesMidi_; }
-    bool hasEditor() const override { return false; }
-    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    /** 플러그인 화면을 앱 안에 그림으로 (Wine 너머, PC 브리지는 아님). */
+    bool hasEditor() const override;
+    juce::AudioProcessorEditor* createEditor() override;
+    /** 브리지에 메시지 하나 보내고 답을 기다린다 (플러그인 화면 그림 · 입력, 스레드에서). */
+    juce::ValueTree editorRequest (juce::ValueTree msg, int timeoutMs);
 
     int getNumPrograms() override { return programs_.size(); }
     int getCurrentProgram() override { return currentProgram_; }

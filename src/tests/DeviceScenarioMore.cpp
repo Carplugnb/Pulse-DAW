@@ -1,6 +1,8 @@
 // 실기기 시나리오 2 (Windows 플러그인: Wine + Box64)와 공통 도구.
 // 시나리오 3 (곡 하나 끝까지)은 DeviceScenarioSong.cpp.
 #include "DeviceScenario.h"
+#include "../bridge/RemoteEditor.h"
+#include <set>
 #include "../bridge/Bridge.h"
 #if ! defined (_WIN32)
  #include <dirent.h>
@@ -460,6 +462,80 @@ void DeviceScenario::buildWine()
             session_.togglePlay();
         snap ("x2-played");
     });
+
+    // 6. 플러그인 자체 화면을 앱 안에서: 열고 → 그림이 오고 → 톡 하면 화면이 바뀐다
+    then (300, [this]
+    {
+        if (extraName_.isEmpty())
+            return;
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;
+        check (inst != nullptr && inst->hasEditor(), extraName_ + " offers its own screen inside the app");
+        if (inst == nullptr || ! inst->hasEditor())
+            return;
+        main_.showPanel (MainComponent::Panel::plugins);
+        main_.pluginsArea().openView (t->itemID, ext->itemID, PluginDetailView::View::native);
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+    });
+    waitUntil ("plug-in screen arrives", 3 * 60 * 1000, [this]
+    {
+        watchHealth ("opening plug-in screen");
+        auto* view = remoteView();
+        return extraName_.isEmpty() || view == nullptr || view->framesReceived() > 0 || view->errorText().isNotEmpty();
+    });
+    then (1500, [this]
+    {
+        auto* view = remoteView();
+        if (extraName_.isEmpty())
+            return;
+        check (view != nullptr && view->framesReceived() > 0,
+               extraName_ + "'s screen shows in the app (" + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s"
+               + (view != nullptr && view->errorText().isNotEmpty() ? ", " + view->errorText() : juce::String())
+               + (view != nullptr ? ", " + view->editorArea().toString() : juce::String()) + ")");
+        if (view == nullptr || view->framesReceived() == 0)
+            return;
+        // 화면이 비지 않았는지 (모두 같은 색이 아님)
+        const auto img = view->snapshot();
+        std::set<juce::uint32> colours;
+        for (int y = 0; y < img.getHeight(); y += 7)
+            for (int x = 0; x < img.getWidth(); x += 7)
+                colours.insert (img.getPixelAt (x, y).getARGB());
+        check (colours.size() > 20, extraName_ + "'s screen is drawn, not blank (" + juce::String ((int) colours.size()) + " colours)");
+        juce::PNGImageFormat png;
+        if (auto out = out_.getChildFile ("x3-screen-raw.png").createOutputStream())
+            png.writeImageToStream (img, *out);
+        snap ("x3-screen");
+        frames0_ = view->framesReceived();
+        before_ = img;
+        // 가운데쯤을 톡 (세럼: 오실레이터 쪽 칸)
+        const auto area = view->editorArea();
+        view->sendTap ({ area.getWidth() / 2, area.getHeight() / 3 });
+    });
+    then (3000, [this]
+    {
+        auto* view = remoteView();
+        if (extraName_.isEmpty() || view == nullptr || ! before_.isValid())
+            return;
+        const auto after = view->snapshot();
+        int diff = 0;
+        if (after.getWidth() == before_.getWidth() && after.getHeight() == before_.getHeight())
+            for (int y = 0; y < after.getHeight(); y += 4)
+                for (int x = 0; x < after.getWidth(); x += 4)
+                    diff += after.getPixelAt (x, y) != before_.getPixelAt (x, y) ? 1 : 0;
+        log (extraName_ + " screen after a tap: " + juce::String (view->framesReceived() - frames0_) + " updates, " + juce::String (diff) + " samples changed");
+        check (view->framesReceived() > frames0_ || diff > 0, extraName_ + "'s screen answers a tap");
+        snap ("x4-tapped");
+        main_.pluginsArea().closeDetail (false);
+    });
+}
+
+bridge::RemoteEditorView* DeviceScenario::remoteView()
+{
+    if (auto* d = main_.pluginsArea().detail())
+        if (auto* h = d->nativeHolder())
+            return dynamic_cast<bridge::RemoteEditorView*> (&h->editor());
+    return nullptr;
 }
 
 } // namespace pd

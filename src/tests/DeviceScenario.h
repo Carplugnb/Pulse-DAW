@@ -4,6 +4,8 @@
 #include <deque>
 #include <thread>
 
+namespace pd::bridge { class RemoteEditorView; }
+
 namespace pd
 {
 
@@ -86,6 +88,9 @@ private:
     Session& session_;
     MainComponent& main_;
     juce::File out_;
+    int frames0_ = 0;
+    juce::Image before_;
+    bridge::RemoteEditorView* remoteView();
     std::function<void()> onFinished_;
     std::deque<Step> steps_;
     juce::uint32 stepStarted_ = 0;

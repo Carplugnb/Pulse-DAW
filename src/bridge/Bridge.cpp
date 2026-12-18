@@ -1,4 +1,5 @@
 #include "Bridge.h"
+#include "RemoteEditor.h"
 #include <mutex>
 #if ! JUCE_WINDOWS
  #include <unistd.h>
@@ -443,10 +444,60 @@ static void useNullGraphics (const Runtime& r, juce::String& log)
     }
 }
 
+#if JUCE_ANDROID
+/** 앞서 앱이 강제로 끝나면 (작업 관리자에서 밀기 · 업데이트 · 메모리 부족) Wine 프로세스들이 init 아래에 남는다.
+    새 앱은 그 wineserver 에 붙는데, 거기 남은 브리지 · 플러그인이 멈춰 있으면 새 플러그인이 끝없이 뜨지 않았다
+    (기기 시험: 세럼 · 시험 신스 모두 8분 동안 응답 없음 → 남은 프로세스를 없애자 2초에 떴다).
+    이 앱 프로세스에서 Wine 을 처음 쓰기 전에 한 번, 우리 런타임으로 돌던 남은 프로세스를 끝낸다. */
+static int killLeftoverWineProcesses (const Runtime& r)
+{
+    if (r.root == juce::File())
+        return 0;
+    const auto root = r.root.getFullPathName() + "/";
+    const auto me = ::getpid();
+    const auto uid = ::getuid();
+    int killed = 0;
+    for (const auto& d : juce::File ("/proc").findChildFiles (juce::File::findDirectories, false))
+    {
+        const auto pid = d.getFileName().getIntValue();
+        if (pid <= 1 || pid == me || ! d.getFileName().containsOnly ("0123456789"))
+            continue;
+        struct stat st {};
+        if (::stat (d.getFullPathName().toRawUTF8(), &st) != 0 || st.st_uid != uid)
+            continue;
+        // 실행 파일이 런타임 안 (box64 · wineserver · wine 프리로더)인 것만
+        char exe[1024] = {};
+        const auto n = ::readlink (d.getChildFile ("exe").getFullPathName().toRawUTF8(), exe, sizeof (exe) - 1);
+        if (n <= 0 || ! juce::String::fromUTF8 (exe, (int) n).startsWith (root))
+            continue;
+        // 우리 자식(이번에 띄운 것)은 건드리지 않는다
+        const auto stat = d.getChildFile ("stat").loadFileAsString().fromLastOccurrenceOf (")", false, false).trim();
+        const auto parent = juce::StringArray::fromTokens (stat, " ", {})[1].getIntValue();
+        if (parent == me)
+            continue;
+        if (::kill (pid, SIGKILL) == 0)
+            ++killed;
+    }
+    return killed;
+}
+#endif
+
 bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
 {
     static std::mutex m; // 두 곳(검사 · 플러그인 띄우기)이 동시에 wineboot 를 돌리면 접두가 깨진다
     const std::lock_guard<std::mutex> lock (m);
+   #if JUCE_ANDROID
+    static bool cleaned = false;
+    if (! cleaned)
+    {
+        cleaned = true;
+        if (const auto n = killLeftoverWineProcesses (r); n > 0)
+        {
+            log << "killed " << n << " leftover Wine processes from an earlier run\n";
+            juce::Thread::sleep (300);
+        }
+    }
+   #endif
     // wineserver 소켓 폴더의 부모 (안드로이드: 설치할 때 "/tmp/.wine-%u" 를 "./tmp/wine-%u" 로 바꿨다)
     r.winePrefix().getChildFile ("tmp").createDirectory();
    #if JUCE_ANDROID
@@ -1988,6 +2039,23 @@ void BridgedInstance::killHostForTesting()
 {
     if (process_ != nullptr)
         process_->kill();
+}
+
+bool BridgedInstance::hasEditor() const
+{
+    return remoteHasEditor_ && process_ != nullptr && ! process_->isRemote();
+}
+
+juce::AudioProcessorEditor* BridgedInstance::createEditor()
+{
+    if (! hasEditor())
+        return nullptr;
+    return new RemoteEditorView (*this, [this] (juce::ValueTree v, int timeoutMs) { return editorRequest (std::move (v), timeoutMs); });
+}
+
+juce::ValueTree BridgedInstance::editorRequest (juce::ValueTree msg, int timeoutMs)
+{
+    return process_ != nullptr ? process_->request (std::move (msg), timeoutMs) : juce::ValueTree();
 }
 
 bool BridgedInstance::showRemoteEditor()

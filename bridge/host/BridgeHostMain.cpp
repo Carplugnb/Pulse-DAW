@@ -30,6 +30,7 @@
 #include "../Protocol.h"
 #include "../NetFrames.h"
 #include "../PresetFiles.h"
+#include "RemoteScreen.h"
 
 /** 작업 폴더를 플러그인 파일(또는 .vst3 묶음) 옆으로. 경로가 아니면(LV2 URI 등) 그대로 둔다. */
 static void useFolderOf (const juce::String& fileOrIdentifier)
@@ -132,6 +133,58 @@ private:
 };
 
 //==============================================================================
+/** DAW 안에 그림으로 보여 줄 플러그인 화면: 제목 없이 화면 왼쪽 위 (0, 0)에. 크기는 화면(Wine null: 1024 x 768) 안으로. */
+class RemoteEditorWindow final : public Component, private ComponentListener
+{
+public:
+    explicit RemoteEditorWindow (AudioProcessorEditor* ed) : editor (ed)
+    {
+        setOpaque (true);
+        addAndMakeVisible (*editor);
+        int sw = 0, sh = 0;
+        remotescreen::screenSize (sw, sh);
+        originalWidth = editor->getWidth();
+        originalHeight = editor->getHeight();
+        if (sw > 0 && sh > 0 && (originalWidth > sw || originalHeight > sh))
+        {
+            // 줄이기: 먼저 플러그인 배율(VST3 content scale), 안 되면 크기 바꾸기가 되는 화면은 크기로
+            scale = jmin ((float) sw / (float) originalWidth, (float) sh / (float) originalHeight);
+            editor->setScaleFactor (scale);
+            if ((editor->getWidth() > sw || editor->getHeight() > sh) && editor->isResizable())
+                editor->setSize (jmin (sw, roundToInt ((float) originalWidth * scale)), jmin (sh, roundToInt ((float) originalHeight * scale)));
+        }
+        editor->addComponentListener (this);
+        setSize (jmax (1, editor->getWidth()), jmax (1, editor->getHeight()));
+        setTopLeftPosition (0, 0);
+        addToDesktop (0);
+        setVisible (true);
+        toFront (true);
+    }
+
+    ~RemoteEditorWindow() override
+    {
+        if (editor != nullptr)
+            editor->removeComponentListener (this);
+        removeFromDesktop();
+        editor.reset();
+    }
+
+    void paint (Graphics& g) override { g.fillAll (Colours::black); }
+    void* hwnd() const { return getWindowHandle(); }
+
+    std::unique_ptr<AudioProcessorEditor> editor;
+    int originalWidth = 0, originalHeight = 0;
+    float scale = 1.0f;
+
+private:
+    void componentMovedOrResized (Component& c, bool, bool wasResized) override
+    {
+        if (wasResized && &c == editor.get())
+            setSize (jmax (1, editor->getWidth()), jmax (1, editor->getHeight()));
+    }
+};
+
+//==============================================================================
 class Host final : public InterprocessConnection,
                    private AudioProcessorListener,
                    private Thread
@@ -146,6 +199,7 @@ public:
         audioLink.reset();
         controlServer.reset();
         editor.reset();
+        remoteEditor.reset();
         disconnect();
         if (plugin != nullptr)
             plugin->removeListener (this);
@@ -282,7 +336,8 @@ private:
     void handle (const ValueTree& v)
     {
         using namespace pdbridge;
-        log (v.getType().toString() + (v.hasProperty ("index") ? " " + v["index"].toString() : String()));
+        if (! v.hasType (msg::editorFrame) && ! v.hasType (msg::editorInput))
+            log (v.getType().toString() + (v.hasProperty ("index") ? " " + v["index"].toString() : String()));
         ValueTree reply (msg::reply);
         reply.setProperty ("id", v["id"], nullptr);
         bool ok = true;
@@ -362,6 +417,14 @@ private:
             ok = showEditor (error);
         else if (v.hasType (msg::hideEditor))
             editor.reset();
+        else if (v.hasType (msg::editorOpen))
+            ok = openRemoteEditor (reply, error);
+        else if (v.hasType (msg::editorFrame))
+            ok = captureRemoteEditor ((bool) v["full"], reply, error);
+        else if (v.hasType (msg::editorInput))
+            ok = inputRemoteEditor (v, error);
+        else if (v.hasType (msg::editorClose))
+            remoteEditor.reset();
         else if (v.hasType (msg::quit))
         {
             send (reply.setProperty ("ok", true, nullptr));
@@ -524,6 +587,82 @@ private:
         log ("prepared " + String (preparedRate) + " / " + String (preparedBlockSize));
     }
 
+    bool openRemoteEditor (ValueTree& reply, String& error)
+    {
+        if (remoteEditor == nullptr)
+        {
+            if (! plugin->hasEditor())
+            {
+                error = "no editor";
+                return false;
+            }
+            editor.reset(); // 플러그인 화면은 하나만
+            auto* ed = plugin->createEditorAndMakeActive();
+            if (ed == nullptr)
+            {
+                error = "editor failed";
+                return false;
+            }
+            remoteEditor = std::make_unique<RemoteEditorWindow> (ed);
+        }
+        if (remoteEditor->hwnd() == nullptr)
+        {
+            error = "no window";
+            return false;
+        }
+        reply.setProperty ("width", remoteEditor->getWidth(), nullptr);
+        reply.setProperty ("height", remoteEditor->getHeight(), nullptr);
+        reply.setProperty ("scale", remoteEditor->scale, nullptr);
+        reply.setProperty ("originalWidth", remoteEditor->originalWidth, nullptr);
+        reply.setProperty ("originalHeight", remoteEditor->originalHeight, nullptr);
+        return true;
+    }
+
+    bool captureRemoteEditor (bool full, ValueTree& reply, String& error)
+    {
+        if (remoteEditor == nullptr)
+        {
+            error = "no editor";
+            return false;
+        }
+        remotescreen::Frame f;
+        if (! remotescreen::capture (remoteEditor->hwnd(), full, f))
+        {
+            error = "capture failed";
+            return false;
+        }
+        reply.setProperty ("width", f.width, nullptr);
+        reply.setProperty ("height", f.height, nullptr);
+        reply.setProperty ("editorWidth", remoteEditor->getWidth(), nullptr);
+        reply.setProperty ("editorHeight", remoteEditor->getHeight(), nullptr);
+        reply.setProperty ("x", f.x, nullptr);
+        reply.setProperty ("y", f.y, nullptr);
+        reply.setProperty ("w", f.w, nullptr);
+        reply.setProperty ("h", f.h, nullptr);
+        if (f.w > 0)
+            reply.setProperty ("data", var (MemoryBlock (f.bgra.data(), f.bgra.size())), nullptr);
+        return true;
+    }
+
+    bool inputRemoteEditor (const ValueTree& v, String& error)
+    {
+        if (remoteEditor == nullptr)
+        {
+            error = "no editor";
+            return false;
+        }
+        const auto text = v["text"].toString();
+        std::u32string chars;
+        for (auto t = text.getCharPointer(); ! t.isEmpty();)
+            chars.push_back ((char32_t) t.getAndAdvance());
+        if (! remotescreen::input (v["action"].toString().toStdString(), (int) v["x"], (int) v["y"], (int) v["delta"], chars, (int) v["key"]))
+        {
+            error = "input failed";
+            return false;
+        }
+        return true;
+    }
+
     bool showEditor (String& error)
     {
         if (editor != nullptr)
@@ -538,6 +677,7 @@ private:
             return false;
         }
 
+        remoteEditor.reset();
         auto* ed = plugin->createEditorAndMakeActive();
         if (ed == nullptr)
         {
@@ -746,6 +886,7 @@ private:
     bool listenMode = false;
     std::unique_ptr<AudioPluginInstance> plugin;
     std::unique_ptr<EditorWindow> editor;
+    std::unique_ptr<RemoteEditorWindow> remoteEditor;
     SharedPlayHead playHead;
     MidiBuffer midi, midiIn, chunkMidi;
     bool prepared = false;

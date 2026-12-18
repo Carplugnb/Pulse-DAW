@@ -23,7 +23,7 @@ public:
         native_ = nativeEditor != nullptr;
         // 자체 화면이 없는 4OSC 는 Pulse 가 그린 화면을 '화면' 으로 쓴다
         const auto pulseScreen = hasPulseScreen (plugin);
-        canShowNative_ = pulseScreen || (hasNativeEditor (plugin) && dynamic_cast<bridge::BridgedInstance*> (instanceOf (plugin)) == nullptr);
+        canShowNative_ = pulseScreen || hasNativeEditor (plugin); // Wine 너머 플러그인도 (앱 안 그림 화면)
         isInstrument_ = s.instrumentOf (track) == &plugin;
         pulseScreen_ = ! native_ && pulseScreen && requested == View::native;
         view_ = native_ || pulseScreen_ ? View::native : (requested == View::quick && isInstrument_ ? View::quick : View::params);
