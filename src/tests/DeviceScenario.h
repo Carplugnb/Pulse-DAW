@@ -91,6 +91,7 @@ private:
     int frames0_ = 0;
     juce::Image before_;
     bridge::RemoteEditorView* remoteView();
+    static int colourCount (const juce::Image&);
     std::function<void()> onFinished_;
     std::deque<Step> steps_;
     juce::uint32 stepStarted_ = 0;

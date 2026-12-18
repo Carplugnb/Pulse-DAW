@@ -420,7 +420,7 @@ private:
         else if (v.hasType (msg::editorOpen))
             ok = openRemoteEditor (reply, error);
         else if (v.hasType (msg::editorFrame))
-            ok = captureRemoteEditor ((bool) v["full"], reply, error);
+            ok = captureRemoteEditor ((bool) v["full"], (int) v.getProperty ("method", 1), reply, error);
         else if (v.hasType (msg::editorInput))
             ok = inputRemoteEditor (v, error);
         else if (v.hasType (msg::editorClose))
@@ -615,18 +615,22 @@ private:
         reply.setProperty ("scale", remoteEditor->scale, nullptr);
         reply.setProperty ("originalWidth", remoteEditor->originalWidth, nullptr);
         reply.setProperty ("originalHeight", remoteEditor->originalHeight, nullptr);
+        reply.setProperty ("windows", String (remotescreen::describeWindows (remoteEditor->hwnd())), nullptr);
         return true;
     }
 
-    bool captureRemoteEditor (bool full, ValueTree& reply, String& error)
+    bool captureRemoteEditor (bool full, int method, ValueTree& reply, String& error)
     {
         if (remoteEditor == nullptr)
         {
             error = "no editor";
             return false;
         }
+        // 우리 쪽 창(JUCE)은 미뤄 둔 다시 그리기를 바로 하게
+        if (auto* peer = remoteEditor->getPeer())
+            peer->performAnyPendingRepaintsNow();
         remotescreen::Frame f;
-        if (! remotescreen::capture (remoteEditor->hwnd(), full, f))
+        if (! remotescreen::capture (remoteEditor->hwnd(), full, (remotescreen::Method) jlimit (0, 2, method), f))
         {
             error = "capture failed";
             return false;

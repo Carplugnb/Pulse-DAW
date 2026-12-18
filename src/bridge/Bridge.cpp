@@ -417,7 +417,10 @@ bool isPrefixReady (const Runtime& r)
     않았어요"로 끝났다 (TB322FC). null 드라이버는 화면 없이 창을 만들어 준다. 한 번만 (표시 파일). */
 static void useNullGraphics (const Runtime& r, juce::String& log)
 {
-    if (! r.launcher.joinIntoString (" ").containsIgnoreCase ("box64"))
+    // Box64 (안드로이드) 이거나, 런타임이 X11 · Wayland 드라이버를 꺼 둔 경우 (화면 없이 도는 PC 시험 런타임)
+    const auto noDisplayDriver = std::any_of (r.env.begin(), r.env.end(), [] (const juce::String& e)
+                                              { return e.startsWith ("WINEDLLOVERRIDES=") && e.contains ("winex11.drv=;"); });
+    if (! r.launcher.joinIntoString (" ").containsIgnoreCase ("box64") && ! noDisplayDriver)
         return;
     const auto marker = r.winePrefix().getChildFile (".null-graphics");
     for (int attempt = 0; attempt < 2 && ! marker.existsAsFile(); ++attempt)

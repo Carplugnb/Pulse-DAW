@@ -82,11 +82,63 @@ void screenSize (int& width, int& height)
     height = GetSystemMetrics (SM_CYSCREEN);
 }
 
-bool capture (void* editorWindow, bool full, Frame& out)
+namespace
+{
+    BOOL CALLBACK collectChildren (HWND w, LPARAM user)
+    {
+        reinterpret_cast<std::vector<HWND>*> (user)->push_back (w);
+        return TRUE;
+    }
+
+    /** 창과 하위 창을 DC 에 직접 그리게 한다 (WM_PRINTCLIENT), 화면 기준 위치로. */
+    void printInto (HWND top, HDC dc, int originX, int originY)
+    {
+        std::vector<HWND> all { top };
+        EnumChildWindows (top, collectChildren, reinterpret_cast<LPARAM> (&all));
+        for (auto w : all)
+        {
+            if (! IsWindowVisible (w))
+                continue;
+            RECT r {};
+            GetWindowRect (w, &r);
+            POINT client { 0, 0 };
+            ClientToScreen (w, &client);
+            const int saved = SaveDC (dc);
+            SetViewportOrgEx (dc, client.x - originX, client.y - originY, nullptr);
+            IntersectClipRect (dc, 0, 0, r.right - r.left, r.bottom - r.top);
+            SendMessageW (w, WM_PRINTCLIENT, (WPARAM) dc, PRF_CLIENT | PRF_ERASEBKGND);
+            RestoreDC (dc, saved);
+        }
+    }
+}
+
+std::string describeWindows (void* editorWindow)
+{
+    auto top = static_cast<HWND> (editorWindow);
+    if (top == nullptr)
+        return {};
+    std::vector<HWND> all { top };
+    EnumChildWindows (top, collectChildren, reinterpret_cast<LPARAM> (&all));
+    std::string out;
+    for (auto w : all)
+    {
+        char name[128] = {};
+        GetClassNameA (w, name, sizeof (name) - 1);
+        RECT r {};
+        GetWindowRect (w, &r);
+        out += std::string (name) + " " + std::to_string (r.right - r.left) + "x" + std::to_string (r.bottom - r.top)
+               + (IsWindowVisible (w) ? "" : " hidden") + "; ";
+    }
+    return out;
+}
+
+bool capture (void* editorWindow, bool full, Method method, Frame& out)
 {
     auto editor = static_cast<HWND> (editorWindow);
     if (editor == nullptr || ! IsWindow (editor))
         return false;
+    if (method == Method::redraw)
+        RedrawWindow (editor, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME);
     int sw = 0, sh = 0;
     screenSize (sw, sh);
 
@@ -118,6 +170,11 @@ bool capture (void* editorWindow, bool full, Frame& out)
             continue;
         if (! scratch.ensure (std::max (w, scratch.width), std::max (h, scratch.height)))
             continue;
+        if (method == Method::print)
+        {
+            printInto (*it, canvas.dc, 0, 0);
+            continue;
+        }
         if (! PrintWindow (*it, scratch.dc, 2 /* PW_RENDERFULLCONTENT */))
         {
             // 예전 Wine: 창 DC 에서 바로
@@ -238,7 +295,8 @@ bool input (const std::string& action, int x, int y, int delta, const std::u32st
 namespace remotescreen
 {
 void screenSize (int& width, int& height) { width = height = 0; }
-bool capture (void*, bool, Frame&) { return false; }
+bool capture (void*, bool, Method, Frame&) { return false; }
+std::string describeWindows (void*) { return {}; }
 bool input (const std::string&, int, int, int, const std::u32string&, int) { return false; }
 }
 

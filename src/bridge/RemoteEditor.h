@@ -50,6 +50,9 @@ public:
     juce::Image snapshot() const { const juce::ScopedLock sl (lock_); return image_.createCopy(); }
     /** 가운데 칸 크기 (원래 플러그인 크기를 줄였으면 그 크기). */
     juce::Rectangle<int> editorArea() const { const juce::ScopedLock sl (lock_); return { 0, 0, editorW_, editorH_ }; }
+    juce::String windowsInfo() const { const juce::ScopedLock sl (lock_); return windows_; }
+    /** 담는 방법 (-1 = 알아서: 손을 대는 동안 · 0.5초마다 다시 그리게 하고 담기, 0 표면만, 1 늘 다시 그리기, 2 WM_PRINTCLIENT). */
+    void setMethod (int m) { method_ = m; }
     void sendText (const juce::String& text) { queue ({ "text", 0, 0, 0, text, 0 }); queue ({ "key", 0, 0, 0, {}, 0x0D }); }
     void sendTap (juce::Point<int> p) { queue ({ "down", p.x, p.y, 0, {}, 0 }); queue ({ "up", p.x, p.y, 0, {}, 0 }); }
 
@@ -188,10 +191,11 @@ private:
             const juce::ScopedLock sl (lock_);
             editorW_ = (int) r["width"];
             editorH_ = (int) r["height"];
+            windows_ = r["windows"].toString();
         }
         opened_ = true;
         bool first = true;
-        juce::uint32 lastFrame = 0;
+        juce::uint32 lastFrame = 0, lastRedraw = 0;
         while (! threadShouldExit())
         {
             std::deque<Input> batch;
@@ -218,6 +222,15 @@ private:
                 lastFrame = now;
                 juce::ValueTree f (pdbridge_msg ("editorFrame"));
                 f.setProperty ("full", first, nullptr);
+                // JUCE 8 플러그인은 Wine null 화면에서 스스로 다시 그리지 않는다 (VBlank 없음): 만지는 동안 · 0.5초마다 다시 그리게
+                auto method = method_.load();
+                if (method < 0)
+                {
+                    method = first || busy || now - lastRedraw >= 500 ? 1 : 0;
+                    if (method == 1)
+                        lastRedraw = now;
+                }
+                f.setProperty ("method", method, nullptr);
                 const auto reply = request_ (f, 8000);
                 if (reply.isValid() && (bool) reply["ok"])
                 {
@@ -275,7 +288,8 @@ private:
     juce::CriticalSection lock_, queueLock_;
     juce::Image image_;
     int frameW_ = 0, frameH_ = 0, editorW_ = 0, editorH_ = 0;
-    juce::String error_;
+    juce::String error_, windows_;
+    std::atomic<int> method_ { -1 };
     std::deque<Input> inputs_;
     std::atomic<bool> opened_ { false }, sizeChanged_ { false }, repaintNeeded_ { false };
     std::atomic<int> frames_ { 0 };

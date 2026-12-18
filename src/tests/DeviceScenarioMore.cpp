@@ -478,11 +478,36 @@ void DeviceScenario::buildWine()
         main_.pluginsArea().openView (t->itemID, ext->itemID, PluginDetailView::View::native);
         t0_ = juce::Time::getMillisecondCounterHiRes();
     });
-    waitUntil ("plug-in screen arrives", 3 * 60 * 1000, [this]
+    waitUntil ("plug-in screen arrives", 2 * 60 * 1000, [this]
     {
         watchHealth ("opening plug-in screen");
         auto* view = remoteView();
-        return extraName_.isEmpty() || view == nullptr || view->framesReceived() > 0 || view->errorText().isNotEmpty();
+        // 첫 그림은 빈 창일 수 있다 (플러그인이 화면을 다 그리기 전): 그려질 때까지
+        return extraName_.isEmpty() || view == nullptr || view->errorText().isNotEmpty()
+               || (view->framesReceived() > 0 && colourCount (view->snapshot()) > 20);
+    });
+    then (100, [this]
+    {
+        if (auto* view = remoteView())
+        {
+            log ("plug-in windows: " + view->windowsInfo());
+            log ("auto method colours: " + juce::String (colourCount (view->snapshot())));
+            if (colourCount (view->snapshot()) <= 20)
+                view->setMethod (2); // 다른 방법: WM_PRINTCLIENT
+        }
+    });
+    waitUntil ("plug-in screen (print method)", 30 * 1000, [this]
+    {
+        auto* view = remoteView();
+        return extraName_.isEmpty() || view == nullptr || colourCount (view->snapshot()) > 20;
+    });
+    then (100, [this]
+    {
+        if (auto* view = remoteView())
+        {
+            log ("after method change colours: " + juce::String (colourCount (view->snapshot())));
+            view->setMethod (-1);
+        }
     });
     then (1500, [this]
     {
@@ -497,11 +522,8 @@ void DeviceScenario::buildWine()
             return;
         // 화면이 비지 않았는지 (모두 같은 색이 아님)
         const auto img = view->snapshot();
-        std::set<juce::uint32> colours;
-        for (int y = 0; y < img.getHeight(); y += 7)
-            for (int x = 0; x < img.getWidth(); x += 7)
-                colours.insert (img.getPixelAt (x, y).getARGB());
-        check (colours.size() > 20, extraName_ + "'s screen is drawn, not blank (" + juce::String ((int) colours.size()) + " colours)");
+        const auto colours = colourCount (img);
+        check (colours > 20, extraName_ + "'s screen is drawn, not blank (" + juce::String (colours) + " colours)");
         juce::PNGImageFormat png;
         if (auto out = out_.getChildFile ("x3-screen-raw.png").createOutputStream())
             png.writeImageToStream (img, *out);
@@ -528,6 +550,15 @@ void DeviceScenario::buildWine()
         snap ("x4-tapped");
         main_.pluginsArea().closeDetail (false);
     });
+}
+
+int DeviceScenario::colourCount (const juce::Image& img)
+{
+    std::set<juce::uint32> colours;
+    for (int y = 0; y < img.getHeight(); y += 7)
+        for (int x = 0; x < img.getWidth(); x += 7)
+            colours.insert (img.getPixelAt (x, y).getARGB());
+    return (int) colours.size();
 }
 
 bridge::RemoteEditorView* DeviceScenario::remoteView()

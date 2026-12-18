@@ -25,8 +25,18 @@ struct Frame
 /** 화면(가상 화면) 크기. */
 void screenSize (int& width, int& height);
 
+/** 담는 방법.
+    surface: 창 표면을 그대로 (PrintWindow)
+    redraw: 먼저 창 전체를 다시 그리게 한다 (RedrawWindow UPDATENOW). JUCE 8 은 다시 그리기를 모니터 VBlank 에
+            맞추는데 Wine null 드라이버에는 모니터 출력(DXGI)이 없어 스스로 그리지 않는다.
+    print: 창마다 WM_PRINTCLIENT 로 DC 에 직접 그리게 한다 */
+enum class Method { surface = 0, redraw = 1, print = 2 };
+
 /** 지금 그림을 담는다. editorWindow: 플러그인 화면 창(HWND). full 이면 바뀐 곳을 전체로. */
-bool capture (void* editorWindow, bool full, Frame& out);
+bool capture (void* editorWindow, bool full, Method method, Frame& out);
+
+/** 창 안의 하위 창들 (클래스 이름 · 크기), 문제 찾기용. */
+std::string describeWindows (void* editorWindow);
 
 /** 마우스 · 키 넣기. action: move · down · up · rdown · rup · wheel · text · key. x · y 는 화면 좌표. */
 bool input (const std::string& action, int x, int y, int delta, const std::u32string& text, int key);
