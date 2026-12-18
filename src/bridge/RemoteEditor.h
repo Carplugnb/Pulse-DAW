@@ -56,12 +56,23 @@ public:
     void sendText (const juce::String& text) { queue ({ "text", 0, 0, 0, text, 0 }); queue ({ "key", 0, 0, 0, {}, 0x0D }); }
     void sendTap (juce::Point<int> p) { queue ({ "down", p.x, p.y, 0, {}, 0 }); queue ({ "up", p.x, p.y, 0, {}, 0 }); }
 
+    /** 그림이 계속 한 가지 색뿐이면 (플러그인이 이 기기에서 그리지 못함) 알림을 띄운다. */
+    bool looksBlank() const { return blank_.load(); }
+
     void paint (juce::Graphics& g) override
     {
         g.fillAll (juce::Colour (0xff101010));
         const juce::ScopedLock sl (lock_);
-        if (image_.isValid())
+        if (image_.isValid() && ! blank_.load())
             g.drawImageAt (image_, 0, 0);
+        else if (blank_.load())
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.85f));
+            g.setFont (juce::FontOptions (16.0f));
+            g.drawFittedText (juce::String::fromUTF8 ("이 플러그인은 화면을 GPU(Direct2D · Direct3D)로 그려서, 아직 이 기기의 Windows 환경에서는 보이지 않아요.\n"
+                                                      "소리와 손잡이는 그대로 돼요: 위의 '간단히' · '파라미터' 보기에서 조작할 수 있어요."),
+                              getLocalBounds().reduced (24), juce::Justification::centred, 6);
+        }
         else
         {
             g.setColour (juce::Colours::white.withAlpha (0.7f));
@@ -280,6 +291,30 @@ private:
                 ++frames_;
                 repaintNeeded_ = true;
             }
+        // 빈 화면 알아보기: 그림 전체가 한 가지 색인 채로 8초
+        bool uniform = true;
+        {
+            const juce::Image::BitmapData data (image_, juce::Image::BitmapData::readOnly);
+            const auto first = data.getPixelColour (0, 0);
+            for (int yy = 0; uniform && yy < height; yy += 9)
+                for (int xx = 0; xx < width; xx += 9)
+                    if (data.getPixelColour (xx, yy) != first)
+                    {
+                        uniform = false;
+                        break;
+                    }
+        }
+        const auto now = juce::Time::getMillisecondCounter();
+        if (! uniform)
+        {
+            firstUniform_ = 0;
+            if (blank_.exchange (false))
+                repaintNeeded_ = true;
+        }
+        else if (firstUniform_ == 0)
+            firstUniform_ = now;
+        else if (now - firstUniform_ > 8000 && ! blank_.exchange (true))
+            repaintNeeded_ = true;
     }
 
     static juce::Identifier pdbridge_msg (const char* name) { return juce::Identifier (name); }
@@ -291,7 +326,8 @@ private:
     juce::String error_, windows_;
     std::atomic<int> method_ { -1 };
     std::deque<Input> inputs_;
-    std::atomic<bool> opened_ { false }, sizeChanged_ { false }, repaintNeeded_ { false };
+    std::atomic<bool> opened_ { false }, sizeChanged_ { false }, repaintNeeded_ { false }, blank_ { false };
+    juce::uint32 firstUniform_ = 0;
     std::atomic<int> frames_ { 0 };
     std::atomic<juce::uint32> lastInput_ { 0 };
     juce::Point<int> pressAt_;

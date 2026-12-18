@@ -8,6 +8,7 @@
   #define WIN32_LEAN_AND_MEAN
  #endif
  #include <windows.h>
+ #include <dxgi.h>
  #include <algorithm>
  #include <cstring>
 
@@ -110,6 +111,75 @@ namespace
             RestoreDC (dc, saved);
         }
     }
+}
+
+namespace
+{
+    using WaitFn = HRESULT (STDMETHODCALLTYPE*) (IDXGIOutput*);
+    WaitFn originalWait = nullptr;
+    volatile long softCalls = 0;
+
+    HRESULT STDMETHODCALLTYPE softWaitForVBlank (IDXGIOutput* self)
+    {
+        InterlockedIncrement (&softCalls);
+        (void) self; // 원래 함수는 쓰지 않는다: null 드라이버에서는 실패하거나 기다리지 않고 바로 돌아온다
+        // 다음 1/60초 경계까지
+        static LARGE_INTEGER freq {};
+        if (freq.QuadPart == 0)
+            QueryPerformanceFrequency (&freq);
+        LARGE_INTEGER now {};
+        QueryPerformanceCounter (&now);
+        const auto period = freq.QuadPart / 60;
+        const auto next = (now.QuadPart / period + 1) * period;
+        const auto ms = (DWORD) ((next - now.QuadPart) * 1000 / freq.QuadPart);
+        Sleep (ms > 1 ? ms : 2);
+        return S_OK;
+    }
+}
+
+long softVBlankCalls() { return softCalls; }
+
+bool enableSoftVBlank()
+{
+    static bool done = false;
+    if (done)
+        return true;
+    using CreateFactory = HRESULT (WINAPI*) (REFIID, void**);
+    auto dxgi = LoadLibraryW (L"dxgi.dll");
+    auto create = dxgi != nullptr ? reinterpret_cast<CreateFactory> (GetProcAddress (dxgi, "CreateDXGIFactory1")) : nullptr;
+    if (create == nullptr)
+        return false;
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED (create (__uuidof (IDXGIFactory1), reinterpret_cast<void**> (&factory))) || factory == nullptr)
+        return false;
+    bool patched = false;
+    IDXGIAdapter1* adapter = nullptr;
+    for (UINT a = 0; ! patched && factory->EnumAdapters1 (a, &adapter) == S_OK; ++a)
+    {
+        IDXGIOutput* output = nullptr;
+        if (adapter->EnumOutputs (0, &output) == S_OK && output != nullptr)
+        {
+            // 함수표: IUnknown 3 + IDXGIObject 4 + GetDesc · GetDisplayModeList · FindClosestMatchingMode → WaitForVBlank 는 10번째
+            auto** vtable = *reinterpret_cast<void***> (output);
+            constexpr int slot = 10;
+            DWORD old = 0;
+            if (VirtualProtect (&vtable[slot], sizeof (void*), PAGE_READWRITE, &old))
+            {
+                if (vtable[slot] != reinterpret_cast<void*> (&softWaitForVBlank))
+                {
+                    originalWait = reinterpret_cast<WaitFn> (vtable[slot]);
+                    vtable[slot] = reinterpret_cast<void*> (&softWaitForVBlank);
+                }
+                VirtualProtect (&vtable[slot], sizeof (void*), old, &old);
+                patched = true;
+            }
+            output->Release();
+        }
+        adapter->Release();
+    }
+    factory->Release();
+    done = patched;
+    return patched;
 }
 
 std::string describeWindows (void* editorWindow)
@@ -296,6 +366,8 @@ namespace remotescreen
 {
 void screenSize (int& width, int& height) { width = height = 0; }
 bool capture (void*, bool, Method, Frame&) { return false; }
+bool enableSoftVBlank() { return false; }
+long softVBlankCalls() { return 0; }
 std::string describeWindows (void*) { return {}; }
 bool input (const std::string&, int, int, int, const std::u32string&, int) { return false; }
 }

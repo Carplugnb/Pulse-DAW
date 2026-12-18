@@ -35,6 +35,13 @@ enum class Method { surface = 0, redraw = 1, print = 2 };
 /** 지금 그림을 담는다. editorWindow: 플러그인 화면 창(HWND). full 이면 바뀐 곳을 전체로. */
 bool capture (void* editorWindow, bool full, Method method, Frame& out);
 
+/** Wine null 화면에서 JUCE 플러그인이 그리게 한다.
+    JUCE 8 은 다시 그리기를 DXGI 출력의 WaitForVBlank 에 맞추는데, Wine 의 null 드라이버에서는 그것이 늘 실패해
+    (D3D renderer=gdi 로 출력은 생긴다) 플러그인이 한 번도 그리지 않았다. 이 프로세스의 IDXGIOutput 함수표에서
+    WaitForVBlank 를 약 60 Hz 로 자는 것으로 바꾼다 (플러그인의 JUCE 도 같은 dxgi 를 쓴다). 플러그인을 띄우기 전에 한 번. */
+bool enableSoftVBlank();
+long softVBlankCalls();
+
 /** 창 안의 하위 창들 (클래스 이름 · 크기), 문제 찾기용. */
 std::string describeWindows (void* editorWindow);
 

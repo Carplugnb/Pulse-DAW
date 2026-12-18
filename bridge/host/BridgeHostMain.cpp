@@ -442,6 +442,9 @@ private:
 
     bool load (const ValueTree& v, ValueTree& reply, String& error)
     {
+        // Wine null 화면: JUCE 8 플러그인이 그리기를 맞추는 VBlank 를 대신 만든다 (RemoteScreen.h)
+        if (SystemStats::getEnvironmentVariable ("PD_REMOTE_SCREEN", "1") != "0")
+            remotescreen::enableSoftVBlank();
         if (plugin != nullptr)
         {
             error = "already loaded";
