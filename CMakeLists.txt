@@ -68,6 +68,7 @@ juce_add_gui_app(PocketDAW
 target_sources(PocketDAW PRIVATE
     src/Main.cpp
     src/engine/Session.cpp
+    src/engine/LmmsImport.cpp
     src/engine/Interchange.cpp
     src/engine/Stacks.cpp
     src/engine/AudioEdit.cpp

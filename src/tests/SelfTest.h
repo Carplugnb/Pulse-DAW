@@ -6261,6 +6261,25 @@ inline int runSelfTest()
     }
 
     //==========================================================================
+    // LMMS 프로젝트 가져오기 (PD_LMMS_TEST=<.mmpz> 가 있을 때만: 공개 데모 곡으로 확인)
+    if (const juce::File lmms (juce::SystemStats::getEnvironmentVariable ("PD_LMMS_TEST", {})); lmms.existsAsFile())
+    {
+        Session session (test::freshFolder ("lmms"), false);
+        session.newProject (Session::ProjectTemplate::empty);
+        for (auto* t : session.tracks())
+            session.deleteTrack (*t);
+        juce::FileInputStream in (lmms);
+        juce::String report;
+        const auto n = session.importLmms (in, lmms.getFileName(), report);
+        std::cout << report << std::endl;
+        check (n >= 5 && session.tracks().size() == n, "an LMMS project comes in as tracks (" + juce::String (n) + ")");
+        session.setLoopRange (64.0, 80.0);
+        double rate = 44100.0;
+        const auto heard = test::renderToBuffer (session, rate, true);
+        check (heard.getNumSamples() > 0 && test::rms (heard) > 0.005f, "the imported LMMS song plays (rms " + juce::String (test::rms (heard), 4) + ")");
+    }
+
+    //==========================================================================
     // 트랙 스택 (묶음): 따로 연 프로젝트에서 (위 시험들의 되돌리기 횟수와 섞이지 않게)
     {
         const auto stackFolder = test::freshFolder ("stacks");

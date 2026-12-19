@@ -28,6 +28,17 @@ public:
         });
     }
 
+    void importLmms (Done done)
+    {
+        open (u8 ("LMMS 프로젝트 가져오기"), "*.mmp;*.mmpz", [this, done] (const juce::URL& url, const juce::String& name)
+        {
+            auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
+            juce::String report;
+            const auto n = in != nullptr ? session_.importLmms (*in, name, report) : 0;
+            done (n > 0, n > 0 ? report : (report.isNotEmpty() ? report : u8 ("LMMS 프로젝트를 읽지 못했어요.")));
+        });
+    }
+
     void importAudio (double atBeat, Done done)
     {
         open (u8 ("오디오 파일 가져오기"), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3", [this, atBeat, done] (const juce::URL& url, const juce::String& name)

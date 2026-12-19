@@ -397,10 +397,11 @@ private:
         juce::PopupMenu m;
         m.addItem (ui::u8 ("MIDI 파일 (.mid)…"), [this] { startFrom (true); });
         m.addItem (ui::u8 ("오디오 파일 (WAV · AIFF · FLAC · OGG · MP3)…"), [this] { startFrom (false); });
+        m.addItem (ui::u8 ("LMMS 프로젝트 (.mmp · .mmpz)…"), [this] { startFrom (false, true); });
         ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (tiles_.getLast()).withStandardItemHeight (theme::size::row));
     }
 
-    void startFrom (bool midi)
+    void startFrom (bool midi, bool lmms = false)
     {
         const auto previous = session_.currentFile();
         auto made = std::make_shared<juce::File>();
@@ -427,7 +428,9 @@ private:
             refresh();
             say (message);
         };
-        if (midi)
+        if (lmms)
+            transfer_.importLmms (done);
+        else if (midi)
             transfer_.importMidi (0.0, done);
         else
             transfer_.importAudio (0.0, done);
