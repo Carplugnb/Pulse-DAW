@@ -210,6 +210,23 @@ public:
 
     bool start (int port) { return connectToSocket ("127.0.0.1", port, 15000); }
 
+    /** 같은 프로세스에 연결(플러그인)을 하나 더 만든다 / 이 연결이 끝났다 (BridgeApp 이 정한다). */
+    std::function<bool (int port)> onSpawn;
+    std::function<void (Host*)> onFinished;
+    bool finished = false;
+
+    void finish()
+    {
+        if (finished)
+            return;
+        finished = true;
+        stopAudio();
+        if (onFinished)
+            MessageManager::callAsync ([cb = onFinished, self = this] { cb (self); });
+        else
+            JUCEApplicationBase::quit();
+    }
+
     /** PC 브리지: 폰이 붙기를 기다린다. 토큰과 허용 목록(서버가 검사한 플러그인)을 확인한다. */
     bool listen (int port, const String& tokenIn, const File& allowFile, const File& portFile)
     {
@@ -304,7 +321,11 @@ private:
 
     void connectionLost() override
     {
-        MessageManager::callAsync ([] { JUCEApplicationBase::quit(); });
+        MessageManager::callAsync ([safe = WeakReference<Host> (this)]
+        {
+            if (auto* h = safe.get())
+                h->finish();
+        });
     }
 
     void messageReceived (const MemoryBlock& data) override
@@ -343,7 +364,13 @@ private:
         bool ok = true;
         String error;
 
-        if (v.hasType (msg::load))
+        if (v.hasType (msg::spawnSession))
+        {
+            ok = onSpawn != nullptr && onSpawn ((int) v["port"]);
+            if (! ok)
+                error = "cannot start another session";
+        }
+        else if (v.hasType (msg::load))
             ok = load (v, reply, error);
         else if (plugin == nullptr && ! v.hasType (msg::quit))
             ok = false, error = "plugin not loaded";
@@ -428,7 +455,7 @@ private:
         else if (v.hasType (msg::quit))
         {
             send (reply.setProperty ("ok", true, nullptr));
-            JUCEApplicationBase::quit();
+            finish();
             return;
         }
         else
@@ -1362,8 +1389,7 @@ public:
 
         if (args.contains ("--connect"))
         {
-            host = std::make_unique<Host>();
-            if (! host->start (value ("--connect").getIntValue()))
+            if (! addHost (value ("--connect").getIntValue()))
             {
                 setApplicationReturnValue (3);
                 quit();
@@ -1376,12 +1402,32 @@ public:
         quit();
     }
 
-    void shutdown() override { host.reset(); server.reset(); }
+    void shutdown() override { hosts.clear(); host.reset(); server.reset(); }
+
+    /** 앱에 붙는 연결 하나 = 플러그인 하나. 한 프로세스(Wine)에 여럿을 둘 수 있다. 모두 끝나면 프로세스도 끝난다. */
+    bool addHost (int port)
+    {
+        auto h = std::make_unique<Host>();
+        h->onSpawn = [this] (int p) { return addHost (p); };
+        h->onFinished = [this] (Host* done)
+        {
+            for (int i = hosts.size(); --i >= 0;)
+                if (hosts[i] == done)
+                    hosts.remove (i);
+            if (hosts.isEmpty())
+                quit();
+        };
+        if (! h->start (port))
+            return false;
+        hosts.add (h.release());
+        return true;
+    }
     void systemRequestedQuit() override { quit(); }
     void anotherInstanceStarted (const String&) override {}
 
 private:
     std::unique_ptr<Host> host;
+    OwnedArray<Host> hosts;
     std::unique_ptr<PcServer> server;
 };
 

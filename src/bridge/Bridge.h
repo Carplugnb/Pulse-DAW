@@ -50,8 +50,6 @@ struct Runtime
     juce::StringArray programCommand (const juce::StringArray& programAndArgs) const;
     /** Wine 런타임의 WINEPREFIX 폴더 (env에 없으면 환경 변수, 그것도 없으면 ~/.wine). */
     juce::File winePrefix() const;
-    /** 브리지 실행 파일을 Wine 에 넘길 경로 (Box64 + Wine 이면 P:\\ 드라이브의 Windows 경로). */
-    juce::String hostPathForWine() const;
 };
 
 /** 앱 실행 파일이 있는 폴더 (브리지 호스트를 여기서 찾는다). */
@@ -163,6 +161,8 @@ public:
     ~BridgedInstance() override;
 
     bool isAlive() const;
+    /** 같은 Wine 프로세스에 함께 있는 플러그인 수 (자기 포함). 혼자 띄웠으면 0. */
+    int sharedSessions() const;
     /** 플러그인 자체 화면을 호스트 쪽 창으로 연다 (Wine 창). */
     bool showRemoteEditor();
     /** 테스트용: 호스트 프로세스를 강제로 끝낸다. */

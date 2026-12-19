@@ -112,7 +112,12 @@ void DeviceScenario::buildWine()
             xruns0_ = dev->getXRunCount();
             log ("audio " + juce::String (dev->getCurrentSampleRate(), 0) + " Hz, buffer " + juce::String (dev->getCurrentBufferSizeSamples()));
         }
-        // 소리가 나는 동안 브리지를 띄워야 렉·끊김이 보인다: 데모 곡을 반복 재생
+        // 지난 시험 프로젝트를 다시 열면 그 안의 Wine 플러그인들이 접두 만들기와 겹쳐 떠서 시간이 몇 배로 늘었다:
+        // 새 프로젝트에서 시작한다
+        if (session_.isPlaying())
+            session_.togglePlay();
+        session_.newProject (false);
+        // 소리가 나는 동안 브리지를 띄워야 렉·끊김이 보인다: 반복 재생
         session_.setLoopRange (0.0, 16.0);
         if (! session_.isPlaying())
             session_.togglePlay();

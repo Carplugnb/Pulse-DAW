@@ -187,7 +187,7 @@ namespace
                         e = e.replace ("winex11.drv=;", "").replace ("winex11.drv=", "");
                 env.add ("DISPLAY=:" + juce::String (winscreen::displayNumber));
                 // 셰이더 상태는 디스크에 둔다: 플러그인 화면이 두 번째부터 버벅이지 않게 (용량을 쓰고 끊김을 줄인다)
-                const auto shaderCache = r.root.getChildFile ("cache/dxvk");
+                const auto shaderCache = r.root.getSiblingFile (r.root.getFileName() + "-cache").getChildFile ("dxvk");
                 shaderCache.createDirectory();
                 env.add ("DXVK_STATE_CACHE_PATH=" + shaderCache.getFullPathName());
                 for (auto extra : r.screenEnv)
@@ -216,7 +216,8 @@ namespace
         // 큰 블록으로 번역. 런타임이나 wine-env.txt 가 같은 이름을 주면 그쪽을 따른다.
         if (r.launcher.joinIntoString (" ").containsIgnoreCase ("box64"))
         {
-            const auto cache = r.root.getChildFile ("cache/box64");
+            // 런타임을 다시 깔아도 남게 런타임 폴더 옆에 둔다
+            const auto cache = r.root.getSiblingFile (r.root.getFileName() + "-cache").getChildFile ("box64");
             cache.createDirectory();
             const juce::StringArray perf {
                 "BOX64_DYNACACHE=1",
@@ -299,30 +300,9 @@ juce::StringArray Runtime::command (const juce::StringArray& hostArgs) const
         c.addArray (env);
     }
     c.addArray (launcher);
-    c.add (hostPathForWine());
+    c.add (hostExecutable.getFullPathName());
     c.addArray (hostArgs);
     return c;
-}
-
-juce::String Runtime::hostPathForWine() const
-{
-    // Box64 + Wine (안드로이드): 리눅스 경로로 주면 Wine 이 start.exe 를 하나 더 띄워 브리지마다 60 MB 를 더 먹는다.
-    // 런타임 폴더를 P: 드라이브로 이어 두고 Windows 경로로 준다.
-    if (windowsPaths && launcher.joinIntoString (" ").containsIgnoreCase ("box64") && hostExecutable.isAChildOf (root))
-    {
-        const auto drive = winePrefix().getChildFile ("dosdevices").getChildFile ("p:");
-        if (drive.getParentDirectory().isDirectory())
-        {
-            if (! drive.isSymbolicLink() || drive.getLinkedTarget() != root)
-            {
-                drive.deleteFile();
-                makeSymlink (drive, root.getFullPathName());
-            }
-            if (drive.isSymbolicLink())
-                return "P:\\" + hostExecutable.getRelativePathFrom (root).replaceCharacter ('/', '\\');
-        }
-    }
-    return hostExecutable.getFullPathName();
 }
 
 juce::StringArray Runtime::programCommand (const juce::StringArray& programAndArgs) const
@@ -1436,14 +1416,17 @@ class Process
 public:
     ~Process()
     {
+        quitting_ = true;
         if (link_ != nullptr && link_->isConnected())
         {
             juce::ValueTree q (pdbridge::msg::quit);
             send (q);
         }
 
-        if (! child_.waitForProcessToFinish (1500))
-            child_.kill();
+        unregisterFromPool();
+        // 같은 Wine 프로세스를 다른 플러그인이 아직 쓰면 프로세스는 그대로 둔다 (그 연결만 끝났다)
+        if (child_.use_count() == 1 && ! child_->waitForProcessToFinish (1500))
+            child_->kill();
 
         server_.stop();
         audio_.reset();
@@ -1483,7 +1466,7 @@ public:
             cmd = wrapped;
         }
        #endif
-        if (! p->child_.start (cmd, 0))
+        if (! p->child_->start (cmd, 0))
         {
             error = u8 ("브리지를 실행하지 못했어요");
             return {};
@@ -1493,9 +1476,9 @@ public:
         const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
         while (! p->helloReceived_.wait (100))
         {
-            if (! p->child_.isRunning())
+            if (! p->child_->isRunning())
             {
-                error = u8 ("브리지가 바로 끝나 버렸어요 (코드 ") + juce::String ((int) p->child_.getExitCode()) + ")";
+                error = u8 ("브리지가 바로 끝나 버렸어요 (코드 ") + juce::String ((int) p->child_->getExitCode()) + ")";
                 return {};
             }
             if (juce::Time::getMillisecondCounter() > deadline)
@@ -1594,13 +1577,106 @@ public:
     void kill()
     {
         alive_ = false;
-        child_.kill();
+        child_->kill();
+    }
+
+    //==========================================================================
+    // 한 Wine 프로세스에 플러그인 여럿 (메모리 아끼기): 같은 런타임의 브리지 프로세스가 있으면
+    // 새 프로세스를 띄우지 않고 그 안에 연결(플러그인)을 하나 더 만든다. 플러그인 하나가 죽으면 같은 프로세스의
+    // 플러그인이 함께 멈추므로, 그런 일이 한 번 생기면 이번 실행 동안은 하나씩 띄운다.
+    static inline std::atomic<bool> sharingEnabled { true };
+    static constexpr int maxPerProcess = 8;
+
+    static std::unique_ptr<Process> launchOrJoin (const Runtime& r, juce::String& error, int timeoutMs)
+    {
+        const auto shareAll = juce::SystemStats::getEnvironmentVariable ("PD_BRIDGE_SHARE_ALL", {}) == "1"; // 시험용
+        const auto key = (r.windowsPaths || shareAll) && ! r.isRemote() && sharingEnabled.load() && ! pool().disabled.load() ? r.id : juce::String();
+        if (key.isNotEmpty())
+            if (auto joined = join (r, key))
+                return joined;
+        auto p = launch (r, error, timeoutMs);
+        if (p != nullptr && key.isNotEmpty())
+            p->registerInPool (key);
+        return p;
+    }
+
+    /** 같은 프로세스를 쓰는 플러그인 수 (시험용). */
+    int sessionsInProcess() const
+    {
+        const juce::ScopedLock sl (pool().lock);
+        int n = 0;
+        for (auto* other : pool().sessions)
+            if (other->child_ == child_)
+                ++n;
+        return n;
     }
 
     std::function<void (const juce::ValueTree&)> onNotification;
 
 private:
     Process() = default;
+
+    struct Pool
+    {
+        juce::CriticalSection lock;
+        std::vector<Process*> sessions;
+        std::atomic<bool> disabled { false };
+    };
+    static Pool& pool()
+    {
+        static Pool p;
+        return p;
+    }
+
+    void registerInPool (const juce::String& key)
+    {
+        poolKey_ = key;
+        const juce::ScopedLock sl (pool().lock);
+        pool().sessions.push_back (this);
+    }
+
+    void unregisterFromPool()
+    {
+        if (poolKey_.isEmpty())
+            return;
+        const juce::ScopedLock sl (pool().lock);
+        auto& v = pool().sessions;
+        v.erase (std::remove (v.begin(), v.end(), this), v.end());
+    }
+
+    static std::unique_ptr<Process> join (const Runtime& r, const juce::String& key)
+    {
+        std::unique_ptr<Process> p (new Process());
+        if (! p->createSharedMemory() || ! p->server_.beginWaitingForSocket (0, "127.0.0.1"))
+            return {};
+
+        // 묶음을 잡은 채로 부탁한다: 그동안 그 플러그인이 지워지지 않게 (지우는 쪽은 잠깐 기다린다)
+        const juce::ScopedLock sl (pool().lock);
+        std::map<BridgeChild*, int> counts;
+        for (auto* other : pool().sessions)
+            if (other->poolKey_ == key && other->isAlive() && other->child_->isRunning())
+                ++counts[other->child_.get()];
+        Process* host = nullptr;
+        for (auto* other : pool().sessions)
+            if (other->poolKey_ == key && other->isAlive() && counts[other->child_.get()] > 0 && counts[other->child_.get()] < maxPerProcess)
+            {
+                host = other;
+                break;
+            }
+        if (host == nullptr)
+            return {};
+
+        juce::ValueTree q (pdbridge::msg::spawnSession);
+        q.setProperty ("port", p->server_.getBoundPort(), nullptr);
+        const auto reply = host->request (q, 20000);
+        if (! reply.isValid() || ! (bool) reply["ok"] || ! p->helloReceived_.wait (20000))
+            return {};
+        p->child_ = host->child_;
+        p->hostShmPath_ = r.toHostPath (p->shmFile_);
+        p->poolKey_ = key;
+        pool().sessions.push_back (p.get());
+        return p;
+    }
 
     struct Pending
     {
@@ -1710,6 +1786,9 @@ private:
 
     void lost()
     {
+        // 나눠 쓰던 프로세스가 갑자기 끝났다 (플러그인 하나가 죽으면 모두 끝난다): 이번 실행 동안은 하나씩 띄운다
+        if (! quitting_ && poolKey_.isNotEmpty())
+            pool().disabled = true;
         alive_ = false;
         const juce::ScopedLock sl (pendingLock_);
         for (auto& [id, p] : pending_)
@@ -1717,8 +1796,10 @@ private:
         pending_.clear();
     }
 
-    BridgeChild child_;
+    std::shared_ptr<BridgeChild> child_ = std::make_shared<BridgeChild>();
     bool remote_ = false;
+    juce::String poolKey_;   // 같은 Wine 프로세스를 나눠 쓰는 묶음 (비면 혼자)
+    bool quitting_ = false;
     std::unique_ptr<AudioLink> audio_;
     Server server_ { *this };
     juce::CriticalSection linkLock_;
@@ -2103,7 +2184,7 @@ std::unique_ptr<BridgedInstance> BridgedInstance::create (const Runtime& r, cons
         error = u8 ("Windows 런타임 준비(wineboot)가 끝나지 않았어요");
         return {};
     }
-    auto process = Process::launch (r, error, 90000);
+    auto process = Process::launchOrJoin (r, error, 90000);
     if (process == nullptr)
         return {};
 
@@ -2166,6 +2247,7 @@ BridgedInstance::~BridgedInstance()
 }
 
 bool BridgedInstance::isAlive() const { return process_ != nullptr && process_->isAlive(); }
+int BridgedInstance::sharedSessions() const { return process_ != nullptr ? process_->sessionsInProcess() : 0; }
 
 void BridgedInstance::killHostForTesting()
 {

@@ -4525,6 +4525,14 @@ inline int runSelfTest()
                 }
                #endif
 
+                // 같은 브리지 프로세스에 플러그인 여럿 (Wine 에서 메모리 아끼기): 이 시험에서는 이 기기 런타임도 묶는다
+                {
+                   #if JUCE_WINDOWS
+                    _putenv_s ("PD_BRIDGE_SHARE_ALL", "1");
+                   #else
+                    ::setenv ("PD_BRIDGE_SHARE_ALL", "1", 1);
+                   #endif
+                }
                 auto* t = scanned.found.isEmpty() ? nullptr : session.addPluginTrack (scanned.found[0]);
                 auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session.instrumentOf (*t)) : nullptr;
                 auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;
@@ -4662,6 +4670,39 @@ inline int runSelfTest()
                         inst->setPipelined (false);
                         inst->prepareToPlay (44100.0, 512);
                     }
+
+                    // 둘째 플러그인은 같은 프로세스에 연결만 하나 더 (새 프로세스 없이), 따로 소리를 내고, 하나를 지워도 다른 쪽은 산다
+                    {
+                        auto* t2 = session.addPluginTrack (scanned.found[0]);
+                        auto* e2 = t2 != nullptr ? dynamic_cast<te::ExternalPlugin*> (session.instrumentOf (*t2)) : nullptr;
+                        auto* i2 = e2 != nullptr ? dynamic_cast<bridge::BridgedInstance*> (e2->getAudioPluginInstance()) : nullptr;
+                        check (i2 != nullptr && i2->isAlive() && i2->sharedSessions() == 2 && inst->sharedSessions() == 2,
+                               "a second bridged plug-in joins the same host process (" + juce::String (i2 != nullptr ? i2->sharedSessions() : -1) + ")");
+                        if (i2 != nullptr)
+                        {
+                            auto* c2 = session.createClip (*t2, 0.0, 4.0);
+                            c2->getSequence().addNote (64, beatPos (0.0), beatLen (2.0), 110, 0, nullptr);
+                            session.setSolo (*t, false);
+                            session.setSolo (*t2, true);
+                            check (peakOf (test::renderToBuffer (session, sr, true)) > 0.05f, "the second plug-in in the shared process plays on its own");
+                            session.setSolo (*t2, false);
+                            session.deleteTrack (*t2);
+                            juce::Thread::sleep (300);
+                            session.setSolo (*t, true);
+                            const auto peakAfter = peakOf (test::renderToBuffer (session, sr, true));
+                            check (inst->isAlive() && peakAfter > 0.02f,
+                                   "removing one plug-in leaves the other running in the shared process (alive "
+                                       + juce::String (inst->isAlive() ? "yes" : "no") + ", sessions " + juce::String (inst->sharedSessions())
+                                       + ", peak " + juce::String (peakAfter, 3) + ")");
+                        }
+                    }
+                    {
+                   #if JUCE_WINDOWS
+                    _putenv_s ("PD_BRIDGE_SHARE_ALL", "0");
+                   #else
+                    ::setenv ("PD_BRIDGE_SHARE_ALL", "0", 1);
+                   #endif
+                }
 
                     check (inst->showRemoteEditor(), "plug-in window opens in the bridge process");
                     check (inst->numLateBlocks() == 0, "offline render never waited too long ("
