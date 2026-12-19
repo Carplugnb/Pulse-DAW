@@ -60,6 +60,7 @@ inline const std::map<juce::String, juce::StringArray>& table()
         { "mda-image",      split ("넓게,스테레오,마스터링") },
         { "mda-dynamics",   split ("컴프,컴프레서,게이트,리미터,드럼") },
         { "mda-limiter",    split ("리미터,마스터링,음량") },
+        { "pulse-master",   split ("마스터링,마스터,리미터,음량,EQ,톤,글루") },
         { "mda-overdrive",  split ("드라이브,따뜻하게,기타") },
         { "mda-bandisto",   split ("디스토션,멀티밴드,기타,베이스") },
         { "mda-degrade",    split ("로파이,비트크러셔") },

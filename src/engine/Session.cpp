@@ -563,10 +563,28 @@ juce::File Session::uniqueProjectFile (const juce::String& baseName) const
 
 void Session::newProject (bool withDemo)
 {
+    newProject (withDemo ? ProjectTemplate::demo : ProjectTemplate::empty);
+}
+
+juce::String Session::templateName (ProjectTemplate t)
+{
+    switch (t)
+    {
+        case ProjectTemplate::beat:      return "Beat";
+        case ProjectTemplate::band:      return "Band";
+        case ProjectTemplate::recording: return "Recording";
+        case ProjectTemplate::demo:      return "Demo";
+        case ProjectTemplate::empty:     break;
+    }
+    return "Untitled";
+}
+
+void Session::newProject (ProjectTemplate kind)
+{
     if (edit_ != nullptr && hasUnsavedChanges())
         save();
 
-    const auto file = uniqueProjectFile (withDemo ? "Demo" : "Untitled");
+    const auto file = uniqueProjectFile (templateName (kind));
     auto created = te::createEmptyEdit (engine_, file);
     for (auto* t : te::getAudioTracks (*created)) // 빈 Edit에 기본으로 들어 있는 트랙은 지우고 우리 트랙으로 채운다
         created->deleteTrack (t);
@@ -574,15 +592,72 @@ void Session::newProject (bool withDemo)
     installEdit (std::move (created), file);
     configureNewEdit();
 
-    if (withDemo)
+    switch (kind)
     {
-        seedDemo();
-    }
-    else
-    {
-        auto* t = addInstrumentTrack (InstrumentPreset::keys);
-        if (auto* clip = createClip (*t, 0.0, 16.0))
-            select (t, clip);
+        case ProjectTemplate::demo:
+            seedDemo();
+            break;
+
+        case ProjectTemplate::beat:
+        {
+            // 드럼 패드 · 베이스 · 건반에 빈 4마디 리전을 깔아 두고 드럼을 고른 채로 연다 (바로 찍어 넣게)
+            auto* drums = addBuiltInTrack ("drums");
+            if (drums != nullptr)
+                drums->setName ("Drums");
+            auto* bass = addInstrumentTrack (InstrumentPreset::bass, "Bass");
+            auto* keys = addInstrumentTrack (InstrumentPreset::keys, "Keys");
+            te::MidiClip* first = nullptr;
+            for (auto* t : { drums, bass, keys })
+                if (t != nullptr)
+                    if (auto* c = createClip (*t, 0.0, 16.0); first == nullptr)
+                        first = c;
+            if (drums != nullptr && first != nullptr)
+                select (drums, first);
+            break;
+        }
+
+        case ProjectTemplate::band:
+        {
+            // Pulse Band 세 연주자 (코드 트랙을 따른다. 코드가 없으면 프로젝트 조의 으뜸 화음)
+            const std::pair<PlayerKind, const char*> players[] = { { PlayerKind::drums, "Drums" }, { PlayerKind::bass, "Bass" }, { PlayerKind::keys, "Keys" } };
+            te::AudioTrack* firstTrack = nullptr;
+            te::MidiClip* firstClip = nullptr;
+            for (const auto& [kindOf, name] : players)
+            {
+                auto* t = kindOf == PlayerKind::drums ? addBuiltInTrack ("drums")
+                                                      : addInstrumentTrack (kindOf == PlayerKind::bass ? InstrumentPreset::bass : InstrumentPreset::keys);
+                if (t == nullptr)
+                    continue;
+                t->setName (name);
+                PlayerSettings settings;
+                settings.kind = kindOf;
+                auto* c = createSessionPlayer (*t, settings);
+                if (firstTrack == nullptr)
+                    firstTrack = t, firstClip = c;
+            }
+            if (firstTrack != nullptr)
+                select (firstTrack, firstClip);
+            break;
+        }
+
+        case ProjectTemplate::recording:
+        {
+            // 목소리·악기를 받을 오디오 트랙 하나 + 반주를 칠 건반 (오디오 트랙을 고른 채로: 녹음 단추가 바로 그 트랙에)
+            auto* keys = addInstrumentTrack (InstrumentPreset::keys, "Keys");
+            if (keys != nullptr)
+                createClip (*keys, 0.0, 16.0);
+            if (auto* voice = addAudioTrack ("Vocal"))
+                select (voice, nullptr);
+            break;
+        }
+
+        case ProjectTemplate::empty:
+        {
+            auto* t = addInstrumentTrack (InstrumentPreset::keys);
+            if (auto* clip = createClip (*t, 0.0, 16.0))
+                select (t, clip);
+            break;
+        }
     }
 
     undoManager().clearUndoHistory();
@@ -4553,6 +4628,87 @@ void Session::setClipTake (te::Clip& clip, int take)
     pos.offset = te::TimeDuration::fromSeconds (juce::jmax (0.0, pos.getOffset().inSeconds() + (take - current) * len));
     clip.setPosition (pos);
     clip.state.setProperty ("pdTake", take, &undoManager());
+}
+
+std::vector<te::AudioClipBase*> Session::takeGroup (te::Clip& clip)
+{
+    std::vector<te::AudioClipBase*> group;
+    auto* audio = dynamic_cast<te::AudioClipBase*> (&clip);
+    auto* track = dynamic_cast<te::ClipTrack*> (clip.getTrack());
+    if (audio == nullptr || track == nullptr || clipTakeCount (clip) < 2)
+        return group;
+    const auto file = audio->getAudioFile().getFile();
+    const auto len = (double) clip.state.getProperty ("pdTakeLen", 0.0);
+    for (auto* c : track->getClips())
+        if (auto* a = dynamic_cast<te::AudioClipBase*> (c))
+            if (clipTakeCount (*a) >= 2 && a->getAudioFile().getFile() == file && std::abs ((double) a->state.getProperty ("pdTakeLen", 0.0) - len) < 1.0e-6)
+                group.push_back (a);
+    std::sort (group.begin(), group.end(), [this] (auto* a, auto* b) { return clipStartBeat (*a) < clipStartBeat (*b); });
+    return group;
+}
+
+double Session::takeSourceSeconds (const te::Clip& piece, int take, double beat) const
+{
+    const auto len = (double) piece.state.getProperty ("pdTakeLen", 0.0);
+    const auto base = (double) piece.state.getProperty ("pdTakeBase", 0.0);
+    // 이 조각의 처음이 루프 안의 몇 초인지 (오프셋 = 바탕 + 테이크 × 길이 + 루프 안 시각)
+    const auto loopTimeAtStart = piece.getPosition().getOffset().inSeconds() - base - clipTake (piece) * len;
+    const auto since = beatsToSeconds (beat) - beatsToSeconds (clipStartBeat (piece));
+    return base + take * len + loopTimeAtStart + since;
+}
+
+void Session::compTake (te::Clip& anyPiece, double fromBeat, double toBeat, int take)
+{
+    if (toBeat < fromBeat)
+        std::swap (fromBeat, toBeat);
+    auto* track = dynamic_cast<te::ClipTrack*> (anyPiece.getTrack());
+    if (track == nullptr || clipTakeCount (anyPiece) < 2 || toBeat - fromBeat < 1.0e-3)
+        return;
+    take = juce::jlimit (0, clipTakeCount (anyPiece) - 1, take);
+    batch ("Comp takes", [&]
+    {
+        // 1) 구간 끝에서 자른다 (구간 안의 조각만 고르게)
+        for (auto edge : { fromBeat, toBeat })
+            for (auto* piece : takeGroup (anyPiece))
+                if (edge > clipStartBeat (*piece) + 1.0e-4 && edge < clipStartBeat (*piece) + clipLengthBeats (*piece) - 1.0e-4)
+                {
+                    splitClip (*piece, edge);
+                    break;
+                }
+        // 2) 구간 안 조각을 그 테이크로
+        auto group = takeGroup (anyPiece);
+        for (auto* piece : group)
+        {
+            const auto mid = clipStartBeat (*piece) + clipLengthBeats (*piece) * 0.5;
+            if (mid > fromBeat && mid < toBeat)
+                setClipTake (*piece, take);
+        }
+        // 3) 같은 테이크로 바로 이어지는 조각은 하나로 (잘게 쪼개지지 않게)
+        group = takeGroup (anyPiece);
+        for (size_t i = 0; i + 1 < group.size();)
+        {
+            auto* a = group[i];
+            auto* b = group[i + 1];
+            const auto aEnd = clipStartBeat (*a) + clipLengthBeats (*a);
+            if (clipTake (*a) == clipTake (*b) && std::abs (aEnd - clipStartBeat (*b)) < 1.0e-4)
+            {
+                const auto end = b->getPosition().getEnd();
+                deleteClip (*b);
+                a->setEnd (end, false);
+                group.erase (group.begin() + (long) i + 1);
+                continue;
+            }
+            ++i;
+        }
+        // 4) 이음매에 짧은 페이드 (딸깍 없게)
+        group = takeGroup (anyPiece);
+        const auto fade = te::TimeDuration::fromSeconds (0.006);
+        for (size_t i = 0; i < group.size(); ++i)
+        {
+            group[i]->setFadeIn (i > 0 ? fade : te::TimeDuration());
+            group[i]->setFadeOut (i + 1 < group.size() ? fade : te::TimeDuration());
+        }
+    });
 }
 
 te::MidiClip* Session::stopRecording()

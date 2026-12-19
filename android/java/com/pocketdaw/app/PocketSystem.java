@@ -1,7 +1,9 @@
 package com.pocketdaw.app;
 
 import android.app.ActivityManager;
+import android.content.ComponentCallbacks2;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -74,5 +76,41 @@ public final class PocketSystem
         if (soc.isEmpty() || soc.equalsIgnoreCase ("unknown unknown"))
             soc = Build.HARDWARE;
         return Build.MANUFACTURER + "|" + Build.MODEL + "|" + soc;
+    }
+
+    // 메모리: 시스템이 "앱 메모리를 줄여 달라"(onTrimMemory) 고 하면 가장 큰 수준을 모아 두고 네이티브가 가져간다
+    private static volatile int trimLevel = 0;
+    private static boolean watching = false;
+
+    public static synchronized void watchMemory (Context context)
+    {
+        if (watching)
+            return;
+        watching = true;
+        context.getApplicationContext().registerComponentCallbacks (new ComponentCallbacks2()
+        {
+            @Override public void onTrimMemory (int level) { trimLevel = Math.max (trimLevel, level); }
+            @Override public void onLowMemory() { trimLevel = Math.max (trimLevel, ComponentCallbacks2.TRIM_MEMORY_COMPLETE); }
+            @Override public void onConfigurationChanged (Configuration c) {}
+        });
+    }
+
+    /** 모아 둔 수준 (0 없음, 5 이상 실행 중인데 모자람, 20 화면 뒤로, 40 이상 곧 정리될 수 있음) 을 가져가고 비운다. */
+    public static int takeTrimLevel()
+    {
+        int l = trimLevel;
+        trimLevel = 0;
+        return l;
+    }
+
+    /** 기기 전체 메모리 (MB). */
+    public static long totalMemoryMB (Context context)
+    {
+        ActivityManager am = (ActivityManager) context.getSystemService (Context.ACTIVITY_SERVICE);
+        if (am == null)
+            return 0;
+        ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+        am.getMemoryInfo (info);
+        return info.totalMem / (1024 * 1024);
     }
 }

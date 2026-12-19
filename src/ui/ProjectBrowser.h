@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MasteringPage.h"
+
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../engine/Session.h"
 #include "Components.h"
@@ -10,12 +12,124 @@
 namespace pd
 {
 
+/** 프로젝트 미리 보기: 첫 화면으로 나갈 때 작업 화면(트랙 · 리전)을 찍어 둔 그림. Cache/Thumbnails 에 프로젝트 경로별로. */
+namespace thumbs
+{
+inline juce::File fileFor (const juce::File& project)
+{
+    return folders::cache().getChildFile ("Thumbnails").getChildFile (juce::String::toHexString (project.getFullPathName().hashCode64()) + ".jpg");
+}
+
+inline void save (const juce::File& project, const juce::Image& shot)
+{
+    if (! shot.isValid() || project == juce::File())
+        return;
+    // 카드 크기면 충분 (가로 560): 가볍게
+    const auto w = juce::jmin (560, shot.getWidth());
+    const auto small = shot.rescaled (w, juce::jmax (1, shot.getHeight() * w / shot.getWidth()), juce::Graphics::mediumResamplingQuality);
+    const auto f = fileFor (project);
+    f.getParentDirectory().createDirectory();
+    juce::JPEGImageFormat jpeg;
+    jpeg.setQuality (0.82f);
+    const auto tmp = f.getSiblingFile (f.getFileName() + ".tmp");
+    if (auto out = tmp.createOutputStream(); out != nullptr && out->openedOk())
+    {
+        const auto ok = jpeg.writeImageToStream (small, *out);
+        out.reset();
+        if (ok)
+            tmp.moveFileTo (f);
+    }
+    tmp.deleteFile();
+}
+
+inline juce::Image load (const juce::File& project)
+{
+    const auto f = fileFor (project);
+    return f.existsAsFile() ? juce::ImageFileFormat::loadFrom (f) : juce::Image();
+}
+
+/** 이름 바꾸기 · 복제: 그림도 따라간다. */
+inline void copy (const juce::File& from, const juce::File& to, bool move)
+{
+    const auto a = fileFor (from), b = fileFor (to);
+    if (a.existsAsFile())
+        move ? (void) a.moveFileTo (b) : (void) a.copyFileTo (b);
+}
+
+inline juce::String bpmText (double bpm)
+{
+    const auto whole = std::abs (bpm - std::round (bpm)) < 0.05;
+    return (whole ? juce::String (juce::roundToInt (bpm)) : juce::String (bpm, 1)) + " BPM";
+}
+
+/** 미리 보기 그림 (없으면 트랙 색 띠) + 왼쪽 위 BPM 딱지. */
+inline void drawPreview (juce::Graphics& g, juce::Rectangle<float> r, const juce::Image& shot, const Session::ProjectInfo& info, float corner)
+{
+    if (shot.isValid())
+    {
+        juce::Graphics::ScopedSaveState state (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (r, corner);
+        g.reduceClipRegion (clip);
+        g.setColour (theme::editorBack);
+        g.fillRect (r);
+        g.drawImage (shot, r, juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yTop | juce::RectanglePlacement::fillDestination);
+    }
+    else
+    {
+        const auto n = juce::jmin (8, info.colours.size());
+        if (n == 0)
+        {
+            g.setColour (theme::lineStrong);
+            g.fillRoundedRectangle (r.withHeight (4.0f).withY (r.getBottom() - 4.0f), 2.0f);
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            const auto w = r.getWidth() / (float) n;
+            const auto h = r.getHeight() * (0.45f + 0.55f * (float) ((i * 37 + 11) % 10) / 10.0f);
+            g.setColour (info.colours[i]);
+            g.fillRoundedRectangle (r.getX() + w * (float) i + 1.0f, r.getBottom() - h, w - 2.0f, h, 2.0f);
+        }
+    }
+    if (info.bpm > 0.0)
+    {
+        const auto text = bpmText (info.bpm);
+        const auto font = theme::font (theme::type::caption, true);
+        const auto tw = juce::GlyphArrangement::getStringWidth (font, text) + 14.0f;
+        const auto chip = juce::Rectangle<float> (r.getRight() - 6.0f - tw, r.getBottom() - 26.0f, tw, 20.0f); // 오른쪽 아래 (트랙 이름을 가리지 않게)
+        g.setColour (theme::surface.withAlpha (0.88f));
+        g.fillRoundedRectangle (chip, 10.0f);
+        g.setColour (theme::text);
+        g.setFont (font);
+        g.drawText (text, chip, juce::Justification::centred, false);
+    }
+}
+} // namespace thumbs
+
+/** 프로젝트 이름 바꾸기 페이지 (시트 안): 입력칸 하나. */
+struct ProjectRenamePage : public juce::Component, public ui::SheetContent
+{
+    explicit ProjectRenamePage (const juce::String& name)
+    {
+        editor.setText (name, false);
+        editor.setFont (theme::font (theme::type::body));
+        editor.setIndents (theme::space::m, (theme::size::control - 18) / 2);
+        editor.setSelectAllWhenFocused (true);
+        addAndMakeVisible (editor);
+    }
+    juce::String text() const { return editor.getText(); }
+    int preferredHeight (int) override { return theme::size::control + theme::space::xxl * 2; }
+    void resized() override { editor.setBounds (getLocalBounds().reduced (theme::space::l, theme::space::xl).withHeight (theme::size::control)); }
+    void visibilityChanged() override { if (isShowing()) editor.grabKeyboardFocus(); }
+    juce::TextEditor editor;
+};
+
 /** 프로젝트 카드 하나: 톡 = 바로 열기, 꾹 누르기·⋯ = 이름 바꾸기·복제·삭제. */
 class ProjectCard : public juce::Component, private juce::Timer
 {
 public:
     ProjectCard (const juce::File& f, const Session::ProjectInfo& info, bool current)
-        : file_ (f), info_ (info), current_ (current)
+        : file_ (f), info_ (info), current_ (current), shot_ (thumbs::load (f))
     {
         more_.setButtonText (juce::String::fromUTF8 ("⋯"));
         ui::style (more_, ui::Variant::ghost);
@@ -35,21 +149,9 @@ public:
         theme::drawCard (g, r, pressed_ ? theme::raisedHi : theme::raised, theme::corner::card,
                          current_ ? theme::text.withAlpha (0.7f) : juce::Colours::transparentBlack);
 
-        // 트랙 색 띠: 프로젝트를 한눈에 구별 (리전처럼 색은 음악에서 온다)
-        auto strip = r.removeFromTop (r.getHeight() * 0.38f).reduced ((float) theme::space::m, (float) theme::space::m);
-        const auto n = juce::jmin (8, info_.colours.size());
-        if (n == 0)
-        {
-            g.setColour (theme::lineStrong);
-            g.fillRoundedRectangle (strip.withHeight (4.0f).withY (strip.getBottom() - 4.0f), 2.0f);
-        }
-        for (int i = 0; i < n; ++i)
-        {
-            const auto w = strip.getWidth() / (float) n;
-            const auto h = strip.getHeight() * (0.45f + 0.55f * (float) ((i * 37 + 11) % 10) / 10.0f);
-            g.setColour (info_.colours[i]);
-            g.fillRoundedRectangle (strip.getX() + w * (float) i + 1.0f, strip.getBottom() - h, w - 2.0f, h, 2.0f);
-        }
+        // 미리 보기: 작업 화면 그림 (없으면 트랙 색 띠) + BPM
+        auto strip = r.removeFromTop (r.getHeight() * 0.5f).reduced ((float) theme::space::s, (float) theme::space::s);
+        thumbs::drawPreview (g, strip, shot_, info_, 8.0f);
 
         auto text = r.reduced ((float) theme::space::m, (float) theme::space::xs).toNearestInt();
         text.removeFromRight (theme::size::touch - theme::space::s); // ⋯ 자리
@@ -66,8 +168,6 @@ public:
         g.drawText (meta, text.removeFromTop (theme::space::l + theme::space::xxs), juce::Justification::centredLeft, true);
         juce::String detail;
         detail << juce::String::fromUTF8 ("트랙 ") << info_.tracks;
-        if (info_.bpm > 0.0)
-            detail << juce::String::fromUTF8 ("  ·  ") << juce::String (info_.bpm, 0) << " BPM";
         g.drawText (detail, text.removeFromTop (theme::space::l + theme::space::xxs), juce::Justification::centredLeft, true);
     }
 
@@ -136,7 +236,9 @@ private:
 
     juce::File file_;
     Session::ProjectInfo info_;
-    bool current_, pressed_ = false, longPressed_ = false;
+    bool current_;
+    juce::Image shot_;
+    bool pressed_ = false, longPressed_ = false;
     juce::TextButton more_;
 };
 
@@ -444,7 +546,7 @@ private:
     {
         if (sheet == nullptr)
             return;
-        auto page = std::make_unique<RenamePage> (f.getFileNameWithoutExtension());
+        auto page = std::make_unique<ProjectRenamePage> (f.getFileNameWithoutExtension());
         auto* p = page.get();
         sheet->push (ui::u8 ("이름 바꾸기"), std::move (page), ui::u8 ("완료"), [this, f, p]
         {
@@ -484,6 +586,13 @@ private:
     void showExportMenu()
     {
         juce::PopupMenu m;
+        if (sheet != nullptr)
+            m.addItem (ui::u8 ("마스터링 도우미 (음량 · 톤 맞추기)…"), [this]
+            {
+                auto page = std::make_unique<MasteringPage> (session_);
+                page->onMessage = [this] (const juce::String& msg) { done (msg); };
+                sheet->push (ui::u8 ("마스터링 도우미"), std::make_unique<ui::Scroller> (std::move (page)));
+            });
         m.addItem (ui::u8 ("오디오 (WAV·FLAC·OGG·스템)…"), [this] { showExportPage(); });
         m.addItem (ui::u8 ("MIDI 파일 (모든 트랙)…"), [this] { transfer_.exportMidi (nullptr, [this] (bool, const juce::String& msg) { done (msg); }); });
         m.addSectionHeader (ui::u8 ("다른 DAW로"));
@@ -495,24 +604,6 @@ private:
         });
         ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&export_).withStandardItemHeight (theme::size::row));
     }
-
-    /** 이름 바꾸기 페이지: 입력칸 하나. */
-    struct RenamePage : public juce::Component, public ui::SheetContent
-    {
-        explicit RenamePage (const juce::String& name)
-        {
-            editor.setText (name, false);
-            editor.setFont (theme::font (theme::type::body));
-            editor.setIndents (theme::space::m, (theme::size::control - 18) / 2);
-            editor.setSelectAllWhenFocused (true);
-            addAndMakeVisible (editor);
-        }
-        juce::String text() const { return editor.getText(); }
-        int preferredHeight (int) override { return theme::size::control + theme::space::xxl * 2; }
-        void resized() override { editor.setBounds (getLocalBounds().reduced (theme::space::l, theme::space::xl).withHeight (theme::size::control)); }
-        void visibilityChanged() override { if (isShowing()) editor.grabKeyboardFocus(); }
-        juce::TextEditor editor;
-    };
 
     Session& session_;
     juce::Array<juce::File> files_;

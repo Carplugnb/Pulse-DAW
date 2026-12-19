@@ -662,6 +662,8 @@ te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::Stri
             select (track, result);
     });
 
+    if (result != nullptr && onAudioImported)
+        onAudioImported (*result);
     return result;
 }
 

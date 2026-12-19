@@ -17,6 +17,10 @@ juce::PopupMenu colourMenu (juce::Colour current, bool allowFollow, std::functio
 
 TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.itemID)
 {
+    addChildComponent (a11y_, 0); // 맨 뒤: 단추들은 그 위에서 따로 짚힌다
+    a11y_.setVisible (true);
+    a11y_.onPress = [this] { if (auto* tr = track()) session_.select (tr, nullptr); };
+    a11y_.onMenu = [this] { showMenu(); };
     addAndMakeVisible (name_);
     name_.setFont (theme::font (15.0f, true));
     name_.setColour (juce::Label::textColourId, theme::text);
@@ -133,6 +137,22 @@ void TrackHeader::refresh()
 
     mute_.setToggleState (tr->isMuted (false), juce::dontSendNotification);
     solo_.setToggleState (tr->isSolo (false), juce::dontSendNotification);
+    {
+        // TalkBack 이 읽는 이름
+        const auto name = tr->getName();
+        auto title = juce::String::fromUTF8 ("트랙 ") + name;
+        if (session_.selectedTrack() == tr)
+            title << juce::String::fromUTF8 (", 선택됨");
+        if (tr->isMuted (false))
+            title << juce::String::fromUTF8 (", 음소거");
+        if (tr->isSolo (false))
+            title << juce::String::fromUTF8 (", 솔로");
+        if (a11y_.getTitle() != title)
+            a11y_.setTitle (title);
+        mute_.setTitle (name + juce::String::fromUTF8 (" 음소거"));
+        solo_.setTitle (name + juce::String::fromUTF8 (" 솔로"));
+        volume_.setTitle (name + juce::String::fromUTF8 (" 볼륨"));
+    }
     if (volume_.findColour (juce::Slider::trackColourId) != tr->getColour())
         volume_.setColour (juce::Slider::trackColourId, tr->getColour());
 
@@ -294,6 +314,7 @@ void TrackHeader::paint (juce::Graphics& g)
 
 void TrackHeader::resized()
 {
+    a11y_.setBounds (getLocalBounds());
     typeIcon_ = {};
     monitorSlot_ = false;
     if (folded_)
@@ -1818,6 +1839,75 @@ bool ArrangeView::longPressBegan (const PointerEvent& ev)
     return true;
 }
 
+void ArrangeView::syncRegionProxies()
+{
+    // 화면 읽기가 켜졌는지는 JUCE 가 알려 주지 않는다: 늘 둔다 (보이는 리전만, 바뀔 때만 다시 만든다. 그리지 않고 손가락도 받지 않는다)
+    // 보이는 리전들 (자리 · 이름 · 고름이 바뀌었을 때만 다시 만든다)
+    struct Item { te::Clip* clip; te::AudioTrack* track; juce::Rectangle<int> bounds; juce::String title; };
+    std::vector<Item> items;
+    const auto lanes = juce::Rectangle<float> ((float) lanesLeft(), (float) rulerHeight, (float) getWidth() - (float) lanesLeft(), (float) getHeight() - (float) rulerHeight);
+    const auto bars = session_.barMap();
+    const auto tracks = rows();
+    juce::String key;
+    for (int i = 0; i < tracks.size(); ++i)
+        for (auto* c : tracks[i]->getClips())
+        {
+            const auto b = clipBounds (*c, i).getIntersection (lanes);
+            if (b.getWidth() < 2.0f || b.getHeight() < 2.0f)
+                continue;
+            const auto start = session_.clipStartBeat (*c);
+            const auto len = session_.clipLengthBeats (*c);
+            const auto firstBar = bars.barAt (start) + 1;
+            const auto barsLong = juce::jmax (1, bars.barAt (start + len - 1.0e-6) + 1 - firstBar + 1);
+            auto title = tracks[i]->getName() + juce::String::fromUTF8 (" 트랙 ")
+                       + (dynamic_cast<te::MidiClip*> (c) != nullptr ? juce::String::fromUTF8 ("MIDI 리전 ") : juce::String::fromUTF8 ("오디오 리전 "))
+                       + c->getName() + ", " + juce::String (firstBar) + juce::String::fromUTF8 ("마디부터 ") + juce::String (barsLong) + juce::String::fromUTF8 ("마디");
+            if (isSelected (c))
+                title << juce::String::fromUTF8 (", 선택됨");
+            items.push_back ({ c, tracks[i], b.toNearestInt(), title });
+            key << c->itemID.toString() << b.toNearestInt().toString() << title << ";";
+        }
+    if (key == regionProxyKey_)
+        return;
+    regionProxyKey_ = key;
+    regionProxies_.clear();
+    for (auto& it : items)
+    {
+        auto* p = regionProxies_.add (new a11y::Proxy());
+        p->setTitle (it.title);
+        p->setDescription (juce::String::fromUTF8 ("두 번 톡하면 고르기, 메뉴 동작으로 리전 메뉴"));
+        const auto clipId = it.clip->itemID;
+        const auto trackId = it.track->itemID;
+        p->onPress = [this, clipId, trackId]
+        {
+            auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId));
+            auto* c = te::findClipForID (session_.edit(), clipId);
+            if (t != nullptr && c != nullptr)
+            {
+                session_.select (t, c);
+                repaint();
+            }
+        };
+        p->onMenu = [this, clipId, trackId]
+        {
+            const auto tracks2 = rows();
+            for (int i = 0; i < tracks2.size(); ++i)
+                if (tracks2[i]->itemID == trackId)
+                    if (auto* c = te::findClipForID (session_.edit(), clipId))
+                    {
+                        PointerEvent ev;
+                        ev.pos = clipBounds (*c, i).getIntersection ({ (float) lanesLeft(), (float) rulerHeight, (float) getWidth(), (float) getHeight() }).getCentre();
+                        ev.kind = PointerKind::touch;
+                        contextRequested (ev);
+                        return;
+                    }
+        };
+        p->setBounds (it.bounds);
+        addChildComponent (p, 0); // 맨 뒤 (헤더 · 단추들 밑)
+        p->setVisible (true);
+    }
+}
+
 void ArrangeView::selectInMarquee()
 {
     extraSelection_.clear();
@@ -2061,6 +2151,24 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                     if (onShowRegionParams)
                         onShowRegionParams (*c);
             });
+        // 오디오 리전: Stem Separator 는 위쪽에 (폰 · 탭에서 메뉴를 밀지 않고 보이게)
+        if (dynamic_cast<te::AudioClipBase*> (hit.clip) != nullptr)
+        {
+            const auto busy = session_.stemSplitProgress() >= 0.0f;
+            m.addItem (busy ? u8 ("Stem Separator - 다른 리전을 나누는 중") : u8 ("Stem Separator - 보컬 · 드럼 · 베이스 · 나머지로 나누기"),
+                       ! busy && dynamic_cast<te::WaveAudioClip*> (hit.clip) != nullptr, false, [this, id]
+            {
+                if (auto* c = dynamic_cast<te::AudioClipBase*> (te::findClipForID (session_.edit(), id)))
+                    if (onSplitStems)
+                        onSplitStems (*c);
+            });
+            m.addItem (u8 ("빠르기(BPM) 찾기 · 맞추기"), [this, id]
+            {
+                if (auto* c = dynamic_cast<te::AudioClipBase*> (te::findClipForID (session_.edit(), id)))
+                    if (onDetectTempo)
+                        onDetectTempo (*c);
+            });
+        }
         m.addItem (u8 ("이 트랙의 빈틈 없애기 (뒤 리전을 당기기)"), [this, trackId = hit.track->itemID, from = session_.clipStartBeat (*hit.clip)]
         {
             if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId)))
@@ -2171,15 +2279,6 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
                               }));
             edit.addSubMenu (u8 ("게인 (") + (db > 0 ? "+" : "") + juce::String (db) + " dB)", gain);
             m.addSubMenu (u8 ("오디오 편집"), edit);
-            // Stem Separator: 보컬 · 드럼 · 베이스 · 나머지로
-            const auto busy = session_.stemSplitProgress() >= 0.0f;
-            m.addItem (busy ? u8 ("Stem Separator - 다른 리전을 나누는 중") : u8 ("Stem Separator - 보컬 · 드럼 · 베이스 · 나머지로 나누기"),
-                       ! busy && dynamic_cast<te::WaveAudioClip*> (hit.clip) != nullptr, false, [this, id]
-            {
-                if (auto* c = dynamic_cast<te::AudioClipBase*> (te::findClipForID (session_.edit(), id)))
-                    if (onSplitStems)
-                        onSplitStems (*c);
-            });
         }
         // Loop Grid: 이 리전을 그 트랙의 칸(장면)에 넣는다
         {
@@ -3027,6 +3126,8 @@ void ArrangeView::timerCallback()
     if (++tick % 4 == 0)
         for (auto* h : headers_)
             h->refresh();
+    if (tick % 15 == 0)
+        syncRegionProxies();
 
     const auto pos = session_.positionBeats();
     if (! juce::approximatelyEqual (pos, lastPlayhead_))

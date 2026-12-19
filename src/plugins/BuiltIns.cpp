@@ -3,6 +3,7 @@
 #include "drums/PulseDrums.h"
 #include "tune/PulseTune.h"
 #include "loudness/PulseLoudness.h"
+#include "master/PulseMaster.h"
 
 // 헤더를 섞지 않으려고 생성·연결 함수만 선언해서 쓴다.
 juce::AudioProcessor* JUCE_CALLTYPE pocketdaw_createDexed(); // third_party/dexed (GPLv3)
@@ -183,6 +184,18 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
             meter.create = [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<loudness::PulseLoudnessProcessor>()); };
             meter.category = juce::String::fromUTF8 ("미터");
             l.push_back (meter);
+        }
+        {
+            BuiltInPlugin m;
+            m.id = "pulse-master";
+            m.name = "Pulse Master";
+            m.description = juce::String::fromUTF8 ("마스터링 체인 · 톤 4밴드 · 글루 컴프 · 넓이 · 앞보기 리미터 (마스터링 도우미가 값을 정함)");
+            m.manufacturer = "Semanti Labs";
+            m.licence = "GPLv3";
+            m.isInstrument = false;
+            m.create = [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<master::PulseMasterProcessor>()); };
+            m.category = juce::String::fromUTF8 ("다이내믹");
+            l.push_back (m);
         }
         return l;
     }();

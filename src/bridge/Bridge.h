@@ -33,6 +33,10 @@ struct Runtime
     juce::Array<juce::File> pluginFolders; // 기본으로 찾아볼 VST3 폴더
     juce::StringArray archs;    // 돌릴 수 있는 바이너리 종류 (BinaryArch.h의 archKey: "windows-x64" …)
     juce::String problem;       // 비어 있지 않으면 쓸 수 없는 이유
+    // 플러그인 화면 (runtime.json "screen"): 앱 안 X 서버(WinScreen)에 Wine 창을 띄운다. 켜졌을 때만 screenEnv 를 더한다
+    // (DISPLAY 는 앱이 넣는다). WINEDLLOVERRIDES 는 기존 값 뒤에 이어 붙인다.
+    bool hasScreen = false;
+    juce::StringArray screenEnv;
     // PC 브리지 (id "pc"): 같은 Wi-Fi의 PC에서 도는 PocketDAWBridge --serve
     juce::String remoteHost, remoteCode;
     int remotePort = 0, remoteLatencyMs = 40;
@@ -171,8 +175,11 @@ public:
     double getTailLengthSeconds() const override { return tail_; }
     bool acceptsMidi() const override { return acceptsMidi_; }
     bool producesMidi() const override { return producesMidi_; }
-    bool hasEditor() const override { return false; }
-    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    /** 플러그인 화면을 앱 안에 그림으로 (Wine 너머, PC 브리지는 아님). */
+    bool hasEditor() const override;
+    juce::AudioProcessorEditor* createEditor() override;
+    /** 브리지에 메시지 하나 보내고 답을 기다린다 (플러그인 화면 그림 · 입력, 스레드에서). */
+    juce::ValueTree editorRequest (juce::ValueTree msg, int timeoutMs);
 
     int getNumPrograms() override { return programs_.size(); }
     int getCurrentProgram() override { return currentProgram_; }

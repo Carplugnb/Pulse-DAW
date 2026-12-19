@@ -1,5 +1,6 @@
 #include "../engine/PerfLog.h"
 #include "MixerView.h"
+#include "Components.h"
 #include "AppSettings.h"
 #include "Haptics.h"
 #include "../input/PointerInput.h"
@@ -68,6 +69,14 @@ ChannelStrip::ChannelStrip (Session& s, te::AudioTrack* t)
         }
     };
 
+    if (master_)
+    {
+        // 마스터링 도우미: M·S 자리에
+        addAndMakeVisible (mastering_);
+        mastering_.setWantsKeyboardFocus (false);
+        ui::style (mastering_, ui::Variant::secondary);
+        mastering_.onClick = [this] { if (onMastering) onMastering(); };
+    }
     if (! master_)
     {
         for (auto* b : { &mute_, &solo_ })
@@ -157,6 +166,20 @@ te::AudioTrack* ChannelStrip::track() const
 void ChannelStrip::refresh()
 {
     float db = 0.0f, p = 0.0f;
+    {
+        // TalkBack 이 읽는 이름: "Keys 볼륨" · "Stereo Out 팬"
+        const auto name = master_ ? juce::String ("Stereo Out") : (track() != nullptr ? track()->getName() : juce::String());
+        if (fader_.getTitle() != name + juce::String::fromUTF8 (" 볼륨"))
+        {
+            fader_.setTitle (name + juce::String::fromUTF8 (" 볼륨"));
+            pan_.setTitle (name + juce::String::fromUTF8 (" 팬"));
+            mute_.setTitle (name + juce::String::fromUTF8 (" 음소거"));
+            solo_.setTitle (name + juce::String::fromUTF8 (" 솔로"));
+            sends_[0].setTitle (name + juce::String::fromUTF8 (" 리버브 보내기"));
+            sends_[1].setTitle (name + juce::String::fromUTF8 (" 딜레이 보내기"));
+            mastering_.setTitle (juce::String::fromUTF8 ("마스터링 도우미"));
+        }
+    }
 
     if (master_)
     {
@@ -296,6 +319,11 @@ void ChannelStrip::resized()
             mute_.setBounds (top.removeFromRight (s));
             top.removeFromRight (8);
         }
+        else
+        {
+            mastering_.setBounds (top.removeFromRight (96));
+            top.removeFromRight (8);
+        }
         nameArea_ = top;
         r.removeFromTop (2);
         meter_.setBounds (r.removeFromBottom (4).withTrimmedRight (64));
@@ -341,6 +369,11 @@ void ChannelStrip::resized()
             mute_.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1, 0));
             solo_.setBounds (buttons.reduced (1, 0));
         }
+        r.removeFromTop (6);
+    }
+    else
+    {
+        mastering_.setBounds (r.removeFromTop (36).reduced (1, 0));
         r.removeFromTop (6);
     }
 
@@ -461,6 +494,7 @@ void MixerView::rebuild()
         }
 
     master_ = std::make_unique<ChannelStrip> (session_, nullptr);
+    master_->onMastering = [this] { if (onMastering) onMastering(); };
     addAndMakeVisible (*master_);
     resized();
 }

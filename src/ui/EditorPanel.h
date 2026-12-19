@@ -5,6 +5,7 @@
 #include "ControllerLane.h"
 #include "StepGrid.h"
 #include "AudioRegionEditor.h"
+#include "ScoreView.h"
 #include "Motion.h"
 #include "Widgets.h"
 #include "Components.h"
@@ -18,10 +19,11 @@ namespace pd
 class EditorPanel : public juce::Component, private Session::Listener, private juce::Timer
 {
 public:
-    explicit EditorPanel (Session& s) : session_ (s), roll_ (s), lane_ (s, roll_), steps_ (s), audio_ (s)
+    explicit EditorPanel (Session& s) : session_ (s), roll_ (s), lane_ (s, roll_), steps_ (s), audio_ (s), score_ (s)
     {
         addAndMakeVisible (roll_);
         addChildComponent (audio_);
+        addChildComponent (score_);
         addChildComponent (lane_);
         addChildComponent (steps_);
 
@@ -41,6 +43,11 @@ public:
         stepMode_.setWantsKeyboardFocus (false);
         stepMode_.setTooltip (juce::String::fromUTF8 ("스텝 시퀀서 ↔ 피아노 롤: 칸을 눌러 비트를 찍어요"));
         stepMode_.onClick = [this] { setStepMode (! stepMode_on_); };
+        // 악보 보기 (같은 리전을 오선보로)
+        addAndMakeVisible (scoreMode_);
+        scoreMode_.setWantsKeyboardFocus (false);
+        scoreMode_.setTooltip (juce::String::fromUTF8 ("악보 ↔ 피아노 롤: 리전을 오선보로 봐요"));
+        scoreMode_.onClick = [this] { setScoreMode (! scoreOn_); };
 
         const std::pair<ModeButton*, PianoRoll::Mode> modes[] = { { &trim_, PianoRoll::Mode::trim }, { &pencil_, PianoRoll::Mode::pencil },
                                                                   { &brush_, PianoRoll::Mode::brush }, { &velocity_, PianoRoll::Mode::velocity } };
@@ -121,8 +128,26 @@ public:
     /** 스텝 시퀀서로 보기 (피아노 롤 도구들은 숨긴다). */
     void setStepMode (bool on)
     {
+        if (on)
+            scoreOn_ = false;
+        scoreMode_.setButtonText (juce::String::fromUTF8 ("악보"));
         stepMode_on_ = on;
         stepMode_.setButtonText (juce::String::fromUTF8 (on ? "피아노 롤" : "스텝"));
+        resized();
+        repaint();
+    }
+    ScoreView& scoreView() { return score_; }
+    juce::TextButton& scoreModeButton() { return scoreMode_; }
+    bool scoreMode() const { return scoreOn_; }
+    /** 악보로 보기 (피아노 롤 도구들은 숨긴다). */
+    void setScoreMode (bool on)
+    {
+        if (on && stepMode_on_)
+            setStepMode (false);
+        scoreOn_ = on;
+        scoreMode_.setButtonText (juce::String::fromUTF8 (on ? "피아노 롤" : "악보"));
+        if (on)
+            score_.refreshNow();
         resized();
         repaint();
     }
@@ -181,7 +206,8 @@ public:
             for (auto* c : toolButtons)
                 c->setVisible (false);
             for (juce::Component* c : { (juce::Component*) &roll_, (juce::Component*) &lane_, (juce::Component*) &steps_,
-                                        (juce::Component*) &stepMode_, (juce::Component*) &laneToggle_ })
+                                        (juce::Component*) &stepMode_, (juce::Component*) &laneToggle_, (juce::Component*) &score_,
+                                        (juce::Component*) &scoreMode_ })
                 c->setVisible (false);
             if (toolsFolded_)
                 strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
@@ -192,6 +218,14 @@ public:
         // 피아노 롤과 그 아래 컨트롤러 레인 (열리는 동안에는 열린 만큼만 올라와 있다)
         const auto placeEditors = [this] (juce::Rectangle<int> area)
         {
+            score_.setVisible (scoreOn_);
+            if (scoreOn_)
+            {
+                score_.setBounds (area);
+                for (juce::Component* c : { (juce::Component*) &roll_, (juce::Component*) &lane_, (juce::Component*) &steps_ })
+                    c->setVisible (false);
+                return;
+            }
             steps_.setBounds (area);
             // 낮은 화면(폰 가로)에서는 피아노 롤이 쓸 자리가 먼저다: 레인을 펴 두었어도 자리가 생길 때까지 숨는다
             const auto roomy = area.getHeight() >= 250;
@@ -210,6 +244,7 @@ public:
             for (auto* c : toolButtons)
                 c->setVisible (false);
             stepMode_.setVisible (false);
+            scoreMode_.setVisible (false);
             laneToggle_.setVisible (false);
             strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
             placeEditors (r);
@@ -219,15 +254,18 @@ public:
         for (auto* c : toolButtons)
             c->setVisible (true);
         stepMode_.setVisible (true);
-        laneToggle_.setVisible (! stepMode_on_);
+        scoreMode_.setVisible (true);
+        laneToggle_.setVisible (! stepMode_on_ && ! scoreOn_);
         art_.setVisible (hasArticulations_);
         auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 1 : theme::density::pick (3, 2)).withTrimmedBottom (1);
         placeEditors (r);
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
         stepMode_.setBounds (bar.removeFromRight (stepMode_on_ ? 84 : 56));
+        bar.removeFromRight (4);
+        scoreMode_.setBounds (bar.removeFromRight (scoreOn_ ? 84 : 56));
         bar.removeFromRight (8);
-        if (stepMode_on_)
+        if (stepMode_on_ || scoreOn_)
         {
             // 스텝 시퀀서에서는 피아노 롤 도구가 필요 없다: 리전 이름만 남긴다
             for (auto* c : toolButtons)
@@ -364,6 +402,7 @@ private:
     ui::Tween laneOpen_ { 0.0f };
     StepGrid steps_;
     AudioRegionEditor audio_;
+    ScoreView score_;
     bool audioMode_ = false;
 public:
     AudioRegionEditor& audioEditor() { return audio_; }
@@ -371,6 +410,8 @@ public:
 private:
     juce::TextButton stepMode_ { juce::String::fromUTF8 ("스텝") };
     bool stepMode_on_ = false;
+    juce::TextButton scoreMode_ { juce::String::fromUTF8 ("악보") };
+    bool scoreOn_ = false;
     juce::TextButton octDown_ { juce::String::fromUTF8 ("8▼") }, octUp_ { juce::String::fromUTF8 ("8▲") };
     ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 노트 선택·이동·길이 조절 (꾹 누르면 소리 듣기)"), 2001, icons::Kind::trimTool },
                pencil_ { "Pencil", juce::String::fromUTF8 ("Pencil: 빈 곳을 눌러 노트 추가, 노트를 눌러 삭제"), 2001, icons::Kind::pencilTool },

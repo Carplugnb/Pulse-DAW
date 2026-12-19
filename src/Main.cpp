@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <iostream>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "engine/Session.h"
 #include "tests/PaintBench.h"
@@ -7,6 +8,8 @@
 #include "tests/DeviceScenario.h"
 #include "ui/AppSettings.h"
 #include "ui/MainComponent.h"
+#include "bridge/RuntimeSetup.h"
+#include "bridge/WinScreen.h"
 #include "ui/Theme.h"
 
 namespace pd
@@ -68,7 +71,10 @@ public:
         if (auto* lf = dynamic_cast<theme::LookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
             lf->refresh();
         setBackgroundColour (theme::surface);
+        const auto wasHome = main().homeShown();
         setContentOwned (makeContent(), false);
+        if (wasHome)
+            main().showHome();
         getContentComponent()->grabKeyboardFocus();
     }
 
@@ -124,6 +130,45 @@ private:
     juce::BorderSize<int> lastInsets_;
 };
 
+/** --runtime-setup: Windows 플러그인 런타임을 받아 깔고 준비하는 것만 (UI 없이). 단계가 바뀔 때마다 한 줄씩 찍는다. */
+class RuntimeCheck : private juce::Timer
+{
+public:
+    explicit RuntimeCheck (std::function<void (int)> done) : done_ (std::move (done))
+    {
+        std::cout << "runtime-setup: " << bridge::setup::latestUrl() << std::endl;
+        bridge::setup::start (true);
+        startTimer (300);
+    }
+
+private:
+    void timerCallback() override
+    {
+        const auto s = bridge::setup::status();
+        const auto line = bridge::setup::describe (s);
+        if (line != last_ && (s.stage != bridge::setup::Stage::downloading || juce::Time::getMillisecondCounter() - lastPrint_ > 1000))
+        {
+            last_ = line;
+            lastPrint_ = juce::Time::getMillisecondCounter();
+            std::cout << "runtime-setup: [" << (int) s.stage << "] " << line << std::endl;
+        }
+        const auto elapsed = juce::Time::getMillisecondCounter() - started_;
+        if (s.stage == bridge::setup::Stage::ready || s.stage == bridge::setup::Stage::failed || s.stage == bridge::setup::Stage::waitingForWifi
+            || elapsed > 20u * 60u * 1000u)
+        {
+            stopTimer();
+            std::cout << "runtime-setup: " << (s.stage == bridge::setup::Stage::ready ? "READY" : "NOT READY") << " version="
+                      << bridge::setup::installedVersion() << " after " << (elapsed / 1000u) << " s" << std::endl;
+            done_ (s.stage == bridge::setup::Stage::ready ? 0 : 1);
+        }
+    }
+
+    std::function<void (int)> done_;
+    juce::String last_;
+    juce::uint32 lastPrint_ = 0;
+    const juce::uint32 started_ = juce::Time::getMillisecondCounter();
+};
+
 class App : public juce::JUCEApplication
 {
 public:
@@ -141,6 +186,8 @@ public:
             if (home == nullptr || *home == 0 || ! juce::File (juce::String::fromUTF8 (home)).hasWriteAccess())
                 ::setenv ("HOME", juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getFullPathName().toRawUTF8(), 1);
         }
+        // Java 클래스는 메인 스레드에서 찾아 둔다 (브리지 스레드의 FindClass 는 앱 클래스를 못 찾는다)
+        pd::winscreen::available();
        #endif
         // 기본은 Material 3 (자동 시험도 이 모양으로 찍는다). 시험에서는 배경화면 색을 쓰지 않는다.
         theme::setUseDynamicColour (false);
@@ -172,6 +219,14 @@ public:
         }
        #endif
 
+        // 런타임 미리 받기만 해 보기 (PC 시험: PD_RUNTIME_BASE 로 받을 곳을 바꾼다). 단계를 찍고 끝나면 닫는다
+        if (commandLine.contains ("--runtime-setup"))
+        {
+            folders::ensureAll();
+            runtimeCheck_ = std::make_unique<RuntimeCheck> ([this] (int rc) { setApplicationReturnValue (rc); quit(); });
+            return;
+        }
+
         theme::setUseDynamicColour (settings::dynamicColour());
         settings::applyDensity();
         theme::apply();
@@ -186,7 +241,14 @@ public:
         window_ = std::make_unique<MainWindow> ("Pulse", *session_); // 보이는 이름 (내부 이름·데이터 폴더는 PocketDAW 그대로)
 
         // 실기기 조작성 시나리오: Test Lab 게임 루프(안드로이드) 또는 --scenario (PC)
-        if (commandLine.contains ("--scenario") || DeviceScenario::launchedAsTestLoop())
+        const auto scenario = commandLine.contains ("--scenario") || DeviceScenario::launchedAsTestLoop();
+        if (! scenario)
+        {
+            window_->main().showHome(); // 켜면 프로젝트 목록부터
+            // Windows 플러그인용 런타임을 뒤에서 미리 받아 깔아 둔다 (안드로이드, Wi-Fi 에서). 켜는 일을 방해하지 않게 조금 뒤에
+            juce::Timer::callAfterDelay (8000, [] { bridge::setup::startAtLaunch(); });
+        }
+        if (scenario)
             scenario_ = std::make_unique<DeviceScenario> (*session_, window_->main(), DeviceScenario::defaultOutputFolder(), [this]
             {
                 juce::MessageManager::callAsync ([this]
@@ -202,6 +264,8 @@ public:
 
     void shutdown() override
     {
+        runtimeCheck_.reset();
+        bridge::setup::stop();
         scenario_.reset();
         window_.reset();
         session_.reset(); // 바뀐 게 있으면 여기서 저장된다
@@ -211,6 +275,8 @@ public:
     /** 안드로이드에서 앱이 뒤로 가거나 다른 앱으로 넘어갈 때. 언제 꺼질지 모르니 바로 저장한다. */
     void suspended() override
     {
+        if (window_ != nullptr && ! window_->main().homeShown())
+            window_->main().captureThumbnail();
         if (session_ != nullptr)
         {
             if (session_->isPlaying())
@@ -231,6 +297,7 @@ private:
     std::unique_ptr<Session> session_;
     std::unique_ptr<DeviceScenario> scenario_;
     std::unique_ptr<MainWindow> window_;
+    std::unique_ptr<RuntimeCheck> runtimeCheck_;
 };
 
 } // namespace pd

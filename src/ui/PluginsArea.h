@@ -31,14 +31,22 @@ public:
         updateProgramText();
         startTimerHz (2);
 
-        if (hasNativeEditor (p))
+        if (hasNativeEditor (p) || hasPulseScreen (p))
         {
             addAndMakeVisible (native_);
             native_.onClick = [this] { if (onOpenNativeEditor) onOpenNativeEditor (pluginId_); };
         }
 
+        // 간단히 보기와 같은 한국어 이름을 쓴다 (밝기 · 울림 …)
+        const auto smart = smartParameters (p, 32);
         for (auto* param : mainParameters (p, instrument_ ? 6 : 4))
-            addAndMakeVisible (knobs_.add (new ParamKnob (*param, false)));
+        {
+            auto* knob = knobs_.add (new ParamKnob (*param, false));
+            for (auto& sp : smart)
+                if (sp.param == param && sp.label != param->getParameterName())
+                    knob->setDisplayName (sp.label);
+            addAndMakeVisible (knob);
+        }
 
         addAndMakeVisible (power_);
         power_.setClickingTogglesState (true);
@@ -566,10 +574,10 @@ public:
 
         if (native)
         {
-            // 브리지 너머의 플러그인은 브리지 프로세스가 자기 창으로 띄운다 (Wine 창 등).
+            // PC 브리지 너머의 플러그인은 PC 쪽 창으로 띄운다. Wine 너머(이 기기)는 앱 안에 그림으로 (아래 자체 화면 길).
             if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p))
                 if (auto* bridged = dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()))
-                    if (bridged->showRemoteEditor())
+                    if (! bridged->hasEditor() && bridged->showRemoteEditor())
                         return;
         }
 
@@ -584,7 +592,7 @@ public:
             editor = createNativeEditor (*p);
         }
 
-        detail_ = std::make_unique<PluginDetailView> (session_, *t, *p, std::move (editor), view == PluginDetailView::View::quick);
+        detail_ = std::make_unique<PluginDetailView> (session_, *t, *p, std::move (editor), view);
         detail_->onBack = [this] { closeDetailAsync(); };
         detail_->onToggleMaximize = [this] { if (onToggleMaximize) onToggleMaximize(); };
         detail_->onSwitchView = [this, trackId, pluginId] (PluginDetailView::View v)
