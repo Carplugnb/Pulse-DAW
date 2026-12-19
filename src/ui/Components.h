@@ -648,6 +648,8 @@ struct SheetContent
 {
     virtual ~SheetContent() = default;
     virtual int preferredHeight (int width) = 0;
+    /** 태블릿 대화상자일 때 원하는 너비 (0 이면 기본 너비). 짧은 메뉴가 큰 창에 덩그러니 뜨지 않게. */
+    virtual int preferredWidth() { return 0; }
 };
 
 /** 모든 겹침 화면의 틀. 태블릿은 가운데 카드, 폰은 아래에서 올라오는 시트.
@@ -871,7 +873,12 @@ private:
     {
         if (isCompact())
             return getWidth();
-        return juce::jmin (wide_ ? 1100 : 640, getWidth() - theme::space::xxl * 2);
+        const auto most = juce::jmin (wide_ ? 1100 : 640, getWidth() - theme::space::xxl * 2);
+        if (! wide_)
+            if (auto* sc = dynamic_cast<SheetContent*> (content()))
+                if (const auto w = sc->preferredWidth(); w > 0)
+                    return juce::jlimit (juce::jmin (320, most), most, w);
+        return most;
     }
 
     juce::Rectangle<int> shownPanel() const

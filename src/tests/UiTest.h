@@ -249,6 +249,16 @@ inline int runUiTest (const juce::File& outDir)
                 check (page != nullptr && hasDelete && arrange.menusRequestedForTest() == menusBefore + 1,
                        "the sheet stays open after the finger lifts and offers delete (" + juce::String (page != nullptr ? page->numRows() : 0) + " rows)");
                 snapshot ("49-region-detail-sheet");
+                if (sheet != nullptr && page != nullptr && ! sheet->isCompact())
+                {
+                    // 태블릿에서는 가장 긴 항목만큼의 창 (짧은 메뉴가 640px 큰 창에 덩그러니 뜨지 않게)
+                    int widestText = 0;
+                    for (int i = 0; i < page->numRows(); ++i)
+                        widestText = juce::jmax (widestText, juce::roundToInt (juce::GlyphArrangement::getStringWidth (theme::font (theme::type::body, false), page->row (i)->getButtonText())));
+                    const auto panelW = sheet->panelBounds().getWidth();
+                    check (panelW < 600 && panelW >= widestText + theme::space::l + theme::space::m,
+                           "a finger menu on a tablet is only as wide as its longest item (" + juce::String (panelW) + " px for " + juce::String (widestText) + " px of text)");
+                }
                 // 삭제를 누르면 리전이 지워진다 (되돌린다)
                 for (int i = 0; page != nullptr && i < page->numRows(); ++i)
                     if (page->row (i)->getButtonText() == juce::String::fromUTF8 ("삭제"))
@@ -1698,7 +1708,7 @@ inline int runUiTest (const juce::File& outDir)
         auto* home = main->home();
         if (check (home != nullptr && main->homeShown(), "the home screen opens"))
         {
-            check (home->numTemplates() == 6, "home offers six ways to start (empty, beat, band, recording, demo, from a file)");
+            check (home->numTemplates() == 7, "home offers seven ways to start (empty, beat, band, recording, demo, VitaRM canon, from a file)");
             check (home->numCards() == session.listProjects().size() && home->numCards() > 0, "home lists every project");
             check (! main->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)), "work shortcuts (space = play) do nothing on the home screen");
             check (home->continueCard().getWidth() > 600 && home->continueCard().getHeight() >= 100, "the continue card is wide on a tablet");

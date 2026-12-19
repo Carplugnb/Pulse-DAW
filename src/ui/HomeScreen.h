@@ -305,8 +305,10 @@ private:
 
         newLabel_.setBounds (pad, y, inner, 24);
         y += 24 + space::s;
-        // 틀 칸: 넓으면 한 줄에 여섯, 좁으면 두세 칸씩
-        const auto cols = juce::jlimit (2, tiles_.size(), (inner + space::m) / (150 + space::m));
+        // 틀 칸: 들어가는 만큼 한 줄에, 여러 줄이면 줄마다 고르게 (일곱이면 4 + 3, 끝줄에 하나만 남지 않게)
+        const auto maxCols = juce::jlimit (2, tiles_.size(), (inner + space::m) / (150 + space::m));
+        const auto rows = (tiles_.size() + maxCols - 1) / maxCols;
+        const auto cols = juce::jmax (2, (tiles_.size() + rows - 1) / rows);
         const auto tileW = (inner - space::m * (cols - 1)) / cols;
         const auto tileH = 128;
         for (int i = 0; i < tiles_.size(); ++i)
