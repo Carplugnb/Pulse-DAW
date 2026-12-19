@@ -42,6 +42,9 @@ bool capture (void* editorWindow, bool full, Method method, Frame& out);
 bool enableSoftVBlank();
 long softVBlankCalls();
 
+/** 지금 스레드를 이 CPU 묶음에서만 돌게 (Wine 에서는 리눅스 sched_setaffinity). 0 이면 그대로. */
+void pinCurrentThread (unsigned long long mask);
+
 /** Wine 이 앱 안 X 서버(winex11)에 창을 띄웠으면 그 X 창 번호, 아니면 0. */
 long long wineX11Window (void* window);
 

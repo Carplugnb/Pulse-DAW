@@ -182,6 +182,12 @@ bool enableSoftVBlank()
     return patched;
 }
 
+void pinCurrentThread (unsigned long long mask)
+{
+    if (mask != 0)
+        SetThreadAffinityMask (GetCurrentThread(), (DWORD_PTR) mask);
+}
+
 long long wineX11Window (void* window)
 {
     // winex11 은 X 창 번호를 이 속성에 둔다 (null 드라이버면 없다)
@@ -376,6 +382,7 @@ bool enableSoftVBlank() { return false; }
 long softVBlankCalls() { return 0; }
 std::string describeWindows (void*) { return {}; }
 long long wineX11Window (void*) { return 0; }
+void pinCurrentThread (unsigned long long) {}
 bool input (const std::string&, int, int, int, const std::u32string&, int) { return false; }
 }
 

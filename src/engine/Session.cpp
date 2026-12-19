@@ -2856,7 +2856,12 @@ te::AudioTrack* Session::autoFreezeTick (double userIdleSeconds, const AutoFreez
             continue;
         if (const auto skip = autoFreezeSkipUntilMs_.find (t->itemID); skip != autoFreezeSkipUntilMs_.end() && now < skip->second)
             continue;
-        const auto cpu = measuredTrackCpu (*t);
+        auto cpu = measuredTrackCpu (*t);
+        // Wine(Box64) 플러그인은 다른 프로세스에서 돌아 여기 CPU 로 잡히지 않지만 가장 무겁다: 먼저 얼린다
+        for (auto* plugin : t->pluginList)
+            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin))
+                if (auto* bridged = dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()); bridged != nullptr && bridged->isPipelined())
+                    cpu = juce::jmax (cpu, 0.6);
         const auto length = t->getLengthIncludingInputTracks().inSeconds();
         const auto estimate = length * juce::jmax (cpu, 0.02) * 1.5 + 0.5;
         if (cpu >= rules.minCpu && estimate <= rules.maxRenderSeconds && cpu > bestCpu)
@@ -4059,6 +4064,14 @@ void Session::setRecordArmed (te::AudioTrack& t, bool on)
         t.state.setProperty ("pdArm", true, nullptr);
     else
         t.state.removeProperty ("pdArm", nullptr);
+    // Wine 플러그인: 녹음 대기 트랙은 직접 연주하므로 미리 처리를 짧게 (지연이 바뀌면 재생 그래프를 다시 짠다)
+    bool latencyChanged = false;
+    for (auto* plugin : t.pluginList)
+        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin))
+            if (auto* bridged = dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()))
+                latencyChanged = bridged->setLivePlaying (on) || latencyChanged;
+    if (latencyChanged)
+        edit_->restartPlayback();
     for (auto* l : listeners_.getListeners()) l->selectionChanged();
 }
 

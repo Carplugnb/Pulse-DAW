@@ -116,6 +116,39 @@ namespace
     /** Wine 런타임을 띄우기 전 준비 (box64 + Wine 검증에서 찾은 것):
         - XDG_RUNTIME_DIR 폴더가 없으면 Wine 9가 시작하자마자 'double free or corruption'으로 죽는다 → 런타임 안에 만들어 넘긴다.
         - Serum 데이터 폴더(Documents/Xfer/Serum 2 Presets 등)를 앱 프리셋 폴더에 이어, 파일 탐색기로 프리셋을 넣고 뺄 수 있게. */
+/** 빠른 코어 묶음: 가장 빠른 코어의 60% 넘는 최고 클럭을 가진 코어들. 모두 비슷하면 0 (고정하지 않는다). */
+    juce::uint64 bigCoreMask()
+{
+   #if JUCE_ANDROID || JUCE_LINUX
+    static const juce::uint64 mask = []
+    {
+        std::vector<juce::int64> freq;
+        for (int i = 0; i < 64; ++i)
+        {
+            const auto f = juce::File ("/sys/devices/system/cpu/cpu" + juce::String (i) + "/cpufreq/cpuinfo_max_freq");
+            if (! f.existsAsFile())
+                break;
+            freq.push_back (f.loadFileAsString().trim().getLargeIntValue());
+        }
+        if (freq.empty())
+            return (juce::uint64) 0;
+        const auto top = *std::max_element (freq.begin(), freq.end());
+        juce::uint64 m = 0;
+        int count = 0;
+        for (size_t i = 0; i < freq.size(); ++i)
+            if (freq[i] * 10 >= top * 6)
+            {
+                m |= (juce::uint64) 1 << i;
+                ++count;
+            }
+        return (count == (int) freq.size() || count == 0) ? (juce::uint64) 0 : m;
+    }();
+    return mask;
+   #else
+    return 0;
+   #endif
+}
+
     juce::StringArray wineEnvironment (const Runtime& r)
     {
         auto env = r.env;
@@ -153,8 +186,14 @@ namespace
                     if (e.startsWith ("WINEDLLOVERRIDES="))
                         e = e.replace ("winex11.drv=;", "").replace ("winex11.drv=", "");
                 env.add ("DISPLAY=:" + juce::String (winscreen::displayNumber));
-                for (const auto& extra : r.screenEnv)
+                // 셰이더 상태는 디스크에 둔다: 플러그인 화면이 두 번째부터 버벅이지 않게 (용량을 쓰고 끊김을 줄인다)
+                const auto shaderCache = r.root.getChildFile ("cache/dxvk");
+                shaderCache.createDirectory();
+                env.add ("DXVK_STATE_CACHE_PATH=" + shaderCache.getFullPathName());
+                for (auto extra : r.screenEnv)
                 {
+                    if (extra == "DXVK_STATE_CACHE=0")
+                        extra = "DXVK_STATE_CACHE=1";
                     const auto key = extra.upToFirstOccurrenceOf ("=", true, false);
                     auto* existing = std::find_if (env.begin(), env.end(), [&] (const juce::String& e) { return e.startsWith (key); });
                     if (key == "WINEDLLOVERRIDES=" && existing != env.end())
@@ -172,6 +211,33 @@ namespace
             else
                 DBG ("WinScreen: " << why);
         }
+
+        // Box64 빠르게: 번역한 코드를 디스크에 두고 다시 쓴다(DynaCache, 두 번째부터 처음 소리 · 로딩이 덜 끊긴다),
+        // 큰 블록으로 번역. 런타임이나 wine-env.txt 가 같은 이름을 주면 그쪽을 따른다.
+        if (r.launcher.joinIntoString (" ").containsIgnoreCase ("box64"))
+        {
+            const auto cache = r.root.getChildFile ("cache/box64");
+            cache.createDirectory();
+            const juce::StringArray perf {
+                "BOX64_DYNACACHE=1",
+                "BOX64_DYNACACHE_FOLDER=" + cache.getFullPathName(),
+                "BOX64_DYNACACHE_LIMIT=4096",
+                "BOX64_DYNAREC_BIGBLOCK=2",
+                "BOX64_DYNAREC_FORWARD=1024",
+                "BOX64_DYNAREC_FASTNAN=1",
+                "BOX64_DYNAREC_FASTROUND=1",
+                "PD_WARMUP=1", // 브리지가 플러그인을 올리자마자 소리 없이 몇 음 쳐서 번역해 둔다
+            };
+            for (const auto& e : perf)
+            {
+                const auto key = e.upToFirstOccurrenceOf ("=", true, false);
+                if (std::none_of (env.begin(), env.end(), [&] (const juce::String& x) { return x.startsWith (key); }))
+                    env.add (e);
+            }
+        }
+        // 브리지 오디오 스레드는 큰 코어에만 (작은 코어에 붙으면 블록이 늦는다)
+        if (const auto mask = bigCoreMask(); mask != 0)
+            env.add ("PD_AUDIO_CPUMASK=" + juce::String::toHexString ((juce::int64) mask));
 
         if (const auto dbg = wineDebugFolder(); dbg != juce::File())
             for (const auto& line : juce::StringArray::fromLines (dbg.getChildFile ("wine-env.txt").loadFileAsString()))
@@ -233,9 +299,30 @@ juce::StringArray Runtime::command (const juce::StringArray& hostArgs) const
         c.addArray (env);
     }
     c.addArray (launcher);
-    c.add (hostExecutable.getFullPathName());
+    c.add (hostPathForWine());
     c.addArray (hostArgs);
     return c;
+}
+
+juce::String Runtime::hostPathForWine() const
+{
+    // Box64 + Wine (안드로이드): 리눅스 경로로 주면 Wine 이 start.exe 를 하나 더 띄워 브리지마다 60 MB 를 더 먹는다.
+    // 런타임 폴더를 P: 드라이브로 이어 두고 Windows 경로로 준다.
+    if (windowsPaths && launcher.joinIntoString (" ").containsIgnoreCase ("box64") && hostExecutable.isAChildOf (root))
+    {
+        const auto drive = winePrefix().getChildFile ("dosdevices").getChildFile ("p:");
+        if (drive.getParentDirectory().isDirectory())
+        {
+            if (! drive.isSymbolicLink() || drive.getLinkedTarget() != root)
+            {
+                drive.deleteFile();
+                makeSymlink (drive, root.getFullPathName());
+            }
+            if (drive.isSymbolicLink())
+                return "P:\\" + hostExecutable.getRelativePathFrom (root).replaceCharacter ('/', '\\');
+        }
+    }
+    return hostExecutable.getFullPathName();
 }
 
 juce::StringArray Runtime::programCommand (const juce::StringArray& programAndArgs) const
@@ -2247,19 +2334,27 @@ void BridgedInstance::prepareToPlay (double sampleRate, int blockSize)
     {
         q.setProperty ("relaxed", true, nullptr); // 호스트도 돌며 기다리지 않고 잠들어 기다린다
         pipeLatency_ = juce::jlimit (32, pdbridge::maxBlockSize, blockSize);
-        pipeFifo_.setSize (juce::jmax (1, numOutputs_), pdbridge::maxBlockSize * 4);
+        pipeDepth_ = juce::jlimit (pipeLatency_, pdbridge::maxBlockSize * 2,
+                                   juce::jmax (pipeLatency_ * 2, juce::roundToInt (anticipationMs.load() * sampleRate / 1000.0)));
+        pipeFifo_.setSize (juce::jmax (1, numOutputs_), pdbridge::maxBlockSize * 5);
         pipeFifo_.clear();
-        pipeRead_ = 0;
-        pipeFill_ = pipeLatency_; // 처음엔 한 블록만큼 조용히 (그만큼이 지연)
+        pipeIn_.setSize (juce::jmax (1, numInputs_), pdbridge::maxBlockSize * 4);
+        pipeIn_.clear();
+        pipeRead_ = pipeFill_ = pipeInLen_ = pipeInflight_ = pipeDebt_ = pipeGap_ = pipeBlockCount_ = 0;
+        pipeTarget_ = -1; // 첫 블록에서 맞춘다
         pipePending_ = false;
-        pipeMidiCarry_.clear();
+        pipeInMidi_.clear();
+        pipeInMidi_.ensureSize (8192);
+        pipeMidiTemp_.ensureSize (8192);
+        pipeMidiOut_.ensureSize (2048);
     }
     const auto r = process_->request (q, 20000);
     if (r.isValid() && (bool) r["ok"])
     {
         auto latency = (int) r["latency"];
+        pluginLatency_ = latency;
         if (pipelined_)
-            latency += pipeLatency_;
+            latency += pipeLive_.load() ? pipeLatency_ : pipeDepth_;
         if (remote_ != nullptr)
         {
             // PC 브리지: 응답을 이만큼 늦게 쓴다. DAW가 지연을 맞춰 준다.
@@ -2328,6 +2423,34 @@ void BridgedInstance::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     midi.swapWith (out);
 }
 
+bool BridgedInstance::setLivePlaying (bool live)
+{
+    if (! pipelined_ || pipeLive_.exchange (live) == live)
+        return false;
+    if (prepared_)
+        setLatencySamples (pluginLatency_ + (live ? pipeLatency_ : pipeDepth_));
+    return true;
+}
+
+void BridgedInstance::pipeAppend (const float* const* data, int channels, int n)
+{
+    // 받은 소리를 줄 끝에 붙인다. 이미 조용히 내보낸 만큼(빚)은 버린다. data 가 없으면 무음.
+    const auto cap = pipeFifo_.getNumSamples();
+    const auto outs = pipeFifo_.getNumChannels();
+    int skip = juce::jmin (pipeDebt_, n);
+    pipeDebt_ -= skip;
+    n -= skip;
+    if (pipeFill_ + n > cap)
+    {
+        n = cap - pipeFill_;
+        ++lateBlocks_;
+    }
+    for (int c = 0; c < outs; ++c)
+        for (int i = 0; i < n; ++i)
+            pipeFifo_.setSample (c, (pipeRead_ + pipeFill_ + i) % cap, (data != nullptr && c < channels) ? data[c][skip + i] : 0.0f);
+    pipeFill_ += juce::jmax (0, n);
+}
+
 void BridgedInstance::processPipelined (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     auto* s = process_->shared();
@@ -2335,16 +2458,29 @@ void BridgedInstance::processPipelined (juce::AudioBuffer<float>& buffer, juce::
     const auto cap = pipeFifo_.getNumSamples();
     const auto outs = pipeFifo_.getNumChannels();
 
-    // 1. 앞 블록의 답이 왔으면 줄(FIFO)에 붙인다
+    QueuedBlock now;
+    now.length = num;
+    if (auto* head = getPlayHead())
+        if (auto pos = head->getPosition())
+        {
+            now.hasPosition = true;
+            now.position = *pos;
+        }
+    const auto playing = now.hasPosition && now.position.getIsPlaying();
+
+    // 1. 앞서 보낸 것의 답이 왔으면 줄에 붙인다 (그 뒤에 넘쳐서 버린 입력만큼 무음)
     if (pipePending_ && s->responseSeq.load (std::memory_order_acquire) == s->requestSeq.load (std::memory_order_relaxed))
     {
         const auto n = juce::jlimit (0, pdbridge::maxBlockSize, (int) s->numSamples);
-        if (pipeFill_ + n <= cap)
+        const float* chans[pdbridge::maxChannels] {};
+        const auto numCh = juce::jmin (numOutputs_, pdbridge::maxChannels);
+        for (int c = 0; c < numCh; ++c)
+            chans[c] = s->audio[c];
+        pipeAppend (s->processed ? chans : nullptr, numCh, n);
+        if (pipeGap_ > 0)
         {
-            for (int c = 0; c < outs; ++c)
-                for (int i = 0; i < n; ++i)
-                    pipeFifo_.setSample (c, (pipeRead_ + pipeFill_ + i) % cap, (c < numOutputs_ && s->processed) ? s->audio[c][i] : 0.0f);
-            pipeFill_ += n;
+            pipeAppend (nullptr, 0, pipeGap_);
+            pipeGap_ = 0;
         }
         for (int i = 0; i < juce::jmin (s->numMidiOut, pdbridge::maxMidiEvents); ++i)
         {
@@ -2352,28 +2488,94 @@ void BridgedInstance::processPipelined (juce::AudioBuffer<float>& buffer, juce::
             if (e.size > 0 && e.size <= 3)
                 pipeMidiOut_.addEvent (e.data, e.size, 0);
         }
+        pipeInflight_ = 0;
         pipePending_ = false;
     }
 
-    // 2. 이번 블록을 보낸다 (호스트가 아직 앞 것을 하고 있으면 MIDI 만 다음에 같이 보낸다)
-    if (! pipePending_)
+    // 2. 지연 맞추기: 재생 중에는 미리 처리(pipeDepth_), 멈췄거나 직접 연주하면 한 블록
+    //    (줄 + 보낼 것 + 보낸 것 - 빚 = 지연. 모자라면 앞에 무음을 넣고, 넘치면 앞을 버린다)
+    const auto target = (playing && ! pipeLive_.load()) ? pipeDepth_ : pipeLatency_;
+    if (target != pipeTarget_)
     {
-        juce::MidiBuffer in;
-        for (const auto meta : pipeMidiCarry_)
-            in.addEvent (meta.getMessage(), 0);
-        pipeMidiCarry_.clear();
-        in.addEvents (midi, 0, num, 0);
-        fillRequest (*s, buffer, 0, num, in);
-        s->requestSeq.store (s->requestSeq.load (std::memory_order_relaxed) + 1, std::memory_order_release);
-        pipePending_ = true;
-    }
-    else
-    {
-        pipeMidiCarry_.addEvents (midi, 0, num, 0);
-        ++lateBlocks_;
+        const auto inSystem = pipeFill_ + pipeInLen_ + pipeInflight_ + pipeGap_ - pipeDebt_;
+        if (inSystem < target)
+        {
+            const auto add = juce::jmin (target - inSystem, cap - pipeFill_);
+            pipeRead_ = (pipeRead_ - add + cap) % cap;
+            for (int c = 0; c < outs; ++c)
+                for (int i = 0; i < add; ++i)
+                    pipeFifo_.setSample (c, (pipeRead_ + i) % cap, 0.0f);
+            pipeFill_ += add;
+        }
+        else if (inSystem > target)
+        {
+            auto drop = inSystem - target;
+            const auto fromFifo = juce::jmin (drop, pipeFill_);
+            pipeRead_ = (pipeRead_ + fromFifo) % cap;
+            pipeFill_ -= fromFifo;
+            pipeDebt_ += drop - fromFifo;
+        }
+        pipeTarget_ = target;
     }
 
-    // 3. 줄에서 이번 블록만큼 꺼낸다 (모자라면 그만큼 조용히)
+    // 3. 이번 입력을 줄에 세운다 (꽉 찼으면 가장 오래된 것부터 버리고 그만큼 무음으로)
+    const auto inCap = pipeIn_.getNumSamples();
+    const auto ins = juce::jmin (numInputs_, buffer.getNumChannels(), pipeIn_.getNumChannels());
+    while ((pipeInLen_ + num > inCap || pipeBlockCount_ >= (int) pipeBlocks_.size()) && pipeBlockCount_ > 0)
+    {
+        const auto len = pipeBlocks_[0].length;
+        for (int c = 0; c < pipeIn_.getNumChannels(); ++c)
+            std::memmove (pipeIn_.getWritePointer (c), pipeIn_.getReadPointer (c, len), sizeof (float) * (size_t) (pipeInLen_ - len));
+        pipeMidiTemp_.clear();
+        pipeMidiTemp_.addEvents (pipeInMidi_, len, -1, -len);
+        pipeInMidi_.swapWith (pipeMidiTemp_);
+        pipeInLen_ -= len;
+        pipeGap_ += len;
+        std::move (pipeBlocks_.begin() + 1, pipeBlocks_.begin() + pipeBlockCount_, pipeBlocks_.begin());
+        --pipeBlockCount_;
+        ++lateBlocks_;
+    }
+    for (int c = 0; c < pipeIn_.getNumChannels(); ++c)
+    {
+        if (c < ins)
+            pipeIn_.copyFrom (c, pipeInLen_, buffer, c, 0, num);
+        else
+            pipeIn_.clear (c, pipeInLen_, num);
+    }
+    pipeInMidi_.addEvents (midi, 0, num, pipeInLen_);
+    pipeInLen_ += num;
+    pipeBlocks_[(size_t) pipeBlockCount_++] = now;
+
+    // 4. 브리지가 쉬고 있으면 밀린 블록을 한꺼번에 보낸다 (한 번에 maxBlockSize 까지, 블록 단위로)
+    if (! pipePending_ && pipeBlockCount_ > 0)
+    {
+        int len = 0, count = 0;
+        while (count < pipeBlockCount_ && len + pipeBlocks_[(size_t) count].length <= pdbridge::maxBlockSize)
+            len += pipeBlocks_[(size_t) count++].length;
+        if (count == 0)
+        {
+            count = 1;
+            len = juce::jmin (pdbridge::maxBlockSize, pipeBlocks_[0].length);
+        }
+        positionOverride_ = &pipeBlocks_[0];
+        fillRequest (*s, pipeIn_, 0, len, pipeInMidi_);
+        positionOverride_ = nullptr;
+        s->requestSeq.store (s->requestSeq.load (std::memory_order_relaxed) + 1, std::memory_order_release);
+        pipePending_ = true;
+        pipeInflight_ = len;
+
+        for (int c = 0; c < pipeIn_.getNumChannels(); ++c)
+            if (pipeInLen_ > len)
+                std::memmove (pipeIn_.getWritePointer (c), pipeIn_.getReadPointer (c, len), sizeof (float) * (size_t) (pipeInLen_ - len));
+        pipeMidiTemp_.clear();
+        pipeMidiTemp_.addEvents (pipeInMidi_, len, -1, -len);
+        pipeInMidi_.swapWith (pipeMidiTemp_);
+        pipeInLen_ -= len;
+        std::move (pipeBlocks_.begin() + count, pipeBlocks_.begin() + pipeBlockCount_, pipeBlocks_.begin());
+        pipeBlockCount_ -= count;
+    }
+
+    // 5. 줄에서 이번 블록만큼 꺼낸다. 모자라면 그만큼 무음으로 내보내고 빚으로 적어 둔다 (나중에 오면 버린다)
     const auto take = juce::jmin (num, pipeFill_);
     for (int c = 0; c < buffer.getNumChannels(); ++c)
     {
@@ -2389,6 +2591,11 @@ void BridgedInstance::processPipelined (juce::AudioBuffer<float>& buffer, juce::
     }
     pipeRead_ = (pipeRead_ + take) % cap;
     pipeFill_ -= take;
+    if (take < num)
+    {
+        pipeDebt_ += num - take;
+        ++lateBlocks_;
+    }
 
     midi.clear();
     midi.swapWith (pipeMidiOut_);
@@ -2429,9 +2636,16 @@ void BridgedInstance::fillRequest (pdbridge::SharedBlock& s, const juce::AudioBu
     }
 
     s.hasPosition = 0;
-    if (auto* head = getPlayHead())
+    juce::Optional<juce::AudioPlayHead::PositionInfo> pos;
+    if (positionOverride_ != nullptr)
     {
-        if (auto pos = head->getPosition())
+        if (positionOverride_->hasPosition)
+            pos = positionOverride_->position;
+    }
+    else if (auto* head = getPlayHead())
+        pos = head->getPosition();
+    {
+        if (pos)
         {
             s.hasPosition = 1;
             s.isPlaying = pos->getIsPlaying() ? 1 : 0;

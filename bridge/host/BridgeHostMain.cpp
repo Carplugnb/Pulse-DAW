@@ -524,6 +524,7 @@ private:
 
         plugin->setPlayHead (&playHead);
         prepare (sampleRate, blockSize);
+        warmUp();
         plugin->addListener (this);
         startAudio();
 
@@ -585,6 +586,56 @@ private:
         plugin->prepareToPlay (preparedRate, preparedBlockSize);
         prepared = true;
         log ("prepared " + String (preparedRate) + " / " + String (preparedBlockSize));
+    }
+
+    /** 데우기: 에뮬레이션(Box64)은 처음 지나는 코드를 그때 번역하느라 첫 음에서 끊긴다. 올리자마자 소리 없이
+        몇 음을 쳐서 소리 내는 길을 미리 번역해 둔다 (DynaCache 가 있으면 다음부터는 디스크에서 바로). 길어야 4초. */
+    void warmUp()
+    {
+        if (SystemStats::getEnvironmentVariable ("PD_WARMUP", "0") != "1" || ! prepared)
+            return;
+        auto& p = *plugin;
+        const auto start = Time::getMillisecondCounter();
+        const auto n = preparedBlockSize;
+        const auto numChannels = jmax (1, p.getTotalNumInputChannels(), p.getTotalNumOutputChannels());
+        AudioBuffer<float> buffer (numChannels, n);
+        MidiBuffer m;
+        Random random (7);
+        const bool instrument = p.acceptsMidi();
+        int blocks = 0;
+        for (; blocks < 160 && Time::getMillisecondCounter() - start < 4000; ++blocks)
+        {
+            buffer.clear();
+            m.clear();
+            if (instrument)
+            {
+                const int notes[] = { 36, 48, 55, 60, 64, 67, 72, 84 };
+                if (blocks % 20 == 0)
+                    for (auto note : notes)
+                        m.addEvent (MidiMessage::noteOn (1, note, (uint8) (60 + (blocks % 3) * 30)), 0);
+                if (blocks % 20 == 12)
+                    for (auto note : notes)
+                        m.addEvent (MidiMessage::noteOff (1, note), 0);
+            }
+            else
+            {
+                for (int c = 0; c < p.getTotalNumInputChannels(); ++c)
+                    for (int i = 0; i < n; ++i)
+                        buffer.setSample (c, i, (random.nextFloat() - 0.5f) * 0.2f);
+            }
+            const ScopedLock sl (p.getCallbackLock());
+            p.processBlock (buffer, m);
+        }
+        buffer.clear();
+        m.clear();
+        for (int ch = 1; ch <= 16; ++ch)
+            m.addEvent (MidiMessage::allNotesOff (ch), 0);
+        {
+            const ScopedLock sl (p.getCallbackLock());
+            p.processBlock (buffer, m);
+            p.reset();
+        }
+        log ("warm-up " + String (blocks) + " blocks in " + String (Time::getMillisecondCounter() - start) + " ms");
     }
 
     bool openRemoteEditor (ValueTree& reply, String& error)
@@ -764,6 +815,8 @@ private:
 
     void run() override
     {
+        // 앱이 고른 빠른 코어에서만 (작은 코어로 옮겨지면 블록이 늦는다)
+        remotescreen::pinCurrentThread ((unsigned long long) SystemStats::getEnvironmentVariable ("PD_AUDIO_CPUMASK", "0").getHexValue64());
         auto& s = shared();
         auto last = s.requestSeq.load (std::memory_order_acquire);
         s.responseSeq.store (last, std::memory_order_release);

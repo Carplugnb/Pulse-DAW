@@ -191,7 +191,7 @@ cat > "$pack/runtime.json" <<'JSON'
       "VK_ICD_FILENAMES": "{root}/vortek/vortek_icd.json",
       "VORTEK_SERVER_PATH": "@pulse.vortek",
       "DXVK_LOG_LEVEL": "none",
-      "DXVK_STATE_CACHE": "0",
+      "DXVK_STATE_CACHE": "1",
       "WINEDLLOVERRIDES": "dxgi,d3d11,d3d10core=n,b"
     }
   },

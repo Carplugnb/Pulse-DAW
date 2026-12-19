@@ -50,6 +50,8 @@ struct Runtime
     juce::StringArray programCommand (const juce::StringArray& programAndArgs) const;
     /** Wine 런타임의 WINEPREFIX 폴더 (env에 없으면 환경 변수, 그것도 없으면 ~/.wine). */
     juce::File winePrefix() const;
+    /** 브리지 실행 파일을 Wine 에 넘길 경로 (Box64 + Wine 이면 P:\\ 드라이브의 Windows 경로). */
+    juce::String hostPathForWine() const;
 };
 
 /** 앱 실행 파일이 있는 폴더 (브리지 호스트를 여기서 찾는다). */
@@ -210,19 +212,39 @@ private:
     juce::String textFor (int index, float value);
     float valueFor (int index, const juce::String& text);
     bool processChunk (juce::AudioBuffer<float>&, int start, int num, const juce::MidiBuffer& in, juce::MidiBuffer& out);
-    /** 한 블록 늦게 (에뮬레이션 길): 이번 블록을 보내고, 앞 블록의 답을 내보낸다. 기다리지 않는다. */
+    /** 미리 처리 (에뮬레이션 길): 들어온 블록을 줄 세워 브리지에 보내고, 받아 둔 소리를 정해진 만큼 늦게 내보낸다.
+        오디오 스레드는 기다리지 않는다. 브리지가 잠깐 늦어도(번역 · 메모리 정리) 미리 받아 둔 만큼은 끊기지 않고,
+        밀린 블록은 다음에 한꺼번에 보내 따라잡는다. 비어서 조용히 내보낸 만큼은 나중에 온 소리에서 버려 박자를 지킨다. */
     void processPipelined (juce::AudioBuffer<float>&, juce::MidiBuffer& midi);
 public:
-    /** Wine · Box64 처럼 느린 길: 오디오 스레드가 답을 기다리며 돌지 않게 한 블록 늦게 받아 쓴다 (그만큼 지연으로 알린다). */
+    /** Wine · Box64 처럼 느린 길: 미리 처리한다 (그만큼 지연으로 알리고 DAW 가 맞춘다). */
     void setPipelined (bool on) { pipelined_ = on; }
     bool isPipelined() const { return pipelined_; }
+    /** 직접 연주 · 녹음 중인 트랙: 미리 처리를 짧게 (한 블록). 메시지 스레드에서. 지연이 바뀌면 true. */
+    bool setLivePlaying (bool live);
+    bool isLivePlaying() const { return pipeLive_.load(); }
+    /** 재생 중 미리 처리 길이 (샘플). */
+    int anticipationSamples() const { return pipeDepth_; }
+    /** 미리 처리 길이 (ms, 기본 80). 다음 prepareToPlay 부터. */
+    static inline std::atomic<int> anticipationMs { 80 };
 private:
     bool pipelined_ = false;
     bool pipePending_ = false;
-    int pipeLatency_ = 0;
+    int pipeLatency_ = 0;            // 짧은 지연 (한 블록): 멈춰 있을 때 · 직접 연주할 때
+    int pipeDepth_ = 0;              // 재생 중 지연 (미리 처리)
+    int pluginLatency_ = 0;
+    std::atomic<bool> pipeLive_ { false };
+    int pipeTarget_ = -1;            // 지금 맞춰 둔 지연
     juce::AudioBuffer<float> pipeFifo_;
     int pipeRead_ = 0, pipeFill_ = 0;
-    juce::MidiBuffer pipeMidiCarry_, pipeMidiOut_;
+    juce::AudioBuffer<float> pipeIn_; // 아직 보내지 않은 입력
+    int pipeInLen_ = 0, pipeInflight_ = 0, pipeDebt_ = 0, pipeGap_ = 0;
+    juce::MidiBuffer pipeInMidi_, pipeMidiTemp_, pipeMidiOut_;
+    struct QueuedBlock { int length = 0; bool hasPosition = false; juce::AudioPlayHead::PositionInfo position; };
+    std::array<QueuedBlock, 32> pipeBlocks_;
+    int pipeBlockCount_ = 0;
+    const QueuedBlock* positionOverride_ = nullptr;
+    void pipeAppend (const float* const* data, int channels, int n);
     void fillRequest (pdbridge::SharedBlock&, const juce::AudioBuffer<float>&, int start, int num, const juce::MidiBuffer& in);
     void processRemote (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     struct Remote;

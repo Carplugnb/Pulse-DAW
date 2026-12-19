@@ -4571,8 +4571,10 @@ inline int runSelfTest()
                         inst->setNonRealtime (false);
                         const auto oldLatency = inst->getLatencySamples();
                         inst->prepareToPlay (44100.0, 512);
-                        check (inst->getLatencySamples() == oldLatency + 512, "the one-block-late path reports one block of latency ("
-                                                                             + juce::String (inst->getLatencySamples()) + ")");
+                        const auto ahead = inst->anticipationSamples();
+                        check (ahead >= 1024 && inst->getLatencySamples() == oldLatency + ahead,
+                               "the bridged path reports its look-ahead as latency (" + juce::String (inst->getLatencySamples()) + ", ahead "
+                                   + juce::String (ahead) + ")");
                         juce::AudioBuffer<float> block (2, 512);
                         float peak = 0.0f;
                         double worstMs = 0.0;
@@ -4595,6 +4597,67 @@ inline int runSelfTest()
                         check (peak > 0.05f, "the one-block-late path plays the note (peak " + juce::String (peak, 3) + ")");
                         check (worstMs < 2.0, "the audio thread never waits for the bridge (" + juce::String (worstMs, 2) + " ms worst)");
                         check (inst->numLateBlocks() - lateBefore <= 2, "the bridge keeps up one block behind (" + juce::String (inst->numLateBlocks() - lateBefore) + " late)");
+
+                        // 재생 중 미리 처리: 소리가 알린 지연만큼 정확히 늦게 나오고, 브리지가 잠깐 멈춰도(블록 세 개 동안 답이 없음)
+                        // 끊기지 않고, 밀린 블록은 한꺼번에 따라잡는다
+                        struct FakeHead : juce::AudioPlayHead
+                        {
+                            juce::int64 at = 0;
+                            juce::Optional<PositionInfo> getPosition() const override
+                            {
+                                PositionInfo p;
+                                p.setIsPlaying (true);
+                                p.setBpm (120.0);
+                                p.setTimeInSamples (at);
+                                p.setTimeInSeconds ((double) at / 44100.0);
+                                p.setPpqPosition ((double) at / 44100.0 * 2.0);
+                                return p;
+                            }
+                        } head;
+                        inst->setPlayHead (&head);
+                        inst->prepareToPlay (44100.0, 512);
+                        const auto delay = inst->getLatencySamples(); // 플러그인 자체 지연 + 미리 처리
+                        juce::AudioBuffer<float> all (1, 512 * 80);
+                        all.clear();
+                        const auto lateBefore2 = inst->numLateBlocks();
+                        double worst2 = 0.0;
+                        for (int b = 0; b < 80; ++b)
+                        {
+                            juce::MidiBuffer m;
+                            if (b == 4)
+                                m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 110), 100);
+                            if (b == 60)
+                                m.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+                            block.clear();
+                            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                            inst->processBlock (block, m);
+                            worst2 = juce::jmax (worst2, juce::Time::getMillisecondCounterHiRes() - t0);
+                            all.copyFrom (0, b * 512, block, 0, 0, 512);
+                            head.at += 512;
+                            // 20~22 번째 블록: 브리지가 멈춘 것처럼 (오디오 스레드가 빨리 돈다) → 미리 받아 둔 것으로 버틴다
+                            juce::Thread::sleep (b >= 20 && b <= 22 ? 0 : 11);
+                        }
+                        inst->setPlayHead (nullptr);
+                        int first = -1;
+                        for (int i = 0; i < all.getNumSamples() && first < 0; ++i)
+                            if (std::abs (all.getSample (0, i)) > 0.01f)
+                                first = i;
+                        const auto expected = 4 * 512 + 100 + delay;
+                        check (first >= expected - 8 && first <= expected + 64,
+                               "look-ahead keeps the note on time (" + juce::String (first) + " vs " + juce::String (expected) + ")");
+                        int silentRuns = 0;
+                        for (int b = expected / 512 + 2; b < 58; ++b)
+                            if (all.getMagnitude (0, b * 512, 512) < 0.01f)
+                                ++silentRuns;
+                        check (silentRuns == 0 && inst->numLateBlocks() - lateBefore2 <= 1,
+                               "a short stall does not cut the sound (" + juce::String (silentRuns) + " silent blocks, "
+                                   + juce::String (inst->numLateBlocks() - lateBefore2) + " late)");
+                        check (worst2 < 2.0, "the audio thread still never waits (" + juce::String (worst2, 2) + " ms worst)");
+
+                        // 녹음 대기(직접 연주): 지연이 한 블록으로 줄어든다
+                        check (inst->setLivePlaying (true) && inst->getLatencySamples() == oldLatency + 512,
+                               "a live (armed) track gets the short path (" + juce::String (inst->getLatencySamples()) + ")");
+                        inst->setLivePlaying (false);
                         inst->setNonRealtime (true);
                         inst->setPipelined (false);
                         inst->prepareToPlay (44100.0, 512);

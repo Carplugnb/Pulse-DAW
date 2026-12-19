@@ -154,7 +154,31 @@ namespace plugin_import
             return { ok, msg };
         }
 
-        return { false, name + juce::String::fromUTF8 (": .vst3 · .dll · .zip · 설치 프로그램(.exe · .msi)만 받을 수 있어요") };
+        // 그 밖의 파일 (플러그인 라이선스 · 키 파일 등): Windows 의 다운로드 폴더에 넣는다.
+        // 플러그인 화면의 '라이선스 찾기'(파일 열기 창)에서 Downloads 로 가면 있다.
+        if (source.existsAsFile() && source.getSize() < 64 * 1024 * 1024)
+        {
+            int copied = 0;
+            for (const auto& r : bridge::findRuntimes())
+            {
+                if (! r.windowsPaths)
+                    continue;
+                const auto users = r.winePrefix().getChildFile ("drive_c").getChildFile ("users");
+                for (const auto& user : users.findChildFiles (juce::File::findDirectories, false))
+                {
+                    if (user.getFileName() == "Public")
+                        continue;
+                    const auto downloads = user.getChildFile ("Downloads");
+                    downloads.createDirectory();
+                    if (source.copyFileTo (downloads.getChildFile (name)))
+                        ++copied;
+                }
+            }
+            if (copied > 0)
+                return { true, name + juce::String::fromUTF8 (" 을(를) Windows 다운로드 폴더에 넣었어요 · 플러그인 화면에서 파일을 고를 때 Downloads 에 있어요 (라이선스 파일 등)") };
+        }
+
+        return { false, name + juce::String::fromUTF8 (": .vst3 · .dll · .zip · 설치 프로그램(.exe · .msi), 그 밖의 파일(라이선스 등)은 Windows 런타임을 먼저 설치하면 받을 수 있어요") };
     }
 
     /** 받아 둔 플러그인 목록 (Windows, 이 기기, 설치 프로그램으로 설치해 기억해 둔 자리). */
@@ -188,7 +212,8 @@ public:
         info_.setText (juce::String::fromUTF8 (
                            "Windows 플러그인을 앱 안으로 받아요: .vst3 · VST2 .dll · .zip, 그리고 설치 프로그램(.exe · .msi). "
                            "설치 프로그램은 풀 수 있으면 풀고, 아니면 Wine 런타임 안에서 창 없이 설치한 뒤 새로 생긴 플러그인을 찾아요. "
-                           "받은 뒤 브라우저가 검사해요. 계정 로그인이 필요한 설치 프로그램은 안 될 수 있어요."),
+                           "받은 뒤 브라우저가 검사해요. 계정 로그인이 필요한 설치 프로그램은 안 될 수 있어요. "
+                           "라이선스 파일 같은 그 밖의 파일은 Windows 다운로드 폴더에 넣어요 (플러그인 화면에서 고를 때 Downloads)."),
                        juce::dontSendNotification);
         info_.setFont (theme::font (theme::type::label));
         info_.setColour (juce::Label::textColourId, theme::textDim);
@@ -351,7 +376,7 @@ private:
 
     void pickFiles()
     {
-        chooser_ = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("플러그인 파일"), juce::File(), "*.vst3;*.zip;*.dll;*.exe;*.msi");
+        chooser_ = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("플러그인 파일"), juce::File(), "*");
         chooser_->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                    | juce::FileBrowserComponent::canSelectMultipleItems,
                                [safe = juce::Component::SafePointer<PluginImportPage> (this)] (const juce::FileChooser& fc)
