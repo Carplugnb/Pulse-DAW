@@ -122,7 +122,7 @@ public:
     /** 첫 화면의 새로 만들기 틀.
         empty: 건반 트랙 하나 · beat: 드럼 패드 + 베이스 + 건반 (빈 4마디) · band: Pulse Band 드럼·베이스·건반 연주자
         · recording: 녹음할 오디오 트랙 + 반주 건반 · demo: 들어 볼 수 있는 데모 곡. */
-    enum class ProjectTemplate { empty, beat, band, recording, demo };
+    enum class ProjectTemplate { empty, beat, band, recording, demo, canon };
     void newProject (ProjectTemplate);
     static juce::String templateName (ProjectTemplate);
     bool open (const juce::File&);
@@ -1027,6 +1027,8 @@ private:
     void installEdit (std::unique_ptr<te::Edit>, const juce::File&);
     void configureNewEdit();
     void seedDemo();
+    /** VitaRM 데모: 파헬벨 캐논 (1680년대, 퍼블릭 도메인) 진행을 VitaRM 퓨처베이스로 편곡한 16마디. */
+    void seedCanonDemo();
     void routeMidiInputsToSelectedTrack();
     juce::File uniqueProjectFile (const juce::String& baseName) const;
     void notifySelection();

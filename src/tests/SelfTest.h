@@ -6235,6 +6235,32 @@ inline int runSelfTest()
     }
 
     //==========================================================================
+    // VitaRM 데모 (캐논): 드럼 + VitaRM 넷, 프리셋이 맞게 들어가고 소리가 난다
+    {
+        const auto canonFolder = test::freshFolder ("canon");
+        Session session (canonFolder, false);
+        session.newProject (Session::ProjectTemplate::canon);
+        const auto all = session.tracks();
+        int vitals = 0;
+        juce::StringArray programs;
+        for (auto* t : all)
+            if (auto* inst = session.instrumentOf (*t); inst != nullptr && session.instrumentLabel (*t) == "VitaRM")
+            {
+                ++vitals;
+                programs.add (session.programNames (*inst)[session.currentProgram (*inst)]);
+            }
+        check (all.size() == 5 && vitals == 4 && std::abs (session.bpm() - 90.0) < 0.01,
+               "the VitaRM demo has drums and four VitaRM tracks (" + programs.joinIntoString (", ") + ")");
+        check (programs.joinIntoString ("|") == "Pulse / Sub Bass|Pulse / Warm Pad|Pulse / Pluck|Pulse / Supersaw Lead",
+               "each VitaRM track gets its preset");
+        session.setLoopRange (32.0, 36.0); // 뒤 8마디 (모든 트랙이 연주)
+        double canonRate = 44100.0;
+        const auto heard = test::renderToBuffer (session, canonRate, true);
+        check (heard.getNumSamples() > 0 && heard.getMagnitude (0, heard.getNumSamples()) > 0.05f && test::rms (heard) > 0.01f,
+               "the VitaRM demo plays (peak " + juce::String (heard.getMagnitude (0, juce::jmax (1, heard.getNumSamples())), 3) + ")");
+    }
+
+    //==========================================================================
     // 트랙 스택 (묶음): 따로 연 프로젝트에서 (위 시험들의 되돌리기 횟수와 섞이지 않게)
     {
         const auto stackFolder = test::freshFolder ("stacks");

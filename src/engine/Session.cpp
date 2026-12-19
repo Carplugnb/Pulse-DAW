@@ -574,6 +574,7 @@ juce::String Session::templateName (ProjectTemplate t)
         case ProjectTemplate::band:      return "Band";
         case ProjectTemplate::recording: return "Recording";
         case ProjectTemplate::demo:      return "Demo";
+        case ProjectTemplate::canon:     return "Canon (VitaRM)";
         case ProjectTemplate::empty:     break;
     }
     return "Untitled";
@@ -596,6 +597,10 @@ void Session::newProject (ProjectTemplate kind)
     {
         case ProjectTemplate::demo:
             seedDemo();
+            break;
+
+        case ProjectTemplate::canon:
+            seedCanonDemo();
             break;
 
         case ProjectTemplate::beat:
@@ -5002,6 +5007,99 @@ void Session::seedDemo()
         leadClip->getSequence().addNote ((int) m[2], beatPos (m[0]), beatLen (m[1]), 100, 0, nullptr);
 
     select (bass, bassClip);
+}
+
+void Session::seedCanonDemo()
+{
+    // 파헬벨 캐논 D장조 (퍼블릭 도메인) 의 8화음 진행 · 베이스 · 첫 선율을 VitaRM 으로. 90 BPM 하프타임, 16마디.
+    // 앞 8마디: 패드 · 서브 베이스 · 긴 선율 (하이햇과 킥만), 뒤 8마디: 플럭 아르페지오 · 8분음 선율 · 드럼 전부.
+    setBpm (90.0);
+    setKey (2, false);
+
+    const int bassLine[8] = { 50, 45, 47, 42, 43, 38, 43, 45 }; // D A B F# G D G A
+    const int chords[8][3] = { { 62, 66, 69 }, { 61, 64, 69 }, { 62, 66, 71 }, { 61, 66, 69 },
+                               { 62, 67, 71 }, { 62, 66, 69 }, { 62, 67, 71 }, { 61, 64, 69 } };
+    // VitaRM 기본 프리셋 번호: 1 Supersaw Lead · 2 Sub Bass · 3 Warm Pad · 4 Pluck
+    const auto vital = [this] (const char* name, int program) -> te::AudioTrack*
+    {
+        auto* t = addBuiltInTrack ("vial", name);
+        if (t != nullptr)
+            if (auto* inst = instrumentOf (*t))
+                setProgram (*inst, program);
+        return t;
+    };
+
+    auto* drums = addBuiltInTrack ("drums", "Drums");
+    auto* bass = vital ("Sub Bass", 2);
+    auto* pad = vital ("Pad", 3);
+    auto* pluck = vital ("Pluck", 4);
+    auto* lead = vital ("Lead", 1);
+    if (pad != nullptr) setVolumeDb (*pad, -5.0f, false);
+    if (pluck != nullptr) setVolumeDb (*pluck, -6.0f, false);
+    if (lead != nullptr) setVolumeDb (*lead, -4.0f, false);
+
+    const double bars = 16.0, len = bars * 4.0;
+    auto* drumClip = drums != nullptr ? createClip (*drums, 0.0, len) : nullptr;
+    auto* bassClip = bass != nullptr ? createClip (*bass, 0.0, len) : nullptr;
+    auto* padClip = pad != nullptr ? createClip (*pad, 0.0, len) : nullptr;
+    auto* pluckClip = pluck != nullptr ? createClip (*pluck, 32.0, 32.0) : nullptr;
+    auto* leadClip = lead != nullptr ? createClip (*lead, 0.0, len) : nullptr;
+    const auto note = [] (te::MidiClip* c, int pitch, double start, double length, int velocity)
+    {
+        if (c != nullptr)
+            c->getSequence().addNote (pitch, beatPos (start - c->getStartBeat().inBeats()), beatLen (length), velocity, 0, nullptr);
+    };
+
+    for (int bar = 0; bar < 16; ++bar)
+    {
+        const int i = bar % 8;
+        const double at = bar * 4.0;
+        const bool full = bar >= 8;
+
+        // 베이스: 마디 첫 박에 길게, 뒤 8마디는 셋째 박에 옥타브 위를 한 번 더
+        note (bassClip, bassLine[i], at, full ? 2.0 : 3.5, 110);
+        if (full)
+            note (bassClip, bassLine[i] + 12, at + 2.5, 1.0, 96);
+
+        for (auto pitch : chords[i])
+            note (padClip, pitch, at, 4.0, 72);
+
+        // 드럼 (36 킥 · 39 클랩 · 42 닫힌 하이햇 · 46 열린 하이햇 · 49 크래시)
+        for (int e = 0; e < 8; ++e)
+            note (drumClip, e == 7 && full ? 46 : 42, at + e * 0.5, 0.25, e % 2 == 0 ? 92 : 70);
+        note (drumClip, 36, at, 0.5, 120);
+        if (full || bar >= 4)
+            note (drumClip, 39, at + 2.0, 0.5, 112);
+        if (full)
+            note (drumClip, 36, at + 1.5, 0.5, 100), note (drumClip, 36, at + 2.75, 0.25, 96);
+        if (bar == 8)
+            note (drumClip, 49, at, 1.0, 110);
+
+        // 플럭: 화음음을 16분음으로 오르내린다 (뒤 8마디)
+        if (full)
+        {
+            const int arp[8] = { chords[i][0] + 12, chords[i][1] + 12, chords[i][2] + 12, chords[i][1] + 24,
+                                 chords[i][2] + 12, chords[i][1] + 12, chords[i][0] + 12, chords[i][1] + 12 };
+            for (int s = 0; s < 16; ++s)
+                note (pluckClip, arp[s % 8], at + s * 0.25, 0.22, s % 4 == 0 ? 100 : 78);
+        }
+    }
+
+    // 선율: 앞 8마디는 캐논 첫 선율 (F# E D C# B A B C#, 마디마다 한 음), 뒤 8마디는 8분음으로 움직인다
+    const int slow[8] = { 78, 76, 74, 73, 71, 69, 71, 73 };
+    for (int bar = 0; bar < 8; ++bar)
+        note (leadClip, slow[bar], bar * 4.0, 3.75, 96);
+    const int fast[8][8] = { { 74, 78, 81, 79, 78, 74, 78, 76 }, { 74, 71, 74, 69, 67, 71, 69, 67 },
+                             { 71, 74, 78, 74, 76, 74, 73, 71 }, { 73, 69, 73, 78, 76, 73, 69, 73 },
+                             { 71, 74, 79, 78, 76, 74, 71, 74 }, { 74, 78, 81, 78, 76, 74, 73, 74 },
+                             { 71, 74, 76, 79, 78, 76, 74, 71 }, { 73, 76, 81, 79, 76, 73, 69, 73 } };
+    for (int bar = 0; bar < 8; ++bar)
+        for (int e = 0; e < 8; ++e)
+            note (leadClip, fast[bar][e], (8 + bar) * 4.0 + e * 0.5, 0.45, e % 2 == 0 ? 104 : 88);
+
+    setLoopRange (0.0, len);
+    if (lead != nullptr)
+        select (lead, leadClip);
 }
 
 } // namespace pd

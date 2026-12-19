@@ -214,6 +214,7 @@ public:
         addTemplate (Session::ProjectTemplate::band, ui::u8 ("밴드 반주"), ui::u8 ("Pulse Band 드러머 · 베이스 · 건반이 알아서 연주"), { c (4), c (1), c (2) });
         addTemplate (Session::ProjectTemplate::recording, ui::u8 ("녹음"), ui::u8 ("목소리·악기를 받을 오디오 트랙 + 건반"), { c (6), c (0) });
         addTemplate (Session::ProjectTemplate::demo, ui::u8 ("데모 곡"), ui::u8 ("바로 들어 보는 4트랙 예제"), { c (1), c (0), c (2), c (3) });
+        addTemplate (Session::ProjectTemplate::canon, ui::u8 ("VitaRM 데모 · 캐논"), ui::u8 ("파헬벨 캐논을 VitaRM 신스로 편곡한 5트랙 16마디"), { c (4), c (1), c (2), c (3), c (0) });
         {
             auto* t = tiles_.add (new TemplateTile (ui::u8 ("파일로 시작"), ui::u8 ("MIDI · 오디오 파일을 새 곡으로"), { c (5) }));
             t->onClick = [this] { startFromFile(); };
