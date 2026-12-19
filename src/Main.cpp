@@ -9,6 +9,7 @@
 #include "ui/AppSettings.h"
 #include "ui/MainComponent.h"
 #include "bridge/RuntimeSetup.h"
+#include "bridge/WinScreen.h"
 #include "ui/Theme.h"
 
 namespace pd
@@ -185,6 +186,8 @@ public:
             if (home == nullptr || *home == 0 || ! juce::File (juce::String::fromUTF8 (home)).hasWriteAccess())
                 ::setenv ("HOME", juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getFullPathName().toRawUTF8(), 1);
         }
+        // Java 클래스는 메인 스레드에서 찾아 둔다 (브리지 스레드의 FindClass 는 앱 클래스를 못 찾는다)
+        pd::winscreen::available();
        #endif
         // 기본은 Material 3 (자동 시험도 이 모양으로 찍는다). 시험에서는 배경화면 색을 쓰지 않는다.
         theme::setUseDynamicColour (false);

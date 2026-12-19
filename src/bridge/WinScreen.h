@@ -1,0 +1,48 @@
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+/** Wine 플러그인 화면을 앱 안에 띄우는 X 서버 (안드로이드: WinScreen.java, Winlator 의 X 서버 · Vortek).
+
+    Wine 은 winex11 로 여기에 창을 만들고, Direct3D(DXVK) → Vulkan 은 Vortek 을 거쳐 기기 GPU 드라이버로 그린다.
+    GPU 종류(Adreno · Mali · Xclipse)와 상관없이 안드로이드 Vulkan 이면 된다. 켜지 못하면 Wine 은 화면 없는(null)
+    드라이버로 돌고, 플러그인 화면은 예전처럼 담아 보내는 그림(editorFrame)으로 보인다. 데스크톱에는 없다. */
+namespace pd::winscreen
+{
+/** X 서버 번호 (DISPLAY=:37). 다른 앱의 X 서버(:0)와 겹치지 않게. */
+constexpr int displayNumber = 37;
+
+/** 이 기기에서 쓸 수 있나 (안드로이드). */
+bool available();
+/** 켠다 (이미 켜져 있으면 그대로). 실패하면 false 와 까닭. */
+bool start (juce::String& error);
+bool running();
+/** Vortek(Vulkan) 도 켜졌나. 아니면 GPU 로 그리는 플러그인은 비어 보인다. */
+bool hasVulkan();
+/** 지금 보이는 X 창 수 (시험용). */
+int mappedWindows();
+
+/** X 화면을 보여 주는 칸. 플러그인 창은 X 화면 왼쪽 위 (w × h) 에 있다.
+    손가락은 Java 쪽에서 바로 X 마우스로 바뀐다 (톡 = 클릭, 끌기, 0.5초 꾹 = 오른쪽 클릭, 두 손가락 = 휠).
+    화면은 하나라 가장 나중에 붙은 칸이 가져간다. */
+class View : public juce::Component
+{
+public:
+    View();
+    ~View() override;
+
+    /** 화면을 붙인다 (메시지 스레드). false 면 서버가 꺼져 있다. */
+    bool attach();
+    bool attached() const;
+    void setContentSize (int w, int h);
+    /** 화면 그림을 읽는다 (시험용, GL 스레드에서 읽어 온다). 실패하면 빈 그림. */
+    juce::Image capture (int timeoutMs = 2000);
+
+    void resized() override;
+    void visibilityChanged() override;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace pd::winscreen

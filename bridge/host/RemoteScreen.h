@@ -42,6 +42,9 @@ bool capture (void* editorWindow, bool full, Method method, Frame& out);
 bool enableSoftVBlank();
 long softVBlankCalls();
 
+/** Wine 이 앱 안 X 서버(winex11)에 창을 띄웠으면 그 X 창 번호, 아니면 0. */
+long long wineX11Window (void* window);
+
 /** 창 안의 하위 창들 (클래스 이름 · 크기), 문제 찾기용. */
 std::string describeWindows (void* editorWindow);
 

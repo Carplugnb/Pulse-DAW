@@ -392,6 +392,10 @@ MainComponent::MainComponent (Session& s)
     }
    #endif
     startTimerHz (30);
+    // 메모리: 시스템의 줄이기 요청을 받고, 메모리가 적은 기기(6GB 미만)는 처음부터 오디오 파일 캐시를 작게
+    pd::systeminfo::watchMemory();
+    if (const auto total = pd::systeminfo::totalMemoryMB(); total > 0 && total < 6000)
+        session_.engine().getAudioFileManager().cache.setCacheSizeSamples (48000 * 2);
 
    #if JUCE_ANDROID
     // 자체 업데이트: 켤 때 하루 한 번, 뒤에서 확인하고 새 버전이면 알린다 (받기·설치는 설정 → 정보)
@@ -779,6 +783,17 @@ void MainComponent::updateTouchDiagnostics()
     }
 }
 
+void MainComponent::releaseMemory (int level)
+{
+    PD_PERF ("main.releaseMemory");
+    // 다시 만들 수 있는 것만 버린다: 그림 캐시 · 파형 · (재생 중이 아니면) 오디오 파일 캐시
+    juce::ImageCache::releaseUnusedImages();
+    tracks_.arrange().releaseCaches();
+    if (level >= 10 && ! session_.isPlaying())
+        session_.engine().getAudioFileManager().releaseAllFiles();
+    DBG ("releaseMemory level " << level);
+}
+
 void MainComponent::timerCallback()
 {
     perf::Log::get().tick();
@@ -798,6 +813,8 @@ void MainComponent::timerCallback()
     }
     if (++freezeTicks_ % 30 == 0)
     {
+        if (const auto level = pd::systeminfo::takeMemoryTrimLevel(); level > 0)
+            releaseMemory (level);
         {
             PD_PERF ("timer.settings");
             inputMode_.setEnabled (settings::adaptToInput());

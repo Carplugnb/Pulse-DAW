@@ -442,9 +442,6 @@ private:
 
     bool load (const ValueTree& v, ValueTree& reply, String& error)
     {
-        // Wine null 화면: JUCE 8 플러그인이 그리기를 맞추는 VBlank 를 대신 만든다 (RemoteScreen.h)
-        if (SystemStats::getEnvironmentVariable ("PD_REMOTE_SCREEN", "1") != "0")
-            remotescreen::enableSoftVBlank();
         if (plugin != nullptr)
         {
             error = "already loaded";
@@ -600,6 +597,11 @@ private:
                 return false;
             }
             editor.reset(); // 플러그인 화면은 하나만
+            // Wine 화면: JUCE 8 플러그인이 그리기를 맞추는 VBlank 를 대신 만든다 (RemoteScreen.h).
+            // 화면을 처음 열 때 한 번 (DXGI 를 띄우면 메모리를 먹으니 화면을 안 여는 플러그인에는 하지 않는다)
+            static bool vblank = false;
+            if (! vblank && SystemStats::getEnvironmentVariable ("PD_REMOTE_SCREEN", "1") != "0")
+                vblank = remotescreen::enableSoftVBlank() || true;
             auto* ed = plugin->createEditorAndMakeActive();
             if (ed == nullptr)
             {
@@ -619,6 +621,16 @@ private:
         reply.setProperty ("originalWidth", remoteEditor->originalWidth, nullptr);
         reply.setProperty ("originalHeight", remoteEditor->originalHeight, nullptr);
         reply.setProperty ("windows", String (remotescreen::describeWindows (remoteEditor->hwnd())), nullptr);
+        // 앱 안 X 서버에 떴으면: 앱이 그 화면을 바로 보여 준다 (그림을 담아 보내지 않는다)
+        if (const auto xid = remotescreen::wineX11Window (remoteEditor->hwnd()); xid != 0)
+        {
+            reply.setProperty ("x11", true, nullptr);
+            reply.setProperty ("x11window", (int64) xid, nullptr);
+            int sw = 0, sh = 0;
+            remotescreen::screenSize (sw, sh);
+            reply.setProperty ("screenWidth", sw, nullptr);
+            reply.setProperty ("screenHeight", sh, nullptr);
+        }
         return true;
     }
 

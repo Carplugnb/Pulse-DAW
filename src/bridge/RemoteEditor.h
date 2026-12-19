@@ -3,13 +3,17 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <deque>
 #include <functional>
+#include "WinScreen.h"
 
 namespace pd::bridge
 {
 
 /** Wine 너머 플러그인의 자체 화면을 앱 안에 그림으로 보여 주고 손가락으로 만지게 한다.
 
-    브리지 호스트가 Wine null 드라이버의 화면 밖 표면을 담아 바뀐 곳만 보낸다 (editorFrame).
+    두 가지 길:
+      - 앱 안 X 서버 (안드로이드, WinScreen): Wine 이 winex11 로 거기에 창을 띄우고 GPU(DXVK → Vortek)로 그린다.
+        호스트가 "x11" 이라고 답하면 그 화면을 그대로 붙인다. 손가락은 Java 쪽에서 바로 X 마우스가 된다.
+      - 그 밖: 브리지 호스트가 Wine null 드라이버의 화면 밖 표면을 담아 바뀐 곳만 보낸다 (editorFrame).
     손가락은 마우스로 바꿔 보낸다 (editorInput):
       - 톡 = 클릭, 끌기 = 누른 채 움직이기 (손잡이 · 슬라이더)
       - 0.5초 꾹 = 오른쪽 클릭 (플러그인 메뉴)
@@ -56,12 +60,19 @@ public:
     void sendText (const juce::String& text) { queue ({ "text", 0, 0, 0, text, 0 }); queue ({ "key", 0, 0, 0, {}, 0x0D }); }
     void sendTap (juce::Point<int> p) { queue ({ "down", p.x, p.y, 0, {}, 0 }); queue ({ "up", p.x, p.y, 0, {}, 0 }); }
 
+    /** 앱 안 X 서버 화면으로 보이는 중인가. */
+    bool usesScreen() const { return x11_.load(); }
+    /** X 화면 그림 (시험용). 그림을 담아 보내는 길이면 snapshot() 과 같다. */
+    juce::Image screenSnapshot() { return screen_ != nullptr && screen_->attached() ? screen_->capture (3000) : snapshot(); }
+
     /** 그림이 계속 한 가지 색뿐이면 (플러그인이 이 기기에서 그리지 못함) 알림을 띄운다. */
     bool looksBlank() const { return blank_.load(); }
 
     void paint (juce::Graphics& g) override
     {
         g.fillAll (juce::Colour (0xff101010));
+        if (screen_ != nullptr)
+            return;
         const juce::ScopedLock sl (lock_);
         if (image_.isValid() && ! blank_.load())
             g.drawImageAt (image_, 0, 0);
@@ -81,7 +92,19 @@ public:
         }
     }
 
-    void resized() override { keys_.setBounds (getWidth() - 96, 6, 90, 30); }
+    void resized() override
+    {
+        if (screen_ != nullptr)
+        {
+            // X 화면은 안드로이드 뷰라 그 위에 JUCE 단추를 그릴 수 없다: 위 띠에 단추, 아래가 화면
+            auto r = getLocalBounds();
+            auto bar = r.removeFromTop (barHeight);
+            keys_.setBounds (bar.removeFromRight (96).reduced (3));
+            screen_->setBounds (r);
+            return;
+        }
+        keys_.setBounds (getWidth() - 96, 6, 90, 30);
+    }
 
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -205,6 +228,12 @@ private:
             windows_ = r["windows"].toString();
         }
         opened_ = true;
+        if ((bool) r["x11"] && winscreen::running())
+        {
+            x11_ = true;
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<RemoteEditorView> (this)]
+                                             { if (safe != nullptr) safe->showScreen(); });
+        }
         bool first = true;
         juce::uint32 lastFrame = 0, lastRedraw = 0;
         while (! threadShouldExit())
@@ -224,6 +253,11 @@ private:
                 v.setProperty ("text", in.text, nullptr);
                 v.setProperty ("key", in.key, nullptr);
                 request_ (v, 3000);
+            }
+            if (x11_.load())
+            {
+                wait (50); // 화면은 X 서버가 바로 보여 준다: 글자 넣기만 보낸다
+                continue;
             }
             // 손가락을 움직이는 동안은 자주 (약 20장/초), 가만히 있으면 덜 자주 (약 6장/초)
             const auto now = juce::Time::getMillisecondCounter();
@@ -317,6 +351,35 @@ private:
             repaintNeeded_ = true;
     }
 
+    /** 앱 안 X 서버 화면을 붙인다 (메시지 스레드). */
+    void showScreen()
+    {
+        int w, h;
+        {
+            const juce::ScopedLock sl (lock_);
+            w = juce::jmax (100, editorW_);
+            h = juce::jmax (100, editorH_);
+        }
+        screen_ = std::make_unique<winscreen::View>();
+        addAndMakeVisible (*screen_);
+        if (! screen_->attach())
+        {
+            removeChildComponent (screen_.get());
+            screen_.reset();
+            x11_ = false; // 그림을 담아 보내는 길로
+            return;
+        }
+        screen_->setContentSize (w, h);
+        keys_.toFront (false);
+        // 플러그인 크기로 한 번 알린 뒤 늘였다 줄였다 할 수 있게 (변환으로 줄이면 안드로이드 뷰가 따라 줄지 않는다)
+        setSize (w, h + barHeight);
+        setResizable (true, false);
+        resized();
+        repaint();
+    }
+
+    static constexpr int barHeight = 36;
+
     static juce::Identifier pdbridge_msg (const char* name) { return juce::Identifier (name); }
 
     Request request_;
@@ -326,7 +389,8 @@ private:
     juce::String error_, windows_;
     std::atomic<int> method_ { -1 };
     std::deque<Input> inputs_;
-    std::atomic<bool> opened_ { false }, sizeChanged_ { false }, repaintNeeded_ { false }, blank_ { false };
+    std::atomic<bool> opened_ { false }, sizeChanged_ { false }, repaintNeeded_ { false }, blank_ { false }, x11_ { false };
+    std::unique_ptr<winscreen::View> screen_;
     juce::uint32 firstUniform_ = 0;
     std::atomic<int> frames_ { 0 };
     std::atomic<juce::uint32> lastInput_ { 0 };

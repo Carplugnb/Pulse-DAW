@@ -9,6 +9,7 @@ on:
       - 'tests/plugin/**'
       - 'third_party/fst/**'
       - 'tools/make_wine_runtime.sh'
+      - 'third_party/winlator/vortek-client/**'
       - '.github/workflows/bridge-windows.yml'
   workflow_dispatch:
 

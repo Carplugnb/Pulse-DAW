@@ -183,7 +183,7 @@ x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPO
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="1"\n'
       '                   androidVibratePermissionNeeded="1" androidExternalReadNeeded="1"\n'
       '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS android.permission.ACCESS_NETWORK_STATE"\n'
-      '                   androidAdditionalJavaFolders="android/java"\n'
+      '                   androidAdditionalJavaFolders="android/java&#10;third_party/winlator/java"\n'
       '                   androidAdditionalResourceFolders="android/res"\n'
       # Stem Separator 모델 (CI 가 tools/fetch_stem_model.sh 로 만든다. 없으면 빈 폴더)
       '                   androidExtraAssetsFolder="Builds/android-assets"\n'

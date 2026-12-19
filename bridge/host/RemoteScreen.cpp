@@ -182,6 +182,12 @@ bool enableSoftVBlank()
     return patched;
 }
 
+long long wineX11Window (void* window)
+{
+    // winex11 은 X 창 번호를 이 속성에 둔다 (null 드라이버면 없다)
+    return (long long) (std::uintptr_t) GetPropA ((HWND) window, "__wine_x11_whole_window");
+}
+
 std::string describeWindows (void* editorWindow)
 {
     auto top = static_cast<HWND> (editorWindow);
@@ -369,6 +375,7 @@ bool capture (void*, bool, Method, Frame&) { return false; }
 bool enableSoftVBlank() { return false; }
 long softVBlankCalls() { return 0; }
 std::string describeWindows (void*) { return {}; }
+long long wineX11Window (void*) { return 0; }
 bool input (const std::string&, int, int, int, const std::u32string&, int) { return false; }
 }
 

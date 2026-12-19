@@ -12,9 +12,13 @@
 #   wine/                x86_64 Wine (Kron4ek/Wine-Builds의 옮겨 쓸 수 있는 빌드)
 #   x86_64-libs/         Wine이 쓰는 x86_64 glibc와 기본 라이브러리 (우분투 패키지 + Box64의 x64lib)
 #   PocketDAWBridge.exe  플러그인을 띄우는 Windows용 브리지
+#   dxgi/d3d11/d3d10core.dll  DXVK (zlib): Direct3D 11 → Vulkan. 플러그인 화면(Direct2D · D3D)을 그린다
+#   vortek/              Vortek 클라이언트 ICD (LGPL-2.1, third_party/winlator/vortek-client): Wine 의 Vulkan 호출을
+#                        앱 안 Vortek 서버로 보내 기기 GPU 드라이버로 그린다 (Adreno · Mali · Xclipse 모두)
+#   aarch64-libs/libvulkan.so.1  Khronos Vulkan 로더 (Apache-2.0, arm64 glibc). Box64 가 Wine 의 libvulkan 을 여기로 잇는다
 # Box64의 ELF 인터프리터는 128자 자리표시 경로로 박아 두고, 앱이 설치할 때 실제 경로로 바꾼다
 # (runtime.json의 patchRoot). 안드로이드 Box64(bionic) 빌드는 리눅스 프로그램을 못 돌려서 glibc 빌드를 쓴다.
-# 플러그인 창은 아직 띄우지 않는다 (안드로이드에 X 서버가 없어서 Wine 화면 드라이버를 끔).
+# 플러그인 창: 앱 안 X 서버(WinScreen, Winlator)에 winex11 로 띄운다 (runtime.json "screen"). X 서버를 못 켜면 null 드라이버.
 set -euo pipefail
 bridge_exe="${1:?PocketDAWBridge.exe 경로를 주세요}"
 out="${2:-pocketdaw-wine-runtime.zip}"
@@ -76,6 +80,55 @@ if [ -z "${WINE_URL:-}" ]; then
     WINE_URL="$(curl -fsSL https://api.github.com/repos/Kron4ek/Wine-Builds/releases/latest \
         | python3 -c 'import json,sys; a=[x["browser_download_url"] for x in json.load(sys.stdin)["assets"]]; w=[u for u in a if u.endswith("-amd64-wow64.tar.xz") and "staging" not in u]; o=[u for u in a if u.endswith("-amd64.tar.xz") and "staging" not in u]; print((w or o)[0])')"
 fi
+echo "== Vulkan 로더 · Vortek 클라이언트 (arm64 glibc) =="
+# 헤더만 쓴다 (X11 · xcb · Vulkan 헤더는 아키텍처와 상관없다). 라이브러리는 런타임의 것을 쓴다.
+vkver="v1.3.296"
+git clone -q --depth 1 -b "$vkver" https://github.com/KhronosGroup/Vulkan-Headers.git "$work/vk-headers"
+git clone -q --depth 1 -b "$vkver" https://github.com/KhronosGroup/Vulkan-Loader.git "$work/vk-loader"
+cmake -S "$work/vk-headers" -B "$work/vk-headers-build" -G Ninja -DCMAKE_INSTALL_PREFIX="$work/vk-hdr" > /dev/null
+cmake --install "$work/vk-headers-build" > /dev/null
+mkdir -p "$work/xdev-debs" "$work/xdev" "$work/xpc"
+(cd "$work/xdev-debs" && apt-get download libx11-dev x11proto-dev libxcb1-dev libxrandr-dev libxrender-dev \
+    || { sudo apt-get update -q && apt-get download libx11-dev x11proto-dev libxcb1-dev libxrandr-dev libxrender-dev; })
+for d in "$work"/xdev-debs/*.deb; do dpkg-deb -x "$d" "$work/xdev"; done
+xinc="$work/xdev/usr/include"
+for m in xcb x11; do
+    printf 'includedir=%s\nName: %s\nDescription: headers\nVersion: 1.8\nCflags: -I${includedir}\n' "$xinc" "$m" > "$work/xpc/$m.pc"
+done
+PKG_CONFIG_LIBDIR="$work/xpc" cmake -S "$work/vk-loader" -B "$work/vk-loader-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+    -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ \
+    -DVULKAN_HEADERS_INSTALL_DIR="$work/vk-hdr" -DCMAKE_PREFIX_PATH="$work/vk-hdr" \
+    -DBUILD_WSI_WAYLAND_SUPPORT=OFF -DUSE_GAS=OFF > /dev/null
+cmake --build "$work/vk-loader-build"
+aarch64-linux-gnu-strip -o "$pack/aarch64-libs/libvulkan.so.1" "$work/vk-loader-build/loader/libvulkan.so.1"
+here="$(cd "$(dirname "$0")/.." && pwd)"
+cmake -S "$here/third_party/winlator/vortek-client" -B "$work/vortek-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
+    -DCMAKE_C_FLAGS="-I$work/vk-hdr/include -I$xinc" > /dev/null
+cmake --build "$work/vortek-build"
+mkdir -p "$pack/vortek"
+aarch64-linux-gnu-strip -o "$pack/vortek/libvulkan_vortek.so" "$work/vortek-build/libvulkan_vortek.so"
+# library_path 는 이 json 자리를 기준으로 한다 (앱이 어디에 풀든 맞다)
+cat > "$pack/vortek/vortek_icd.json" <<'JSON'
+{
+    "file_format_version": "1.0.1",
+    "ICD": {
+        "library_path": "./libvulkan_vortek.so",
+        "library_arch": "64",
+        "api_version": "1.3.296"
+    }
+}
+JSON
+cp "$here/third_party/winlator/LICENSE" "$pack/vortek/LICENSE-LGPL-2.1"
+
+echo "== DXVK =="
+dxvk_ver="2.4.1"   # Winlator 가 Vortek 과 함께 기본으로 쓰는 판
+curl -fsSL -o "$work/dxvk.tar.gz" "https://github.com/doitsujin/dxvk/releases/download/v$dxvk_ver/dxvk-$dxvk_ver.tar.gz"
+tar -xzf "$work/dxvk.tar.gz" -C "$work"
+for dll in dxgi d3d11 d3d10core; do cp "$work/dxvk-$dxvk_ver/x64/$dll.dll" "$pack/"; done
+cp "$work/dxvk-$dxvk_ver/LICENSE" "$pack/LICENSE-DXVK" 2>/dev/null || true
+
 echo "== Wine: $WINE_URL =="
 curl -fsSL -o "$work/wine.tar.xz" "$WINE_URL"
 mkdir -p "$work/wine-unpack"
@@ -86,8 +139,11 @@ echo "== x86_64 라이브러리 =="
 # libfreetype6 은 harfbuzz 를 NEEDED 로 가진다. 빠지면 Wine 의 글꼴 초기화가 빈 함수 포인터를 불러 죽고
 # (Box64 "Ask to run at NULL"), 그 바람에 window station/데스크톱이 안 만들어져 wineboot 가 끝없이 돈다
 # (TB322FC 실기기에서 확인). 리눅스 PC에서는 시스템 라이브러리가 대신 쓰여 드러나지 않았다.
+# X11 (winex11 이 앱 X 서버에 붙는다): Box64 가 arm64 판을 못 찾으면 이 x86_64 판을 에뮬레이션으로 쓴다
 pkgs=(libc6 libgcc-s1 libstdc++6 zlib1g libbz2-1.0 libfreetype6 libpng16-16t64 libbrotli1 liblzma5
-      libharfbuzz0b libglib2.0-0t64 libgraphite2-3 libpcre2-8-0 libfontconfig1 libexpat1)
+      libharfbuzz0b libglib2.0-0t64 libgraphite2-3 libpcre2-8-0 libfontconfig1 libexpat1
+      libx11-6 libx11-xcb1 libxcb1 libxau6 libxdmcp6 libbsd0 libmd0 libxext6 libxrender1 libxrandr2 libxi6
+      libxfixes3 libxcursor1 libxinerama1 libxcomposite1 libxxf86vm1 libxkbcommon0)
 (cd "$work/debs" && apt-get download "${pkgs[@]}" || { sudo apt-get update -q && apt-get download "${pkgs[@]}"; })
 for d in "$work"/debs/*.deb; do dpkg-deb -x "$d" "$work/root"; done
 cp -a "$work"/root/usr/lib/x86_64-linux-gnu/*.so* "$pack/x86_64-libs/" 2>/dev/null || true
@@ -129,6 +185,15 @@ cat > "$pack/runtime.json" <<'JSON'
     "WINEDLLOVERRIDES": "winex11.drv=;winewayland.drv=;mscoree=;mshtml=;plugplay.exe=d;iexplore.exe=d;winemenubuilder.exe=d;winedevice.exe=d;svchost.exe=d",
     "HOME": "{root}/home",
     "TMPDIR": "{root}/home"
+  },
+  "screen": {
+    "env": {
+      "VK_ICD_FILENAMES": "{root}/vortek/vortek_icd.json",
+      "VORTEK_SERVER_PATH": "@pulse.vortek",
+      "DXVK_LOG_LEVEL": "none",
+      "DXVK_STATE_CACHE": "0",
+      "WINEDLLOVERRIDES": "dxgi,d3d11,d3d10core=n,b"
+    }
   },
   "pluginFolders": ["{root}/prefix/drive_c/Program Files/Common Files/VST3"],
   "requires": ["{root}/box64/box64", "{root}/wine/bin/wine"],

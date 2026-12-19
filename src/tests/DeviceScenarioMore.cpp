@@ -1,6 +1,9 @@
 // 실기기 시나리오 2 (Windows 플러그인: Wine + Box64)와 공통 도구.
 // 시나리오 3 (곡 하나 끝까지)은 DeviceScenarioSong.cpp.
 #include "DeviceScenario.h"
+#include "../bridge/WinScreen.h"
+#include <sys/stat.h>
+#include <unistd.h>
 #include "../bridge/RemoteEditor.h"
 #include <set>
 #include "../bridge/Bridge.h"
@@ -460,6 +463,7 @@ void DeviceScenario::buildWine()
             session_.setSolo (*t, false);
         if (session_.isPlaying())
             session_.togglePlay();
+        logMemory ("plug-in loaded, screen closed");
         snap ("x2-played");
     });
 
@@ -484,22 +488,25 @@ void DeviceScenario::buildWine()
         auto* view = remoteView();
         // 첫 그림은 빈 창일 수 있다 (플러그인이 화면을 다 그리기 전): 그려질 때까지
         return extraName_.isEmpty() || view == nullptr || view->errorText().isNotEmpty() || view->looksBlank()
-               || (view->framesReceived() > 0 && colourCount (view->snapshot()) > 20);
+               || ((view->framesReceived() > 0 || view->usesScreen()) && colourCount (screenImage()) > 20);
     });
     then (100, [this]
     {
         if (auto* view = remoteView())
         {
             log ("plug-in windows: " + view->windowsInfo());
-            log ("auto method colours: " + juce::String (colourCount (view->snapshot())));
-            if (colourCount (view->snapshot()) <= 20)
+            log ("plug-in screen path: " + juce::String (view->usesScreen() ? "app X server (winex11 + Vortek)" : "captured frames")
+                 + ", X server " + juce::String (winscreen::running() ? "on" : "off") + ", Vulkan " + juce::String (winscreen::hasVulkan() ? "yes" : "no")
+                 + ", X windows " + juce::String (winscreen::mappedWindows()));
+            log ("auto method colours: " + juce::String (colourCount (screenImage (true))));
+            if (! view->usesScreen() && colourCount (view->snapshot()) <= 20)
                 view->setMethod (2); // 다른 방법: WM_PRINTCLIENT
         }
     });
     waitUntil ("plug-in screen (print method)", 12 * 1000, [this]
     {
         auto* view = remoteView();
-        return extraName_.isEmpty() || view == nullptr || colourCount (view->snapshot()) > 20;
+        return extraName_.isEmpty() || view == nullptr || view->usesScreen() || colourCount (view->snapshot()) > 20;
     });
     then (100, [this]
     {
@@ -514,14 +521,15 @@ void DeviceScenario::buildWine()
         auto* view = remoteView();
         if (extraName_.isEmpty())
             return;
-        check (view != nullptr && view->framesReceived() > 0,
+        check (view != nullptr && (view->framesReceived() > 0 || view->usesScreen()),
                extraName_ + "'s screen shows in the app (" + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s"
                + (view != nullptr && view->errorText().isNotEmpty() ? ", " + view->errorText() : juce::String())
                + (view != nullptr ? ", " + view->editorArea().toString() : juce::String()) + ")");
-        if (view == nullptr || view->framesReceived() == 0)
+        if (view == nullptr || (view->framesReceived() == 0 && ! view->usesScreen()))
             return;
+        logMemory ("plug-in screen open");
         // 화면이 비지 않았는지 (모두 같은 색이 아님)
-        const auto img = view->snapshot();
+        const auto img = screenImage (true);
         const auto colours = colourCount (img);
         check (colours > 20, extraName_ + "'s screen is drawn, not blank (" + juce::String (colours) + " colours)");
         juce::PNGImageFormat png;
@@ -539,7 +547,7 @@ void DeviceScenario::buildWine()
         auto* view = remoteView();
         if (extraName_.isEmpty() || view == nullptr || ! before_.isValid())
             return;
-        const auto after = view->snapshot();
+        const auto after = screenImage (true);
         int diff = 0;
         if (after.getWidth() == before_.getWidth() && after.getHeight() == before_.getHeight())
             for (int y = 0; y < after.getHeight(); y += 4)
@@ -548,8 +556,66 @@ void DeviceScenario::buildWine()
         log (extraName_ + " screen after a tap: " + juce::String (view->framesReceived() - frames0_) + " updates, " + juce::String (diff) + " samples changed");
         check (view->framesReceived() > frames0_ || diff > 0, extraName_ + "'s screen answers a tap");
         snap ("x4-tapped");
+        if (view->usesScreen())
+        {
+            juce::PNGImageFormat png;
+            if (auto out = out_.getChildFile ("x4-screen-raw.png").createOutputStream())
+                png.writeImageToStream (after, *out);
+        }
         main_.pluginsArea().closeDetail (false);
     });
+    then (3000, [this] { if (extraName_.isNotEmpty()) logMemory ("plug-in screen closed"); });
+}
+
+juce::Image DeviceScenario::screenImage (bool fresh)
+{
+    auto* view = remoteView();
+    if (view == nullptr)
+        return {};
+    if (! view->usesScreen())
+        return view->snapshot();
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (fresh || ! screenCache_.isValid() || now - screenCacheAt_ > 1000.0)
+    {
+        screenCache_ = view->screenSnapshot();
+        screenCacheAt_ = now;
+    }
+    return screenCache_;
+}
+
+void DeviceScenario::logMemory (const juce::String& label)
+{
+   #if JUCE_LINUX || JUCE_ANDROID
+    // 같은 사용자(앱)의 프로세스마다 PSS (smaps_rollup, 없으면 RSS)
+    const auto uid = ::getuid();
+    juce::int64 total = 0;
+    juce::StringArray parts;
+    for (const auto& d : juce::File ("/proc").findChildFiles (juce::File::findDirectories, false))
+    {
+        if (! d.getFileName().containsOnly ("0123456789"))
+            continue;
+        struct stat st {};
+        if (::stat (d.getFullPathName().toRawUTF8(), &st) != 0 || st.st_uid != uid)
+            continue;
+        juce::int64 kb = 0;
+        for (const auto& line : juce::StringArray::fromLines (d.getChildFile ("smaps_rollup").loadFileAsString()))
+            if (line.startsWith ("Pss:"))
+                kb = line.fromFirstOccurrenceOf (":", false, false).trim().getLargeIntValue();
+        if (kb == 0)
+            for (const auto& line : juce::StringArray::fromLines (d.getChildFile ("status").loadFileAsString()))
+                if (line.startsWith ("VmRSS:"))
+                    kb = line.fromFirstOccurrenceOf (":", false, false).trim().getLargeIntValue();
+        if (kb <= 0)
+            continue;
+        auto name = d.getChildFile ("cmdline").loadFileAsString().replaceCharacter ('\0', ' ').trim();
+        name = name.fromLastOccurrenceOf ("/", false, false).substring (0, 40);
+        total += kb;
+        parts.add (name + " " + juce::String (kb / 1024) + " MB");
+    }
+    log ("memory (" + label + "): total " + juce::String (total / 1024) + " MB | " + parts.joinIntoString (" | "));
+   #else
+    juce::ignoreUnused (label);
+   #endif
 }
 
 int DeviceScenario::colourCount (const juce::Image& img)

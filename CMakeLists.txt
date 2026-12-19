@@ -95,6 +95,7 @@ target_sources(PocketDAW PRIVATE
     third_party/fat1/resampler-table.cc
     src/bridge/Bridge.cpp
     src/bridge/RuntimeSetup.cpp
+    src/bridge/WinScreen.cpp
     src/ui/ArrangeView.cpp
     src/ui/MainComponent.cpp
     src/ui/MixerView.cpp

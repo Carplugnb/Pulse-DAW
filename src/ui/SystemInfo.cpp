@@ -103,6 +103,34 @@ juce::int64 availableMemoryMB()
     }, (juce::int64) 0);
 }
 
+juce::int64 totalMemoryMB()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> juce::int64
+    {
+        auto m = env->GetStaticMethodID (cls, "totalMemoryMB", "(Landroid/content/Context;)J");
+        return m != nullptr ? (juce::int64) env->CallStaticLongMethod (cls, m, juce::getAppContext().get()) : 0;
+    }, (juce::int64) 0);
+}
+
+void watchMemory()
+{
+    call ([] (JNIEnv* env, jclass cls) -> int
+    {
+        if (auto m = env->GetStaticMethodID (cls, "watchMemory", "(Landroid/content/Context;)V"))
+            env->CallStaticVoidMethod (cls, m, juce::getAppContext().get());
+        return 0;
+    }, 0);
+}
+
+int takeMemoryTrimLevel()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> int
+    {
+        auto m = env->GetStaticMethodID (cls, "takeTrimLevel", "()I");
+        return m != nullptr ? (int) env->CallStaticIntMethod (cls, m) : 0;
+    }, 0);
+}
+
 juce::StringArray deviceAndChip()
 {
     const auto text = call ([] (JNIEnv* env, jclass cls) -> juce::String
@@ -125,6 +153,9 @@ void requestBatteryUnrestricted() {}
 void openAppSettings() {}
 int thermalStatus() { return -1; }
 juce::int64 availableMemoryMB() { return 0; }
+juce::int64 totalMemoryMB() { return (juce::int64) juce::SystemStats::getMemorySizeInMegabytes(); }
+void watchMemory() {}
+int takeMemoryTrimLevel() { return 0; }
 juce::StringArray deviceAndChip()
 {
     return { juce::SystemStats::getDeviceManufacturer(), juce::SystemStats::getDeviceDescription(), juce::SystemStats::getCpuModel() };

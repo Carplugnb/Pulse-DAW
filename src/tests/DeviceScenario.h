@@ -92,6 +92,12 @@ private:
     juce::Image before_;
     bridge::RemoteEditorView* remoteView();
     static int colourCount (const juce::Image&);
+    /** 플러그인 화면 그림: 앱 안 X 서버로 보이면 그 화면을, 아니면 받은 그림을. 1초에 한 번만 새로 읽는다. */
+    juce::Image screenImage (bool fresh = false);
+    juce::Image screenCache_;
+    double screenCacheAt_ = 0;
+    /** 앱과 자식 프로세스(Wine · Box64)의 메모리(PSS)를 적는다. */
+    void logMemory (const juce::String& label);
     std::function<void()> onFinished_;
     std::deque<Step> steps_;
     juce::uint32 stepStarted_ = 0;

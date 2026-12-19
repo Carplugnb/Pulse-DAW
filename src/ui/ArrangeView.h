@@ -170,6 +170,9 @@ class ArrangeView : public juce::Component,
                     private juce::ChangeListener
 {
 public:
+    /** 메모리가 모자랄 때: 파형 그림 캐시를 비운다 (보이면 다시 만든다). */
+    void releaseCaches() { thumbCache_.clear(); repaint(); }
+
     explicit ArrangeView (Session&);
     ~ArrangeView() override;
 

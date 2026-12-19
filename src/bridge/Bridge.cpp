@@ -1,5 +1,6 @@
 #include "Bridge.h"
 #include "RemoteEditor.h"
+#include "WinScreen.h"
 #include <mutex>
 #if ! JUCE_WINDOWS
  #include <unistd.h>
@@ -139,6 +140,37 @@ namespace
                 }
             if (! found)
                 env.add (juce::String ("WINEDLLOVERRIDES=") + lean);
+        }
+
+        // 플러그인 화면: 앱 안 X 서버를 켜고 Wine 이 거기에 창을 만들게 한다 (winex11 + DXVK → Vortek → 기기 Vulkan).
+        // 못 켜면 DISPLAY 가 없어 winex11 이 실패하고 Wine 은 null 드라이버로 넘어간다 (Graphics = "x11,null").
+        if (r.hasScreen)
+        {
+            juce::String why;
+            if (winscreen::start (why))
+            {
+                for (auto& e : env)
+                    if (e.startsWith ("WINEDLLOVERRIDES="))
+                        e = e.replace ("winex11.drv=;", "").replace ("winex11.drv=", "");
+                env.add ("DISPLAY=:" + juce::String (winscreen::displayNumber));
+                for (const auto& extra : r.screenEnv)
+                {
+                    const auto key = extra.upToFirstOccurrenceOf ("=", true, false);
+                    auto* existing = std::find_if (env.begin(), env.end(), [&] (const juce::String& e) { return e.startsWith (key); });
+                    if (key == "WINEDLLOVERRIDES=" && existing != env.end())
+                    {
+                        if (! winscreen::hasVulkan())
+                            continue; // Vulkan 이 없으면 DXVK 도 못 쓴다: Wine 기본(wined3d)으로 둔다
+                        *existing << (existing->endsWithChar ('=') ? "" : ";") << extra.fromFirstOccurrenceOf ("=", false, false);
+                    }
+                    else if (existing != env.end())
+                        *existing = extra;
+                    else
+                        env.add (extra);
+                }
+            }
+            else
+                DBG ("WinScreen: " << why);
         }
 
         if (const auto dbg = wineDebugFolder(); dbg != juce::File())
@@ -420,28 +452,30 @@ static void useNullGraphics (const Runtime& r, juce::String& log)
     // Box64 (안드로이드) 이거나, 런타임이 X11 · Wayland 드라이버를 꺼 둔 경우 (화면 없이 도는 PC 시험 런타임)
     const auto noDisplayDriver = std::any_of (r.env.begin(), r.env.end(), [] (const juce::String& e)
                                               { return e.startsWith ("WINEDLLOVERRIDES=") && e.contains ("winex11.drv=;"); });
-    if (! r.launcher.joinIntoString (" ").containsIgnoreCase ("box64") && ! noDisplayDriver)
+    if (! r.launcher.joinIntoString (" ").containsIgnoreCase ("box64") && ! noDisplayDriver && ! r.hasScreen)
         return;
-    const auto marker = r.winePrefix().getChildFile (".null-graphics");
+    // 화면이 있는 런타임: 앱 X 서버를 먼저 쓰고, 없으면 (DISPLAY 없음 → winex11 실패) null 로
+    const juce::String driver = r.hasScreen ? "x11,null" : "null";
+    const auto marker = r.winePrefix().getChildFile (r.hasScreen ? ".graphics-x11-null" : ".null-graphics");
     for (int attempt = 0; attempt < 2 && ! marker.existsAsFile(); ++attempt)
     {
         if (attempt > 0)
             juce::Thread::sleep (2000); // 막 끝난 wineboot 의 wineserver 가 내려가는 중이면 한 번 실패한다
         BridgeChild child;
-        if (! child.start (niced (r.programCommand ({ "reg", "add", "HKCU\\Software\\Wine\\Drivers", "/v", "Graphics", "/d", "null", "/f" }), r),
+        if (! child.start (niced (r.programCommand ({ "reg", "add", "HKCU\\Software\\Wine\\Drivers", "/v", "Graphics", "/d", driver, "/f" }), r),
                            BridgeChild::wantStdOut | BridgeChild::wantStdErr))
             return;
         if (! child.waitForProcessToFinish (180 * 1000))
         {
             child.kill();
-            log << "\nreg add Graphics=null timed out";
+            log << "\nreg add Graphics=" << driver << " timed out";
             return;
         }
         juce::StringArray lines;
         for (const auto& line : juce::StringArray::fromLines (child.readAllProcessOutput()))
             if (! line.contains ("Error initializing native") && line.trim().isNotEmpty())
                 lines.add (line);
-        log << "\nreg add Graphics=null exit " << (int) child.getExitCode() << ": " << lines.joinIntoString (" | ").getLastCharacters (600);
+        log << "\nreg add Graphics=" << driver << " exit " << (int) child.getExitCode() << ": " << lines.joinIntoString (" | ").getLastCharacters (600);
         if (child.getExitCode() == 0)
             marker.create();
     }
@@ -871,6 +905,14 @@ std::optional<Runtime> loadRuntimeManifest (const juce::File& json, juce::String
     if (auto* obj = v["env"].getDynamicObject())
         for (const auto& p : obj->getProperties())
             r.env.add (p.name.toString() + "=" + expand (p.value.toString()));
+
+    if (auto* screen = v["screen"].getDynamicObject())
+    {
+        r.hasScreen = true;
+        if (auto* obj = screen->getProperty ("env").getDynamicObject())
+            for (const auto& p : obj->getProperties())
+                r.screenEnv.add (p.name.toString() + "=" + expand (p.value.toString()));
+    }
 
     if (auto* arr = v["pluginFolders"].getArray())
         for (const auto& a : *arr)
