@@ -52,6 +52,22 @@ public:
     bool perform (Action) override;
     bool keyPressed (const juce::KeyPress&) override;
 
+    /** 빈 곳을 누르면 JUCE 는 그 칸 안의 첫 '포커스 받는' 부품에 포커스를 준다. 그게 글자 칸이면
+        화면 키보드가 저절로 올라온다 (홈을 손가락으로 밀기만 해도 '프로젝트 찾기' 가 잡히던 것).
+        글자 칸은 직접 눌렀을 때만 포커스를 받게: 빈 곳은 위로 올라가 이 화면이 포커스를 가져간다 (키보드가 내려간다). */
+    std::unique_ptr<juce::ComponentTraverser> createKeyboardFocusTraverser() override
+    {
+        struct NoAutoTextFocus : juce::KeyboardFocusTraverser
+        {
+            juce::Component* getDefaultComponent (juce::Component* parent) override
+            {
+                auto* c = juce::KeyboardFocusTraverser::getDefaultComponent (parent);
+                return dynamic_cast<juce::TextEditor*> (c) != nullptr ? nullptr : c;
+            }
+        };
+        return std::make_unique<NoAutoTextFocus>();
+    }
+
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
@@ -132,6 +148,27 @@ public:
     juce::Rectangle<int> handleArea() const;
 
 private:
+    /** 글자 칸에 포커스가 있을 때 다른 곳(포커스를 받지 않는 빈 곳 · 그림 · 목록)을 누르면 포커스를 이 화면으로
+        가져와 화면 키보드를 내린다. JUCE 는 누른 곳의 부모가 글자 칸을 품고 있으면 포커스를 그대로 둔다. */
+    struct DropTextFocus : juce::MouseListener
+    {
+        explicit DropTextFocus (MainComponent& m) : main (m) { juce::Desktop::getInstance().addGlobalMouseListener (this); }
+        ~DropTextFocus() override { juce::Desktop::getInstance().removeGlobalMouseListener (this); }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            auto* focused = juce::Component::getCurrentlyFocusedComponent();
+            auto* text = dynamic_cast<juce::TextEditor*> (focused);
+            auto* hit = e.eventComponent;
+            if (text == nullptr || hit == nullptr || hit == text || text->isParentOf (hit) || ! main.isParentOf (hit))
+                return;
+            if (dynamic_cast<juce::TextEditor*> (hit) != nullptr)
+                return;
+            main.grabKeyboardFocus();
+        }
+        MainComponent& main;
+    };
+    DropTextFocus dropTextFocus_ { *this };
+
     void selectionChanged() override { browser_.focusChanged(); }
     void editReplaced() override { repaint(); }
     void updateVisibility();

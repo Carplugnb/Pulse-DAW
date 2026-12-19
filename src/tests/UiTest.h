@@ -1709,6 +1709,36 @@ inline int runUiTest (const juce::File& outDir)
         if (check (home != nullptr && main->homeShown(), "the home screen opens"))
         {
             check (home->numTemplates() == 7, "home offers seven ways to start (empty, beat, band, recording, demo, VitaRM canon, from a file)");
+            // 빈 곳(틀 칸 사이)을 눌러도 '프로젝트 찾기' 가 포커스를 받지 않는다 (받으면 화면 키보드가 올라온다)
+            const auto putOnScreen = main->getPeer() == nullptr; // 진짜 창 입력 경로(피어)로 누르려고 잠깐 화면에 올린다
+            if (putOnScreen)
+            {
+                main->setTopLeftPosition (0, 0);
+                main->addToDesktop (0);
+                pump (300);
+            }
+            if (auto* peer = main->getPeer(); peer != nullptr && home->templateTile (0) != nullptr && home->templateTile (1) != nullptr)
+            {
+                const auto a = home->templateTile (0)->getScreenBounds(), b = home->templateTile (1)->getScreenBounds();
+                const auto gap = peer->globalToLocal (juce::Point<float> ((float) (a.getRight() + b.getX()) * 0.5f, (float) a.getCentreY()));
+                const auto press = [&] (juce::Point<float> at)
+                {
+                    peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys::leftButtonModifier, 1.0f,
+                                            juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+                    pump (20);
+                    peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys(), 1.0f,
+                                            juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+                    pump (30);
+                };
+                press (gap);
+                check (! home->searchBox().hasKeyboardFocus (true), "tapping an empty spot on home does not focus the search box (no surprise keyboard)");
+                press (peer->globalToLocal (home->searchBox().getScreenBounds().getCentre().toFloat()));
+                check (home->searchBox().hasKeyboardFocus (true), "tapping the search box itself still focuses it");
+                press (gap);
+                check (! home->searchBox().hasKeyboardFocus (true), "tapping an empty spot takes focus off the search box again (keyboard goes away)");
+            }
+            if (putOnScreen)
+                main->removeFromDesktop();
             check (home->numCards() == session.listProjects().size() && home->numCards() > 0, "home lists every project");
             check (! main->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)), "work shortcuts (space = play) do nothing on the home screen");
             check (home->continueCard().getWidth() > 600 && home->continueCard().getHeight() >= 100, "the continue card is wide on a tablet");
