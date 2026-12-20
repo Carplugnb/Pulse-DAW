@@ -816,6 +816,7 @@ void MainComponent::timerCallback()
     {
         if (const auto level = pd::systeminfo::takeMemoryTrimLevel(); level > 0)
             releaseMemory (level);
+        watchDropouts();
         // 다른 앱에서 'Pulse로 열기' · '공유' 로 넘어온 플러그인 파일 (설치 프로그램 · .vst3 · .zip · 라이선스)
         if (const auto shared = pd::systeminfo::takeSharedFiles(); ! shared.isEmpty())
             showPluginImport (shared);
@@ -936,6 +937,37 @@ void MainComponent::renderProbeTick()
              + juce::String (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->scale, 2)
              + " | gpu gap avg/max " + line (0) + " | sw gap avg/max " + line (1) + " (ms, 30Hz tick = 33)");
    #endif
+}
+
+void MainComponent::watchDropouts()
+{
+    // 재생 중 소리 끊김(xrun)이 계속 생기면 한 번 알린다. 미러링 앱(scrcpy 등)이 소리를 가져가거나
+    // 화면 녹화가 켜져 있으면 오디오가 빠른 길을 못 써 매 블록이 끊긴다 (태블릿 시험에서 초당 47번).
+    auto* d = session_.engine().getDeviceManager().deviceManager.getCurrentAudioDevice();
+    if (d == nullptr)
+        return;
+    const auto xruns = d->getXRunCount();
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (xruns < 0)
+        return;
+    if (lastXruns_ < 0 || ! session_.isPlaying())
+    {
+        lastXruns_ = xruns;
+        dropoutSeconds_ = 0;
+        return;
+    }
+    const auto fresh = xruns - lastXruns_;
+    lastXruns_ = xruns;
+    if (fresh > 0)
+        perf::Log::get().note ("xruns +" + juce::String (fresh) + " while playing");
+    dropoutSeconds_ = fresh >= 2 ? dropoutSeconds_ + 1 : juce::jmax (0, dropoutSeconds_ - 1);
+    if (dropoutSeconds_ >= 3 && now - lastDropoutNotice_ > 120000.0)
+    {
+        lastDropoutNotice_ = now;
+        dropoutSeconds_ = 0;
+        snackbar_.show (ui::u8 ("소리가 끊기고 있어요 · 화면 미러링 · 녹화 앱을 끄거나 버퍼를 늘려 보세요"), ui::u8 ("오디오"),
+                        [safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->showAudioSettings(); });
+    }
 }
 
 void MainComponent::showPluginImport (const juce::StringArray& sharedFiles)

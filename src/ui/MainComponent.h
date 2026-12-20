@@ -169,6 +169,11 @@ private:
     };
     DropTextFocus dropTextFocus_ { *this };
 
+    /** 재생 중 소리 끊김이 몇 초 이어지면 알린다 (1초마다). */
+    void watchDropouts();
+    int lastXruns_ = -1, dropoutSeconds_ = 0;
+    double lastDropoutNotice_ = -1.0e9;
+
     void selectionChanged() override { browser_.focusChanged(); }
     void editReplaced() override { repaint(); }
     void updateVisibility();
