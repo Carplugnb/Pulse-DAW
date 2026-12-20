@@ -119,6 +119,7 @@ struct ProjectRenamePage : public juce::Component, public ui::SheetContent
     }
     juce::String text() const { return editor.getText(); }
     int preferredHeight (int) override { return theme::size::control + theme::space::xxl * 2; }
+    int preferredWidth() override { return 440; } // 입력칸 하나: 큰 창 대신 이름 길이에 맞는 작은 창
     void resized() override { editor.setBounds (getLocalBounds().reduced (theme::space::l, theme::space::xl).withHeight (theme::size::control)); }
     void visibilityChanged() override { if (isShowing()) editor.grabKeyboardFocus(); }
     juce::TextEditor editor;

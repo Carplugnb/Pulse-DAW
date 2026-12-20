@@ -499,6 +499,7 @@ public:
         show (text);
         actionLabel_ = actionLabel;
         action_ = std::move (action);
+        place(); // 동작 단추 몫까지 넣어 너비를 다시
         startTimer (6000);
         repaint();
     }
@@ -535,7 +536,11 @@ public:
         }
         if (auto* p = getParentComponent())
         {
-            const auto w = juce::jmin (560, p->getWidth() - 32);
+            // 글자 + 동작 단추만큼만 (짧은 알림이 화면 가운데 넓은 띠로 뜨지 않게). 길면 두 줄로 560 까지
+            const auto most = juce::jmin (560, p->getWidth() - 32);
+            const auto textW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label), text_));
+            const auto actionW = actionLabel_.isEmpty() ? 0 : actionWidth() + 8;
+            const auto w = juce::jlimit (juce::jmin (200, most), most, textW + 32 + actionW + 8);
             // 아래에서 올라온 시트 · 메뉴가 떠 있으면 그 위를 덮지 않게 화면 위쪽에
             bool overlayOpen = false;
             for (auto* c : p->getChildren())
@@ -585,8 +590,9 @@ private:
     juce::Rectangle<int> actionArea() const
     {
         // 손가락이 닿게 높이 전체 · 폭 넉넉히
-        return actionLabel_.isEmpty() ? juce::Rectangle<int>() : getLocalBounds().removeFromRight (juce::jmax (96, (int) actionLabel_.length() * 14 + 32));
+        return actionLabel_.isEmpty() ? juce::Rectangle<int>() : getLocalBounds().removeFromRight (actionWidth());
     }
+    int actionWidth() const { return juce::jmax (96, (int) actionLabel_.length() * 14 + 32); }
     void timerCallback() override { stopTimer(); setVisible (false); }
     juce::String text_, actionLabel_;
     std::function<void()> action_;

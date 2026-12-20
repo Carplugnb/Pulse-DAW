@@ -1701,6 +1701,44 @@ inline int runUiTest (const juce::File& outDir)
     }
 
     //==========================================================================
+    // 알림 · 알림창은 글자에 맞는 크기로 (짧은 알림이 화면 가운데 넓은 띠로 뜨지 않게)
+    {
+        main->setSize (1105, 692); // TB322 가로
+        pump (80);
+        auto& bar = main->snackbar();
+        bar.show (ui::u8 ("Serum 2 준비됐어요"));
+        pump (50);
+        const auto shortW = bar.getWidth();
+        bar.show (ui::u8 ("PDTestSynth 트랙을 지웠어요"), ui::u8 ("되돌리기"), [] {});
+        pump (50);
+        const auto actionW = bar.getWidth();
+        snapshot ("63-snackbar-fits-text");
+        bar.show (ui::u8 ("이 소리는 약 128 BPM 이에요. 곡 빠르기를 맞출까요? 아니면 이 소리의 빠르기를 곡에 맞춰 늘이거나 줄일 수 있어요."));
+        pump (50);
+        const auto longW = bar.getWidth();
+        check (shortW < 320 && actionW > shortW && actionW < 480 && longW >= 520,
+               "a notice is only as wide as its text (" + juce::String (shortW) + " / " + juce::String (actionW) + " with undo / " + juce::String (longW) + " long)");
+        bar.setVisible (false);
+
+        // JUCE 알림창 (기기 안내 · 삭제 확인) 을 그대로 그려 본다
+        const auto drawAlert = [&] (const juce::String& title, const juce::String& message, juce::StringArray buttons, const juce::String& name)
+        {
+            juce::AlertWindow w (title, message, juce::MessageBoxIconType::NoIcon);
+            for (int i = 0; i < buttons.size(); ++i)
+                w.addButton (buttons[i], i);
+            const auto img = w.createComponentSnapshot (w.getLocalBounds(), true, 1.0f);
+            juce::FileOutputStream out (outDir.getChildFile (name + ".png"));
+            out.setPosition (0);
+            out.truncate();
+            juce::PNGImageFormat().writeImageToStream (img, out);
+            return w.getWidth();
+        };
+        const auto smallW = drawAlert (ui::u8 ("프로젝트 삭제"), ui::u8 ("Demo 을(를) 지울까요? 되돌릴 수 없어요."), { ui::u8 ("삭제"), ui::u8 ("취소") }, "64-alert-delete");
+        drawAlert (ui::u8 ("기기 안내"), ui::u8 ("이 기기는 보통 기기예요. 이렇게 맞췄어요:\n\n• 버퍼를 조금 늘렸어요\n• 무거운 이펙트는 미리 렌더해요"), { "OK" }, "65-alert-device");
+        check (smallW <= 460, "a short confirm alert stays small (" + juce::String (smallW) + " px)");
+    }
+
+    //==========================================================================
     // 다른 앱에서 'Pulse로 열기' 로 넘어온 파일은 '플러그인 추가' 창이 저절로 열려 바로 받는다
     {
         main->showOverlay (nullptr);
