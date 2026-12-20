@@ -316,9 +316,13 @@ public:
         juce::Array<juce::File> installers;
         for (auto& url : urls)
         {
-            auto local = url.isLocalFile() ? url.getLocalFile() : juce::File();
-            juce::TemporaryFile temp;
-            if (local == juce::File())
+            // content:// 는 실제 경로로 풀려도 (다운로드 폴더 등) 앱이 그 경로를 직접 못 읽을 수 있어 늘 스트림으로 복사한다
+            const auto direct = url.getScheme() == "file";
+            auto local = direct ? url.getLocalFile() : juce::File();
+            if (local.existsAsFile() && ! juce::FileInputStream (local).openedOk())
+                local = juce::File();
+            const auto copied = local == juce::File();
+            if (copied)
             {
                 const auto name = displayName (url);
                 local = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (name);
@@ -329,13 +333,19 @@ public:
                     if (out.openedOk())
                         out.writeFromInputStream (*in, -1);
                 }
+                if (! local.existsAsFile() || local.getSize() == 0)
+                {
+                    local.deleteFile();
+                    messages.add (name + juce::String::fromUTF8 (": 파일을 읽지 못했어요 · 파일 앱에서 그 파일을 'Pulse' 로 다시 열거나 '파일 고르기' 로 골라 주세요"));
+                    continue;
+                }
             }
             const auto r = plugin_import::importLocal (local);
             messages.add (r.message);
             for (const auto& f : r.installers)
             {
                 // 뒤에서 돌리는 동안 지워지지 않게 따로 둔다
-                if (f == local && ! url.isLocalFile())
+                if (f == local && copied)
                 {
                     const auto keep = folders::cache().getChildFile ("setup").getChildFile (f.getFileName());
                     keep.getParentDirectory().createDirectory();
@@ -345,7 +355,7 @@ public:
                 else
                     installers.add (f);
             }
-            if (! url.isLocalFile())
+            if (copied)
                 local.deleteFile();
         }
         status_.setText (messages.joinIntoString ("\n"), juce::dontSendNotification);
