@@ -31,11 +31,9 @@ public:
         updateProgramText();
         startTimerHz (2);
 
+        native_.onClick = [this] { if (onOpenNativeEditor) onOpenNativeEditor (pluginId_); };
         if (hasNativeEditor (p) || hasPulseScreen (p))
-        {
             addAndMakeVisible (native_);
-            native_.onClick = [this] { if (onOpenNativeEditor) onOpenNativeEditor (pluginId_); };
-        }
 
         // 간단히 보기와 같은 한국어 이름을 쓴다 (밝기 · 울림 …)
         const auto smart = smartParameters (p, 32);
@@ -189,7 +187,18 @@ private:
         }
     }
 
-    void timerCallback() override { updateProgramText(); }
+    void timerCallback() override
+    {
+        updateProgramText();
+        // Wine 너머 플러그인(Serum 등)은 앱을 켜고 몇 초 뒤에야 떠서, 타일을 만들 때는 자체 화면이 있는지 모른다:
+        // 뜨고 나면 '화면' 단추를 붙인다 (전에는 다시 고를 때까지 안 보여 타일을 눌러도 파라미터만 나왔다)
+        if (! native_.isVisible())
+            if (auto* p = plugin(); p != nullptr && hasNativeEditor (*p))
+            {
+                addAndMakeVisible (native_);
+                resized();
+            }
+    }
 
     void showProgramMenu()
     {
@@ -561,7 +570,21 @@ public:
         auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId));
         auto* p = t != nullptr ? findPlugin (*t, pluginId) : nullptr;
         const auto instrument = p != nullptr && session_.instrumentOf (*t) == p;
+        // Windows 플러그인(Serum 등)은 자기 화면이 곧 그 플러그인이다: 자체 화면으로 연다 (아직 뜨는 중이면 뜨는 대로 바꾼다)
+        if (p != nullptr && isWindowsPlugin (*p))
+        {
+            openView (trackId, pluginId, hasNativeEditor (*p) ? PluginDetailView::View::native : PluginDetailView::View::params);
+            if (detail_ != nullptr && ! hasNativeEditor (*p))
+                detail_->switchToScreenWhenReady();
+            return;
+        }
         openView (trackId, pluginId, instrument ? PluginDetailView::View::quick : PluginDetailView::View::params);
+    }
+
+    static bool isWindowsPlugin (te::Plugin& p)
+    {
+        auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
+        return ext != nullptr && ext->desc.pluginFormatName == bridge::formatName;
     }
 
     void openView (te::EditItemID trackId, te::EditItemID pluginId, PluginDetailView::View view)

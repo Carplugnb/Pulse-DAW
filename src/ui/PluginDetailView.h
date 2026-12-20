@@ -141,6 +141,8 @@ public:
             usesGL_ = true;
         return usesGL_ || juce::Time::getMillisecondCounter() - createdAt_ < 800;
     }
+    /** 아직 뜨는 중인 Windows 플러그인: 자체 화면이 생기면 그 화면으로 바꾼다. */
+    void switchToScreenWhenReady() { screenWhenReady_ = true; }
     GenericParameterView* parameterView() { return view_ == View::params ? static_cast<GenericParameterView*> (body_.get()) : nullptr; }
     juce::Button& programButton() { return program_; }
     juce::Button& maximizeButton() { return maximize_; }
@@ -285,6 +287,13 @@ private:
 
     void timerCallback() override
     {
+        // 열 때는 플러그인이 아직 뜨는 중이라 '화면' 칸이 없었다: 생기면 다시 만든다 (원하면 바로 그 화면으로)
+        if (! canShowNative_ && onSwitchView != nullptr && hasNativeEditor (*plugin_))
+        {
+            canShowNative_ = true;
+            onSwitchView (screenWhenReady_ ? View::native : view_);
+            return;
+        }
         updateProgram();
         if (sidechain_.isVisible())
             refreshSidechain(); // 되돌리기 등으로 바뀌었을 수 있다
@@ -302,6 +311,7 @@ private:
     juce::String name_;
     bool native_ = false, canShowNative_ = false, usesGL_ = false, isInstrument_ = false, pulseScreen_ = false;
     View view_ = View::params;
+    bool screenWhenReady_ = false;
     juce::Array<View> views_;
     std::unique_ptr<ui::Segmented> mode_;
     std::unique_ptr<AuditionBar> audition_;

@@ -1616,6 +1616,15 @@ inline int runUiTest (const juce::File& outDir)
                         tile->nativeButton().onClick();
                         pump (200);
                         check (main->overlay() == nullptr, "bridged plug-in window opens outside PocketDAW (no overlay)");
+                        // 타일 '편집' (이름 톡) 도 Windows 플러그인은 파라미터가 아니라 자기 화면으로 연다 (Serum 처럼)
+                        if (tile->onOpenEditor != nullptr)
+                        {
+                            plugins.closeDetail (false);
+                            tile->onOpenEditor (session.instrumentOf (*t)->itemID);
+                            pump (200);
+                            check (plugins.detail() == nullptr || plugins.detail()->view() == PluginDetailView::View::native,
+                                   "tapping a Windows plug-in opens its own screen, not the parameter list");
+                        }
                     }
                     if (t != nullptr)
                         session.deleteTrack (*t);
