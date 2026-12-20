@@ -1,4 +1,5 @@
 #pragma once
+#include "UrlStream.h"
 #include "../engine/PerfLog.h"
 #include "../bridge/RuntimeSetup.h"
 #include "SampleBrowser.h"
@@ -727,7 +728,7 @@ private:
                                    juce::Thread::launch ([url, name, safe = juce::Component::SafePointer<BrowserPanel> (this)]
                                    {
                                        juce::String error, id;
-                                       if (auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)))
+                                       if (auto in = ui::openUrlStream (url))
                                        {
                                            // zip은 앞뒤로 읽어야 해서 임시 파일에 먼저 받는다 (content:// 도 됨)
                                            const auto temp = juce::File::createTempFile (".zip");

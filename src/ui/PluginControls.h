@@ -1,5 +1,6 @@
 #pragma once
 
+#include "UrlStream.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_opengl/juce_opengl.h>
 #include "../engine/PluginCatalog.h"
@@ -297,7 +298,7 @@ namespace preset_ui
             if (url.isEmpty())
                 return;
             const auto name = nameOf (url);
-            auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
+            auto in = ui::openUrlStream (url);
             juce::String error;
             if (in != nullptr && name.endsWithIgnoreCase (".zip"))
             {

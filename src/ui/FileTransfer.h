@@ -1,5 +1,6 @@
 #pragma once
 
+#include "UrlStream.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/Session.h"
 
@@ -22,7 +23,7 @@ public:
     {
         open (u8 ("MIDI 파일 가져오기"), "*.mid;*.midi;*.smf", [this, atBeat, done] (const juce::URL& url, const juce::String& name)
         {
-            auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
+            auto in = ui::openUrlStream (url);
             const auto n = in != nullptr ? session_.importMidi (*in, name, atBeat) : 0;
             done (n > 0, n > 0 ? u8 ("MIDI 트랙 ") + juce::String (n) + u8 ("개를 가져왔어요.") : u8 ("MIDI 파일을 읽지 못했어요."));
         });
@@ -32,7 +33,7 @@ public:
     {
         open (u8 ("LMMS 프로젝트 가져오기"), "*.mmp;*.mmpz", [this, done] (const juce::URL& url, const juce::String& name)
         {
-            auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
+            auto in = ui::openUrlStream (url);
             juce::String report;
             const auto n = in != nullptr ? session_.importLmms (*in, name, report) : 0;
             done (n > 0, n > 0 ? report : (report.isNotEmpty() ? report : u8 ("LMMS 프로젝트를 읽지 못했어요.")));
@@ -43,7 +44,7 @@ public:
     {
         open (u8 ("오디오 파일 가져오기"), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3", [this, atBeat, done] (const juce::URL& url, const juce::String& name)
         {
-            auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
+            auto in = ui::openUrlStream (url);
             auto* clip = in != nullptr ? session_.importAudio (*in, name, atBeat) : nullptr;
             done (clip != nullptr, clip != nullptr ? u8 ("오디오를 가져왔어요.")
                                                    : (session_.lastImportError().isNotEmpty() ? session_.lastImportError() : u8 ("파일을 열지 못했어요.")));

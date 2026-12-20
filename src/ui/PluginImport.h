@@ -5,6 +5,7 @@
 #include "../bridge/Installer.h"
 #include "../bridge/RuntimeSetup.h"
 #include "Components.h"
+#include "UrlStream.h"
 
 namespace pd
 {
@@ -284,9 +285,12 @@ public:
             return;
         }
        #endif
+        installingMessages_ = messagesSoFar;
+        installStartMs_ = juce::Time::getMillisecondCounterHiRes();
         messagesSoFar.add (juce::String::fromUTF8 ("설치하는 중… (창 없이, 몇 분 걸릴 수 있어요)"));
         status_.setText (messagesSoFar.joinIntoString ("\n"), juce::dontSendNotification);
         messagesSoFar.removeRange (messagesSoFar.size() - 1, 1);
+        startTimer (1000); // 지난 시간을 보여 준다 (멈춘 것처럼 보이지 않게)
         installThread_ = std::make_unique<InstallThread> (std::move (files),
             [safe = juce::Component::SafePointer<PluginImportPage> (this), messagesSoFar] (juce::StringArray results) mutable
             {
@@ -326,7 +330,7 @@ public:
             {
                 const auto name = displayName (url);
                 local = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (name);
-                if (auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)))
+                if (auto in = ui::openUrlStream (url))
                 {
                     local.deleteFile();
                     juce::FileOutputStream out (local);
@@ -482,6 +486,12 @@ private:
                     break;
                 const auto r = plugin_import::runInstaller (f, [this] { return threadShouldExit(); });
                 results.add (r.message);
+               #if JUCE_ANDROID
+                // 시험 · 문의용 기록 (앱의 바깥 파일 폴더: adb 로 가져갈 수 있다)
+                if (const juce::File ext ("/storage/emulated/0/Android/data/com.pocketdaw.app/files"); ext.isDirectory())
+                    ext.getChildFile ("installer-" + juce::Time::getCurrentTime().formatted ("%H%M%S") + ".txt")
+                        .replaceWithText (r.message + "\n" + r.log.joinIntoString ("\n"));
+               #endif
                 if (! r.ok)
                     for (const auto& line : r.log)
                         DBG (line);
@@ -499,7 +509,16 @@ private:
     {
         if (waitingFiles_.isEmpty())
         {
-            stopTimer();
+            if (! isInstalling())
+            {
+                stopTimer();
+                return;
+            }
+            const auto secs = (int) ((juce::Time::getMillisecondCounterHiRes() - installStartMs_) / 1000.0);
+            auto lines = installingMessages_;
+            lines.add (juce::String::fromUTF8 ("설치하는 중… (창 없이, 몇 분 걸릴 수 있어요) · ") + juce::String (secs / 60) + ":"
+                       + juce::String (secs % 60).paddedLeft ('0', 2) + juce::String::fromUTF8 (" 지남"));
+            status_.setText (lines.joinIntoString ("\n"), juce::dontSendNotification);
             return;
         }
         const auto st = bridge::setup::status();
@@ -520,7 +539,8 @@ private:
     }
 
     juce::Array<juce::File> waitingFiles_;
-    juce::StringArray waitingMessages_;
+    juce::StringArray waitingMessages_, installingMessages_;
+    double installStartMs_ = 0.0;
     juce::Label info_, status_;
     std::unique_ptr<InstallThread> installThread_;
     juce::TextButton pick_ { juce::String::fromUTF8 ("파일 고르기 (.vst3 · .dll · .zip · .exe · .msi)") }, pickFolder_ { juce::String::fromUTF8 ("VST3 폴더 고르기") };
