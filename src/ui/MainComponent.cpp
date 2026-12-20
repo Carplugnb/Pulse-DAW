@@ -498,7 +498,8 @@ MainComponent::MainComponent (Session& s)
     updateTouchDiagnostics();
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateRenderer(); });
 
-    snackbar_.avoidBelow = [this] { const auto h = handleArea(); return h.isEmpty() ? 0 : h.getY(); };
+    // 아래 영역 위로 비켜 뜬다. 첫 화면은 아래 영역을 덮으므로 비킬 것이 없다 (홈 가운데에 알림이 뜨던 것)
+    snackbar_.avoidBelow = [this] { const auto h = handleArea(); return homeShown() || h.isEmpty() ? 0 : h.getY(); };
 
     // 브리지 플러그인(Wine · Box64 · PC)은 뒤에서 띄운다: 다 뜨거나 실패하면 알린다
     bridge::BridgeFormat::onLoaded = [this] (const juce::String& name, const juce::String& error)

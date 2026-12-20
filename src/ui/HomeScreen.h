@@ -225,6 +225,7 @@ public:
         search_.setFont (theme::font (theme::type::body));
         search_.setIndents (theme::space::m, (theme::size::control - 18) / 2);
         search_.onTextChange = [this] { rebuild(); };
+        search_.onFocus = [this] (bool f) { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<HomeScreen> (this), f] { if (safe != nullptr) safe->searchFocusChanged (f); }); };
         body_.addAndMakeVisible (search_);
         sort_.onChange = [this] (int) { rebuild(); };
         body_.addAndMakeVisible (sort_);
@@ -340,8 +341,30 @@ private:
         empty_.setBounds (pad, y, inner, size::row);
         y += cards_.isEmpty() ? size::row : ((cards_.size() + cardCols - 1) / cardCols) * (cardH + space::m);
 
-        body_.setSize (width, juce::jmax (view_.getHeight(), y + space::xl));
+        // 찾기 칸을 누른 동안은 아래에 화면 키보드만큼 자리를 둬 칸을 키보드 위로 올릴 수 있게
+        const auto keyboardRoom = searchFocused_ ? view_.getHeight() : 0;
+        body_.setSize (width, juce::jmax (view_.getHeight(), y + space::xl + keyboardRoom));
     }
+
+public:
+    /** 화면 키보드가 있는 기기: 찾기 칸을 누르면 칸을 화면 위쪽으로 올린다 (키보드가 아래 반을 덮어 칸이 가려졌다). */
+    bool liftSearchForKeyboard =
+       #if JUCE_ANDROID || JUCE_IOS
+        true;
+       #else
+        false;
+       #endif
+
+    void searchFocusChanged (bool focused)
+    {
+        if (! liftSearchForKeyboard || focused == searchFocused_)
+            return;
+        searchFocused_ = focused;
+        layoutBody();
+        if (focused)
+            view_.setViewPosition (0, juce::jmax (0, allLabel_.getY() - theme::space::s));
+    }
+private:
 
     void rebuild()
     {
@@ -560,7 +583,14 @@ private:
     ContinueCard continue_;
     juce::Label newLabel_, allLabel_, empty_;
     juce::OwnedArray<TemplateTile> tiles_;
-    juce::TextEditor search_;
+    struct SearchBox : juce::TextEditor
+    {
+        std::function<void (bool)> onFocus;
+        void focusGained (FocusChangeType t) override { juce::TextEditor::focusGained (t); if (onFocus) onFocus (true); }
+        void focusLost (FocusChangeType t) override { juce::TextEditor::focusLost (t); if (onFocus) onFocus (false); }
+    };
+    SearchBox search_;
+    bool searchFocused_ = false;
     ui::Segmented sort_ { juce::StringArray { juce::String::fromUTF8 ("최근"), juce::String::fromUTF8 ("이름") } };
     juce::Array<juce::File> files_;
     std::vector<Session::ProjectInfo> infos_;

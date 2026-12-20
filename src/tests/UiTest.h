@@ -1732,10 +1732,22 @@ inline int runUiTest (const juce::File& outDir)
                 };
                 press (gap);
                 check (! home->searchBox().hasKeyboardFocus (true), "tapping an empty spot on home does not focus the search box (no surprise keyboard)");
+                home->liftSearchForKeyboard = true; // 화면 키보드가 있는 기기처럼
                 press (peer->globalToLocal (home->searchBox().getScreenBounds().getCentre().toFloat()));
                 check (home->searchBox().hasKeyboardFocus (true), "tapping the search box itself still focuses it");
-                press (gap);
+                pump (100);
+                {
+                    const auto view = home->viewport().getScreenBounds();
+                    const auto box = home->searchBox().getScreenBounds();
+                    check (box.getY() >= view.getY() && box.getBottom() <= view.getY() + view.getHeight() * 2 / 5,
+                           "the focused search box moves up above where the on-screen keyboard opens (" + juce::String (box.getY() - view.getY()) + " of " + juce::String (view.getHeight()) + " px)");
+                    snapshot ("07f-home-search-lifted");
+                }
+                press (peer->globalToLocal (home->viewport().getScreenBounds().getCentre().toFloat().withY ((float) home->viewport().getScreenY() + 8.0f)));
                 check (! home->searchBox().hasKeyboardFocus (true), "tapping an empty spot takes focus off the search box again (keyboard goes away)");
+                pump (100);
+                home->liftSearchForKeyboard = false;
+                home->viewport().setViewPosition (0, 0);
             }
             if (putOnScreen)
                 main->removeFromDesktop();
