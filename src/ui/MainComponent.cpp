@@ -816,6 +816,9 @@ void MainComponent::timerCallback()
     {
         if (const auto level = pd::systeminfo::takeMemoryTrimLevel(); level > 0)
             releaseMemory (level);
+        // 다른 앱에서 'Pulse로 열기' · '공유' 로 넘어온 플러그인 파일 (설치 프로그램 · .vst3 · .zip · 라이선스)
+        if (const auto shared = pd::systeminfo::takeSharedFiles(); ! shared.isEmpty())
+            showPluginImport (shared);
         {
             PD_PERF ("timer.settings");
             inputMode_.setEnabled (settings::adaptToInput());
@@ -935,11 +938,20 @@ void MainComponent::renderProbeTick()
    #endif
 }
 
-void MainComponent::showPluginImport()
+void MainComponent::showPluginImport (const juce::StringArray& sharedFiles)
 {
     auto page = std::make_unique<PluginImportPage>();
     page->onImported = [this] { browser_.rescanAfterImport(); };
+    auto* raw = page.get();
     showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("플러그인 추가"), std::move (page)));
+    // 다른 앱(다운로드 · 파일 앱)에서 'Pulse로 열기' 로 넘어온 파일은 고르기 없이 바로 받는다
+    if (! sharedFiles.isEmpty())
+    {
+        juce::Array<juce::URL> urls;
+        for (const auto& s : sharedFiles)
+            urls.add (s.startsWith ("/") ? juce::URL (juce::File (s)) : juce::URL (s));
+        raw->importUrls (urls);
+    }
 }
 
 void MainComponent::showPcBridge()

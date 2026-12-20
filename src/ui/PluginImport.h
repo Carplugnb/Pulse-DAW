@@ -3,6 +3,7 @@
 #include "../bridge/Bridge.h"
 #include "../bridge/BinaryArch.h"
 #include "../bridge/Installer.h"
+#include "../bridge/RuntimeSetup.h"
 #include "Components.h"
 
 namespace pd
@@ -204,16 +205,15 @@ namespace plugin_import
 } // namespace plugin_import
 
 /** 플러그인 추가 페이지 (시트 안): 파일 고르기 → 앱 안으로 복사 → 바로 검사. 받아 둔 것 목록과 지우기. */
-class PluginImportPage : public juce::Component, public ui::SheetContent
+class PluginImportPage : public juce::Component, public ui::SheetContent, private juce::Timer
 {
 public:
     PluginImportPage()
     {
         info_.setText (juce::String::fromUTF8 (
-                           "Windows 플러그인을 앱 안으로 받아요: .vst3 · VST2 .dll · .zip, 그리고 설치 프로그램(.exe · .msi). "
-                           "설치 프로그램은 풀 수 있으면 풀고, 아니면 Wine 런타임 안에서 창 없이 설치한 뒤 새로 생긴 플러그인을 찾아요. "
-                           "받은 뒤 브라우저가 검사해요. 계정 로그인이 필요한 설치 프로그램은 안 될 수 있어요. "
-                           "라이선스 파일 같은 그 밖의 파일은 Windows 다운로드 폴더에 넣어요 (플러그인 화면에서 고를 때 Downloads)."),
+                           "1. 설치 파일(.exe · .msi)이나 .vst3 · .zip 을 고르세요. 브라우저 다운로드나 파일 앱에서 그 파일을 눌러 'Pulse' 로 열어도 돼요.\n"
+                           "2. Pulse 가 창 없이 설치하고 플러그인을 찾아요. Windows 런타임이 없으면 먼저 받아요.\n"
+                           "3. 브라우저 '악기' 에서 골라 트랙에 넣으면 끝. 라이선스 파일도 같은 방법으로 넣으면 플러그인이 찾을 수 있어요 (Downloads)."),
                        juce::dontSendNotification);
         info_.setFont (theme::font (theme::type::label));
         info_.setColour (juce::Label::textColourId, theme::textDim);
@@ -233,6 +233,7 @@ public:
         status_.setColour (juce::Label::textColourId, theme::text);
         addAndMakeVisible (status_);
 
+        model_.owner = this; // 목록이 줄 수를 묻기 전에
         list_.setModel (&model_);
         list_.setRowHeight (theme::size::row);
         list_.setColour (juce::ListBox::backgroundColourId, theme::surface);
@@ -271,6 +272,18 @@ public:
     {
         if (files.isEmpty() || isInstalling())
             return;
+       #if JUCE_ANDROID
+        // Windows 런타임이 아직 없으면 먼저 받아 깔고 이어서 설치한다 (따로 '런타임 받기' 를 찾아 누르지 않게)
+        if (! bridge::windowsProgramRunner().has_value() && bridge::setup::status().stage != bridge::setup::Stage::failed)
+        {
+            waitingFiles_ = std::move (files);
+            waitingMessages_ = std::move (messagesSoFar);
+            bridge::setup::start (true);
+            startTimer (500);
+            timerCallback();
+            return;
+        }
+       #endif
         messagesSoFar.add (juce::String::fromUTF8 ("설치하는 중… (창 없이, 몇 분 걸릴 수 있어요)"));
         status_.setText (messagesSoFar.joinIntoString ("\n"), juce::dontSendNotification);
         messagesSoFar.removeRange (messagesSoFar.size() - 1, 1);
@@ -289,6 +302,9 @@ public:
             });
         installThread_->startThread();
     }
+
+    /** 런타임을 기다리는 중인지 */
+    bool isWaitingForRuntime() const { return ! waitingFiles_.isEmpty(); }
 
     /** 설치 프로그램 처리가 끝났을 때 (테스트용) */
     std::function<void()> onInstallersDone;
@@ -349,7 +365,7 @@ public:
     void resized() override
     {
         auto r = getLocalBounds().reduced (theme::space::l, theme::space::m);
-        info_.setBounds (r.removeFromTop (60));
+        info_.setBounds (r.removeFromTop (78));
         r.removeFromTop (theme::space::s);
         auto buttons = r.removeFromTop (theme::size::control);
         if (pickFolder_.isVisible())
@@ -400,7 +416,7 @@ private:
     struct Model : public juce::ListBoxModel
     {
         PluginImportPage* owner = nullptr;
-        int getNumRows() override { return owner->files_.size(); }
+        int getNumRows() override { return owner != nullptr ? owner->files_.size() : 0; }
         void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool) override
         {
             const auto& f = owner->files_.getReference (row);
@@ -466,6 +482,32 @@ private:
         std::function<void (juce::StringArray)> onDone;
     };
 
+    void timerCallback() override
+    {
+        if (waitingFiles_.isEmpty())
+        {
+            stopTimer();
+            return;
+        }
+        const auto st = bridge::setup::status();
+        if (bridge::windowsProgramRunner().has_value() || st.stage == bridge::setup::Stage::ready || st.stage == bridge::setup::Stage::failed)
+        {
+            stopTimer();
+            auto files = std::move (waitingFiles_);
+            auto messages = std::move (waitingMessages_);
+            waitingFiles_.clear();
+            if (st.stage == bridge::setup::Stage::failed)
+                messages.add (juce::String::fromUTF8 ("Windows 런타임을 받지 못했어요: ") + st.message + juce::String::fromUTF8 (" · 풀 수 있는 것만 풀어 볼게요"));
+            runInstallers (std::move (files), std::move (messages));
+            return;
+        }
+        auto lines = waitingMessages_;
+        lines.add (juce::String::fromUTF8 ("Windows 플러그인을 돌릴 런타임을 먼저 받는 중 · 끝나면 이어서 설치해요 — ") + bridge::setup::describe (st));
+        status_.setText (lines.joinIntoString ("\n"), juce::dontSendNotification);
+    }
+
+    juce::Array<juce::File> waitingFiles_;
+    juce::StringArray waitingMessages_;
     juce::Label info_, status_;
     std::unique_ptr<InstallThread> installThread_;
     juce::TextButton pick_ { juce::String::fromUTF8 ("파일 고르기 (.vst3 · .dll · .zip · .exe · .msi)") }, pickFolder_ { juce::String::fromUTF8 ("VST3 폴더 고르기") };

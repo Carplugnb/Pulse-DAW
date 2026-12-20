@@ -113,4 +113,41 @@ public final class PocketSystem
         am.getMemoryInfo (info);
         return info.totalMem / (1024 * 1024);
     }
+
+    /** 다른 앱(브라우저 다운로드 · 파일 앱)에서 'Pulse로 열기' · '공유' 로 넘어온 파일 주소들을 꺼낸다.
+        한 번 꺼낸 인텐트는 표시해 두어 다시 꺼내지 않는다. 없으면 빈 배열. */
+    @SuppressWarnings ("deprecation")
+    public static String[] takeSharedUris (android.app.Activity activity)
+    {
+        if (activity == null)
+            return new String[0];
+        Intent intent = activity.getIntent();
+        if (intent == null)
+            return new String[0];
+        String action = intent.getAction();
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        try
+        {
+            if (Intent.ACTION_VIEW.equals (action) && intent.getData() != null)
+                out.add (intent.getData().toString());
+            else if (Intent.ACTION_SEND.equals (action))
+            {
+                Object u = intent.getParcelableExtra (Intent.EXTRA_STREAM);
+                if (u instanceof Uri)
+                    out.add (u.toString());
+            }
+            else if (Intent.ACTION_SEND_MULTIPLE.equals (action))
+            {
+                java.util.ArrayList<?> list = intent.getParcelableArrayListExtra (Intent.EXTRA_STREAM);
+                if (list != null)
+                    for (Object u : list)
+                        if (u instanceof Uri)
+                            out.add (u.toString());
+            }
+        }
+        catch (Exception ignored) {}
+        if (Intent.ACTION_VIEW.equals (action) || Intent.ACTION_SEND.equals (action) || Intent.ACTION_SEND_MULTIPLE.equals (action))
+            intent.setAction ("com.pocketdaw.app.HANDLED");
+        return out.toArray (new String[0]);
+    }
 }

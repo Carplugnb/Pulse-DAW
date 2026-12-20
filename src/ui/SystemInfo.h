@@ -22,6 +22,11 @@ void watchMemory();
 /** 그 뒤 모인 가장 큰 요청 수준 (0 없음 · 5~15 실행 중 모자람 · 20 화면 뒤로 · 40~80 정리 직전). 가져가면 비운다. */
 int takeMemoryTrimLevel();
 
+/** 다른 앱에서 'Pulse로 열기' · '공유' 로 넘어온 파일 주소들 (content:// · file://). 한 번 가져가면 비운다. 안드로이드가 아니면 빈 목록. */
+juce::StringArray takeSharedFiles();
+/** 시험용: 다른 앱에서 넘어온 것처럼 (데스크톱만). */
+void pretendShared (const juce::String& url);
+
 /** 제조사 · 모델 · 칩 ("samsung", "SM-X920", "MediaTek MT6989"). */
 juce::StringArray deviceAndChip();
 /** 칩 이름으로 짐작한 계열 ("Snapdragon", "Dimensity", "Exynos", "Tensor", 모르면 빈 문자열). */

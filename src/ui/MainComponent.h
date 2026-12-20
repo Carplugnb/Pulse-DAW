@@ -135,7 +135,7 @@ public:
     /** 버스의 이펙트를 플러그인 화면에 연다. */
     void openBus (Session::Bus);
     /** 플러그인 추가 시트 (파일을 앱 안으로 받기). */
-    void showPluginImport();
+    void showPluginImport (const juce::StringArray& sharedFiles = {});
     /** PC 브리지 (iLok 등 PC에서 돌리기) */
     void showPcBridge();
     /** 마스터링 도우미 (믹서 마스터의 "마스터링" · 프로젝트 내보내기 메뉴). */

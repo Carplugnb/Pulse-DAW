@@ -13,6 +13,8 @@
 #include "../ui/TempoSheet.h"
 #include "../ui/SettingsSheet.h"
 #include "../ui/MasteringPage.h"
+#include "../ui/PluginImport.h"
+#include "../ui/SystemInfo.h"
 #include "../engine/Articulations.h"
 #include "../plugins/orchestra/OrchestraProcessor.h"
 
@@ -1696,6 +1698,26 @@ inline int runUiTest (const juce::File& outDir)
         check (main->backPressed(), "back is handled while the project sheet is open");
         pump (50);
         check (main->overlay() == nullptr, "back closes the project sheet");
+    }
+
+    //==========================================================================
+    // 다른 앱에서 'Pulse로 열기' 로 넘어온 파일은 '플러그인 추가' 창이 저절로 열려 바로 받는다
+    {
+        main->showOverlay (nullptr);
+        const auto shared = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pd-shared-test").getChildFile ("Licence Key.txt");
+        shared.getParentDirectory().createDirectory();
+        shared.replaceWithText ("test licence");
+        pd::systeminfo::pretendShared (shared.getFullPathName());
+        pump (1300); // 1초마다 확인한다
+        auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        auto* page = sheet != nullptr ? dynamic_cast<PluginImportPage*> (sheet->content()) : nullptr;
+        check (page != nullptr, "a file opened with Pulse from another app opens 'add plug-in' by itself");
+        check (page != nullptr && page->status().contains ("Licence Key.txt"),
+               "the shared file is taken in without picking it again (" + (page != nullptr ? page->status().upToFirstOccurrenceOf ("\n", false, false) : juce::String()) + ")");
+        snapshot ("62-shared-file-import");
+        main->showOverlay (nullptr);
+        pump (200);
+        shared.getParentDirectory().deleteRecursively();
     }
 
     //==========================================================================
