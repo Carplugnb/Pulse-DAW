@@ -42,10 +42,21 @@ jobs:
           echo "SHA=$sha" >> "$GITHUB_ENV"
           ls -la Pulse-android-arm64.apk
 
-      - name: 릴리스 android-latest 바꾸기
+      - name: 릴리스 android-latest 바꾸기 (앱 자체 업데이트가 여기서 받는다)
         run: |
+          # 앱이 읽는 latest.json (src/ui/Updater.h githubLatestJsonUrl). versionCode 는 CMakeLists 의 판에서: 0.14.2 → 1402
+          gh api "repos/$REPO/contents/CMakeLists.txt?ref=$SHA" -q .content | base64 -d > CMakeLists.txt
+          VERSION=$(grep -oP 'project\(PocketDAW VERSION \K[0-9.]+' CMakeLists.txt)
+          IFS=. read -r MA MI PA <<< "$VERSION"
+          CODE=$((MA * 10000 + MI * 100 + PA))
+          SIZE=$(stat -c %s Pulse-android-arm64.apk)
+          NOTES=$(gh api "repos/$REPO/commits/$SHA" -q '.commit.message' | head -1)
+          APK_URL="https://github.com/$REPO/releases/download/android-latest/Pulse-android-arm64.apk"
+          jq -n --arg v "$VERSION" --argjson c "$CODE" --arg a "$APK_URL" --argjson s "$SIZE" --arg n "$NOTES" \
+            '{version: $v, versionCode: $c, apk: $a, size: $s, notes: $n}' > latest.json
+          cat latest.json
           gh release delete android-latest -R "$REPO" --yes --cleanup-tag || true
-          gh release create android-latest Pulse-android-arm64.apk -R "$REPO" \
+          gh release create android-latest Pulse-android-arm64.apk latest.json -R "$REPO" \
             --target "$SHA" --prerelease \
             --title "Pulse 안드로이드 최신 빌드" \
             --notes "커밋 ${SHA:0:7} 에서 자동으로 빌드한 arm64 APK예요."

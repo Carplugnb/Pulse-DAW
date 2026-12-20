@@ -25,7 +25,10 @@ namespace updater
     #define POCKETDAW_DOWNLOAD_BASE "https://pulse.semanti-symptom.org"
     inline constexpr const char* downloadBase  = POCKETDAW_DOWNLOAD_BASE;
     inline constexpr const char* latestJsonUrl = POCKETDAW_DOWNLOAD_BASE "/android/latest.json";
-    inline constexpr const char* releasesPage  = POCKETDAW_DOWNLOAD_BASE "/android/latest.json";
+    // 먼저 보는 곳: GitHub 릴리스 (공개 저장소라 키가 필요 없다). CI 가 main 빌드마다 android-latest 릴리스에
+    // APK 와 latest.json 을 올린다. 거기서 못 받으면 R2 주소를 본다.
+    inline constexpr const char* githubLatestJsonUrl = "https://github.com/Carplugnb/Pulse-DAW/releases/download/android-latest/latest.json";
+    inline constexpr const char* releasesPage  = "https://github.com/Carplugnb/Pulse-DAW/releases/tag/android-latest";
 
     struct Info
     {
@@ -75,17 +78,25 @@ namespace updater
     /** latest.json을 받는다 (기다린다: 메시지 스레드가 아닌 곳에서). */
     inline std::optional<Info> fetch (juce::String& error, int timeoutMs = 15000)
     {
-        int status = 0;
-        auto in = juce::URL (latestJsonUrl).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                                                                   .withConnectionTimeoutMs (timeoutMs)
-                                                                   .withNumRedirectsToFollow (8)
-                                                                   .withStatusCode (&status));
-        if (in == nullptr || (status != 0 && status != 200))
+        for (auto* url : { githubLatestJsonUrl, latestJsonUrl })
         {
-            error = juce::String::fromUTF8 ("업데이트 서버에 닿지 못했어요") + (status != 0 ? " (" + juce::String (status) + ")" : juce::String());
-            return std::nullopt;
+            int status = 0;
+            auto in = juce::URL (url).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                                             .withConnectionTimeoutMs (timeoutMs)
+                                                             .withNumRedirectsToFollow (8)
+                                                             .withStatusCode (&status));
+            if (in == nullptr || (status != 0 && status != 200))
+            {
+                error = juce::String::fromUTF8 ("업데이트 서버에 닿지 못했어요") + (status != 0 ? " (" + juce::String (status) + ")" : juce::String());
+                continue;
+            }
+            if (auto info = parse (in->readEntireStreamAsString(), error))
+            {
+                error.clear();
+                return info;
+            }
         }
-        return parse (in->readEntireStreamAsString(), error);
+        return std::nullopt;
     }
 
     /** 이 앱보다 새 버전인지 */
