@@ -419,7 +419,10 @@ private:
         int getNumRows() override { return owner != nullptr ? owner->files_.size() : 0; }
         void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool) override
         {
-            const auto& f = owner->files_.getReference (row);
+            // ListBox 는 목록보다 많은 빈 줄도 그리라고 부른다 (줄 수보다 큰 번호)
+            if (owner == nullptr || ! juce::isPositiveAndBelow (row, owner->files_.size()))
+                return;
+            const auto f = owner->files_[row];
             g.setColour (theme::text);
             g.setFont (theme::font (theme::type::body));
             g.drawText (f.getFileName(), theme::space::m, 0, w - 120, h, juce::Justification::centredLeft, true);
@@ -436,7 +439,7 @@ private:
         }
         void listBoxItemClicked (int row, const juce::MouseEvent& e) override
         {
-            if (e.x < owner->list_.getWidth() - 110)
+            if (owner == nullptr || ! juce::isPositiveAndBelow (row, owner->files_.size()) || e.x < owner->list_.getWidth() - 110)
                 return;
             const auto f = owner->files_[row];
             if (plugin_import::isAppCopy (f))
