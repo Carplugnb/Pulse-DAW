@@ -2586,6 +2586,47 @@ inline int runSelfTest()
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "canon")
+    {
+        // 캐논 데모의 소리 크기: 전체 · 트랙마다 (깨짐 · 클리핑 확인)
+        Session session (test::freshFolder ("canon"), false);
+        session.newProject (Session::ProjectTemplate::canon);
+        double rate = 44100.0;
+        const auto peakOf = [] (const juce::AudioBuffer<float>& b)
+        {
+            float p = 0.0f;
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                p = juce::jmax (p, b.getMagnitude (c, 0, b.getNumSamples()));
+            return p;
+        };
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const auto all = test::renderToBuffer (session, rate);
+        const auto secs = all.getNumSamples() / rate;
+        std::cout << "canon: " << secs << " s rendered in " << (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0
+                  << " s, master peak " << juce::Decibels::gainToDecibels (peakOf (all)) << " dB, rms " << juce::Decibels::gainToDecibels (test::rms (all)) << " dB" << std::endl;
+        auto tracks = session.tracks();
+        for (auto* solo : tracks)
+        {
+            for (auto* t : tracks)
+                t->setMute (t != solo);
+            const auto t1 = juce::Time::getMillisecondCounterHiRes();
+            const auto b = test::renderToBuffer (session, rate);
+            int clipped = 0;
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    clipped += std::abs (b.getSample (c, i)) >= 0.999f ? 1 : 0;
+            std::cout << "  " << solo->getName() << ": peak " << juce::Decibels::gainToDecibels (peakOf (b)) << " dB, rms "
+                      << juce::Decibels::gainToDecibels (test::rms (b)) << " dB, clipped samples " << clipped
+                      << ", render " << (juce::Time::getMillisecondCounterHiRes() - t1) / 1000.0 << " s" << std::endl;
+            juce::WavAudioFormat wav;
+            const auto f = juce::File ("/tmp/qa/canon-" + solo->getName().removeCharacters (" ") + ".wav");
+            f.deleteFile();
+            if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (new juce::FileOutputStream (f), rate, 2, 24, {}, 0)))
+                w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "autodraw")
     {
         selfTestAutomationDraw (check);

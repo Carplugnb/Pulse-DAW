@@ -5034,9 +5034,12 @@ void Session::seedCanonDemo()
     auto* pad = vital ("Pad", 3);
     auto* pluck = vital ("Pluck", 4);
     auto* lead = vital ("Lead", 1);
-    if (pad != nullptr) setVolumeDb (*pad, -5.0f, false);
-    if (pluck != nullptr) setVolumeDb (*pluck, -6.0f, false);
-    if (lead != nullptr) setVolumeDb (*lead, -4.0f, false);
+    // 다 합쳐 꼭대기가 0 dBFS 에 붙지 않게 여유를 둔다 (전에는 -0.4 dB: 기기에서 소리마다 위상이 달라 넘치면 깨진다)
+    if (drums != nullptr) setVolumeDb (*drums, -4.0f, false);
+    if (bass != nullptr) setVolumeDb (*bass, -2.0f, false);
+    if (pad != nullptr) setVolumeDb (*pad, -6.0f, false);
+    if (pluck != nullptr) setVolumeDb (*pluck, -7.0f, false);
+    if (lead != nullptr) setVolumeDb (*lead, -6.0f, false);
 
     const double bars = 16.0, len = bars * 4.0;
     auto* drumClip = drums != nullptr ? createClip (*drums, 0.0, len) : nullptr;
