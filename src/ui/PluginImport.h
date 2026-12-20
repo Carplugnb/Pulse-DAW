@@ -6,6 +6,7 @@
 #include "../bridge/RuntimeSetup.h"
 #include "Components.h"
 #include "UrlStream.h"
+#include "SystemInfo.h"
 
 namespace pd
 {
@@ -194,7 +195,14 @@ namespace plugin_import
         // 설치 프로그램에서 꺼낸 것은 묶음별로
         for (auto& f : installerExtractFolder().findChildFiles (juce::File::findDirectories, false))
             all.add (f);
-        all.addArray (bridge::rememberedPluginLocations());
+        // 예전에 잘못 기억한 것(Wine 의 LV2 규격 묶음 등)은 목록에서 빼고 잊는다
+        for (const auto& f : bridge::rememberedPluginLocations())
+        {
+            if (installer::isRealPluginBundle (f))
+                all.add (f);
+            else
+                bridge::forgetPluginLocation (f);
+        }
         return all;
     }
 
@@ -326,9 +334,17 @@ public:
             if (local.existsAsFile() && ! juce::FileInputStream (local).openedOk())
                 local = juce::File();
             const auto copied = local == juce::File();
-            if (copied)
+           #if JUCE_ANDROID
+            // content:// 는 ContentResolver 로 바로 복사한다 (미디어 저장소 · 파일 앱의 공유 주소도 열린다)
+            if (copied && url.getScheme() == "content")
+                if (const auto c = pd::systeminfo::copyContentUri (url.toString (false), juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("shared")); c.existsAsFile())
+                    local = c;
+           #endif
+            if (copied && local == juce::File())
             {
-                const auto name = displayName (url);
+                auto name = displayName (url);
+                if (name.isEmpty())
+                    name = juce::String::fromUTF8 ("받은 파일");
                 local = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (name);
                 if (auto in = ui::openUrlStream (url))
                 {

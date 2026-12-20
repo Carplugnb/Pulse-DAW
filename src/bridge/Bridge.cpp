@@ -888,7 +888,13 @@ juce::Array<juce::File> rememberedPluginLocations()
     pluginLocationsFile().readLines (lines);
     for (const auto& l : lines)
         if (l.trim().isNotEmpty() && juce::File::isAbsolutePath (l.trim()) && juce::File (l.trim()).exists())
-            out.addIfNotAlreadyThere (juce::File (l.trim()));
+        {
+            const juce::File f (l.trim());
+            // Wine 의 LV2 규격 묶음(.ttl 뿐)처럼 플러그인이 아닌 것은 건너뛴다 (예전 설치가 잘못 기억한 것: 검사가 쏟아졌다)
+            if (f.isDirectory() && f.hasFileExtension ("lv2") && f.findChildFiles (juce::File::findFiles, true, "*.dll;*.so").isEmpty())
+                continue;
+            out.addIfNotAlreadyThere (f);
+        }
     return out;
 }
 

@@ -150,4 +150,41 @@ public final class PocketSystem
             intent.setAction ("com.pocketdaw.app.HANDLED");
         return out.toArray (new String[0]);
     }
+
+    /** content:// 주소의 파일을 destDir 안으로 복사하고 만든 파일 경로를 돌려준다 (실패하면 null).
+        이름은 제공자가 알려 주는 표시 이름. 문서 API 로 못 여는 주소(미디어 저장소 · 파일 앱의 FileProvider)도 연다. */
+    public static String copyContentUri (Context context, String uriString, String destDir)
+    {
+        try
+        {
+            Uri uri = Uri.parse (uriString);
+            android.content.ContentResolver cr = context.getContentResolver();
+            String name = null;
+            try (android.database.Cursor c = cr.query (uri, new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null))
+            {
+                if (c != null && c.moveToFirst())
+                    name = c.getString (0);
+            }
+            catch (Exception ignored) {}
+            if (name == null || name.isEmpty())
+                name = uri.getLastPathSegment() != null ? uri.getLastPathSegment() : "shared-file";
+            name = name.replace ('/', '_');
+            java.io.File out = new java.io.File (destDir, name);
+            try (java.io.InputStream in = cr.openInputStream (uri);
+                 java.io.OutputStream os = new java.io.FileOutputStream (out))
+            {
+                if (in == null)
+                    return null;
+                byte[] buf = new byte[1 << 16];
+                int n;
+                while ((n = in.read (buf)) > 0)
+                    os.write (buf, 0, n);
+            }
+            return out.length() > 0 ? out.getAbsolutePath() : null;
+        }
+        catch (Exception e)
+        {
+            return null;
+        }
+    }
 }

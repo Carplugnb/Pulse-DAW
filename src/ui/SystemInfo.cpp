@@ -99,6 +99,21 @@ juce::StringArray takeSharedFiles()
 
 void pretendShared (const juce::String&) {}
 
+juce::File copyContentUri (const juce::String& uri, const juce::File& destDir)
+{
+    destDir.createDirectory();
+    const auto path = call ([&] (JNIEnv* env, jclass cls) -> juce::String
+    {
+        auto m = env->GetStaticMethodID (cls, "copyContentUri", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        if (m == nullptr)
+            return {};
+        const juce::LocalRef<jstring> u { juce::javaString (uri) }, d { juce::javaString (destDir.getFullPathName()) };
+        const juce::LocalRef<jstring> r { (jstring) env->CallStaticObjectMethod (cls, m, juce::getAppContext().get(), u.get(), d.get()) };
+        return r != nullptr ? juce::juceString (r.get()) : juce::String();
+    }, juce::String());
+    return path.isNotEmpty() ? juce::File (path) : juce::File();
+}
+
 void openAppSettings()
 {
     call ([] (JNIEnv* env, jclass cls) -> bool
@@ -183,6 +198,7 @@ int takeMemoryTrimLevel() { return 0; }
 static juce::StringArray& sharedForTest() { static juce::StringArray a; return a; }
 juce::StringArray takeSharedFiles() { auto out = sharedForTest(); sharedForTest().clear(); return out; }
 void pretendShared (const juce::String& url) { sharedForTest().add (url); }
+juce::File copyContentUri (const juce::String&, const juce::File&) { return {}; }
 juce::StringArray deviceAndChip()
 {
     return { juce::SystemStats::getDeviceManufacturer(), juce::SystemStats::getDeviceDescription(), juce::SystemStats::getCpuModel() };

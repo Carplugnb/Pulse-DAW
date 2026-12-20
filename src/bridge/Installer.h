@@ -188,6 +188,18 @@ namespace installer
     }
 
     /** 이 폴더 아래의 플러그인: .vst3 (파일·묶음, 묶음 안은 다시 세지 않음)와 VST2 .dll. Windows 시스템 폴더는 뺀다. */
+    /** 진짜 플러그인 묶음인지: LV2 묶음은 안에 실행 파일(.dll · .so)이 있어야 한다. Wine 이 C: 드라이브에 깔아 두는
+        LV2 규격 묶음(atom.lv2 · core.lv2 등, .ttl 뿐)이 설치 뒤 '새로 생긴 플러그인' 으로 잡혀 목록에 섞였다. */
+    inline bool isRealPluginBundle (const juce::File& f)
+    {
+        const auto path = f.getFullPathName();
+        if (path.containsIgnoreCase ("/windows/") || path.containsIgnoreCase ("\\windows\\"))
+            return false;
+        if (f.isDirectory() && f.hasFileExtension ("lv2"))
+            return ! f.findChildFiles (juce::File::findFiles, true, "*.dll;*.so").isEmpty();
+        return true;
+    }
+
     inline juce::Array<juce::File> findPlugins (const juce::File& root)
     {
         juce::Array<juce::File> out;
@@ -209,7 +221,7 @@ namespace installer
                 }
             if (insideBundle)
                 continue;
-            if (f.hasFileExtension ("vst3") || (f.isDirectory() && f.hasFileExtension ("lv2")) || looksLikeVst2Dll (f))
+            if ((f.hasFileExtension ("vst3") || (f.isDirectory() && f.hasFileExtension ("lv2")) || looksLikeVst2Dll (f)) && isRealPluginBundle (f))
                 out.add (f);
         }
         return out;
@@ -263,7 +275,7 @@ namespace installer
             if (it != before.end() && it->second == info)
                 continue;
             const juce::File f (path);
-            if (f.hasFileExtension ("vst3") || (f.isDirectory() && f.hasFileExtension ("lv2")) || looksLikeVst2Dll (f))
+            if ((f.hasFileExtension ("vst3") || (f.isDirectory() && f.hasFileExtension ("lv2")) || looksLikeVst2Dll (f)) && isRealPluginBundle (f))
                 out.add (f);
         }
         return out;
@@ -294,6 +306,7 @@ namespace installer
         juce::String message;
         juce::Array<juce::File> plugins; // 새로 생기거나 바뀐 플러그인 (설치된 자리)
         juce::StringArray log;
+        bool waitedForInput = false; // 창 없이 돌렸는데 입력을 기다리다 멈춘 것 같음
     };
 
     /** 런타임의 Wine C: 드라이브 */
@@ -360,13 +373,36 @@ namespace installer
                 continue;
             }
             const auto started = juce::Time::getMillisecondCounter();
+            // 창 없이 돌리는데 확인 창(메시지 상자)을 띄우고 기다리는 설치 프로그램이 있다: 그러면 C: 드라이브가
+            // 바뀌지 않은 채 끝나지 않는다. 2분 30초 동안 아무것도 바뀌지 않으면 멈추고 그렇게 알린다 (15분 기다리지 않게).
+            auto lastChange = started;
+            auto lastCheck = started;
+            auto watched = snapshot (c);
             while (child.isRunning())
             {
-                if ((shouldStop && shouldStop()) || (int) (juce::Time::getMillisecondCounter() - started) > timeoutMs)
+                const auto now = juce::Time::getMillisecondCounter();
+                if ((shouldStop && shouldStop()) || (int) (now - started) > timeoutMs)
                 {
                     child.kill();
                     res.log.add ("stopped");
                     break;
+                }
+                if (now - lastCheck > 15000)
+                {
+                    lastCheck = now;
+                    auto snap = snapshot (c);
+                    if (snap != watched)
+                    {
+                        watched = std::move (snap);
+                        lastChange = now;
+                    }
+                    else if (now - lastChange > 150000)
+                    {
+                        child.kill();
+                        res.log.add ("no change for 150 s: waiting for input?");
+                        res.waitedForInput = true;
+                        break;
+                    }
                 }
                 juce::Thread::sleep (200);
             }
@@ -398,7 +434,11 @@ namespace installer
         res.ok = ! res.plugins.isEmpty();
         res.message = res.ok ? name + " (" + kindName (res.kind) + juce::String::fromUTF8 (")를 설치했어요 · 플러그인 ") + juce::String (res.plugins.size())
                                    + juce::String::fromUTF8 ("개")
-                             : name + " (" + kindName (res.kind) + juce::String::fromUTF8 (")를 돌렸지만 새 플러그인을 찾지 못했어요. "
+                             : res.waitedForInput
+                                   ? name + " (" + kindName (res.kind) + juce::String::fromUTF8 (")가 확인 창을 띄우고 기다리는 것 같아 멈췄어요. "
+                                                                                                "업데이트 설치 파일이면 전체 설치 파일을 먼저 넣어 주세요. "
+                                                                                                "PC 에 설치된 플러그인 폴더(.vst3)를 zip 으로 묶어 넣어도 돼요")
+                                   : name + " (" + kindName (res.kind) + juce::String::fromUTF8 (")를 돌렸지만 새 플러그인을 찾지 못했어요. "
                                                                                           "계정 로그인·온라인 인증이 필요한 설치 프로그램일 수 있어요");
         return res;
     }
