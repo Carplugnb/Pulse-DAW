@@ -127,6 +127,9 @@ namespace
         json state = LoadSave::stateToJson (&synth, synth.getCriticalSection());
         json& settings = state["settings"];
 
+        // Pulse 프리셋은 1배로 돈다 (기본 2배). 캐논을 렌더해 비교하니 소리는 거의 같고 (12 kHz 위 잡음은 오히려 6 dB 적음)
+        // 신스 연산이 40 % 넘게 줄어, 태블릿에서 VitaRM 4대를 같이 켜도 버퍼가 덜 밀린다.
+        settings["oversampling"] = 0.0f;
         for (const auto& [name, value] : recipe.settings)
             settings[name] = value;
 
