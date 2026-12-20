@@ -20,8 +20,9 @@ namespace pd
     서명 키가 같아야 덮어 설치되므로 CI는 고정 키로 서명한다 (.github/workflows/android.yml). */
 namespace updater
 {
-    // R2 버킷에 붙인 공개 주소. 바꾸면 .github/workflows/android-publish.yml의 DOWNLOAD_BASE도 같이 바꾼다.
-    #define POCKETDAW_DOWNLOAD_BASE "https://pocketdaw.semanti-symptom.org"
+    // R2 버킷(pocketdaw-releases: 안에서만 쓰는 이름)에 붙인 공개 주소. 사람에게 보이는 이름은 Pulse.
+    // 바꾸면 .github/workflows/android-publish.yml의 DOWNLOAD_BASE도 같이 바꾼다.
+    #define POCKETDAW_DOWNLOAD_BASE "https://pulse.semanti-symptom.org"
     inline constexpr const char* downloadBase  = POCKETDAW_DOWNLOAD_BASE;
     inline constexpr const char* latestJsonUrl = POCKETDAW_DOWNLOAD_BASE "/android/latest.json";
     inline constexpr const char* releasesPage  = POCKETDAW_DOWNLOAD_BASE "/android/latest.json";
