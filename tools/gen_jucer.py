@@ -28,11 +28,17 @@ manifest_xml = quoteattr('<manifest><application android:label="Pulse" android:i
                          '<category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
                          '<intent-filter><action android:name="com.google.intent.action.TEST_LOOP"/>'
                          '<category android:name="android.intent.category.DEFAULT"/>'
-                         '<data android:mimeType="application/javascript"/></intent-filter></activity>'
+                         '<data android:mimeType="application/javascript"/></intent-filter>'
+                         # 다른 앱(브라우저 다운로드 · 파일 앱)에서 플러그인 파일을 'Pulse로 열기' · '공유' (src/ui/SystemInfo.cpp takeSharedFiles)
+                         '<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/>'
+                         '<data android:mimeType="application/zip"/><data android:mimeType="application/x-zip-compressed"/><data android:mimeType="application/x-msdownload"/><data android:mimeType="application/x-msi"/><data android:mimeType="application/x-ms-installer"/><data android:mimeType="application/vnd.microsoft.portable-executable"/><data android:mimeType="application/x-dosexec"/><data android:mimeType="application/octet-stream"/></intent-filter>'
+                         '<intent-filter><action android:name="android.intent.action.SEND"/><action android:name="android.intent.action.SEND_MULTIPLE"/>'
+                         '<category android:name="android.intent.category.DEFAULT"/>'
+                         '<data android:mimeType="application/zip"/><data android:mimeType="application/x-zip-compressed"/><data android:mimeType="application/x-msdownload"/><data android:mimeType="application/x-msi"/><data android:mimeType="application/x-ms-installer"/><data android:mimeType="application/vnd.microsoft.portable-executable"/><data android:mimeType="application/x-dosexec"/><data android:mimeType="application/octet-stream"/></intent-filter></activity>'
                          '</application></manifest>')
 
 juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats", "juce_audio_processors",
-                "juce_audio_processors_headless", "juce_audio_utils", "juce_core", "juce_data_structures", "juce_dsp",
+                "juce_audio_processors_headless", "juce_audio_utils", "juce_core", "juce_cryptography", "juce_data_structures", "juce_dsp",
                 "juce_events", "juce_graphics", "juce_gui_basics", "juce_gui_extra", "juce_opengl", "juce_osc"]
 tracktion_modules = ["tracktion_core", "tracktion_engine", "tracktion_graph"]
 defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "JUCE_USE_MP3AUDIOFORMAT=1", "TRACKTION_AIR_WINDOWS=1", "TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1", "JUCE_PLUGINHOST_VST3=0",
@@ -182,8 +188,8 @@ x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPO
       '                   androidScreenOrientation="landscape" androidInternetNeeded="1"\n'
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="1"\n'
       '                   androidVibratePermissionNeeded="1" androidExternalReadNeeded="1"\n'
-      '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"\n'
-      '                   androidAdditionalJavaFolders="android/java"\n'
+      '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS android.permission.ACCESS_NETWORK_STATE"\n'
+      '                   androidAdditionalJavaFolders="android/java&#10;third_party/winlator/java"\n'
       '                   androidAdditionalResourceFolders="android/res"\n'
       # Stem Separator 모델 (CI 가 tools/fetch_stem_model.sh 로 만든다. 없으면 빈 폴더)
       '                   androidExtraAssetsFolder="Builds/android-assets"\n'

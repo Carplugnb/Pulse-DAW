@@ -12,7 +12,7 @@ namespace pd::ui
 class MenuSheetPage : public juce::Component, public SheetContent
 {
 public:
-    static constexpr int rowHeight = 52;
+    static constexpr int rowHeight = 48; // M3 목록 한 줄 (손가락 44dp 넘게)
 
     MenuSheetPage (Sheet& sheet, const juce::PopupMenu& menu) : sheet_ (sheet)
     {
@@ -59,6 +59,24 @@ public:
 
     int preferredHeight (int) override { return contentHeight_; }
 
+    /** 가장 긴 항목 + 여백만큼만 (제목도 들어가게). 직접 그린 항목이 있으면 기본 너비. */
+    int preferredWidth() override
+    {
+        const auto body = theme::font (theme::type::body, false);
+        const auto titleW = juce::GlyphArrangement::getStringWidth (theme::font (theme::type::headline, false), title_.isNotEmpty() ? title_ : sheet_.title())
+                            + (float) (theme::size::touch + theme::space::m + theme::space::l);
+        float widest = 0.0f;
+        for (auto* r : rows_)
+        {
+            if (r->hasCustom())
+                return 0;
+            widest = juce::jmax (widest, juce::GlyphArrangement::getStringWidth (body, r->getButtonText()) + (float) r->extraWidth());
+        }
+        for (auto* h : headers_)
+            widest = juce::jmax (widest, juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label, true), h->getName()));
+        return juce::jmax (juce::roundToInt (titleW), juce::roundToInt (widest) + theme::space::l + theme::space::m + 8 /* 스크롤 막대 */ + 24 /* 숨 쉴 자리 */);
+    }
+
     void resized() override
     {
         viewport_.setBounds (getLocalBounds());
@@ -88,7 +106,7 @@ private:
     class Header : public juce::Component
     {
     public:
-        explicit Header (const juce::String& t) : text_ (t) { setInterceptsMouseClicks (false, false); }
+        explicit Header (const juce::String& t) : text_ (t) { setName (t); setInterceptsMouseClicks (false, false); }
         void paint (juce::Graphics& g) override
         {
             g.setColour (theme::textDim);
@@ -153,6 +171,10 @@ private:
             g.setFont (theme::font (theme::type::body, false));
             g.drawFittedText (item_.text, area, juce::Justification::centredLeft, 2, 0.8f);
         }
+
+        bool hasCustom() const { return custom_ != nullptr; }
+        /** 글자 말고 오른쪽에 그리는 것 (하위 메뉴 화살표 · 체크) 몫. */
+        int extraWidth() const { return (item_.subMenu != nullptr ? 24 : 0) + (item_.isTicked ? 28 : 0); }
 
     private:
         MenuSheetPage& owner_;

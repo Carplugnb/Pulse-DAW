@@ -1,6 +1,11 @@
 // 실기기 시나리오 2 (Windows 플러그인: Wine + Box64)와 공통 도구.
 // 시나리오 3 (곡 하나 끝까지)은 DeviceScenarioSong.cpp.
 #include "DeviceScenario.h"
+#include "../bridge/WinScreen.h"
+#include <sys/stat.h>
+#include <unistd.h>
+#include "../bridge/RemoteEditor.h"
+#include <set>
 #include "../bridge/Bridge.h"
 #if ! defined (_WIN32)
  #include <dirent.h>
@@ -107,7 +112,12 @@ void DeviceScenario::buildWine()
             xruns0_ = dev->getXRunCount();
             log ("audio " + juce::String (dev->getCurrentSampleRate(), 0) + " Hz, buffer " + juce::String (dev->getCurrentBufferSizeSamples()));
         }
-        // 소리가 나는 동안 브리지를 띄워야 렉·끊김이 보인다: 데모 곡을 반복 재생
+        // 지난 시험 프로젝트를 다시 열면 그 안의 Wine 플러그인들이 접두 만들기와 겹쳐 떠서 시간이 몇 배로 늘었다:
+        // 새 프로젝트에서 시작한다
+        if (session_.isPlaying())
+            session_.togglePlay();
+        session_.newProject (false);
+        // 소리가 나는 동안 브리지를 띄워야 렉·끊김이 보인다: 반복 재생
         session_.setLoopRange (0.0, 16.0);
         if (! session_.isPlaying())
             session_.togglePlay();
@@ -351,6 +361,283 @@ void DeviceScenario::buildWine()
             session_.togglePlay();
         snap ("w4-played");
     });
+
+    // 5. 사용자가 가진 Windows 플러그인 하나 더 (extra-plugin.zip + extra-plugin.txt 의 첫 줄 = 플러그인 이름).
+    //    상용 플러그인은 앱에 넣지 않고, 시험할 때만 기기로 보낸다
+    then (300, [this]
+    {
+        extraZip_ = downloadsFile ("extra-plugin.zip");
+        const auto nameFile = downloadsFile ("extra-plugin.txt");
+        extraName_ = nameFile.existsAsFile() ? nameFile.loadFileAsString().trim().upToFirstOccurrenceOf ("\n", false, false).trim() : juce::String();
+        const auto r = wineRuntime();
+        if (! extraZip_.existsAsFile() || extraName_.isEmpty() || ! r || r->pluginFolders.isEmpty())
+            return log ("no extra plug-in to try");
+        const auto folder = r->pluginFolders.getFirst();
+        juce::ZipFile zip (extraZip_);
+        const auto result = zip.uncompressTo (folder, true);
+        check (result.wasOk(), extraName_ + " goes into the Windows VST3 folder (" + result.getErrorMessage() + ")");
+        worstGapMs_ = 0.0;
+        lastPoll_ = 0.0;
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        main_.showSide (MainComponent::Side::browser);
+        main_.browser().showInstruments();
+        main_.browser().rescanAfterImport();
+    });
+    waitUntil ("extra plug-in scan", 10 * 60 * 1000, [this] { watchHealth ("scanning extra"); return extraName_.isEmpty() || ! main_.browser().isScanning(); });
+    then (300, [this]
+    {
+        if (extraName_.isEmpty())
+            return;
+        const juce::PluginDescription* found = nullptr;
+        const auto known = bridge::knownBridgedPlugins (session_.engine());
+        juce::StringArray names;
+        for (auto& d : known)
+        {
+            names.add (d.name);
+            if (d.name.containsIgnoreCase (extraName_))
+                found = &d;
+        }
+        log ("extra scan took " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s: " + main_.browser().lastScanMessage() + " [" + names.joinIntoString (", ") + "]");
+        check (found != nullptr, extraName_ + " is found through Wine + Box64");
+        if (found == nullptr)
+        {
+            extraName_.clear();
+            return;
+        }
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        auto* t = session_.addPluginTrack (*found);
+        check (t != nullptr, extraName_ + " goes on a new track (" + session_.lastPluginError() + ")");
+        if (t != nullptr)
+            joinTrack_ = t->itemID;
+        else
+            extraName_.clear();
+    });
+    waitUntil ("extra plug-in loads", 8 * 60 * 1000, [this]
+    {
+        watchHealth ("loading extra");
+        if (extraName_.isEmpty())
+            return true;
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        return ext == nullptr || ext->getAudioPluginInstance() != nullptr || ! ext->isInitialisingAsync();
+    });
+    then (300, [this]
+    {
+        if (extraName_.isEmpty())
+            return;
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;
+        log (extraName_ + " start took " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s"
+             + (ext != nullptr && ext->getLoadError().isNotEmpty() ? ", error: " + ext->getLoadError() : juce::String()));
+        check (inst != nullptr && inst->isAlive(), extraName_ + " runs in Wine + Box64");
+        if (t == nullptr || inst == nullptr)
+        {
+            extraName_.clear();
+            return;
+        }
+        log (extraName_ + ": " + juce::String (inst->getParameters().size()) + " parameters, " + juce::String (inst->getNumPrograms()) + " programs");
+        auto* clip = session_.createClip (*t, 0.0, 16.0);
+        for (int i = 0; i < 16; ++i)
+            clip->getSequence().addNote (57 + (i % 4) * 3, te::BeatPosition::fromBeats (i * 1.0), te::BeatDuration::fromBeats (0.8), 110, 0, nullptr);
+        session_.setSolo (*t, true);
+        session_.seek (0.0);
+        if (! session_.isPlaying())
+            session_.togglePlay();
+        if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+            xruns0_ = dev->getXRunCount();
+        peak_ = -100.0f;
+        session_.takePeakDb (nullptr);
+        snap ("x1-loaded");
+    });
+    for (int i = 0; i < 40; ++i)
+        then (250, [this] { if (extraName_.isNotEmpty()) peak_ = juce::jmax (peak_, session_.takePeakDb (nullptr)); watchHealth ("playing extra"); });
+    then (100, [this]
+    {
+        if (extraName_.isEmpty())
+            return;
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;
+        check (peak_ > -40.0f, extraName_ + " is heard (peak " + juce::String (peak_, 1) + " dB)");
+        if (inst != nullptr)
+            log (extraName_ + " late blocks: " + juce::String (inst->numLateBlocks()) + ", alive " + juce::String (inst->isAlive() ? "yes" : "no"));
+        if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+            log (extraName_ + " xruns: " + juce::String (dev->getXRunCount() - xruns0_));
+        if (t != nullptr)
+            session_.setSolo (*t, false);
+        if (session_.isPlaying())
+            session_.togglePlay();
+        logMemory ("plug-in loaded, screen closed");
+        snap ("x2-played");
+    });
+
+    // 6. 플러그인 자체 화면을 앱 안에서: 열고 → 그림이 오고 → 톡 하면 화면이 바뀐다
+    then (300, [this]
+    {
+        if (extraName_.isEmpty())
+            return;
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;
+        check (inst != nullptr && inst->hasEditor(), extraName_ + " offers its own screen inside the app");
+        if (inst == nullptr || ! inst->hasEditor())
+            return;
+        main_.showPanel (MainComponent::Panel::plugins);
+        main_.pluginsArea().openView (t->itemID, ext->itemID, PluginDetailView::View::native);
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+    });
+    waitUntil ("plug-in screen arrives", 2 * 60 * 1000, [this]
+    {
+        watchHealth ("opening plug-in screen");
+        auto* view = remoteView();
+        // 첫 그림은 빈 창일 수 있다 (플러그인이 화면을 다 그리기 전): 그려질 때까지
+        return extraName_.isEmpty() || view == nullptr || view->errorText().isNotEmpty() || view->looksBlank()
+               || ((view->framesReceived() > 0 || view->usesScreen()) && colourCount (screenImage()) > 20);
+    });
+    then (100, [this]
+    {
+        if (auto* view = remoteView())
+        {
+            log ("plug-in windows: " + view->windowsInfo());
+            log ("plug-in screen path: " + juce::String (view->usesScreen() ? "app X server (winex11 + Vortek)" : "captured frames")
+                 + ", X server " + juce::String (winscreen::running() ? "on" : "off") + ", Vulkan " + juce::String (winscreen::hasVulkan() ? "yes" : "no")
+                 + ", X windows " + juce::String (winscreen::mappedWindows()));
+            log ("auto method colours: " + juce::String (colourCount (screenImage (true))));
+            if (! view->usesScreen() && colourCount (view->snapshot()) <= 20)
+                view->setMethod (2); // 다른 방법: WM_PRINTCLIENT
+        }
+    });
+    waitUntil ("plug-in screen (print method)", 12 * 1000, [this]
+    {
+        auto* view = remoteView();
+        return extraName_.isEmpty() || view == nullptr || view->usesScreen() || colourCount (view->snapshot()) > 20;
+    });
+    then (100, [this]
+    {
+        if (auto* view = remoteView())
+        {
+            log ("after method change colours: " + juce::String (colourCount (view->snapshot())));
+            view->setMethod (-1);
+        }
+    });
+    then (1500, [this]
+    {
+        auto* view = remoteView();
+        if (extraName_.isEmpty())
+            return;
+        check (view != nullptr && (view->framesReceived() > 0 || view->usesScreen()),
+               extraName_ + "'s screen shows in the app (" + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s"
+               + (view != nullptr && view->errorText().isNotEmpty() ? ", " + view->errorText() : juce::String())
+               + (view != nullptr ? ", " + view->editorArea().toString() : juce::String()) + ")");
+        if (view == nullptr || (view->framesReceived() == 0 && ! view->usesScreen()))
+            return;
+        logMemory ("plug-in screen open");
+        // 화면이 비지 않았는지 (모두 같은 색이 아님)
+        const auto img = screenImage (true);
+        const auto colours = colourCount (img);
+        check (colours > 20, extraName_ + "'s screen is drawn, not blank (" + juce::String (colours) + " colours)");
+        juce::PNGImageFormat png;
+        if (auto out = out_.getChildFile ("x3-screen-raw.png").createOutputStream())
+            png.writeImageToStream (img, *out);
+        snap ("x3-screen");
+        frames0_ = view->framesReceived();
+        before_ = img;
+        // 가운데쯤을 톡 (세럼: 오실레이터 쪽 칸)
+        const auto area = view->editorArea();
+        view->sendTap ({ area.getWidth() / 2, area.getHeight() / 3 });
+    });
+    then (3000, [this]
+    {
+        auto* view = remoteView();
+        if (extraName_.isEmpty() || view == nullptr || ! before_.isValid())
+            return;
+        const auto after = screenImage (true);
+        int diff = 0;
+        if (after.getWidth() == before_.getWidth() && after.getHeight() == before_.getHeight())
+            for (int y = 0; y < after.getHeight(); y += 4)
+                for (int x = 0; x < after.getWidth(); x += 4)
+                    diff += after.getPixelAt (x, y) != before_.getPixelAt (x, y) ? 1 : 0;
+        log (extraName_ + " screen after a tap: " + juce::String (view->framesReceived() - frames0_) + " updates, " + juce::String (diff) + " samples changed");
+        check (view->framesReceived() > frames0_ || diff > 0, extraName_ + "'s screen answers a tap");
+        snap ("x4-tapped");
+        if (view->usesScreen())
+        {
+            juce::PNGImageFormat png;
+            if (auto out = out_.getChildFile ("x4-screen-raw.png").createOutputStream())
+                png.writeImageToStream (after, *out);
+        }
+        main_.pluginsArea().closeDetail (false);
+    });
+    then (3000, [this] { if (extraName_.isNotEmpty()) logMemory ("plug-in screen closed"); });
+}
+
+juce::Image DeviceScenario::screenImage (bool fresh)
+{
+    auto* view = remoteView();
+    if (view == nullptr)
+        return {};
+    if (! view->usesScreen())
+        return view->snapshot();
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (fresh || ! screenCache_.isValid() || now - screenCacheAt_ > 1000.0)
+    {
+        screenCache_ = view->screenSnapshot();
+        screenCacheAt_ = now;
+    }
+    return screenCache_;
+}
+
+void DeviceScenario::logMemory (const juce::String& label)
+{
+   #if JUCE_LINUX || JUCE_ANDROID
+    // 같은 사용자(앱)의 프로세스마다 PSS (smaps_rollup, 없으면 RSS)
+    const auto uid = ::getuid();
+    juce::int64 total = 0;
+    juce::StringArray parts;
+    for (const auto& d : juce::File ("/proc").findChildFiles (juce::File::findDirectories, false))
+    {
+        if (! d.getFileName().containsOnly ("0123456789"))
+            continue;
+        struct stat st {};
+        if (::stat (d.getFullPathName().toRawUTF8(), &st) != 0 || st.st_uid != uid)
+            continue;
+        juce::int64 kb = 0;
+        for (const auto& line : juce::StringArray::fromLines (d.getChildFile ("smaps_rollup").loadFileAsString()))
+            if (line.startsWith ("Pss:"))
+                kb = line.fromFirstOccurrenceOf (":", false, false).trim().getLargeIntValue();
+        if (kb == 0)
+            for (const auto& line : juce::StringArray::fromLines (d.getChildFile ("status").loadFileAsString()))
+                if (line.startsWith ("VmRSS:"))
+                    kb = line.fromFirstOccurrenceOf (":", false, false).trim().getLargeIntValue();
+        if (kb <= 0)
+            continue;
+        auto name = d.getChildFile ("cmdline").loadFileAsString().replaceCharacter ('\0', ' ').trim();
+        name = name.fromLastOccurrenceOf ("/", false, false).substring (0, 40);
+        total += kb;
+        parts.add (name + " " + juce::String (kb / 1024) + " MB");
+    }
+    log ("memory (" + label + "): total " + juce::String (total / 1024) + " MB | " + parts.joinIntoString (" | "));
+   #else
+    juce::ignoreUnused (label);
+   #endif
+}
+
+int DeviceScenario::colourCount (const juce::Image& img)
+{
+    std::set<juce::uint32> colours;
+    for (int y = 0; y < img.getHeight(); y += 7)
+        for (int x = 0; x < img.getWidth(); x += 7)
+            colours.insert (img.getPixelAt (x, y).getARGB());
+    return (int) colours.size();
+}
+
+bridge::RemoteEditorView* DeviceScenario::remoteView()
+{
+    if (auto* d = main_.pluginsArea().detail())
+        if (auto* h = d->nativeHolder())
+            return dynamic_cast<bridge::RemoteEditorView*> (&h->editor());
+    return nullptr;
 }
 
 } // namespace pd

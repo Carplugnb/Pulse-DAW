@@ -33,6 +33,10 @@ struct Runtime
     juce::Array<juce::File> pluginFolders; // 기본으로 찾아볼 VST3 폴더
     juce::StringArray archs;    // 돌릴 수 있는 바이너리 종류 (BinaryArch.h의 archKey: "windows-x64" …)
     juce::String problem;       // 비어 있지 않으면 쓸 수 없는 이유
+    // 플러그인 화면 (runtime.json "screen"): 앱 안 X 서버(WinScreen)에 Wine 창을 띄운다. 켜졌을 때만 screenEnv 를 더한다
+    // (DISPLAY 는 앱이 넣는다). WINEDLLOVERRIDES 는 기존 값 뒤에 이어 붙인다.
+    bool hasScreen = false;
+    juce::StringArray screenEnv;
     // PC 브리지 (id "pc"): 같은 Wi-Fi의 PC에서 도는 PocketDAWBridge --serve
     juce::String remoteHost, remoteCode;
     int remotePort = 0, remoteLatencyMs = 40;
@@ -157,6 +161,8 @@ public:
     ~BridgedInstance() override;
 
     bool isAlive() const;
+    /** 같은 Wine 프로세스에 함께 있는 플러그인 수 (자기 포함). 혼자 띄웠으면 0. */
+    int sharedSessions() const;
     /** 플러그인 자체 화면을 호스트 쪽 창으로 연다 (Wine 창). */
     bool showRemoteEditor();
     /** 테스트용: 호스트 프로세스를 강제로 끝낸다. */
@@ -171,8 +177,11 @@ public:
     double getTailLengthSeconds() const override { return tail_; }
     bool acceptsMidi() const override { return acceptsMidi_; }
     bool producesMidi() const override { return producesMidi_; }
-    bool hasEditor() const override { return false; }
-    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    /** 플러그인 화면을 앱 안에 그림으로 (Wine 너머, PC 브리지는 아님). */
+    bool hasEditor() const override;
+    juce::AudioProcessorEditor* createEditor() override;
+    /** 브리지에 메시지 하나 보내고 답을 기다린다 (플러그인 화면 그림 · 입력, 스레드에서). */
+    juce::ValueTree editorRequest (juce::ValueTree msg, int timeoutMs);
 
     int getNumPrograms() override { return programs_.size(); }
     int getCurrentProgram() override { return currentProgram_; }
@@ -203,19 +212,39 @@ private:
     juce::String textFor (int index, float value);
     float valueFor (int index, const juce::String& text);
     bool processChunk (juce::AudioBuffer<float>&, int start, int num, const juce::MidiBuffer& in, juce::MidiBuffer& out);
-    /** 한 블록 늦게 (에뮬레이션 길): 이번 블록을 보내고, 앞 블록의 답을 내보낸다. 기다리지 않는다. */
+    /** 미리 처리 (에뮬레이션 길): 들어온 블록을 줄 세워 브리지에 보내고, 받아 둔 소리를 정해진 만큼 늦게 내보낸다.
+        오디오 스레드는 기다리지 않는다. 브리지가 잠깐 늦어도(번역 · 메모리 정리) 미리 받아 둔 만큼은 끊기지 않고,
+        밀린 블록은 다음에 한꺼번에 보내 따라잡는다. 비어서 조용히 내보낸 만큼은 나중에 온 소리에서 버려 박자를 지킨다. */
     void processPipelined (juce::AudioBuffer<float>&, juce::MidiBuffer& midi);
 public:
-    /** Wine · Box64 처럼 느린 길: 오디오 스레드가 답을 기다리며 돌지 않게 한 블록 늦게 받아 쓴다 (그만큼 지연으로 알린다). */
+    /** Wine · Box64 처럼 느린 길: 미리 처리한다 (그만큼 지연으로 알리고 DAW 가 맞춘다). */
     void setPipelined (bool on) { pipelined_ = on; }
     bool isPipelined() const { return pipelined_; }
+    /** 직접 연주 · 녹음 중인 트랙: 미리 처리를 짧게 (한 블록). 메시지 스레드에서. 지연이 바뀌면 true. */
+    bool setLivePlaying (bool live);
+    bool isLivePlaying() const { return pipeLive_.load(); }
+    /** 재생 중 미리 처리 길이 (샘플). */
+    int anticipationSamples() const { return pipeDepth_; }
+    /** 미리 처리 길이 (ms, 기본 80). 다음 prepareToPlay 부터. */
+    static inline std::atomic<int> anticipationMs { 80 };
 private:
     bool pipelined_ = false;
     bool pipePending_ = false;
-    int pipeLatency_ = 0;
+    int pipeLatency_ = 0;            // 짧은 지연 (한 블록): 멈춰 있을 때 · 직접 연주할 때
+    int pipeDepth_ = 0;              // 재생 중 지연 (미리 처리)
+    int pluginLatency_ = 0;
+    std::atomic<bool> pipeLive_ { false };
+    int pipeTarget_ = -1;            // 지금 맞춰 둔 지연
     juce::AudioBuffer<float> pipeFifo_;
     int pipeRead_ = 0, pipeFill_ = 0;
-    juce::MidiBuffer pipeMidiCarry_, pipeMidiOut_;
+    juce::AudioBuffer<float> pipeIn_; // 아직 보내지 않은 입력
+    int pipeInLen_ = 0, pipeInflight_ = 0, pipeDebt_ = 0, pipeGap_ = 0;
+    juce::MidiBuffer pipeInMidi_, pipeMidiTemp_, pipeMidiOut_;
+    struct QueuedBlock { int length = 0; bool hasPosition = false; juce::AudioPlayHead::PositionInfo position; };
+    std::array<QueuedBlock, 32> pipeBlocks_;
+    int pipeBlockCount_ = 0;
+    const QueuedBlock* positionOverride_ = nullptr;
+    void pipeAppend (const float* const* data, int channels, int n);
     void fillRequest (pdbridge::SharedBlock&, const juce::AudioBuffer<float>&, int start, int num, const juce::MidiBuffer& in);
     void processRemote (juce::AudioBuffer<float>&, juce::MidiBuffer&);
     struct Remote;

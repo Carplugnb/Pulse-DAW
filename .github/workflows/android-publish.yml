@@ -38,16 +38,27 @@ jobs:
           apk=$(find apk -name '*.apk' | head -1)
           [ -n "$apk" ] || { echo "::error::APK가 없어요"; exit 1; }
           sha=$(gh run view "$run_id" -R "$REPO" --json headSha -q .headSha)
-          cp "$apk" PocketDAW-android-arm64.apk
+          cp "$apk" Pulse-android-arm64.apk
           echo "SHA=$sha" >> "$GITHUB_ENV"
-          ls -la PocketDAW-android-arm64.apk
+          ls -la Pulse-android-arm64.apk
 
-      - name: 릴리스 android-latest 바꾸기
+      - name: 릴리스 android-latest 바꾸기 (앱 자체 업데이트가 여기서 받는다)
         run: |
+          # 앱이 읽는 latest.json (src/ui/Updater.h githubLatestJsonUrl). versionCode 는 CMakeLists 의 판에서: 0.14.2 → 1402
+          gh api "repos/$REPO/contents/CMakeLists.txt?ref=$SHA" -q .content | base64 -d > CMakeLists.txt
+          VERSION=$(grep -oP 'project\(PocketDAW VERSION \K[0-9.]+' CMakeLists.txt)
+          IFS=. read -r MA MI PA <<< "$VERSION"
+          CODE=$((MA * 10000 + MI * 100 + PA))
+          SIZE=$(stat -c %s Pulse-android-arm64.apk)
+          NOTES=$(gh api "repos/$REPO/commits/$SHA" -q '.commit.message' | head -1)
+          APK_URL="https://github.com/$REPO/releases/download/android-latest/Pulse-android-arm64.apk"
+          jq -n --arg v "$VERSION" --argjson c "$CODE" --arg a "$APK_URL" --argjson s "$SIZE" --arg n "$NOTES" \
+            '{version: $v, versionCode: $c, apk: $a, size: $s, notes: $n}' > latest.json
+          cat latest.json
           gh release delete android-latest -R "$REPO" --yes --cleanup-tag || true
-          gh release create android-latest PocketDAW-android-arm64.apk -R "$REPO" \
+          gh release create android-latest Pulse-android-arm64.apk latest.json -R "$REPO" \
             --target "$SHA" --prerelease \
-            --title "PocketDAW 안드로이드 최신 빌드" \
+            --title "Pulse 안드로이드 최신 빌드" \
             --notes "커밋 ${SHA:0:7} 에서 자동으로 빌드한 arm64 APK예요."
 
       # 자체 업데이트: Cloudflare R2 버킷에 APK와 latest.json을 올린다 (main만).
@@ -62,7 +73,7 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           BUCKET: pocketdaw-releases
-          DOWNLOAD_BASE: https://pocketdaw.semanti-symptom.org
+          DOWNLOAD_BASE: https://pulse.semanti-symptom.org
           BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
         run: |
           if [ "$BRANCH" != "main" ]; then
@@ -77,15 +88,15 @@ jobs:
           VERSION=$(grep -oP 'project\(PocketDAW VERSION \K[0-9.]+' CMakeLists.txt)
           IFS=. read -r MA MI PA <<< "$VERSION"
           CODE=$((MA * 10000 + MI * 100 + PA))
-          SIZE=$(stat -c %s PocketDAW-android-arm64.apk)
+          SIZE=$(stat -c %s Pulse-android-arm64.apk)
           NOTES=$(gh api "repos/$REPO/commits/$SHA" -q '.commit.message' | head -1)
-          KEY="android/PocketDAW-$VERSION-arm64.apk"
+          KEY="android/Pulse-$VERSION-arm64.apk"
           jq -n --arg v "$VERSION" --argjson c "$CODE" --arg a "$DOWNLOAD_BASE/$KEY" --argjson s "$SIZE" --arg n "$NOTES" \
             '{version: $v, versionCode: $c, apk: $a, size: $s, notes: $n}' > latest.json
           cat latest.json
           ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
           # APK 먼저, 그다음 latest.json (앱이 아직 없는 파일을 가리키지 않게). latest.json은 캐시하지 않는다.
-          aws s3 cp PocketDAW-android-arm64.apk "s3://$BUCKET/$KEY" --endpoint-url "$ENDPOINT" \
+          aws s3 cp Pulse-android-arm64.apk "s3://$BUCKET/$KEY" --endpoint-url "$ENDPOINT" \
             --content-type application/vnd.android.package-archive
           aws s3 cp latest.json "s3://$BUCKET/android/latest.json" --endpoint-url "$ENDPOINT" \
             --content-type application/json --cache-control "no-cache, max-age=0"

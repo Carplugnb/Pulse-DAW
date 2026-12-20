@@ -1,5 +1,6 @@
 #pragma once
 
+#include "UrlStream.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/Session.h"
 
@@ -15,13 +16,27 @@ public:
 
     using Done = std::function<void (bool ok, const juce::String& message)>;
 
+    /** 다음 가져오기에서 파일을 고른 뒤, 읽기 직전에 한 번 부른다 (고르기를 취소하면 부르지 않는다). */
+    std::function<void()> beforeUse;
+
     void importMidi (double atBeat, Done done)
     {
         open (u8 ("MIDI 파일 가져오기"), "*.mid;*.midi;*.smf", [this, atBeat, done] (const juce::URL& url, const juce::String& name)
         {
-            auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
+            auto in = ui::openUrlStream (url);
             const auto n = in != nullptr ? session_.importMidi (*in, name, atBeat) : 0;
             done (n > 0, n > 0 ? u8 ("MIDI 트랙 ") + juce::String (n) + u8 ("개를 가져왔어요.") : u8 ("MIDI 파일을 읽지 못했어요."));
+        });
+    }
+
+    void importLmms (Done done)
+    {
+        open (u8 ("LMMS 프로젝트 가져오기"), "*.mmp;*.mmpz", [this, done] (const juce::URL& url, const juce::String& name)
+        {
+            auto in = ui::openUrlStream (url);
+            juce::String report;
+            const auto n = in != nullptr ? session_.importLmms (*in, name, report) : 0;
+            done (n > 0, n > 0 ? report : (report.isNotEmpty() ? report : u8 ("LMMS 프로젝트를 읽지 못했어요.")));
         });
     }
 
@@ -29,7 +44,7 @@ public:
     {
         open (u8 ("오디오 파일 가져오기"), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3", [this, atBeat, done] (const juce::URL& url, const juce::String& name)
         {
-            auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
+            auto in = ui::openUrlStream (url);
             auto* clip = in != nullptr ? session_.importAudio (*in, name, atBeat) : nullptr;
             done (clip != nullptr, clip != nullptr ? u8 ("오디오를 가져왔어요.")
                                                    : (session_.lastImportError().isNotEmpty() ? session_.lastImportError() : u8 ("파일을 열지 못했어요.")));
@@ -112,11 +127,15 @@ private:
     {
         chooser_ = std::make_unique<juce::FileChooser> (title, juce::File(), patterns);
         chooser_->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                               [use] (const juce::FileChooser& fc)
+                               [this, use] (const juce::FileChooser& fc)
                                {
                                    const auto url = fc.getURLResult();
+                                   auto before = std::move (beforeUse);
+                                   beforeUse = nullptr;
                                    if (url.isEmpty())
                                        return;
+                                   if (before)
+                                       before();
                                    juce::String name;
                                    if (url.isLocalFile())
                                        name = url.getLocalFile().getFileName();

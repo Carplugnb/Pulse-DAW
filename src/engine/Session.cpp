@@ -563,10 +563,29 @@ juce::File Session::uniqueProjectFile (const juce::String& baseName) const
 
 void Session::newProject (bool withDemo)
 {
+    newProject (withDemo ? ProjectTemplate::demo : ProjectTemplate::empty);
+}
+
+juce::String Session::templateName (ProjectTemplate t)
+{
+    switch (t)
+    {
+        case ProjectTemplate::beat:      return "Beat";
+        case ProjectTemplate::band:      return "Band";
+        case ProjectTemplate::recording: return "Recording";
+        case ProjectTemplate::demo:      return "Demo";
+        case ProjectTemplate::canon:     return "Canon (VitaRM)";
+        case ProjectTemplate::empty:     break;
+    }
+    return "Untitled";
+}
+
+void Session::newProject (ProjectTemplate kind)
+{
     if (edit_ != nullptr && hasUnsavedChanges())
         save();
 
-    const auto file = uniqueProjectFile (withDemo ? "Demo" : "Untitled");
+    const auto file = uniqueProjectFile (templateName (kind));
     auto created = te::createEmptyEdit (engine_, file);
     for (auto* t : te::getAudioTracks (*created)) // 빈 Edit에 기본으로 들어 있는 트랙은 지우고 우리 트랙으로 채운다
         created->deleteTrack (t);
@@ -574,15 +593,76 @@ void Session::newProject (bool withDemo)
     installEdit (std::move (created), file);
     configureNewEdit();
 
-    if (withDemo)
+    switch (kind)
     {
-        seedDemo();
-    }
-    else
-    {
-        auto* t = addInstrumentTrack (InstrumentPreset::keys);
-        if (auto* clip = createClip (*t, 0.0, 16.0))
-            select (t, clip);
+        case ProjectTemplate::demo:
+            seedDemo();
+            break;
+
+        case ProjectTemplate::canon:
+            seedCanonDemo();
+            break;
+
+        case ProjectTemplate::beat:
+        {
+            // 드럼 패드 · 베이스 · 건반에 빈 4마디 리전을 깔아 두고 드럼을 고른 채로 연다 (바로 찍어 넣게)
+            auto* drums = addBuiltInTrack ("drums");
+            if (drums != nullptr)
+                drums->setName ("Drums");
+            auto* bass = addInstrumentTrack (InstrumentPreset::bass, "Bass");
+            auto* keys = addInstrumentTrack (InstrumentPreset::keys, "Keys");
+            te::MidiClip* first = nullptr;
+            for (auto* t : { drums, bass, keys })
+                if (t != nullptr)
+                    if (auto* c = createClip (*t, 0.0, 16.0); first == nullptr)
+                        first = c;
+            if (drums != nullptr && first != nullptr)
+                select (drums, first);
+            break;
+        }
+
+        case ProjectTemplate::band:
+        {
+            // Pulse Band 세 연주자 (코드 트랙을 따른다. 코드가 없으면 프로젝트 조의 으뜸 화음)
+            const std::pair<PlayerKind, const char*> players[] = { { PlayerKind::drums, "Drums" }, { PlayerKind::bass, "Bass" }, { PlayerKind::keys, "Keys" } };
+            te::AudioTrack* firstTrack = nullptr;
+            te::MidiClip* firstClip = nullptr;
+            for (const auto& [kindOf, name] : players)
+            {
+                auto* t = kindOf == PlayerKind::drums ? addBuiltInTrack ("drums")
+                                                      : addInstrumentTrack (kindOf == PlayerKind::bass ? InstrumentPreset::bass : InstrumentPreset::keys);
+                if (t == nullptr)
+                    continue;
+                t->setName (name);
+                PlayerSettings settings;
+                settings.kind = kindOf;
+                auto* c = createSessionPlayer (*t, settings);
+                if (firstTrack == nullptr)
+                    firstTrack = t, firstClip = c;
+            }
+            if (firstTrack != nullptr)
+                select (firstTrack, firstClip);
+            break;
+        }
+
+        case ProjectTemplate::recording:
+        {
+            // 목소리·악기를 받을 오디오 트랙 하나 + 반주를 칠 건반 (오디오 트랙을 고른 채로: 녹음 단추가 바로 그 트랙에)
+            auto* keys = addInstrumentTrack (InstrumentPreset::keys, "Keys");
+            if (keys != nullptr)
+                createClip (*keys, 0.0, 16.0);
+            if (auto* voice = addAudioTrack ("Vocal"))
+                select (voice, nullptr);
+            break;
+        }
+
+        case ProjectTemplate::empty:
+        {
+            auto* t = addInstrumentTrack (InstrumentPreset::keys);
+            if (auto* clip = createClip (*t, 0.0, 16.0))
+                select (t, clip);
+            break;
+        }
     }
 
     undoManager().clearUndoHistory();
@@ -2781,7 +2861,12 @@ te::AudioTrack* Session::autoFreezeTick (double userIdleSeconds, const AutoFreez
             continue;
         if (const auto skip = autoFreezeSkipUntilMs_.find (t->itemID); skip != autoFreezeSkipUntilMs_.end() && now < skip->second)
             continue;
-        const auto cpu = measuredTrackCpu (*t);
+        auto cpu = measuredTrackCpu (*t);
+        // Wine(Box64) 플러그인은 다른 프로세스에서 돌아 여기 CPU 로 잡히지 않지만 가장 무겁다: 먼저 얼린다
+        for (auto* plugin : t->pluginList)
+            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin))
+                if (auto* bridged = dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()); bridged != nullptr && bridged->isPipelined())
+                    cpu = juce::jmax (cpu, 0.6);
         const auto length = t->getLengthIncludingInputTracks().inSeconds();
         const auto estimate = length * juce::jmax (cpu, 0.02) * 1.5 + 0.5;
         if (cpu >= rules.minCpu && estimate <= rules.maxRenderSeconds && cpu > bestCpu)
@@ -3984,6 +4069,14 @@ void Session::setRecordArmed (te::AudioTrack& t, bool on)
         t.state.setProperty ("pdArm", true, nullptr);
     else
         t.state.removeProperty ("pdArm", nullptr);
+    // Wine 플러그인: 녹음 대기 트랙은 직접 연주하므로 미리 처리를 짧게 (지연이 바뀌면 재생 그래프를 다시 짠다)
+    bool latencyChanged = false;
+    for (auto* plugin : t.pluginList)
+        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin))
+            if (auto* bridged = dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()))
+                latencyChanged = bridged->setLivePlaying (on) || latencyChanged;
+    if (latencyChanged)
+        edit_->restartPlayback();
     for (auto* l : listeners_.getListeners()) l->selectionChanged();
 }
 
@@ -4555,6 +4648,87 @@ void Session::setClipTake (te::Clip& clip, int take)
     clip.state.setProperty ("pdTake", take, &undoManager());
 }
 
+std::vector<te::AudioClipBase*> Session::takeGroup (te::Clip& clip)
+{
+    std::vector<te::AudioClipBase*> group;
+    auto* audio = dynamic_cast<te::AudioClipBase*> (&clip);
+    auto* track = dynamic_cast<te::ClipTrack*> (clip.getTrack());
+    if (audio == nullptr || track == nullptr || clipTakeCount (clip) < 2)
+        return group;
+    const auto file = audio->getAudioFile().getFile();
+    const auto len = (double) clip.state.getProperty ("pdTakeLen", 0.0);
+    for (auto* c : track->getClips())
+        if (auto* a = dynamic_cast<te::AudioClipBase*> (c))
+            if (clipTakeCount (*a) >= 2 && a->getAudioFile().getFile() == file && std::abs ((double) a->state.getProperty ("pdTakeLen", 0.0) - len) < 1.0e-6)
+                group.push_back (a);
+    std::sort (group.begin(), group.end(), [this] (auto* a, auto* b) { return clipStartBeat (*a) < clipStartBeat (*b); });
+    return group;
+}
+
+double Session::takeSourceSeconds (const te::Clip& piece, int take, double beat) const
+{
+    const auto len = (double) piece.state.getProperty ("pdTakeLen", 0.0);
+    const auto base = (double) piece.state.getProperty ("pdTakeBase", 0.0);
+    // 이 조각의 처음이 루프 안의 몇 초인지 (오프셋 = 바탕 + 테이크 × 길이 + 루프 안 시각)
+    const auto loopTimeAtStart = piece.getPosition().getOffset().inSeconds() - base - clipTake (piece) * len;
+    const auto since = beatsToSeconds (beat) - beatsToSeconds (clipStartBeat (piece));
+    return base + take * len + loopTimeAtStart + since;
+}
+
+void Session::compTake (te::Clip& anyPiece, double fromBeat, double toBeat, int take)
+{
+    if (toBeat < fromBeat)
+        std::swap (fromBeat, toBeat);
+    auto* track = dynamic_cast<te::ClipTrack*> (anyPiece.getTrack());
+    if (track == nullptr || clipTakeCount (anyPiece) < 2 || toBeat - fromBeat < 1.0e-3)
+        return;
+    take = juce::jlimit (0, clipTakeCount (anyPiece) - 1, take);
+    batch ("Comp takes", [&]
+    {
+        // 1) 구간 끝에서 자른다 (구간 안의 조각만 고르게)
+        for (auto edge : { fromBeat, toBeat })
+            for (auto* piece : takeGroup (anyPiece))
+                if (edge > clipStartBeat (*piece) + 1.0e-4 && edge < clipStartBeat (*piece) + clipLengthBeats (*piece) - 1.0e-4)
+                {
+                    splitClip (*piece, edge);
+                    break;
+                }
+        // 2) 구간 안 조각을 그 테이크로
+        auto group = takeGroup (anyPiece);
+        for (auto* piece : group)
+        {
+            const auto mid = clipStartBeat (*piece) + clipLengthBeats (*piece) * 0.5;
+            if (mid > fromBeat && mid < toBeat)
+                setClipTake (*piece, take);
+        }
+        // 3) 같은 테이크로 바로 이어지는 조각은 하나로 (잘게 쪼개지지 않게)
+        group = takeGroup (anyPiece);
+        for (size_t i = 0; i + 1 < group.size();)
+        {
+            auto* a = group[i];
+            auto* b = group[i + 1];
+            const auto aEnd = clipStartBeat (*a) + clipLengthBeats (*a);
+            if (clipTake (*a) == clipTake (*b) && std::abs (aEnd - clipStartBeat (*b)) < 1.0e-4)
+            {
+                const auto end = b->getPosition().getEnd();
+                deleteClip (*b);
+                a->setEnd (end, false);
+                group.erase (group.begin() + (long) i + 1);
+                continue;
+            }
+            ++i;
+        }
+        // 4) 이음매에 짧은 페이드 (딸깍 없게)
+        group = takeGroup (anyPiece);
+        const auto fade = te::TimeDuration::fromSeconds (0.006);
+        for (size_t i = 0; i < group.size(); ++i)
+        {
+            group[i]->setFadeIn (i > 0 ? fade : te::TimeDuration());
+            group[i]->setFadeOut (i + 1 < group.size() ? fade : te::TimeDuration());
+        }
+    });
+}
+
 te::MidiClip* Session::stopRecording()
 {
     if (inputOpening_)
@@ -4833,6 +5007,102 @@ void Session::seedDemo()
         leadClip->getSequence().addNote ((int) m[2], beatPos (m[0]), beatLen (m[1]), 100, 0, nullptr);
 
     select (bass, bassClip);
+}
+
+void Session::seedCanonDemo()
+{
+    // 파헬벨 캐논 D장조 (퍼블릭 도메인) 의 8화음 진행 · 베이스 · 첫 선율을 VitaRM 으로. 90 BPM 하프타임, 16마디.
+    // 앞 8마디: 패드 · 서브 베이스 · 긴 선율 (하이햇과 킥만), 뒤 8마디: 플럭 아르페지오 · 8분음 선율 · 드럼 전부.
+    setBpm (90.0);
+    setKey (2, false);
+
+    const int bassLine[8] = { 50, 45, 47, 42, 43, 38, 43, 45 }; // D A B F# G D G A
+    const int chords[8][3] = { { 62, 66, 69 }, { 61, 64, 69 }, { 62, 66, 71 }, { 61, 66, 69 },
+                               { 62, 67, 71 }, { 62, 66, 69 }, { 62, 67, 71 }, { 61, 64, 69 } };
+    // VitaRM 기본 프리셋 번호: 1 Supersaw Lead · 2 Sub Bass · 3 Warm Pad · 4 Pluck
+    const auto vital = [this] (const char* name, int program) -> te::AudioTrack*
+    {
+        auto* t = addBuiltInTrack ("vial", name);
+        if (t != nullptr)
+            if (auto* inst = instrumentOf (*t))
+                setProgram (*inst, program);
+        return t;
+    };
+
+    auto* drums = addBuiltInTrack ("drums", "Drums");
+    auto* bass = vital ("Sub Bass", 2);
+    auto* pad = vital ("Pad", 3);
+    auto* pluck = vital ("Pluck", 4);
+    auto* lead = vital ("Lead", 1);
+    // 다 합쳐 꼭대기가 0 dBFS 에 붙지 않게 여유를 둔다 (전에는 -0.4 dB: 기기에서 소리마다 위상이 달라 넘치면 깨진다)
+    if (drums != nullptr) setVolumeDb (*drums, -4.0f, false);
+    if (bass != nullptr) setVolumeDb (*bass, -2.0f, false);
+    if (pad != nullptr) setVolumeDb (*pad, -6.0f, false);
+    if (pluck != nullptr) setVolumeDb (*pluck, -7.0f, false);
+    if (lead != nullptr) setVolumeDb (*lead, -6.0f, false);
+
+    const double bars = 16.0, len = bars * 4.0;
+    auto* drumClip = drums != nullptr ? createClip (*drums, 0.0, len) : nullptr;
+    auto* bassClip = bass != nullptr ? createClip (*bass, 0.0, len) : nullptr;
+    auto* padClip = pad != nullptr ? createClip (*pad, 0.0, len) : nullptr;
+    auto* pluckClip = pluck != nullptr ? createClip (*pluck, 32.0, 32.0) : nullptr;
+    auto* leadClip = lead != nullptr ? createClip (*lead, 0.0, len) : nullptr;
+    const auto note = [] (te::MidiClip* c, int pitch, double start, double length, int velocity)
+    {
+        if (c != nullptr)
+            c->getSequence().addNote (pitch, beatPos (start - c->getStartBeat().inBeats()), beatLen (length), velocity, 0, nullptr);
+    };
+
+    for (int bar = 0; bar < 16; ++bar)
+    {
+        const int i = bar % 8;
+        const double at = bar * 4.0;
+        const bool full = bar >= 8;
+
+        // 베이스: 마디 첫 박에 길게, 뒤 8마디는 셋째 박에 옥타브 위를 한 번 더
+        note (bassClip, bassLine[i], at, full ? 2.0 : 3.5, 110);
+        if (full)
+            note (bassClip, bassLine[i] + 12, at + 2.5, 1.0, 96);
+
+        for (auto pitch : chords[i])
+            note (padClip, pitch, at, 4.0, 72);
+
+        // 드럼 (36 킥 · 39 클랩 · 42 닫힌 하이햇 · 46 열린 하이햇 · 49 크래시)
+        for (int e = 0; e < 8; ++e)
+            note (drumClip, e == 7 && full ? 46 : 42, at + e * 0.5, 0.25, e % 2 == 0 ? 92 : 70);
+        note (drumClip, 36, at, 0.5, 120);
+        if (full || bar >= 4)
+            note (drumClip, 39, at + 2.0, 0.5, 112);
+        if (full)
+            note (drumClip, 36, at + 1.5, 0.5, 100), note (drumClip, 36, at + 2.75, 0.25, 96);
+        if (bar == 8)
+            note (drumClip, 49, at, 1.0, 110);
+
+        // 플럭: 화음음을 16분음으로 오르내린다 (뒤 8마디)
+        if (full)
+        {
+            const int arp[8] = { chords[i][0] + 12, chords[i][1] + 12, chords[i][2] + 12, chords[i][1] + 24,
+                                 chords[i][2] + 12, chords[i][1] + 12, chords[i][0] + 12, chords[i][1] + 12 };
+            for (int s = 0; s < 16; ++s)
+                note (pluckClip, arp[s % 8], at + s * 0.25, 0.22, s % 4 == 0 ? 100 : 78);
+        }
+    }
+
+    // 선율: 앞 8마디는 캐논 첫 선율 (F# E D C# B A B C#, 마디마다 한 음), 뒤 8마디는 8분음으로 움직인다
+    const int slow[8] = { 78, 76, 74, 73, 71, 69, 71, 73 };
+    for (int bar = 0; bar < 8; ++bar)
+        note (leadClip, slow[bar], bar * 4.0, 3.75, 96);
+    const int fast[8][8] = { { 74, 78, 81, 79, 78, 74, 78, 76 }, { 74, 71, 74, 69, 67, 71, 69, 67 },
+                             { 71, 74, 78, 74, 76, 74, 73, 71 }, { 73, 69, 73, 78, 76, 73, 69, 73 },
+                             { 71, 74, 79, 78, 76, 74, 71, 74 }, { 74, 78, 81, 78, 76, 74, 73, 74 },
+                             { 71, 74, 76, 79, 78, 76, 74, 71 }, { 73, 76, 81, 79, 76, 73, 69, 73 } };
+    for (int bar = 0; bar < 8; ++bar)
+        for (int e = 0; e < 8; ++e)
+            note (leadClip, fast[bar][e], (8 + bar) * 4.0 + e * 0.5, 0.45, e % 2 == 0 ? 104 : 88);
+
+    setLoopRange (0.0, len);
+    if (lead != nullptr)
+        select (lead, leadClip);
 }
 
 } // namespace pd

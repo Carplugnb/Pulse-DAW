@@ -15,6 +15,20 @@ void openAppSettings();
 int thermalStatus();
 /** 쓸 수 있는 메모리 (MB). 시스템이 모자라다고 보면 음수. 0이면 모름. */
 juce::int64 availableMemoryMB();
+/** 기기 전체 메모리 (MB). 0이면 모름. */
+juce::int64 totalMemoryMB();
+/** 시스템의 메모리 줄이기 요청(onTrimMemory)을 받기 시작한다 (메인 스레드에서 한 번). */
+void watchMemory();
+/** 그 뒤 모인 가장 큰 요청 수준 (0 없음 · 5~15 실행 중 모자람 · 20 화면 뒤로 · 40~80 정리 직전). 가져가면 비운다. */
+int takeMemoryTrimLevel();
+
+/** 다른 앱에서 'Pulse로 열기' · '공유' 로 넘어온 파일 주소들 (content:// · file://). 한 번 가져가면 비운다. 안드로이드가 아니면 빈 목록. */
+juce::StringArray takeSharedFiles();
+/** 안드로이드 content:// 주소의 파일을 destDir 안으로 복사한다 (ContentResolver). 실패하거나 안드로이드가 아니면 빈 File. */
+juce::File copyContentUri (const juce::String& uri, const juce::File& destDir);
+/** 시험용: 다른 앱에서 넘어온 것처럼 (데스크톱만). */
+void pretendShared (const juce::String& url);
+
 /** 제조사 · 모델 · 칩 ("samsung", "SM-X920", "MediaTek MT6989"). */
 juce::StringArray deviceAndChip();
 /** 칩 이름으로 짐작한 계열 ("Snapdragon", "Dimensity", "Exynos", "Tensor", 모르면 빈 문자열). */

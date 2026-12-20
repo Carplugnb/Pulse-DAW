@@ -1,4 +1,5 @@
 #pragma once
+#include "UrlStream.h"
 #include <set>
 
 #include "../engine/PerfLog.h"
@@ -468,7 +469,7 @@ private:
                     name = doc.getInfo().getName();
                #endif
                 const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (juce::File::createLegalFileName (name));
-                if (auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)))
+                if (auto in = ui::openUrlStream (url))
                 {
                     temp.deleteFile();
                     juce::FileOutputStream out (temp);

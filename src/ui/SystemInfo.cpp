@@ -75,6 +75,45 @@ void requestBatteryUnrestricted()
     }, false);
 }
 
+juce::StringArray takeSharedFiles()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> juce::StringArray
+    {
+        juce::StringArray out;
+        auto activity = juce::getMainActivity();
+        auto m = env->GetStaticMethodID (cls, "takeSharedUris", "(Landroid/app/Activity;)[Ljava/lang/String;");
+        if (m == nullptr || activity == nullptr)
+            return out;
+        const juce::LocalRef<jobjectArray> arr { (jobjectArray) env->CallStaticObjectMethod (cls, m, activity.get()) };
+        if (env->ExceptionCheck() || arr == nullptr)
+            return out;
+        for (jsize i = 0, n = env->GetArrayLength (arr.get()); i < n; ++i)
+        {
+            const juce::LocalRef<jstring> s { (jstring) env->GetObjectArrayElement (arr.get(), i) };
+            if (s != nullptr)
+                out.add (juce::juceString (s.get()));
+        }
+        return out;
+    }, juce::StringArray());
+}
+
+void pretendShared (const juce::String&) {}
+
+juce::File copyContentUri (const juce::String& uri, const juce::File& destDir)
+{
+    destDir.createDirectory();
+    const auto path = call ([&] (JNIEnv* env, jclass cls) -> juce::String
+    {
+        auto m = env->GetStaticMethodID (cls, "copyContentUri", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        if (m == nullptr)
+            return {};
+        const juce::LocalRef<jstring> u { juce::javaString (uri) }, d { juce::javaString (destDir.getFullPathName()) };
+        const juce::LocalRef<jstring> r { (jstring) env->CallStaticObjectMethod (cls, m, juce::getAppContext().get(), u.get(), d.get()) };
+        return r != nullptr ? juce::juceString (r.get()) : juce::String();
+    }, juce::String());
+    return path.isNotEmpty() ? juce::File (path) : juce::File();
+}
+
 void openAppSettings()
 {
     call ([] (JNIEnv* env, jclass cls) -> bool
@@ -103,6 +142,34 @@ juce::int64 availableMemoryMB()
     }, (juce::int64) 0);
 }
 
+juce::int64 totalMemoryMB()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> juce::int64
+    {
+        auto m = env->GetStaticMethodID (cls, "totalMemoryMB", "(Landroid/content/Context;)J");
+        return m != nullptr ? (juce::int64) env->CallStaticLongMethod (cls, m, juce::getAppContext().get()) : 0;
+    }, (juce::int64) 0);
+}
+
+void watchMemory()
+{
+    call ([] (JNIEnv* env, jclass cls) -> int
+    {
+        if (auto m = env->GetStaticMethodID (cls, "watchMemory", "(Landroid/content/Context;)V"))
+            env->CallStaticVoidMethod (cls, m, juce::getAppContext().get());
+        return 0;
+    }, 0);
+}
+
+int takeMemoryTrimLevel()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> int
+    {
+        auto m = env->GetStaticMethodID (cls, "takeTrimLevel", "()I");
+        return m != nullptr ? (int) env->CallStaticIntMethod (cls, m) : 0;
+    }, 0);
+}
+
 juce::StringArray deviceAndChip()
 {
     const auto text = call ([] (JNIEnv* env, jclass cls) -> juce::String
@@ -125,6 +192,13 @@ void requestBatteryUnrestricted() {}
 void openAppSettings() {}
 int thermalStatus() { return -1; }
 juce::int64 availableMemoryMB() { return 0; }
+juce::int64 totalMemoryMB() { return (juce::int64) juce::SystemStats::getMemorySizeInMegabytes(); }
+void watchMemory() {}
+int takeMemoryTrimLevel() { return 0; }
+static juce::StringArray& sharedForTest() { static juce::StringArray a; return a; }
+juce::StringArray takeSharedFiles() { auto out = sharedForTest(); sharedForTest().clear(); return out; }
+void pretendShared (const juce::String& url) { sharedForTest().add (url); }
+juce::File copyContentUri (const juce::String&, const juce::File&) { return {}; }
 juce::StringArray deviceAndChip()
 {
     return { juce::SystemStats::getDeviceManufacturer(), juce::SystemStats::getDeviceDescription(), juce::SystemStats::getCpuModel() };

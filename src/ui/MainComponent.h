@@ -12,6 +12,7 @@
 #include "MixerView.h"
 #include "PluginsArea.h"
 #include "ProjectBrowser.h"
+#include "HomeScreen.h"
 #include "ThumbBar.h"
 #include "ExpressionStrip.h"
 #include "InputMode.h"
@@ -50,6 +51,22 @@ public:
 
     bool perform (Action) override;
     bool keyPressed (const juce::KeyPress&) override;
+
+    /** 빈 곳을 누르면 JUCE 는 그 칸 안의 첫 '포커스 받는' 부품에 포커스를 준다. 그게 글자 칸이면
+        화면 키보드가 저절로 올라온다 (홈을 손가락으로 밀기만 해도 '프로젝트 찾기' 가 잡히던 것).
+        글자 칸은 직접 눌렀을 때만 포커스를 받게: 빈 곳은 위로 올라가 이 화면이 포커스를 가져간다 (키보드가 내려간다). */
+    std::unique_ptr<juce::ComponentTraverser> createKeyboardFocusTraverser() override
+    {
+        struct NoAutoTextFocus : juce::KeyboardFocusTraverser
+        {
+            juce::Component* getDefaultComponent (juce::Component* parent) override
+            {
+                auto* c = juce::KeyboardFocusTraverser::getDefaultComponent (parent);
+                return dynamic_cast<juce::TextEditor*> (c) != nullptr ? nullptr : c;
+            }
+        };
+        return std::make_unique<NoAutoTextFocus>();
+    }
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -97,6 +114,14 @@ public:
 
     /** 프로젝트 시트 (목록·새로·열기·저장·가져오기·내보내기). */
     void showProjects();
+    /** 첫 화면 (프로젝트 목록 · 새로 만들기). 작업 중인 곡은 저장하고 재생은 멈춘다. */
+    void showHome();
+    /** 지금 프로젝트의 미리 보기 그림 (첫 화면 카드) 을 찍어 둔다. */
+    void captureThumbnail();
+    /** 첫 화면을 닫고 작업 화면으로. */
+    void closeHome();
+    bool homeShown() const { return home_ != nullptr && home_->isVisible(); }
+    HomeScreen* home() { return home_.get(); }
     /** 템포 변화 목록과 프로젝트 조 (글로벌 트랙). */
     void showTempoTrack();
     /** 코드 트랙의 코드 고르기 시트 (index -1 = 그 박에 새 코드). */
@@ -105,12 +130,16 @@ public:
     void showBusSends (te::AudioTrack&);
     void showSessionPlayer (te::MidiClip&);
     void showStemSplit (te::AudioClipBase&);
+    /** 오디오 리전의 빠르기를 찾아 맞추기 (프로젝트 템포 · 리전 따라가기). */
+    void showClipTempo (te::AudioClipBase&);
     /** 버스의 이펙트를 플러그인 화면에 연다. */
     void openBus (Session::Bus);
     /** 플러그인 추가 시트 (파일을 앱 안으로 받기). */
-    void showPluginImport();
+    void showPluginImport (const juce::StringArray& sharedFiles = {});
     /** PC 브리지 (iLok 등 PC에서 돌리기) */
     void showPcBridge();
+    /** 마스터링 도우미 (믹서 마스터의 "마스터링" · 프로젝트 내보내기 메뉴). */
+    void showMastering();
     juce::Component* overlay() { return overlay_.get(); }
     bool isMaximized() const { return maximized_; }
     bool isRenderingWithGpu() const { return gl_.isAttached(); }
@@ -119,6 +148,32 @@ public:
     juce::Rectangle<int> handleArea() const;
 
 private:
+    /** 글자 칸에 포커스가 있을 때 다른 곳(포커스를 받지 않는 빈 곳 · 그림 · 목록)을 누르면 포커스를 이 화면으로
+        가져와 화면 키보드를 내린다. JUCE 는 누른 곳의 부모가 글자 칸을 품고 있으면 포커스를 그대로 둔다. */
+    struct DropTextFocus : juce::MouseListener
+    {
+        explicit DropTextFocus (MainComponent& m) : main (m) { juce::Desktop::getInstance().addGlobalMouseListener (this); }
+        ~DropTextFocus() override { juce::Desktop::getInstance().removeGlobalMouseListener (this); }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            auto* focused = juce::Component::getCurrentlyFocusedComponent();
+            auto* text = dynamic_cast<juce::TextEditor*> (focused);
+            auto* hit = e.eventComponent;
+            if (text == nullptr || hit == nullptr || hit == text || text->isParentOf (hit) || ! main.isParentOf (hit))
+                return;
+            if (dynamic_cast<juce::TextEditor*> (hit) != nullptr)
+                return;
+            main.grabKeyboardFocus();
+        }
+        MainComponent& main;
+    };
+    DropTextFocus dropTextFocus_ { *this };
+
+    /** 재생 중 소리 끊김이 몇 초 이어지면 알린다 (1초마다). */
+    void watchDropouts();
+    int lastXruns_ = -1, dropoutSeconds_ = 0;
+    double lastDropoutNotice_ = -1.0e9;
+
     void selectionChanged() override { browser_.focusChanged(); }
     void editReplaced() override { repaint(); }
     void updateVisibility();
@@ -260,8 +315,12 @@ public:
     ui::FoldStrip& thumbStrip() { return thumbStrip_; }
 private:
     void timerCallback() override;
+    /** 시스템이 메모리를 줄여 달라고 할 때 (onTrimMemory). level: 안드로이드 TRIM_MEMORY_* 값. */
+    void releaseMemory (int level);
     InspectorPanel inspector_;
     std::unique_ptr<juce::Component> overlay_;
+    std::unique_ptr<HomeScreen> home_;
+    bool workSeen_ = false;
     std::unique_ptr<ui::FloatingWindow> spliceWindow_;
     void raiseFloating();
     juce::OpenGLContext gl_;

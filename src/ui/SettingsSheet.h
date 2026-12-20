@@ -13,6 +13,7 @@
 #include "Version.h"
 #include "SystemInfo.h"
 #include "../engine/DeviceTuning.h"
+#include "../bridge/RuntimeSetup.h"
 
 namespace pd
 {
@@ -340,6 +341,16 @@ public:
         gpu_.setToggleState (settings::gpuRendering(), juce::dontSendNotification);
         gpu_.onClick = [this] { settings::setGpuRendering (gpu_.getToggleState()); if (onRendererChanged) onRendererChanged(); };
         addRow (ui::u8 ("빠른 화면 그리기 (GPU)"), gpu_, 60, ui::u8 ("끄면 소프트웨어로 그려요. 화면이 깨질 때만 끄세요."));
+        // Windows 플러그인 런타임 (Wine · Box64, 약 220 MB): 켜 두면 Wi-Fi 에서 알아서 받아 깔고 준비해 둔다
+        runtimeAuto_.setToggleState (bridge::setup::autoDownloadEnabled(), juce::dontSendNotification);
+        runtimeAuto_.onClick = [this]
+        {
+            bridge::setup::setAutoDownloadEnabled (runtimeAuto_.getToggleState());
+            if (runtimeAuto_.getToggleState())
+                bridge::setup::start (false);
+        };
+        addRow (ui::u8 ("Windows 플러그인 미리 준비"), runtimeAuto_, 60,
+                ui::u8 ("Wi-Fi 에서 런타임(약 220 MB)을 받아 깔고 Windows 를 미리 준비해 둬요. 지금: ") + bridge::setup::describe (bridge::setup::status()));
        #endif
 
         addSection (ui::u8 ("문제 찾기"));
@@ -418,7 +429,7 @@ private:
     juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") };
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
-    ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_, catch_, merge_, immersive_, preview_;
+    ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_, catch_, merge_, immersive_, preview_, runtimeAuto_;
     ui::Segmented countIn_ { juce::StringArray { juce::String::fromUTF8 ("없음"), juce::String::fromUTF8 ("1마디"), juce::String::fromUTF8 ("2마디") } };
     ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
     juce::TextButton signature_;

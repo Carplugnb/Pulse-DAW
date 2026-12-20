@@ -561,3 +561,43 @@ std::vector<te::MidiClip*> Session::separateByPitch (te::MidiClip& clip)
 }
 
 } // namespace pd
+
+namespace pd
+{
+tempo::Guess Session::detectClipTempo (te::AudioClipBase& clip)
+{
+    const auto file = clip.getAudioFile().getFile();
+    std::unique_ptr<juce::AudioFormatReader> reader (engine_.getAudioFileFormatManager().readFormatManager.createReaderFor (file));
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0)
+        return {};
+    return tempo::detect (*reader, 90.0);
+}
+
+void Session::applyClipTempo (te::AudioClipBase& clip, double detected, bool setProject)
+{
+    if (detected <= 0.0)
+        return;
+    const auto info = clip.getAudioFile().getInfo();
+    batch (setProject ? "Use region tempo" : "Region follows tempo", [&]
+    {
+        const auto startBeat = clipStartBeat (clip);
+        // 리전이 지금 들려주는 원본 소리의 길이 (초, 원래 빠르기로): 이미 템포를 따라가고 있으면 박 길이와 원본 BPM 으로
+        auto sourceSeconds = clip.getPosition().getLength().inSeconds() * juce::jmax (0.01, clip.getSpeedRatio());
+        if (clip.getAutoTempo())
+            if (const auto was = clip.getLoopInfo().getBpm (info); was > 0.0)
+                sourceSeconds = clipLengthBeats (clip) * 60.0 / was;
+
+        clip.setAutoTempo (false);
+        clip.getLoopInfo().setBpm (detected, info);
+        if (setProject)
+            setBpm (detected); // 프로젝트를 소리에 맞춘다: 리전은 원래 빠르기 그대로 들린다
+        // 리전은 프로젝트 빠르기를 따른다 (setProject 면 빠르기가 같아 원래 소리 그대로). 박 길이 = 원본 길이 × 원래 BPM / 60
+        ensureStretch (clip);
+        clip.setAutoTempo (true);
+        const auto lengthBeats = sourceSeconds * detected / 60.0;
+        const auto start = te::TimePosition::fromSeconds (beatsToSeconds (startBeat));
+        const auto end = te::TimePosition::fromSeconds (beatsToSeconds (startBeat + lengthBeats));
+        clip.setPosition ({ { start, end }, clip.getPosition().getOffset() });
+    });
+}
+} // namespace pd

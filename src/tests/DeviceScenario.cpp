@@ -654,6 +654,22 @@ void DeviceScenario::build()
         else
             check (false, "an audio output device is open");
         check (peer() != nullptr, "the app window is on screen");
+        // 첫 화면 (켜면 보이는 프로젝트 목록)
+        main_.showHome();
+    });
+    then (700, [this]
+    {
+        check (main_.homeShown(), "the home screen shows");
+        snap ("00-home");
+        auditTouchTargets ("home");
+        if (auto* h = main_.home())
+            tapOn (h->continueCard().openButton()); // 손가락으로 '이어서 하기'
+    });
+    then (600, [this]
+    {
+        check (! main_.homeShown(), "'이어서 하기' opens the work screen");
+        if (main_.homeShown())
+            main_.closeHome();
         snap ("01-start");
         auditTouchTargets ("start");
     });
@@ -1024,6 +1040,50 @@ void DeviceScenario::build()
         const auto length = clips == 1 ? session_.clipLengthBeats (*t->getClips().getFirst()) : 0.0;
         check (clips == 1 && std::abs (length - 12.0) < 1.0e-3, "joining leaves one region over both (" + juce::String (clips) + " regions, "
                                                                      + juce::String (length, 2) + " beats)");
+    });
+
+    // 8b. 4OSC 신스 화면 (Pulse 가 그린 화면): 타일의 '화면' 을 손가락으로 → 쪽마다 찍는다
+    then (500, [this]
+    {
+        for (auto* t : session_.tracks())
+            if (dynamic_cast<te::FourOscPlugin*> (session_.instrumentOf (*t)) != nullptr)
+            {
+                session_.select (t, nullptr);
+                break;
+            }
+        main_.showSide (MainComponent::Side::none);
+        main_.showPanel (MainComponent::Panel::plugins);
+    });
+    then (800, [this]
+    {
+        auto* tile = main_.pluginsArea().tile (0);
+        check (tile != nullptr && tile->nativeButton().isShowing(), "the 4OSC tile shows a button for its screen");
+        if (tile != nullptr && tile->nativeButton().isShowing())
+            tapOn (tile->nativeButton());
+    });
+    then (1200, [this]
+    {
+        auto* d = main_.pluginsArea().detail();
+        auto* screen = d != nullptr ? d->fourOscScreen() : nullptr;
+        check (screen != nullptr && main_.isMaximized(), "4OSC's synth screen opens big");
+        snap ("13b-4osc");
+        auditTouchTargets ("4osc screen");
+    });
+    for (int page = 1; page < 4; ++page)
+    {
+        then (300, [this, page]
+        {
+            auto* d = main_.pluginsArea().detail();
+            if (auto* screen = d != nullptr ? d->fourOscScreen() : nullptr)
+                screen->showPage (page);
+        });
+        then (500, [this, page] { snap ("13b-4osc-page" + juce::String (page + 1)); });
+    }
+    then (800, [this]
+    {
+        main_.backPressed();
+        if (main_.isMaximized())
+            main_.toggleMaximized();
     });
 
     // 9. VitaRM 자체 화면: 아래 칸 · 브라우저를 열었을 때 · 크게 (화면 녹화로 실제 모습을 본다)

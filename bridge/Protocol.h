@@ -105,7 +105,14 @@ namespace msg
     constexpr const char* textToValue = "textToValue"; // index, text → value
     constexpr const char* showEditor = "showEditor";
     constexpr const char* hideEditor = "hideEditor";
-    constexpr const char* quit = "quit";
+    // 플러그인 화면을 DAW 안에 그림으로 (Wine null 드라이버: 화면 밖 표면을 담아 보낸다)
+    constexpr const char* editorOpen = "editorOpen";   // → width, height (화면 크기 안으로 줄였으면 scale)
+    constexpr const char* editorFrame = "editorFrame"; // full → width, height, x, y, w, h, data (BGRA, 바뀐 곳만)
+    constexpr const char* editorInput = "editorInput"; // action(move·down·up·rdown·rup·wheel·text·key), x, y, delta, text, key
+    constexpr const char* editorClose = "editorClose";
+    // 같은 Wine 프로세스에 플러그인 하나를 더 (메모리 아끼기): 호스트가 port 로 새 연결을 만들어 따로 하나를 맡는다
+    constexpr const char* spawnSession = "spawnSession"; // port → ok
+    constexpr const char* quit = "quit";                 // 이 연결(플러그인)만 끝낸다. 마지막이면 프로세스도
 }
 
 } // namespace pdbridge

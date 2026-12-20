@@ -8,6 +8,8 @@
 #include "Chords.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include "AppFolders.h"
+#include "TempoDetect.h"
+#include "PitchDetect.h"
 
 namespace pd
 {
@@ -98,6 +100,8 @@ public:
     void checkAudioDevices();
     /** 화면에 잠깐 띄울 알림 (예: "USB 오디오로 바꿨어요"). */
     std::function<void (const juce::String&)> onAudioNotice;
+    /** 오디오 파일을 가져와 리전이 생겼을 때 (빠르기 짐작 · 맞추기 제안에 쓴다). */
+    std::function<void (te::WaveAudioClip&)> onAudioImported;
     /** 플러그인·트랙을 지웠을 때 (화면은 "되돌리기" 단추가 있는 알림을 띄운다). */
     std::function<void (const juce::String&)> onRemoved;
     /** 지금 장치의 왕복 지연 (입력+출력+버퍼, ms). 장치가 없으면 0. */
@@ -115,6 +119,12 @@ public:
 
     /** 새 프로젝트. withDemo면 바로 소리를 들어 볼 수 있는 4트랙 데모를 넣는다. */
     void newProject (bool withDemo);
+    /** 첫 화면의 새로 만들기 틀.
+        empty: 건반 트랙 하나 · beat: 드럼 패드 + 베이스 + 건반 (빈 4마디) · band: Pulse Band 드럼·베이스·건반 연주자
+        · recording: 녹음할 오디오 트랙 + 반주 건반 · demo: 들어 볼 수 있는 데모 곡. */
+    enum class ProjectTemplate { empty, beat, band, recording, demo, canon };
+    void newProject (ProjectTemplate);
+    static juce::String templateName (ProjectTemplate);
     bool open (const juce::File&);
     bool save();
 
@@ -331,6 +341,40 @@ public:
     /** 템포 따라가기: 켜면 프로젝트 템포가 바뀌어도 리전이 박 자리·박 길이를 지키며 늘었다 줄었다 한다. */
     void setClipFollowsTempo (te::AudioClipBase&, bool);
     bool clipFollowsTempo (const te::AudioClipBase&) const;
+    /** 리전 소리(원본 파일)의 빠르기를 짐작한다 (BPM · 첫 박 · 믿을 만한 정도). 수십 ms. */
+    tempo::Guess detectClipTempo (te::AudioClipBase&);
+    /** 짐작한 빠르기를 쓴다. setProject: 프로젝트 템포를 그 값으로 (리전은 원래 빠르기 그대로 들린다).
+        아니면 리전이 프로젝트 템포를 따라가게 (원래 bpm 이라고 알려 주고 늘이고 줄인다). 되돌리기 한 번. */
+    void applyClipTempo (te::AudioClipBase&, double bpm, bool setProject);
+
+    //==============================================================================
+    // 마스터링 도우미: 믹스를 한 번 렌더해 듣고 (음량 · 톤 · 다이내믹 · 넓이), 마스터 끝의 Pulse Master 값을 정한다.
+    struct MasterPlan
+    {
+        bool ok = false;
+        juce::String error;
+        float targetLufs = -14.0f, ceilingDb = -1.0f;
+        float beforeLufs = -70.0f, beforePeakDb = -100.0f; // 듣기 전 (Pulse Master 없이)
+        float afterLufs = -70.0f, afterPeakDb = -100.0f;   // 맞춘 뒤 (같은 처리를 앱 안에서 돌려 잰 값)
+        float input = 0.0f, low = 0.0f, mid = 0.0f, presence = 0.0f, air = 0.0f, glue = 0.3f, width = 1.0f;
+        std::array<float, 9> bandDeviation {};             // 63 Hz ~ 16 kHz 옥타브: 보통 곡보다 몇 dB 많은지
+    };
+    /** 소리 (스테레오)를 듣고 값을 정한다. 렌더 없이, 시험용으로도 쓴다. */
+    static MasterPlan planMaster (const juce::AudioBuffer<float>&, double sampleRate, float targetLufs, float ceilingDb = -1.0f);
+    /** 곡을 렌더해 듣고, 마스터에 Pulse Master 를 넣거나 (있으면) 값을 바꾼다. 되돌리기 한 번. 메시지 스레드에서 기다린다. */
+    MasterPlan masterAssist (float targetLufs, float ceilingDb = -1.0f);
+    /** 마스터 체인의 Pulse Master (없으면 nullptr). */
+    te::Plugin* masterChainPlugin() const;
+
+    //==============================================================================
+    // 음높이 편집 (단선율 오디오): 음을 찾아 하나씩 위아래로 옮기거나 가장 가까운 반음에 맞춘다.
+    // 원본은 두고 고친 소리를 새 파일로 써서 리전이 그 파일을 쓰게 한다 (되돌리기 한 번에 원래 파일로).
+    /** 리전 파일의 음들 (파일 안의 초). 한 번 재면 파일마다 기억한다. */
+    std::vector<pitch::Note> pitchNotes (te::AudioClipBase&);
+    /** 음마다 옮길 반음 (소수 = 센트). 0 은 건너뛴다. 성공하면 true. */
+    bool shiftPitchNotes (te::AudioClipBase&, const std::vector<std::pair<pitch::Note, float>>& shifts);
+    /** 모든 음을 가장 가까운 반음으로 (strength 1 = 딱 맞게, 0.5 = 반만). 고친 음 수. */
+    int correctPitch (te::AudioClipBase&, float strength = 1.0f);
     /** 그 자리에서 오디오로 (Bounce in Place): 리전 하나를 그 트랙의 악기·이펙트·볼륨을 거쳐 오디오로 렌더해,
         바로 아래 새 오디오 트랙의 같은 자리에 놓고 원래 리전은 음소거한다. 실패하면 nullptr 과 lastImportError(). */
     te::WaveAudioClip* bounceInPlace (te::Clip&);
@@ -541,6 +585,9 @@ public:
     /** MIDI 파일을 가져온다: 노트가 있는 트랙(타입 0이면 채널)마다 새 악기 트랙 + 클립. 비어 있는 프로젝트면 템포도 따른다.
         만든 트랙 수 (0이면 실패). */
     int importMidi (juce::InputStream&, const juce::String& fileName, double atBeat = 0.0);
+    /** LMMS 프로젝트 (.mmp · .mmpz): 음표 · 비트 패턴 · 음량 · 팬을 트랙으로 (신스는 VitaRM, 샘플 드럼은 Pulse Drums).
+        넣은 트랙 수. report 에 결과와 옮기지 못한 것. */
+    int importLmms (juce::InputStream&, const juce::String& fileName, juce::String& report);
     /** 샘플 목록 · Splice에서 온 .mid 파일: 그 박 자리에 새 MIDI 트랙(들)로. 만든 트랙 수. */
     int importMidiFile (const juce::File&, double atBeat);
     /** 곡 전체(onlyClip이 있으면 그 클립만)를 표준 MIDI 파일(타입 1, 960 tpq)로 쓴다. */
@@ -602,6 +649,12 @@ public:
     int clipTakeCount (const te::Clip&) const;
     int clipTake (const te::Clip&) const;
     void setClipTake (te::Clip&, int take);
+    /** 같은 녹음(같은 파일 · 테이크 있음) 에서 잘라 낸 조각들 (그 트랙, 시작 순). */
+    std::vector<te::AudioClipBase*> takeGroup (te::Clip&);
+    /** 쓸어 고르기 (컴핑): fromBeat~toBeat 를 그 테이크로. 조각을 잘라 고르고, 같은 테이크로 이어지는 조각은 다시 하나로. 되돌리기 한 번. */
+    void compTake (te::Clip& anyPiece, double fromBeat, double toBeat, int take);
+    /** 그 테이크의 그 박 자리가 녹음 파일의 몇 초인지 (테이크 줄 그림에 쓴다). */
+    double takeSourceSeconds (const te::Clip& anyPiece, int take, double beat) const;
 
     /** 트랙 색. */
     void setTrackColour (te::AudioTrack&, juce::Colour);
@@ -977,6 +1030,8 @@ private:
     void installEdit (std::unique_ptr<te::Edit>, const juce::File&);
     void configureNewEdit();
     void seedDemo();
+    /** VitaRM 데모: 파헬벨 캐논 (1680년대, 퍼블릭 도메인) 진행을 VitaRM 퓨처베이스로 편곡한 16마디. */
+    void seedCanonDemo();
     void routeMidiInputsToSelectedTrack();
     juce::File uniqueProjectFile (const juce::String& baseName) const;
     void notifySelection();
@@ -1048,6 +1103,7 @@ private:
     std::map<std::pair<int, int>, std::vector<te::AutomatableParameter::Ptr>> mappingCache_;
     bool mappingCacheDirty_ = true;
     std::map<juce::String, std::vector<double>> transientCache_;
+    std::map<juce::String, std::vector<pitch::Note>> pitchCache_;
     te::EditItemID lastRegionParamsClip_, lastTrackParamsTrack_;
     double lastRegionParamsMs_ = 0.0, lastTrackParamsMs_ = 0.0;
     struct ExpressionPoint { double beat = 0.0; float value = 0.0f; };

@@ -29,6 +29,7 @@ public:
     ~TunerPage() override { tuner_.stop(); }
 
     int preferredHeight (int) override { return 300; }
+    int preferredWidth() override { return 480; }
     Tuner& tuner() { return tuner_; }
     /** 검사용: 지금 보여 주는 음 이름과 바늘 위치(센트). */
     juce::String shownNote() const { return note_; }

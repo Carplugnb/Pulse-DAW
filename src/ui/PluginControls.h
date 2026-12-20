@@ -1,5 +1,6 @@
 #pragma once
 
+#include "UrlStream.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_opengl/juce_opengl.h>
 #include "../engine/PluginCatalog.h"
@@ -110,6 +111,9 @@ public:
 
     /** 파라미터 값이 바뀌었으면 노브를 따라가게 한다. */
     void refresh() { timerCallback(); }
+    /** 보이는 이름 (내장 신스는 한국어 이름으로). */
+    void setDisplayName (const juce::String& n) { name_ = n; repaint(); }
+    const juce::String& displayName() const { return name_; }
 
     juce::Slider& slider() { return slider_; }
 
@@ -294,7 +298,7 @@ namespace preset_ui
             if (url.isEmpty())
                 return;
             const auto name = nameOf (url);
-            auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
+            auto in = ui::openUrlStream (url);
             juce::String error;
             if (in != nullptr && name.endsWithIgnoreCase (".zip"))
             {

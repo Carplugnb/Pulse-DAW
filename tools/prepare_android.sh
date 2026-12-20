@@ -23,4 +23,12 @@ fi
 sed -i 's/compileSdk([0-9]*)/compileSdk(35)/' "$here/Builds/Android/app/build.gradle"
 grep -n "compileSdk\|targetSdkVersion" "$here/Builds/Android/app/build.gradle"
 
+# Wine 플러그인 화면용 Winlator X 서버·Vortek 네이티브 라이브러리 (third_party/winlator, LGPL-2.1).
+# Projucer는 네이티브 하위 프로젝트를 모르니 만들어진 CMakeLists.txt 끝에 붙인다. gradle은 만든 .so를 모두 담는다.
+cmake_app="$here/Builds/Android/app/CMakeLists.txt"
+if ! grep -q "third_party/winlator/native" "$cmake_app"; then
+    printf '\n# Pulse: Wine 플러그인 화면 (X 서버·Vortek)\nadd_subdirectory("%s" winlator-native)\n' \
+        "$here/third_party/winlator/native" >> "$cmake_app"
+fi
+
 echo "Builds/Android 준비 완료"

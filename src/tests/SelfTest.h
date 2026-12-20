@@ -23,6 +23,8 @@
 #include "../ui/KeyboardPanel.h"
 #include "../plugins/tune/PulseTune.h"
 #include "../plugins/loudness/PulseLoudness.h"
+#include "../plugins/master/PulseMaster.h"
+#include "../engine/Score.h"
 #include "../ui/Version.h"
 #include "../engine/Presets.h"
 #include "../ui/SystemInfo.h"
@@ -1462,6 +1464,435 @@ inline void selfTestJoin (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 빠르기 찾기: 만든 드럼 박에서 BPM 을 맞히는지 (반 박 · 두 배 실수 없이), 맞추기 두 가지. PD_SELFTEST_ONLY=tempo */
+inline void selfTestTempo (test::Checker& check)
+{
+    // 킥(낮은 사인 감쇠) · 스네어(잡음) · 하이햇(짧은 잡음) 으로 4/4 박을 만든다
+    const auto makeBeat = [] (double bpm, double seconds, double rate, bool swingHats, unsigned seed)
+    {
+        juce::Random rng ((juce::int64) seed);
+        std::vector<float> x ((size_t) (seconds * rate), 0.0f);
+        const auto beat = 60.0 / bpm;
+        const auto lead = 0.137; // 박이 0초에서 시작하지 않게
+        for (int b = 0; lead + b * beat < seconds; ++b)
+        {
+            const auto t0 = lead + b * beat;
+            const auto addHit = [&] (double t, int kind, float gain)
+            {
+                const auto start = (size_t) (t * rate);
+                const auto len = (size_t) ((kind == 0 ? 0.25 : kind == 1 ? 0.15 : 0.04) * rate);
+                for (size_t i = 0; i < len && start + i < x.size(); ++i)
+                {
+                    const auto tt = (double) i / rate;
+                    float v = 0.0f;
+                    if (kind == 0)
+                        v = (float) (std::sin (juce::MathConstants<double>::twoPi * (55.0 + 80.0 * std::exp (-tt * 30.0)) * tt) * std::exp (-tt * 12.0));
+                    else
+                        v = (rng.nextFloat() * 2.0f - 1.0f) * (float) std::exp (-tt * (kind == 1 ? 25.0 : 90.0));
+                    x[start + i] += gain * v;
+                }
+            };
+            addHit (t0, (b % 2 == 0) ? 0 : 1, 0.8f);
+            addHit (t0 + beat * (swingHats ? 0.6 : 0.5), 2, 0.3f);
+            addHit (t0, 2, 0.25f);
+        }
+        for (auto& v : x)
+            v += (rng.nextFloat() * 2.0f - 1.0f) * 0.01f;
+        return x;
+    };
+
+    juce::StringArray results, wrong;
+    for (auto [bpm, swing] : { std::pair<double, bool> { 128.0, false }, { 93.0, true }, { 174.0, false }, { 70.0, false }, { 120.0, false }, { 140.0, true } })
+    {
+        const auto x = makeBeat (bpm, 30.0, 44100.0, swing, (unsigned) bpm);
+        const auto g = tempo::detect (x.data(), (int) x.size(), 44100.0);
+        results.add (juce::String (bpm, 0) + "->" + juce::String (g.bpm, 1) + "(" + juce::String (g.confidence, 2) + ")");
+        // 70 BPM 에 8분 하이햇은 140 으로 들어도 맞다 (두 배는 고를 수 있게 메뉴에 있다)
+        const auto ok = std::abs (g.bpm - bpm) <= 0.6 || (bpm < 80.0 && std::abs (g.bpm - bpm * 2.0) <= 1.0);
+        if (! ok || g.confidence < 0.3f)
+            wrong.add (juce::String (bpm, 0));
+    }
+    check (wrong.isEmpty(), "the tempo of drum beats is found to within half a BPM (" + results.joinIntoString (", ") + ")");
+
+    {
+        juce::Random rng (3);
+        std::vector<float> noise (44100 * 20);
+        for (auto& v : noise)
+            v = rng.nextFloat() * 2.0f - 1.0f;
+        const auto g = tempo::detect (noise.data(), (int) noise.size(), 44100.0);
+        check (g.confidence < 0.3f, "steady noise is not mistaken for a beat (confidence " + juce::String (g.confidence, 2) + ")");
+    }
+
+    // 리전에서 찾고 맞추기
+    const auto folder = test::freshFolder ("tempo");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    const auto wav = folder.getChildFile ("beat-100.wav");
+    {
+        const auto x = makeBeat (100.0, 19.2, 44100.0, false, 9);
+        juce::AudioBuffer<float> buffer (1, (int) x.size());
+        buffer.copyFrom (0, 0, x.data(), (int) x.size());
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (wav);
+        if (auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (24)))
+            w->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+    }
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "beat-100.wav", 0.0);
+    check (clip != nullptr, "a 100 BPM drum loop is imported");
+    if (clip == nullptr)
+        return;
+    const auto guess = session.detectClipTempo (*clip);
+    check (std::abs (guess.bpm - 100.0) < 0.6, "its tempo is found from the region (" + juce::String (guess.bpm, 2) + " BPM)");
+    session.applyClipTempo (*clip, guess.bpm, true);
+    check (std::abs (session.bpm() - 100.0) < 0.6 && std::abs (clip->getPosition().getLength().inSeconds() - 19.2) < 0.05,
+           "the project takes the loop's tempo and the loop plays at its own speed (" + juce::String (session.bpm(), 1) + " BPM, "
+               + juce::String (clip->getPosition().getLength().inSeconds(), 2) + " s)");
+    check (std::abs (session.clipLengthBeats (*clip) - 32.0) < 0.3, "so 19.2 s at 100 BPM fills 8 bars (" + juce::String (session.clipLengthBeats (*clip), 2) + " beats)");
+    session.undo();
+    check (std::abs (session.bpm() - 120.0) < 0.01, "one undo puts the project tempo back");
+    session.applyClipTempo (*clip, guess.bpm, false);
+    check (session.clipFollowsTempo (*clip) && std::abs (session.clipLengthBeats (*clip) - 32.0) < 0.3,
+           "or the loop follows the project tempo and becomes 8 bars at 120 BPM (" + juce::String (session.clipLengthBeats (*clip), 2) + " beats, "
+               + juce::String (clip->getPosition().getLength().inSeconds(), 2) + " s)");
+    folder.deleteRecursively();
+}
+
+/** 음높이 편집: 단선율 녹음에서 음 찾기, 음 하나 옮기기 (길이 · 앞뒤 그대로), 가장 가까운 반음에 맞추기, 되돌리기. PD_SELFTEST_ONLY=pitch */
+inline void selfTestPitch (test::Checker& check)
+{
+    constexpr double rate = 44100.0;
+    // 목소리 비슷한 소리: 배음 몇 개 + 비브라토 조금, 음 사이 50ms 쉼
+    struct Sung { double start, length; float midi; };
+    const std::vector<Sung> sung { { 0.20, 0.50, 57.0f }, { 0.75, 0.50, 60.3f }, { 1.30, 0.60, 64.0f } }; // A3, C4 + 30센트, E4
+    std::vector<float> x ((size_t) (rate * 2.2), 0.0f);
+    for (const auto& n : sung)
+    {
+        double phase = 0.0;
+        const auto f0 = 440.0 * std::pow (2.0, (n.midi - 69.0) / 12.0);
+        const auto from = (int) (n.start * rate), count = (int) (n.length * rate);
+        for (int i = 0; i < count; ++i)
+        {
+            const auto t = i / rate;
+            const auto vib = 1.0 + 0.003 * std::sin (juce::MathConstants<double>::twoPi * 5.5 * t);
+            phase += juce::MathConstants<double>::twoPi * f0 * vib / rate;
+            const auto env = juce::jmin (1.0, t / 0.02) * juce::jmin (1.0, (n.length - t) / 0.03);
+            x[(size_t) (from + i)] = (float) (env * 0.3 * (std::sin (phase) + 0.5 * std::sin (2 * phase) + 0.25 * std::sin (3 * phase)));
+        }
+    }
+    const auto found = pitch::detectNotes (x.data(), (int) x.size(), rate);
+    {
+        juce::StringArray text;
+        bool ok = found.size() == sung.size();
+        for (size_t i = 0; i < found.size(); ++i)
+        {
+            text.add (pitch::noteName (found[i].nearest()) + juce::String (found[i].cents() >= 0 ? "+" : "") + juce::String (juce::roundToInt (found[i].cents())));
+            if (i < sung.size())
+                ok = ok && std::abs (found[i].midi - sung[i].midi) < 0.15f && std::abs (found[i].start - sung[i].start) < 0.05
+                     && std::abs (found[i].end - (sung[i].start + sung[i].length)) < 0.06;
+        }
+        check (ok, "the notes of a sung line are found with their pitch and timing (" + text.joinIntoString (" ") + ")");
+    }
+
+    const auto folder = test::freshFolder ("pitch");
+    Session session (folder, false);
+    session.newProject (false);
+    const auto wav = folder.getChildFile ("voice.wav");
+    {
+        juce::AudioBuffer<float> buffer (1, (int) x.size());
+        buffer.copyFrom (0, 0, x.data(), (int) x.size());
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (wav);
+        if (auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (1).withBitsPerSample (24)))
+            w->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+    }
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "voice.wav", 0.0);
+    check (clip != nullptr, "a sung line is imported");
+    if (clip == nullptr)
+        return;
+    const auto originalFile = clip->getAudioFile().getFile();
+    const auto notes = session.pitchNotes (*clip);
+    check (notes.size() == 3, "the region shows its three notes (" + juce::String ((int) notes.size()) + ")");
+    if (notes.size() != 3)
+        return;
+
+    const auto readBack = [&] (te::AudioClipBase& c)
+    {
+        std::vector<float> y;
+        std::unique_ptr<juce::AudioFormatReader> r (session.engine().getAudioFileFormatManager().readFormatManager.createReaderFor (c.getAudioFile().getFile()));
+        if (r == nullptr)
+            return y;
+        juce::AudioBuffer<float> b (1, (int) r->lengthInSamples);
+        r->read (&b, 0, b.getNumSamples(), 0, true, false);
+        y.assign (b.getReadPointer (0), b.getReadPointer (0) + b.getNumSamples());
+        return y;
+    };
+    const auto freqAt = [&] (const std::vector<float>& y, double t)
+    {
+        const auto from = (int) (t * rate);
+        return from + 4096 < (int) y.size() ? pitch::frequencyOf (y.data() + from, 4096, rate) : 0.0f;
+    };
+
+    // 가운데 음 (C4+30) 을 2 반음 올린다 → D4+30 (약 298 Hz), 앞뒤 음은 그대로
+    check (session.shiftPitchNotes (*clip, { { notes[1], 2.0f } }), "moving the middle note up two semitones works");
+    const auto y = readBack (*clip);
+    const auto expected = 440.0 * std::pow (2.0, (62.3 - 69.0) / 12.0);
+    const auto f0 = freqAt (y, 0.35), f1 = freqAt (y, 0.95), f2 = freqAt (y, 1.55);
+    check (clip->getAudioFile().getFile() != originalFile && std::abs (f1 - expected) < expected * 0.01
+               && std::abs (f0 - 220.0f) < 2.5f && std::abs (f2 - 329.6f) < 3.5f,
+           "only that note moves (" + juce::String (f0, 1) + " · " + juce::String (f1, 1) + " (want " + juce::String (expected, 1) + ") · " + juce::String (f2, 1) + " Hz)");
+    {
+        // 길이 그대로, 다른 음 자리의 소리는 원래와 같다 (구간 밖은 손대지 않는다)
+        double diff = 0.0;
+        for (int i = (int) (0.25 * rate); i < (int) (0.65 * rate); ++i)
+            diff = juce::jmax (diff, (double) std::abs (y[(size_t) i] - x[(size_t) i]));
+        check (y.size() == x.size() && diff < 0.002, "the length and the other notes stay exactly as they were (max diff " + juce::String (diff, 4) + ")");
+        // 이음매에 튀는 소리가 없다 (이웃 샘플 차가 원래 소리 최대치보다 많이 크지 않다)
+        double jump = 0.0, jumpOrig = 0.0;
+        for (size_t i = 1; i < y.size(); ++i)
+        {
+            jump = juce::jmax (jump, (double) std::abs (y[i] - y[i - 1]));
+            jumpOrig = juce::jmax (jumpOrig, (double) std::abs (x[i] - x[i - 1]));
+        }
+        check (jump < jumpOrig * 2.0 + 0.01, "no clicks where the moved note joins (" + juce::String (jump, 3) + " vs " + juce::String (jumpOrig, 3) + ")");
+    }
+    session.undo();
+    check (clip->getAudioFile().getFile() == originalFile, "one undo brings the original recording back");
+
+    // 가장 가까운 반음에 맞추기: C4+30 → C4
+    const auto fixedCount = session.correctPitch (*clip, 1.0f);
+    const auto after = session.pitchNotes (*clip);
+    juce::String cents;
+    for (auto& n : after)
+        cents << juce::roundToInt (n.cents()) << " ";
+    check (fixedCount >= 1 && after.size() == 3 && std::abs (after[1].cents()) < 6.0f,
+           "correcting pitch pulls the sharp note onto C4 (" + juce::String (fixedCount) + " fixed, cents " + cents.trim() + ")");
+    folder.deleteRecursively();
+}
+
+/** 테이크 쓸어 고르기 (컴핑): 구간을 다른 테이크로, 이어지는 같은 테이크는 다시 하나로, 들리는 소리, 되돌리기. PD_SELFTEST_ONLY=comp */
+inline void selfTestComp (test::Checker& check)
+{
+    constexpr double rate = 44100.0;
+    const auto folder = test::freshFolder ("comp");
+    Session session (folder, false);
+    session.newProject (false);
+    session.setBpm (120.0);
+    // 테이크 셋 (2초씩, 4박): 220 · 330 · 440 Hz
+    const float freqs[] = { 220.0f, 330.0f, 440.0f };
+    const auto wav = folder.getChildFile ("takes.wav");
+    {
+        juce::AudioBuffer<float> b (1, (int) (rate * 6.0));
+        for (int k = 0; k < 3; ++k)
+            for (int i = 0; i < (int) (rate * 2.0); ++i)
+                b.setSample (0, k * (int) (rate * 2.0) + i, 0.4f * std::sin (juce::MathConstants<float>::twoPi * freqs[k] * (float) i / (float) rate));
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (wav);
+        if (auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (1).withBitsPerSample (24)))
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "takes.wav", 0.0);
+    if (! check (clip != nullptr, "(a recording with three takes)"))
+        return;
+    session.setClipFollowsTempo (*clip, false);
+    // 루프 녹음이 남기는 것과 같게: 마지막 테이크를 들려준다
+    clip->state.setProperty ("pdTakeBase", 0.0, nullptr);
+    clip->state.setProperty ("pdTakeLen", 2.0, nullptr);
+    clip->state.setProperty ("pdTakeCount", 3, nullptr);
+    clip->state.setProperty ("pdTake", 2, nullptr);
+    clip->setPosition ({ { te::TimePosition(), te::TimePosition::fromSeconds (2.0) }, te::TimeDuration::fromSeconds (4.0) });
+    session.undoManager().clearUndoHistory();
+
+    const auto takesNow = [&]
+    {
+        juce::StringArray t;
+        for (auto* p : session.takeGroup (*clip))
+            t.add (juce::String (session.clipStartBeat (*p), 1) + ":" + juce::String (session.clipTake (*p) + 1));
+        return t.joinIntoString (" ");
+    };
+    const auto heard = [&] (double seconds)
+    {
+        auto group = session.takeGroup (*clip);
+        std::vector<te::Clip*> clips (group.begin(), group.end());
+        const auto file = session.renderClipsToTempFile (clips, 0.0, 4.0, false, 0.0);
+        std::unique_ptr<juce::AudioFormatReader> r (session.engine().getAudioFileFormatManager().readFormatManager.createReaderFor (file));
+        float f = 0.0f;
+        if (r != nullptr)
+        {
+            juce::AudioBuffer<float> b ((int) r->numChannels, 4096);
+            r->read (&b, 0, 4096, (juce::int64) (seconds * r->sampleRate), true, true);
+            f = pitch::frequencyOf (b.getReadPointer (0), 4096, r->sampleRate);
+        }
+        file.deleteFile();
+        return f;
+    };
+
+    session.compTake (*clip, 1.0, 2.0, 0);
+    check (takesNow() == "0.0:3 1.0:1 2.0:3", "sweeping beats 2~3 on take 1 cuts the region and plays take 1 there (" + takesNow() + ")");
+    const auto a = heard (0.1), b = heard (0.6), c = heard (1.4);
+    check (std::abs (a - 440.0f) < 4.0f && std::abs (b - 220.0f) < 3.0f && std::abs (c - 440.0f) < 4.0f,
+           "you hear take 3, then take 1, then take 3 again (" + juce::String (a, 0) + " · " + juce::String (b, 0) + " · " + juce::String (c, 0) + " Hz)");
+    session.compTake (*clip, 2.0, 4.0, 1);
+    check (takesNow() == "0.0:3 1.0:1 2.0:2", "sweeping the rest on take 2 (" + takesNow() + ")");
+    session.compTake (*session.takeGroup (*clip).front(), 0.0, 4.0, 2);
+    check (takesNow() == "0.0:3", "sweeping it all on one take joins the pieces back into one region (" + takesNow() + ")");
+    session.undo();
+    check (takesNow() == "0.0:3 1.0:1 2.0:2", "one undo brings back the comp before (" + takesNow() + ")");
+    folder.deleteRecursively();
+}
+
+/** 마스터링 도우미: 음량을 목표에 맞추고 피크를 천장 아래로, 밝은 곡은 고역을 줄이고 어두운 곡은 올린다. PD_SELFTEST_ONLY=master */
+inline void selfTestMaster (test::Checker& check)
+{
+    constexpr double rate = 44100.0;
+    // 킥 · 화음 · 하이햇이 있는 12초 믹스. tone: 하이햇(고역) 크기
+    const auto makeMix = [&] (float hats, float chordGain, float level)
+    {
+        juce::AudioBuffer<float> b (2, (int) (rate * 12.0));
+        juce::Random rnd (7);
+        float hp = 0.0f, lastNoise = 0.0f;
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const auto t = (float) i / (float) rate;
+            const auto beat = std::fmod (t, 0.5f);
+            const auto kick = std::sin (juce::MathConstants<float>::twoPi * (55.0f + 60.0f * std::exp (-beat * 30.0f)) * beat) * std::exp (-beat * 9.0f);
+            float chord = 0.0f;
+            for (auto f : { 220.0f, 277.2f, 329.6f, 440.0f })
+                for (int h = 1; h <= 6; ++h)
+                    chord += std::sin (juce::MathConstants<float>::twoPi * f * (float) h * t) / (float) (h * h);
+            const auto noise = rnd.nextFloat() * 2.0f - 1.0f;
+            hp = 0.5f * (hp + noise - lastNoise); // 아주 거친 고역 통과
+            lastNoise = noise;
+            const auto hatPos = std::fmod (t + 0.25f, 0.25f);
+            const auto hat = hp * std::exp (-hatPos * 40.0f) * hats;
+            const auto c = chord * 0.12f * chordGain;
+            b.setSample (0, i, level * (0.6f * kick + c + hat));
+            b.setSample (1, i, level * (0.6f * kick + c * 0.9f - hat * 0.7f));
+        }
+        return b;
+    };
+
+    const auto mix = makeMix (0.6f, 1.0f, 0.12f);
+    auto plan = Session::planMaster (mix, rate, -14.0f, -1.0f);
+    check (plan.ok && plan.beforeLufs < -20.0f, "the assistant hears a quiet mix (" + juce::String (plan.beforeLufs, 1) + " LUFS)");
+    check (plan.ok && std::abs (plan.afterLufs + 14.0f) < 0.5f, "and brings it to -14 LUFS (" + juce::String (plan.afterLufs, 1) + ", input +" + juce::String (plan.input, 1) + " dB)");
+    check (plan.ok && plan.afterPeakDb <= -0.8f, "the true peak stays under the -1 dB ceiling (" + juce::String (plan.afterPeakDb, 2) + " dBTP)");
+    const auto loud = Session::planMaster (mix, rate, -9.0f, -1.0f);
+    check (loud.ok && std::abs (loud.afterLufs + 9.0f) < 1.2f && loud.afterPeakDb <= -0.8f,
+           "a loud master (-9 LUFS) still keeps the ceiling (" + juce::String (loud.afterLufs, 1) + " LUFS, " + juce::String (loud.afterPeakDb, 2) + " dBTP)");
+
+    const auto bright = Session::planMaster (makeMix (6.0f, 0.5f, 0.05f), rate, -14.0f);
+    const auto dull = Session::planMaster (makeMix (0.0f, 1.0f, 0.12f), rate, -14.0f);
+    check (bright.ok && bright.air < 0.0f, "a harsh, hat-heavy mix gets less air (" + juce::String (bright.air, 1) + " dB, presence " + juce::String (bright.presence, 1) + ")");
+    check (dull.ok && dull.air + dull.presence > 0.0f, "a dull mix gets more top (air " + juce::String (dull.air, 1) + ", presence " + juce::String (dull.presence, 1) + ")");
+    juce::AudioBuffer<float> silent (2, (int) rate * 4);
+    silent.clear();
+    check (! Session::planMaster (silent, rate, -14.0f).ok, "silence is refused with a message");
+
+    // 프로젝트에서: 렌더 → 마스터에 Pulse Master → 내보낸 곡이 목표 음량
+    const auto folder = test::freshFolder ("master");
+    Session session (folder, false);
+    session.newProject (false);
+    const auto wav = folder.getChildFile ("mix.wav");
+    {
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (wav);
+        if (auto w = fmt.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (2).withBitsPerSample (24)))
+            w->writeFromAudioSampleBuffer (mix, 0, mix.getNumSamples());
+    }
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "mix.wav", 0.0);
+    if (! check (clip != nullptr, "(a mix in a project)"))
+        return;
+    session.setClipFollowsTempo (*clip, false);
+    session.undoManager().clearUndoHistory();
+    const auto exportedLufs = [&]
+    {
+        const auto f = folder.getChildFile ("out.wav");
+        Session::ExportOptions o;
+        o.bitDepth = 32;
+        session.exportAudio (f, o);
+        std::unique_ptr<juce::AudioFormatReader> r (session.engine().getAudioFileFormatManager().readFormatManager.createReaderFor (f));
+        if (r == nullptr)
+            return -100.0f;
+        juce::AudioBuffer<float> b (2, (int) r->lengthInSamples);
+        r->read (&b, 0, b.getNumSamples(), 0, true, true);
+        loudness::PulseLoudnessProcessor meter;
+        meter.setPlayConfigDetails (2, 2, r->sampleRate, b.getNumSamples());
+        meter.prepareToPlay (r->sampleRate, b.getNumSamples());
+        juce::MidiBuffer midi;
+        meter.processBlock (b, midi);
+        return meter.integrated();
+    };
+    const auto first = session.masterAssist (-14.0f);
+    auto* chain = session.masterChainPlugin();
+    check (first.ok && chain != nullptr, "the assistant puts Pulse Master on the master" + (first.error.isNotEmpty() ? " (" + first.error + ")" : juce::String()));
+    auto& list = session.edit().getMasterPluginList();
+    check (chain != nullptr && list.indexOf (chain) < list.size() - 1 && dynamic_cast<te::LevelMeterPlugin*> (list[list.size() - 1]) != nullptr,
+           "before the master meter");
+    const auto out = exportedLufs();
+    check (std::abs (out + 14.0f) < 0.8f, "the exported song is at -14 LUFS (" + juce::String (out, 1) + ")");
+    const auto second = session.masterAssist (-9.0f);
+    int count = 0;
+    for (auto* p : list)
+        count += builtInIdOf (*p) == "pulse-master" ? 1 : 0;
+    check (second.ok && count == 1, "asking again changes the same Pulse Master, no second copy");
+    session.undo();
+    check (session.masterChainPlugin() != nullptr, "one undo goes back to the first settings");
+    session.undo();
+    check (session.masterChainPlugin() == nullptr, "another undo takes it off");
+    folder.deleteRecursively();
+}
+
+/** 악보: 마디 나누기 · 쉼표 · 붙임줄 · 높은/낮은음자리표 · 조표에 맞춘 음 이름. PD_SELFTEST_ONLY=score */
+inline void selfTestScore (test::Checker& check)
+{
+    BarMap bars;
+    std::vector<score::InNote> notes {
+        { 0.0, 1.0, 60 }, { 1.0, 0.98, 64 }, { 2.03, 1.97, 67 },  // 도 미 솔(2분) — 살짝 어긋나도 16분에 맞춘다
+        { 6.0, 4.0, 72 },                                          // 2마디 셋째 박부터 3마디까지 (붙임줄)
+        { 0.0, 4.0, 48 }                                           // 낮은 도 온음표
+    };
+    const auto sc = score::build (notes, bars, 0.0, 12.0, 0, false);
+    check (sc.treble && sc.bass && sc.measures.size() == 3, "three bars on a grand staff (" + juce::String ((int) sc.measures.size()) + ")");
+    const auto line = [] (const std::vector<score::Item>& items)
+    {
+        juce::StringArray t;
+        for (auto& it : items)
+            t.add ((it.rest ? juce::String ("r") : juce::String (it.pitches.empty() ? 0 : it.pitches.front())) + "/" + juce::String (it.value * (it.dotted ? 1.5 : 1.0), 2) + (it.tieToNext ? "~" : ""));
+        return t.joinIntoString (" ");
+    };
+    if (sc.measures.size() == 3)
+    {
+        check (line (sc.measures[0].staves[0]) == "60/1.00 64/1.00 67/2.00", "bar 1: C E quarter notes, G half (" + line (sc.measures[0].staves[0]) + ")");
+        check (line (sc.measures[1].staves[0]) == "r/2.00 72/2.00~", "bar 2: half rest, then C5 tied over the bar line (" + line (sc.measures[1].staves[0]) + ")");
+        check (line (sc.measures[2].staves[0]) == "72/2.00 r/2.00", "bar 3: the tied half and a half rest (" + line (sc.measures[2].staves[0]) + ")");
+        check (line (sc.measures[0].staves[1]) == "48/4.00" && line (sc.measures[1].staves[1]) == "r/4.00", "the low C is a whole note in the bass clef, then whole rests");
+    }
+    const auto dotted = score::build ({ { 0.0, 1.5, 62 }, { 1.5, 0.5, 64 } }, bars, 0.0, 4.0, 0, false);
+    check (! dotted.measures.empty() && line (dotted.measures[0].staves[0]) == "62/1.50 64/0.50 r/2.00" && dotted.measures[0].staves[0][0].dotted,
+           "a dotted quarter and an eighth (" + (dotted.measures.empty() ? juce::String() : line (dotted.measures[0].staves[0])) + ")");
+    check (! dotted.bass, "notes above middle C need only the treble clef");
+    // 조표: F 장조는 플랫 하나, Bb 은 조표로 (임시표 없이); G 장조에서는 A#
+    check (score::fifthsForKey (5, false) == -1 && score::fifthsForKey (7, false) == 1 && score::fifthsForKey (9, true) == 0 && score::fifthsForKey (2, true) == -1,
+           "key signatures: F = 1 flat, G = 1 sharp, A minor = none, D minor = 1 flat");
+    const auto bb = score::spell (70, -1);
+    const auto as = score::spell (70, 1);
+    check (bb.step == 6 && bb.alter == -1 && score::keyAlter (6, -1) == -1 && as.step == 5 && as.alter == 1,
+           "70 is Bb in F major (in the key signature) and A# in G major");
+    check (score::staffPosition (score::spell (64, 0), true) == 0 && score::staffPosition (score::spell (43, 0), false) == 0 && score::staffPosition (score::spell (60, 0), true) == -2,
+           "E4 sits on the treble bottom line, G2 on the bass bottom line, middle C one ledger line below");
+    // 3/4 박자
+    BarMap waltz;
+    waltz.segments.front().numerator = 3;
+    const auto w = score::build ({ { 0.0, 3.0, 67 } }, waltz, 0.0, 6.0, 0, false);
+    check (w.measures.size() == 2 && line (w.measures[0].staves[0]) == "67/3.00" && w.measures[0].staves[0][0].dotted && line (w.measures[1].staves[0]) == "r/4.00" && std::abs (w.measures[1].staves[0][0].length - 3.0) < 1.0e-6,
+           "in 3/4 a full bar is a dotted half, an empty one a whole-bar rest");
+}
+
 /** 리전·노트 편집 묶음: 빈틈 없애기 · 음높이별로 나누기 · 노트 반복 · 스케일에 맞추기. PD_SELFTEST_ONLY=edits */
 inline void selfTestEdits (test::Checker& check)
 {
@@ -2155,6 +2586,47 @@ inline int runSelfTest()
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "canon")
+    {
+        // 캐논 데모의 소리 크기: 전체 · 트랙마다 (깨짐 · 클리핑 확인)
+        Session session (test::freshFolder ("canon"), false);
+        session.newProject (Session::ProjectTemplate::canon);
+        double rate = 44100.0;
+        const auto peakOf = [] (const juce::AudioBuffer<float>& b)
+        {
+            float p = 0.0f;
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                p = juce::jmax (p, b.getMagnitude (c, 0, b.getNumSamples()));
+            return p;
+        };
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const auto all = test::renderToBuffer (session, rate);
+        const auto secs = all.getNumSamples() / rate;
+        std::cout << "canon: " << secs << " s rendered in " << (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0
+                  << " s, master peak " << juce::Decibels::gainToDecibels (peakOf (all)) << " dB, rms " << juce::Decibels::gainToDecibels (test::rms (all)) << " dB" << std::endl;
+        auto tracks = session.tracks();
+        for (auto* solo : tracks)
+        {
+            for (auto* t : tracks)
+                t->setMute (t != solo);
+            const auto t1 = juce::Time::getMillisecondCounterHiRes();
+            const auto b = test::renderToBuffer (session, rate);
+            int clipped = 0;
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    clipped += std::abs (b.getSample (c, i)) >= 0.999f ? 1 : 0;
+            std::cout << "  " << solo->getName() << ": peak " << juce::Decibels::gainToDecibels (peakOf (b)) << " dB, rms "
+                      << juce::Decibels::gainToDecibels (test::rms (b)) << " dB, clipped samples " << clipped
+                      << ", render " << (juce::Time::getMillisecondCounterHiRes() - t1) / 1000.0 << " s" << std::endl;
+            juce::WavAudioFormat wav;
+            const auto f = juce::File ("/tmp/qa/canon-" + solo->getName().removeCharacters (" ") + ".wav");
+            f.deleteFile();
+            if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (new juce::FileOutputStream (f), rate, 2, 24, {}, 0)))
+                w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "autodraw")
     {
         selfTestAutomationDraw (check);
@@ -2185,6 +2657,38 @@ inline int runSelfTest()
         selfTestEdits (check);
     selfTestTune (check);
     selfTestLoudness (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "comp")
+    {
+        selfTestComp (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "pitch")
+    {
+        selfTestPitch (check);
+    selfTestComp (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "tempo")
+    {
+        selfTestTempo (check);
+    selfTestPitch (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "score")
+    {
+        selfTestScore (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "master")
+    {
+        selfTestMaster (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -4062,6 +4566,14 @@ inline int runSelfTest()
                 }
                #endif
 
+                // 같은 브리지 프로세스에 플러그인 여럿 (Wine 에서 메모리 아끼기): 이 시험에서는 이 기기 런타임도 묶는다
+                {
+                   #if JUCE_WINDOWS
+                    _putenv_s ("PD_BRIDGE_SHARE_ALL", "1");
+                   #else
+                    ::setenv ("PD_BRIDGE_SHARE_ALL", "1", 1);
+                   #endif
+                }
                 auto* t = scanned.found.isEmpty() ? nullptr : session.addPluginTrack (scanned.found[0]);
                 auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session.instrumentOf (*t)) : nullptr;
                 auto* inst = ext != nullptr ? dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) : nullptr;
@@ -4108,8 +4620,10 @@ inline int runSelfTest()
                         inst->setNonRealtime (false);
                         const auto oldLatency = inst->getLatencySamples();
                         inst->prepareToPlay (44100.0, 512);
-                        check (inst->getLatencySamples() == oldLatency + 512, "the one-block-late path reports one block of latency ("
-                                                                             + juce::String (inst->getLatencySamples()) + ")");
+                        const auto ahead = inst->anticipationSamples();
+                        check (ahead >= 1024 && inst->getLatencySamples() == oldLatency + ahead,
+                               "the bridged path reports its look-ahead as latency (" + juce::String (inst->getLatencySamples()) + ", ahead "
+                                   + juce::String (ahead) + ")");
                         juce::AudioBuffer<float> block (2, 512);
                         float peak = 0.0f;
                         double worstMs = 0.0;
@@ -4132,10 +4646,104 @@ inline int runSelfTest()
                         check (peak > 0.05f, "the one-block-late path plays the note (peak " + juce::String (peak, 3) + ")");
                         check (worstMs < 2.0, "the audio thread never waits for the bridge (" + juce::String (worstMs, 2) + " ms worst)");
                         check (inst->numLateBlocks() - lateBefore <= 2, "the bridge keeps up one block behind (" + juce::String (inst->numLateBlocks() - lateBefore) + " late)");
+
+                        // 재생 중 미리 처리: 소리가 알린 지연만큼 정확히 늦게 나오고, 브리지가 잠깐 멈춰도(블록 세 개 동안 답이 없음)
+                        // 끊기지 않고, 밀린 블록은 한꺼번에 따라잡는다
+                        struct FakeHead : juce::AudioPlayHead
+                        {
+                            juce::int64 at = 0;
+                            juce::Optional<PositionInfo> getPosition() const override
+                            {
+                                PositionInfo p;
+                                p.setIsPlaying (true);
+                                p.setBpm (120.0);
+                                p.setTimeInSamples (at);
+                                p.setTimeInSeconds ((double) at / 44100.0);
+                                p.setPpqPosition ((double) at / 44100.0 * 2.0);
+                                return p;
+                            }
+                        } head;
+                        inst->setPlayHead (&head);
+                        inst->prepareToPlay (44100.0, 512);
+                        const auto delay = inst->getLatencySamples(); // 플러그인 자체 지연 + 미리 처리
+                        juce::AudioBuffer<float> all (1, 512 * 80);
+                        all.clear();
+                        const auto lateBefore2 = inst->numLateBlocks();
+                        double worst2 = 0.0;
+                        for (int b = 0; b < 80; ++b)
+                        {
+                            juce::MidiBuffer m;
+                            if (b == 4)
+                                m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 110), 100);
+                            if (b == 60)
+                                m.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+                            block.clear();
+                            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                            inst->processBlock (block, m);
+                            worst2 = juce::jmax (worst2, juce::Time::getMillisecondCounterHiRes() - t0);
+                            all.copyFrom (0, b * 512, block, 0, 0, 512);
+                            head.at += 512;
+                            // 20~22 번째 블록: 브리지가 멈춘 것처럼 (오디오 스레드가 빨리 돈다) → 미리 받아 둔 것으로 버틴다
+                            juce::Thread::sleep (b >= 20 && b <= 22 ? 0 : 11);
+                        }
+                        inst->setPlayHead (nullptr);
+                        int first = -1;
+                        for (int i = 0; i < all.getNumSamples() && first < 0; ++i)
+                            if (std::abs (all.getSample (0, i)) > 0.01f)
+                                first = i;
+                        const auto expected = 4 * 512 + 100 + delay;
+                        check (first >= expected - 8 && first <= expected + 64,
+                               "look-ahead keeps the note on time (" + juce::String (first) + " vs " + juce::String (expected) + ")");
+                        int silentRuns = 0;
+                        for (int b = expected / 512 + 2; b < 58; ++b)
+                            if (all.getMagnitude (0, b * 512, 512) < 0.01f)
+                                ++silentRuns;
+                        check (silentRuns == 0 && inst->numLateBlocks() - lateBefore2 <= 1,
+                               "a short stall does not cut the sound (" + juce::String (silentRuns) + " silent blocks, "
+                                   + juce::String (inst->numLateBlocks() - lateBefore2) + " late)");
+                        check (worst2 < 2.0, "the audio thread still never waits (" + juce::String (worst2, 2) + " ms worst)");
+
+                        // 녹음 대기(직접 연주): 지연이 한 블록으로 줄어든다
+                        check (inst->setLivePlaying (true) && inst->getLatencySamples() == oldLatency + 512,
+                               "a live (armed) track gets the short path (" + juce::String (inst->getLatencySamples()) + ")");
+                        inst->setLivePlaying (false);
                         inst->setNonRealtime (true);
                         inst->setPipelined (false);
                         inst->prepareToPlay (44100.0, 512);
                     }
+
+                    // 둘째 플러그인은 같은 프로세스에 연결만 하나 더 (새 프로세스 없이), 따로 소리를 내고, 하나를 지워도 다른 쪽은 산다
+                    {
+                        auto* t2 = session.addPluginTrack (scanned.found[0]);
+                        auto* e2 = t2 != nullptr ? dynamic_cast<te::ExternalPlugin*> (session.instrumentOf (*t2)) : nullptr;
+                        auto* i2 = e2 != nullptr ? dynamic_cast<bridge::BridgedInstance*> (e2->getAudioPluginInstance()) : nullptr;
+                        check (i2 != nullptr && i2->isAlive() && i2->sharedSessions() == 2 && inst->sharedSessions() == 2,
+                               "a second bridged plug-in joins the same host process (" + juce::String (i2 != nullptr ? i2->sharedSessions() : -1) + ")");
+                        if (i2 != nullptr)
+                        {
+                            auto* c2 = session.createClip (*t2, 0.0, 4.0);
+                            c2->getSequence().addNote (64, beatPos (0.0), beatLen (2.0), 110, 0, nullptr);
+                            session.setSolo (*t, false);
+                            session.setSolo (*t2, true);
+                            check (peakOf (test::renderToBuffer (session, sr, true)) > 0.05f, "the second plug-in in the shared process plays on its own");
+                            session.setSolo (*t2, false);
+                            session.deleteTrack (*t2);
+                            juce::Thread::sleep (300);
+                            session.setSolo (*t, true);
+                            const auto peakAfter = peakOf (test::renderToBuffer (session, sr, true));
+                            check (inst->isAlive() && peakAfter > 0.02f,
+                                   "removing one plug-in leaves the other running in the shared process (alive "
+                                       + juce::String (inst->isAlive() ? "yes" : "no") + ", sessions " + juce::String (inst->sharedSessions())
+                                       + ", peak " + juce::String (peakAfter, 3) + ")");
+                        }
+                    }
+                    {
+                   #if JUCE_WINDOWS
+                    _putenv_s ("PD_BRIDGE_SHARE_ALL", "0");
+                   #else
+                    ::setenv ("PD_BRIDGE_SHARE_ALL", "0", 1);
+                   #endif
+                }
 
                     check (inst->showRemoteEditor(), "plug-in window opens in the bridge process");
                     check (inst->numLateBlocks() == 0, "offline render never waited too long ("
@@ -5668,6 +6276,51 @@ inline int runSelfTest()
     }
 
     //==========================================================================
+    // VitaRM 데모 (캐논): 드럼 + VitaRM 넷, 프리셋이 맞게 들어가고 소리가 난다
+    {
+        const auto canonFolder = test::freshFolder ("canon");
+        Session session (canonFolder, false);
+        session.newProject (Session::ProjectTemplate::canon);
+        const auto all = session.tracks();
+        int vitals = 0;
+        juce::StringArray programs;
+        for (auto* t : all)
+            if (auto* inst = session.instrumentOf (*t); inst != nullptr && session.instrumentLabel (*t) == "VitaRM")
+            {
+                ++vitals;
+                programs.add (session.programNames (*inst)[session.currentProgram (*inst)]);
+            }
+        check (all.size() == 5 && vitals == 4 && std::abs (session.bpm() - 90.0) < 0.01,
+               "the VitaRM demo has drums and four VitaRM tracks (" + programs.joinIntoString (", ") + ")");
+        check (programs.joinIntoString ("|") == "Pulse / Sub Bass|Pulse / Warm Pad|Pulse / Pluck|Pulse / Supersaw Lead",
+               "each VitaRM track gets its preset");
+        session.setLoopRange (32.0, 36.0); // 뒤 8마디 (모든 트랙이 연주)
+        double canonRate = 44100.0;
+        const auto heard = test::renderToBuffer (session, canonRate, true);
+        check (heard.getNumSamples() > 0 && heard.getMagnitude (0, heard.getNumSamples()) > 0.05f && test::rms (heard) > 0.01f,
+               "the VitaRM demo plays (peak " + juce::String (heard.getMagnitude (0, juce::jmax (1, heard.getNumSamples())), 3) + ")");
+    }
+
+    //==========================================================================
+    // LMMS 프로젝트 가져오기 (PD_LMMS_TEST=<.mmpz> 가 있을 때만: 공개 데모 곡으로 확인)
+    if (const juce::File lmms (juce::SystemStats::getEnvironmentVariable ("PD_LMMS_TEST", {})); lmms.existsAsFile())
+    {
+        Session session (test::freshFolder ("lmms"), false);
+        session.newProject (Session::ProjectTemplate::empty);
+        for (auto* t : session.tracks())
+            session.deleteTrack (*t);
+        juce::FileInputStream in (lmms);
+        juce::String report;
+        const auto n = session.importLmms (in, lmms.getFileName(), report);
+        std::cout << report << std::endl;
+        check (n >= 5 && session.tracks().size() == n, "an LMMS project comes in as tracks (" + juce::String (n) + ")");
+        session.setLoopRange (64.0, 80.0);
+        double rate = 44100.0;
+        const auto heard = test::renderToBuffer (session, rate, true);
+        check (heard.getNumSamples() > 0 && test::rms (heard) > 0.005f, "the imported LMMS song plays (rms " + juce::String (test::rms (heard), 4) + ")");
+    }
+
+    //==========================================================================
     // 트랙 스택 (묶음): 따로 연 프로젝트에서 (위 시험들의 되돌리기 횟수와 섞이지 않게)
     {
         const auto stackFolder = test::freshFolder ("stacks");
@@ -5971,6 +6624,9 @@ inline int runSelfTest()
     // 리전 합치기 · 표현 덧입히기
     selfTestJoin (check);
     selfTestEdits (check);
+    selfTestTempo (check);
+    selfTestMaster (check);
+    selfTestScore (check);
     selfTestExpression (check);
 
     // Loop Grid (따로 연 프로젝트에서)

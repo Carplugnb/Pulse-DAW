@@ -1,4 +1,6 @@
 #include "Bridge.h"
+#include "RemoteEditor.h"
+#include "WinScreen.h"
 #include <mutex>
 #if ! JUCE_WINDOWS
  #include <unistd.h>
@@ -114,6 +116,39 @@ namespace
     /** Wine 런타임을 띄우기 전 준비 (box64 + Wine 검증에서 찾은 것):
         - XDG_RUNTIME_DIR 폴더가 없으면 Wine 9가 시작하자마자 'double free or corruption'으로 죽는다 → 런타임 안에 만들어 넘긴다.
         - Serum 데이터 폴더(Documents/Xfer/Serum 2 Presets 등)를 앱 프리셋 폴더에 이어, 파일 탐색기로 프리셋을 넣고 뺄 수 있게. */
+/** 빠른 코어 묶음: 가장 빠른 코어의 60% 넘는 최고 클럭을 가진 코어들. 모두 비슷하면 0 (고정하지 않는다). */
+    juce::uint64 bigCoreMask()
+{
+   #if JUCE_ANDROID || JUCE_LINUX
+    static const juce::uint64 mask = []
+    {
+        std::vector<juce::int64> freq;
+        for (int i = 0; i < 64; ++i)
+        {
+            const auto f = juce::File ("/sys/devices/system/cpu/cpu" + juce::String (i) + "/cpufreq/cpuinfo_max_freq");
+            if (! f.existsAsFile())
+                break;
+            freq.push_back (f.loadFileAsString().trim().getLargeIntValue());
+        }
+        if (freq.empty())
+            return (juce::uint64) 0;
+        const auto top = *std::max_element (freq.begin(), freq.end());
+        juce::uint64 m = 0;
+        int count = 0;
+        for (size_t i = 0; i < freq.size(); ++i)
+            if (freq[i] * 10 >= top * 6)
+            {
+                m |= (juce::uint64) 1 << i;
+                ++count;
+            }
+        return (count == (int) freq.size() || count == 0) ? (juce::uint64) 0 : m;
+    }();
+    return mask;
+   #else
+    return 0;
+   #endif
+}
+
     juce::StringArray wineEnvironment (const Runtime& r)
     {
         auto env = r.env;
@@ -139,6 +174,71 @@ namespace
             if (! found)
                 env.add (juce::String ("WINEDLLOVERRIDES=") + lean);
         }
+
+        // 플러그인 화면: 앱 안 X 서버를 켜고 Wine 이 거기에 창을 만들게 한다 (winex11 + DXVK → Vortek → 기기 Vulkan).
+        // 못 켜면 DISPLAY 가 없어 winex11 이 실패하고 Wine 은 null 드라이버로 넘어간다 (Graphics = "x11,null").
+        if (r.hasScreen)
+        {
+            juce::String why;
+            if (winscreen::start (why))
+            {
+                for (auto& e : env)
+                    if (e.startsWith ("WINEDLLOVERRIDES="))
+                        e = e.replace ("winex11.drv=;", "").replace ("winex11.drv=", "");
+                env.add ("DISPLAY=:" + juce::String (winscreen::displayNumber));
+                // 셰이더 상태는 디스크에 둔다: 플러그인 화면이 두 번째부터 버벅이지 않게 (용량을 쓰고 끊김을 줄인다)
+                const auto shaderCache = r.root.getSiblingFile (r.root.getFileName() + "-cache").getChildFile ("dxvk");
+                shaderCache.createDirectory();
+                env.add ("DXVK_STATE_CACHE_PATH=" + shaderCache.getFullPathName());
+                for (auto extra : r.screenEnv)
+                {
+                    if (extra == "DXVK_STATE_CACHE=0")
+                        extra = "DXVK_STATE_CACHE=1";
+                    const auto key = extra.upToFirstOccurrenceOf ("=", true, false);
+                    auto* existing = std::find_if (env.begin(), env.end(), [&] (const juce::String& e) { return e.startsWith (key); });
+                    if (key == "WINEDLLOVERRIDES=" && existing != env.end())
+                    {
+                        if (! winscreen::hasVulkan())
+                            continue; // Vulkan 이 없으면 DXVK 도 못 쓴다: Wine 기본(wined3d)으로 둔다
+                        *existing << (existing->endsWithChar ('=') ? "" : ";") << extra.fromFirstOccurrenceOf ("=", false, false);
+                    }
+                    else if (existing != env.end())
+                        *existing = extra;
+                    else
+                        env.add (extra);
+                }
+            }
+            else
+                DBG ("WinScreen: " << why);
+        }
+
+        // Box64 빠르게: 번역한 코드를 디스크에 두고 다시 쓴다(DynaCache, 두 번째부터 처음 소리 · 로딩이 덜 끊긴다),
+        // 큰 블록으로 번역. 런타임이나 wine-env.txt 가 같은 이름을 주면 그쪽을 따른다.
+        if (r.launcher.joinIntoString (" ").containsIgnoreCase ("box64"))
+        {
+            // 런타임을 다시 깔아도 남게 런타임 폴더 옆에 둔다
+            const auto cache = r.root.getSiblingFile (r.root.getFileName() + "-cache").getChildFile ("box64");
+            cache.createDirectory();
+            const juce::StringArray perf {
+                "BOX64_DYNACACHE=1",
+                "BOX64_DYNACACHE_FOLDER=" + cache.getFullPathName(),
+                "BOX64_DYNACACHE_LIMIT=4096",
+                "BOX64_DYNAREC_BIGBLOCK=2",
+                "BOX64_DYNAREC_FORWARD=1024",
+                "BOX64_DYNAREC_FASTNAN=1",
+                "BOX64_DYNAREC_FASTROUND=1",
+                "PD_WARMUP=1", // 브리지가 플러그인을 올리자마자 소리 없이 몇 음 쳐서 번역해 둔다
+            };
+            for (const auto& e : perf)
+            {
+                const auto key = e.upToFirstOccurrenceOf ("=", true, false);
+                if (std::none_of (env.begin(), env.end(), [&] (const juce::String& x) { return x.startsWith (key); }))
+                    env.add (e);
+            }
+        }
+        // 브리지 오디오 스레드는 큰 코어에만 (작은 코어에 붙으면 블록이 늦는다)
+        if (const auto mask = bigCoreMask(); mask != 0)
+            env.add ("PD_AUDIO_CPUMASK=" + juce::String::toHexString ((juce::int64) mask));
 
         if (const auto dbg = wineDebugFolder(); dbg != juce::File())
             for (const auto& line : juce::StringArray::fromLines (dbg.getChildFile ("wine-env.txt").loadFileAsString()))
@@ -416,37 +516,92 @@ bool isPrefixReady (const Runtime& r)
     않았어요"로 끝났다 (TB322FC). null 드라이버는 화면 없이 창을 만들어 준다. 한 번만 (표시 파일). */
 static void useNullGraphics (const Runtime& r, juce::String& log)
 {
-    if (! r.launcher.joinIntoString (" ").containsIgnoreCase ("box64"))
+    // Box64 (안드로이드) 이거나, 런타임이 X11 · Wayland 드라이버를 꺼 둔 경우 (화면 없이 도는 PC 시험 런타임)
+    const auto noDisplayDriver = std::any_of (r.env.begin(), r.env.end(), [] (const juce::String& e)
+                                              { return e.startsWith ("WINEDLLOVERRIDES=") && e.contains ("winex11.drv=;"); });
+    if (! r.launcher.joinIntoString (" ").containsIgnoreCase ("box64") && ! noDisplayDriver && ! r.hasScreen)
         return;
-    const auto marker = r.winePrefix().getChildFile (".null-graphics");
+    // 화면이 있는 런타임: 앱 X 서버를 먼저 쓰고, 없으면 (DISPLAY 없음 → winex11 실패) null 로
+    const juce::String driver = r.hasScreen ? "x11,null" : "null";
+    const auto marker = r.winePrefix().getChildFile (r.hasScreen ? ".graphics-x11-null" : ".null-graphics");
     for (int attempt = 0; attempt < 2 && ! marker.existsAsFile(); ++attempt)
     {
         if (attempt > 0)
             juce::Thread::sleep (2000); // 막 끝난 wineboot 의 wineserver 가 내려가는 중이면 한 번 실패한다
         BridgeChild child;
-        if (! child.start (niced (r.programCommand ({ "reg", "add", "HKCU\\Software\\Wine\\Drivers", "/v", "Graphics", "/d", "null", "/f" }), r),
+        if (! child.start (niced (r.programCommand ({ "reg", "add", "HKCU\\Software\\Wine\\Drivers", "/v", "Graphics", "/d", driver, "/f" }), r),
                            BridgeChild::wantStdOut | BridgeChild::wantStdErr))
             return;
         if (! child.waitForProcessToFinish (180 * 1000))
         {
             child.kill();
-            log << "\nreg add Graphics=null timed out";
+            log << "\nreg add Graphics=" << driver << " timed out";
             return;
         }
         juce::StringArray lines;
         for (const auto& line : juce::StringArray::fromLines (child.readAllProcessOutput()))
             if (! line.contains ("Error initializing native") && line.trim().isNotEmpty())
                 lines.add (line);
-        log << "\nreg add Graphics=null exit " << (int) child.getExitCode() << ": " << lines.joinIntoString (" | ").getLastCharacters (600);
+        log << "\nreg add Graphics=" << driver << " exit " << (int) child.getExitCode() << ": " << lines.joinIntoString (" | ").getLastCharacters (600);
         if (child.getExitCode() == 0)
             marker.create();
     }
 }
 
+#if JUCE_ANDROID
+/** 앞서 앱이 강제로 끝나면 (작업 관리자에서 밀기 · 업데이트 · 메모리 부족) Wine 프로세스들이 init 아래에 남는다.
+    새 앱은 그 wineserver 에 붙는데, 거기 남은 브리지 · 플러그인이 멈춰 있으면 새 플러그인이 끝없이 뜨지 않았다
+    (기기 시험: 세럼 · 시험 신스 모두 8분 동안 응답 없음 → 남은 프로세스를 없애자 2초에 떴다).
+    이 앱 프로세스에서 Wine 을 처음 쓰기 전에 한 번, 우리 런타임으로 돌던 남은 프로세스를 끝낸다. */
+static int killLeftoverWineProcesses (const Runtime& r)
+{
+    if (r.root == juce::File())
+        return 0;
+    const auto root = r.root.getFullPathName() + "/";
+    const auto me = ::getpid();
+    const auto uid = ::getuid();
+    int killed = 0;
+    for (const auto& d : juce::File ("/proc").findChildFiles (juce::File::findDirectories, false))
+    {
+        const auto pid = d.getFileName().getIntValue();
+        if (pid <= 1 || pid == me || ! d.getFileName().containsOnly ("0123456789"))
+            continue;
+        struct stat st {};
+        if (::stat (d.getFullPathName().toRawUTF8(), &st) != 0 || st.st_uid != uid)
+            continue;
+        // 실행 파일이 런타임 안 (box64 · wineserver · wine 프리로더)인 것만
+        char exe[1024] = {};
+        const auto n = ::readlink (d.getChildFile ("exe").getFullPathName().toRawUTF8(), exe, sizeof (exe) - 1);
+        if (n <= 0 || ! juce::String::fromUTF8 (exe, (int) n).startsWith (root))
+            continue;
+        // 우리 자식(이번에 띄운 것)은 건드리지 않는다
+        const auto stat = d.getChildFile ("stat").loadFileAsString().fromLastOccurrenceOf (")", false, false).trim();
+        const auto parent = juce::StringArray::fromTokens (stat, " ", {})[1].getIntValue();
+        if (parent == me)
+            continue;
+        if (::kill (pid, SIGKILL) == 0)
+            ++killed;
+    }
+    return killed;
+}
+#endif
+
 bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
 {
     static std::mutex m; // 두 곳(검사 · 플러그인 띄우기)이 동시에 wineboot 를 돌리면 접두가 깨진다
     const std::lock_guard<std::mutex> lock (m);
+   #if JUCE_ANDROID
+    static bool cleaned = false;
+    if (! cleaned)
+    {
+        cleaned = true;
+        if (const auto n = killLeftoverWineProcesses (r); n > 0)
+        {
+            log << "killed " << n << " leftover Wine processes from an earlier run\n";
+            juce::Thread::sleep (300);
+        }
+    }
+   #endif
     // wineserver 소켓 폴더의 부모 (안드로이드: 설치할 때 "/tmp/.wine-%u" 를 "./tmp/wine-%u" 로 바꿨다)
     r.winePrefix().getChildFile ("tmp").createDirectory();
    #if JUCE_ANDROID
@@ -733,7 +888,13 @@ juce::Array<juce::File> rememberedPluginLocations()
     pluginLocationsFile().readLines (lines);
     for (const auto& l : lines)
         if (l.trim().isNotEmpty() && juce::File::isAbsolutePath (l.trim()) && juce::File (l.trim()).exists())
-            out.addIfNotAlreadyThere (juce::File (l.trim()));
+        {
+            const juce::File f (l.trim());
+            // Wine 의 LV2 규격 묶음(.ttl 뿐)처럼 플러그인이 아닌 것은 건너뛴다 (예전 설치가 잘못 기억한 것: 검사가 쏟아졌다)
+            if (f.isDirectory() && f.hasFileExtension ("lv2") && f.findChildFiles (juce::File::findFiles, true, "*.dll;*.so").isEmpty())
+                continue;
+            out.addIfNotAlreadyThere (f);
+        }
     return out;
 }
 
@@ -817,6 +978,14 @@ std::optional<Runtime> loadRuntimeManifest (const juce::File& json, juce::String
     if (auto* obj = v["env"].getDynamicObject())
         for (const auto& p : obj->getProperties())
             r.env.add (p.name.toString() + "=" + expand (p.value.toString()));
+
+    if (auto* screen = v["screen"].getDynamicObject())
+    {
+        r.hasScreen = true;
+        if (auto* obj = screen->getProperty ("env").getDynamicObject())
+            for (const auto& p : obj->getProperties())
+                r.screenEnv.add (p.name.toString() + "=" + expand (p.value.toString()));
+    }
 
     if (auto* arr = v["pluginFolders"].getArray())
         for (const auto& a : *arr)
@@ -1253,14 +1422,17 @@ class Process
 public:
     ~Process()
     {
+        quitting_ = true;
         if (link_ != nullptr && link_->isConnected())
         {
             juce::ValueTree q (pdbridge::msg::quit);
             send (q);
         }
 
-        if (! child_.waitForProcessToFinish (1500))
-            child_.kill();
+        unregisterFromPool();
+        // 같은 Wine 프로세스를 다른 플러그인이 아직 쓰면 프로세스는 그대로 둔다 (그 연결만 끝났다)
+        if (child_.use_count() == 1 && ! child_->waitForProcessToFinish (1500))
+            child_->kill();
 
         server_.stop();
         audio_.reset();
@@ -1300,7 +1472,7 @@ public:
             cmd = wrapped;
         }
        #endif
-        if (! p->child_.start (cmd, 0))
+        if (! p->child_->start (cmd, 0))
         {
             error = u8 ("브리지를 실행하지 못했어요");
             return {};
@@ -1310,9 +1482,9 @@ public:
         const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
         while (! p->helloReceived_.wait (100))
         {
-            if (! p->child_.isRunning())
+            if (! p->child_->isRunning())
             {
-                error = u8 ("브리지가 바로 끝나 버렸어요 (코드 ") + juce::String ((int) p->child_.getExitCode()) + ")";
+                error = u8 ("브리지가 바로 끝나 버렸어요 (코드 ") + juce::String ((int) p->child_->getExitCode()) + ")";
                 return {};
             }
             if (juce::Time::getMillisecondCounter() > deadline)
@@ -1411,13 +1583,106 @@ public:
     void kill()
     {
         alive_ = false;
-        child_.kill();
+        child_->kill();
+    }
+
+    //==========================================================================
+    // 한 Wine 프로세스에 플러그인 여럿 (메모리 아끼기): 같은 런타임의 브리지 프로세스가 있으면
+    // 새 프로세스를 띄우지 않고 그 안에 연결(플러그인)을 하나 더 만든다. 플러그인 하나가 죽으면 같은 프로세스의
+    // 플러그인이 함께 멈추므로, 그런 일이 한 번 생기면 이번 실행 동안은 하나씩 띄운다.
+    static inline std::atomic<bool> sharingEnabled { true };
+    static constexpr int maxPerProcess = 8;
+
+    static std::unique_ptr<Process> launchOrJoin (const Runtime& r, juce::String& error, int timeoutMs)
+    {
+        const auto shareAll = juce::SystemStats::getEnvironmentVariable ("PD_BRIDGE_SHARE_ALL", {}) == "1"; // 시험용
+        const auto key = (r.windowsPaths || shareAll) && ! r.isRemote() && sharingEnabled.load() && ! pool().disabled.load() ? r.id : juce::String();
+        if (key.isNotEmpty())
+            if (auto joined = join (r, key))
+                return joined;
+        auto p = launch (r, error, timeoutMs);
+        if (p != nullptr && key.isNotEmpty())
+            p->registerInPool (key);
+        return p;
+    }
+
+    /** 같은 프로세스를 쓰는 플러그인 수 (시험용). */
+    int sessionsInProcess() const
+    {
+        const juce::ScopedLock sl (pool().lock);
+        int n = 0;
+        for (auto* other : pool().sessions)
+            if (other->child_ == child_)
+                ++n;
+        return n;
     }
 
     std::function<void (const juce::ValueTree&)> onNotification;
 
 private:
     Process() = default;
+
+    struct Pool
+    {
+        juce::CriticalSection lock;
+        std::vector<Process*> sessions;
+        std::atomic<bool> disabled { false };
+    };
+    static Pool& pool()
+    {
+        static Pool p;
+        return p;
+    }
+
+    void registerInPool (const juce::String& key)
+    {
+        poolKey_ = key;
+        const juce::ScopedLock sl (pool().lock);
+        pool().sessions.push_back (this);
+    }
+
+    void unregisterFromPool()
+    {
+        if (poolKey_.isEmpty())
+            return;
+        const juce::ScopedLock sl (pool().lock);
+        auto& v = pool().sessions;
+        v.erase (std::remove (v.begin(), v.end(), this), v.end());
+    }
+
+    static std::unique_ptr<Process> join (const Runtime& r, const juce::String& key)
+    {
+        std::unique_ptr<Process> p (new Process());
+        if (! p->createSharedMemory() || ! p->server_.beginWaitingForSocket (0, "127.0.0.1"))
+            return {};
+
+        // 묶음을 잡은 채로 부탁한다: 그동안 그 플러그인이 지워지지 않게 (지우는 쪽은 잠깐 기다린다)
+        const juce::ScopedLock sl (pool().lock);
+        std::map<BridgeChild*, int> counts;
+        for (auto* other : pool().sessions)
+            if (other->poolKey_ == key && other->isAlive() && other->child_->isRunning())
+                ++counts[other->child_.get()];
+        Process* host = nullptr;
+        for (auto* other : pool().sessions)
+            if (other->poolKey_ == key && other->isAlive() && counts[other->child_.get()] > 0 && counts[other->child_.get()] < maxPerProcess)
+            {
+                host = other;
+                break;
+            }
+        if (host == nullptr)
+            return {};
+
+        juce::ValueTree q (pdbridge::msg::spawnSession);
+        q.setProperty ("port", p->server_.getBoundPort(), nullptr);
+        const auto reply = host->request (q, 20000);
+        if (! reply.isValid() || ! (bool) reply["ok"] || ! p->helloReceived_.wait (20000))
+            return {};
+        p->child_ = host->child_;
+        p->hostShmPath_ = r.toHostPath (p->shmFile_);
+        p->poolKey_ = key;
+        pool().sessions.push_back (p.get());
+        return p;
+    }
 
     struct Pending
     {
@@ -1527,6 +1792,9 @@ private:
 
     void lost()
     {
+        // 나눠 쓰던 프로세스가 갑자기 끝났다 (플러그인 하나가 죽으면 모두 끝난다): 이번 실행 동안은 하나씩 띄운다
+        if (! quitting_ && poolKey_.isNotEmpty())
+            pool().disabled = true;
         alive_ = false;
         const juce::ScopedLock sl (pendingLock_);
         for (auto& [id, p] : pending_)
@@ -1534,8 +1802,10 @@ private:
         pending_.clear();
     }
 
-    BridgeChild child_;
+    std::shared_ptr<BridgeChild> child_ = std::make_shared<BridgeChild>();
     bool remote_ = false;
+    juce::String poolKey_;   // 같은 Wine 프로세스를 나눠 쓰는 묶음 (비면 혼자)
+    bool quitting_ = false;
     std::unique_ptr<AudioLink> audio_;
     Server server_ { *this };
     juce::CriticalSection linkLock_;
@@ -1920,7 +2190,7 @@ std::unique_ptr<BridgedInstance> BridgedInstance::create (const Runtime& r, cons
         error = u8 ("Windows 런타임 준비(wineboot)가 끝나지 않았어요");
         return {};
     }
-    auto process = Process::launch (r, error, 90000);
+    auto process = Process::launchOrJoin (r, error, 90000);
     if (process == nullptr)
         return {};
 
@@ -1983,11 +2253,29 @@ BridgedInstance::~BridgedInstance()
 }
 
 bool BridgedInstance::isAlive() const { return process_ != nullptr && process_->isAlive(); }
+int BridgedInstance::sharedSessions() const { return process_ != nullptr ? process_->sessionsInProcess() : 0; }
 
 void BridgedInstance::killHostForTesting()
 {
     if (process_ != nullptr)
         process_->kill();
+}
+
+bool BridgedInstance::hasEditor() const
+{
+    return remoteHasEditor_ && process_ != nullptr && ! process_->isRemote();
+}
+
+juce::AudioProcessorEditor* BridgedInstance::createEditor()
+{
+    if (! hasEditor())
+        return nullptr;
+    return new RemoteEditorView (*this, [this] (juce::ValueTree v, int timeoutMs) { return editorRequest (std::move (v), timeoutMs); });
+}
+
+juce::ValueTree BridgedInstance::editorRequest (juce::ValueTree msg, int timeoutMs)
+{
+    return process_ != nullptr ? process_->request (std::move (msg), timeoutMs) : juce::ValueTree();
 }
 
 bool BridgedInstance::showRemoteEditor()
@@ -2134,19 +2422,27 @@ void BridgedInstance::prepareToPlay (double sampleRate, int blockSize)
     {
         q.setProperty ("relaxed", true, nullptr); // 호스트도 돌며 기다리지 않고 잠들어 기다린다
         pipeLatency_ = juce::jlimit (32, pdbridge::maxBlockSize, blockSize);
-        pipeFifo_.setSize (juce::jmax (1, numOutputs_), pdbridge::maxBlockSize * 4);
+        pipeDepth_ = juce::jlimit (pipeLatency_, pdbridge::maxBlockSize * 2,
+                                   juce::jmax (pipeLatency_ * 2, juce::roundToInt (anticipationMs.load() * sampleRate / 1000.0)));
+        pipeFifo_.setSize (juce::jmax (1, numOutputs_), pdbridge::maxBlockSize * 5);
         pipeFifo_.clear();
-        pipeRead_ = 0;
-        pipeFill_ = pipeLatency_; // 처음엔 한 블록만큼 조용히 (그만큼이 지연)
+        pipeIn_.setSize (juce::jmax (1, numInputs_), pdbridge::maxBlockSize * 4);
+        pipeIn_.clear();
+        pipeRead_ = pipeFill_ = pipeInLen_ = pipeInflight_ = pipeDebt_ = pipeGap_ = pipeBlockCount_ = 0;
+        pipeTarget_ = -1; // 첫 블록에서 맞춘다
         pipePending_ = false;
-        pipeMidiCarry_.clear();
+        pipeInMidi_.clear();
+        pipeInMidi_.ensureSize (8192);
+        pipeMidiTemp_.ensureSize (8192);
+        pipeMidiOut_.ensureSize (2048);
     }
     const auto r = process_->request (q, 20000);
     if (r.isValid() && (bool) r["ok"])
     {
         auto latency = (int) r["latency"];
+        pluginLatency_ = latency;
         if (pipelined_)
-            latency += pipeLatency_;
+            latency += pipeLive_.load() ? pipeLatency_ : pipeDepth_;
         if (remote_ != nullptr)
         {
             // PC 브리지: 응답을 이만큼 늦게 쓴다. DAW가 지연을 맞춰 준다.
@@ -2215,6 +2511,34 @@ void BridgedInstance::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     midi.swapWith (out);
 }
 
+bool BridgedInstance::setLivePlaying (bool live)
+{
+    if (! pipelined_ || pipeLive_.exchange (live) == live)
+        return false;
+    if (prepared_)
+        setLatencySamples (pluginLatency_ + (live ? pipeLatency_ : pipeDepth_));
+    return true;
+}
+
+void BridgedInstance::pipeAppend (const float* const* data, int channels, int n)
+{
+    // 받은 소리를 줄 끝에 붙인다. 이미 조용히 내보낸 만큼(빚)은 버린다. data 가 없으면 무음.
+    const auto cap = pipeFifo_.getNumSamples();
+    const auto outs = pipeFifo_.getNumChannels();
+    int skip = juce::jmin (pipeDebt_, n);
+    pipeDebt_ -= skip;
+    n -= skip;
+    if (pipeFill_ + n > cap)
+    {
+        n = cap - pipeFill_;
+        ++lateBlocks_;
+    }
+    for (int c = 0; c < outs; ++c)
+        for (int i = 0; i < n; ++i)
+            pipeFifo_.setSample (c, (pipeRead_ + pipeFill_ + i) % cap, (data != nullptr && c < channels) ? data[c][skip + i] : 0.0f);
+    pipeFill_ += juce::jmax (0, n);
+}
+
 void BridgedInstance::processPipelined (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     auto* s = process_->shared();
@@ -2222,16 +2546,29 @@ void BridgedInstance::processPipelined (juce::AudioBuffer<float>& buffer, juce::
     const auto cap = pipeFifo_.getNumSamples();
     const auto outs = pipeFifo_.getNumChannels();
 
-    // 1. 앞 블록의 답이 왔으면 줄(FIFO)에 붙인다
+    QueuedBlock now;
+    now.length = num;
+    if (auto* head = getPlayHead())
+        if (auto pos = head->getPosition())
+        {
+            now.hasPosition = true;
+            now.position = *pos;
+        }
+    const auto playing = now.hasPosition && now.position.getIsPlaying();
+
+    // 1. 앞서 보낸 것의 답이 왔으면 줄에 붙인다 (그 뒤에 넘쳐서 버린 입력만큼 무음)
     if (pipePending_ && s->responseSeq.load (std::memory_order_acquire) == s->requestSeq.load (std::memory_order_relaxed))
     {
         const auto n = juce::jlimit (0, pdbridge::maxBlockSize, (int) s->numSamples);
-        if (pipeFill_ + n <= cap)
+        const float* chans[pdbridge::maxChannels] {};
+        const auto numCh = juce::jmin (numOutputs_, pdbridge::maxChannels);
+        for (int c = 0; c < numCh; ++c)
+            chans[c] = s->audio[c];
+        pipeAppend (s->processed ? chans : nullptr, numCh, n);
+        if (pipeGap_ > 0)
         {
-            for (int c = 0; c < outs; ++c)
-                for (int i = 0; i < n; ++i)
-                    pipeFifo_.setSample (c, (pipeRead_ + pipeFill_ + i) % cap, (c < numOutputs_ && s->processed) ? s->audio[c][i] : 0.0f);
-            pipeFill_ += n;
+            pipeAppend (nullptr, 0, pipeGap_);
+            pipeGap_ = 0;
         }
         for (int i = 0; i < juce::jmin (s->numMidiOut, pdbridge::maxMidiEvents); ++i)
         {
@@ -2239,28 +2576,94 @@ void BridgedInstance::processPipelined (juce::AudioBuffer<float>& buffer, juce::
             if (e.size > 0 && e.size <= 3)
                 pipeMidiOut_.addEvent (e.data, e.size, 0);
         }
+        pipeInflight_ = 0;
         pipePending_ = false;
     }
 
-    // 2. 이번 블록을 보낸다 (호스트가 아직 앞 것을 하고 있으면 MIDI 만 다음에 같이 보낸다)
-    if (! pipePending_)
+    // 2. 지연 맞추기: 재생 중에는 미리 처리(pipeDepth_), 멈췄거나 직접 연주하면 한 블록
+    //    (줄 + 보낼 것 + 보낸 것 - 빚 = 지연. 모자라면 앞에 무음을 넣고, 넘치면 앞을 버린다)
+    const auto target = (playing && ! pipeLive_.load()) ? pipeDepth_ : pipeLatency_;
+    if (target != pipeTarget_)
     {
-        juce::MidiBuffer in;
-        for (const auto meta : pipeMidiCarry_)
-            in.addEvent (meta.getMessage(), 0);
-        pipeMidiCarry_.clear();
-        in.addEvents (midi, 0, num, 0);
-        fillRequest (*s, buffer, 0, num, in);
-        s->requestSeq.store (s->requestSeq.load (std::memory_order_relaxed) + 1, std::memory_order_release);
-        pipePending_ = true;
-    }
-    else
-    {
-        pipeMidiCarry_.addEvents (midi, 0, num, 0);
-        ++lateBlocks_;
+        const auto inSystem = pipeFill_ + pipeInLen_ + pipeInflight_ + pipeGap_ - pipeDebt_;
+        if (inSystem < target)
+        {
+            const auto add = juce::jmin (target - inSystem, cap - pipeFill_);
+            pipeRead_ = (pipeRead_ - add + cap) % cap;
+            for (int c = 0; c < outs; ++c)
+                for (int i = 0; i < add; ++i)
+                    pipeFifo_.setSample (c, (pipeRead_ + i) % cap, 0.0f);
+            pipeFill_ += add;
+        }
+        else if (inSystem > target)
+        {
+            auto drop = inSystem - target;
+            const auto fromFifo = juce::jmin (drop, pipeFill_);
+            pipeRead_ = (pipeRead_ + fromFifo) % cap;
+            pipeFill_ -= fromFifo;
+            pipeDebt_ += drop - fromFifo;
+        }
+        pipeTarget_ = target;
     }
 
-    // 3. 줄에서 이번 블록만큼 꺼낸다 (모자라면 그만큼 조용히)
+    // 3. 이번 입력을 줄에 세운다 (꽉 찼으면 가장 오래된 것부터 버리고 그만큼 무음으로)
+    const auto inCap = pipeIn_.getNumSamples();
+    const auto ins = juce::jmin (numInputs_, buffer.getNumChannels(), pipeIn_.getNumChannels());
+    while ((pipeInLen_ + num > inCap || pipeBlockCount_ >= (int) pipeBlocks_.size()) && pipeBlockCount_ > 0)
+    {
+        const auto len = pipeBlocks_[0].length;
+        for (int c = 0; c < pipeIn_.getNumChannels(); ++c)
+            std::memmove (pipeIn_.getWritePointer (c), pipeIn_.getReadPointer (c, len), sizeof (float) * (size_t) (pipeInLen_ - len));
+        pipeMidiTemp_.clear();
+        pipeMidiTemp_.addEvents (pipeInMidi_, len, -1, -len);
+        pipeInMidi_.swapWith (pipeMidiTemp_);
+        pipeInLen_ -= len;
+        pipeGap_ += len;
+        std::move (pipeBlocks_.begin() + 1, pipeBlocks_.begin() + pipeBlockCount_, pipeBlocks_.begin());
+        --pipeBlockCount_;
+        ++lateBlocks_;
+    }
+    for (int c = 0; c < pipeIn_.getNumChannels(); ++c)
+    {
+        if (c < ins)
+            pipeIn_.copyFrom (c, pipeInLen_, buffer, c, 0, num);
+        else
+            pipeIn_.clear (c, pipeInLen_, num);
+    }
+    pipeInMidi_.addEvents (midi, 0, num, pipeInLen_);
+    pipeInLen_ += num;
+    pipeBlocks_[(size_t) pipeBlockCount_++] = now;
+
+    // 4. 브리지가 쉬고 있으면 밀린 블록을 한꺼번에 보낸다 (한 번에 maxBlockSize 까지, 블록 단위로)
+    if (! pipePending_ && pipeBlockCount_ > 0)
+    {
+        int len = 0, count = 0;
+        while (count < pipeBlockCount_ && len + pipeBlocks_[(size_t) count].length <= pdbridge::maxBlockSize)
+            len += pipeBlocks_[(size_t) count++].length;
+        if (count == 0)
+        {
+            count = 1;
+            len = juce::jmin (pdbridge::maxBlockSize, pipeBlocks_[0].length);
+        }
+        positionOverride_ = &pipeBlocks_[0];
+        fillRequest (*s, pipeIn_, 0, len, pipeInMidi_);
+        positionOverride_ = nullptr;
+        s->requestSeq.store (s->requestSeq.load (std::memory_order_relaxed) + 1, std::memory_order_release);
+        pipePending_ = true;
+        pipeInflight_ = len;
+
+        for (int c = 0; c < pipeIn_.getNumChannels(); ++c)
+            if (pipeInLen_ > len)
+                std::memmove (pipeIn_.getWritePointer (c), pipeIn_.getReadPointer (c, len), sizeof (float) * (size_t) (pipeInLen_ - len));
+        pipeMidiTemp_.clear();
+        pipeMidiTemp_.addEvents (pipeInMidi_, len, -1, -len);
+        pipeInMidi_.swapWith (pipeMidiTemp_);
+        pipeInLen_ -= len;
+        std::move (pipeBlocks_.begin() + count, pipeBlocks_.begin() + pipeBlockCount_, pipeBlocks_.begin());
+        pipeBlockCount_ -= count;
+    }
+
+    // 5. 줄에서 이번 블록만큼 꺼낸다. 모자라면 그만큼 무음으로 내보내고 빚으로 적어 둔다 (나중에 오면 버린다)
     const auto take = juce::jmin (num, pipeFill_);
     for (int c = 0; c < buffer.getNumChannels(); ++c)
     {
@@ -2276,6 +2679,11 @@ void BridgedInstance::processPipelined (juce::AudioBuffer<float>& buffer, juce::
     }
     pipeRead_ = (pipeRead_ + take) % cap;
     pipeFill_ -= take;
+    if (take < num)
+    {
+        pipeDebt_ += num - take;
+        ++lateBlocks_;
+    }
 
     midi.clear();
     midi.swapWith (pipeMidiOut_);
@@ -2316,9 +2724,16 @@ void BridgedInstance::fillRequest (pdbridge::SharedBlock& s, const juce::AudioBu
     }
 
     s.hasPosition = 0;
-    if (auto* head = getPlayHead())
+    juce::Optional<juce::AudioPlayHead::PositionInfo> pos;
+    if (positionOverride_ != nullptr)
     {
-        if (auto pos = head->getPosition())
+        if (positionOverride_->hasPosition)
+            pos = positionOverride_->position;
+    }
+    else if (auto* head = getPlayHead())
+        pos = head->getPosition();
+    {
+        if (pos)
         {
             s.hasPosition = 1;
             s.isPlaying = pos->getIsPlaying() ? 1 : 0;

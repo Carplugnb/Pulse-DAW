@@ -30,6 +30,7 @@
 #include "../Protocol.h"
 #include "../NetFrames.h"
 #include "../PresetFiles.h"
+#include "RemoteScreen.h"
 
 /** 작업 폴더를 플러그인 파일(또는 .vst3 묶음) 옆으로. 경로가 아니면(LV2 URI 등) 그대로 둔다. */
 static void useFolderOf (const juce::String& fileOrIdentifier)
@@ -132,6 +133,58 @@ private:
 };
 
 //==============================================================================
+/** DAW 안에 그림으로 보여 줄 플러그인 화면: 제목 없이 화면 왼쪽 위 (0, 0)에. 크기는 화면(Wine null: 1024 x 768) 안으로. */
+class RemoteEditorWindow final : public Component, private ComponentListener
+{
+public:
+    explicit RemoteEditorWindow (AudioProcessorEditor* ed) : editor (ed)
+    {
+        setOpaque (true);
+        addAndMakeVisible (*editor);
+        int sw = 0, sh = 0;
+        remotescreen::screenSize (sw, sh);
+        originalWidth = editor->getWidth();
+        originalHeight = editor->getHeight();
+        if (sw > 0 && sh > 0 && (originalWidth > sw || originalHeight > sh))
+        {
+            // 줄이기: 먼저 플러그인 배율(VST3 content scale), 안 되면 크기 바꾸기가 되는 화면은 크기로
+            scale = jmin ((float) sw / (float) originalWidth, (float) sh / (float) originalHeight);
+            editor->setScaleFactor (scale);
+            if ((editor->getWidth() > sw || editor->getHeight() > sh) && editor->isResizable())
+                editor->setSize (jmin (sw, roundToInt ((float) originalWidth * scale)), jmin (sh, roundToInt ((float) originalHeight * scale)));
+        }
+        editor->addComponentListener (this);
+        setSize (jmax (1, editor->getWidth()), jmax (1, editor->getHeight()));
+        setTopLeftPosition (0, 0);
+        addToDesktop (0);
+        setVisible (true);
+        toFront (true);
+    }
+
+    ~RemoteEditorWindow() override
+    {
+        if (editor != nullptr)
+            editor->removeComponentListener (this);
+        removeFromDesktop();
+        editor.reset();
+    }
+
+    void paint (Graphics& g) override { g.fillAll (Colours::black); }
+    void* hwnd() const { return getWindowHandle(); }
+
+    std::unique_ptr<AudioProcessorEditor> editor;
+    int originalWidth = 0, originalHeight = 0;
+    float scale = 1.0f;
+
+private:
+    void componentMovedOrResized (Component& c, bool, bool wasResized) override
+    {
+        if (wasResized && &c == editor.get())
+            setSize (jmax (1, editor->getWidth()), jmax (1, editor->getHeight()));
+    }
+};
+
+//==============================================================================
 class Host final : public InterprocessConnection,
                    private AudioProcessorListener,
                    private Thread
@@ -146,6 +199,7 @@ public:
         audioLink.reset();
         controlServer.reset();
         editor.reset();
+        remoteEditor.reset();
         disconnect();
         if (plugin != nullptr)
             plugin->removeListener (this);
@@ -155,6 +209,23 @@ public:
     }
 
     bool start (int port) { return connectToSocket ("127.0.0.1", port, 15000); }
+
+    /** 같은 프로세스에 연결(플러그인)을 하나 더 만든다 / 이 연결이 끝났다 (BridgeApp 이 정한다). */
+    std::function<bool (int port)> onSpawn;
+    std::function<void (Host*)> onFinished;
+    bool finished = false;
+
+    void finish()
+    {
+        if (finished)
+            return;
+        finished = true;
+        stopAudio();
+        if (onFinished)
+            MessageManager::callAsync ([cb = onFinished, self = this] { cb (self); });
+        else
+            JUCEApplicationBase::quit();
+    }
 
     /** PC 브리지: 폰이 붙기를 기다린다. 토큰과 허용 목록(서버가 검사한 플러그인)을 확인한다. */
     bool listen (int port, const String& tokenIn, const File& allowFile, const File& portFile)
@@ -250,7 +321,11 @@ private:
 
     void connectionLost() override
     {
-        MessageManager::callAsync ([] { JUCEApplicationBase::quit(); });
+        MessageManager::callAsync ([safe = WeakReference<Host> (this)]
+        {
+            if (auto* h = safe.get())
+                h->finish();
+        });
     }
 
     void messageReceived (const MemoryBlock& data) override
@@ -282,13 +357,20 @@ private:
     void handle (const ValueTree& v)
     {
         using namespace pdbridge;
-        log (v.getType().toString() + (v.hasProperty ("index") ? " " + v["index"].toString() : String()));
+        if (! v.hasType (msg::editorFrame) && ! v.hasType (msg::editorInput))
+            log (v.getType().toString() + (v.hasProperty ("index") ? " " + v["index"].toString() : String()));
         ValueTree reply (msg::reply);
         reply.setProperty ("id", v["id"], nullptr);
         bool ok = true;
         String error;
 
-        if (v.hasType (msg::load))
+        if (v.hasType (msg::spawnSession))
+        {
+            ok = onSpawn != nullptr && onSpawn ((int) v["port"]);
+            if (! ok)
+                error = "cannot start another session";
+        }
+        else if (v.hasType (msg::load))
             ok = load (v, reply, error);
         else if (plugin == nullptr && ! v.hasType (msg::quit))
             ok = false, error = "plugin not loaded";
@@ -362,10 +444,18 @@ private:
             ok = showEditor (error);
         else if (v.hasType (msg::hideEditor))
             editor.reset();
+        else if (v.hasType (msg::editorOpen))
+            ok = openRemoteEditor (reply, error);
+        else if (v.hasType (msg::editorFrame))
+            ok = captureRemoteEditor ((bool) v["full"], (int) v.getProperty ("method", 1), reply, error);
+        else if (v.hasType (msg::editorInput))
+            ok = inputRemoteEditor (v, error);
+        else if (v.hasType (msg::editorClose))
+            remoteEditor.reset();
         else if (v.hasType (msg::quit))
         {
             send (reply.setProperty ("ok", true, nullptr));
-            JUCEApplicationBase::quit();
+            finish();
             return;
         }
         else
@@ -461,6 +551,7 @@ private:
 
         plugin->setPlayHead (&playHead);
         prepare (sampleRate, blockSize);
+        warmUp();
         plugin->addListener (this);
         startAudio();
 
@@ -524,6 +615,151 @@ private:
         log ("prepared " + String (preparedRate) + " / " + String (preparedBlockSize));
     }
 
+    /** 데우기: 에뮬레이션(Box64)은 처음 지나는 코드를 그때 번역하느라 첫 음에서 끊긴다. 올리자마자 소리 없이
+        몇 음을 쳐서 소리 내는 길을 미리 번역해 둔다 (DynaCache 가 있으면 다음부터는 디스크에서 바로). 길어야 4초. */
+    void warmUp()
+    {
+        if (SystemStats::getEnvironmentVariable ("PD_WARMUP", "0") != "1" || ! prepared)
+            return;
+        auto& p = *plugin;
+        const auto start = Time::getMillisecondCounter();
+        const auto n = preparedBlockSize;
+        const auto numChannels = jmax (1, p.getTotalNumInputChannels(), p.getTotalNumOutputChannels());
+        AudioBuffer<float> buffer (numChannels, n);
+        MidiBuffer m;
+        Random random (7);
+        const bool instrument = p.acceptsMidi();
+        int blocks = 0;
+        for (; blocks < 160 && Time::getMillisecondCounter() - start < 4000; ++blocks)
+        {
+            buffer.clear();
+            m.clear();
+            if (instrument)
+            {
+                const int notes[] = { 36, 48, 55, 60, 64, 67, 72, 84 };
+                if (blocks % 20 == 0)
+                    for (auto note : notes)
+                        m.addEvent (MidiMessage::noteOn (1, note, (uint8) (60 + (blocks % 3) * 30)), 0);
+                if (blocks % 20 == 12)
+                    for (auto note : notes)
+                        m.addEvent (MidiMessage::noteOff (1, note), 0);
+            }
+            else
+            {
+                for (int c = 0; c < p.getTotalNumInputChannels(); ++c)
+                    for (int i = 0; i < n; ++i)
+                        buffer.setSample (c, i, (random.nextFloat() - 0.5f) * 0.2f);
+            }
+            const ScopedLock sl (p.getCallbackLock());
+            p.processBlock (buffer, m);
+        }
+        buffer.clear();
+        m.clear();
+        for (int ch = 1; ch <= 16; ++ch)
+            m.addEvent (MidiMessage::allNotesOff (ch), 0);
+        {
+            const ScopedLock sl (p.getCallbackLock());
+            p.processBlock (buffer, m);
+            p.reset();
+        }
+        log ("warm-up " + String (blocks) + " blocks in " + String (Time::getMillisecondCounter() - start) + " ms");
+    }
+
+    bool openRemoteEditor (ValueTree& reply, String& error)
+    {
+        if (remoteEditor == nullptr)
+        {
+            if (! plugin->hasEditor())
+            {
+                error = "no editor";
+                return false;
+            }
+            editor.reset(); // 플러그인 화면은 하나만
+            // Wine 화면: JUCE 8 플러그인이 그리기를 맞추는 VBlank 를 대신 만든다 (RemoteScreen.h).
+            // 화면을 처음 열 때 한 번 (DXGI 를 띄우면 메모리를 먹으니 화면을 안 여는 플러그인에는 하지 않는다)
+            static bool vblank = false;
+            if (! vblank && SystemStats::getEnvironmentVariable ("PD_REMOTE_SCREEN", "1") != "0")
+                vblank = remotescreen::enableSoftVBlank() || true;
+            auto* ed = plugin->createEditorAndMakeActive();
+            if (ed == nullptr)
+            {
+                error = "editor failed";
+                return false;
+            }
+            remoteEditor = std::make_unique<RemoteEditorWindow> (ed);
+        }
+        if (remoteEditor->hwnd() == nullptr)
+        {
+            error = "no window";
+            return false;
+        }
+        reply.setProperty ("width", remoteEditor->getWidth(), nullptr);
+        reply.setProperty ("height", remoteEditor->getHeight(), nullptr);
+        reply.setProperty ("scale", remoteEditor->scale, nullptr);
+        reply.setProperty ("originalWidth", remoteEditor->originalWidth, nullptr);
+        reply.setProperty ("originalHeight", remoteEditor->originalHeight, nullptr);
+        reply.setProperty ("windows", String (remotescreen::describeWindows (remoteEditor->hwnd())), nullptr);
+        // 앱 안 X 서버에 떴으면: 앱이 그 화면을 바로 보여 준다 (그림을 담아 보내지 않는다)
+        if (const auto xid = remotescreen::wineX11Window (remoteEditor->hwnd()); xid != 0)
+        {
+            reply.setProperty ("x11", true, nullptr);
+            reply.setProperty ("x11window", (int64) xid, nullptr);
+            int sw = 0, sh = 0;
+            remotescreen::screenSize (sw, sh);
+            reply.setProperty ("screenWidth", sw, nullptr);
+            reply.setProperty ("screenHeight", sh, nullptr);
+        }
+        return true;
+    }
+
+    bool captureRemoteEditor (bool full, int method, ValueTree& reply, String& error)
+    {
+        if (remoteEditor == nullptr)
+        {
+            error = "no editor";
+            return false;
+        }
+        // 우리 쪽 창(JUCE)은 미뤄 둔 다시 그리기를 바로 하게
+        if (auto* peer = remoteEditor->getPeer())
+            peer->performAnyPendingRepaintsNow();
+        remotescreen::Frame f;
+        if (! remotescreen::capture (remoteEditor->hwnd(), full, (remotescreen::Method) jlimit (0, 2, method), f))
+        {
+            error = "capture failed";
+            return false;
+        }
+        reply.setProperty ("width", f.width, nullptr);
+        reply.setProperty ("height", f.height, nullptr);
+        reply.setProperty ("editorWidth", remoteEditor->getWidth(), nullptr);
+        reply.setProperty ("editorHeight", remoteEditor->getHeight(), nullptr);
+        reply.setProperty ("x", f.x, nullptr);
+        reply.setProperty ("y", f.y, nullptr);
+        reply.setProperty ("w", f.w, nullptr);
+        reply.setProperty ("h", f.h, nullptr);
+        if (f.w > 0)
+            reply.setProperty ("data", var (MemoryBlock (f.bgra.data(), f.bgra.size())), nullptr);
+        return true;
+    }
+
+    bool inputRemoteEditor (const ValueTree& v, String& error)
+    {
+        if (remoteEditor == nullptr)
+        {
+            error = "no editor";
+            return false;
+        }
+        const auto text = v["text"].toString();
+        std::u32string chars;
+        for (auto t = text.getCharPointer(); ! t.isEmpty();)
+            chars.push_back ((char32_t) t.getAndAdvance());
+        if (! remotescreen::input (v["action"].toString().toStdString(), (int) v["x"], (int) v["y"], (int) v["delta"], chars, (int) v["key"]))
+        {
+            error = "input failed";
+            return false;
+        }
+        return true;
+    }
+
     bool showEditor (String& error)
     {
         if (editor != nullptr)
@@ -538,6 +774,7 @@ private:
             return false;
         }
 
+        remoteEditor.reset();
         auto* ed = plugin->createEditorAndMakeActive();
         if (ed == nullptr)
         {
@@ -605,6 +842,8 @@ private:
 
     void run() override
     {
+        // 앱이 고른 빠른 코어에서만 (작은 코어로 옮겨지면 블록이 늦는다)
+        remotescreen::pinCurrentThread ((unsigned long long) SystemStats::getEnvironmentVariable ("PD_AUDIO_CPUMASK", "0").getHexValue64());
         auto& s = shared();
         auto last = s.requestSeq.load (std::memory_order_acquire);
         s.responseSeq.store (last, std::memory_order_release);
@@ -746,6 +985,7 @@ private:
     bool listenMode = false;
     std::unique_ptr<AudioPluginInstance> plugin;
     std::unique_ptr<EditorWindow> editor;
+    std::unique_ptr<RemoteEditorWindow> remoteEditor;
     SharedPlayHead playHead;
     MidiBuffer midi, midiIn, chunkMidi;
     bool prepared = false;
@@ -1149,8 +1389,7 @@ public:
 
         if (args.contains ("--connect"))
         {
-            host = std::make_unique<Host>();
-            if (! host->start (value ("--connect").getIntValue()))
+            if (! addHost (value ("--connect").getIntValue()))
             {
                 setApplicationReturnValue (3);
                 quit();
@@ -1163,12 +1402,32 @@ public:
         quit();
     }
 
-    void shutdown() override { host.reset(); server.reset(); }
+    void shutdown() override { hosts.clear(); host.reset(); server.reset(); }
+
+    /** 앱에 붙는 연결 하나 = 플러그인 하나. 한 프로세스(Wine)에 여럿을 둘 수 있다. 모두 끝나면 프로세스도 끝난다. */
+    bool addHost (int port)
+    {
+        auto h = std::make_unique<Host>();
+        h->onSpawn = [this] (int p) { return addHost (p); };
+        h->onFinished = [this] (Host* done)
+        {
+            for (int i = hosts.size(); --i >= 0;)
+                if (hosts[i] == done)
+                    hosts.remove (i);
+            if (hosts.isEmpty())
+                quit();
+        };
+        if (! h->start (port))
+            return false;
+        hosts.add (h.release());
+        return true;
+    }
     void systemRequestedQuit() override { quit(); }
     void anotherInstanceStarted (const String&) override {}
 
 private:
     std::unique_ptr<Host> host;
+    OwnedArray<Host> hosts;
     std::unique_ptr<PcServer> server;
 };
 

@@ -12,6 +12,9 @@
 #include "../ui/PluginDetailView.h"
 #include "../ui/TempoSheet.h"
 #include "../ui/SettingsSheet.h"
+#include "../ui/MasteringPage.h"
+#include "../ui/PluginImport.h"
+#include "../ui/SystemInfo.h"
 #include "../engine/Articulations.h"
 #include "../plugins/orchestra/OrchestraProcessor.h"
 
@@ -248,6 +251,16 @@ inline int runUiTest (const juce::File& outDir)
                 check (page != nullptr && hasDelete && arrange.menusRequestedForTest() == menusBefore + 1,
                        "the sheet stays open after the finger lifts and offers delete (" + juce::String (page != nullptr ? page->numRows() : 0) + " rows)");
                 snapshot ("49-region-detail-sheet");
+                if (sheet != nullptr && page != nullptr && ! sheet->isCompact())
+                {
+                    // 태블릿에서는 가장 긴 항목만큼의 창 (짧은 메뉴가 640px 큰 창에 덩그러니 뜨지 않게)
+                    int widestText = 0;
+                    for (int i = 0; i < page->numRows(); ++i)
+                        widestText = juce::jmax (widestText, juce::roundToInt (juce::GlyphArrangement::getStringWidth (theme::font (theme::type::body, false), page->row (i)->getButtonText())));
+                    const auto panelW = sheet->panelBounds().getWidth();
+                    check (panelW < 600 && panelW >= widestText + theme::space::l + theme::space::m,
+                           "a finger menu on a tablet is only as wide as its longest item (" + juce::String (panelW) + " px for " + juce::String (widestText) + " px of text)");
+                }
                 // 삭제를 누르면 리전이 지워진다 (되돌린다)
                 for (int i = 0; page != nullptr && i < page->numRows(); ++i)
                     if (page->row (i)->getButtonText() == juce::String::fromUTF8 ("삭제"))
@@ -1050,6 +1063,157 @@ inline int runUiTest (const juce::File& outDir)
             check (main->backPressed() && plugins.detail() == nullptr, "back returns to the plug-in tiles");
         }
 
+        // 4OSC: 자체 화면이 없는 내장 신스 → Pulse 가 그린 신스 화면 (오실레이터 · 필터 · 엔벨로프 · LFO · 이펙트)
+        if (auto* fourOsc = dynamic_cast<te::FourOscPlugin*> (session.instrumentOf (*tracks[1])))
+        {
+            auto* tile = plugins.tile (0);
+            check (tile != nullptr && tile->nativeButton().isVisible(), "the 4OSC tile has a button for its screen");
+            plugins.openEditor (tracks[1]->itemID, fourOsc->itemID, true);
+            pump (500);
+            auto* d = plugins.detail();
+            auto* screen = d != nullptr ? d->fourOscScreen() : nullptr;
+            check (screen != nullptr && d->isOwnScreen() && d->view() == PluginDetailView::View::native, "4OSC opens Pulse's synth screen");
+            check (main->isMaximized(), "the synth screen opens big (like other plug-in screens)");
+            if (screen != nullptr)
+            {
+                check (screen->numSections() == 16, "the screen has 4 oscillators, filter, 2 envelopes, 2 LFOs, 2 mod envelopes, play and 4 effects ("
+                                                        + juce::String (screen->numSections()) + ")");
+                // 보이는 칸은 화면 안에, 서로 안 겹치고, 노브는 손가락 크기
+                const auto layoutOk = [&] (const juce::String& where)
+                {
+                    juce::Array<juce::Rectangle<int>> boxes;
+                    int smallest = 1000;
+                    bool inside = true, overlap = false, graphs = true;
+                    for (int i = 0; i < screen->numSections(); ++i)
+                    {
+                        auto& sec = screen->section (i);
+                        if (! sec.isVisible())
+                            continue;
+                        const auto b = sec.getBoundsInParent();
+                        for (auto& o : boxes)
+                            overlap = overlap || o.intersects (b);
+                        boxes.add (b);
+                        inside = inside && sec.getParentComponent()->getLocalBounds().contains (b);
+                        for (int c = 0; c < sec.numCells(); ++c)
+                        {
+                            const auto cb = sec.cell (c).getBounds();
+                            smallest = juce::jmin (smallest, juce::jmin (cb.getWidth(), cb.getHeight()));
+                            inside = inside && sec.getLocalBounds().contains (cb);
+                        }
+                        for (int k = 0; k < sec.numKnobs(); ++k)
+                            smallest = juce::jmin (smallest, juce::jmin (sec.knob (k).slider().getWidth(), sec.knob (k).slider().getHeight()) + 0);
+                        if (auto* gr = sec.graph(); gr != nullptr && gr->isVisible())
+                            graphs = graphs && gr->getHeight() >= fourosc::Section::graphMin && sec.getLocalBounds().contains (gr->getBounds());
+                    }
+                    check (! boxes.isEmpty() && inside && ! overlap && graphs, where + ": sections sit inside the screen without overlapping ("
+                                                                                 + juce::String (boxes.size()) + " shown, " + juce::String (screen->rowsUsed()) + " rows"
+                                                                                 + (inside ? "" : ", outside") + (overlap ? ", overlap" : "") + (graphs ? "" : ", small graph") + ")");
+                    check (smallest >= 40, where + ": knobs stay finger-sized (smallest " + juce::String (smallest) + " px)");
+                };
+                layoutOk ("desktop");
+                snapshot ("04i-desktop-4osc-screen");
+
+                // 오실레이터 2 를 톱니로 켜기 (파형 단추를 톡)
+                auto* osc2 = screen->findSection ("OSC 2");
+                auto& picker = screen->oscWavePicker (1);
+                screen->showPage (0);
+                pump (60);
+                const auto sawAt = picker.optionBounds (2).getCentre();
+                picker.mouseUp (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), sawAt.toFloat(), {}, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                  &picker, &picker, juce::Time::getCurrentTime(), sawAt.toFloat(), juce::Time::getCurrentTime(), 1, false));
+                pump (60);
+                check (fourOsc->oscParams[1]->waveShapeValue.get() == 3 && osc2 != nullptr && osc2->isOn(), "tapping the saw button turns oscillator 2 on as a saw");
+                main->perform (Action::undo);
+                pump (300);
+                check (fourOsc->oscParams[1]->waveShapeValue.get() != 3, "undo takes the wave change back");
+
+                // 필터: LP 를 고르면 켜지고, 밝기 노브가 필터 값을 바꾼다
+                auto* filter = screen->findSection (juce::String::fromUTF8 ("필터"));
+                screen->showPage (1);
+                pump (60);
+                screen->filterTypeControl().setSelected (1, juce::sendNotification);
+                pump (60);
+                check (fourOsc->filterTypeValue.get() == 1 && filter != nullptr && filter->isOn(), "choosing LP turns the filter on");
+                if (filter != nullptr)
+                {
+                    const auto before = fourOsc->filterFreq->getCurrentValue();
+                    filter->knob (0).slider().setValue (0.35, juce::sendNotificationSync);
+                    check (std::abs (fourOsc->filterFreq->getCurrentValue() - before) > 0.5f && filter->knob (0).valueText().contains ("Hz"),
+                           "the brightness knob moves the filter and shows Hz (" + filter->knob (0).valueText() + ")");
+                    check (filter->graph() != nullptr && filter->graph()->isVisible(), "the filter curve is drawn");
+                }
+                layoutOk ("filter page");
+                snapshot ("04i2-desktop-4osc-filter");
+
+                // LFO 1 → 밝기: 보낼 곳과 양이 4OSC 모듈레이션에 들어간다
+                screen->showPage (2);
+                pump (60);
+                screen->setLfoTarget (0, fourOsc->filterFreq.get(), 0.4f);
+                pump (100);
+                check (screen->lfoTarget (0) == fourOsc->filterFreq.get()
+                           && std::abs (fourOsc->getModulationDepth (te::FourOscPlugin::lfo1, fourOsc->filterFreq) - 0.4f) < 1.0e-3
+                           && screen->lfoTargetButton (0).getButtonText().contains (juce::String::fromUTF8 ("밝기")),
+                       "LFO 1 can be sent to the filter (" + screen->lfoTargetButton (0).getButtonText() + ")");
+                screen->lfoAmountKnob (0).slider().setValue (-0.25, juce::sendNotificationSync);
+                check (std::abs (fourOsc->getModulationDepth (te::FourOscPlugin::lfo1, fourOsc->filterFreq) + 0.25f) < 1.0e-3, "the amount knob changes how much");
+                // 한 LFO 를 여러 곳에: 펄스 폭도 더하면 두 곳에 같은 양
+                screen->toggleLfoTarget (0, fourOsc->oscParams[0]->pulseWidth.get());
+                check (screen->lfoTargets (0).size() == 2 && screen->lfoTargetButton (0).getButtonText().contains (juce::String::fromUTF8 ("외 1"))
+                           && std::abs (fourOsc->getModulationDepth (te::FourOscPlugin::lfo1, fourOsc->oscParams[0]->pulseWidth) + 0.25f) < 1.0e-3,
+                       "an LFO can go to two places at once (" + screen->lfoTargetButton (0).getButtonText() + ")");
+                // 모드 엔벨로프 1 → 음높이 (내려 찍는 킥 · 베이스)
+                screen->setLfoTarget (2, fourOsc->oscParams[0]->tune.get(), 0.6f);
+                check (std::abs (fourOsc->getModulationDepth (te::FourOscPlugin::env1, fourOsc->oscParams[0]->tune) - 0.6f) < 1.0e-3
+                           && screen->findSection (juce::String::fromUTF8 ("모드 엔벨로프 1")) != nullptr,
+                       "mod envelope 1 can bend the pitch of oscillator 1");
+                screen->setLfoTarget (2, nullptr, 0.0f);
+                layoutOk ("LFO page");
+                snapshot ("04i3-desktop-4osc-lfo");
+                screen->setLfoTarget (0, nullptr, 0.0f);
+                check (screen->lfoTarget (0) == nullptr, "and the LFO can be sent nowhere again");
+
+                // 이펙트: 리버브 켜기
+                screen->showPage (3);
+                pump (60);
+                if (auto* reverb = screen->findSection (juce::String::fromUTF8 ("리버브")); reverb != nullptr && reverb->power() != nullptr)
+                {
+                    const auto was = fourOsc->reverbOnValue.get();
+                    reverb->power()->triggerClick();
+                    pump (80);
+                    check (fourOsc->reverbOnValue.get() != was, "the reverb power button switches 4OSC's reverb");
+                    reverb->power()->triggerClick();
+                    pump (80);
+                }
+                layoutOk ("effects page");
+                snapshot ("04i4-desktop-4osc-effects");
+
+                // 탭 · 폰 크기에서도 칸이 들어간다 (넘치면 쪽으로 나눈다)
+                const auto oldBounds = main->getBounds();
+                for (auto [w, h, name] : { std::tuple<int, int, const char*> { 1024, 640, "y700" }, { 1105, 692, "tb322" }, { 900, 400, "phone-landscape" } })
+                {
+                    main->setSize (w, h);
+                    pump (300);
+                    screen->showPage (0);
+                    pump (100);
+                    layoutOk (name);
+                    if (w > 1100)
+                    {
+                        // 실기기 탭(TB322, 1105×692)에서는 오실레이터 넷이 옆으로 밀지 않고 다 보인다
+                        auto* viewed = screen->viewport().getViewedComponent();
+                        check (viewed != nullptr && viewed->getWidth() <= screen->viewport().getWidth(),
+                               juce::String (name) + ": all four oscillators fit without scrolling sideways");
+                    }
+                    snapshot (juce::String ("04i5-4osc-") + name);
+                }
+                main->setBounds (oldBounds);
+                pump (200);
+            }
+            check (main->backPressed() && plugins.detail() == nullptr, "back closes the synth screen");
+            if (main->isMaximized())
+                main->toggleMaximized();
+            pump (200);
+        }
+
         // 내장 오픈소스 신스 (Dexed): 브라우저에서 트랙 추가 → 타일의 프로그램·자체 화면
         {
             browser.showInstruments (true);
@@ -1338,6 +1502,10 @@ inline int runUiTest (const juce::File& outDir)
                #endif
                 if (d != nullptr)
                 {
+                   #if JUCE_LINUX
+                    check (main->isMaximized(), "VitaRM's own screen opens maximized");
+                    grabScreen ("04f0-desktop-vial-maximized-x11");
+                   #endif
                     d->maximizeButton().onClick();
                     pump (800);
                 }
@@ -1354,7 +1522,7 @@ inline int runUiTest (const juce::File& outDir)
                 main->perform (Action::showProjects);
                 pump (100);
                 check (plugins.detail() != nullptr && ! plugins.detail()->nativeHolder()->isVisible(), "covering window hides the embedded OpenGL screen");
-                main->backPressed();
+                main->closeHome();
                 pump (100);
                 check (plugins.detail() != nullptr && plugins.detail()->nativeHolder()->isVisible(), "and shows it again when closed");
                 // 가려졌다 다시 보이면 OpenGL 컨텍스트가 새로 만들어진다 (안드로이드는 화면이 바뀔 때마다).
@@ -1448,6 +1616,15 @@ inline int runUiTest (const juce::File& outDir)
                         tile->nativeButton().onClick();
                         pump (200);
                         check (main->overlay() == nullptr, "bridged plug-in window opens outside PocketDAW (no overlay)");
+                        // 타일 '편집' (이름 톡) 도 Windows 플러그인은 파라미터가 아니라 자기 화면으로 연다 (Serum 처럼)
+                        if (tile->onOpenEditor != nullptr)
+                        {
+                            plugins.closeDetail (false);
+                            tile->onOpenEditor (session.instrumentOf (*t)->itemID);
+                            pump (200);
+                            check (plugins.detail() == nullptr || plugins.detail()->view() == PluginDetailView::View::native,
+                                   "tapping a Windows plug-in opens its own screen, not the parameter list");
+                        }
                     }
                     if (t != nullptr)
                         session.deleteTrack (*t);
@@ -1484,7 +1661,7 @@ inline int runUiTest (const juce::File& outDir)
         snapshot ("06-desktop-tracks-only");
         main->keyPressed (juce::KeyPress ('e'));
 
-        main->perform (Action::showProjects);
+        main->showProjects();
         pump (50);
         auto* projectsSheet = dynamic_cast<ui::Sheet*> (main->overlay());
         check (projectsSheet != nullptr && projectsSheet->title() == juce::String::fromUTF8 ("프로젝트")
@@ -1530,6 +1707,181 @@ inline int runUiTest (const juce::File& outDir)
         check (main->backPressed(), "back is handled while the project sheet is open");
         pump (50);
         check (main->overlay() == nullptr, "back closes the project sheet");
+    }
+
+    //==========================================================================
+    // 알림 · 알림창은 글자에 맞는 크기로 (짧은 알림이 화면 가운데 넓은 띠로 뜨지 않게)
+    {
+        main->setSize (1105, 692); // TB322 가로
+        pump (80);
+        auto& bar = main->snackbar();
+        bar.show (ui::u8 ("Serum 2 준비됐어요"));
+        pump (50);
+        const auto shortW = bar.getWidth();
+        bar.show (ui::u8 ("PDTestSynth 트랙을 지웠어요"), ui::u8 ("되돌리기"), [] {});
+        pump (50);
+        const auto actionW = bar.getWidth();
+        snapshot ("63-snackbar-fits-text");
+        bar.show (ui::u8 ("이 소리는 약 128 BPM 이에요. 곡 빠르기를 맞출까요? 아니면 이 소리의 빠르기를 곡에 맞춰 늘이거나 줄일 수 있어요."));
+        pump (50);
+        const auto longW = bar.getWidth();
+        check (shortW < 320 && actionW > shortW && actionW < 480 && longW >= 520,
+               "a notice is only as wide as its text (" + juce::String (shortW) + " / " + juce::String (actionW) + " with undo / " + juce::String (longW) + " long)");
+        bar.setVisible (false);
+
+        // JUCE 알림창 (기기 안내 · 삭제 확인) 을 그대로 그려 본다
+        const auto drawAlert = [&] (const juce::String& title, const juce::String& message, juce::StringArray buttons, const juce::String& name)
+        {
+            juce::AlertWindow w (title, message, juce::MessageBoxIconType::NoIcon);
+            for (int i = 0; i < buttons.size(); ++i)
+                w.addButton (buttons[i], i);
+            const auto img = w.createComponentSnapshot (w.getLocalBounds(), true, 1.0f);
+            juce::FileOutputStream out (outDir.getChildFile (name + ".png"));
+            out.setPosition (0);
+            out.truncate();
+            juce::PNGImageFormat().writeImageToStream (img, out);
+            return w.getWidth();
+        };
+        const auto smallW = drawAlert (ui::u8 ("프로젝트 삭제"), ui::u8 ("Demo 을(를) 지울까요? 되돌릴 수 없어요."), { ui::u8 ("삭제"), ui::u8 ("취소") }, "64-alert-delete");
+        drawAlert (ui::u8 ("기기 안내"), ui::u8 ("이 기기는 보통 기기예요. 이렇게 맞췄어요:\n\n• 버퍼를 조금 늘렸어요\n• 무거운 이펙트는 미리 렌더해요"), { "OK" }, "65-alert-device");
+        check (smallW <= 460, "a short confirm alert stays small (" + juce::String (smallW) + " px)");
+    }
+
+    //==========================================================================
+    // 다른 앱에서 'Pulse로 열기' 로 넘어온 파일은 '플러그인 추가' 창이 저절로 열려 바로 받는다
+    {
+        main->showOverlay (nullptr);
+        const auto shared = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pd-shared-test").getChildFile ("Licence Key.txt");
+        shared.getParentDirectory().createDirectory();
+        shared.replaceWithText ("test licence");
+        pd::systeminfo::pretendShared (shared.getFullPathName());
+        pump (1300); // 1초마다 확인한다
+        auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+        auto* page = sheet != nullptr ? dynamic_cast<PluginImportPage*> (sheet->content()) : nullptr;
+        check (page != nullptr, "a file opened with Pulse from another app opens 'add plug-in' by itself");
+        check (page != nullptr && page->status().contains ("Licence Key.txt"),
+               "the shared file is taken in without picking it again (" + (page != nullptr ? page->status().upToFirstOccurrenceOf ("\n", false, false) : juce::String()) + ")");
+        snapshot ("62-shared-file-import");
+        main->showOverlay (nullptr);
+        pump (200);
+        shared.getParentDirectory().deleteRecursively();
+    }
+
+    //==========================================================================
+    // 첫 화면 (프로젝트 목록): 켜면 여기서 시작, 틀로 새 곡, 작업 화면 ↔ 첫 화면
+    {
+        main->setSize (1024, 640); // Y700 가로
+        const auto original = session.currentFile(); // 끝나면 이 곡으로 돌아온다 (뒤 시험이 이 곡을 쓴다)
+        main->showHome();
+        pump (80);
+        auto* home = main->home();
+        if (check (home != nullptr && main->homeShown(), "the home screen opens"))
+        {
+            check (home->numTemplates() == 7, "home offers seven ways to start (empty, beat, band, recording, demo, VitaRM canon, from a file)");
+            // 빈 곳(틀 칸 사이)을 눌러도 '프로젝트 찾기' 가 포커스를 받지 않는다 (받으면 화면 키보드가 올라온다)
+            const auto putOnScreen = main->getPeer() == nullptr; // 진짜 창 입력 경로(피어)로 누르려고 잠깐 화면에 올린다
+            if (putOnScreen)
+            {
+                main->setTopLeftPosition (0, 0);
+                main->addToDesktop (0);
+                pump (300);
+            }
+            if (auto* peer = main->getPeer(); peer != nullptr && home->templateTile (0) != nullptr && home->templateTile (1) != nullptr)
+            {
+                const auto a = home->templateTile (0)->getScreenBounds(), b = home->templateTile (1)->getScreenBounds();
+                const auto gap = peer->globalToLocal (juce::Point<float> ((float) (a.getRight() + b.getX()) * 0.5f, (float) a.getCentreY()));
+                const auto press = [&] (juce::Point<float> at)
+                {
+                    peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys::leftButtonModifier, 1.0f,
+                                            juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+                    pump (20);
+                    peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys(), 1.0f,
+                                            juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+                    pump (30);
+                };
+                press (gap);
+                check (! home->searchBox().hasKeyboardFocus (true), "tapping an empty spot on home does not focus the search box (no surprise keyboard)");
+                home->liftSearchForKeyboard = true; // 화면 키보드가 있는 기기처럼
+                press (peer->globalToLocal (home->searchBox().getScreenBounds().getCentre().toFloat()));
+                check (home->searchBox().hasKeyboardFocus (true), "tapping the search box itself still focuses it");
+                pump (100);
+                {
+                    const auto view = home->viewport().getScreenBounds();
+                    const auto box = home->searchBox().getScreenBounds();
+                    check (box.getY() >= view.getY() && box.getBottom() <= view.getY() + view.getHeight() * 2 / 5,
+                           "the focused search box moves up above where the on-screen keyboard opens (" + juce::String (box.getY() - view.getY()) + " of " + juce::String (view.getHeight()) + " px)");
+                    snapshot ("07f-home-search-lifted");
+                }
+                press (peer->globalToLocal (home->viewport().getScreenBounds().getCentre().toFloat().withY ((float) home->viewport().getScreenY() + 8.0f)));
+                check (! home->searchBox().hasKeyboardFocus (true), "tapping an empty spot takes focus off the search box again (keyboard goes away)");
+                pump (100);
+                home->liftSearchForKeyboard = false;
+                home->viewport().setViewPosition (0, 0);
+            }
+            if (putOnScreen)
+                main->removeFromDesktop();
+            check (home->numCards() == session.listProjects().size() && home->numCards() > 0, "home lists every project");
+            check (! main->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)), "work shortcuts (space = play) do nothing on the home screen");
+            check (home->continueCard().getWidth() > 600 && home->continueCard().getHeight() >= 100, "the continue card is wide on a tablet");
+            snapshot ("07b-home-y700");
+            home->viewport().setViewPosition (0, 10000);
+            pump (30);
+            snapshot ("07c-home-y700-scrolled");
+            home->viewport().setViewPosition (0, 0);
+
+            const auto before = session.listProjects().size();
+            home->templateTile (1)->triggerClick(); // 비트
+            pump (80);
+            juce::StringArray names;
+            for (auto* t : session.tracks())
+                names.add (t->getName());
+            check (! main->homeShown() && session.listProjects().size() == before + 1, "a template makes a new project and opens it");
+            check (names.joinIntoString (",") == "Drums,Bass,Keys", "the beat template has drums, bass and keys (" + names.joinIntoString (",") + ")");
+            snapshot ("07d-beat-template");
+
+            int backs = 0;
+            while (! main->homeShown() && backs < 6 && main->backPressed())
+                ++backs;
+            check (main->homeShown(), "back from the work screen returns to the home screen (" + juce::String (backs) + " presses)");
+            check (! main->backPressed(), "back on the home screen leaves the app");
+            pump (100);
+            check (thumbs::fileFor (session.currentFile()).existsAsFile() && home->continueCard().hasPreview(),
+                   "leaving the work screen keeps a screenshot of the project for its card");
+
+            home->templateTile (2)->triggerClick(); // 밴드 반주
+            pump (80);
+            int players = 0;
+            for (auto* t : session.tracks())
+                for (auto* c : t->getClips())
+                    if (session.isSessionPlayer (*c))
+                        ++players;
+            check (session.tracks().size() == 3 && players == 3, "the band template adds three Pulse Band players (" + juce::String (players) + ")");
+
+            main->showHome();
+            pump (50);
+            home->templateTile (3)->triggerClick(); // 녹음
+            pump (80);
+            bool hasVocal = false;
+            for (auto* t : session.tracks())
+                hasVocal = hasVocal || (t->getName() == "Vocal" && session.isAudioTrack (*t));
+            check (hasVocal, "the recording template has an audio track for the voice");
+
+            main->showHome();
+            pump (50);
+            home->continueCard().openButton().triggerClick();
+            pump (50);
+            check (! main->homeShown(), "'이어서 하기' goes back to the open project");
+
+            main->setSize (360, 800); // 폰 세로
+            main->showHome();
+            pump (80);
+            check (home->continueCard().getRight() <= 360 && home->templateTile (0)->getWidth() >= 140, "home fits a phone");
+            snapshot ("07e-home-phone");
+            main->closeHome();
+            main->setSize (1280, 800);
+            session.open (original);
+            pump (50);
+        }
     }
 
     //==========================================================================
@@ -3841,6 +4193,9 @@ inline int runUiTest (const juce::File& outDir)
         {
             while (main->backPressed())
                 pump (250);
+            check (main->homeShown(), "backing out of everything ends on the home screen");
+            main->closeHome(); // 작업 화면으로 돌아와서 패널을 하나씩
+            pump (250);
             const auto fullTracks = main->tracksArea().getBounds();
             for (auto panel : { MainComponent::Panel::editor, MainComponent::Panel::plugins, MainComponent::Panel::mixer, MainComponent::Panel::keyboard })
             {
@@ -4157,6 +4512,306 @@ inline int runUiTest (const juce::File& outDir)
             pump (200);
             check (! ep.audioMode(), "and the editor goes back to the piano roll");
         }
+    }
+
+    // 음높이 편집: 노래한 줄 (A3 · C4+30센트 · E4) → 음높이 단추 → 음 막대 셋 → 가운데 막대를 끌어 2 반음 위로 → 되돌리기 → 반음에 맞추기
+    {
+        const auto wav = folder.getChildFile ("ui-voice.wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (1, (int) (44100 * 2.2));
+            b.clear();
+            for (auto [start, length, midi] : { std::tuple<double, double, double> { 0.2, 0.5, 57.0 }, { 0.75, 0.5, 60.3 }, { 1.3, 0.6, 64.0 } })
+            {
+                double phase = 0.0;
+                const auto f0 = 440.0 * std::pow (2.0, (midi - 69.0) / 12.0);
+                for (int i = 0; i < (int) (length * 44100); ++i)
+                {
+                    const auto t = i / 44100.0;
+                    phase += juce::MathConstants<double>::twoPi * f0 / 44100.0;
+                    const auto env = juce::jmin (1.0, t / 0.02) * juce::jmin (1.0, (length - t) / 0.03);
+                    b.setSample (0, (int) (start * 44100) + i, (float) (env * 0.3 * (std::sin (phase) + 0.5 * std::sin (2 * phase))));
+                }
+            }
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::FileInputStream in (wav);
+        auto* clip = session.importAudio (in, "ui-voice.wav", 0.0, nullptr);
+        if (check (clip != nullptr, "(a sung line)"))
+        {
+            session.setClipFollowsTempo (*clip, false);
+            session.select (dynamic_cast<te::AudioTrack*> (clip->getTrack()), clip);
+            main->showPanel (MainComponent::Panel::editor);
+            pump (300);
+            auto& ae = main->editorPanel().audioEditor();
+            ae.pitchButton().triggerClick();
+            for (int i = 0; i < 100 && ! ae.notesReady(); ++i)
+                pump (50);
+            check (ae.pitchMode() && ae.notesReady() && ae.numNotes() == 3, "the pitch button shows the three sung notes as bars (" + juce::String (ae.numNotes()) + ")");
+            snapshot ("audio-editor-pitch");
+            if (ae.numNotes() == 3)
+            {
+                const auto original = clip->getAudioFile().getFile();
+                const auto from = ae.noteBounds (1).getCentre();
+                const auto to = from.translated (0.0f, -ae.pixelsPerSemitone() * 1.8f);
+                dragPath (ae.pointer(), from, to, K::touch);
+                pump (100);
+                check (clip->getAudioFile().getFile() != original && std::abs (ae.note (1).midi - 62.0f) < 0.1f,
+                       "dragging the middle note up lands it right on D4 (" + juce::String (ae.note (1).midi, 2) + ")");
+                for (int i = 0; i < 100 && ! ae.notesReady(); ++i)
+                    pump (50);
+                snapshot ("audio-editor-pitch-moved");
+                main->perform (Action::undo);
+                pump (100);
+                check (clip->getAudioFile().getFile() == original, "one undo puts the recording back");
+                ae.correctButton().triggerClick();
+                for (int i = 0; i < 100 && ! ae.notesReady(); ++i)
+                    pump (50);
+                check (ae.numNotes() == 3 && std::abs (ae.note (1).cents()) < 6.0f, "'반음에 맞추기' pulls the sharp note onto C4 (" + juce::String (ae.numNotes() == 3 ? ae.note (1).cents() : 99.0f, 0) + " cents)");
+            }
+            ae.pitchButton().triggerClick();
+            session.deleteClip (*clip);
+            pump (200);
+        }
+    }
+
+    // 테이크 쓸어 고르기: 테이크 셋 녹음 → 편집기 '테이크' → 줄 셋 → 테이크 1 줄을 2~3박 쓸기 → 그 구간만 테이크 1
+    {
+        const auto wav = folder.getChildFile ("ui-takes.wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (1, 44100 * 6);
+            for (int k = 0; k < 3; ++k)
+                for (int i = 0; i < 88200; ++i)
+                    b.setSample (0, k * 88200 + i, (0.2f + 0.2f * (float) k) * std::sin (juce::MathConstants<float>::twoPi * (220.0f + 110.0f * (float) k) * (float) i / 44100.0f)
+                                                       * (0.6f + 0.4f * std::sin ((float) i / 2000.0f * (float) (k + 1))));
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::FileInputStream in (wav);
+        auto* clip = session.importAudio (in, "ui-takes.wav", 0.0, nullptr);
+        if (check (clip != nullptr, "(a recording with three takes)"))
+        {
+            session.setClipFollowsTempo (*clip, false);
+            const auto spb = 60.0 / session.bpm();
+            clip->state.setProperty ("pdTakeBase", 0.0, nullptr);
+            clip->state.setProperty ("pdTakeLen", 2.0, nullptr);
+            clip->state.setProperty ("pdTakeCount", 3, nullptr);
+            clip->state.setProperty ("pdTake", 2, nullptr);
+            clip->setPosition ({ { te::TimePosition(), te::TimePosition::fromSeconds (2.0) }, te::TimeDuration::fromSeconds (4.0) });
+            // 녹음이 끝나 테이크가 생기면 리전을 다시 고른다 (시험 창은 화면에 안 떠서 편집기의 0.5초 다시 보기가 돌지 않는다)
+            session.select (dynamic_cast<te::AudioTrack*> (clip->getTrack()), nullptr);
+            session.select (dynamic_cast<te::AudioTrack*> (clip->getTrack()), clip);
+            auto& ae = main->editorPanel().audioEditor();
+            main->showPanel (MainComponent::Panel::editor);
+            pump (200);
+            check (ae.takesButton().isVisible(), "a region with takes shows the takes button");
+            ae.takesButton().triggerClick();
+            pump (100);
+            snapshot ("audio-editor-takes");
+            const auto lane = ae.laneBounds (0);
+            const auto beats = 2.0 / spb;
+            const auto from = juce::Point<float> (ae.beatToX (beats * 0.25), lane.getCentreY());
+            const auto to = juce::Point<float> (ae.beatToX (beats * 0.5), lane.getCentreY());
+            dragPath (ae.pointer(), from, to, K::touch);
+            pump (100);
+            juce::StringArray takes;
+            for (auto* p : session.takeGroup (*clip))
+                takes.add (juce::String (session.clipTake (*p) + 1));
+            check (takes.joinIntoString (" ") == "3 1 3", "sweeping the take 1 lane picks take 1 for that stretch only (" + takes.joinIntoString (" ") + ")");
+            snapshot ("audio-editor-takes-comped");
+            main->perform (Action::undo);
+            pump (100);
+            check (session.takeGroup (*clip).size() == 1, "one undo puts the region back whole");
+            ae.takesButton().triggerClick();
+            session.deleteClip (*clip);
+            pump (200);
+        }
+    }
+
+    // 마스터링 도우미: 믹서 마스터의 "마스터링" → 시트 → 듣고 맞추기 → 마스터에 Pulse Master, 결과 · 손보기 슬라이더
+    {
+        const auto wav = folder.getChildFile ("ui-mix.wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (wav);
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (2).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (2, 44100 * 8);
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                const auto t = (float) i / 44100.0f;
+                const auto beat = std::fmod (t, 0.5f);
+                const auto kick = std::sin (juce::MathConstants<float>::twoPi * 60.0f * beat) * std::exp (-beat * 8.0f);
+                const auto pad = 0.15f * (std::sin (juce::MathConstants<float>::twoPi * 220.0f * t) + std::sin (juce::MathConstants<float>::twoPi * 330.0f * t));
+                b.setSample (0, i, 0.08f * (kick + pad));
+                b.setSample (1, i, 0.08f * (kick + pad * 0.8f));
+            }
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        juce::FileInputStream in (wav);
+        auto* clip = session.importAudio (in, "ui-mix.wav", 0.0, nullptr);
+        if (check (clip != nullptr, "(a quiet mix for mastering)"))
+        {
+            main->showPanel (MainComponent::Panel::mixer);
+            pump (200);
+            auto& button = main->mixer().masterStrip().masteringButton();
+            check (button.isVisible() && button.getWidth() >= 44 && button.getHeight() >= 32, "the master strip has a Mastering button (" + juce::String (button.getWidth()) + "x" + juce::String (button.getHeight()) + ")");
+            button.triggerClick();
+            pump (150);
+            auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+            ui::Scroller* scroller = nullptr;
+            if (sheet != nullptr)
+                for (auto* c : sheet->getChildren())
+                    if (auto* sc = dynamic_cast<ui::Scroller*> (c); sc != nullptr && sc->isVisible())
+                        scroller = sc;
+            auto* page = scroller != nullptr ? dynamic_cast<MasteringPage*> (&scroller->form()) : nullptr;
+            check (page != nullptr && sheet->title() == juce::String::fromUTF8 ("마스터링 도우미"), "it opens the mastering assistant");
+            if (page != nullptr)
+            {
+                check (! page->knob (1).isEnabled(), "before listening there is nothing to tweak");
+                snapshot ("mastering-before");
+                page->runNow();
+                pump (100);
+                const auto& plan = page->lastPlan();
+                check (plan.ok && std::abs (plan.afterLufs + 14.0f) < 0.8f && plan.afterPeakDb <= -0.8f,
+                       "listen & match: " + page->loudnessText());
+                auto* proc = MasteringPage::processorOf (session.masterChainPlugin());
+                check (proc != nullptr && page->knob (0).isEnabled() && std::abs ((float) page->knob (0).getValue() - proc->input().get()) < 0.1f,
+                       "Pulse Master is on the master and the sliders show its values");
+                page->knob (1).setValue (2.0, juce::sendNotificationSync);
+                check (proc != nullptr && std::abs (proc->low().get() - 2.0f) < 0.05f, "moving the bass slider changes the master's bass");
+                snapshot ("mastering-after");
+                sheet->close();
+                pump (100);
+                main->perform (Action::undo);
+                pump (50);
+                check (session.masterChainPlugin() == nullptr, "one undo takes the assistant's master off");
+            }
+            session.deleteClip (*clip);
+            main->showPanel (MainComponent::Panel::editor);
+            pump (100);
+        }
+    }
+
+    // 악보 보기: MIDI 리전 → 편집기 "악보" → 오선보 (마디 · 음표), 다시 누르면 피아노 롤
+    {
+        auto* midiClip = [&]() -> te::MidiClip*
+        {
+            for (auto* t : session.tracks())
+                for (auto* c : t->getClips())
+                    if (auto* mc = dynamic_cast<te::MidiClip*> (c); mc != nullptr && mc->getSequence().getNumNotes() > 3)
+                        return mc;
+            return nullptr;
+        }();
+        if (check (midiClip != nullptr, "(a MIDI region with notes)"))
+        {
+            session.select (dynamic_cast<te::AudioTrack*> (midiClip->getTrack()), midiClip);
+            main->showPanel (MainComponent::Panel::editor);
+            pump (100);
+            auto& ed = main->editorPanel();
+            check (ed.scoreModeButton().isVisible(), "the editor has a Score button");
+            ed.scoreModeButton().triggerClick();
+            pump (200);
+            auto& sv = ed.scoreView();
+            sv.refreshNow();
+            int notesShown = 0;
+            for (auto& m : sv.currentScore().measures)
+                for (auto& st : m.staves)
+                    for (auto& it : st)
+                        notesShown += it.rest ? 0 : (int) it.pitches.size();
+            check (ed.scoreMode() && sv.isVisible() && ! ed.roll().isVisible() && sv.numSystems() > 0 && notesShown >= midiClip->getSequence().getNumNotes(),
+                   "the region shows as a score (" + juce::String ((int) sv.currentScore().measures.size()) + " bars, " + juce::String (notesShown) + " notes)");
+            snapshot ("score-view");
+            const auto target = session.clipStartBeat (*midiClip) + 1.0;
+            const auto pt = sv.pointForBeat (target);
+            check (pt.x > 0.0f, "beats have a place on the page");
+            ed.scoreModeButton().triggerClick();
+            pump (100);
+            check (! ed.scoreMode() && ed.roll().isVisible(), "pressing it again goes back to the piano roll");
+        }
+    }
+
+    // TalkBack: 리전 · 트랙 헤더 · 칸 고르기 · 이름 없는 단추가 없는지
+    {
+        main->showPanel (MainComponent::Panel::editor);
+        pump (100);
+        auto& arr = main->arrange();
+        arr.syncRegionProxiesNow();
+        check (arr.numRegionProxies() > 0, "every region on screen gets a TalkBack spot (" + juce::String (arr.numRegionProxies()) + ")");
+        if (auto* p = arr.regionProxy (0))
+        {
+            check (p->getTitle().contains (juce::String::fromUTF8 ("마디부터")) && p->getTitle().contains (juce::String::fromUTF8 ("리전")),
+                   "it reads track, region and bars: " + p->getTitle());
+            session.select (nullptr, nullptr);
+            p->perform (juce::AccessibilityActionType::press);
+            pump (50);
+            auto* sel = session.selectedAnyClip();
+            check (sel != nullptr && p->getTitle().contains (sel->getName()), "double-tap selects that region");
+            arr.syncRegionProxiesNow();
+            bool saysSelected = false;
+            for (int i = 0; i < arr.numRegionProxies(); ++i)
+                saysSelected = saysSelected || arr.regionProxy (i)->getTitle().endsWith (juce::String::fromUTF8 ("선택됨"));
+            check (saysSelected, "and then it reads as selected");
+            const auto menusBefore = arr.menusRequestedForTest();
+            if (auto* p2 = arr.regionProxy (0))
+                p2->perform (juce::AccessibilityActionType::showMenu);
+            pump (150);
+            check (arr.menusRequestedForTest() == menusBefore + 1, "the menu action opens the region menu");
+            if (auto* sh = dynamic_cast<ui::Sheet*> (main->overlay()))
+                sh->close();
+            juce::PopupMenu::dismissAllActiveMenus();
+            pump (100);
+        }
+        // 트랙 헤더
+        std::function<void (juce::Component&, std::function<void (juce::Component&)>)> walk = [&] (juce::Component& c, std::function<void (juce::Component&)> fn)
+        {
+            fn (c);
+            for (auto* ch : c.getChildren())
+                walk (*ch, fn);
+        };
+        juce::StringArray headerTitles;
+        walk (arr, [&] (juce::Component& c) { if (auto* h = dynamic_cast<TrackHeader*> (&c)) headerTitles.add (h->accessibilityProxy().getTitle()); });
+        check (! headerTitles.isEmpty() && headerTitles[0].startsWith (juce::String::fromUTF8 ("트랙 ")), "track headers read as \"" + headerTitles[0] + "\"");
+        // 칸 고르기
+        ui::Segmented seg (juce::StringArray { "A", "B", "C" });
+        seg.setBounds (0, 0, 300, 40);
+        seg.optionProxy (2)->perform (juce::AccessibilityActionType::press);
+        auto* op = seg.optionProxy (2);
+        check (seg.selected() == 2 && op->role() == juce::AccessibilityRole::radioButton && op->isChecked != nullptr && op->isChecked() && ! seg.optionProxy (0)->isChecked(),
+               "segmented choices are radio buttons TalkBack can pick and read as checked");
+        // 보이는 단추 · 슬라이더에 모두 읽을 이름이 있다 (편집기 · 믹서 · 악보)
+        for (auto panel : { MainComponent::Panel::editor, MainComponent::Panel::mixer })
+        {
+        main->showPanel (panel);
+        pump (150);
+        juce::StringArray unnamed;
+        walk (*main, [&] (juce::Component& c)
+        {
+            if (! c.isShowing() && ! c.isVisible())
+                return;
+            for (auto* p = c.getParentComponent(); p != nullptr; p = p->getParentComponent())
+                if (! p->isVisible())
+                    return;
+            if (auto* b = dynamic_cast<juce::Button*> (&c))
+            {
+                if (b->getTitle().isEmpty() && b->getButtonText().trim().isEmpty())
+                    unnamed.add ("button " + juce::String (typeid (*b).name()) + " @" + b->getBounds().toString() + " in " + juce::String (b->getParentComponent() != nullptr ? typeid (*b->getParentComponent()).name() : ""));
+            }
+            else if (auto* sl = dynamic_cast<juce::Slider*> (&c))
+            {
+                if (sl->getTitle().isEmpty())
+                    unnamed.add ("slider @" + sl->getBounds().toString() + " in " + juce::String (sl->getParentComponent() != nullptr ? typeid (*sl->getParentComponent()).name() : ""));
+            }
+        });
+        check (unnamed.isEmpty(), juce::String (panel == MainComponent::Panel::mixer ? "mixer: " : "editor: ") + "every visible button and slider has a name TalkBack can read" + (unnamed.isEmpty() ? juce::String() : " (" + juce::String (unnamed.size()) + ": " + unnamed.joinIntoString (" | ").substring (0, 1500) + ")"));
+        }
+        main->showPanel (MainComponent::Panel::editor);
     }
 
     // Stem Separator: 오디오 리전을 길게 → "Stem Separator" → 시트에서 셋만 골라 나누기 → 리전 위 진행 · 아래 띠 → 끝나면 새 트랙 셋

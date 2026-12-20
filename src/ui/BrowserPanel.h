@@ -1,5 +1,7 @@
 #pragma once
+#include "UrlStream.h"
 #include "../engine/PerfLog.h"
+#include "../bridge/RuntimeSetup.h"
 #include "SampleBrowser.h"
 #include "SplicePane.h"
 #include "Haptics.h"
@@ -26,6 +28,19 @@ class BrowserPanel : public juce::Component, private juce::ListBoxModel
 public:
     explicit BrowserPanel (Session& s) : session_ (s)
     {
+        // Windows 런타임 받기 상태가 바뀌면 목록을 새로 (받는 중에는 1초에 한 번만)
+        setupChanged_ = [this]
+        {
+            const auto st = bridge::setup::status();
+            const auto now = juce::Time::getMillisecondCounter();
+            if (st.stage == lastSetupStage_ && now - lastSetupRebuild_ < 1000)
+                return;
+            lastSetupStage_ = st.stage;
+            lastSetupRebuild_ = now;
+            if (isShowing())
+                rebuildRows();
+        };
+        bridge::setup::addListener (&setupChanged_);
         for (auto* b : { &instruments_, &effects_, &presetsTab_, &samplesTab_ })
         {
             addAndMakeVisible (*b);
@@ -89,6 +104,7 @@ public:
 
     ~BrowserPanel() override
     {
+        bridge::setup::removeListener (&setupChanged_);
         if (scanThread_ != nullptr)
             scanThread_->stopThread (120000);
     }
@@ -535,6 +551,21 @@ private:
 
         rows_.push_back ({ true, instruments ? juce::String::fromUTF8 ("VST3 (브리지)") : juce::String::fromUTF8 ("VST3 이펙트 (브리지)"), {}, {}, {} });
 
+       #if JUCE_ANDROID
+        if (instruments)
+        {
+            // Windows 플러그인용 런타임은 앱이 뒤에서 받아 미리 깔아 둔다 (RuntimeSetup). 여기서 상태를 보고, 멈췄으면 다시 시킨다
+            using bridge::setup::Stage;
+            const auto st = bridge::setup::status();
+            const auto busy = st.stage == Stage::checking || st.stage == Stage::downloading || st.stage == Stage::installing || st.stage == Stage::preparing;
+            const auto title = st.stage == Stage::ready ? juce::String::fromUTF8 ("Windows 플러그인 준비됨")
+                             : busy ? juce::String::fromUTF8 ("Windows 플러그인 준비 중")
+                                    : juce::String::fromUTF8 ("Windows 플러그인 준비하기");
+            rows_.push_back ({ false, title, bridge::setup::describe (st),
+                               busy || st.stage == Stage::ready ? std::function<void()>() : [] { bridge::setup::start (true); }, {} });
+        }
+       #endif
+
         for (const auto& d : known)
         {
             if (d.isInstrument != instruments)
@@ -673,6 +704,9 @@ public:
 
 private:
     juce::String pcMessage_;
+    std::function<void()> setupChanged_;
+    bridge::setup::Stage lastSetupStage_ = bridge::setup::Stage::idle;
+    juce::uint32 lastSetupRebuild_ = 0;
 
     /** Wine + Box64 같은 런타임 묶음(.zip)을 골라 앱 데이터 폴더에 푼다 (뒤에서). */
     void chooseRuntimePack()
@@ -694,7 +728,7 @@ private:
                                    juce::Thread::launch ([url, name, safe = juce::Component::SafePointer<BrowserPanel> (this)]
                                    {
                                        juce::String error, id;
-                                       if (auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)))
+                                       if (auto in = ui::openUrlStream (url))
                                        {
                                            // zip은 앞뒤로 읽어야 해서 임시 파일에 먼저 받는다 (content:// 도 됨)
                                            const auto temp = juce::File::createTempFile (".zip");
