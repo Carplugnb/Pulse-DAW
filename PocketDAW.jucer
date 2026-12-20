@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.14.0"
+<JUCERPROJECT id="PkDaw1" name="PocketDAW" projectType="guiapp" version="0.15.0"
               bundleIdentifier="com.pocketdaw.app" companyName="PocketDAW" cppLanguageStandard="20"
               displaySplashScreen="0" jucerFormatVersion="1" binaryDataNamespace="BinaryData"
               defines="JUCE_WEB_BROWSER=0&#10;JUCE_USE_CURL=0&#10;JUCE_USE_MP3AUDIOFORMAT=1&#10;TRACKTION_AIR_WINDOWS=1&#10;TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1&#10;JUCE_PLUGINHOST_VST3=0&#10;LIBFV3_FLOAT=1&#10;NAM_SAMPLE_FLOAT=1&#10;NAM_ENABLE_A2_FAST=1&#10;EIGEN_MPL2_ONLY=1&#10;FMT_HEADER_ONLY=1&#10;SST_COMMAND_CTRL_SAME_KEY=1&#10;SST_PLUGININFRA_HAS_VERSION_INFORMATION=1&#10;LINUX=1">
