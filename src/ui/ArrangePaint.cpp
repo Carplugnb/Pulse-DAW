@@ -121,20 +121,33 @@ void ArrangeView::paintOverChildren (juce::Graphics& g)
     g.drawText (pendingAdd_ + u8 (" 추가하는 중…"), row.reduced (14.0f, 0.0f), juce::Justification::centredLeft, true);
 }
 
-void ArrangeView::repaintPlayheadStrip (float oldX, float newX)
+/** 재생 위치 머리의 너비: 손가락 화면은 크게 (잡는 범위는 더 넓다). */
+static float playheadHeadWidth() { return theme::density::pick (20.0f, 14.0f); }
+
+juce::RectangleList<int> ArrangeView::playheadStrips (float oldX, float newX) const
 {
-    const auto strip = [this] (float x)
+    // 머리보다 좁으면 그 가장자리가 지워지지 않고 지나간 자리마다 남는다 (휴대폰에서 눈금자에 빗금이 남던 것)
+    const auto half = playheadHeadWidth() * 0.5f + 2.0f;
+    const auto strip = [this, half] (float x)
     {
-        return juce::Rectangle<float> (x - 9.0f, 0.0f, 18.0f, (float) getHeight()).getSmallestIntegerContainer();
+        return juce::Rectangle<float> (x - half, 0.0f, half * 2.0f, (float) getHeight()).getSmallestIntegerContainer();
     };
     const auto a = strip (oldX), b = strip (newX);
+    juce::RectangleList<int> strips;
     if (a.intersects (b) || a.getUnion (b).getWidth() < 80)
-        repaint (a.getUnion (b));
+        strips.add (a.getUnion (b));
     else
     {
-        repaint (a);
-        repaint (b);
+        strips.add (a);
+        strips.add (b);
     }
+    return strips;
+}
+
+void ArrangeView::repaintPlayheadStrip (float oldX, float newX)
+{
+    for (const auto& r : playheadStrips (oldX, newX))
+        repaint (r);
 }
 
 juce::AudioThumbnail* ArrangeView::thumbnailFor (const juce::File& file) const
@@ -625,9 +638,9 @@ void ArrangeView::paint (juce::Graphics& g)
             }
         }
 
-        // 재생 위치: 손가락 화면은 머리를 크게 (잡는 범위는 더 넓다)
+        // 재생 위치
         const auto px = beatToX (session_.positionBeats());
-        const auto headW = theme::density::pick (20.0f, 14.0f), headH = theme::density::pick (16.0f, 11.0f);
+        const auto headW = playheadHeadWidth(), headH = theme::density::pick (16.0f, 11.0f);
         juce::Path head;
         head.startNewSubPath (px - headW * 0.5f, rulerBand_ - headH - 1.0f);
         head.lineTo (px + headW * 0.5f, rulerBand_ - headH - 1.0f);

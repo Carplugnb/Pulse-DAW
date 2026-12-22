@@ -285,6 +285,7 @@ public:
     double pixelsPerBeat() const { return pixelsPerBeat_; }
     double scrollBeats() const { return scrollBeats_; }
     void setScrollBeatsForTest (double b) { scrollBeats_ = b; clampView(); layoutHeaders(); repaint(); }
+    juce::RectangleList<int> playheadStripsForTest (double fromBeat, double toBeat) const { return playheadStrips (beatToX (fromBeat), beatToX (toBeat)); }
     /** 그 줄들(first..last)이 다 보이게 위아래로 스크롤한다 (이미 보이면 그대로). 새로 생긴 트랙을 보여 줄 때. */
     void revealRows (int first, int last);
     /** 이 줄이 보이게 (두 줄이 들어가면 한 줄 위부터). */
@@ -419,6 +420,7 @@ private:
     juce::OwnedArray<a11y::Proxy> regionProxies_;
     juce::uint64 regionProxyKey_ = 0; // 보이는 리전들의 자리 · 이름 · 고름을 섞은 값
     Hit hitTest (juce::Point<float>, PointerKind) const;
+    juce::RectangleList<int> playheadStrips (float oldX, float newX) const; // 재생 위치가 옮겨 가면 다시 그릴 자리
     void repaintPlayheadStrip (float oldX, float newX);
     void renameClip (te::EditItemID);
     /** 오디오 리전 파형 (파일마다 하나, 뒤에서 읽는다). */

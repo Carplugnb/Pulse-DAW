@@ -206,6 +206,33 @@ inline int runUiTest (const juce::File& outDir)
                        && session.loopStartBeat() == loopStart && session.loopEndBeat() == loopEnd,
                    "letting go leaves the playhead there and the cycle untouched");
 
+            // 재생 중에는 재생헤드가 지나간 좁은 줄만 다시 그린다: 그렇게 그린 것이 전체를 다시 그린 것과 같아야 한다 (자국이 남지 않게)
+            for (const auto mode : { theme::density::Mode::touch, theme::density::Mode::dense })
+            {
+                const auto before = theme::density::mode();
+                theme::density::mode() = mode;
+                const auto area = arrange.getLocalBounds();
+                session.seek (4.0);
+                auto partial = arrange.createComponentSnapshot (area, false, 1.0f);
+                double at = 4.0;
+                for (const auto next : { 4.13, 4.31, 4.52, 5.9 })
+                {
+                    session.seek (next);
+                    juce::Graphics g (partial);
+                    g.reduceClipRegion (arrange.playheadStripsForTest (at, next));
+                    arrange.paintEntireComponent (g, false);
+                    at = next;
+                }
+                const auto whole = arrange.createComponentSnapshot (area, false, 1.0f);
+                int different = 0;
+                for (int y = 0; y < whole.getHeight(); ++y)
+                    for (int x = 0; x < whole.getWidth(); ++x)
+                        different += partial.getPixelAt (x, y) != whole.getPixelAt (x, y) ? 1 : 0;
+                check (different == 0, juce::String ("the moving playhead leaves nothing behind (") + (mode == theme::density::Mode::touch ? "touch" : "dense")
+                                           + " sizes, " + juce::String (different) + " pixels)");
+                theme::density::mode() = before;
+            }
+
             // 눈금자 아래쪽 어디서나 끌면 재생헤드가 손가락을 따라간다 (헤드까지 찾아가지 않아도)
             dragPath (arrange.pointer(), arrange.playheadRowPointFor (2.0), arrange.playheadRowPointFor (6.0), K::touch);
             check (std::abs (session.positionBeats() - 6.0) < 0.1 && session.loopStartBeat() == loopStart,
