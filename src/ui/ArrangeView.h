@@ -8,6 +8,7 @@
 #include "Icons.h"
 #include "TouchMargin.h"
 #include "Components.h"
+#include "TrimHandle.h"
 #include <set>
 
 namespace pd
@@ -313,7 +314,7 @@ public:
     void paintOverChildren (juce::Graphics&) override;
 
 private:
-    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan, autoPoint, autoPending, autoBrush, autoCurve, fadeIn, fadeOut, chord };
+    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan, autoPoint, autoPending, autoBrush, autoCurve, fadeIn, fadeOut, chord, trimStart };
 
     struct Hit
     {
@@ -321,6 +322,7 @@ private:
         te::Clip* clip = nullptr;
         int trackIndex = -1;
         bool onRightEdge = false;
+        bool onLeftEdge = false; // 고른 리전의 왼쪽 손잡이를 잡았을 때만
     };
 
     // PointerInput::Listener
@@ -371,6 +373,19 @@ private:
 public:
     /** 페이드 손잡이의 화면 자리 (시험용). which: 1 인 · 2 아웃 */
     juce::Point<float> fadeHandlePosition (te::Clip&, int trackIndex, int which) const;
+private:
+
+    // ---- 길이 손잡이 (고른 리전의 양 끝: 잡고 당긴다) ----
+    bool trimHandlesShown() const { return mode_ == Mode::trim && ! selectMod_ && ! copyMod_ && ! session_.isRecording(); }
+    /** 고른 리전의 손잡이 위인가 (손가락은 조금 넉넉하게). 아니면 false. */
+    bool trimHandleAt (juce::Point<float>, PointerKind, Hit&) const;
+    juce::Rectangle<float> trimHandleIn (juce::Rectangle<float> clip, bool isAudio, trimhandle::End) const;
+    void paintTrimHandles (juce::Graphics&);
+    double ghostStart_ = 0.0; // 왼쪽 손잡이를 끄는 동안의 새 시작 박
+    bool holdingHandle_ = false;
+public:
+    /** 길이 손잡이의 화면 자리 (시험용). 보이지 않으면 빈 네모. */
+    juce::Rectangle<float> trimHandleBounds (te::Clip&, int trackIndex, trimhandle::End) const;
 private:
 
     // ---- 오토메이션 ----
@@ -431,7 +446,8 @@ private:
     mutable std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbs_;
     bool wasRecording_ = false;
     bool wasWritingAutomation_ = false;
-    void drawClip (juce::Graphics&, const te::Clip&, juce::Rectangle<float>, juce::Colour, bool selected) const;
+    /** trimmedStart: 왼쪽 끝을 끄는 중이면 그만큼(박) 앞이 가려진 모양으로 (음수면 앞이 늘어난 모양). length: 끄는 중인 길이 (박, 음수면 지금 길이) */
+    void drawClip (juce::Graphics&, const te::Clip&, juce::Rectangle<float>, juce::Colour, bool selected, double trimmedStart = 0.0, double length = -1.0) const;
 
     // 눈금자 높이: 손가락은 44, 촘촘한 화면도 36 (태블릿은 큰 화면이라 촘촘해도 손가락으로 재생헤드를 잡는다)
     // rulerBand_ 는 눈금자 자체, rulerHeight 는 트랙 줄이 시작하는 자리 (= 눈금자 + 보이면 코드 트랙 줄)

@@ -171,6 +171,13 @@ public:
         repaint();
     }
 
+    /** 첫 칸의 자리 (리전 안의 박). 보통 0, 앞을 잘라 낸 리전은 그만큼 뒤. */
+    double firstBeat() const
+    {
+        auto* c = clip();
+        return c != nullptr && c->getClipSlot() == nullptr ? juce::jmax (0.0, session_.clipStartBeat (*c) - session_.clipContentStart (*c)) : 0.0;
+    }
+
     int totalSteps() const
     {
         auto* c = clip();
@@ -207,7 +214,8 @@ public:
         if (c == nullptr)
             return nullptr;
         const auto pitch = base_ + row;
-        const auto from = step * stepBeats - 1.0e-4, to = (step + 1) * stepBeats - 1.0e-4;
+        const auto first = firstBeat();
+        const auto from = first + step * stepBeats - 1.0e-4, to = first + (step + 1) * stepBeats - 1.0e-4;
         for (auto* n : c->getSequence().getNotes())
             if (n->getNoteNumber() == pitch && n->getStartBeat().inBeats() >= from && n->getStartBeat().inBeats() < to)
                 return n;
@@ -229,7 +237,7 @@ public:
         beginEdit();
         auto& seq = c->getSequence();
         if (on)
-            seq.addNote (base_ + row, te::BeatPosition::fromBeats (step * stepBeats), te::BeatDuration::fromBeats (stepBeats),
+            seq.addNote (base_ + row, te::BeatPosition::fromBeats (firstBeat() + step * stepBeats), te::BeatDuration::fromBeats (stepBeats),
                          juce::jlimit (1, 127, velocity), 0, &session_.undoManager());
         else
             seq.removeNote (*existing, &session_.undoManager());

@@ -120,17 +120,18 @@ int Session::endExpressionWrite (double endBeat)
             const auto from = juce::jmax (clipStart, state.startBeat), to = juce::jmin (clipEnd, state.lastBeat);
             if (to <= from)
                 continue;
+            const auto content = clipContentStart (*midi); // 컨트롤러의 자리는 여기서부터 센다
             auto& list = midi->getSequence();
             // 구간이 끝나는 자리의 원래 값 (끝난 뒤에는 원래 곡선으로 돌아간다)
             int oldAtEnd = -1;
             for (auto* e : list.getControllerEvents())
-                if (e->getType() == state.type && e->getBeatPosition().inBeats() + clipStart <= to + 1.0e-6)
+                if (e->getType() == state.type && e->getBeatPosition().inBeats() + content <= to + 1.0e-6)
                     oldAtEnd = e->getControllerValue();
             // 지나간 구간의 같은 종류 이벤트를 지운다
             juce::Array<te::MidiControllerEvent*> doomed;
             for (auto* e : list.getControllerEvents())
             {
-                const auto b = e->getBeatPosition().inBeats() + clipStart;
+                const auto b = e->getBeatPosition().inBeats() + content;
                 if (e->getType() == state.type && b >= from - 1.0e-6 && b <= to + 1.0e-6)
                     doomed.add (e);
             }
@@ -141,17 +142,17 @@ int Session::endExpressionWrite (double endBeat)
             for (const auto& p : points)
                 if (p.beat <= from)
                     current = p.value;
-            list.addControllerEvent (te::BeatPosition::fromBeats (from - clipStart), state.type, storedValue (state.type, current), &undoManager());
+            list.addControllerEvent (te::BeatPosition::fromBeats (from - content), state.type, storedValue (state.type, current), &undoManager());
             ++written;
             for (const auto& p : points)
                 if (p.beat > from + 1.0e-6 && p.beat <= to)
                 {
-                    list.addControllerEvent (te::BeatPosition::fromBeats (p.beat - clipStart), state.type, storedValue (state.type, p.value), &undoManager());
+                    list.addControllerEvent (te::BeatPosition::fromBeats (p.beat - content), state.type, storedValue (state.type, p.value), &undoManager());
                     ++written;
                 }
             const auto restoreAt = to + 1.0 / 128.0;
             if (oldAtEnd >= 0 && restoreAt < clipEnd - 1.0e-6)
-                list.addControllerEvent (te::BeatPosition::fromBeats (restoreAt - clipStart), state.type, oldAtEnd, &undoManager());
+                list.addControllerEvent (te::BeatPosition::fromBeats (restoreAt - content), state.type, oldAtEnd, &undoManager());
         }
     });
     return written;

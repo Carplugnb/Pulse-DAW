@@ -87,7 +87,7 @@ public:
 
             // 격자: 마디는 진하게, 박은 옅게
             const auto ppb = roll_.pixelsPerBeat();
-            const auto clipStart = clipStartBeat();
+            const auto clipStart = contentStartBeat();
             const auto firstBeat = roll_.scrollBeats();
             const auto lastBeat = firstBeat + (w - left) / juce::jmax (1.0, ppb);
             session_.barMap().forEachLine (clipStart + firstBeat, clipStart + lastBeat, ppb >= 14.0, [&] (double absolute, bool onBar, int)
@@ -103,8 +103,13 @@ public:
                 g.fillRect (left, yFor (0.5f), w - left, 1.0f);
             }
 
-            // 리전 끝 뒤는 어둡게
-            const auto endX = beatToX (roll_.clipLengthBeats());
+            // 리전 바깥은 어둡게
+            if (const auto startX = beatToX (roll_.clipFromBeats()); startX > left)
+            {
+                g.setColour (juce::Colours::black.withAlpha (0.35f));
+                g.fillRect (left, 0.0f, startX - left, h);
+            }
+            const auto endX = beatToX (roll_.clipEndBeats());
             if (endX < w)
             {
                 g.setColour (juce::Colours::black.withAlpha (0.35f));
@@ -194,10 +199,10 @@ private:
         auto* clip = session_.selectedClip();
         return clip != nullptr ? &clip->getSequence() : nullptr;
     }
-    double clipStartBeat() const
+    double contentStartBeat() const
     {
         auto* clip = session_.selectedClip();
-        return clip != nullptr ? session_.clipStartBeat (*clip) : 0.0;
+        return clip == nullptr ? 0.0 : clip->getClipSlot() != nullptr ? session_.clipStartBeat (*clip) : session_.clipContentStart (*clip);
     }
 
     float beatToX (double beat) const { return PianoRoll::keyWidth + (float) ((beat - roll_.scrollBeats()) * roll_.pixelsPerBeat()); }
@@ -302,7 +307,7 @@ private:
             previous = e;
         }
         if (previous != nullptr)
-            drawSpan (*previous, juce::jmin (right, beatToX (roll_.clipLengthBeats())));
+            drawSpan (*previous, juce::jmin (right, beatToX (roll_.clipEndBeats())));
         else
         {
             g.setColour (theme::textDim);
@@ -340,7 +345,7 @@ private:
 
     void setCell (te::MidiList& l, double cellStart, double cell, float value01)
     {
-        if (cellStart < -1.0e-6 || cellStart >= roll_.clipLengthBeats() - 1.0e-6)
+        if (cellStart < roll_.clipFromBeats() - 1.0e-6 || cellStart >= roll_.clipEndBeats() - 1.0e-6)
             return;
         beginEdit ("Draw controller");
         clearCell (l, cellStart, cell);

@@ -144,6 +144,51 @@ void Session::resizeClip (te::Clip& clip, double lengthBeats)
         regeneratePlayer (*midi);
 }
 
+double Session::clipContentStart (const te::Clip& c) const
+{
+    return c.getContentStartBeat().inBeats();
+}
+
+double Session::limitClipStart (const te::Clip& clip, double wantedBeat) const
+{
+    const auto start = clipStartBeat (clip), last = start + clipLengthBeats (clip) - 1.0;
+    auto first = 0.0;
+    if (dynamic_cast<const te::AudioClipBase*> (&clip) != nullptr && ! clip.isLooping())
+        first = juce::jmax (0.0, secondsToBeats (beatsToSeconds (start) - clip.getPosition().getOffset().inSeconds()));
+    return juce::jlimit (juce::jmin (first, start), juce::jmax (start, last), wantedBeat);
+}
+
+void Session::trimClipStart (te::Clip& clip, double newStartBeat)
+{
+    const auto start = clipStartBeat (clip), end = start + clipLengthBeats (clip);
+    newStartBeat = limitClipStart (clip, newStartBeat);
+    if (std::abs (newStartBeat - start) < 1.0e-6)
+        return;
+    newTransaction ("Trim clip start");
+    auto& um = undoManager();
+
+    auto* midi = dynamic_cast<te::MidiClip*> (&clip);
+    if (midi == nullptr)
+    {
+        clip.setStart (te::TimePosition::fromSeconds (beatsToSeconds (newStartBeat)), true, false);
+        return;
+    }
+
+    // 가려 둔 것보다 더 앞으로 당기면, 안에 든 것을 그만큼 뒤로 밀어 제자리에 둔다
+    const auto player = isSessionPlayer (clip);
+    auto content = player ? newStartBeat : clipContentStart (clip);
+    if (newStartBeat < content)
+    {
+        midi->getSequence().moveAllBeatPositions (te::BeatDuration::fromBeats (content - newStartBeat), &um);
+        content = newStartBeat;
+    }
+    const auto startSeconds = beatsToSeconds (newStartBeat);
+    clip.setPosition ({ { te::TimePosition::fromSeconds (startSeconds), te::TimePosition::fromSeconds (beatsToSeconds (end)) },
+                        te::TimeDuration::fromSeconds (juce::jmax (0.0, startSeconds - beatsToSeconds (content))) });
+    if (player)
+        regeneratePlayer (*midi); // Pulse Band 리전은 새 길이에 맞춰 다시 연주한다
+}
+
 te::Clip* Session::duplicateClip (te::Clip& clip)
 {
     newTransaction ("Duplicate clip");

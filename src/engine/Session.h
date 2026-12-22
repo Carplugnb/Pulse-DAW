@@ -717,6 +717,14 @@ public:
     };
     double clipStartBeat (const te::Clip&) const;
     double clipLengthBeats (const te::Clip&) const;
+    /** 리전 안의 박 0 이 놓이는 편곡 자리 (박). 앞을 잘라 낸 리전(나누기의 뒤쪽 조각 등)은 시작보다 앞이다.
+        노트의 편곡 자리 = 이 값 + 노트의 시작 박. */
+    double clipContentStart (const te::Clip&) const;
+    /** 리전의 앞 가장자리를 옮긴다. 안에 든 것과 끝은 제자리에 남는다: 뒤로 밀면 앞이 가려지고(지워지지 않는다), 앞으로 당기면
+        가려진 것이 다시 나오고 그 앞은 비어 있다. 오디오는 파일의 처음까지만 당겨진다. */
+    void trimClipStart (te::Clip&, double newStartBeat);
+    /** 앞 가장자리를 끌 때 갈 수 있는 자리로 맞춘다 (끝에서 1박 앞까지, 오디오는 파일의 처음까지). */
+    double limitClipStart (const te::Clip&, double wantedBeat) const;
     /** 클립들이 끝나는 지점을 마디 단위로 올림한 값. 최소 4마디. */
     double songLengthBeats() const;
 

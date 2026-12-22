@@ -269,12 +269,13 @@ bool Session::exportMidi (juce::OutputStream& out, te::MidiClip* onlyClip)
     {
         const auto clipStart = clipStartBeat (clip);
         const auto clipEnd = clipStart + clipLengthBeats (clip);
+        const auto contentStart = clipContentStart (clip);
         for (auto* n : clip.getSequence().getNotes())
         {
-            const auto start = clipStart + n->getStartBeat().inBeats();
-            if (start >= clipEnd - 1.0e-9)
+            const auto start = juce::jmax (clipStart, contentStart + n->getStartBeat().inBeats());
+            const auto end = juce::jmin (clipEnd, contentStart + n->getEndBeat().inBeats());
+            if (end - start < 1.0e-6)
                 continue; // 클립 밖으로 잘린 노트
-            const auto end = juce::jmin (clipEnd, start + n->getLengthBeats().inBeats());
             auto on = juce::MidiMessage::noteOn (channel, n->getNoteNumber(), (juce::uint8) juce::jlimit (1, 127, n->getVelocity()));
             auto off = juce::MidiMessage::noteOff (channel, n->getNoteNumber());
             on.setTimeStamp (std::round ((start - offsetBeats) * ticksPerQuarter));
@@ -286,7 +287,7 @@ bool Session::exportMidi (juce::OutputStream& out, te::MidiClip* onlyClip)
         // 컨트롤러·피치 벤드·채널 압력 (노트별 애프터터치는 주법을 담는 데 쓰므로 내보내지 않는다)
         for (auto* e : clip.getSequence().getControllerEvents())
         {
-            const auto beat = clipStart + e->getBeatPosition().inBeats();
+            const auto beat = contentStart + e->getBeatPosition().inBeats();
             if (beat < clipStart - 1.0e-9 || beat >= clipEnd - 1.0e-9)
                 continue;
             const auto type = e->getType();
@@ -822,13 +823,16 @@ bool Session::exportDawProject (juce::OutputStream& out)
             {
                 auto* notes = clip->createNewChildElement ("Notes");
                 notes->setAttribute ("id", id());
+                const auto offset = start - clipContentStart (*midi);
                 for (auto* n : midi->getSequence().getNotes())
                 {
-                    if (n->getStartBeat().inBeats() >= length - 1.0e-9)
-                        continue;
+                    const auto from = juce::jmax (0.0, n->getStartBeat().inBeats() - offset);
+                    const auto to = juce::jmin (length, n->getEndBeat().inBeats() - offset);
+                    if (to - from < 1.0e-6)
+                        continue; // 리전 밖으로 가려진 노트
                     auto* note = notes->createNewChildElement ("Note");
-                    note->setAttribute ("time", num (n->getStartBeat().inBeats()));
-                    note->setAttribute ("duration", num (juce::jmin (n->getLengthBeats().inBeats(), length - n->getStartBeat().inBeats())));
+                    note->setAttribute ("time", num (from));
+                    note->setAttribute ("duration", num (to - from));
                     note->setAttribute ("channel", 0);
                     note->setAttribute ("key", n->getNoteNumber());
                     note->setAttribute ("vel", num (juce::jlimit (1, 127, n->getVelocity()) / 127.0));
@@ -921,12 +925,13 @@ bool Session::exportReaperProject (juce::OutputStream& out)
                 // MIDI 이벤트: "E 간격틱 상태 데이터1 데이터2" (16진수), 960틱/4분음표
                 constexpr int ppq = 960;
                 std::vector<std::tuple<int, int, int, int>> events; // tick, status, d1, d2
+                const auto offset = start - clipContentStart (*midi);
                 for (auto* n : midi->getSequence().getNotes())
                 {
-                    const auto s = n->getStartBeat().inBeats();
-                    if (s >= length - 1.0e-9)
-                        continue;
-                    const auto e = juce::jmin (length, s + n->getLengthBeats().inBeats());
+                    const auto s = juce::jmax (0.0, n->getStartBeat().inBeats() - offset);
+                    const auto e = juce::jmin (length, n->getEndBeat().inBeats() - offset);
+                    if (e - s < 1.0e-6)
+                        continue; // 리전 밖으로 가려진 노트
                     events.push_back ({ juce::roundToInt (s * ppq), 0x90, n->getNoteNumber(), juce::jlimit (1, 127, n->getVelocity()) });
                     events.push_back ({ juce::roundToInt (e * ppq), 0x80, n->getNoteNumber(), 0 });
                 }

@@ -56,10 +56,18 @@ double PianoRoll::clipLength() const
     return clip != nullptr ? session_.clipLengthBeats (*clip) : 16.0;
 }
 
-double PianoRoll::clipStart() const
+double PianoRoll::contentStart() const
 {
     auto* clip = session_.selectedClip();
-    return clip != nullptr ? session_.clipStartBeat (*clip) : 0.0;
+    if (clip == nullptr)
+        return 0.0;
+    return clip->getClipSlot() != nullptr ? session_.clipStartBeat (*clip) : session_.clipContentStart (*clip);
+}
+
+double PianoRoll::clipFrom() const
+{
+    auto* clip = session_.selectedClip();
+    return clip != nullptr ? juce::jmax (0.0, session_.clipStartBeat (*clip) - contentStart()) : 0.0;
 }
 
 double PianoRoll::localPlayhead() const
@@ -70,7 +78,7 @@ double PianoRoll::localPlayhead() const
         const auto at = session_.cellPlayheadBeats (*clip);
         return at >= 0.0 ? at : clip->getLoopStartBeats().inBeats();
     }
-    return session_.positionBeats() - clipStart();
+    return session_.positionBeats() - contentStart();
 }
 
 void PianoRoll::selectionChanged()
@@ -87,7 +95,7 @@ void PianoRoll::selectionChanged()
         drag_ = Drag::none;
         originals_.clear();
         dragNote_ = nullptr;
-        scrollBeats_ = 0.0;
+        scrollBeats_ = clipFrom();
         fitClipWidth();
         scrollToNotes();
     }
@@ -160,6 +168,89 @@ PianoRoll::Edge PianoRoll::edgeAt (const te::MidiNote& n, juce::Point<float> p, 
     return Edge::none;
 }
 
+std::vector<te::MidiNote*> PianoRoll::notesWithHandles() const
+{
+    constexpr size_t most = 12;
+    std::vector<te::MidiNote*> notes;
+    if (mode_ != Mode::trim || selectMod_ || copyMod_)
+        return notes;
+    // 되돌리기로 없어진 노트가 고른 목록에 잠깐 남아 있을 수 있다: 있는 것만
+    if (selection_.size() <= most)
+        std::copy_if (selection_.begin(), selection_.end(), std::back_inserter (notes), [this] (auto* n) { return exists (n); });
+    else if (selection_.count (lastTouched_) > 0 && exists (lastTouched_))
+        notes.push_back (lastTouched_);
+    return notes;
+}
+
+juce::Rectangle<float> PianoRoll::noteHandle (const te::MidiNote& n, trimhandle::End end) const
+{
+    const auto b = noteBounds (n);
+    // 앞쪽 끝은 노트가 충분히 길 때만 잡힌다 (edgeAt 과 같다)
+    if (end == trimhandle::End::start && b.getWidth() < 40.0f)
+        return {};
+    const auto edge = end == trimhandle::End::start ? b.getX() : b.getRight();
+    if (edge < keyWidth - 1.0f || edge > (float) getWidth() || b.getBottom() < rulerHeight || b.getY() > (float) getHeight())
+        return {};
+    return trimhandle::boundsFor (b, end, theme::density::pick (16.0f, 11.0f), juce::jlimit (14.0f, 32.0f, b.getHeight() + 6.0f), 24.0f);
+}
+
+te::MidiNote* PianoRoll::noteHandleAt (juce::Point<float> p, PointerKind kind, Edge& edge) const
+{
+    if (p.x < keyWidth || p.y < rulerHeight)
+        return nullptr;
+    const auto touch = kind == PointerKind::touch;
+    te::MidiNote* best = nullptr;
+    auto bestDistance = 1.0e6f;
+    for (auto* n : notesWithHandles())
+        for (const auto end : { trimhandle::End::end, trimhandle::End::start })
+        {
+            const auto r = noteHandle (*n, end);
+            if (r.isEmpty() || ! r.expanded (touch ? 8.0f : 2.0f, touch ? 5.0f : 0.0f).contains (p))
+                continue;
+            if (const auto d = p.getDistanceFrom (r.getCentre()); d < bestDistance)
+            {
+                bestDistance = d;
+                best = n;
+                edge = end == trimhandle::End::end ? Edge::end : Edge::start;
+            }
+        }
+    return best;
+}
+
+juce::Rectangle<float> PianoRoll::clipEndHandle() const
+{
+    auto* clip = session_.selectedClip();
+    if (clip == nullptr || clip->getClipSlot() != nullptr || session_.isRecording())
+        return {};
+    const auto x = beatToX (drag_ == Drag::clipEnd && moved_ ? ghostClipEnd_ : clipEndBeats());
+    if (x < keyWidth || x > (float) getWidth())
+        return {};
+    const auto w = theme::density::pick (20.0f, 14.0f);
+    return { juce::jmin (x - w * 0.5f, (float) getWidth() - w - 1.0f), 3.0f, w, rulerHeight - 7.0f };
+}
+
+/** 고른 노트의 양 끝 손잡이. 끄는 동안에는 잡은 쪽만 강조색으로, 새 길이와 함께. */
+void PianoRoll::paintHandles (juce::Graphics& g)
+{
+    const auto trimming = moved_ && (drag_ == Drag::trimEnd || drag_ == Drag::trimStart) && dragNote_ != nullptr && exists (dragNote_);
+    if (trimming)
+    {
+        const auto end = drag_ == Drag::trimEnd ? trimhandle::End::end : trimhandle::End::start;
+        const auto b = noteBounds (*dragNote_);
+        auto r = trimhandle::boundsFor (b, end, theme::density::pick (16.0f, 11.0f), juce::jlimit (14.0f, 32.0f, b.getHeight() + 6.0f), 24.0f);
+        trimhandle::draw (g, r, true);
+        trimhandle::drawReadout (g, r, trimhandle::lengthText (lengthOf (*dragNote_), 0.0),
+                                 { keyWidth, rulerHeight + 2.0f, (float) getWidth() - keyWidth, (float) getHeight() - rulerHeight - 4.0f });
+        return;
+    }
+    if (moved_ && drag_ == Drag::move)
+        return;
+    for (auto* n : notesWithHandles())
+        for (const auto end : { trimhandle::End::start, trimhandle::End::end })
+            if (const auto r = noteHandle (*n, end); ! r.isEmpty())
+                trimhandle::draw (g, r, dragNote_ == n && drag_ == (end == trimhandle::End::end ? Drag::trimEnd : Drag::trimStart));
+}
+
 bool PianoRoll::exists (const te::MidiNote* note) const
 {
     return note != nullptr && noteArray().contains (const_cast<te::MidiNote*> (note));
@@ -172,6 +263,8 @@ void PianoRoll::pruneSelection()
 
     if (! exists (hovered_))
         hovered_ = nullptr;
+    if (! exists (lastTouched_))
+        lastTouched_ = nullptr;
 }
 
 void PianoRoll::clampView()
@@ -180,7 +273,7 @@ void PianoRoll::clampView()
     rowHeight_ = juce::jlimit (8.0, 48.0, rowHeight_);
 
     const auto visibleBeats = (getWidth() - keyWidth) / pixelsPerBeat_;
-    scrollBeats_ = juce::jlimit (0.0, juce::jmax (0.0, clipLength() + 4.0 - visibleBeats), scrollBeats_);
+    scrollBeats_ = juce::jlimit (0.0, juce::jmax (0.0, clipEndBeats() + 4.0 - visibleBeats), scrollBeats_);
 
     const auto minTop = juce::jmin (127.0, (getHeight() - rulerHeight) / rowHeight_ - 1.0);
     topPitch_ = juce::jlimit (minTop, 127.0, topPitch_);
@@ -584,6 +677,7 @@ void PianoRoll::pointerDown (const PointerEvent& ev)
     copyOnDrag_ = copiesMade_ = pendingDelete_ = tapOnSelected_ = false;
     originals_.clear();
     dragNote_ = nullptr;
+    holdingHandle_ = false;
     pruneSelection();
 
     // 눈금자: 톡 = 이동(뗄 때), 두 번 = 거기서 재생 / 정지
@@ -595,15 +689,30 @@ void PianoRoll::pointerDown (const PointerEvent& ev)
                 session_.togglePlay();
             else
             {
-                session_.seek (clipStart() + juce::jmax (0.0, snapDown (xToBeat (ev.pos.x))));
+                session_.seek (juce::jmax (0.0, contentStart() + juce::jmax (0.0, snapDown (xToBeat (ev.pos.x)))));
                 session_.togglePlay();
             }
             drag_ = Drag::done;
             return;
         }
 
-        // 재생헤드 근처를 누르면 헤드를 잡고 바로 따라오게 (튀지 않게 잡은 거리를 기억)
         const auto headX = beatToX (localPlayhead());
+        // 리전 끝 손잡이 (재생헤드가 더 가까우면 그쪽. 재생헤드는 눈금자 어디를 눌러도 옮길 수 있다)
+        if (const auto r = clipEndHandle(); ! r.isEmpty())
+        {
+            const auto reach = ev.kind == PointerKind::touch ? 10.0f : 3.0f;
+            if (r.expanded (reach, 10.0f).contains (ev.pos) && std::abs (ev.pos.x - r.getCentreX()) <= std::abs (ev.pos.x - headX))
+            {
+                drag_ = Drag::clipEnd;
+                ghostClipEnd_ = clipEndBeats();
+                if (ev.kind == PointerKind::touch)
+                    haptics::tick();
+                repaint();
+                return;
+            }
+        }
+
+        // 재생헤드 근처를 누르면 헤드를 잡고 바로 따라오게 (튀지 않게 잡은 거리를 기억)
         rulerGrabbedHead_ = std::abs (ev.pos.x - headX) <= (ev.kind == PointerKind::touch ? 28.0f : 10.0f);
         rulerOffset_ = rulerGrabbedHead_ ? headX - ev.pos.x : 0.0f;
         if (rulerGrabbedHead_)
@@ -628,6 +737,15 @@ void PianoRoll::pointerDown (const PointerEvent& ev)
     auto* hit = noteAt (ev.pos);
     const auto selectMode = selectMod_ || ev.mods.isShiftDown();
     copyOnDrag_ = copyMod_ || ev.mods.isAltDown();
+
+    // 고른 노트의 손잡이가 먼저다 (노트 밖으로 나온 부분까지). 두 번 톡은 그 자리를 톡 한 것이다 (노트 넣기)
+    auto grabbed = Edge::none;
+    if (! selectMode && ! ev.mods.isCommandDown() && ev.clicks < 2)
+        if (auto* note = noteHandleAt (ev.pos, ev.kind, grabbed))
+        {
+            holdingHandle_ = true;
+            hit = note;
+        }
 
     // Select 보조 버튼: 노트는 골랐다 풀었다, 빈 곳은 사각형 선택
     if (selectMode)
@@ -678,7 +796,10 @@ void PianoRoll::pointerDown (const PointerEvent& ev)
         rememberOriginals();
         startPreview (hit->getNoteNumber());
 
-        const auto edge = edgeAt (*hit, ev.pos, ev.kind);
+        lastTouched_ = hit;
+        const auto edge = grabbed != Edge::none ? grabbed : edgeAt (*hit, ev.pos, ev.kind);
+        if (holdingHandle_ && ev.kind == PointerKind::touch)
+            haptics::tick(); // 잡혔다는 느낌
         switch (mode_)
         {
             case Mode::velocity:
@@ -757,10 +878,24 @@ void PianoRoll::pointerDrag (const PointerEvent& ev)
     {
         case Drag::ruler:
             if (rulerGrabbedHead_)
-                session_.seek (juce::jmax (0.0, clipStart() + xToBeat (ev.pos.x + rulerOffset_)));
+                session_.seek (juce::jmax (0.0, contentStart() + xToBeat (ev.pos.x + rulerOffset_)));
             else if (moved_)
-                session_.seek (clipStart() + juce::jmax (0.0, snap (xToBeat (ev.pos.x))));
+                session_.seek (juce::jmax (0.0, contentStart() + juce::jmax (0.0, snap (xToBeat (ev.pos.x)))));
             repaint();
+            break;
+
+        case Drag::clipEnd:
+            if (moved_)
+            {
+                // 트랙 화면에서 리전 끝을 끌 때와 같이 박에 맞춘다 (짧아도 1박)
+                const auto wanted = clipEndBeats() + (ev.pos.x - downEvent_.pos.x) / pixelsPerBeat_;
+                const auto length = juce::jmax (1.0, wanted - clipFrom());
+                const auto end = clipFrom() + (snapOn_ ? juce::jmax (1.0, std::round (length)) : length);
+                if (snapOn_ && std::abs (end - ghostClipEnd_) > 1.0e-6)
+                    haptics::tick();
+                ghostClipEnd_ = end;
+                repaint();
+            }
             break;
 
         case Drag::audition:
@@ -903,7 +1038,7 @@ void PianoRoll::pointerUp (const PointerEvent& ev)
     {
         case Drag::ruler:
             if (! moved_ && ! rulerGrabbedHead_)
-                session_.seek (clipStart() + juce::jmax (0.0, snap (xToBeat (ev.pos.x))));
+                session_.seek (juce::jmax (0.0, contentStart() + juce::jmax (0.0, snap (xToBeat (ev.pos.x)))));
             break;
 
         case Drag::openClip:
@@ -941,8 +1076,27 @@ void PianoRoll::pointerUp (const PointerEvent& ev)
             break;
 
         case Drag::trimEnd:
-            if (dragNote_ != nullptr && exists (dragNote_))
+        case Drag::trimStart:
+            if (! moved_ && holdingHandle_)
+            {
+                // 당기지 않고 톡: 손잡이 아래 있던 것을 톡 한 것으로 (옆 노트 고르기, 빈 곳이면 선택 풀기)
+                if (auto* under = noteAt (ev.pos); under != dragNote_)
+                {
+                    selection_.clear();
+                    if (under != nullptr)
+                        selection_.insert (lastTouched_ = under);
+                }
+            }
+            else if (drag_ == Drag::trimEnd && dragNote_ != nullptr && exists (dragNote_))
                 lastLength_ = lengthOf (*dragNote_);
+            break;
+
+        case Drag::clipEnd:
+            if (auto* clip = session_.selectedClip(); clip != nullptr && moved_ && std::abs (ghostClipEnd_ - clipEndBeats()) > 1.0e-6)
+            {
+                session_.resizeClip (*clip, ghostClipEnd_ - clipFrom());
+                ++editCount_;
+            }
             break;
 
         case Drag::marquee:
@@ -973,6 +1127,7 @@ void PianoRoll::pointerCancel()
 
     transactionOpen_ = false;
     drag_ = Drag::none;
+    holdingHandle_ = false;
     originals_.clear();
     dragNote_ = nullptr;
     marquee_ = {};
@@ -981,6 +1136,11 @@ void PianoRoll::pointerCancel()
 
 void PianoRoll::pointerHover (const PointerEvent& ev)
 {
+    if (auto handleEdge = Edge::none; noteHandleAt (ev.pos, ev.kind, handleEdge) != nullptr || clipEndHandle().contains (ev.pos))
+    {
+        setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+        return;
+    }
     if (auto* n = noteAt (ev.pos))
     {
         const auto edge = mode_ == Mode::velocity ? Edge::none : edgeAt (*n, ev.pos, ev.kind);
@@ -1017,6 +1177,8 @@ void PianoRoll::contextRequested (const PointerEvent& ev)
 /** Trim·Velocity 에서 노트를 길게: 누르고 있는 동안 소리를 듣고, 그대로 떼면 노트 메뉴 (삭제·복제·퀀타이즈…), 이어서 끌면 그냥 옮기기. */
 bool PianoRoll::longPressBegan (const PointerEvent& ev)
 {
+    if (holdingHandle_ || drag_ == Drag::clipEnd)
+        return true; // 손잡이를 잡은 채 잠시 있다 당긴다: 메뉴로 바뀌지 않는다
     if (ev.kind != PointerKind::touch || mode_ == Mode::pencil || mode_ == Mode::brush
         || ev.pos.y < rulerHeight || ev.pos.x < keyWidth || list() == nullptr)
         return false;
@@ -1143,7 +1305,7 @@ void PianoRoll::timerCallback()
     if (! juce::approximatelyEqual (pos, lastPlayhead_))
     {
         // 재생 위치 따라가기: 재생 중 화면 밖으로 나가면 한 쪽 넘긴다 (손으로 만지는 중이면 두지 않는다)
-        if (session_.isPlaying() && settings::catchPlayhead() && drag_ == Drag::none && pos >= 0.0 && pos <= clipLength() + 1.0e-6)
+        if (session_.isPlaying() && settings::catchPlayhead() && drag_ == Drag::none && pos >= clipFrom() && pos <= clipEndBeats() + 1.0e-6)
         {
             const auto x = beatToX (pos);
             if (x > (float) getWidth() - 24.0f || x < (float) keyWidth)
@@ -1221,14 +1383,21 @@ void PianoRoll::paint (juce::Graphics& g)
             for (auto beat = std::floor (scrollBeats_ / unit) * unit; beat < viewEnd; beat += unit)
                 if (const auto x = (float) beatToX (beat); touchesX (x, x))
                     theme::gridLine (g, x, (float) rulerHeight, h, theme::line);
-        bars.forEachLine (clipStart() + scrollBeats_, clipStart() + viewEnd, true, [&] (double absolute, bool isBar, int)
+        bars.forEachLine (contentStart() + scrollBeats_, contentStart() + viewEnd, true, [&] (double absolute, bool isBar, int)
         {
-            if (const auto x = (float) beatToX (absolute - clipStart()); touchesX (x, x))
+            if (const auto x = (float) beatToX (absolute - contentStart()); touchesX (x, x))
                 theme::gridLine (g, x, (float) rulerHeight, h, isBar ? theme::lineStrong : theme::lineMid);
         });
 
-        // 클립 끝 바깥은 어둡게
-        const auto endX = beatToX (clipLength());
+        // 클립 바깥(잘라 낸 앞쪽 · 끝난 뒤)은 어둡게
+        if (const auto startX = beatToX (clipFrom()); clipFrom() > 1.0e-6 && startX > keyWidth)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.45f));
+            g.fillRect (keyWidth, rulerHeight, startX - keyWidth, h);
+            g.setColour (theme::textDim);
+            g.fillRect (startX - 0.5f, rulerHeight, 1.0f, h);
+        }
+        const auto endX = beatToX (drag_ == Drag::clipEnd && moved_ ? ghostClipEnd_ : clipEndBeats());
         if (endX < w)
         {
             g.setColour (juce::Colours::black.withAlpha (0.45f));
@@ -1290,6 +1459,8 @@ void PianoRoll::paint (juce::Graphics& g)
             g.drawText (juce::String (dragNote_->getVelocity()), label, juce::Justification::centred);
         }
 
+        paintHandles (g);
+
         if (! marquee_.isEmpty())
         {
             g.setColour (theme::blue.withAlpha (0.18f));
@@ -1311,21 +1482,21 @@ void PianoRoll::paint (juce::Graphics& g)
 
         if (session_.loopEnabled())
         {
-            const auto a = beatToX (session_.loopStartBeat() - clipStart());
-            const auto b = beatToX (session_.loopEndBeat() - clipStart());
+            const auto a = beatToX (session_.loopStartBeat() - contentStart());
+            const auto b = beatToX (session_.loopEndBeat() - contentStart());
             g.setColour (theme::yellow);
             g.fillRoundedRectangle (juce::Rectangle<float> (a, 2.0f, b - a, 7.0f), 2.0f);
         }
 
         g.setFont (theme::small (11.0f, true));
         const auto rulerBars = session_.barMap();
-        const auto perBar = rulerBars.perBarAt (clipStart() + scrollBeats_);
-        const auto rulerEnd = clipStart() + scrollBeats_ + (w - keyWidth) / pixelsPerBeat_;
-        for (int bar = rulerBars.barAt (clipStart() + scrollBeats_); rulerBars.barStart (bar) < rulerEnd; ++bar)
+        const auto perBar = rulerBars.perBarAt (contentStart() + scrollBeats_);
+        const auto rulerEnd = contentStart() + scrollBeats_ + (w - keyWidth) / pixelsPerBeat_;
+        for (int bar = rulerBars.barAt (contentStart() + scrollBeats_); rulerBars.barStart (bar) < rulerEnd; ++bar)
         {
             if (pixelsPerBeat_ * perBar < 36.0 && bar % 2 != 0)
                 continue;
-            const auto x = beatToX (rulerBars.barStart (bar) - clipStart());
+            const auto x = beatToX (rulerBars.barStart (bar) - contentStart());
             if (! touchesX ((float) x, (float) x + 46.0f))
                 continue;
             const auto absoluteBar = bar + 1;
@@ -1340,10 +1511,17 @@ void PianoRoll::paint (juce::Graphics& g)
         tri.addTriangle (px - 6.0f, rulerHeight - 11.0f, px + 6.0f, rulerHeight - 11.0f, px, rulerHeight - 1.0f);
         g.setColour (theme::playhead);
         g.fillPath (tri);
+
+        // 리전 끝 손잡이: 여기를 잡고 당기면 리전이 길어진다 (트랙 화면으로 나가지 않아도 되게)
+        if (const auto r = clipEndHandle(); ! r.isEmpty())
+            trimhandle::draw (g, r, drag_ == Drag::clipEnd);
     }
 
     g.setColour (theme::separator);
     g.fillRect (0.0f, rulerHeight - 1.0f, w, 1.0f);
+    if (drag_ == Drag::clipEnd && moved_)
+        trimhandle::drawReadout (g, clipEndHandle(), trimhandle::lengthText (ghostClipEnd_ - clipFrom(), session_.beatsPerBarAt (contentStart() + clipFrom())),
+                                 { keyWidth, rulerHeight + 2.0f, w - keyWidth, h - rulerHeight - 4.0f });
 
     // 왼쪽 건반 (Logic처럼 실제 건반 모양)
     if (dirty.getX() < keyWidth)

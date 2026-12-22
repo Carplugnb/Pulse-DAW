@@ -204,8 +204,10 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
     if (mode_ == Mode::automation && autoPointerDown (ev))
         return;
 
-    const auto hit = hitTest (ev.pos, ev.kind);
+    auto hit = hitTest (ev.pos, ev.kind);
     const auto selectMode = selectMod_ || ev.mods.isShiftDown();
+    // 고른 리전의 손잡이가 먼저다 (리전 밖으로 나온 부분까지). 그 자리를 두 번 톡 하면 손잡이가 아니라 그 자리를 톡 한 것이다
+    holdingHandle_ = ! selectMode && ev.clicks < 2 && trimHandleAt (ev.pos, ev.kind, hit);
 
     if (hit.clip != nullptr)
     {
@@ -259,8 +261,10 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
             return;
         }
 
-        drag_ = hit.onRightEdge ? Drag::resize : Drag::move;
+        drag_ = hit.onRightEdge ? Drag::resize : hit.onLeftEdge ? Drag::trimStart : Drag::move;
         dragClipId_ = hit.clip->itemID;
+        if (drag_ != Drag::move && ev.kind == PointerKind::touch)
+            haptics::tick(); // 잡혔다는 느낌
 
         const auto allTracks = rows();
         for (auto* c : selectedClips())
@@ -270,6 +274,7 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
         ghostDeltaBeats_ = 0.0;
         ghostDeltaTracks_ = 0;
         ghostLength_ = session_.clipLengthBeats (*hit.clip);
+        ghostStart_ = session_.clipStartBeat (*hit.clip);
         return;
     }
 
@@ -511,6 +516,21 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
             }
             break;
 
+        case Drag::trimStart:
+            if (moved_)
+            {
+                if (auto* c = te::findClipForID (session_.edit(), dragClipId_))
+                {
+                    const auto start = session_.limitClipStart (*c, std::round ((session_.clipStartBeat (*c) + dxBeats) / grid) * grid);
+                    if (snapOn_ && start != ghostStart_)
+                        haptics::tick();
+                    ghostStart_ = start;
+                    ghostLength_ = session_.clipStartBeat (*c) + session_.clipLengthBeats (*c) - start;
+                }
+                repaint();
+            }
+            break;
+
         case Drag::none:
         case Drag::done:
             break;
@@ -596,6 +616,14 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
             }
             break;
 
+        case Drag::trimStart:
+            if (clip != nullptr && moved_ && std::abs (ghostStart_ - session_.clipStartBeat (*clip)) > 1.0e-6)
+            {
+                session_.trimClipStart (*clip, ghostStart_);
+                ++editCount_;
+            }
+            break;
+
         case Drag::touchPending:
         case Drag::none:
         {
@@ -670,7 +698,8 @@ void ArrangeView::pointerCancel()
 
 void ArrangeView::pointerHover (const PointerEvent& ev)
 {
-    const auto hit = hitTest (ev.pos, ev.kind);
+    auto hit = hitTest (ev.pos, ev.kind);
+    trimHandleAt (ev.pos, ev.kind, hit);
     if (mode_ == Mode::split)
     {
         setMouseCursor (hit.clip != nullptr ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::NormalCursor);
@@ -678,7 +707,7 @@ void ArrangeView::pointerHover (const PointerEvent& ev)
     }
 
     setMouseCursor (hit.clip == nullptr ? juce::MouseCursor::NormalCursor
-                    : hit.onRightEdge   ? juce::MouseCursor::LeftRightResizeCursor
+                    : hit.onRightEdge || hit.onLeftEdge ? juce::MouseCursor::LeftRightResizeCursor
                                         : juce::MouseCursor::DraggingHandCursor);
 }
 
@@ -707,6 +736,10 @@ bool ArrangeView::longPressBegan (const PointerEvent& ev)
         }
         return false;
     }
+
+    // 손잡이를 잡은 채 잠시 있다 당긴다: 메뉴나 범위 선택으로 바뀌지 않는다
+    if (holdingHandle_ && (drag_ == Drag::resize || drag_ == Drag::trimStart))
+        return true;
 
     // 빈 레인을 길게 누르면 범위 선택: 그대로 끌어 네모 안의 리전을 고른다 (움직이지 않고 떼면 메뉴)
     if (ev.pos.x < lanesLeft() || ev.pos.y < rulerHeight || hitTest (ev.pos, ev.kind).clip != nullptr)
@@ -771,6 +804,59 @@ void ArrangeView::chordLaneDown (const PointerEvent& ev)
 }
 
 //==============================================================================
+juce::Rectangle<float> ArrangeView::trimHandleIn (juce::Rectangle<float> clip, bool isAudio, trimhandle::End end) const
+{
+    // 오디오 리전의 위쪽 모서리에는 페이드 손잡이가 있다: 그 아래에 둔다
+    if (isAudio)
+        clip = clip.withTop (juce::jmin (clip.getBottom() - 14.0f, clip.getY() + juce::jmin (22.0f, clip.getHeight() * 0.35f) + 8.0f));
+    const auto h = juce::jmin (theme::density::pick (36.0f, 24.0f), clip.getHeight() - 4.0f);
+    auto r = trimhandle::boundsFor (clip, end, theme::density::pick (20.0f, 14.0f), h, 44.0f);
+    if (end == trimhandle::End::start && clip.getX() >= lanesLeft() - 1.0f)
+        r.setX (juce::jmax (r.getX(), lanesLeft() + 1.0f)); // 맨 앞에 붙은 리전: 헤더 뒤로 숨지 않게
+    return r;
+}
+
+juce::Rectangle<float> ArrangeView::trimHandleBounds (te::Clip& c, int trackIndex, trimhandle::End end) const
+{
+    if (! trimHandlesShown() || session_.selectedAnyClip() != &c)
+        return {};
+    const auto b = clipBounds (c, trackIndex);
+    const auto edge = end == trimhandle::End::start ? b.getX() : b.getRight();
+    if (edge < lanesLeft() - 1.0f || edge > (float) getWidth())
+        return {}; // 그쪽 끝이 화면 밖이다
+    return trimHandleIn (b, dynamic_cast<te::AudioClipBase*> (&c) != nullptr, end);
+}
+
+bool ArrangeView::trimHandleAt (juce::Point<float> pos, PointerKind kind, Hit& hit) const
+{
+    auto* clip = session_.selectedAnyClip();
+    if (! trimHandlesShown() || clip == nullptr || pos.x < lanesLeft() || pos.y < rulerHeight)
+        return false;
+    const auto tracks = rows();
+    const auto index = tracks.indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
+    if (index < 0)
+        return false;
+    // 페이드 손잡이(위쪽 모서리)를 잡으려던 것이면 그쪽이 먼저
+    if (fadeHandleAt (*clip, index, pos, kind) != 0)
+        return false;
+    const auto reach = kind == PointerKind::touch ? 8.0f : 3.0f;
+    const auto row = clipBounds (*clip, index);
+    for (const auto end : { trimhandle::End::end, trimhandle::End::start })
+    {
+        const auto r = trimHandleBounds (*clip, index, end);
+        // 위아래로는 리전 높이만큼 어디를 잡아도 된다
+        if (r.isEmpty() || ! r.withY (row.getY()).withHeight (row.getHeight()).expanded (reach, 0.0f).contains (pos))
+            continue;
+        hit.clip = clip;
+        hit.track = tracks[index];
+        hit.trackIndex = index;
+        hit.onRightEdge = end == trimhandle::End::end;
+        hit.onLeftEdge = end == trimhandle::End::start;
+        return true;
+    }
+    return false;
+}
+
 juce::Point<float> ArrangeView::fadeHandlePosition (te::Clip& c, int trackIndex, int which) const
 {
     const auto b = clipBounds (c, trackIndex);

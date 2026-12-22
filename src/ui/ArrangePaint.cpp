@@ -47,6 +47,37 @@ void ArrangeView::paintMotion (juce::Graphics& g)
     }
 }
 
+/** 고른 리전의 양 끝에 "잡고 당기는" 손잡이. 끄는 동안에는 잡은 쪽만 강조색으로, 새 길이와 함께. */
+void ArrangeView::paintTrimHandles (juce::Graphics& g)
+{
+    auto* clip = session_.selectedAnyClip();
+    if (clip == nullptr || ! trimHandlesShown() || (drag_ == Drag::move && moved_))
+        return;
+    const auto index = rows().indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
+    if (index < 0)
+        return;
+
+    const auto pulling = moved_ && dragClipId_ == clip->itemID && (drag_ == Drag::resize || drag_ == Drag::trimStart);
+    for (const auto end : { trimhandle::End::start, trimhandle::End::end })
+    {
+        const auto held = dragClipId_ == clip->itemID && drag_ == (end == trimhandle::End::start ? Drag::trimStart : Drag::resize);
+        if (! pulling)
+        {
+            if (const auto r = trimHandleBounds (*clip, index, end); ! r.isEmpty())
+                trimhandle::draw (g, r, held);
+            continue;
+        }
+        if (! held)
+            continue;
+        const auto start = drag_ == Drag::trimStart ? ghostStart_ : session_.clipStartBeat (*clip);
+        const auto b = clipBounds (*clip, index).withX (beatToX (start)).withWidth ((float) (ghostLength_ * pixelsPerBeat_));
+        const auto r = trimHandleIn (b, dynamic_cast<te::AudioClipBase*> (clip) != nullptr, end);
+        trimhandle::draw (g, r, true);
+        trimhandle::drawReadout (g, r, trimhandle::lengthText (ghostLength_, session_.beatsPerBarAt (start)),
+                                 { lanesLeft(), rulerHeight + 2.0f, (float) getWidth() - lanesLeft(), (float) getHeight() - rulerHeight - 4.0f });
+    }
+}
+
 void ArrangeView::paintChordLane (juce::Graphics& g)
 {
     const auto left = lanesLeft(), w = (float) getWidth();
@@ -171,7 +202,8 @@ juce::AudioThumbnail* ArrangeView::thumbnailFor (const juce::File& file) const
 }
 
 //==============================================================================
-void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangle<float> b, juce::Colour colour, bool selected) const
+void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangle<float> b, juce::Colour colour, bool selected,
+                            double trimmedStart, double length) const
 {
     if (b.getRight() < lanesLeft() || b.getX() > (float) getWidth())
         return;
@@ -219,11 +251,18 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
             {
                 const auto area = b.withTrimmedTop (titleHeight + 2.0f).reduced (1.0f, 2.0f);
                 const auto pos = c.getPosition();
-                const auto offset = pos.getOffset().inSeconds();
-                const auto length = pos.getLength().inSeconds();
+                auto offset = pos.getOffset().inSeconds();
+                auto seconds = pos.getLength().inSeconds();
+                if (length >= 0.0)
+                {
+                    // 끝을 끄는 중: 파형은 제자리에 두고 보이는 데만 늘거나 준다 (전에는 고무줄처럼 늘어나 보였다)
+                    const auto start = session_.clipStartBeat (c), from = session_.beatsToSeconds (start + trimmedStart);
+                    offset += from - session_.beatsToSeconds (start);
+                    seconds = session_.beatsToSeconds (start + trimmedStart + length) - from;
+                }
                 g.setColour (juce::Colours::black.withAlpha (0.6f));
                 if (thumb->getTotalLength() > 0.0)
-                    thumb->drawChannels (g, area.toNearestInt(), offset, offset + length, 1.0f);
+                    thumb->drawChannels (g, area.toNearestInt(), offset, offset + seconds, 1.0f);
                 else
                 {
                     g.setFont (theme::small (11.0f));
@@ -284,13 +323,15 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
                 const auto range = (float) juce::jmax (8, hi - lo + 1);
                 const auto rowH = juce::jmax (2.0f, area.getHeight() / range);
                 const auto ppb = (float) pixelsPerBeat_;
+                // 앞을 잘라 낸 리전(나누기의 뒤쪽 조각 등)은 안에 든 것이 리전보다 앞에서 시작한다
+                const auto contentX = b.getX() - (float) ((session_.clipStartBeat (c) - session_.clipContentStart (c) + trimmedStart) * pixelsPerBeat_);
                 g.setColour (juce::Colours::black.withAlpha (0.7f));
 
                 for (auto* n : notes)
                 {
-                    const auto x = b.getX() + (float) n->getStartBeat().inBeats() * ppb;
+                    const auto x = contentX + (float) n->getStartBeat().inBeats() * ppb;
                     const auto w = juce::jmax (2.0f, (float) n->getLengthBeats().inBeats() * ppb - 1.0f);
-                    if (x > dirty.getRight() || x + w < dirty.getX())
+                    if (x > juce::jmin (dirty.getRight(), b.getRight()) || x + w < juce::jmax (dirty.getX(), b.getX()))
                         continue;
                     const auto y = area.getBottom() - ((float) (n->getNoteNumber() - lo) + 1.0f) * (area.getHeight() / range);
                     g.fillRect (x, y, w, juce::jmin (rowH, 3.0f));
@@ -437,7 +478,7 @@ void ArrangeView::paint (juce::Graphics& g)
             for (auto* c : allTracks[i]->getClips())
             {
                 bool dragging = false;
-                if (moved_ && (drag_ == Drag::move || drag_ == Drag::resize))
+                if (moved_ && (drag_ == Drag::move || drag_ == Drag::resize || drag_ == Drag::trimStart))
                     for (const auto& o : originals_)
                         dragging = dragging || (o.id == c->itemID && (drag_ == Drag::move || o.id == dragClipId_));
 
@@ -495,24 +536,21 @@ void ArrangeView::paint (juce::Graphics& g)
             }
 
         // 끌고 있는 클립들의 새 자리
-        if (moved_ && (drag_ == Drag::move || drag_ == Drag::resize))
+        if (moved_ && (drag_ == Drag::move || drag_ == Drag::resize || drag_ == Drag::trimStart))
         {
             for (const auto& o : originals_)
             {
                 auto* c = te::findClipForID (session_.edit(), o.id);
-                if (c == nullptr)
+                if (c == nullptr || (drag_ != Drag::move && o.id != dragClipId_))
                     continue;
 
-                const auto isResized = drag_ == Drag::resize && o.id == dragClipId_;
                 const auto trackIndex = drag_ == Drag::move ? o.track + ghostDeltaTracks_ : o.track;
-                const auto start = drag_ == Drag::move ? o.start + ghostDeltaBeats_ : o.start;
-                const auto len = isResized ? ghostLength_ : o.length;
-                if (drag_ == Drag::resize && ! isResized)
-                    continue;
+                const auto start = drag_ == Drag::move ? o.start + ghostDeltaBeats_ : drag_ == Drag::trimStart ? ghostStart_ : o.start;
+                const auto len = drag_ == Drag::move ? o.length : ghostLength_;
 
                 const juce::Rectangle<float> b (beatToX (start), trackTop (trackIndex) + 5.0f, (float) (len * pixelsPerBeat_), (float) trackHeight_ - 13.0f);
                 auto* t = allTracks[trackIndex];
-                drawClip (g, *c, b, t != nullptr ? t->getColour() : theme::accent, true);
+                drawClip (g, *c, b, t != nullptr ? t->getColour() : theme::accent, true, drag_ == Drag::trimStart ? start - o.start : 0.0, len);
             }
 
             if (drag_ == Drag::move && (copyMod_ || lastEvent_.mods.isAltDown()))
@@ -522,6 +560,7 @@ void ArrangeView::paint (juce::Graphics& g)
                 g.drawText ("+COPY", juce::Rectangle<float> (lastEvent_.pos.x + 12.0f, lastEvent_.pos.y - 24.0f, 60.0f, 16.0f), juce::Justification::centredLeft);
             }
         }
+        paintTrimHandles (g);
     }
 
     // 오토메이션 보기: 리전 위에 곡선과 점 (눈금자·재생헤드보다는 아래)
