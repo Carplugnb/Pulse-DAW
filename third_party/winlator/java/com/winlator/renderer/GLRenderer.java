@@ -119,12 +119,23 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         xServerView.requestRender();
     }
 
+    /** 말풍선 도움말처럼 작은 창은 보이는 칸을 바꾸지 않는다. */
+    private static boolean isBigEnoughToFollow(Window window) {
+        return window.isRenderable() && window.getWidth() >= 80 && window.getHeight() >= 48;
+    }
+
     private void updateShownRegion() {
         int width = contentWidth, height = contentHeight;
         if (width > 0 && height > 0) {
+            // 플러그인 창은 늘 왼쪽 위에 있다: 떠 있으면 그 크기를 따른다 (플러그인이 제 화면을 줄여도 빈 자리가 남지 않게)
             for (Window window : xServer.windowManager.rootWindow.getChildren()) {
-                // 말풍선 도움말처럼 작은 창은 넘어가도 그대로 둔다
-                if (!window.isRenderable() || window.getWidth() < 80 || window.getHeight() < 48) continue;
+                if (isBigEnoughToFollow(window) && window.getX() == 0 && window.getY() == 0) {
+                    width = height = 0;
+                    break;
+                }
+            }
+            for (Window window : xServer.windowManager.rootWindow.getChildren()) {
+                if (!isBigEnoughToFollow(window)) continue;
                 width = Math.max(width, Math.min(xServer.screenInfo.width, window.getX() + window.getWidth()));
                 height = Math.max(height, Math.min(xServer.screenInfo.height, window.getY() + window.getHeight()));
             }
