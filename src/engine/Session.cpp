@@ -538,6 +538,28 @@ te::Clip* Session::selectedAnyClip() const
     return te::findClipForID (*edit_, selectedClipId_);
 }
 
+te::Clip* Session::clipToOpen() const
+{
+    auto* track = selectedTrack();
+    if (track == nullptr)
+        return nullptr;
+
+    const auto now = positionBeats();
+    te::Clip* best = nullptr;
+    auto bestDistance = 0.0;
+    for (auto* c : track->getClips())
+    {
+        const auto start = clipStartBeat (*c), end = start + clipLengthBeats (*c);
+        const auto distance = now < start ? start - now : juce::jmax (0.0, now - end);
+        if (best == nullptr || distance < bestDistance)
+        {
+            best = c;
+            bestDistance = distance;
+        }
+    }
+    return best;
+}
+
 void Session::select (te::AudioTrack* track, te::Clip* clip)
 {
     if (clip != nullptr)

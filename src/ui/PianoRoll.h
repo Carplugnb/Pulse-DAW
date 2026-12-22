@@ -111,7 +111,7 @@ public:
     static constexpr float keyWidth = 56.0f;
 
 private:
-    enum class Drag { none, done, ruler, audition, move, trimEnd, trimStart, brush, velocity, marquee, touchPending, touchPan };
+    enum class Drag { none, done, ruler, audition, move, trimEnd, trimStart, brush, velocity, marquee, touchPending, touchPan, openClip };
     enum class Edge { none, start, end };
 
     // PointerInput::Listener

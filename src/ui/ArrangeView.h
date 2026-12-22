@@ -97,6 +97,7 @@ public:
     /** 묶음 트랙의 접기 단추 (묶음 트랙이 아니면 숨어 있다). */
     IconButton& foldButton() { return fold_; }
     juce::TextButton& muteButton() { return mute_; }
+    juce::Label& nameLabel() { return name_; }
     juce::Slider& volumeSlider() { return volume_; }
     /** 트랙이 지워진 뒤에도 남아 있는 마지막 이름·색 (사라지는 헤더를 그릴 때). */
     juce::String lastName() const { return lastName_; }

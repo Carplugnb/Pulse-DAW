@@ -2463,6 +2463,76 @@ inline int runUiTest (const juce::File& outDir)
         im.finishAnimationForTesting();
         main->setSize (1280, 800);
         pump (100);
+
+        // 이 설정을 꺼 두면 전에는 매초 전환을 새로 시작해, 가만히 있어도 화면 전체를 1초에 12번 다시 배치했다
+        const auto layouts = [] { return perf::Log::get().stats["main.resized"].count; };
+        const auto before = layouts();
+        pump (2300);
+        check (layouts() - before <= 1, "an idle screen is not laid out again and again (" + juce::String (layouts() - before) + " in 2.3 s)");
+    }
+
+    // 클립을 고르지 않았으면: 편집창 빈 자리를 톡 누르면 고른 트랙의 클립이 열린다
+    {
+        main->showPanel (MainComponent::Panel::editor);
+        te::AudioTrack* withClips = nullptr;
+        for (auto* t : session.visibleTracks())
+            if (withClips == nullptr && ! t->getClips().isEmpty() && dynamic_cast<te::MidiClip*> (t->getClips().getFirst()) != nullptr)
+                withClips = t;
+        session.select (withClips, nullptr);
+        pump (400);
+        check (withClips != nullptr && session.selectedAnyClip() == nullptr, "a track can be chosen without a clip");
+        auto& r = main->pianoRoll();
+        tap (r.pointer(), { (float) r.getWidth() * 0.6f, (float) r.getHeight() * 0.6f }, K::touch);
+        pump (200);
+        auto* opened = session.selectedAnyClip();
+        check (opened != nullptr && opened->getTrack() == withClips, "tapping the empty editor opens a clip of the chosen track");
+        check (session.selectedTrack() == withClips, "opening a clip keeps the chosen track");
+    }
+
+    // 고른 채널의 M·S 가 바탕에 묻히지 않는다 · 짧은 트랙 이름은 잘리지 않는다
+    {
+        main->showPanel (MainComponent::Panel::mixer);
+        pump (400);
+        auto* chosen = session.selectedTrack();
+        juce::Colour onChosen, onOther;
+        for (int i = 0; i < main->mixer().numStrips(); ++i)
+            (main->mixer().strip (i)->track() == chosen ? onChosen : onOther) = main->mixer().strip (i)->muteButton().findColour (juce::TextButton::buttonColourId);
+        check (onChosen == theme::raisedHi && onOther == theme::raised, "M and S stay visible on the selected mixer channel");
+        if (auto* last = main->mixer().strip (main->mixer().numStrips() - 1); last != nullptr && last->track() != nullptr)
+        {
+            session.select (last->track(), nullptr); // 기다리지 않고 바로: 바탕만 먼저 바뀌면 단추가 잠깐 사라져 보인다
+            check (last->muteButton().findColour (juce::TextButton::buttonColourId) == theme::raisedHi, "M and S change together with the selected channel");
+            session.select (chosen, nullptr);
+        }
+        juce::StringArray cut;
+        for (int i = 0; i < main->arrange().numHeaders(); ++i)
+        {
+            auto& label = main->arrange().header (i)->nameLabel();
+            const auto text = label.getText();
+            const auto room = (float) label.getBorderSize().subtractedFrom (label.getLocalBounds()).getWidth();
+            if (text.length() <= 6 && juce::GlyphArrangement::getStringWidth (label.getFont(), text) * 0.85f > room)
+                cut.add (text);
+        }
+        check (cut.isEmpty(), "short track names fit in the track header (" + cut.joinIntoString (", ") + ")");
+    }
+
+    // 안 보이는 패널은 쉬고, 보이게 되면 지금 고른 트랙으로 맞춘다
+    {
+        main->showPanel (MainComponent::Panel::none);
+        const auto rebuilds = [] { return perf::Log::get().stats["plugins.rebuild"].count; };
+        const auto all = session.tracks();
+        auto* wasTrack = session.selectedTrack();
+        auto* wasClip = session.selectedAnyClip();
+        const auto before = rebuilds();
+        for (auto* t : all)
+            session.select (t, nullptr);
+        const auto hidden = rebuilds() - before;
+        main->showPanel (MainComponent::Panel::plugins);
+        pump (100);
+        check (hidden == 0 && (all.size() < 2 || rebuilds() > before),
+               "a hidden plug-ins panel does no work while tracks are selected, and catches up when shown");
+        session.select (wasTrack, wasClip);
+        pump (100);
     }
 
     // 기기 부하: CPU가 한계에 가까우면 미리 알리고 가장 무거운 트랙을 얼릴 수 있게

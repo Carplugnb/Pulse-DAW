@@ -209,7 +209,8 @@ void ArrangeView::noteSelection()
 void ArrangeView::layoutHeaders()
 {
     const auto compact = getWidth() < 640;
-    headerWidth_ = headersFolded_ ? 64 : (compact ? 132 : theme::density::pick (190, 168));
+    // 촘촘한 화면이라도 가로가 넉넉하면(11인치 태블릿부터) 이름이 잘리지 않게 조금 더 준다
+    headerWidth_ = headersFolded_ ? 64 : (compact ? 132 : theme::density::pick (190, getWidth() >= 1000 ? 184 : 168));
 
     for (int i = 0; i < headers_.size(); ++i)
     {

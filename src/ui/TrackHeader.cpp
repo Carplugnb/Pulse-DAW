@@ -23,6 +23,7 @@ TrackHeader::TrackHeader (Session& s, te::AudioTrack& t) : session_ (s), id_ (t.
     name_.setColour (juce::Label::textColourId, theme::text);
     name_.setInterceptsMouseClicks (false, false);
     name_.setMinimumHorizontalScale (0.7f);
+    name_.setBorderSize (juce::BorderSize<int> (1, 1, 1, 0)); // 좁은 칸이라 여백을 두지 않는다 ("Dexed" 가 "Dex…" 로 잘렸다)
     name_.getProperties().set ("singleLine", true); // "Scenario Song" 이 "Scena / rio S…" 로 갈리지 않게
     name_.onTextChange = [this]
     {

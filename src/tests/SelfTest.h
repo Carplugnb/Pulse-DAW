@@ -4749,6 +4749,27 @@ inline int runSelfTest()
                     check (inst->numLateBlocks() == 0, "offline render never waited too long ("
                                                        + juce::String (inst->numLateBlocks()) + " late blocks)");
 
+                    // 상태 다시 쓰기: 바뀐 것이 없으면 호스트에 묻지 않고, 손잡이를 바꾸면 새 상태를 받는다
+                    if (auto* gain = [&]() -> te::AutomatableParameter*
+                        {
+                            for (auto* p : ext->getAutomatableParameters())
+                                if (p->getParameterName() == "Gain")
+                                    return p;
+                            return nullptr;
+                        }())
+                    {
+                        const auto original = gain->getCurrentValue();
+                        juce::MemoryBlock a, b, c;
+                        gain->setParameter (0.7f, juce::sendNotificationSync);
+                        juce::ignoreUnused (test::renderToBuffer (session, sr, true)); // 바꾼 값이 플러그인에 닿게
+                        inst->getStateInformation (a);
+                        inst->getStateInformation (b);
+                        gain->setParameter (original, juce::sendNotificationSync);
+                        juce::ignoreUnused (test::renderToBuffer (session, sr, true));
+                        inst->getStateInformation (c);
+                        check (a.getSize() > 0 && a == b && ! (a == c), "a bridged plug-in's state is reused until something changes, then read again");
+                    }
+
                     // 저장하고 다시 열면 새 프로세스에서 상태가 돌아온다.
                     const auto trackName = t->getName();
                     check (session.save(), "save project with a bridged plug-in");
@@ -6273,6 +6294,51 @@ inline int runSelfTest()
     {
         Session again (folder, true);
         check (std::abs (again.bpm() - 133.0) < 0.01, "changes are saved on exit and the last project reopens");
+    }
+
+    //==========================================================================
+    // 자동 저장: 뒤에서 쓴다 · 다 쓴 파일에 고친 것이 들어 있다 · 못 쓰면 '저장 안 됨' 으로 돌아온다
+    {
+        const auto autoFolder = test::freshFolder ("autosave");
+        Session session (autoFolder, false);
+        session.newProject (false);
+        session.setBpm (111.0);
+        const auto file = session.currentFile();
+        session.autoSave();
+        check (session.isAutoSaving() && ! session.hasUnsavedChanges(), "autosave hands the writing to a background thread");
+        session.setBpm (112.0); // 쓰는 동안 고친 것은 이번 저장에 섞이지 않고, 아직 저장 안 된 것으로 남는다
+        session.finishAutoSave();
+        check (session.hasUnsavedChanges(), "an edit made while autosave is writing is still unsaved");
+        const auto info = Session::readProjectInfo (file);
+        check (! file.getSiblingFile (file.getFileName() + ".saving").exists() && std::abs (info.bpm - 111.0) < 0.01,
+               "the autosaved file has the project as it was when saving began (" + juce::String (info.bpm, 1) + " BPM)");
+        session.autoSave();
+        check (session.open (file) && std::abs (session.bpm() - 112.0) < 0.01, "opening a project waits for its autosave to finish");
+
+        session.setBpm (113.0);
+        autoFolder.deleteRecursively(); // 쓸 곳이 없어졌다 (저장 공간이 빠진 것처럼)
+        session.autoSave();
+        session.finishAutoSave();
+        check (session.hasUnsavedChanges(), "a failed autosave leaves the project marked as unsaved, so it is tried again");
+        autoFolder.createDirectory();
+        check (session.save() && ! session.hasUnsavedChanges(), "and it can be saved once the folder is back");
+    }
+
+    // 트랙 여러 개를 한꺼번에 만드는 일은 '고른 것이 바뀜' 을 한 번만 알린다 (패널마다 여러 번 새로 만들지 않게)
+    {
+        struct Counter : Session::Listener
+        {
+            void selectionChanged() override { ++selections; }
+            void editReplaced() override { ++replaced; }
+            int selections = 0, replaced = 0;
+        } counter;
+        const auto onceFolder = test::freshFolder ("notifyonce");
+        Session session (onceFolder, false);
+        session.addListener (&counter);
+        session.newProject (Session::ProjectTemplate::band);
+        check (counter.replaced == 1 && counter.selections == 1 && session.tracks().size() == 3 && session.selectedClip() != nullptr,
+               "making a project with several tracks notifies the screen once (" + juce::String (counter.selections) + ")");
+        session.removeListener (&counter);
     }
 
     //==========================================================================

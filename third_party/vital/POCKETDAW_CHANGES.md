@@ -51,3 +51,8 @@
   안드로이드는 앱 전체가 `-ffp-contract=fast-honor-pragmas`라 이 지시가 먹는다.
 - 확인: `tools/check_vital_neon.sh`가 SIMD 함수를 x86과 aarch64(qemu)로 돌려 비교한다 (데스크톱 CI에서도 돈다).
   별도 검증에서 시험 패치 렌더가 x86과 상관 0.99999 이상, 잔차 SNR 49.6~108 dB였다 (남은 차이는 libm 차이).
+
+## 만들기 속도 (2026-12)
+- `synthesis/framework/processor_router.{h,cpp}`·`processor.h`: 처리 순서를 정할 때 의존 관계를 이미 본 처리기 목록에서
+  하나씩 찾던 것을, 처리기마다 둔 방문 표시로 바꿨다. 순서와 결과는 그대로다 (예전 방식과 76,392번 호출을 비교해 다른 것이 없었고,
+  같은 곡을 렌더한 소리도 비트까지 같다).

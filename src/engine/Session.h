@@ -588,6 +588,8 @@ public:
     te::MidiClip* selectedClip() const;
     /** 선택한 클립 (MIDI·오디오 무엇이든). */
     te::Clip* selectedAnyClip() const;
+    /** 클립을 고르지 않았을 때 편집창이 열어 줄 클립: 고른 트랙에서 재생헤드가 놓인 것, 없으면 가장 가까운 것. */
+    te::Clip* clipToOpen() const;
     void select (te::AudioTrack*, te::Clip*);
 
     //==============================================================================

@@ -620,7 +620,10 @@ void PianoRoll::pointerDown (const PointerEvent& ev)
     }
 
     if (list() == nullptr)
-        return; // 열린 클립이 없으면 건반만 동작
+    {
+        drag_ = Drag::openClip; // 열린 클립이 없으면 건반만 동작. 빈 자리를 톡 누르면 고른 트랙의 클립을 연다
+        return;
+    }
 
     auto* hit = noteAt (ev.pos);
     const auto selectMode = selectMod_ || ev.mods.isShiftDown();
@@ -901,6 +904,12 @@ void PianoRoll::pointerUp (const PointerEvent& ev)
         case Drag::ruler:
             if (! moved_ && ! rulerGrabbedHead_)
                 session_.seek (clipStart() + juce::jmax (0.0, snap (xToBeat (ev.pos.x))));
+            break;
+
+        case Drag::openClip:
+            if (! moved_ && list() == nullptr)
+                if (auto* clip = session_.clipToOpen())
+                    session_.select (nullptr, clip);
             break;
 
         case Drag::touchPending:
@@ -1384,7 +1393,11 @@ void PianoRoll::paint (juce::Graphics& g)
     {
         g.setColour (theme::textDim);
         g.setFont (theme::font (15.0f));
-        g.drawFittedText (u8 ("트랙의 클립을 누르면 여기서 편집할 수 있어요.\n빈 곳을 두 번 누르면 새 클립이 생겨요."),
+        auto* track = session_.selectedTrack();
+        const auto hint = session_.clipToOpen() != nullptr
+                              ? u8 ("여기를 누르면 “") + track->getName() + u8 ("” 트랙의 클립이 열려요.")
+                              : u8 ("위쪽 트랙의 빈 곳을 두 번 누르면 새 클립이 생겨요.");
+        g.drawFittedText (hint,
                           getLocalBounds().withTrimmedLeft ((int) keyWidth).withTrimmedTop ((int) rulerHeight).reduced (20),
                           juce::Justification::centred, 3);
     }

@@ -224,6 +224,10 @@ void ChannelStrip::refresh()
     if (state != lastState_)
     {
         lastState_ = state;
+        // 고른 채널은 바탕이 단추 색(raised)과 같아져 M·S 가 안 보인다: 트랙 헤더처럼 한 단계 밝게
+        const auto chosen = t != nullptr && session_.selectedTrack() == t;
+        for (auto* b : { &mute_, &solo_ })
+            b->setColour (juce::TextButton::buttonColourId, chosen ? theme::raisedHi : theme::raised);
         repaint();
     }
 }
@@ -510,6 +514,17 @@ void MixerView::syncStrips()
         rebuild();
 }
 
+void MixerView::refreshStrips()
+{
+    if (! ui::isVisibleInTree (*this))
+        return;
+    for (auto* s : strips_)
+        s->refresh();
+    master_->refresh();
+    for (auto* b : buses_)
+        b->refresh();
+}
+
 void MixerView::timerCallback()
 {
     if (! ui::isVisibleInTree (*this))
@@ -520,13 +535,7 @@ void MixerView::timerCallback()
         return;
 
     if (++tick_ % 6 == 0)
-    {
-        for (auto* s : strips_)
-            s->refresh();
-        master_->refresh();
-        for (auto* b : buses_)
-            b->refresh();
-    }
+        refreshStrips();
 
     // 트랙 포인터를 한 번에 받아 넘긴다 (채널마다 ID 로 곡 전체를 뒤지지 않게)
     const auto tracks = session_.tracks();

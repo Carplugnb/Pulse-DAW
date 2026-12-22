@@ -75,6 +75,7 @@ public:
     juce::TextButton& masteringButton() { return mastering_; }
 
     te::AudioTrack* track() const;
+    juce::TextButton& muteButton() { return mute_; }
     /** 이 스트립의 음량·팬 파라미터 (마스터면 마스터의 것). */
     te::AutomatableParameter* volumeParam() const;
     te::AutomatableParameter* panParam() const;
@@ -158,10 +159,12 @@ private:
         busIds_.clear();
         syncStrips();
     }
-    void visibilityChanged() override { syncStrips(); }
+    void visibilityChanged() override { syncStrips(); refreshStrips(); }
     /** 트랙 · 버스가 바뀌었으면 채널을 다시 만든다 (보일 때만: 숨은 믹서는 보이게 될 때 만든다). */
     void syncStrips();
-    void selectionChanged() override { repaint(); for (auto* s : strips_) s->repaint(); }
+    void selectionChanged() override { refreshStrips(); }
+    /** 채널 값을 지금 맞춘다 (바뀐 채널만 다시 그린다). 숨어 있으면 보이게 될 때 맞춘다. */
+    void refreshStrips();
     void timerCallback() override;
     void rebuild();
 
