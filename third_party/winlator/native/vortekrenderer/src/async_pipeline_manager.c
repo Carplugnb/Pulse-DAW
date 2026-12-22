@@ -1,6 +1,7 @@
 #include "async_pipeline_manager.h"
 #include "vortek_serializer.h"
 #include "vulkan_helper.h"
+#include <unistd.h>
 
 typedef struct CreateGraphicsPipelinesRequest {
     VkContext* context;
@@ -52,6 +53,12 @@ static void markVkObjectAsBusy(AsyncPipelineManager* manager, VkObjectType type,
         busyObject->type = type;
         busyObject->device = device;
         SparseArray64_put(&manager->busyObjects, key, busyObject);
+    }
+    else if (busyObject->usedCount == 0) {
+        // Pulse: an old entry whose object is gone, and a new object at the same address
+        busyObject->type = type;
+        busyObject->device = device;
+        busyObject->destroyed = false;
     }
     busyObject->usedCount++;
     pthread_mutex_unlock(&manager->pendingPipelinesMutex);
@@ -245,6 +252,28 @@ bool AsyncPipelineManager_markVkObjectAsDestroyed(AsyncPipelineManager* manager,
     }
     pthread_mutex_unlock(&manager->pendingPipelinesMutex);
     return marked;
+}
+
+/** Pulse: before the device goes away. What was put off until its pipelines are made has to go first: it used to be destroyed
+    later, with a device that no longer existed, and took the app with it (closing a plug-in window soon after opening it). */
+void AsyncPipelineManager_releaseDevice(AsyncPipelineManager* manager, VkDevice device) {
+    for (bool waiting = true; waiting;) {
+        waiting = false;
+        pthread_mutex_lock(&manager->pendingPipelinesMutex);
+        for (int i = manager->busyObjects.size-1; i >= 0; i--) {
+            BusyObject* busyObject = manager->busyObjects.entries[i].value;
+            if (busyObject->device != device) continue;
+            if (busyObject->usedCount > 0) {
+                waiting = true;
+                continue;
+            }
+            if (busyObject->destroyed) destroyVkObject(busyObject->type, device, (void*)manager->busyObjects.entries[i].key);
+            free(busyObject);
+            SparseArray64_removeAt(&manager->busyObjects, i);
+        }
+        pthread_mutex_unlock(&manager->pendingPipelinesMutex);
+        if (waiting) usleep(1000);
+    }
 }
 
 void AsyncPipelineManager_destroy(AsyncPipelineManager* manager) {

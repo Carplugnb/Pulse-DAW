@@ -215,6 +215,7 @@ void vt_handle_vkDestroyDevice(VkContext* context) {
     VkDevice device = VkObject_fromId(deviceId);
 
     if (!device) return;
+    AsyncPipelineManager_releaseDevice(&context->asyncPipelineManager, device);
     releaseVkDevice(context, device);
     vulkanWrapper.vkDestroyDevice(device, NULL);
 }
