@@ -13,7 +13,7 @@ namespace pd::bridge::setup
 
     앱을 켜면 뒤에서 확인해, 없거나 낡았으면 받아서 깔고 (Wi-Fi 같은 요금 없는 연결에서만, 아니면 "지금 받기"를 기다린다)
     Windows 준비(wineboot)까지 해 둔다. 그래서 처음 Windows 플러그인을 고를 때 기다리지 않는다.
-    APK 에 넣지 않는 까닭: 묶음이 220 MB 넘게 커서 앱을 업데이트할 때마다 다시 받게 된다. */
+    APK 에 넣지 않는 까닭: 묶음이 약 300 MB 로 커서 앱을 업데이트할 때마다 다시 받게 된다. */
 enum class Stage { idle, checking, waitingForWifi, downloading, installing, preparing, ready, failed };
 
 struct Status

@@ -1008,6 +1008,7 @@ void DeviceScenario::build()
         session_.createClip (*t, 8.0, 4.0);
         auto& arrange = main_.arrange();
         const auto row = session_.visibleTracks().indexOf (t);
+        session_.seek (0.0); // 재생 중이면 화면이 재생 위치를 따라가서, 좁은 화면에서는 누를 자리가 밖으로 나갔다
         arrange.setScrollBeatsForTest (0.0);
         arrange.scrollToTrackForTest (row);
         arrange.finishMotionForTest();

@@ -613,6 +613,7 @@ bool MainComponent::perform (Action action)
         {
             // 피아노롤이 되돌리기와 함께 노트 선택도 정리한다.
             const auto ok = editor_.roll().perform (action);
+            snackbar_.withdraw (ui::u8 ("되돌리기"));
             tracks_.repaint();
             editor_.repaint(); // 컨트롤러 레인도
             return ok;

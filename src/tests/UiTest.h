@@ -2620,6 +2620,13 @@ inline int runUiTest (const juce::File& outDir)
                        "removing a plug-in offers undo in the notice and undo brings it back");
                 if (auto* back = session.effectsOf (*t).getLast())
                     session.removePlugin (*back);
+                pump (50);
+                const auto again = bar.isVisible() && bar.actionLabel() == juce::String::fromUTF8 ("되돌리기");
+                main->perform (Action::undo);
+                check (again && ! bar.isVisible() && session.effectsOf (*t).size() == before,
+                       "undoing with the toolbar takes the notice's undo button away (it would undo something else)");
+                if (auto* back = session.effectsOf (*t).getLast())
+                    session.removePlugin (*back);
                 main->snackbar().setVisible (false);
             }
     }

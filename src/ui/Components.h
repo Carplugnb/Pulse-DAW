@@ -528,22 +528,20 @@ public:
     }
 
     /** 자리 다시 잡기: 시트가 새로 열리거나 닫히면 그 위를 덮지 않게 (MainComponent가 부른다).
-        시트가 열리면 단순 알림은 치우고(시트 제목을 가리지 않게), 되돌리기 같은 단추가 있는 알림만 위로 옮긴다. */
+        시트가 열리면 단순 알림은 치우고(시트 제목을 가리지 않게), 되돌리기 같은 단추가 있는 알림만 위로 옮긴다.
+        휴대폰 가로처럼 낮으면 시트가 맨 위까지 차서 옮길 자리가 없다: 그때는 그것도 치운다. */
     void place (bool overlayJustChanged = false)
     {
         if (! isVisible())
             return;
-        if (overlayJustChanged && actionLabel_.isEmpty())
-        {
-            if (auto* p = getParentComponent())
-                for (auto* c : p->getChildren())
-                    if (c != this && c->isVisible() && c->getProperties()["pdOverlay"])
-                    {
-                        setVisible (false);
-                        stopTimer();
-                        return;
-                    }
-        }
+        if (auto* p = getParentComponent(); overlayJustChanged && p != nullptr && (actionLabel_.isEmpty() || p->getHeight() < 520))
+            for (auto* c : p->getChildren())
+                if (c != this && c->isVisible() && c->getProperties()["pdOverlay"])
+                {
+                    setVisible (false);
+                    stopTimer();
+                    return;
+                }
         if (auto* p = getParentComponent())
         {
             // 글자 + 동작 단추만큼만 (짧은 알림이 화면 가운데 넓은 띠로 뜨지 않게). 길면 두 줄로 560 까지
@@ -565,6 +563,15 @@ public:
         }
     }
     juce::String text() const { return text_; }
+
+    /** 이 단추가 달린 알림이면 거둔다. "되돌리기" 는 지금 상태에만 맞다: 이미 되돌렸는데 남아 있으면 엉뚱한 것을 또 되돌린다. */
+    void withdraw (const juce::String& actionLabel)
+    {
+        if (! isVisible() || actionLabel_ != actionLabel)
+            return;
+        setVisible (false);
+        stopTimer();
+    }
 
     void paint (juce::Graphics& g) override
     {
