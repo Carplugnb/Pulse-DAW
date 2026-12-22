@@ -101,6 +101,19 @@ public final class WinScreen
         display = -1;
     }
 
+    /** 플러그인이 여는 인터넷 주소를 기기의 브라우저로. 주소는 그대로 넘긴다 (다시 인코딩하면 인증 주소가 깨질 수 있다). */
+    public static boolean openLink (Context context, String address)
+    {
+        try
+        {
+            final android.content.Intent i = new android.content.Intent (android.content.Intent.ACTION_VIEW, android.net.Uri.parse (address));
+            i.addFlags (android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity (i);
+            return true;
+        }
+        catch (Exception e) { Log.w (TAG, "openLink", e); return false; }
+    }
+
     /** 지금 X 서버에 보이는(매핑된) 창 수. 시험용. */
     public static synchronized int mappedWindowCount()
     {
@@ -121,6 +134,7 @@ public final class WinScreen
         if (view == null)
         {
             view = new TouchView (context, xServer);
+            view.getRenderer().setCursorVisible (false); // 손가락으로 쓰는 화면에 화살표가 남아 있지 않게 (마우스를 쓰면 안드로이드가 제 화살표를 그린다)
             xServer.setRenderer (view.getRenderer());
         }
         return view;
@@ -284,9 +298,58 @@ public final class WinScreen
             return new int[] { x, y };
         }
 
+        /** 마우스(블루투스 · 덱스): 누른 단추 그대로. 손가락처럼 12dp 여유나 꾹 누름을 두면 손잡이를 조금씩 돌릴 수 없고, 멈춰 있으면 메뉴가 떴다. */
+        private int mouseButtons = 0;
+        private boolean mouse (MotionEvent e)
+        {
+            final int[] p = toX (e.getX(), e.getY());
+            server.injectPointerMove (p[0], p[1]);
+            final int now = e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL ? 0 : e.getButtonState();
+            final int[] masks = { MotionEvent.BUTTON_PRIMARY, MotionEvent.BUTTON_SECONDARY, MotionEvent.BUTTON_TERTIARY };
+            final Pointer.Button[] buttons = { Pointer.Button.BUTTON_LEFT, Pointer.Button.BUTTON_RIGHT, Pointer.Button.BUTTON_MIDDLE };
+            for (int i = 0; i < masks.length; ++i)
+            {
+                if ((now & masks[i]) != 0 && (mouseButtons & masks[i]) == 0) server.injectPointerButtonPress (buttons[i]);
+                if ((now & masks[i]) == 0 && (mouseButtons & masks[i]) != 0) server.injectPointerButtonRelease (buttons[i]);
+            }
+            mouseButtons = now;
+            return true;
+        }
+
+        @Override
+        public boolean onGenericMotionEvent (MotionEvent e)
+        {
+            if (! e.isFromSource (android.view.InputDevice.SOURCE_CLASS_POINTER))
+                return super.onGenericMotionEvent (e);
+            if (e.getActionMasked() == MotionEvent.ACTION_SCROLL)
+            {
+                final float v = e.getAxisValue (MotionEvent.AXIS_VSCROLL);
+                if (v != 0)
+                {
+                    final int[] p = toX (e.getX(), e.getY());
+                    server.injectPointerMove (p[0], p[1]);
+                    final Pointer.Button b = v > 0 ? Pointer.Button.BUTTON_SCROLL_UP : Pointer.Button.BUTTON_SCROLL_DOWN;
+                    server.injectPointerButtonPress (b);
+                    server.injectPointerButtonRelease (b);
+                }
+                return true;
+            }
+            return super.onGenericMotionEvent (e);
+        }
+
+        @Override
+        public boolean onHoverEvent (MotionEvent e)
+        {
+            if (e.getToolType (0) != MotionEvent.TOOL_TYPE_MOUSE)
+                return super.onHoverEvent (e);
+            return mouse (e); // 올려 두기 효과 · 도움말
+        }
+
         @Override
         public boolean onTouchEvent (MotionEvent e)
         {
+            if (e.getToolType (0) == MotionEvent.TOOL_TYPE_MOUSE)
+                return mouse (e);
             final float slop = 12 * getResources().getDisplayMetrics().density;
             switch (e.getActionMasked())
             {

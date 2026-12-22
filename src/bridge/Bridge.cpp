@@ -534,6 +534,54 @@ bool isPrefixReady (const Runtime& r)
       이름이 같은 진짜 글꼴이 깔려 있으면 Wine 은 그것을 쓴다.
     - 창 관리자 없음: 앱 X 서버에는 창 관리자가 없다. 그대로 두면 Wine 은 답을 기다리느라 창을 숨기거나 옮기지 못하고,
       대화 상자에 제목 줄 · 닫기 단추도 없었다. Managed=N 이면 Wine 이 스스로 그리고 움직인다. */
+//==============================================================================
+// 플러그인이 여는 인터넷 주소 (세럼의 인증 단추 등)
+
+namespace
+{
+    std::mutex linkLock;
+    juce::Array<juce::File> linkFiles; // 스크립트가 주소를 적는 곳들
+
+   #if JUCE_ANDROID
+    const char* const unixShell = "/system/bin/sh";
+   #else
+    const char* const unixShell = "/bin/sh";
+   #endif
+
+    juce::File linkScript (const Runtime& r) { return r.root.getChildFile ("open-url.sh"); }
+}
+
+juce::File writeLinkScript (const Runtime& r)
+{
+    const auto script = linkScript (r), list = r.root.getChildFile ("open-url.txt");
+    const auto text = juce::String ("#!") + unixShell + "\nprintf '%s\\n' \"$1\" >> '" + list.getFullPathName() + "'\n";
+    if (script.loadFileAsString() != text)
+        script.replaceWithText (text, false, false, "\n");
+    const std::lock_guard<std::mutex> lock (linkLock);
+    linkFiles.addIfNotAlreadyThere (list);
+    return script;
+}
+
+juce::StringArray takeOpenedLinks()
+{
+    juce::StringArray links;
+    const std::lock_guard<std::mutex> lock (linkLock);
+    for (const auto& f : linkFiles)
+    {
+        if (! f.existsAsFile())
+            continue;
+        // 화면이 닫혀 있을 때 적힌 옛 주소를 한참 뒤에 불쑥 열지 않는다
+        const auto fresh = juce::Time::getCurrentTime() - f.getLastModificationTime() < juce::RelativeTime::seconds (10.0);
+        const auto lines = juce::StringArray::fromLines (f.loadFileAsString());
+        f.deleteFile();
+        for (const auto& line : lines)
+            if (const auto link = line.trim(); fresh && link.length() < 4000
+                                               && (link.startsWithIgnoreCase ("https://") || link.startsWithIgnoreCase ("http://") || link.startsWithIgnoreCase ("mailto:")))
+                links.addIfNotAlreadyThere (link);
+    }
+    return links;
+}
+
 juce::String windowsSettings (const Runtime& r)
 {
     // Box64 (안드로이드) 이거나, 런타임이 X11 · Wayland 드라이버를 꺼 둔 경우 (화면 없이 도는 PC 시험 런타임)
@@ -553,6 +601,13 @@ juce::String windowsSettings (const Runtime& r)
         key ("X11 Driver");
         value ("Managed", "N");
     }
+
+    // 플러그인이 여는 인터넷 주소는 앱이 받아서 연다 (writeLinkScript). 안드로이드에는 Wine 이 찾는 xdg-open 이 없어서
+    // 세럼의 인증 단추를 눌러도 아무 일도 없었다
+    const auto opener = juce::String (unixShell) + " \\\"" + linkScript (r).getFullPathName() + "\\\"";
+    key ("WineBrowser");
+    value ("Browsers", opener);
+    value ("Mailers", opener);
 
     const auto fonts = r.root.getChildFile ("wine/share/wine/fonts");
     const auto pick = [&fonts] (const char* file, const char* family) { return juce::String (fonts.getChildFile (file).existsAsFile() ? family : "Tahoma"); };
@@ -582,6 +637,8 @@ juce::String windowsSettings (const Runtime& r)
 static void applyWindowsSettings (const Runtime& r, juce::String& log)
 {
     const auto settings = windowsSettings (r);
+    if (settings.isNotEmpty())
+        writeLinkScript (r); // 런타임을 새로 깔면 스크립트는 없다 (설정은 접두에 남아 있다)
     const auto applied = r.winePrefix().getChildFile (".pulse-settings.reg"), file = r.winePrefix().getChildFile ("drive_c/pulse-settings.reg");
     if (settings.isEmpty() || (applied.existsAsFile() && applied.loadFileAsString() == settings))
         return;

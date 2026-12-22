@@ -6420,6 +6420,25 @@ inline int runSelfTest()
         check (rich.contains ("\"Arial\"=\"Liberation Sans\"") && rich.contains ("\"Verdana\"=\"DejaVu Sans\"") && rich.contains ("\"Segoe UI Semibold\"=\"Selawik Semibold\"")
                    && rich.contains ("\"Courier New\"=\"Tahoma\""),
                "fonts that came with the runtime are used under their Windows names");
+        {
+            // 플러그인이 여는 인터넷 주소: Wine 이 부르는 스크립트 → 앱. 주소는 글자 하나 바뀌지 않고, 다른 것(파일 등)은 열지 않는다
+            const auto script = bridge::writeLinkScript (rt);
+            const auto address = juce::String ("https://example.com/license?m=a%2Bb+c%3D&n=1#x");
+            juce::ChildProcess sh;
+            const auto run = [&sh, &script] (const juce::String& what)
+            {
+                return sh.start (juce::StringArray { "/bin/sh", script.getFullPathName(), what }) && sh.waitForProcessToFinish (5000);
+            };
+            const auto ran = run (address) && run ("file:///etc/passwd") && run ("javascript:alert(1)");
+            const auto links = bridge::takeOpenedLinks();
+            check (ran && links == juce::StringArray (address) && bridge::takeOpenedLinks().isEmpty()
+                       && rich.contains ("[HKEY_CURRENT_USER\\Software\\Wine\\WineBrowser]") && rich.contains (script.getFullPathName()),
+                   "a web page a Windows plug-in opens (a licence button) reaches the app unchanged (" + links.joinIntoString (" | ") + ")");
+            run (address);
+            root.getChildFile ("open-url.txt").setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::seconds (60));
+            check (bridge::takeOpenedLinks().isEmpty() && ! root.getChildFile ("open-url.txt").exists(), "an old address is not opened later out of the blue");
+        }
+
         rt.hasScreen = false;
         check (bridge::windowsSettings (rt).contains ("\"Graphics\"=\"null\"") && ! bridge::windowsSettings (rt).contains ("Managed"), "a runtime without a screen keeps the null driver");
         rt.launcher = { "/usr/bin/wine" };

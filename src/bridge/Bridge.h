@@ -147,6 +147,10 @@ struct ScanResult
 };
 ScanResult scan (te::Engine&, const Runtime&, const juce::File& folderOrPlugin, int timeoutMsPerPlugin = 120000);
 
+/** 플러그인이 여는 인터넷 주소를 앱에 넘기는 작은 스크립트를 둔다 (Wine 의 winebrowser 가 부른다: windowsSettings). 돌려주는 값: 그 스크립트. */
+juce::File writeLinkScript (const Runtime&);
+/** 플러그인이 방금 열어 달라고 한 인터넷 주소 (http · https · mailto 만. 한 번 읽으면 비운다). */
+juce::StringArray takeOpenedLinks();
 /** 플러그인 화면(Direct3D 11 · Direct2D)을 그릴 DXVK 를 호스트 옆에 둔다 (Windows 프로그램은 자기 폴더의 dll 을 먼저 찾는다).
     묶음에는 dxvk/<판>/ 이 여럿 있다 (tools/make_wine_runtime.sh). 고르는 까닭은 GpuInfo::dxvk 에.
     돌려주는 값: 쓰는 판. 쓸 것이 없으면 빈 문자열 (Wine 기본 wined3d 로). */

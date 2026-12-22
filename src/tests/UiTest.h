@@ -1764,6 +1764,16 @@ inline int runUiTest (const juce::File& outDir)
         snapshot ("62-shared-file-import");
         main->showOverlay (nullptr);
         pump (200);
+        // Windows 플러그인 화면 위 띠의 "파일 넣기" (라이선스 파일) 도 같은 창을 연다
+        if (check (bridge::RemoteEditorView::onAddFile != nullptr, "a Windows plug-in's screen can take files in"))
+        {
+            bridge::RemoteEditorView::onAddFile();
+            pump (200);
+            sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+            check (sheet != nullptr && dynamic_cast<PluginImportPage*> (sheet->content()) != nullptr, "'add file' on a plug-in's screen opens the import sheet");
+            main->showOverlay (nullptr);
+            pump (200);
+        }
         shared.getParentDirectory().deleteRecursively();
     }
 

@@ -27,6 +27,9 @@ bool hasVulkan();
 /** 지금 보이는 X 창 수 (시험용). */
 int mappedWindows();
 
+/** 인터넷 주소를 기기의 브라우저로 연다. 열 앱이 없으면 false. */
+bool openLink (const juce::String& address);
+
 /** 그림이 거의 한 가지 색뿐인가 (플러그인이 아무것도 그리지 못했다). 마우스 포인터만 떠 있는 것도 빈 화면으로 본다. */
 bool mostlyOneColour (const std::uint32_t* pixels, int width, int height);
 

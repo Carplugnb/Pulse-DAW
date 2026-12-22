@@ -134,6 +134,17 @@ int mappedWindows()
     return clearException (env) ? 0 : n;
 }
 
+bool openLink (const juce::String& address)
+{
+    auto* env = juce::getEnv();
+    auto cls = env != nullptr ? screenClass (env) : nullptr;
+    if (cls == nullptr)
+        return false;
+    auto m = env->GetStaticMethodID (cls, "openLink", "(Landroid/content/Context;Ljava/lang/String;)Z");
+    const bool ok = m != nullptr && env->CallStaticBooleanMethod (cls, m, juce::getAppContext().get(), juce::javaString (address).get());
+    return ! clearException (env) && ok;
+}
+
 struct View::Impl
 {
     juce::AndroidViewComponent host;
@@ -297,6 +308,7 @@ bool start (juce::String& error)
 bool running() { return false; }
 bool hasVulkan() { return false; }
 int mappedWindows() { return 0; }
+bool openLink (const juce::String& address) { return juce::Process::openDocument (address, {}); }
 
 struct View::Impl
 {

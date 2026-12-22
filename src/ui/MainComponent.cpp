@@ -17,6 +17,7 @@
 #include "SystemInfo.h"
 #include "SettingsSheet.h"
 #include "PluginImport.h"
+#include "../bridge/RemoteEditor.h"
 #include "PcBridgePage.h"
 #include "MasteringPage.h"
 #include "AppSettings.h"
@@ -161,6 +162,7 @@ MainComponent::MainComponent (Session& s)
             gl_.detach();
     };
     plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
+    bridge::RemoteEditorView::onAddFile = [this] { showPluginImport(); }; // Windows 플러그인 화면의 "파일 넣기" (라이선스 등)
     // 손가락으로 길게 눌러 연 메뉴는 큰 세부 창으로 (팝업 메뉴는 손끝 떨림에 닫히거나 항목이 눌려 버린다)
     ui::MenuRoute::sheet = [this] (const juce::PopupMenu& m, const juce::String& title)
     {
@@ -514,6 +516,7 @@ MainComponent::MainComponent (Session& s)
 MainComponent::~MainComponent()
 {
     ui::MenuRoute::sheet = nullptr;
+    bridge::RemoteEditorView::onAddFile = nullptr;
     ui::MenuRoute::closeSheet = nullptr;
     TrackHeader::onShowTrackParams = nullptr;
     bridge::BridgeFormat::onLoaded = nullptr;

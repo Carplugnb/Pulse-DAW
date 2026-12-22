@@ -7,6 +7,7 @@
 
 namespace pd::bridge
 {
+juce::StringArray takeOpenedLinks(); // Bridge.h
 
 /** Wine 너머 플러그인의 자체 화면을 앱 안에 그림으로 보여 주고 손가락으로 만지게 한다.
 
@@ -18,7 +19,8 @@ namespace pd::bridge
       - 톡 = 클릭, 끌기 = 누른 채 움직이기 (손잡이 · 슬라이더)
       - 0.5초 꾹 = 오른쪽 클릭 (플러그인 메뉴)
       - 두 손가락 위아래 = 휠
-    글자는 "글자 넣기" 단추로 (플러그인 안의 글자 칸을 먼저 톡). 요청은 모두 따로 도는 스레드에서 차례로 보낸다. */
+    글자는 "글자 넣기" 단추로 (플러그인 안의 글자 칸을 먼저 톡), 라이선스 같은 파일은 "파일 넣기" 단추로 (Windows 의 다운로드 폴더로 간다).
+    플러그인이 여는 인터넷 주소는 기기의 브라우저로 연다. 요청은 모두 따로 도는 스레드에서 차례로 보낸다. */
 class RemoteEditorView : public juce::AudioProcessorEditor, private juce::Thread, private juce::Timer
 {
 public:
@@ -38,6 +40,11 @@ public:
         keys_.setWantsKeyboardFocus (false);
         keys_.onClick = [this] { askText(); };
         addChildComponent (keys_);
+        file_.setButtonText (juce::String::fromUTF8 ("파일 넣기"));
+        file_.setTooltip (juce::String::fromUTF8 ("받은 라이선스 파일 등을 플러그인이 찾는 Downloads 폴더에 넣어요"));
+        file_.setWantsKeyboardFocus (false);
+        file_.onClick = [] { if (onAddFile) onAddFile(); };
+        addChildComponent (file_);
         startThread();
         startTimerHz (30);
     }
@@ -49,6 +56,9 @@ public:
         notify();
         stopThread (4000);
     }
+
+    /** "파일 넣기" 를 눌렀을 때 (앱 화면이 파일 고르기를 연다). 없으면 단추도 없다. */
+    static inline std::function<void()> onAddFile;
 
     // 시험용
     bool isOpen() const { return opened_.load(); }
@@ -78,13 +88,14 @@ public:
         g.fillAll (juce::Colour (0xff101010));
         if (screen_ != nullptr)
         {
-            if (blank_.load())
+            const auto note = blank_.load() ? juce::String::fromUTF8 ("이 플러그인은 아직 화면을 그리지 못해요. 소리는 그대로 나요.\n"
+                                                                      "위의 '간단히' · '파라미터' 보기에서 조작할 수 있어요.")
+                                            : note_;
+            if (note.isNotEmpty())
             {
                 g.setColour (juce::Colours::white.withAlpha (0.85f));
                 g.setFont (juce::FontOptions (14.0f));
-                g.drawFittedText (juce::String::fromUTF8 ("이 플러그인은 아직 화면을 그리지 못해요. 소리는 그대로 나요.\n"
-                                                          "위의 '간단히' · '파라미터' 보기에서 조작할 수 있어요."),
-                                  getLocalBounds().removeFromTop (barHeight()).withTrimmedLeft (12).withTrimmedRight (104),
+                g.drawFittedText (note, getLocalBounds().removeFromTop (barHeight()).withTrimmedLeft (12).withTrimmedRight (200),
                                   juce::Justification::centredLeft, 2);
             }
             return;
@@ -116,10 +127,12 @@ public:
             auto r = getLocalBounds();
             auto bar = r.removeFromTop (barHeight());
             keys_.setBounds (bar.removeFromRight (96).withHeight (normalBar).reduced (3));
+            file_.setBounds (bar.removeFromRight (96).withHeight (normalBar).reduced (3));
             screen_->setBounds (r);
             return;
         }
         keys_.setBounds (getWidth() - 96, 6, 90, 30);
+        file_.setBounds (getWidth() - 192, 6, 90, 30);
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -198,6 +211,20 @@ private:
         if (repaintNeeded_.exchange (false))
             repaint();
         keys_.setVisible (opened_.load());
+        file_.setVisible (opened_.load() && onAddFile != nullptr);
+        if (++ticks_ % 10 == 0 && opened_.load())
+            openLinks();
+    }
+
+    /** 플러그인이 연 인터넷 주소 (세럼의 인증 단추 등) 를 기기의 브라우저로. */
+    void openLinks()
+    {
+        for (const auto& link : takeOpenedLinks())
+        {
+            note_ = winscreen::openLink (link) ? juce::String::fromUTF8 ("인터넷 창을 열었어요. 거기서 받은 라이선스 파일은 '파일 넣기' 로 넣어 주세요.")
+                                               : juce::String::fromUTF8 ("이 주소를 열 앱이 없어요: ") + link;
+            repaint();
+        }
     }
 
     void queue (Input in, bool coalesce = false)
@@ -408,6 +435,7 @@ private:
         }
         screen_->setContentSize (w, h);
         keys_.toFront (false);
+        file_.toFront (false);
         // 플러그인 크기로 한 번 알린 뒤 늘였다 줄였다 할 수 있게 (변환으로 줄이면 안드로이드 뷰가 따라 줄지 않는다)
         setSize (w, h + barHeight());
         nextScreenCheck_ = juce::Time::getMillisecondCounter() + 6000; // 큰 플러그인은 첫 그림까지 몇 초 걸린다
@@ -454,13 +482,14 @@ private:
     std::atomic<bool> opened_ { false }, sizeChanged_ { false }, repaintNeeded_ { false }, blank_ { false }, x11_ { false }, redrawWanted_ { false };
     std::unique_ptr<winscreen::View> screen_;
     juce::uint32 firstUniform_ = 0, nextScreenCheck_ = 0;
-    int screenChecks_ = 0;
+    int screenChecks_ = 0, ticks_ = 0;
+    juce::String note_; // 위 띠에 보이는 한 줄
     std::atomic<int> frames_ { 0 };
     std::atomic<juce::uint32> lastInput_ { 0 };
     juce::Point<int> pressAt_;
     juce::uint32 pressTime_ = 0;
     Press pressState_ = Press::none;
-    juce::TextButton keys_;
+    juce::TextButton keys_, file_;
 };
 
 } // namespace pd::bridge
