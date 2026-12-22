@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <stdbool.h>
 #include <jni.h>
 #include <sys/epoll.h>
@@ -106,7 +107,8 @@ static int waitForSocketRead(jint clientFd, jint shutdownFd) {
     pfds[1].fd = shutdownFd;
     pfds[1].events = POLLIN;
 
-    int res = poll(pfds, 2, -1);
+    int res;
+    do res = poll(pfds, 2, -1); while (res < 0 && errno == EINTR); // Pulse
     if (res < 0 || (pfds[1].revents & POLLIN)) return -1;
     return (pfds[0].revents & POLLIN) ? 1 : 0;
 }
@@ -231,6 +233,7 @@ static void* epollThread(void* param) {
 
     while (connector->running) {
         int numFds = epoll_wait(connector->epollFd, events, MAX_EVENTS, -1);
+        if (numFds < 0 && errno == EINTR) continue; // Pulse: a signal is not the end (it closed every plug-in screen)
         if (numFds < 0) break;
         for (int i = 0; i < numFds; i++) {
             if (events[i].data.ptr == &connector->serverFd) {

@@ -160,6 +160,8 @@ ResourceMemory* ResourceMemory_allocate(VkContext* context, VkDevice device, VkM
 
     if (result == VK_SUCCESS) context->totalAllocationSize += memoryInfo->allocationSize;
     resourceMemory->allocationSize = memoryInfo->allocationSize;
+    resourceMemory->device = device;
+    ArrayList_add(&context->resourceMemories, resourceMemory);
     return resourceMemory;
 
 error:
@@ -169,6 +171,7 @@ error:
 
 void ResourceMemory_free(VkContext* context, VkDevice device, ResourceMemory* resourceMemory) {
     if (!resourceMemory) return;
+    ArrayList_remove(&context->resourceMemories, resourceMemory);
 
     if (resourceMemory->buffer) {
         vulkanWrapper.vkDestroyBuffer(device, resourceMemory->buffer, NULL);

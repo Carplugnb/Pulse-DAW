@@ -70,8 +70,11 @@ public final class WinScreen
         }
         try
         {
-            VortekRendererComponent v = new VortekRendererComponent (xServer, UnixSocketConfig.createAbstract (VORTEK_SOCKET.substring (1)),
-                                                                     new VortekRendererComponent.Options());
+            VortekRendererComponent.Options options = new VortekRendererComponent.Options();
+            // 셰이더가 준비될 때까지 그리기를 건너뛰는 방식은 끈다: 게임은 다음 장면에서 메워지지만,
+            // 바뀔 때만 그리는 플러그인 화면은 첫 그림이 통째로 비어 버린다
+            options.asyncPipelineCreation = false;
+            VortekRendererComponent v = new VortekRendererComponent (xServer, UnixSocketConfig.createAbstract (VORTEK_SOCKET.substring (1)), options);
             v.start();
             vortek = v;
         }

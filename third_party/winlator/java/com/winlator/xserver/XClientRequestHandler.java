@@ -1,10 +1,13 @@
 package com.winlator.xserver;
 
+import android.util.Log;
+
 import com.winlator.xconnector.ConnectedClient;
 import com.winlator.xconnector.RequestHandler;
 import com.winlator.xconnector.XInputStream;
 import com.winlator.xconnector.XOutputStream;
 import com.winlator.xconnector.XStreamLock;
+import com.winlator.xserver.errors.BadImplementation;
 import com.winlator.xserver.errors.XRequestError;
 import com.winlator.xserver.extensions.Extension;
 import com.winlator.xserver.requests.AtomRequests;
@@ -426,7 +429,41 @@ public class XClientRequestHandler implements RequestHandler {
             client.skipRequest();
             e.sendError(client, opcode);
         }
+        catch (UnsupportedOperationException e) {
+            // Pulse: the exception used to end the thread that serves every window, and the client waited for ever
+            Log.w("PulseX", e.getMessage());
+            client.skipRequest();
+            answerUnsupported(client, opcode, outputStream);
+        }
 
         return true;
+    }
+
+    /** Pulse: a client that waits for a reply gets one ("nothing", "done"), or an error where that would make no sense. Requests without a reply are left out. */
+    private void answerUnsupported(XClient client, byte opcode, XOutputStream outputStream) throws IOException {
+        final int LIST_PROPERTIES = 21, GRAB_KEYBOARD = 31, GET_MOTION_EVENTS = 39, QUERY_KEYMAP = 44, GET_FONT_PATH = 52, LIST_INSTALLED_COLORMAPS = 83,
+                  QUERY_BEST_SIZE = 97, LIST_EXTENSIONS = 99, LIST_HOSTS = 110, SET_POINTER_MAPPING = 116, SET_MODIFIER_MAPPING = 118;
+        switch (opcode) {
+            case LIST_PROPERTIES: case GRAB_KEYBOARD: case GET_MOTION_EVENTS: case QUERY_KEYMAP: case GET_FONT_PATH: case LIST_INSTALLED_COLORMAPS:
+            case QUERY_BEST_SIZE: case LIST_EXTENSIONS: case LIST_HOSTS: case SET_POINTER_MAPPING: case SET_MODIFIER_MAPPING:
+                int moreWords = opcode == QUERY_KEYMAP ? 2 : 0;
+                try (XStreamLock lock = outputStream.lock()) {
+                    outputStream.writeByte(RESPONSE_CODE_SUCCESS);
+                    outputStream.writeByte((byte)0);
+                    outputStream.writeShort(client.getSequenceNumber());
+                    outputStream.writeInt(moreWords);
+                    outputStream.writePad(24 + moreWords * 4);
+                }
+                break;
+            // GetWindowAttributes, GetGeometry, QueryTree, InternAtom, GetAtomName, GetProperty, GetSelectionOwner, GrabPointer, QueryPointer,
+            // TranslateCoordinates, GetInputFocus, QueryFont, QueryTextExtents, ListFonts(WithInfo), GetImage, Alloc*Color*, QueryColors, LookupColor,
+            // QueryExtension, GetKeyboardMapping, GetKeyboardControl, GetPointerControl, GetScreenSaver, GetPointerMapping, GetModifierMapping
+            case 3: case 14: case 15: case 16: case 17: case 20: case 23: case 26: case 38: case 40: case 43: case 47: case 48: case 49: case 50: case 73:
+            case 84: case 85: case 86: case 87: case 91: case 92: case 98: case 101: case 103: case 106: case 108: case 117: case 119:
+                new BadImplementation().sendError(client, opcode);
+                break;
+            default:
+                break;
+        }
     }
 }

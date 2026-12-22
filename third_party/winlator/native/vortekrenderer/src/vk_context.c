@@ -84,6 +84,11 @@ static void* requestHandlerThread(void* param) {
         context->inputBufferSize = 0;
     }
 
+    // Pulse: nobody answers from here on. Without this the plug-in's side would wait for ever (and the whole plug-in with it)
+    RingBuffer_setStatus(context->serverRing, RING_STATUS_EXIT);
+    RingBuffer_setStatus(context->clientRing, RING_STATUS_EXIT);
+    for (int i = 0; i < RING_POOL_ARRAY_LEN; i++) RingBuffer_setStatus(context->ringPool[i].ring, RING_STATUS_EXIT);
+
     (*context->jmethods.jvm)->DetachCurrentThread(context->jmethods.jvm);
     mp_free(&context->memoryPool);
     return NULL;
@@ -136,6 +141,7 @@ VkContext* createVkContext(JNIEnv* env, jobject obj, int clientFd, jobject optio
     }
 
     pthread_mutex_init(&context->extraDataRequestsMutex, NULL);
+    pthread_mutex_init(&context->queueMutex, NULL);
     pthread_mutex_init(&context->asyncPipelineManager.pendingPipelinesMutex, NULL);
 
     mp_init(&context->memoryPool, MEMORY_POOL_MAX_SIZE);
@@ -150,6 +156,43 @@ VkContext* createVkContext(JNIEnv* env, jobject obj, int clientFd, jobject optio
     }
 
     return context;
+}
+
+/** Pulse: what a device still has when it goes away: its swapchains and memory (the big things). */
+void releaseVkDevice(VkContext* context, VkDevice device) {
+    for (int i = context->swapchains.size - 1; i >= 0; i--) {
+        XWindowSwapchain* swapchain = context->swapchains.elements[i];
+        if (swapchain->device != device) continue;
+        ArrayList_removeAt(&context->swapchains, i);
+        XWindowSwapchain_destroy(device, swapchain);
+    }
+
+    for (int i = context->textureDecoders.size - 1; i >= 0; i--) {
+        TextureDecoder* textureDecoder = context->textureDecoders.elements[i];
+        if (textureDecoder->device != device) continue;
+        ArrayList_removeAt(&context->textureDecoders, i);
+        TextureDecoder_destroy(textureDecoder);
+    }
+
+    for (int i = context->resourceMemories.size - 1; i >= 0; i--) {
+        ResourceMemory* resourceMemory = context->resourceMemories.elements[i];
+        if (resourceMemory->device == device) ResourceMemory_free(context, device, resourceMemory);
+    }
+    ArrayList_remove(&context->devices, device);
+}
+
+/** Pulse: the client is gone (a plug-in host that ended or was stopped). It rarely cleans up after itself then, and what it
+    had would stay in the app until the app ends: hundreds of MB of GPU memory each time. */
+static void releaseAllVkDevices(VkContext* context) {
+    while (context->devices.size > 0) {
+        VkDevice device = context->devices.elements[context->devices.size - 1];
+        vulkanWrapper.vkDeviceWaitIdle(device);
+        releaseVkDevice(context, device);
+    }
+    ArrayList_free(&context->devices, false);
+    ArrayList_free(&context->swapchains, false);
+    ArrayList_free(&context->textureDecoders, false);
+    ArrayList_free(&context->resourceMemories, false);
 }
 
 void destroyVkContext(JNIEnv* env, VkContext* context) {
@@ -167,6 +210,7 @@ void destroyVkContext(JNIEnv* env, VkContext* context) {
 
         ThreadPool_destroy(context->threadPool);
         context->threadPool = NULL;
+        releaseAllVkDevices(context);
 
         context->requestHandlerThread = 0;
         RingBuffer_free(context->serverRing);
@@ -184,11 +228,6 @@ void destroyVkContext(JNIEnv* env, VkContext* context) {
 
     context->graphicsQueueIndex = 0;
 
-    if (context->textureDecoder) {
-        TextureDecoder_destroy(context->textureDecoder);
-        context->textureDecoder = NULL;
-    }
-
     ArrayList_free(context->exposedDeviceExtensions, true);
     context->exposedDeviceExtensions = NULL;
 
@@ -197,6 +236,7 @@ void destroyVkContext(JNIEnv* env, VkContext* context) {
 
     ArrayList_free(&context->extraDataRequests, true);
     pthread_mutex_destroy(&context->extraDataRequestsMutex);
+    pthread_mutex_destroy(&context->queueMutex);
 
     AsyncPipelineManager_destroy(&context->asyncPipelineManager);
 

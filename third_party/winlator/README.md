@@ -35,6 +35,14 @@ Pulse 는 Windows 플러그인(Wine + Box64)의 자체 화면을 앱 안에 띄�
   (`src/bridge/GpuInfo.h`), Vortek 은 1.10.3 이 Direct3D 기능 수준 10_0 이상을 주는 데 찾는 것(`geometryStreams` 등)을 있다고 답한다
   (`vulkan_helper.c`. 장치를 만들 때는 드라이버에 있는 것만 켠다).
 - 드라이버가 거절한 것을 기기 로그에 남긴다 (`adb logcat -s PulseVortek`): 화면이 비어 있을 때 까닭을 알 수 있게 (`logDriver`, `LOG_IF_REFUSED`).
+- 프레임을 다 그린 뒤에 보여 준다 (`xwindow_swapchain.c`): 창 그림으로 베끼는 일이 끝나기를 기다렸다가(길어야 1초) 화면에 올리고,
+  기다릴 단계 · 이미지 배치 · 다른 GPU 문맥으로 넘기는 표시를 바로잡았다. 창 크기가 바뀐 사이의 프레임도 버리지 않고 맞춰 보여 준다.
+- Vulkan 이 정한 대로 (검증 레이어로 확인): 큐는 한 번에 한 스레드만 (`queueMutex`), 제출 전에 펜스를 되돌리고, 앱 쪽에 없는
+  배치(`PRESENT_SRC`)는 바꿔 넘기고(`shownLayout`), 빠진 배열은 0 으로 채운다(`FILL_ARRAY`: 정점 간격에 쓰레기 값이 갔다).
+- 기다리다 멈추는 일이 없게: 답할 수 없는 요청에도 꼭 답하고(`XClientRequestHandler.answerUnsupported`, `sendFd`), 서버 쪽 스레드가 끝나면
+  플러그인 쪽도 풀어 주고(`RING_STATUS_EXIT`), 신호로 끊긴 소켓 호출을 다시 부른다(EINTR). 장치를 잃어도 요청은 계속 받는다.
+- 플러그인이 끝나거나 죽으면 그 GPU 장치 · 메모리 · 스왑체인을 돌려준다 (`releaseVkDevice`, `releaseAllVkDevices`).
+- 쉬는 동안 덜 깨어난다: 2초쯤 요청이 없으면 고리 버퍼를 4 ms 마다 본다 (`events.h`).
 - Winlator 액티비티 · 설정 창 · androidx 대신 작은 대역 (`XServerDisplayActivity`, `contentdialog`, `androidx/...`).
 - 새 NDK 에서 빠진 헤더 포함 (`time.h`, `string.h`), 쓰지 않는 `wine_registry_editor.c` 는 뺐다.
 
