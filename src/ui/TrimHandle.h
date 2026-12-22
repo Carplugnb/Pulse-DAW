@@ -11,7 +11,7 @@ enum class End { start, end };
 inline juce::Point<float> sizeFor (juce::Rectangle<float> item, float largestWidth, float largestHeight)
 {
     const auto height = juce::jlimit (10.0f, largestHeight, item.getHeight() * 0.7f + 2.0f);
-    return { juce::jlimit (7.0f, largestWidth, juce::jmin (item.getWidth() * 0.2f, height * 0.38f)), height };
+    return { juce::jlimit (7.0f, largestWidth, juce::jmin (item.getWidth() * 0.2f, height * 0.3f + 4.0f)), height };
 }
 
 /** 손가락이나 마우스로 잡히는 범위: 작게 그려도 이보다 좁아지지 않는다. */
