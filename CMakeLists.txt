@@ -106,6 +106,7 @@ target_sources(PocketDAW PRIVATE
     src/bridge/Bridge.cpp
     src/bridge/RuntimeSetup.cpp
     src/bridge/WinScreen.cpp
+    src/bridge/GpuInfo.cpp
     src/ui/ArrangeView.cpp
     src/ui/ArrangePaint.cpp
     src/ui/ArrangePointer.cpp

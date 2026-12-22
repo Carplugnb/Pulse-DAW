@@ -310,6 +310,18 @@ void disableUnsupportedDeviceFeatures(VkPhysicalDevice physicalDevice, VkDeviceC
         vulkanWrapper.vkGetPhysicalDeviceFeatures2(physicalDevice, &features);
     }
 
+    // Pulse: the same for shaderDrawParameters (see checkDeviceFeatures)
+    VkPhysicalDeviceShaderDrawParametersFeatures* drawParametersFeatures = findNextVkStructure(createInfo->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES);
+    if (drawParametersFeatures && drawParametersFeatures->shaderDrawParameters) {
+        VkPhysicalDeviceShaderDrawParametersFeatures supported = {0};
+        supported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES;
+        VkPhysicalDeviceFeatures2 features = {0};
+        features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        features.pNext = &supported;
+        vulkanWrapper.vkGetPhysicalDeviceFeatures2(physicalDevice, &features);
+        if (!supported.shaderDrawParameters) drawParametersFeatures->shaderDrawParameters = VK_FALSE;
+    }
+
     VkPhysicalDeviceFeatures* enabledFeatures = (VkPhysicalDeviceFeatures*)createInfo->pEnabledFeatures;
     VkPhysicalDeviceFeatures2* features2 = NULL;
     if (!enabledFeatures) {
@@ -470,6 +482,19 @@ void checkDeviceFeatures(VkPhysicalDeviceFeatures* features, void* pNext) {
     features->fragmentStoresAndAtomics = VK_TRUE;
     features->multiDrawIndirect = VK_TRUE;
     features->tessellationShader = VK_TRUE;
+
+    // Pulse: without these DXVK 1.10.3 offers Direct3D feature level 9_3 at most (or no device at all), and Direct2D needs 10_0.
+    // Mali has no geometryStreams, SwiftShader no geometryShader. Plug-in screens do not use them;
+    // disableUnsupportedDeviceFeatures turns off what the driver lacks before the device is created.
+    features->geometryShader = VK_TRUE;
+    features->shaderStorageImageWriteWithoutFormat = VK_TRUE;
+    VkPhysicalDeviceTransformFeedbackFeaturesEXT* transformFeedbackFeatures = findNextVkStructure(pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT);
+    if (transformFeedbackFeatures) {
+        transformFeedbackFeatures->transformFeedback = VK_TRUE;
+        transformFeedbackFeatures->geometryStreams = VK_TRUE;
+    }
+    VkPhysicalDeviceShaderDrawParametersFeatures* drawParametersFeatures = findNextVkStructure(pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES);
+    if (drawParametersFeatures) drawParametersFeatures->shaderDrawParameters = VK_TRUE;
 
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT* mapMemoryPlacedFeatures = findNextVkStructure(pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
     if (mapMemoryPlacedFeatures) {

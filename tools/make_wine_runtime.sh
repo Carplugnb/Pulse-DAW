@@ -12,7 +12,8 @@
 #   wine/                x86_64 Wine (Kron4ek/Wine-Builds의 옮겨 쓸 수 있는 빌드)
 #   x86_64-libs/         Wine이 쓰는 x86_64 glibc와 기본 라이브러리 (우분투 패키지 + Box64의 x64lib)
 #   PocketDAWBridge.exe  플러그인을 띄우는 Windows용 브리지
-#   dxgi/d3d11/d3d10core.dll  DXVK (zlib): Direct3D 11 → Vulkan. 플러그인 화면(Direct2D · D3D)을 그린다
+#   dxvk/<판>/*.dll      DXVK (zlib): Direct3D 11 → Vulkan. 플러그인 화면(Direct2D · D3D)을 그린다. 앱이 GPU 에 맞는 판을
+#                        PocketDAWBridge.exe 옆으로 옮겨 놓는다
 #   vortek/              Vortek 클라이언트 ICD (LGPL-2.1, third_party/winlator/vortek-client): Wine 의 Vulkan 호출을
 #                        앱 안 Vortek 서버로 보내 기기 GPU 드라이버로 그린다 (Adreno · Mali · Xclipse 모두)
 #   wine/share/wine/fonts/  윈도우 기본 글꼴 대신 쓰는 글꼴 (Liberation · Selawik: OFL-1.1, DejaVu: Bitstream Vera)
@@ -29,8 +30,14 @@ pack="$work/pocketdaw-wine-runtime"
 mkdir -p "$pack/x86_64-libs" "$pack/aarch64-libs" "$pack/box64" "$work/debs"
 placeholder="/pocketdaw-runtime-root-placeholder_____________________________________________________________________________________________"
 
-echo "== Box64 (arm64 glibc) =="
-git clone --depth 1 https://github.com/ptitSeb/box64.git "$work/box64-src"
+# 앱이 스스로 받아 까는 묶음이라, 기기에서 시험한 판에 고정한다 (올릴 때는 여기를 바꾸고 기기 시험 시나리오 2 를 다시 돌린다)
+box64_commit="${BOX64_COMMIT:-909383569757d3fcac67df4b38ee9888f08ef5bf}"   # v0.4.5 뒤 (2026-12-21)
+wine_ver="${WINE_VERSION:-12.0-rc2}"
+
+echo "== Box64 (arm64 glibc): $box64_commit =="
+git init -q "$work/box64-src"
+git -C "$work/box64-src" fetch -q --depth 1 https://github.com/ptitSeb/box64.git "$box64_commit"
+git -C "$work/box64-src" checkout -q FETCH_HEAD
 cmake -S "$work/box64-src" -B "$work/box64-build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
     -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_ASM_COMPILER=aarch64-linux-gnu-gcc \
@@ -73,14 +80,11 @@ chmod 755 "$pack"/aarch64-libs/*
 [ "$termux_glibc" = 1 ] || echo "!! Termux glibc를 못 받아 보통 glibc를 넣었어요 (안드로이드에서 SIGSYS로 죽을 수 있어요)"
 patchelf --set-interpreter "$placeholder/aarch64-libs/ld-linux-aarch64.so.1" "$pack/box64/box64"
 
-# WINE_URL을 주지 않으면 Kron4ek/Wine-Builds 최신 배포의 amd64 "wow64" 빌드를 쓴다.
+# WINE_URL을 주지 않으면 Kron4ek/Wine-Builds 의 $wine_ver amd64 "wow64" 빌드를 쓴다.
 # 새 WoW64 빌드는 32비트 프로그램도 64비트 프로세스 안에서 돌린다 (lib/wine/i386-unix 가 없다).
 # 예전 방식 빌드는 접두를 만들 때(wineboot) 32비트 wine(i386-unix)을 띄우는데, Box64 는 32비트를 못 돌려
 # ("BOX32 ... i386-unix/wine is not an executable") 안드로이드에서 접두가 안 만들어졌다.
-if [ -z "${WINE_URL:-}" ]; then
-    WINE_URL="$(curl -fsSL https://api.github.com/repos/Kron4ek/Wine-Builds/releases/latest \
-        | python3 -c 'import json,sys; a=[x["browser_download_url"] for x in json.load(sys.stdin)["assets"]]; w=[u for u in a if u.endswith("-amd64-wow64.tar.xz") and "staging" not in u]; o=[u for u in a if u.endswith("-amd64.tar.xz") and "staging" not in u]; print((w or o)[0])')"
-fi
+WINE_URL="${WINE_URL:-https://github.com/Kron4ek/Wine-Builds/releases/download/$wine_ver/wine-$wine_ver-amd64-wow64.tar.xz}"
 echo "== Vulkan 로더 · Vortek 클라이언트 (arm64 glibc) =="
 # 헤더만 쓴다 (X11 · xcb · Vulkan 헤더는 아키텍처와 상관없다). 라이브러리는 런타임의 것을 쓴다.
 vkver="v1.3.296"
@@ -124,11 +128,18 @@ JSON
 cp "$here/third_party/winlator/LICENSE" "$pack/vortek/LICENSE-LGPL-2.1"
 
 echo "== DXVK =="
-dxvk_ver="2.4.1"   # Winlator 가 Vortek 과 함께 기본으로 쓰는 판
-curl -fsSL -o "$work/dxvk.tar.gz" "https://github.com/doitsujin/dxvk/releases/download/v$dxvk_ver/dxvk-$dxvk_ver.tar.gz"
-tar -xzf "$work/dxvk.tar.gz" -C "$work"
-for dll in dxgi d3d11 d3d10core; do cp "$work/dxvk-$dxvk_ver/x64/$dll.dll" "$pack/"; done
-cp "$work/dxvk-$dxvk_ver/LICENSE" "$pack/LICENSE-DXVK" 2>/dev/null || true
+# 두 판을 넣고 앱이 GPU 를 보고 고른다 (src/bridge/GpuInfo.h): 2.4.1 은 Vulkan 1.3 과 VK_EXT_robustness2 가 있어야 한다.
+# Mali 드라이버(미디어텍 · 구글 텐서 · 삼성 일부)에는 그 확장이 없어서 1.10.3 으로 그린다 (Winlator 도 이 두 판을 쓴다).
+dxvk_ver="2.4.1"
+dxvk_old="1.10.3"
+for v in "$dxvk_ver" "$dxvk_old"; do
+    curl -fsSL --retry 3 -o "$work/dxvk-$v.tar.gz" "https://github.com/doitsujin/dxvk/releases/download/v$v/dxvk-$v.tar.gz"
+    tar -xzf "$work/dxvk-$v.tar.gz" -C "$work"
+    mkdir -p "$pack/dxvk/$v"
+    for dll in dxgi d3d11 d3d10core; do cp "$work/dxvk-$v/x64/$dll.dll" "$pack/dxvk/$v/"; done
+done
+cp "$pack/dxvk/$dxvk_ver"/*.dll "$pack/"   # 예전 앱은 호스트 옆의 것을 그대로 쓴다
+curl -fsSL --retry 3 -o "$pack/LICENSE-DXVK" "https://raw.githubusercontent.com/doitsujin/dxvk/v$dxvk_ver/LICENSE"
 
 echo "== Wine: $WINE_URL =="
 curl -fsSL -o "$work/wine.tar.xz" "$WINE_URL"
@@ -223,6 +234,53 @@ cat > "$pack/runtime.json" <<'JSON'
   "patchRoot": ["box64/box64"]
 }
 JSON
+
+echo "== 고지 =="
+mkdir -p "$pack/licenses"
+mv "$pack"/LICENSE-* "$pack/licenses/"
+cp "$here/third_party/winlator/LICENSE" "$pack/licenses/LICENSE-LGPL-2.1"
+cp "$here/LICENSE" "$pack/licenses/LICENSE-Pulse-GPL-3.0"
+cp "$work/box64-src/LICENSE" "$pack/licenses/LICENSE-Box64"
+cp "$work/vk-loader/LICENSE.txt" "$pack/licenses/LICENSE-Vulkan-Loader"
+for p in "$work"/root/usr/share/doc/*/copyright; do
+    cp -L "$p" "$pack/licenses/ubuntu-$(basename "$(dirname "$p")").txt" 2>/dev/null || true
+done
+{
+    cat <<TXT
+Pulse Windows plug-in runtime
+=============================
+This pack lets the Pulse app (https://github.com/Carplugnb/Pulse-DAW) run Windows VST3 plug-ins on Android.
+It is built by tools/make_wine_runtime.sh in that repository, from unmodified upstream builds unless noted.
+Licence texts are in the licenses folder. While installing, the app itself changes two paths: the program loader of
+box64, and the folder in which wineserver and ntdll.so keep their socket (Android has no /tmp).
+
+Component (where)                              Licence                      Source
+PocketDAWBridge.exe                            GPL-3.0-or-later             https://github.com/Carplugnb/Pulse-DAW (bridge/)
+Wine $wine_ver (wine/)                         LGPL-2.1-or-later            https://gitlab.winehq.org/wine/wine/-/tree/wine-$wine_ver
+                                                                            built by https://github.com/Kron4ek/Wine-Builds
+                                                                            $WINE_URL
+Box64 (box64/)                                 MIT                          https://github.com/ptitSeb/box64/tree/$box64_commit
+DXVK $dxvk_ver, $dxvk_old (dxgi, d3d11, d3d10core)  zlib                    https://github.com/doitsujin/dxvk/tree/v$dxvk_ver
+                                                                            https://github.com/doitsujin/dxvk/tree/v$dxvk_old
+Vortek client (vortek/)                        LGPL-2.1                     https://github.com/Carplugnb/Pulse-DAW (third_party/winlator/vortek-client),
+                                                                            from https://github.com/brunodev85/winlator
+Vulkan loader $vkver (aarch64-libs)            Apache-2.0                   https://github.com/KhronosGroup/Vulkan-Loader/tree/$vkver
+glibc, gcc libraries for arm64 (aarch64-libs)  LGPL-2.1-or-later,           https://github.com/termux-pacman/glibc-packages
+                                               GPL-3.0 with GCC exception
+Liberation Sans/Serif/Mono (wine/share/wine/fonts)  OFL-1.1                 https://github.com/liberationfonts/liberation-fonts
+DejaVu Sans                                    Bitstream Vera               https://github.com/dejavu-fonts/dejavu-fonts
+Selawik                                        OFL-1.1                      https://github.com/microsoft/Selawik
+
+arm64 packages:
+TXT
+    (cd "$work/gpkg" && ls ./*.pkg.tar.* 2>/dev/null | sed 's|^\./|  |') || true
+    echo
+    echo "x86_64 libraries (x86_64-libs), Ubuntu packages; source: https://launchpad.net/ubuntu/+source/<source package>/<version>"
+    for d in "$work"/debs/*.deb; do
+        dpkg-deb -W --showformat='  ${Package} ${Version} (source: ${source:Package})\n' "$d"
+    done
+} > "$pack/NOTICE.txt"
+cat "$pack/NOTICE.txt"
 
 rm -f "$out"
 (cd "$work" && zip -qry -9 "$OLDPWD/$out" pocketdaw-wine-runtime)

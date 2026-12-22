@@ -137,7 +137,7 @@ class RuntimeCheck : private juce::Timer
 public:
     explicit RuntimeCheck (std::function<void (int)> done) : done_ (std::move (done))
     {
-        std::cout << "runtime-setup: " << bridge::setup::latestUrl() << std::endl;
+        std::cout << "runtime-setup: " << bridge::setup::latestUrls().joinIntoString (", ") << std::endl;
         bridge::setup::start (true);
         startTimer (300);
     }
@@ -244,6 +244,7 @@ public:
         folders::ensureAll();
         folders::migrateOnce();
         folders::renameLegacyFolders();
+        bridge::setup::finishPending(); // 받아 둔 새 Windows 런타임이 있으면 프로젝트를 열기 전에 갈아 끼운다
 
         session_ = std::make_unique<Session> (Session::defaultProjectsFolder(), true);
         window_ = std::make_unique<MainWindow> ("Pulse", *session_); // 보이는 이름 (내부 이름·데이터 폴더는 PocketDAW 그대로)

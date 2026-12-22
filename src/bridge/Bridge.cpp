@@ -1,6 +1,7 @@
 #include "Bridge.h"
 #include "RemoteEditor.h"
 #include "WinScreen.h"
+#include "GpuInfo.h"
 #include <mutex>
 #if ! JUCE_WINDOWS
  #include <unistd.h>
@@ -149,6 +150,16 @@ namespace
    #endif
 }
 
+    /** 이 기기에서 쓸 DXVK 의 판. 시험: wine-env.txt 의 PD_DXVK=1.10.3 */
+    juce::String wantedDxvk()
+    {
+        if (const auto dbg = wineDebugFolder(); dbg != juce::File())
+            for (const auto& line : juce::StringArray::fromLines (dbg.getChildFile ("wine-env.txt").loadFileAsString()))
+                if (line.startsWith ("PD_DXVK="))
+                    return line.fromFirstOccurrenceOf ("=", false, false).trim();
+        return gpuInfo().dxvk();
+    }
+
     juce::StringArray wineEnvironment (const Runtime& r)
     {
         auto env = r.env;
@@ -190,6 +201,9 @@ namespace
                 const auto shaderCache = r.root.getSiblingFile (r.root.getFileName() + "-cache").getChildFile ("dxvk");
                 shaderCache.createDirectory();
                 env.add ("DXVK_STATE_CACHE_PATH=" + shaderCache.getFullPathName());
+                // GPU 가 있으면 그 GPU 에 맞는 DXVK 로, 없으면 Wine 기본(wined3d)으로 그린다. dll 이 호스트 옆에 있어서
+                // 이름을 적어 주지 않으면 Vulkan 이 없어도 DXVK 가 불려 플러그인이 화면을 열 때 죽었다
+                const auto dxvk = winscreen::hasVulkan() ? placeDxvk (r, wantedDxvk()) : juce::String();
                 for (auto extra : r.screenEnv)
                 {
                     if (extra == "DXVK_STATE_CACHE=0")
@@ -198,9 +212,8 @@ namespace
                     auto* existing = std::find_if (env.begin(), env.end(), [&] (const juce::String& e) { return e.startsWith (key); });
                     if (key == "WINEDLLOVERRIDES=" && existing != env.end())
                     {
-                        if (! winscreen::hasVulkan())
-                            continue; // Vulkan 이 없으면 DXVK 도 못 쓴다: Wine 기본(wined3d)으로 둔다
-                        *existing << (existing->endsWithChar ('=') ? "" : ";") << extra.fromFirstOccurrenceOf ("=", false, false);
+                        *existing << (existing->endsWithChar ('=') ? "" : ";")
+                                  << (dxvk.isNotEmpty() ? extra.fromFirstOccurrenceOf ("=", false, false) : juce::String ("dxgi,d3d11,d3d10core=b"));
                     }
                     else if (existing != env.end())
                         *existing = extra;
@@ -601,16 +614,18 @@ static void applyWindowsSettings (const Runtime& r, juce::String& log)
     file.deleteFile();
 }
 
-#if JUCE_ANDROID
-/** 앞서 앱이 강제로 끝나면 (작업 관리자에서 밀기 · 업데이트 · 메모리 부족) Wine 프로세스들이 init 아래에 남는다.
+#if JUCE_ANDROID || JUCE_LINUX
+/** 이 폴더(런타임) 안의 프로그램으로 도는 우리 프로세스를 모두 끝낸다 (box64 · wineserver · Wine 이 띄운 것). keepChildren 이면 지금
+    앱이 직접 띄운 것은 둔다.
+
+    앞서 앱이 강제로 끝나면 (작업 관리자에서 밀기 · 업데이트 · 메모리 부족) Wine 프로세스들이 init 아래에 남는다.
     새 앱은 그 wineserver 에 붙는데, 거기 남은 브리지 · 플러그인이 멈춰 있으면 새 플러그인이 끝없이 뜨지 않았다
-    (기기 시험: 세럼 · 시험 신스 모두 8분 동안 응답 없음 → 남은 프로세스를 없애자 2초에 떴다).
-    이 앱 프로세스에서 Wine 을 처음 쓰기 전에 한 번, 우리 런타임으로 돌던 남은 프로세스를 끝낸다. */
-static int killLeftoverWineProcesses (const Runtime& r)
+    (기기 시험: 세럼 · 시험 신스 모두 8분 동안 응답 없음 → 남은 프로세스를 없애자 2초에 떴다). */
+static int killWineProcesses (const juce::File& folder, bool keepChildren)
 {
-    if (r.root == juce::File())
+    if (folder == juce::File())
         return 0;
-    const auto root = r.root.getFullPathName() + "/";
+    const auto root = folder.getFullPathName() + "/";
     const auto me = ::getpid();
     const auto uid = ::getuid();
     int killed = 0;
@@ -630,17 +645,71 @@ static int killLeftoverWineProcesses (const Runtime& r)
         // 우리 자식(이번에 띄운 것)은 건드리지 않는다
         const auto stat = d.getChildFile ("stat").loadFileAsString().fromLastOccurrenceOf (")", false, false).trim();
         const auto parent = juce::StringArray::fromTokens (stat, " ", {})[1].getIntValue();
-        if (parent == me)
+        if (keepChildren && parent == me)
             continue;
         if (::kill (pid, SIGKILL) == 0)
             ++killed;
     }
     return killed;
 }
+#else
+static int killWineProcesses (const juce::File&, bool) { return 0; }
 #endif
+
+namespace
+{
+    /** 런타임(폴더)마다 지금 쓰는 수. 플러그인 · 검사 · 설치 프로그램이 쓰는 동안은 갈아 끼우지 않는다. */
+    std::mutex runtimeLock;
+    std::map<juce::String, int> runtimeUsers;
+
+    struct RuntimeUse
+    {
+        explicit RuntimeUse (const juce::File& root) : key (root.getFullPathName())
+        {
+            const std::lock_guard<std::mutex> lock (runtimeLock);
+            ++runtimeUsers[key];
+        }
+        ~RuntimeUse()
+        {
+            const std::lock_guard<std::mutex> lock (runtimeLock);
+            if (--runtimeUsers[key] <= 0)
+                runtimeUsers.erase (key);
+        }
+        RuntimeUse (const RuntimeUse&) = delete;
+        RuntimeUse& operator= (const RuntimeUse&) = delete;
+
+        const juce::String key;
+    };
+}
+
+std::shared_ptr<void> holdRuntime (const Runtime& r) { return std::make_shared<RuntimeUse> (r.root); }
+
+/** 새 런타임으로 옮겨 온 접두에 남기는 표시: 다음 준비 때 새 Wine 에 맞게 고친다 (wineboot -u). */
+static const char* const updateMarker = ".pulse-wine-changed";
+bool prefixNeedsUpdate (const Runtime& r) { return isPrefixReady (r) && r.winePrefix().getChildFile (updateMarker).existsAsFile(); }
+
+juce::String placeDxvk (const Runtime& r, const juce::String& version)
+{
+    const auto folders = r.root.getChildFile ("dxvk");
+    if (version.isEmpty() || ! folders.isDirectory())
+        return version.isEmpty() ? juce::String() : juce::String ("2.4.1"); // 예전 묶음에는 2.4.1 만 호스트 옆에 있다
+    const auto from = folders.getChildFile (version), marker = r.root.getChildFile (".dxvk");
+    if (! from.isDirectory())
+        return {};
+    static std::mutex m;
+    const std::lock_guard<std::mutex> lock (m);
+    if (marker.loadFileAsString() == version)
+        return version;
+    for (const auto& dll : from.findChildFiles (juce::File::findFiles, false, "*.dll"))
+        if (! dll.copyFileTo (r.hostExecutable.getSiblingFile (dll.getFileName())))
+            return {};
+    marker.replaceWithText (version);
+    return version;
+}
 
 bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
 {
+    const RuntimeUse use (r.root);
     static std::mutex m; // 두 곳(검사 · 플러그인 띄우기)이 동시에 wineboot 를 돌리면 접두가 깨진다
     const std::lock_guard<std::mutex> lock (m);
    #if JUCE_ANDROID
@@ -648,7 +717,7 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
     if (! cleaned)
     {
         cleaned = true;
-        if (const auto n = killLeftoverWineProcesses (r); n > 0)
+        if (const auto n = killWineProcesses (r.root, true); n > 0)
         {
             log << "killed " << n << " leftover Wine processes from an earlier run\n";
             juce::Thread::sleep (300);
@@ -677,7 +746,10 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
         r.winePrefix().deleteRecursively();
         r.winePrefix().getChildFile ("tmp").createDirectory();
     }
-    if (isPrefixReady (r))
+    // 런타임을 새로 깔았으면 옛 접두를 새 Wine 에 맞게 고친다. 깔아 둔 플러그인과 설정은 그대로다
+    const auto changed = r.winePrefix().getChildFile (updateMarker);
+    const auto update = prefixNeedsUpdate (r);
+    if (isPrefixReady (r) && ! update)
     {
         applyWindowsSettings (r, log);
         return true;
@@ -685,7 +757,7 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
 
     r.winePrefix().createDirectory();
     BridgeChild child;
-    const auto cmd = niced (r.programCommand ({ "wineboot", "-i" }), r);
+    const auto cmd = niced (r.programCommand ({ "wineboot", update ? "-u" : "-i" }), r);
     if (! child.start (cmd, BridgeChild::wantStdOut | BridgeChild::wantStdErr))
     {
         log = "wineboot did not start";
@@ -744,6 +816,7 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
     // wineboot 가 끝나도 wineserver 가 레지스트리를 몇 초 뒤에 쓴다
     for (int i = 0; i < 100 && ! isPrefixReady (r); ++i)
         juce::Thread::sleep (200);
+    changed.deleteFile(); // 고치기가 덜 되었어도 Wine 이 뜰 때 스스로 다시 해 본다: 매번 기다리게 하지 않는다
     if (isPrefixReady (r))
         applyWindowsSettings (r, log);
     return isPrefixReady (r);
@@ -1120,13 +1193,31 @@ bool patchRootPlaceholder (const juce::File& file, const juce::File& root, juce:
     return true;
 }
 
-juce::String installRuntime (juce::InputStream& zipData, const juce::String& folderName, juce::String& error)
+/** 런타임 폴더 지우기. Wine 은 접두 안에 쓰기 금지 폴더를 만들기도 해서 (그러면 안의 파일을 못 지운다) 먼저 쓰기 권한을 돌려놓는다. */
+static void clearRuntimeFolder (const juce::File& dir)
+{
+    if (! dir.exists() && ! dir.isSymbolicLink())
+        return;
+   #if ! JUCE_WINDOWS
+    if (! dir.isSymbolicLink())
+        for (const auto& d : dir.findChildFiles (juce::File::findDirectories, true))
+            if (! d.isSymbolicLink())
+                ::chmod (d.getFullPathName().toRawUTF8(), 0700);
+    ::chmod (dir.getFullPathName().toRawUTF8(), 0700);
+   #endif
+    dir.deleteRecursively (false);
+}
+
+static juce::File runtimeTarget (const juce::String& folderName) { return runtimesFolder().getChildFile (juce::File::createLegalFileName (folderName)); }
+static juce::File readyFolder (const juce::File& target) { return target.getSiblingFile (target.getFileName() + ".ready"); }
+
+bool unpackRuntime (juce::InputStream& zipData, const juce::String& folderName, const juce::String& version, juce::String& error)
 {
     juce::ZipFile zip (zipData);
     if (zip.getNumEntries() == 0)
     {
         error = u8 ("zip 파일을 읽지 못했어요");
-        return {};
+        return false;
     }
 
     // runtime.json이 있는 위치 (묶음 맨 위 또는 폴더 하나 아래)
@@ -1144,16 +1235,16 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
     if (! found)
     {
         error = u8 ("묶음 안에 runtime.json이 없어요");
-        return {};
+        return false;
     }
 
-    const auto target = runtimesFolder().getChildFile (juce::File::createLegalFileName (folderName));
+    const auto target = runtimeTarget (folderName);
     const auto temp = target.getSiblingFile (target.getFileName() + ".installing");
     temp.deleteRecursively();
     if (! temp.createDirectory())
     {
         error = u8 ("런타임 폴더를 만들지 못했어요");
-        return {};
+        return false;
     }
 
     // 하나씩 푼다: 심볼릭 링크(wine/bin 의 링크 · .so 버전 링크)는 직접 만든다.
@@ -1176,7 +1267,7 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
             {
                 error = u8 ("링크를 만들지 못했어요: ") + name;
                 temp.deleteRecursively();
-                return {};
+                return false;
             }
             continue;
         }
@@ -1184,7 +1275,7 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
         {
             error = r.getErrorMessage();
             temp.deleteRecursively();
-            return {};
+            return false;
         }
        #if ! JUCE_WINDOWS
         // zip 에 적힌 유닉스 권한(실행 비트)을 그대로: lib/wine/x86_64-unix/wine 처럼 확장자 없는 실행 파일이
@@ -1220,57 +1311,108 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
             replaceBytesSameLength (f, "/tmp/.wine-%u", "./tmp/wine-%u");
    #endif
 
-    // 예전 설치를 지운다. Wine 은 접두 안에 쓰기 금지 폴더를 만들기도 해서(그러면 안의 파일을 못 지운다)
-    // 먼저 쓰기 권한을 돌려놓고, 그래도 남으면 옆으로 치워 둔다 (다음 설치 때 다시 지운다).
-    const auto clearOld = [] (const juce::File& dir)
-    {
-        if (! dir.exists() && ! dir.isSymbolicLink())
-            return;
-       #if ! JUCE_WINDOWS
-        if (! dir.isSymbolicLink())
-            for (const auto& d : dir.findChildFiles (juce::File::findDirectories, true))
-                if (! d.isSymbolicLink())
-                    ::chmod (d.getFullPathName().toRawUTF8(), 0700);
-        ::chmod (dir.getFullPathName().toRawUTF8(), 0700);
-       #endif
-        dir.deleteRecursively (false);
-    };
-    for (const auto& old : runtimesFolder().findChildFiles (juce::File::findDirectories, false, target.getFileName() + ".old-*"))
-        clearOld (old);
-    clearOld (target);
-    if (target.exists())
-        target.moveFileTo (target.getSiblingFile (target.getFileName() + ".old-" + juce::String (juce::Time::currentTimeMillis())));
-    if (! unpacked.moveFileTo (target))
-    {
-        error = u8 ("런타임을 옮기지 못했어요");
-        temp.deleteRecursively();
-        return {};
-    }
-    temp.deleteRecursively();
-
     // 묶음 안 실행 파일에 박아 둔 자리표시 경로(ELF 인터프리터·RPATH)를 실제 설치 경로로 바꾼다.
     // 같은 길이여야 해서 남는 자리는 '/'로 채운다 (경로에서 '//'는 '/'와 같다).
-    if (auto manifest = juce::JSON::parse (target.getChildFile ("runtime.json")); auto* list = manifest["patchRoot"].getArray())
-    {
+    if (auto manifest = juce::JSON::parse (unpacked.getChildFile ("runtime.json")); auto* list = manifest["patchRoot"].getArray())
         for (const auto& rel : *list)
-        {
-            juce::String patchError;
-            if (! patchRootPlaceholder (target.getChildFile (rel.toString()), target, patchError))
+            if (! patchRootPlaceholder (unpacked.getChildFile (rel.toString()), target, error))
             {
-                error = patchError;
-                return {};
+                temp.deleteRecursively();
+                return false;
             }
+    if (version.isNotEmpty())
+        unpacked.getChildFile (runtimeVersionFile).replaceWithText (version);
+
+    // 다 푼 것만 .ready 로: 중간에 앱이 꺼져도 반쪽짜리가 쓰이지 않는다
+    const auto ready = readyFolder (target);
+    clearRuntimeFolder (ready);
+    const auto moved = unpacked.moveFileTo (ready);
+    temp.deleteRecursively();
+    if (! moved)
+        error = u8 ("런타임을 옮기지 못했어요");
+    return moved;
+}
+
+juce::String readyRuntimeVersion (const juce::String& folderName)
+{
+    return readyFolder (runtimeTarget (folderName)).getChildFile (runtimeVersionFile).loadFileAsString().trim();
+}
+
+RuntimeSwap swapInRuntime (const juce::String& folderName, juce::String& error)
+{
+    const auto target = runtimeTarget (folderName), ready = readyFolder (target);
+    if (! ready.getChildFile ("runtime.json").existsAsFile())
+        return RuntimeSwap::nothing;
+
+    // 이 잠금을 잡고 있는 동안은 새 플러그인이 뜨지 못한다 (폴더 이름만 바꾸므로 잠깐이다)
+    const std::lock_guard<std::mutex> lock (runtimeLock);
+    if (runtimeUsers[target.getFullPathName()] > 0)
+        return RuntimeSwap::inUse;
+    // 놀고 있는 wineserver 도 끝낸다: 새 Wine 이 옛 wineserver 에 붙으면 판이 달라 뜨지 않는다
+    if (killWineProcesses (target, false) > 0)
+        juce::Thread::sleep (300);
+
+    const auto aside = target.getSiblingFile (target.getFileName() + ".old-" + juce::String (juce::Time::currentTimeMillis()));
+    const auto had = target.exists();
+    if (had && ! target.moveFileTo (aside))
+    {
+        error = u8 ("예전 런타임을 치우지 못했어요");
+        return RuntimeSwap::failed;
+    }
+    if (! ready.moveFileTo (target))
+    {
+        error = u8 ("런타임을 옮기지 못했어요");
+        if (had)
+            aside.moveFileTo (target);
+        return RuntimeSwap::failed;
+    }
+    // 깔아 둔 Windows 플러그인 · 프리셋 · 인증은 접두(가짜 C: 드라이브) 안에 있다: 새 런타임으로 그대로 옮긴다
+    for (const auto* keep : { "prefix", "home" })
+    {
+        const auto old = aside.getChildFile (keep), fresh = target.getChildFile (keep);
+        if (! old.isDirectory() || old.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
+            continue;
+        fresh.deleteRecursively (false);
+        if (! old.moveFileTo (fresh))
+        {
+            // 하나라도 못 옮기면 옛것으로 되돌린다 (플러그인을 잃지 않게)
+            error = u8 ("깔아 둔 Windows 플러그인을 옮기지 못해 예전 런타임을 그대로 둬요");
+            if (juce::String (keep) == "home" && ! aside.getChildFile ("prefix").exists())
+                target.getChildFile ("prefix").moveFileTo (aside.getChildFile ("prefix"));
+            target.moveFileTo (aside.getSiblingFile (aside.getFileName() + "-new"));
+            aside.moveFileTo (target);
+            return RuntimeSwap::failed;
         }
     }
+    if (target.getChildFile ("prefix/drive_c").isDirectory())
+        target.getChildFile ("prefix").getChildFile (updateMarker).create();
+    return RuntimeSwap::done;
+}
 
-    juce::String manifestError;
-    const auto r = loadRuntimeManifest (target.getChildFile ("runtime.json"), manifestError);
-    if (! r)
-    {
-        error = manifestError;
+void removeOldRuntimes()
+{
+    for (const auto& old : runtimesFolder().findChildFiles (juce::File::findDirectories, false, "*.old-*"))
+        clearRuntimeFolder (old);
+}
+
+juce::String installRuntime (juce::InputStream& zipData, const juce::String& folderName, juce::String& error)
+{
+    if (! unpackRuntime (zipData, folderName, {}, error))
         return {};
+    switch (swapInRuntime (folderName, error))
+    {
+        case RuntimeSwap::inUse:
+            error = u8 ("받아 뒀어요. 앱을 다시 켜면 깔려요 (지금은 Windows 플러그인이 열려 있어요)");
+            return {};
+        case RuntimeSwap::nothing:
+        case RuntimeSwap::failed:
+            return {};
+        case RuntimeSwap::done:
+            break;
     }
-    return r->id;
+    removeOldRuntimes();
+    const auto r = loadRuntimeManifest (runtimeTarget (folderName).getChildFile ("runtime.json"), error);
+    return r ? r->id : juce::String();
 }
 
 std::optional<Runtime> runtimeForArch (const juce::String& archKey)
@@ -1335,6 +1477,7 @@ static juce::Array<juce::PluginDescription> scanOne (const Runtime& r, const juc
 {
     const auto out = juce::File::getSpecialLocation (juce::File::tempDirectory)
                          .getNonexistentChildFile ("pocketdaw-scan", ".xml");
+    const RuntimeUse use (r.root);
     BridgeChild child;
     const auto dbg = wineDebugFolder();
     if (! child.start (niced (r.command ({ "--scan", r.toHostPath (plugin), "--out", r.toHostPath (out) }), r),
@@ -1511,6 +1654,7 @@ public:
     static std::unique_ptr<Process> launch (const Runtime& r, juce::String& error, int timeoutMs)
     {
         std::unique_ptr<Process> p (new Process());
+        p->use_ = std::make_shared<RuntimeUse> (r.root);
         if (! p->createSharedMemory())
         {
             error = u8 ("공유 메모리를 만들지 못했어요");
@@ -1745,6 +1889,7 @@ private:
         if (! reply.isValid() || ! (bool) reply["ok"] || ! p->helloReceived_.wait (20000))
             return {};
         p->child_ = host->child_;
+        p->use_ = host->use_;
         p->hostShmPath_ = r.toHostPath (p->shmFile_);
         p->poolKey_ = key;
         pool().sessions.push_back (p.get());
@@ -1869,6 +2014,7 @@ private:
         pending_.clear();
     }
 
+    std::shared_ptr<RuntimeUse> use_; // 이 플러그인이 떠 있는 동안은 런타임을 갈아 끼우지 않는다 (PC 브리지는 없다)
     std::shared_ptr<BridgeChild> child_ = std::make_shared<BridgeChild>();
     bool remote_ = false;
     juce::String poolKey_;   // 같은 Wine 프로세스를 나눠 쓰는 묶음 (비면 혼자)

@@ -10,7 +10,6 @@ namespace pd::bridge::setup
 namespace
 {
     const char* folderName = "wine";        // runtimesFolder()/wine (시나리오 · 손으로 깐 것과 같은 자리)
-    const char* versionFile = ".pd-version"; // 깔린 묶음의 판 (latest.json 의 version)
 
     juce::CriticalSection& lock() { static juce::CriticalSection l; return l; }
     Status& shared() { static Status s; return s; }
@@ -58,20 +57,24 @@ namespace
 
     std::optional<Latest> fetchLatest()
     {
-        const juce::URL url (latestUrl());
-        auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                                             .withConnectionTimeoutMs (15000).withNumRedirectsToFollow (3));
-        if (in == nullptr)
-            return {};
-        const auto json = juce::JSON::parse (in->readEntireStreamAsString());
-        Latest l;
-        l.version = json["version"].toString();
-        l.url = json["url"].toString();
-        l.sha256 = json["sha256"].toString().toLowerCase();
-        l.size = (juce::int64) json["size"];
-        if (l.version.isEmpty() || l.url.isEmpty())
-            return {};
-        return l;
+        // 앱 업데이트와 같다: GitHub 릴리스를 먼저 보고, 없으면 R2 주소
+        for (const auto& address : latestUrls())
+        {
+            int status = 0;
+            auto in = juce::URL (address).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                                                 .withConnectionTimeoutMs (15000).withNumRedirectsToFollow (8).withStatusCode (&status));
+            if (in == nullptr || (status != 0 && status != 200))
+                continue;
+            const auto json = juce::JSON::parse (in->readEntireStreamAsString());
+            Latest l;
+            l.version = json["version"].toString();
+            l.url = json["url"].toString();
+            l.sha256 = json["sha256"].toString().toLowerCase();
+            l.size = (juce::int64) json["size"];
+            if (l.version.isNotEmpty() && l.url.isNotEmpty())
+                return l;
+        }
+        return {};
     }
 
     juce::String megabytes (juce::int64 b) { return juce::String (juce::roundToInt ((double) b / (1024.0 * 1024.0))) + " MB"; }
@@ -104,36 +107,77 @@ namespace
             if (installed && have == latest->version)
                 return prepare (*installed);
 
+            // 못 받거나 못 깔면: 이미 깔린 것이 있으면 그것을 계속 쓰고 다음에 켤 때 다시 해 본다
+            const auto giveUp = [&] (Stage stage, const juce::String& why)
+            {
+                if (installed)
+                    prepare (*installed);
+                else
+                    set (stage, why);
+            };
+
+            if (readyRuntimeVersion (folderName) != latest->version && ! downloadAndUnpack (*latest, giveUp))
+                return;
+
+            // 열려 있는 Windows 플러그인의 발밑을 갈지 않는다: 다 닫히면, 아니면 다음에 앱을 켤 때 (finishPending)
+            juce::String error;
+            auto swap = swapInRuntime (folderName, error);
+            if (swap == RuntimeSwap::inUse && installed)
+                prepare (*installed);
+            while (swap == RuntimeSwap::inUse)
+            {
+                wait (1000);
+                if (threadShouldExit())
+                    return;
+                swap = swapInRuntime (folderName, error);
+            }
+            if (swap != RuntimeSwap::done)
+                return giveUp (Stage::failed, error.isNotEmpty() ? error : juce::String::fromUTF8 ("깔지 못했어요"));
+
+            removeOldRuntimes();
+            if (auto r = installedWine())
+                return prepare (*r);
+            set (Stage::failed, juce::String::fromUTF8 ("깔았지만 쓸 수 없어요"));
+        }
+
+        /** 묶음을 받아 옆 폴더에 푼다. 못 했으면 까닭을 알리고 false. */
+        bool downloadAndUnpack (const Latest& latest, const std::function<void (Stage, const juce::String&)>& giveUp)
+        {
+            const auto fail = [&] (const juce::String& why)
+            {
+                giveUp (Stage::failed, why);
+                return false;
+            };
             if (! userAsked && isMeteredNetwork())
             {
-                set (Stage::waitingForWifi, juce::String::fromUTF8 ("Wi-Fi 에 연결되면 받아요 (") + megabytes (latest->size) + ")");
-                return;
+                giveUp (Stage::waitingForWifi, juce::String::fromUTF8 ("Wi-Fi 에 연결되면 받아요 (") + megabytes (latest.size) + ")");
+                return false;
             }
+
+            // 풀 자리: 묶음은 푼 뒤 네 배쯤이고, 갈아 끼우는 동안 옛것과 새것이 함께 있다
+            const auto need = latest.size * 5 + (juce::int64) 200 * 1024 * 1024, room = runtimesFolder().getParentDirectory().getBytesFreeOnVolume();
+            if (latest.size > 0 && room > 0 && room < need)
+                return fail (juce::String::fromUTF8 ("저장 공간이 모자라요. ") + megabytes (need) + juce::String::fromUTF8 (" 가 있어야 하는데 ") + megabytes (room)
+                             + juce::String::fromUTF8 (" 남았어요"));
 
             // 받기 (앱 캐시에, 이어 받지는 않는다)
             const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pd-wine-runtime-download.zip");
+            const juce::ScopeGuard cleanUp { [&] { temp.deleteFile(); } };
             temp.deleteFile();
             {
-                set (Stage::downloading, {}, 0.0f, 0, latest->size);
-                auto in = juce::URL (latest->url).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                                                                         .withConnectionTimeoutMs (20000).withNumRedirectsToFollow (3));
+                set (Stage::downloading, {}, 0.0f, 0, latest.size);
+                auto in = juce::URL (latest.url).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                                                        .withConnectionTimeoutMs (20000).withNumRedirectsToFollow (8));
                 juce::FileOutputStream out (temp);
                 if (in == nullptr || ! out.openedOk())
-                {
-                    set (Stage::failed, juce::String::fromUTF8 ("받지 못했어요 (연결)"));
-                    return;
-                }
-                const auto total = latest->size > 0 ? latest->size : in->getTotalLength();
+                    return fail (juce::String::fromUTF8 ("받지 못했어요 (연결)"));
+                const auto total = latest.size > 0 ? latest.size : in->getTotalLength();
                 juce::HeapBlock<char> buffer (1 << 16);
                 juce::int64 done = 0, lastReport = 0;
                 for (;;)
                 {
                     if (threadShouldExit())
-                    {
-                        out.flush();
-                        temp.deleteFile();
-                        return;
-                    }
+                        return false;
                     const auto n = in->read (buffer, 1 << 16);
                     if (n <= 0)
                         break;
@@ -146,46 +190,22 @@ namespace
                     }
                 }
                 out.flush();
-                if (latest->size > 0 && done != latest->size)
-                {
-                    temp.deleteFile();
-                    set (Stage::failed, juce::String::fromUTF8 ("받다가 끊겼어요 (") + megabytes (done) + " / " + megabytes (latest->size) + ")");
-                    return;
-                }
+                if (latest.size > 0 && done != latest.size)
+                    return fail (juce::String::fromUTF8 ("받다가 끊겼어요 (") + megabytes (done) + " / " + megabytes (latest.size) + ")");
             }
 
             set (Stage::installing, juce::String::fromUTF8 ("확인하고 까는 중…"));
-            if (latest->sha256.isNotEmpty())
+            juce::FileInputStream zipIn (temp);
+            if (latest.sha256.isNotEmpty())
             {
                 juce::FileInputStream check (temp);
-                if (juce::SHA256 (check).toHexString().toLowerCase() != latest->sha256)
-                {
-                    temp.deleteFile();
-                    set (Stage::failed, juce::String::fromUTF8 ("받은 파일이 깨졌어요. 다시 받아 주세요"));
-                    return;
-                }
+                if (juce::SHA256 (check).toHexString().toLowerCase() != latest.sha256)
+                    return fail (juce::String::fromUTF8 ("받은 파일이 깨졌어요. 다시 받아 주세요"));
             }
-
             juce::String error;
-            {
-                juce::FileInputStream zipIn (temp);
-                if (installRuntime (zipIn, folderName, error).isEmpty())
-                {
-                    temp.deleteFile();
-                    set (Stage::failed, error.isNotEmpty() ? error : juce::String::fromUTF8 ("깔지 못했어요"));
-                    return;
-                }
-            }
-            temp.deleteFile();
-            installedFolder().getChildFile (versionFile).replaceWithText (latest->version);
-            {
-                const juce::ScopedLock sl (lock());
-                shared().version = latest->version;
-            }
-
-            if (auto r = installedWine())
-                return prepare (*r);
-            set (Stage::failed, juce::String::fromUTF8 ("깔았지만 쓸 수 없어요"));
+            if (! unpackRuntime (zipIn, folderName, latest.version, error))
+                return fail (error.isNotEmpty() ? error : juce::String::fromUTF8 ("깔지 못했어요"));
+            return true;
         }
 
         /** Windows 준비 (wineboot) 를 미리: 처음 플러그인을 고를 때 20초쯤 기다리지 않게. */
@@ -195,7 +215,7 @@ namespace
                 const juce::ScopedLock sl (lock());
                 shared().version = installedVersion();
             }
-            if (! isPrefixReady (r))
+            if (! isPrefixReady (r) || prefixNeedsUpdate (r))
             {
                 set (Stage::preparing, juce::String::fromUTF8 ("Windows 를 준비하는 중… (한 번만)"));
                 juce::String log;
@@ -259,6 +279,17 @@ void start (bool userAsked)
     w->startThread (juce::Thread::Priority::low);
 }
 
+void finishPending()
+{
+    juce::String error;
+    swapInRuntime (folderName, error);
+    if (error.isNotEmpty())
+        juce::Logger::writeToLog ("windows runtime: " + error);
+    // 갈아 끼우고 남은 옛 폴더 (지난번에 다 못 지운 것도)
+    if (runtimesFolder().getNumberOfChildFiles (juce::File::findDirectories, "*.old-*") > 0)
+        juce::Thread::launch ([] { removeOldRuntimes(); });
+}
+
 void startAtLaunch()
 {
    #if JUCE_ANDROID
@@ -289,16 +320,19 @@ void setAutoDownloadEnabled (bool on)
 
 juce::String installedVersion()
 {
-    const auto f = installedFolder().getChildFile (versionFile);
+    const auto f = installedFolder().getChildFile (runtimeVersionFile);
     if (f.existsAsFile())
         return f.loadFileAsString().trim();
     return installedWine() ? juce::String ("local") : juce::String();
 }
 
-juce::String latestUrl()
+juce::StringArray latestUrls()
 {
-    const auto base = juce::SystemStats::getEnvironmentVariable ("PD_RUNTIME_BASE", POCKETDAW_DOWNLOAD_BASE);
-    return base + "/runtimes/wine-box64/latest.json";
+    const juce::String path ("/runtimes/wine-box64/latest.json");
+    // 시험: 정한 곳만 본다
+    if (const auto base = juce::SystemStats::getEnvironmentVariable ("PD_RUNTIME_BASE", {}); base.isNotEmpty())
+        return { base + path };
+    return { "https://github.com/Carplugnb/Pulse-DAW/releases/download/windows-runtime/latest.json", POCKETDAW_DOWNLOAD_BASE + path };
 }
 
 bool isMeteredNetwork()

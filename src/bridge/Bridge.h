@@ -83,8 +83,22 @@ constexpr const char* rootPlaceholder =
 static_assert (std::char_traits<char>::length (rootPlaceholder) == 128);
 bool patchRootPlaceholder (const juce::File& file, const juce::File& root, juce::String& error);
 
-/** 런타임 묶음(.zip, 안에 runtime.json)을 runtimesFolder()에 푼다. 성공하면 그 런타임 id. */
+/** 런타임 묶음(.zip, 안에 runtime.json) 깔기는 두 단계다: 풀기(오래 걸린다. 그동안 플러그인을 써도 된다)와 갈아 끼우기(폴더 이름만 바꾼다). */
+constexpr const char* runtimeVersionFile = ".pd-version";
+/** runtimesFolder()/<이름>.ready 에 푼다 (아직 쓰이지 않는다). 뒤 스레드에서. version 은 폴더 안 .pd-version 에 적는다. */
+bool unpackRuntime (juce::InputStream& zipData, const juce::String& folderName, const juce::String& version, juce::String& error);
+/** 풀어 두고 아직 갈아 끼우지 않은 것의 판. 없으면 빈 문자열. */
+juce::String readyRuntimeVersion (const juce::String& folderName);
+enum class RuntimeSwap { done, nothing, inUse, failed };
+/** 풀어 둔 것으로 갈아 끼운다. 깔아 둔 Windows 플러그인 · 프리셋 · 인증(접두)은 그대로 옮겨 온다.
+    Windows 플러그인 · 검사 · 설치 프로그램이 돌고 있으면 아무것도 하지 않고 inUse. */
+RuntimeSwap swapInRuntime (const juce::String& folderName, juce::String& error);
+/** 갈아 끼우고 남은 옛 폴더를 지운다 (파일이 많아 오래 걸린다: 뒤 스레드에서). */
+void removeOldRuntimes();
+/** 풀고 바로 갈아 끼우기까지 (파일로 깔기 · 시험). 성공하면 그 런타임 id. 쓰는 중이면 빈 값과 까닭: 다음에 앱을 켤 때 갈아 끼운다. */
 juce::String installRuntime (juce::InputStream& zipData, const juce::String& folderName, juce::String& error);
+/** 들고 있는 동안 그 런타임을 갈아 끼우지 않게 한다. */
+std::shared_ptr<void> holdRuntime (const Runtime&);
 
 /** 이 기기에서 쓸 수 있는(또는 왜 못 쓰는지 알려 줄) 런타임들. */
 std::vector<Runtime> findRuntimes();
@@ -133,8 +147,14 @@ struct ScanResult
 };
 ScanResult scan (te::Engine&, const Runtime&, const juce::File& folderOrPlugin, int timeoutMsPerPlugin = 120000);
 
+/** 플러그인 화면(Direct3D 11 · Direct2D)을 그릴 DXVK 를 호스트 옆에 둔다 (Windows 프로그램은 자기 폴더의 dll 을 먼저 찾는다).
+    묶음에는 dxvk/<판>/ 이 여럿 있다 (tools/make_wine_runtime.sh). 고르는 까닭은 GpuInfo::dxvk 에.
+    돌려주는 값: 쓰는 판. 쓸 것이 없으면 빈 문자열 (Wine 기본 wined3d 로). */
+juce::String placeDxvk (const Runtime&, const juce::String& version);
 /** Wine 접두(가짜 C: 드라이브)가 만들어졌는지. 처음 한 번 wineboot 가 몇 분 걸린다 (Box64 위에서). */
 bool isPrefixReady (const Runtime&);
+/** 런타임을 새로 깔아서 옛 접두를 새 Wine 에 맞게 고쳐야 하나 (preparePrefix 가 한다). */
+bool prefixNeedsUpdate (const Runtime&);
 /** Wine 접두를 만든다 (wineboot -i). 이미 있으면 바로 true. 뒤 스레드에서만 부른다.
     한 번에 하나만 돌고, 다른 쪽이 만드는 중이면 끝날 때까지 기다린다. log 에 출력 끝부분. */
 bool preparePrefix (const Runtime&, juce::String& log, int timeoutMs = 10 * 60 * 1000);

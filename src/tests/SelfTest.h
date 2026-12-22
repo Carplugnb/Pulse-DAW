@@ -4,6 +4,7 @@
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 #include "../bridge/WinScreen.h"
+#include "../bridge/GpuInfo.h"
 
 #include "TestUtils.h"
 #include "../engine/Tuner.h"
@@ -3625,6 +3626,7 @@ inline int runSelfTest()
             if (check (inst != nullptr && builtInIdOf (*inst) == "dexed" && session.instrumentLabel (*t) == "Dexed",
                        "Dexed track is created with the built-in plug-in"))
             {
+                check (juce::Logger::getCurrentLogger() == nullptr, "Dexed does not take over the app's log");
                 const auto programs = session.programNames (*inst);
                 check (programs.size() == 32, "Dexed exposes its 32 cartridge programs (" + juce::String (programs.size()) + ")");
                 check (inst->getAutomatableParameters().size() > 100, "Dexed parameters are visible to the engine ("
@@ -4894,6 +4896,78 @@ inline int runSelfTest()
                         check (test::rms (test::renderToBuffer (session, sr, true)) > 0.01f, "runtime pack plug-in makes sound");
                         session.deleteTrack (*t);
                     }
+                }
+
+                // 런타임을 새 판으로 갈아도 깔아 둔 Windows 플러그인(접두)은 그대로여야 하고, 열려 있는 플러그인의 발밑을 갈면 안 된다
+                {
+                    const auto install = [&] (juce::String& why)
+                    {
+                        juce::MemoryInputStream zip (zipData.getData(), zipData.getDataSize(), false);
+                        return bridge::installRuntime (zip, "Update pack", why);
+                    };
+                    juce::String why;
+                    const auto pack = runtimes.getChildFile ("Update pack");
+                    const auto firstId = install (why);
+                    const auto mine = pack.getChildFile ("prefix/drive_c/Program Files/Common Files/VST3/Mine.vst3");
+                    mine.create();
+                    pack.getChildFile ("home").createDirectory();
+                    pack.getChildFile ("home/keep.txt").replaceWithText ("mine");
+                    pack.getChildFile ("left-over.txt").create();
+
+                    bridge::Runtime running;
+                    running.root = pack;
+                    auto open = bridge::holdRuntime (running); // 플러그인이 열려 있다
+                    const auto refused = install (why);
+                    check (firstId == "test-manifest" && refused.isEmpty() && why.isNotEmpty() && mine.exists() && pack.getChildFile ("left-over.txt").exists(),
+                           "a runtime update does not replace the files under an open Windows plug-in");
+
+                    open.reset(); // 닫았다 (또는 앱을 다시 켰다): 풀어 둔 것으로 갈아 끼운다
+                    why.clear();
+                    const auto swapped = bridge::swapInRuntime ("Update pack", why);
+                    bridge::removeOldRuntimes();
+                    const auto leftovers = runtimes.findChildFiles (juce::File::findDirectories, false, "Update pack.*").size();
+                    const auto binary = pack.getChildFile ("bin/fake-box64").loadFileAsString();
+                    check (swapped == bridge::RuntimeSwap::done && pack.getChildFile ("runtime.json").existsAsFile() && binary.contains (pack.getFullPathName() + "/")
+                               && ! pack.getChildFile ("left-over.txt").exists() && mine.exists()
+                               && pack.getChildFile ("home/keep.txt").loadFileAsString() == "mine" && leftovers == 0
+                               && bridge::swapInRuntime ("Update pack", why) == bridge::RuntimeSwap::nothing,
+                           "the update goes in once the plug-in is closed and keeps the installed plug-ins (" + juce::String ((int) swapped) + ", "
+                               + juce::String (leftovers) + " left, " + (mine.exists() ? "kept" : "lost") + ") " + why);
+                    pack.deleteRecursively();
+                }
+
+                // 플러그인 화면(Direct3D)을 그릴 DXVK: GPU 를 보고 고르고, 고른 판의 dll 을 호스트 옆에 둔다
+                {
+                    const auto gpu = [] (int minor, bool robust)
+                    {
+                        bridge::GpuInfo g;
+                        g.found = true;
+                        g.version = (std::uint32_t) ((1 << 22) | (minor << 12));
+                        g.robustness2 = robust;
+                        return g.dxvk();
+                    };
+                    check (gpu (3, true) == "2.4.1" && gpu (4, true) == "2.4.1" && gpu (3, false) == "1.10.3" && gpu (1, false) == "1.10.3"
+                               && gpu (1, true) == "1.10.3" && gpu (0, false).isEmpty() && bridge::GpuInfo().dxvk().isEmpty(),
+                           "the DXVK version follows the GPU driver (Mali has no VK_EXT_robustness2)");
+
+                    bridge::Runtime r;
+                    r.root = runtimes.getChildFile ("dxvk-test");
+                    r.hostExecutable = r.root.getChildFile ("Host.exe");
+                    r.root.createDirectory();
+                    const auto beside = r.root.getChildFile ("d3d11.dll");
+                    beside.replaceWithText ("as shipped");
+                    const auto oldPack = bridge::placeDxvk (r, "1.10.3") == "2.4.1" && beside.loadFileAsString() == "as shipped";
+                    for (const auto* v : { "2.4.1", "1.10.3" })
+                    {
+                        r.root.getChildFile ("dxvk").getChildFile (v).createDirectory();
+                        r.root.getChildFile ("dxvk").getChildFile (v).getChildFile ("d3d11.dll").replaceWithText (v);
+                    }
+                    const auto first = bridge::placeDxvk (r, "1.10.3"), one = beside.loadFileAsString();
+                    const auto second = bridge::placeDxvk (r, "2.4.1"), two = beside.loadFileAsString();
+                    check (oldPack && first == "1.10.3" && one == "1.10.3" && second == "2.4.1" && two == "2.4.1" && bridge::placeDxvk (r, {}).isEmpty()
+                               && bridge::placeDxvk (r, "9.9").isEmpty(),
+                           "the chosen DXVK is put next to the plug-in host");
+                    r.root.deleteRecursively();
                 }
 
                 // 시험용 런타임으로 찾은 플러그인은 목록에서 다시 뺀다 (목록은 기기에 저장되므로, 남겨 두면
