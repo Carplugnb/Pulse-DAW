@@ -158,6 +158,11 @@ void uiTestSpliceSearch (Session& session, MainComponent& main, test::Checker& c
     pump (80);
     check (starterCalled ("드럼 루프").isVisible() && ! starterCalled ("효과음").isVisible(), "on a phone the instruments that fit are shown");
     snapshot ("44h-splice-phone-start");
+    pane.setWebMode (true);
+    pump (50);
+    check (pane.web().getHeight() >= 100, "on a phone the Splice page has room too (" + juce::String (pane.web().getHeight()) + " px)");
+    snapshot ("44i-splice-phone-web");
+    pane.setWebMode (false);
     main.setSize (1280, 800);
     pump (80);
 

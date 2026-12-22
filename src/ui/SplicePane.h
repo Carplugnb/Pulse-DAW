@@ -49,7 +49,7 @@ public:
         hint_.setFont (theme::font (theme::type::caption));
         hint_.setColour (juce::Label::textColourId, theme::textDim);
         addChildComponent (hint_);
-        closeHint_.onClick = [this] { settings::setFlag ("spliceHintSeen", true); updateHint(); };
+        closeHint_.onClick = [this] { settings::setFlag ("spliceHintSeen", true); resized(); };
         addChildComponent (closeHint_);
 
         received_.setModel (this);
@@ -66,7 +66,7 @@ public:
             received_.repaint();
             search_.list().repaint();
         };
-        updateHint();
+        resized();
         applyMode();
         startTimer (300);
     }
@@ -231,7 +231,7 @@ public:
             g.drawFittedText (ui::u8 ("Splice 화면은 안드로이드 앱에서 열려요.\n이 기기에서는 브라우저로 받은 뒤 'Splice' 폴더에 넣으면 아래에 보여요."),
                               webArea_.reduced (theme::space::l).withTrimmedBottom (56), juce::Justification::centred, 4);
         }
-        if (! receivedFolded_ && ! isLow())
+        if (received_.isVisible())
         {
             g.setColour (theme::outlineVariant);
             g.fillRect (receivedHeader_.getBounds().withHeight (1).translated (0, -1));
@@ -250,8 +250,13 @@ public:
         auto r = getLocalBounds();
         // 낮은 화면(폰 가로)에서 찾을 때: 단추를 찾는 칸 옆에 두고 받은 샘플 줄은 접어 결과가 보이게 (받은 것은 '내 샘플' 에도 있다)
         const auto low = isLow();
+        // 웹 화면도 낮으면 받은 샘플 줄과 안내를 접는다 (폰에서는 웹 화면에 남는 높이가 없었다). 받으면 '넣기' 알림이 뜬다
+        const auto shortWeb = webMode_ && ! floating_ && getHeight() < 300;
         mode_.setVisible (! low);
-        receivedHeader_.setVisible (! low);
+        receivedHeader_.setVisible (! low && ! shortWeb);
+        const auto hint = webMode_ && ! shortWeb && ! settings::flag ("spliceHintSeen") && splice::available();
+        hint_.setVisible (hint);
+        closeHint_.setVisible (hint);
         if (low)
         {
             received_.setVisible (false);
@@ -280,7 +285,7 @@ public:
         mode_.setBounds (bar.removeFromRight (juce::jmin (84, bar.getWidth())));
         titleArea_ = bar.withTrimmedLeft (theme::space::s);
 
-        if (hint_.isVisible())
+        if (hint)
         {
             auto h = r.removeFromTop (28);
             closeHint_.setBounds (h.removeFromRight (28).reduced (4));
@@ -291,10 +296,9 @@ public:
         const auto rowH = theme::density::pick (48, 40);
         received_.setRowHeight (rowH);
         const auto rows = floating_ ? 2 : 3;
-        auto bottom = r.removeFromBottom (receivedFolded_ ? theme::density::pick (40, 32)
-                                                          : theme::density::pick (40, 32) + rowH * rows);
+        auto bottom = r.removeFromBottom (shortWeb ? 0 : receivedFolded_ ? theme::density::pick (40, 32) : theme::density::pick (40, 32) + rowH * rows);
         receivedHeader_.setBounds (bottom.removeFromTop (theme::density::pick (40, 32)));
-        received_.setVisible (! receivedFolded_);
+        received_.setVisible (! receivedFolded_ && ! shortWeb);
         received_.setBounds (bottom);
 
         webArea_ = r.reduced (0, 2);
@@ -419,7 +423,7 @@ private:
         search_.setVisible (! webMode_);
         account_.setVisible (! webMode_);
         mode_.setButtonText (webMode_ ? ui::u8 ("앱에서 찾기") : ui::u8 ("웹 화면"));
-        updateHint();
+        resized();
         repaint();
     }
 
@@ -447,14 +451,6 @@ private:
     bool webDragActive_ = false, awaitingDragFile_ = false;
     juce::String dragName_;
     void timerCallback() override { handleEvents(); }
-
-    void updateHint()
-    {
-        const auto show = webMode_ && ! settings::flag ("spliceHintSeen") && splice::available();
-        hint_.setVisible (show);
-        closeHint_.setVisible (show);
-        resized();
-    }
 
     Session& session_;
     SamplePreview& preview_;
