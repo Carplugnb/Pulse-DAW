@@ -6420,6 +6420,10 @@ inline int runSelfTest()
         check (rich.contains ("\"Arial\"=\"Liberation Sans\"") && rich.contains ("\"Verdana\"=\"DejaVu Sans\"") && rich.contains ("\"Segoe UI Semibold\"=\"Selawik Semibold\"")
                    && rich.contains ("\"Courier New\"=\"Tahoma\""),
                "fonts that came with the runtime are used under their Windows names");
+        root.getChildFile ("gl").createDirectory();
+        root.getChildFile ("gl/50_mesa.json").replaceWithText ("{}");
+        check (! rich.contains ("UseEGL") && bridge::hasOpenGL (rt) && bridge::windowsSettings (rt).contains ("X11 Driver]\r\n\"Managed\"=\"N\"\r\n\"UseEGL\"=\"Y\""),
+               "plug-ins that draw with OpenGL get it when the runtime has it");
         {
             // 플러그인이 여는 인터넷 주소: Wine 이 부르는 스크립트 → 앱. 주소는 글자 하나 바뀌지 않고, 다른 것(파일 등)은 열지 않는다
             const auto script = bridge::writeLinkScript (rt);

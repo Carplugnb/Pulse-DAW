@@ -18,6 +18,8 @@
 #                        앱 안 Vortek 서버로 보내 기기 GPU 드라이버로 그린다 (Adreno · Mali · Xclipse 모두)
 #   wine/share/wine/fonts/  윈도우 기본 글꼴 대신 쓰는 글꼴 (Liberation · Selawik: OFL-1.1, DejaVu: Bitstream Vera)
 #   aarch64-libs/libvulkan.so.1  Khronos Vulkan 로더 (Apache-2.0, arm64 glibc). Box64 가 Wine 의 libvulkan 을 여기로 잇는다
+#   gl/, aarch64-libs/libEGL.so.1  Mesa(llvmpipe, arm64 glibc) 와 그리로 잇는 libEGL (bridge/gl/pulse_egl.c):
+#                        OpenGL 로만 그리는 플러그인의 화면. CPU 로 그려서 GPU · 드라이버와 상관없이 된다
 # Box64의 ELF 인터프리터는 128자 자리표시 경로로 박아 두고, 앱이 설치할 때 실제 경로로 바꾼다
 # (runtime.json의 patchRoot). 안드로이드 Box64(bionic) 빌드는 리눅스 프로그램을 못 돌려서 glibc 빌드를 쓴다.
 # 플러그인 창: 앱 안 X 서버(WinScreen, Winlator)에 winex11 로 띄운다 (runtime.json "screen"). X 서버를 못 켜면 null 드라이버.
@@ -56,17 +58,17 @@ gpkg_pick() { # 패키지 이름 → "파일이름 sha256"
     [ -n "$d" ] || return 1
     awk '/%FILENAME%/{getline; f=$0} /%SHA256SUM%/{getline; h=$0} END{print f, h}' "$d/desc"
 }
+gpkg_get() { # 패키지 이름 → 받아서 $work/gpkg 에 푼다
+    local file sum
+    read -r file sum < <(gpkg_pick "$1") || return 1
+    curl -fsSL --retry 3 -o "$work/gpkg/$file" "$gpkg/$file" && echo "$sum  $work/gpkg/$file" | sha256sum -c - > /dev/null || return 1
+    tar -xJf "$work/gpkg/$file" -C "$work/gpkg" && echo "Termux $file"
+}
 termux_glibc=0
 mkdir -p "$work/gpkg-db" "$work/gpkg"
 if curl -fsSL --retry 3 -o "$work/gpkg.db" "$gpkg/gpkg.db" && tar -xzf "$work/gpkg.db" -C "$work/gpkg-db"; then
     termux_glibc=1
-    for pkg in glibc gcc-libs-glibc; do
-        read -r file sum < <(gpkg_pick "$pkg") || { termux_glibc=0; break; }
-        if ! curl -fsSL --retry 3 -o "$work/gpkg/$file" "$gpkg/$file" \
-           || ! echo "$sum  $work/gpkg/$file" | sha256sum -c - >/dev/null; then termux_glibc=0; break; fi
-        tar -xJf "$work/gpkg/$file" -C "$work/gpkg"
-        echo "Termux $file"
-    done
+    for pkg in glibc gcc-libs-glibc; do gpkg_get "$pkg" || { termux_glibc=0; break; }; done
 fi
 tglibc="$work/gpkg/data/data/com.termux/files/usr/glibc/lib"
 for lib in ld-linux-aarch64.so.1 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2 libutil.so.1 libgcc_s.so.1; do
@@ -79,6 +81,50 @@ done
 chmod 755 "$pack"/aarch64-libs/*
 [ "$termux_glibc" = 1 ] || echo "!! Termux glibc를 못 받아 보통 glibc를 넣었어요 (안드로이드에서 SIGSYS로 죽을 수 있어요)"
 patchelf --set-interpreter "$placeholder/aarch64-libs/ld-linux-aarch64.so.1" "$pack/box64/box64"
+
+echo "== OpenGL (Mesa llvmpipe, arm64 glibc) =="
+# Direct2D · Direct3D 는 DXVK 가 기기 GPU 로 그리지만, OpenGL 로만 그리는 플러그인(Vital · Arturia · Kilohearts 등)은 길이 없어 까맸다.
+# Mesa 가 CPU 로 그려 앱 안 X 서버에 보내게 한다 (까닭은 bridge/gl/pulse_egl.c). 앱이 접두에 "UseEGL" 을 켠다 (src/bridge/Bridge.cpp).
+# 기대는 라이브러리까지 gl/ 에 따로 둔다: aarch64-libs 에 섞으면 Box64 가 libX11 · libxcb 도 arm64 판으로 이어서 Wine 의 화면 전체가 달라진다.
+here="$(cd "$(dirname "$0")/.." && pwd)"
+gl_add() { # 라이브러리 이름 → gl/ 에, 기대는 것까지
+    local name="$1" need
+    if [ -e "$pack/gl/$name" ] || [ -e "$pack/aarch64-libs/$name" ]; then return 0; fi
+    if [ -e "$tglibc/$name" ]; then
+        aarch64-linux-gnu-strip --strip-unneeded -o "$pack/gl/$name" "$(readlink -f "$tglibc/$name")" || return 1
+    elif [ "$name" = libxml2.so.2 ]; then
+        aarch64-linux-gnu-gcc -O2 -fPIC -shared -w -o "$pack/gl/$name" "$here/bridge/gl/xml2_stub.c" \
+            -Wl,-soname,libxml2.so.2 -Wl,--version-script="$here/bridge/gl/xml2_stub.map" || return 1
+    else
+        echo "!! OpenGL 이 찾는 $name 가 없어요"; return 1
+    fi
+    for need in $(readelf -d "$pack/gl/$name" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do gl_add "$need" || return 1; done
+}
+make_gl() {
+    [ "$termux_glibc" = 1 ] || return 1
+    local pkg f
+    for pkg in mesa-glibc libllvm-glibc libglvnd-glibc libdrm-glibc libexpat-glibc zlib-glibc zstd-glibc libx11-glibc libxcb-glibc \
+               libxau-glibc libxdmcp-glibc libxshmfence-glibc libwayland-glibc libelf-glibc libbz2-glibc libffi-glibc libedit-glibc \
+               ncurses-glibc liblzma-glibc; do
+        gpkg_get "$pkg" || { echo "!! $pkg 를 못 받았어요"; return 1; }
+    done
+    (cd "$work/debs" && apt-get download libegl-dev || { sudo apt-get update -q && apt-get download libegl-dev; }) || return 1
+    mkdir -p "$work/egl" "$pack/gl" && dpkg-deb -x "$work"/debs/libegl-dev_*.deb "$work/egl" && rm -f "$work"/debs/libegl-dev_*.deb
+    gl_add libEGL_mesa.so.0 && gl_add libEGL.so.1 || return 1
+    # glvnd 의 libEGL 은 이름을 바꾼다: libEGL.so.1 이라는 이름은 아래 pulse_egl 의 것이다
+    mv "$pack/gl/libEGL.so.1" "$pack/gl/libEGL_glvnd.so.1" && patchelf --set-soname libEGL_glvnd.so.1 "$pack/gl/libEGL_glvnd.so.1" || return 1
+    for f in "$pack"/gl/*.so*; do patchelf --set-rpath '$ORIGIN' "$f" || return 1; done
+    printf '{ "file_format_version": "1.0.0", "ICD": { "library_path": "libEGL_mesa.so.0" } }\n' > "$pack/gl/50_mesa.json"
+    aarch64-linux-gnu-gcc -O2 -fPIC -shared -Wall -DEGL_NO_X11 -I"$work/egl/usr/include" -o "$pack/aarch64-libs/libEGL.so.1" "$here/bridge/gl/pulse_egl.c" \
+        -Wl,-soname,libEGL.so.1 -Wl,-rpath,'$ORIGIN/../gl' -Wl,--no-as-needed -L"$pack/gl" -l:libEGL_glvnd.so.1 -Wl,--allow-shlib-undefined -ldl || return 1
+    aarch64-linux-gnu-strip "$pack/aarch64-libs/libEGL.so.1"
+    chmod 755 "$pack"/gl/*.so* "$pack/aarch64-libs/libEGL.so.1"
+    du -sh "$pack/gl"
+}
+if ! make_gl; then
+    echo "::warning::OpenGL(Mesa) 를 못 넣었어요: OpenGL 로만 그리는 플러그인은 화면이 비어요"
+    rm -rf "$pack/gl" "$pack/aarch64-libs/libEGL.so.1"
+fi
 
 # WINE_URL을 주지 않으면 Kron4ek/Wine-Builds 의 $wine_ver amd64 "wow64" 빌드를 쓴다.
 # 새 WoW64 빌드는 32비트 프로그램도 64비트 프로세스 안에서 돌린다 (lib/wine/i386-unix 가 없다).
@@ -107,7 +153,6 @@ PKG_CONFIG_LIBDIR="$work/xpc" cmake -S "$work/vk-loader" -B "$work/vk-loader-bui
     -DBUILD_WSI_WAYLAND_SUPPORT=OFF -DUSE_GAS=OFF > /dev/null
 cmake --build "$work/vk-loader-build"
 aarch64-linux-gnu-strip -o "$pack/aarch64-libs/libvulkan.so.1" "$work/vk-loader-build/loader/libvulkan.so.1"
-here="$(cd "$(dirname "$0")/.." && pwd)"
 cmake -S "$here/third_party/winlator/vortek-client" -B "$work/vortek-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
     -DCMAKE_C_FLAGS="-I$work/vk-hdr/include -I$xinc" > /dev/null
@@ -226,6 +271,10 @@ cat > "$pack/runtime.json" <<'JSON'
       "VORTEK_SERVER_PATH": "@pulse.vortek",
       "DXVK_LOG_LEVEL": "none",
       "DXVK_STATE_CACHE": "1",
+      "__EGL_VENDOR_LIBRARY_FILENAMES": "{root}/gl/50_mesa.json",
+      "LIBGL_ALWAYS_SOFTWARE": "1",
+      "GALLIUM_DRIVER": "llvmpipe",
+      "LP_NUM_THREADS": "2",
       "WINEDLLOVERRIDES": "dxgi,d3d11,d3d10core=n,b"
     }
   },
@@ -245,6 +294,11 @@ cp "$work/vk-loader/LICENSE.txt" "$pack/licenses/LICENSE-Vulkan-Loader"
 for p in "$work"/root/usr/share/doc/*/copyright; do
     cp -L "$p" "$pack/licenses/ubuntu-$(basename "$(dirname "$p")").txt" 2>/dev/null || true
 done
+for d in "$work"/gpkg/data/data/com.termux/files/usr/glibc/share/doc/*-glibc; do
+    cat "$d"/copyright* "$d"/LICENSE* "$d"/COPYING* > "$pack/licenses/arm64-$(basename "$d").txt" 2>/dev/null || true
+done
+find "$pack/licenses" -name 'arm64-*' -empty -delete
+[ ! -d "$pack/gl" ] || cp "$here/tools/licenses/MIT-Mesa.txt" "$here/tools/licenses/Apache-2.0-LLVM.txt" "$pack/licenses/"
 {
     cat <<TXT
 Pulse Windows plug-in runtime
@@ -267,6 +321,11 @@ Vortek client (vortek/)                        LGPL-2.1                     http
 Vulkan loader $vkver (aarch64-libs)            Apache-2.0                   https://github.com/KhronosGroup/Vulkan-Loader/tree/$vkver
 glibc, gcc libraries for arm64 (aarch64-libs)  LGPL-2.1-or-later,           https://github.com/termux-pacman/glibc-packages
                                                GPL-3.0 with GCC exception
+Pulse EGL bridge (aarch64-libs/libEGL.so.1)    GPL-3.0-or-later             https://github.com/Carplugnb/Pulse-DAW (bridge/gl)
+Mesa (gl/)                                     MIT                          https://www.mesa3d.org, https://github.com/termux-pacman/glibc-packages
+LLVM (gl/)                                     Apache-2.0 with LLVM exception  https://llvm.org, https://github.com/termux-pacman/glibc-packages
+libglvnd, libdrm, X.Org and other small        MIT, BSD, zlib, 0BSD,        https://github.com/termux-pacman/glibc-packages
+libraries next to them (gl/)                   LGPL-3.0-or-later (libelf)
 Liberation Sans/Serif/Mono (wine/share/wine/fonts)  OFL-1.1                 https://github.com/liberationfonts/liberation-fonts
 DejaVu Sans                                    Bitstream Vera               https://github.com/dejavu-fonts/dejavu-fonts
 Selawik                                        OFL-1.1                      https://github.com/microsoft/Selawik

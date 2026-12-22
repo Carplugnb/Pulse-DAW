@@ -129,6 +129,11 @@ namespace
     {
         return img.isValid() ? img.getClippedImage (img.getBounds().withHeight (juce::jmax (1, juce::roundToInt ((float) img.getHeight() * share)))) : img;
     }
+
+    juce::Image bottomPart (const juce::Image& img, float share)
+    {
+        return img.isValid() ? img.getClippedImage (img.getBounds().removeFromBottom (juce::jmax (1, juce::roundToInt ((float) img.getHeight() * share)))) : img;
+    }
 }
 
 void DeviceScenario::watchHealth (const juce::String& phase)
@@ -597,6 +602,11 @@ void DeviceScenario::buildWine()
             {
                 const auto n = colourCount (topPart (screenImage (true), 0.5f));
                 check (n > 60, "the part drawn with the GPU shows without a touch (" + juce::String (n) + " colours)");
+                if (const auto r = wineRuntime(); r && bridge::hasOpenGL (*r))
+                {
+                    const auto gl = colourCount (bottomPart (screenImage(), 0.15f)); // 시험 신스 맨 아래 칸 (tests/plugin/GlPanel.cpp)
+                    check (gl > 60, "the part drawn with OpenGL shows too (" + juce::String (gl) + " colours)");
+                }
             }
         }
         check (view != nullptr && (view->framesReceived() > 0 || view->usesScreen()),

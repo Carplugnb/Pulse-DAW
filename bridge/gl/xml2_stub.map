@@ -1,0 +1,2 @@
+LIBXML2_2.4.30 { global: xmlNewProp; xmlFreeNs; xmlDocDumpFormatMemoryEnc; xmlNewNs; xmlCopyNamespace; xmlDocSetRootElement; xmlFree; xmlFreeDoc; xmlStrdup; xmlAddChild; xmlNewDoc; xmlFreeNode; xmlUnlinkNode; xmlDocGetRootElement; xmlSetGenericErrorFunc; local: *; };
+LIBXML2_2.6.0 { global: xmlReadMemory; } LIBXML2_2.4.30;

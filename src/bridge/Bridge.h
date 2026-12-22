@@ -162,6 +162,8 @@ bool prefixNeedsUpdate (const Runtime&);
 /** Wine 접두를 만든다 (wineboot -i). 이미 있으면 바로 true. 뒤 스레드에서만 부른다.
     한 번에 하나만 돌고, 다른 쪽이 만드는 중이면 끝날 때까지 기다린다. log 에 출력 끝부분. */
 bool preparePrefix (const Runtime&, juce::String& log, int timeoutMs = 10 * 60 * 1000);
+/** 묶음에 OpenGL (Mesa, gl/) 이 들어 있는가: OpenGL 로만 그리는 플러그인의 화면도 나온다. */
+bool hasOpenGL (const Runtime&);
 /** preparePrefix 가 접두에 넣는 Wine 설정 (.reg 글: 그래픽 드라이버 · 글꼴 이름 잇기 · 창 관리자 없음). 넣을 것이 없으면 비어 있다. */
 juce::String windowsSettings (const Runtime&);
 

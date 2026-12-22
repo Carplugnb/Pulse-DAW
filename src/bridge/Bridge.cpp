@@ -582,6 +582,8 @@ juce::StringArray takeOpenedLinks()
     return links;
 }
 
+bool hasOpenGL (const Runtime& r) { return r.root.getChildFile ("gl/50_mesa.json").existsAsFile(); }
+
 juce::String windowsSettings (const Runtime& r)
 {
     // Box64 (안드로이드) 이거나, 런타임이 X11 · Wayland 드라이버를 꺼 둔 경우 (화면 없이 도는 PC 시험 런타임)
@@ -600,6 +602,9 @@ juce::String windowsSettings (const Runtime& r)
     {
         key ("X11 Driver");
         value ("Managed", "N");
+        // OpenGL 로 그리는 플러그인: 앱 안 X 서버에는 GLX 가 없다. 묶음에 Mesa 가 있으면 EGL 길로 (bridge/gl/pulse_egl.c)
+        if (hasOpenGL (r))
+            value ("UseEGL", "Y");
     }
 
     // 플러그인이 여는 인터넷 주소는 앱이 받아서 연다 (writeLinkScript). 안드로이드에는 Wine 이 찾는 xdg-open 이 없어서

@@ -10,8 +10,9 @@
 #if JUCE_WINDOWS
  #include <juce_gui_extra/juce_gui_extra.h>
  #include "GpuPanel.h"
+ #include "GlPanel.h"
 
-/** Windows 편집 화면: 위는 Direct2D 창에 바로 그리는 칸 (기기 GPU 길), 아래는 JUCE 기본 화면 (GpuPanel.cpp). */
+/** Windows 편집 화면: 위는 Direct2D 창에 바로 그리는 칸 (기기 GPU 길, GpuPanel.cpp), 가운데는 JUCE 기본 화면, 아래는 OpenGL 칸 (GlPanel.cpp). */
 class TestSynthEditor final : public juce::AudioProcessorEditor
 {
 public:
@@ -20,19 +21,22 @@ public:
         addAndMakeVisible (gpu);
         gpu.setHWND (pdCreateGpuPanel());
         addAndMakeVisible (generic);
-        setSize (generic.getWidth(), gpuHeight + generic.getHeight());
+        addAndMakeVisible (gl);
+        gl.setHWND (pdCreateGlPanel());
+        setSize (generic.getWidth(), gpuHeight + generic.getHeight() + glHeight);
     }
 
     void resized() override
     {
         auto r = getLocalBounds();
         gpu.setBounds (r.removeFromTop (gpuHeight));
+        gl.setBounds (r.removeFromBottom (glHeight));
         generic.setBounds (r);
     }
 
 private:
-    static constexpr int gpuHeight = 160;
-    juce::HWNDComponent gpu;
+    static constexpr int gpuHeight = 160, glHeight = 70;
+    juce::HWNDComponent gpu, gl;
     juce::GenericAudioProcessorEditor generic;
 };
 #endif
