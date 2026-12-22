@@ -521,8 +521,15 @@ void ArrangeView::syncRegionProxies()
 void ArrangeView::trackAdded()
 {
     rebuildHeaders();
-    scrollY_ = 1.0e9; // 새 트랙이 보이게 맨 아래로
+    scrollToEnd (headers_.size() - 1); // 새 트랙이 보이게
+}
+
+void ArrangeView::scrollToEnd (int lastRow)
+{
+    scrollY_ = 1.0e9;
     clampView();
+    // 낮은 화면(휴대폰)에서는 맨 아래 + 자리가 새 줄을 밀어냈다 (트랙을 넣어도 안 보였다): 새 줄이 먼저다
+    scrollY_ = juce::jmin (scrollY_, juce::jmax (0.0, lastRow * trackHeight_));
     layoutHeaders();
     repaint();
 }
@@ -555,10 +562,7 @@ void ArrangeView::addTrackSoon (const juce::String& name, std::function<void()> 
         return; // 이미 하나 추가하는 중 (연타 방지)
 
     pendingAdd_ = name.isNotEmpty() ? name : u8 ("트랙");
-    scrollY_ = 1.0e9; // 새 줄이 생길 자리(맨 아래)가 보이게
-    clampView();
-    layoutHeaders();
-    repaint();
+    scrollToEnd (headers_.size()); // 새 줄이 생길 자리가 보이게
 
     juce::Timer::callAfterDelay (40, [safe = juce::Component::SafePointer<ArrangeView> (this), add = std::move (add)]
     {

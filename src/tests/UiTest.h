@@ -4988,6 +4988,25 @@ inline int runUiTest (const juce::File& outDir)
         }
         pump (200);
         check (! arr.isAddingTrack() && session.tracks().size() == before + 1, "the track is added right after (double taps add one)");
+
+        // 휴대폰 가로로 에디터를 열어 두면 트랙 자리가 한두 줄뿐이다: 새 트랙이 맨 아래 + 자리에 밀려나지 않고 보여야 한다
+        const auto was = main->getBounds();
+        main->setSize (914, 411);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (200);
+        arr.addTrackSoon ("Keys", [&session] { session.addInstrumentTrack (InstrumentPreset::keys); });
+        pump (300);
+        const auto row = arr.numHeaders() - 1;
+        const auto head = arr.header (row)->getBounds();
+        const auto rowHeight = juce::roundToInt (arr.trackTopForTest (row + 1) - arr.trackTopForTest (row));
+        const auto shown = juce::jmin (head.getBottom(), arr.getHeight()) - head.getY(); // 눈금자 위로 넘어간 만큼은 이미 잘려 있다
+        const auto room = arr.getHeight() - juce::roundToInt (arr.rulerHeightForTest());
+        check (session.tracks().size() == before + 2 && shown >= juce::roundToInt (0.9 * juce::jmin (rowHeight, room)),
+               "a track added on a phone is on screen, not pushed out by the empty space below (" + juce::String (shown) + " of " + juce::String (rowHeight)
+                   + " px, room for " + juce::String (room) + ")");
+        snapshot ("48-phone-track-added");
+        main->setBounds (was);
+        pump (200);
     }
 
     // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)

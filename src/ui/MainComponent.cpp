@@ -1309,8 +1309,9 @@ juce::Rectangle<int> MainComponent::handleArea() const
     // 낮은 화면(폰 가로)에서는 아래 영역을 조금 더 크게
     const auto fraction = maximized_ ? 0.86f : (getHeight() < 520 ? juce::jmax (panelFraction_, 0.5f) : panelFraction_);
     const auto minPanel = getHeight() < 520 ? 140 : 180;
-    // 플러그인 자체 화면을 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다)
-    const auto fullPlugin = maximized_ && panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr && const_cast<PluginsArea&> (plugins_).detail()->isOwnScreen();
+    // 플러그인 하나를 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다).
+    // 화면 · 간단히 · 파라미터를 오가도 높이는 그대로다
+    const auto fullPlugin = maximized_ && panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr;
     auto panelHeight = fullPlugin ? juce::jmax (minPanel, available - handleHeight())
                                   : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
                                                   (int) (available * fraction));

@@ -15,3 +15,5 @@ PocketDAW 앱 안에 내장 악기로 직접 컴파일하려고 아래만 고쳤
   앱 전체 버튼 모양이 Dexed 모양으로 바뀌지 않게
 - `source/ui/DXLookNFeel.cpp`: 앱 전체 작업 폴더(cwd)를 Dexed 폴더로 바꾸던 코드를 빼고,
   테마 이미지는 `dexedAppDir` 기준으로 찾게 함
+- `source/PluginProcessor.cpp`: `MemoryLogger` 를 앱 전체 기록기로 앉히지 않음 — Dexed 를 한 번 넣으면 그 뒤로 앱의 기록이 모두 Dexed 안으로
+  들어가, 기기 기록(logcat)에 아무것도 남지 않았다

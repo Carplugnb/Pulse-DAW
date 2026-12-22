@@ -287,7 +287,15 @@ public:
     void setScrollBeatsForTest (double b) { scrollBeats_ = b; clampView(); layoutHeaders(); repaint(); }
     /** 그 줄들(first..last)이 다 보이게 위아래로 스크롤한다 (이미 보이면 그대로). 새로 생긴 트랙을 보여 줄 때. */
     void revealRows (int first, int last);
-    void scrollToTrackForTest (int row) { scrollY_ = juce::jmax (0.0, row * trackHeight_ - trackHeight_); clampView(); layoutHeaders(); repaint(); }
+    /** 이 줄이 보이게 (두 줄이 들어가면 한 줄 위부터). */
+    void scrollToTrackForTest (int row)
+    {
+        const auto above = (double) (getHeight() - rulerHeight) >= 2.0 * trackHeight_ ? trackHeight_ : 0.0;
+        scrollY_ = juce::jmax (0.0, row * trackHeight_ - above);
+        clampView();
+        layoutHeaders();
+        repaint();
+    }
     int numHeaders() const { return headers_.size(); }
     TrackHeader* header (int i) { return headers_[i]; }
     float trackTopForTest (int index) const { return trackTop (index); }
@@ -295,6 +303,8 @@ public:
     /** + 메뉴의 "MIDI 트랙" 뒤: 브라우저의 악기 목록을 연다 (MainComponent) */
     std::function<void()> onPickInstrument;
     void trackAdded();
+    /** 맨 아래로. 새 줄(lastRow)은 꼭 보이고, 자리가 남으면 그 아래 + 자리도 보인다. */
+    void scrollToEnd (int lastRow);
     /** 트랙 추가는 기기에서 수백 ms가 걸릴 수 있다 (악기 만들기 + 재생 그래프 다시 짜기).
         누르자마자 "추가하는 중" 줄을 먼저 그리고, 다음 화면 뒤에 실제로 추가한다. */
     void addTrackSoon (const juce::String& name, std::function<void()> add);
