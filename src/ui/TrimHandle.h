@@ -7,6 +7,19 @@ namespace pd::trimhandle
 {
 enum class End { start, end };
 
+/** 손잡이의 크기는 물건을 따라간다: 확대하면 커지고, 짧거나 얇으면 작아진다. 잡히는 범위는 grip 이 따로 지킨다. */
+inline juce::Point<float> sizeFor (juce::Rectangle<float> item, float largestWidth, float largestHeight)
+{
+    const auto height = juce::jlimit (10.0f, largestHeight, item.getHeight() * 0.7f + 2.0f);
+    return { juce::jlimit (7.0f, largestWidth, juce::jmin (item.getWidth() * 0.2f, height * 0.38f)), height };
+}
+
+/** 손가락이나 마우스로 잡히는 범위: 작게 그려도 이보다 좁아지지 않는다. */
+inline juce::Rectangle<float> grip (juce::Rectangle<float> handle, float width, float height)
+{
+    return handle.withSizeKeepingCentre (juce::jmax (width, handle.getWidth()), juce::jmax (height, handle.getHeight()));
+}
+
 /** 끝 선에 걸친 손잡이의 자리. 물건이 좁으면 바깥으로 비켜서, 가운데(옮기기)를 middle 만큼 남긴다. */
 inline juce::Rectangle<float> boundsFor (juce::Rectangle<float> item, End end, float width, float height, float middle)
 {
