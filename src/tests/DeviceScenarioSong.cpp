@@ -62,6 +62,20 @@ void DeviceScenario::buildSong()
             if (! add.isShowing())
                 log ("+ is not showing: " + add.getScreenBounds().toString() + ", overlay " + juce::String (main_.overlay() != nullptr ? "open" : "none"));
             tapOn (add);
+            lastPoll_ = juce::Time::getMillisecondCounterHiRes();
+        });
+        // 앞의 화면이 아직 닫히는 중이면 톡이 그쪽으로 간다: 1초 뒤에 다시 (쓰는 사람도 다시 누른다)
+        waitUntil ("+ menu", 3500, [this]
+        {
+            if (menus_ >= 1)
+                return true;
+            if (const auto now = juce::Time::getMillisecondCounterHiRes(); now - lastPoll_ > 1000.0)
+            {
+                lastPoll_ = now;
+                log ("the menu did not open, tapping + again");
+                tapOn (main_.tracksArea().addButton());
+            }
+            return false;
         });
         then (800, [this, item, what]
         {

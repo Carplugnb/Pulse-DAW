@@ -185,7 +185,10 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
     // 시나리오 여럿을 한 번에 돌리면(Test Lab 2,3) 결과가 서로 지우지 않게 2번부터는 하위 폴더에
     if (number_ > 1)
         out_ = out_.getChildFile ("scenario-" + juce::String (number_));
-    out_.deleteRecursively();
+    // 1번의 폴더 안에는 다른 시나리오의 결과 폴더가 있다: 그것은 남긴다
+    for (const auto& old : out_.findChildFiles (juce::File::findFilesAndDirectories, false))
+        if (! old.isDirectory() || ! old.getFileName().startsWith ("scenario-"))
+            old.deleteRecursively();
     out_.createDirectory(); // 상위 폴더까지 만든다
     startedAt_ = juce::Time::currentTimeMillis();
     ui::MenuSpy::onShow = [this] (const juce::PopupMenu& m)
@@ -204,6 +207,9 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
     // 30초 시험 곡은 뒤에서 미리 만든다 (화면을 멈추지 않게)
     if (number_ == 1)
         songThread_ = std::thread ([this] { writeSong (out_.getChildFile ("scenario-song.wav")); songReady_ = true; });
+    // PC 에서 폰 크기로 돌려 보려고: PD_SCENARIO_SIZE=780x360
+    if (const auto size = juce::SystemStats::getEnvironmentVariable ("PD_SCENARIO_SIZE", {}); size.containsChar ('x'))
+        main_.getTopLevelComponent()->setSize (size.upToFirstOccurrenceOf ("x", false, false).getIntValue(), size.fromFirstOccurrenceOf ("x", false, false).getIntValue());
     // PC 에서 알림 창 닫기를 시험하려고 (안드로이드는 처음 켤 때 진짜 안내가 뜬다)
     if (juce::SystemStats::getEnvironmentVariable ("PD_SCENARIO_ALERT", {}).isNotEmpty())
         juce::MessageManager::callAsync ([]
@@ -359,8 +365,22 @@ void DeviceScenario::tapAt (juce::Point<float> pos)
     steps_.push_front ({ 80, [this, pos] { touch (pos, false); }, {}, 0, "touch" });
 }
 
+/** 밀어서 보는 목록 안에 있으면 보이는 곳으로 (작은 화면에서는 메뉴 아래쪽이 가려진다. 쓰는 사람도 밀어서 본다). */
+static void bringIntoView (juce::Component& c)
+{
+    for (auto* p = c.getParentComponent(); p != nullptr; p = p->getParentComponent())
+        if (auto* v = dynamic_cast<juce::Viewport*> (p); v != nullptr && v->getViewedComponent() != nullptr)
+        {
+            auto& content = *v->getViewedComponent();
+            const auto at = content.getLocalArea (&c, c.getLocalBounds()).getCentreY() - v->getViewHeight() / 2;
+            v->setViewPosition (v->getViewPositionX(), juce::jlimit (0, juce::jmax (0, content.getHeight() - v->getViewHeight()), at));
+            return;
+        }
+}
+
 void DeviceScenario::tapOn (juce::Component& c)
 {
+    bringIntoView (c);
     // 그 부품이 있는 창으로 (알림 창처럼 따로 뜬 창도)
     const auto pos = toPeer (c, c.getLocalBounds().getCentre().toFloat());
     auto* target = c.getPeer();
@@ -370,6 +390,7 @@ void DeviceScenario::tapOn (juce::Component& c)
 
 void DeviceScenario::pressOn (juce::Component& c, int ms)
 {
+    bringIntoView (c);
     const auto pos = toPeer (c, c.getLocalBounds().getCentre().toFloat());
     touch (pos, true);
     steps_.push_front ({ ms, [this, pos] { touch (pos, false); }, {}, 0, "touch" });
@@ -680,6 +701,12 @@ void DeviceScenario::build()
         if (session_.isPlaying())
             session_.togglePlay();
         session_.seek (0.0);
+        // 처음 켠 앱의 곡은 비어 있다: 들을 음을 넣는다
+        for (auto* t : session_.tracks())
+            for (auto* c : t->getClips())
+                if (auto* m = dynamic_cast<te::MidiClip*> (c); m != nullptr && m->getSequence().getNumNotes() == 0)
+                    for (int i = 0; i < 8; ++i)
+                        m->getSequence().addNote (60 + i * 2, te::BeatPosition::fromBeats (i), te::BeatDuration::fromBeats (0.9), 100, 0, nullptr);
         if (auto* play = findByTooltip (juce::String::fromUTF8 ("재생")))
         {
             log ("tap play (" + describe (*play) + ")");

@@ -264,7 +264,7 @@ PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ Po
 |---|---|---|---|
 | `native` | 리눅스·맥·윈도우 | 앱 옆의 `PocketDAWBridge` | 동작 (자동 테스트) |
 | `wine` | 리눅스 | `wine PocketDAWBridge.exe` | Windows VST3용 |
-| `wine-box64` | 안드로이드 | 런타임 묶음의 Box64(arm64 glibc) + Wine(amd64) | 실험 단계 (실기기 검증 전) |
+| `wine-box64` | 안드로이드 | 런타임 묶음의 Box64(arm64 glibc) + Wine(amd64) | 스냅드래곤 · 엑시노스 · 미디어텍 실기기에서 소리와 화면 확인 |
 | (묶음) | 어디서나 | zip 안 `runtime.json`이 정한 실행기 | 동작 (자동 테스트) |
 
 - `PocketDAWBridge.exe`는 JUCE 9가 MinGW를 지원하지 않아 Windows(MSVC)에서 빌드한다.
@@ -279,14 +279,16 @@ PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ Po
   이 방식은 qemu-aarch64 위에서 확인했다: 자리표시를 바꾼 Box64가 x86_64 리눅스 프로그램을 실행함.
   묶음 안의 Box64·Wine이 서로를 실행해야 해서 앱의 targetSdk는 Termux·Winlator처럼 28이다
   (안드로이드 10+의 '앱 데이터 파일 실행 금지'는 targetSdk 29부터 걸린다. 플레이 스토어에는 올릴 수 없고 직접 설치용).
-- **런타임 받기**: 앱을 켜고 잠시 뒤 Wi-Fi에서 GitHub 릴리스 `windows-runtime`의 묶음(약 240 MB, 풀면 약 1 GB)을 받아 깔고
+- **런타임 받기**: 앱을 켜고 잠시 뒤 Wi-Fi에서 GitHub 릴리스 `windows-runtime`의 묶음(약 300 MB, 풀면 약 1.1 GB)을 받아 깔고
   Windows를 미리 준비해 둔다 (`src/bridge/RuntimeSetup.cpp`, 설정에서 끌 수 있다). main의 Windows 브리지 빌드가 그 릴리스를 바꾼다.
   새 판은 옆 폴더에 풀어 두고 Windows 플러그인이 닫혀 있을 때(아니면 다음에 켤 때) 폴더 이름만 바꿔 갈아 끼운다.
   깔아 둔 플러그인·프리셋·인증이 든 접두(`prefix`)는 그대로 옮긴다.
 - **플러그인 화면**: Wine이 앱 안의 X 서버(Winlator, `third_party/winlator`)에 winex11로 창을 띄운다. Direct2D·Direct3D 11은
   DXVK → Vortek → 기기의 Vulkan 드라이버로 그린다. 묶음에 DXVK가 두 판(2.4.1·1.10.3) 있고 앱이 GPU를 보고 고른다
-  (`src/bridge/GpuInfo.h`: Mali 드라이버에는 2.4.1이 꼭 찾는 `VK_EXT_robustness2`가 없다). 플러그인이 여는 인터넷 주소(인증 단추)는
-  기기 브라우저로 열고, 받은 라이선스 파일은 플러그인 화면 위의 '파일 넣기'로 Windows의 Downloads 폴더에 넣는다.
+  (`src/bridge/GpuInfo.h`: Mali 드라이버에는 2.4.1이 꼭 찾는 `VK_EXT_robustness2`가 없다). OpenGL은 묶음 안 Mesa(llvmpipe)가
+  CPU로 그린다 (`bridge/gl/pulse_egl.c`: Wine의 EGL → Box64 → arm64 Mesa → 앱 안 X 서버. 1초에 30장까지). 플러그인이 여는 인터넷
+  주소(인증 단추)는 기기 브라우저로 열고, 받은 라이선스 파일은 플러그인 화면 위의 '파일 넣기'로 Windows의 Downloads 폴더에 넣는다.
+  화면이 비면 `adb logcat -s PulseVortek`에 드라이버가 거절한 것이 남는다.
 - 환경 변수: `POCKETDAW_BRIDGE_HOST`(native 호스트 경로), `POCKETDAW_BRIDGE_EXE`(Windows 호스트 경로),
   `POCKETDAW_WINE`(wine 경로), `POCKETDAW_BRIDGE_LOG`(호스트가 받은 명령·충돌을 적을 파일)
 - 컨테이너처럼 `/run/user/<uid>` 가 없는 환경에서는 Ubuntu의 Wine 9.0이 시작하자마자 죽는다. 그 폴더를 만들어 주면 된다.
@@ -297,8 +299,8 @@ PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ Po
 
 
 1. **내장 포팅**: 오픈소스 신스를 앱 안에 직접 컴파일해 넣는다. 에뮬레이션 없음. Dexed·OB-Xf·VitaRM 완료, 다음 후보는 Surge XT.
-2. **호환성 레이어**: Wine + FEX/Box64로 Windows VST3를 별도 프로세스에서 돌리고 공유 메모리로 오디오를 주고받는다 (yabridge 방식).
-   브리지(프로토콜·호스트·DAW 쪽)는 완료. 안드로이드용 Wine 런타임 연결이 남았다.
+2. **호환성 레이어**: Wine + Box64로 Windows VST3를 별도 프로세스에서 돌리고 공유 메모리로 오디오를 주고받는다 (yabridge 방식).
+   브리지, 안드로이드용 Wine 런타임, 앱 안 플러그인 화면까지 완료. 다음은 ARM64EC(더 가볍게).
 3. **PC 브리지**: 위 둘로 안 되는 플러그인은 PC에서 돌리고 네트워크로 연결한다.
 
 ## 로드맵
@@ -312,7 +314,7 @@ PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ Po
 2. 안드로이드 실기기 빌드와 레이턴시 튜닝
 3. ~~MIDI 녹음, 오디오 파일 가져오기, MIDI 파일 입출력~~ (v0.8) / 남은 것: 마이크 녹음, 오토메이션, 센드·버스, 카운트인
 4. 오픈소스 신스 더 넣기 (Surge XT)
-5. 안드로이드에서 Wine + Box64 런타임으로 브리지 띄우기 (브리지 자체는 v0.5에 있음)
+5. ~~안드로이드에서 Wine + Box64 런타임으로 브리지 띄우기~~ (v0.14), ~~플러그인 자체 화면~~ (v0.15)
 6. PC 브리지
 
 ## 라이선스
