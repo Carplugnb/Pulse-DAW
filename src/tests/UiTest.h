@@ -968,9 +968,15 @@ inline int runUiTest (const juce::File& outDir)
             const auto lengthOfNote = [] (te::MidiNote* n) { return n->getLengthBeats().inBeats(); };
             tap (roll.pointer(), roll.pointFor (8.5, 75), K::touch);
             const auto end = roll.noteHandle (*a, E::end), start = roll.noteHandle (*a, E::start);
-            check (roll.selectedNotes().count (a) == 1 && end.getWidth() >= 11.0f && start.getWidth() >= 11.0f && end.getHeight() >= 14.0f,
+            check (roll.selectedNotes().count (a) == 1 && end.getWidth() >= 7.0f && start.getWidth() >= 7.0f && end.getHeight() >= 10.0f,
                    "a selected note shows a handle at each end (" + end.toString() + ")");
             snapshot ("05b-note-handles");
+            {
+                const auto size = [] (float w, float h) { return trimhandle::sizeFor ({ 0.0f, 0.0f, w, h }, 22.0f, 40.0f); };
+                check (size (20.0f, 7.0f).x < size (72.0f, 20.0f).x && size (72.0f, 20.0f).x < size (300.0f, 40.0f).x && size (72.0f, 7.0f).y < size (72.0f, 40.0f).y
+                           && trimhandle::grip ({ 0.0f, 0.0f, 7.0f, 10.0f }, 16.0f, 14.0f).getWidth() >= 16.0f,
+                       "handles grow and shrink with what they belong to, but stay as easy to grab");
+            }
 
             // 손잡이가 옆 노트 위로 나와 있다: 톡 하면 옆 노트를 고르고, 당기면 이 노트가 길어진다
             const auto grip = juce::Point<float> (roll.pointFor (9.0, 75).x + 5.0f, end.getCentreY());

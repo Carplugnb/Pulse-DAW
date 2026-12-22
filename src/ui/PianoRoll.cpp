@@ -182,6 +182,12 @@ std::vector<te::MidiNote*> PianoRoll::notesWithHandles() const
     return notes;
 }
 
+static juce::Rectangle<float> noteHandleIn (juce::Rectangle<float> note, trimhandle::End end)
+{
+    const auto size = trimhandle::sizeFor (note, theme::density::pick (22.0f, 16.0f), 40.0f);
+    return trimhandle::boundsFor (note, end, size.x, size.y, 24.0f);
+}
+
 juce::Rectangle<float> PianoRoll::noteHandle (const te::MidiNote& n, trimhandle::End end) const
 {
     const auto b = noteBounds (n);
@@ -191,7 +197,7 @@ juce::Rectangle<float> PianoRoll::noteHandle (const te::MidiNote& n, trimhandle:
     const auto edge = end == trimhandle::End::start ? b.getX() : b.getRight();
     if (edge < keyWidth - 1.0f || edge > (float) getWidth() || b.getBottom() < rulerHeight || b.getY() > (float) getHeight())
         return {};
-    return trimhandle::boundsFor (b, end, theme::density::pick (16.0f, 11.0f), juce::jlimit (14.0f, 32.0f, b.getHeight() + 6.0f), 24.0f);
+    return noteHandleIn (b, end);
 }
 
 te::MidiNote* PianoRoll::noteHandleAt (juce::Point<float> p, PointerKind kind, Edge& edge) const
@@ -205,7 +211,7 @@ te::MidiNote* PianoRoll::noteHandleAt (juce::Point<float> p, PointerKind kind, E
         for (const auto end : { trimhandle::End::end, trimhandle::End::start })
         {
             const auto r = noteHandle (*n, end);
-            if (r.isEmpty() || ! r.expanded (touch ? 8.0f : 2.0f, touch ? 5.0f : 0.0f).contains (p))
+            if (r.isEmpty() || ! trimhandle::grip (r, theme::density::pick (16.0f, 11.0f), 14.0f).expanded (touch ? 8.0f : 2.0f, touch ? 5.0f : 0.0f).contains (p))
                 continue;
             if (const auto d = p.getDistanceFrom (r.getCentre()); d < bestDistance)
             {
@@ -237,7 +243,7 @@ void PianoRoll::paintHandles (juce::Graphics& g)
     {
         const auto end = drag_ == Drag::trimEnd ? trimhandle::End::end : trimhandle::End::start;
         const auto b = noteBounds (*dragNote_);
-        auto r = trimhandle::boundsFor (b, end, theme::density::pick (16.0f, 11.0f), juce::jlimit (14.0f, 32.0f, b.getHeight() + 6.0f), 24.0f);
+        auto r = noteHandleIn (b, end);
         trimhandle::draw (g, r, true);
         trimhandle::drawReadout (g, r, trimhandle::lengthText (lengthOf (*dragNote_), 0.0),
                                  { keyWidth, rulerHeight + 2.0f, (float) getWidth() - keyWidth, (float) getHeight() - rulerHeight - 4.0f });
