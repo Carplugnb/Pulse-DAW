@@ -355,6 +355,13 @@ public:
         list_.setBounds (r);
     }
 
+    /** 다른 프로젝트를 열었다: 프리셋 목록의 줄은 플러그인을 붙들고 있으므로, 옛 프로젝트가 아직 있을 때 새로 만든다. */
+    void projectReplaced()
+    {
+        if (presetsTab_.getToggleState())
+            rebuildRows();
+    }
+
 private:
     void rebuildRows()
     {
@@ -979,10 +986,10 @@ private:
                     if (! have && download_ == nullptr && ! settings::flag ("autoPack." + d.packName))
                     {
                         settings::setFlag ("autoPack." + d.packName, true);
-                        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this), ptr, d]
+                        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this), d]
                         {
-                            if (safe != nullptr)
-                                safe->startPresetDownload (*ptr, d);
+                            if (auto* now = safe != nullptr && safe->focusedPlugin != nullptr ? safe->focusedPlugin() : nullptr)
+                                safe->startPresetDownload (*now, d);
                         });
                     }
                     rows_.push_back ({ false, have ? d.name.replace (juce::String::fromUTF8 ("받기"), juce::String::fromUTF8 ("다시 받기")) : d.name,
@@ -1050,14 +1057,14 @@ private:
         zip.getParentDirectory().createDirectory();
         zip.deleteFile();
         download_ = std::make_unique<PresetDownload>();
-        const auto ptr = te::Plugin::Ptr (&p);
         juce::Component::SafePointer<BrowserPanel> safe (this);
-        download_->onDone = [safe, ptr, d, zip] (bool ok)
+        // 받는 동안 다른 프로젝트를 열 수 있다: 플러그인을 붙들지 않고 넣을 곳만 적어 둔다
+        download_->onDone = [safe, target = presets::PackTarget (p), d, zip] (bool ok)
         {
             if (safe == nullptr)
                 return;
             juce::String error;
-            const auto n = ok ? presets::importPack (*ptr, zip, error, d.skip, d.packName) : 0;
+            const auto n = ok ? presets::importPack (target, zip, error, d.skip, d.packName) : 0;
             zip.deleteFile();
             if (safe->onNotice)
                 safe->onNotice (n > 0 ? juce::String (n) + juce::String::fromUTF8 ("개 뱅크를 넣었어요 · ") + d.packName

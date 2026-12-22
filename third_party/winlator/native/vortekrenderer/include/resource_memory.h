@@ -18,6 +18,7 @@ typedef struct ResourceMemory {
     VkBuffer buffer;
     VkDeviceMemory memory;
     VkDeviceSize allocationSize;
+    VkDevice device; // Pulse
 } ResourceMemory;
 
 extern ResourceMemory* ResourceMemory_allocate(VkContext* context, VkDevice device, VkMemoryAllocateInfo* memoryInfo);

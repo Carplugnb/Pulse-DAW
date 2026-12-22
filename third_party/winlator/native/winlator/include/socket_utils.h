@@ -1,6 +1,7 @@
 #ifndef WINLATOR_SOCKET_UTILS_H
 #define WINLATOR_SOCKET_UTILS_H
 
+#include <errno.h>
 #include <sys/socket.h>
 
 #define MAX_FDS 32
@@ -30,7 +31,10 @@ static inline int send_fds(int sockFd, int* fds, int numFds, void* data, int siz
     cmsg->cmsg_len = msg.msg_controllen;
 
     for (int i = 0; i < numFds; i++) ((int*)CMSG_DATA(cmsg))[i] = fds[i];
-    return sendmsg(sockFd, &msg, 0);
+    // Pulse: a signal in the middle (Wine uses many) is not the end
+    int res;
+    do res = sendmsg(sockFd, &msg, 0); while (res < 0 && errno == EINTR);
+    return res;
 }
 
 static inline int recv_fds(int sockFd, int* outFds, int* outNumFds, void* outData, int size) {
@@ -53,7 +57,8 @@ static inline int recv_fds(int sockFd, int* outFds, int* outNumFds, void* outDat
     };
 
     *outNumFds = 0;
-    int res = recvmsg(sockFd, &msg, 0);
+    int res;
+    do res = recvmsg(sockFd, &msg, 0); while (res < 0 && errno == EINTR);
     if (res > 0) {
         struct cmsghdr* cmsg;
         for (cmsg = CMSG_FIRSTHDR(&msg); cmsg; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
@@ -77,6 +82,7 @@ static inline int sock_read(int fd, void* buffer, int size) {
     left = size;
     do {
         result = read(fd, ptr, left);
+        if (result < 0 && errno == EINTR) continue;
         if (result <= 0) return result == -1 ? -1 : 0;
         left -= result;
         ptr += result;
@@ -94,6 +100,7 @@ static inline int sock_write(int fd, void* buffer, int size) {
 
     do {
         result = write(fd, ptr, left);
+        if (result < 0 && errno == EINTR) continue;
         if (result < 0) return -1;
         left -= result;
         ptr += result;

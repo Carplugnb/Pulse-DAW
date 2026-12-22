@@ -18,6 +18,9 @@
 #define BUSY_WAIT_MAX_CPU_PAUSE_ITER 50
 #define BUSY_WAIT_MAX_THRD_YIELD_ITER 200
 #define BUSY_WAIT_MAX_DELAY_US 1000
+// Pulse: after about two seconds of nothing look less often (a plug-in screen nobody touches kept a core from sleeping)
+#define BUSY_WAIT_IDLE_ITER 2300
+#define BUSY_WAIT_IDLE_DELAY_US 4000
 
 static inline int createEvent(bool initialState) {
     return eventfd(initialState ? 1 : 0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -102,6 +105,7 @@ static inline uint32_t busyWait(uint32_t iter) {
     else {
         uint32_t delayUs = (iter - BUSY_WAIT_MAX_THRD_YIELD_ITER) * 10;
         if (delayUs > BUSY_WAIT_MAX_DELAY_US) delayUs = BUSY_WAIT_MAX_DELAY_US;
+        if (iter > BUSY_WAIT_IDLE_ITER) { delayUs = BUSY_WAIT_IDLE_DELAY_US; iter = BUSY_WAIT_IDLE_ITER; }
 
         struct timespec ts = {0};
         ts.tv_nsec = delayUs * 1000;

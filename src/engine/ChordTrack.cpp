@@ -54,13 +54,14 @@ int Session::chordIndexAt (double beat) const
     const auto all = chordEvents();
     for (int i = (int) all.size(); --i >= 0;)
         if (all[(size_t) i].beat <= beat + 1.0e-9)
-            return beat < chordEndBeat (i) - 1.0e-9 ? i : -1;
+            return beat < chordEndBeat (all, i) - 1.0e-9 ? i : -1;
     return -1;
 }
 
-double Session::chordEndBeat (int index) const
+double Session::chordEndBeat (int index) const { return chordEndBeat (chordEvents(), index); }
+
+double Session::chordEndBeat (const std::vector<ChordEvent>& all, int index) const
 {
-    const auto all = chordEvents();
     if (! juce::isPositiveAndBelow (index, (int) all.size()))
         return 0.0;
     if (index + 1 < (int) all.size())
@@ -97,7 +98,7 @@ int Session::setChord (double beat, const chords::Chord& chord)
         writeChord (item, chord, &undoManager());
     if (! (bool) list[chordShownId])
         list.setProperty (chordShownId, true, nullptr);
-    for (auto* l : listeners_.getListeners()) l->selectionChanged(); // 화면이 코드 줄을 다시 그리도록
+    notifySelection(); // 화면이 코드 줄을 다시 그리도록
     return indexOfBeat (chordEvents(), beat);
 }
 
@@ -115,7 +116,7 @@ int Session::moveChord (int index, double toBeat)
         if (other != item && std::abs ((double) other[chordBeatId] - toBeat) < 1.0e-6)
             other.getParent().removeChild (other, &undoManager()); // 그 자리의 코드는 덮는다
     item.setProperty (chordBeatId, toBeat, &undoManager());
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
     return indexOfBeat (chordEvents(), toBeat);
 }
 
@@ -127,7 +128,7 @@ void Session::removeChord (int index)
     newTransaction ("Delete Chord");
     auto item = items[(size_t) index];
     item.getParent().removeChild (item, &undoManager());
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 int Session::clearChords (double from, double to)
@@ -145,7 +146,7 @@ int Session::clearChords (double from, double to)
         }
     }
     if (removed > 0)
-        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        notifySelection();
     return removed;
 }
 
@@ -171,7 +172,7 @@ void Session::setChordTrackShown (bool shown)
     if (shown == chordTrackShown())
         return;
     edit_->state.getOrCreateChildWithName (chordsId, nullptr).setProperty (chordShownId, shown, nullptr); // 보기 설정이라 되돌리기에 넣지 않는다
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 bool Session::chordsUseFlats() const { return chords::keyPrefersFlats (keyRoot(), keyIsMinor()); }
@@ -340,7 +341,7 @@ te::MidiClip* Session::createClipFromChords (te::AudioTrack& track, ChordStyle s
         return nullptr;
 
     auto from = floorToBar (all.front().beat);
-    auto to = chordEndBeat ((int) all.size() - 1);
+    auto to = chordEndBeat (all, (int) all.size() - 1);
     if (loopEnabled() && loopEndBeat() > from + 1.0e-6 && loopStartBeat() < to - 1.0e-6)
     {
         from = loopStartBeat();
@@ -372,7 +373,7 @@ te::MidiClip* Session::createClipFromChords (te::AudioTrack& track, ChordStyle s
         std::vector<int> previous;
         for (int i = 0; i < (int) all.size(); ++i)
         {
-            const auto a = juce::jmax (from, all[(size_t) i].beat), b = juce::jmin (to, chordEndBeat (i));
+            const auto a = juce::jmax (from, all[(size_t) i].beat), b = juce::jmin (to, chordEndBeat (all, i));
             if (b - a < 1.0e-6)
                 continue;
             const auto& chord = all[(size_t) i].chord;

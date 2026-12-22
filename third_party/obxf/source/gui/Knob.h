@@ -75,8 +75,9 @@ class Knob final : public juce::Slider,
 
         void visibilityChanged() override
         {
-            juce::Timer::callAfterDelay(2, [this]() {
-                if (textEditor->isVisible() && knob)
+            // PocketDAW: 그사이 메뉴가 닫혀 지워졌으면 아무것도 하지 않는다
+            juce::Timer::callAfterDelay(2, [this, safe = SafePointer<MenuValueTypein>(this)]() {
+                if (safe != nullptr && textEditor->isVisible() && knob)
                 {
                     auto txt = knob->customTextFromValue
                                    ? knob->customTextFromValue(knob->getValue())

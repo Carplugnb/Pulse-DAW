@@ -5,6 +5,34 @@
 
 #define MSG_DEBUG_UNIMPLEMENTED_FUNC "%s not implemented yet\n"
 
+// Pulse: see shownLayout
+static void showImageBarriers(uint32_t count, VkImageMemoryBarrier* barriers) {
+    for (int i = 0; i < count; i++) {
+        barriers[i].oldLayout = shownLayout(barriers[i].oldLayout);
+        barriers[i].newLayout = shownLayout(barriers[i].newLayout);
+    }
+}
+
+static void showImageBarriers2(VkDependencyInfo* dependencyInfo) {
+    VkImageMemoryBarrier2* barriers = (VkImageMemoryBarrier2*)dependencyInfo->pImageMemoryBarriers;
+    for (int i = 0; i < dependencyInfo->imageMemoryBarrierCount; i++) {
+        barriers[i].oldLayout = shownLayout(barriers[i].oldLayout);
+        barriers[i].newLayout = shownLayout(barriers[i].newLayout);
+    }
+}
+
+/** Pulse: the other side holds its lock and waits on the socket for this, so it gets an answer without a file as well
+    (sending no valid file sent nothing at all, and the whole plug-in waited for ever). */
+static void sendFd(VkContext* context, int fd, VkResult result) {
+    if (fd >= 0 && send_fds(context->clientFd, &fd, 1, &result, sizeof(VkResult)) >= 0) return;
+    LOG_IF_REFUSED("a file for the plug-in's side", result);
+    send_fds(context->clientFd, NULL, 0, &result, sizeof(VkResult));
+}
+
+// Pulse: an array the plug-in's side left out (NULL) arrives as "nothing there", and the driver was given whatever the stack held
+// (vertex strides of 16 GB). Fill it with what "left out" means before reading, and pass NULL on where only NULL says that.
+#define FILL_ARRAY(array, count, value) for (uint32_t fillIndex = 0; fillIndex < (count); fillIndex++) (array)[fillIndex] = (value)
+
 void vt_handle_vkCreateInstance(VkContext* context) {
     VkInstanceCreateInfo createInfo = {0};
     vt_unserialize_vkCreateInstance(&createInfo, NULL, NULL, context->inputBuffer, &context->memoryPool);
@@ -26,6 +54,7 @@ void vt_handle_vkCreateInstance(VkContext* context) {
 
     VkInstance instance;
     VkResult result = vulkanWrapper.vkCreateInstance(&createInfo, NULL, &instance);
+    LOG_IF_REFUSED("vkCreateInstance", result);
     if (result == VK_SUCCESS) initVulkanInstance(context, instance, createInfo.pApplicationInfo);
 
     VT_SERIALIZE_CMD(VkInstance, instance);
@@ -166,7 +195,14 @@ void vt_handle_vkCreateDevice(VkContext* context) {
 
     VkDevice device;
     VkResult result = vulkanWrapper.vkCreateDevice(physicalDevice, &createInfo, NULL, &device);
-    if (result == VK_SUCCESS) initVulkanDevice(context, physicalDevice, device);
+    if (result == VK_SUCCESS) {
+        initVulkanDevice(context, physicalDevice, device);
+        ArrayList_add(&context->devices, device);
+    }
+    VkPhysicalDeviceProperties deviceProperties = {0};
+    vulkanWrapper.vkGetPhysicalDeviceProperties(physicalDevice, &deviceProperties);
+    logDriver("vkCreateDevice on %s, Vulkan %u.%u.%u, driver %u, %u extensions: VkResult %d", deviceProperties.deviceName, VK_VERSION_MAJOR(deviceProperties.apiVersion),
+              VK_VERSION_MINOR(deviceProperties.apiVersion), VK_VERSION_PATCH(deviceProperties.apiVersion), deviceProperties.driverVersion, createInfo.enabledExtensionCount, result);
 
     VT_SERIALIZE_CMD(VkDevice, device);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -178,11 +214,9 @@ void vt_handle_vkDestroyDevice(VkContext* context) {
     vt_unserialize_vkDestroyDevice((VkDevice)&deviceId, NULL, context->inputBuffer, &context->memoryPool);
     VkDevice device = VkObject_fromId(deviceId);
 
-    if (context->textureDecoder && context->textureDecoder->device == device) {
-        TextureDecoder_destroy(context->textureDecoder);
-        context->textureDecoder = NULL;
-    }
-
+    if (!device) return;
+    AsyncPipelineManager_releaseDevice(&context->asyncPipelineManager, device);
+    releaseVkDevice(context, device);
     vulkanWrapper.vkDestroyDevice(device, NULL);
 }
 
@@ -258,13 +292,15 @@ void vt_handle_vkQueueSubmit(VkContext* context) {
     vt_unserialize_vkQueueSubmit(VK_NULL_HANDLE, NULL, submits, VK_NULL_HANDLE, context->inputBuffer, &context->memoryPool);
 
     bool clientWaiting = RingBuffer_hasStatus(context->clientRing, RING_STATUS_WAIT);
-    if (context->textureDecoder) {
-        TextureDecoder_decodeAll(context->textureDecoder);
+    if (context->textureDecoders.size > 0) {
+        TextureDecoder_decodeAllOf(context);
         if (clientWaiting && !(clientWaiting = false)) vt_send(context->clientRing, VK_SUCCESS, NULL, 0);
     }
 
+    pthread_mutex_lock(&context->queueMutex);
     VkResult result = vulkanWrapper.vkQueueSubmit(queue, submitCount, submits, fence);
-    if (result == VK_ERROR_DEVICE_LOST) context->status = result;
+    pthread_mutex_unlock(&context->queueMutex);
+    LOG_IF_REFUSED("vkQueueSubmit", result); // Pulse: a lost device must not end this thread: the driver tells whoever waits, and other devices go on
 
     if (clientWaiting) vt_send(context->clientRing, result, NULL, 0);
 }
@@ -274,7 +310,9 @@ void vt_handle_vkQueueWaitIdle(VkContext* context) {
     vt_unserialize_VkQueue((VkQueue)&queueId, context->inputBuffer, &context->memoryPool);
     VkQueue queue = VkObject_fromId(queueId);
 
+    pthread_mutex_lock(&context->queueMutex);
     VkResult result = vulkanWrapper.vkQueueWaitIdle(queue);
+    pthread_mutex_unlock(&context->queueMutex);
     vt_send(context->clientRing, result, NULL, 0);
 }
 
@@ -283,7 +321,9 @@ void vt_handle_vkDeviceWaitIdle(VkContext* context) {
     vt_unserialize_VkDevice((VkDevice)&deviceId, context->inputBuffer, &context->memoryPool);
     VkDevice device = VkObject_fromId(deviceId);
 
+    pthread_mutex_lock(&context->queueMutex);
     VkResult result = vulkanWrapper.vkDeviceWaitIdle(device);
+    pthread_mutex_unlock(&context->queueMutex);
     vt_send(context->clientRing, result, NULL, 0);
 }
 
@@ -295,6 +335,7 @@ void vt_handle_vkAllocateMemory(VkContext* context) {
 
     ResourceMemory* resourceMemory = ResourceMemory_allocate(context, device, &allocateInfo);
     VkResult result = resourceMemory ? VK_SUCCESS : VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    LOG_IF_REFUSED("vkAllocateMemory", result);
 
     if (result == VK_SUCCESS) {
         VT_SERIALIZE_CMD(VkDeviceMemory, (VkDeviceMemory)resourceMemory);
@@ -320,7 +361,7 @@ void vt_handle_vkMapMemory(VkContext* context) {
     ResourceMemory* resourceMemory = VkObject_fromId(memoryId);
 
     VkResult result = resourceMemory->fd != -1 ? VK_SUCCESS : VK_ERROR_MEMORY_MAP_FAILED;
-    send_fds(context->clientFd, &resourceMemory->fd, 1, &result, sizeof(VkResult));
+    sendFd(context, resourceMemory->fd, result);
 }
 
 void vt_handle_vkUnmapMemory(VkContext* context) {
@@ -397,8 +438,9 @@ void vt_handle_vkBindBufferMemory(VkContext* context) {
 
     VkResult result = vulkanWrapper.vkBindBufferMemory(device, buffer, resourceMemory->memory, memoryOffset);
 
-    if (result == VK_SUCCESS && context->textureDecoder) {
-        TextureDecoder_addBoundBuffer(context->textureDecoder, resourceMemory, buffer, memoryOffset);
+    TextureDecoder* textureDecoder = TextureDecoder_ofDevice(context, device);
+    if (result == VK_SUCCESS && textureDecoder) {
+        TextureDecoder_addBoundBuffer(textureDecoder, resourceMemory, buffer, memoryOffset);
     }
 
     vt_send(context->clientRing, result, NULL, 0);
@@ -485,7 +527,9 @@ void vt_handle_vkQueueBindSparse(VkContext* context) {
     VkBindSparseInfo bindInfo[bindInfoCount];
     vt_unserialize_vkQueueBindSparse(VK_NULL_HANDLE, NULL, bindInfo, VK_NULL_HANDLE, context->inputBuffer, &context->memoryPool);
 
+    pthread_mutex_lock(&context->queueMutex);
     VkResult result = vulkanWrapper.vkQueueBindSparse(queue, bindInfoCount, bindInfo, fence);
+    pthread_mutex_unlock(&context->queueMutex);
     vt_send(context->clientRing, result, NULL, 0);
 }
 
@@ -696,6 +740,7 @@ void vt_handle_vkCreateBuffer(VkContext* context) {
 
     VkBuffer buffer;
     VkResult result = vulkanWrapper.vkCreateBuffer(device, &createInfo, NULL, &buffer);
+    LOG_IF_REFUSED("vkCreateBuffer", result);
 
     VT_SERIALIZE_CMD(VkBuffer, buffer);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -709,7 +754,8 @@ void vt_handle_vkDestroyBuffer(VkContext* context) {
     VkDevice device = VkObject_fromId(deviceId);
     VkBuffer buffer = VkObject_fromId(bufferId);
 
-    if (context->textureDecoder) TextureDecoder_removeBoundBuffer(context->textureDecoder, buffer);
+    TextureDecoder* textureDecoder = TextureDecoder_ofDevice(context, device);
+    if (textureDecoder) TextureDecoder_removeBoundBuffer(textureDecoder, buffer);
     vulkanWrapper.vkDestroyBuffer(device, buffer, NULL);
 }
 
@@ -722,6 +768,7 @@ void vt_handle_vkCreateBufferView(VkContext* context) {
 
     VkBufferView view;
     VkResult result = vulkanWrapper.vkCreateBufferView(device, &createInfo, NULL, &view);
+    LOG_IF_REFUSED("vkCreateBufferView", result);
 
     VT_SERIALIZE_CMD(VkBufferView, view);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -747,11 +794,13 @@ void vt_handle_vkCreateImage(VkContext* context) {
 
     VkImage image;
     VkResult result;
-    if (context->textureDecoder && TextureDecoder_isFormatSupported(context->textureDecoder, createInfo.format)) {
-        result = TextureDecoder_createImage(context->textureDecoder, &createInfo, &image);
+    TextureDecoder* textureDecoder = TextureDecoder_ofDevice(context, device);
+    if (textureDecoder && TextureDecoder_isFormatSupported(textureDecoder, createInfo.format)) {
+        result = TextureDecoder_createImage(textureDecoder, &createInfo, &image);
         if (result == VK_SUCCESS) RingBuffer_setStatus(context->clientRing, RING_STATUS_WAIT);
     }
     else result = vulkanWrapper.vkCreateImage(device, &createInfo, NULL, &image);
+    LOG_IF_REFUSED("vkCreateImage", result);
 
     VT_SERIALIZE_CMD(VkImage, image);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -765,8 +814,9 @@ void vt_handle_vkDestroyImage(VkContext* context) {
     VkDevice device = VkObject_fromId(deviceId);
     VkImage image = VkObject_fromId(imageId);
 
-    if (context->textureDecoder && TextureDecoder_containsImage(context->textureDecoder, image)) {
-        TextureDecoder_destroyImage(context->textureDecoder, image);
+    TextureDecoder* textureDecoder = TextureDecoder_ofImage(context, image);
+    if (textureDecoder) {
+        TextureDecoder_destroyImage(textureDecoder, image);
     }
     else vulkanWrapper.vkDestroyImage(device, image, NULL);
 }
@@ -794,12 +844,14 @@ void vt_handle_vkCreateImageView(VkContext* context) {
     vt_unserialize_vkCreateImageView((VkDevice)&deviceId, &createInfo, NULL, NULL, context->inputBuffer, &context->memoryPool);
     VkDevice device = VkObject_fromId(deviceId);
 
-    if (context->textureDecoder && TextureDecoder_isFormatSupported(context->textureDecoder, createInfo.format)) {
+    TextureDecoder* textureDecoder = TextureDecoder_ofDevice(context, device);
+    if (textureDecoder && TextureDecoder_isFormatSupported(textureDecoder, createInfo.format)) {
         createInfo.format = DECOMPRESSED_FORMAT;
     }
 
     VkImageView view;
     VkResult result = vulkanWrapper.vkCreateImageView(device, &createInfo, NULL, &view);
+    LOG_IF_REFUSED("vkCreateImageView", result);
 
     VT_SERIALIZE_CMD(VkImageView, view);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -825,6 +877,7 @@ void vt_handle_vkCreateShaderModule(VkContext* context) {
 
     ShaderModule* shaderModule;
     VkResult result = ShaderInspector_createModule(context->shaderInspector, device, createInfo.pCode, createInfo.codeSize, &shaderModule);
+    LOG_IF_REFUSED("vkCreateShaderModule", result);
 
     VT_SERIALIZE_CMD(VkShaderModule, (VkShaderModule)shaderModule);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -1095,6 +1148,7 @@ void vt_handle_vkCreateFramebuffer(VkContext* context) {
 
     VkFramebuffer framebuffer;
     VkResult result = vulkanWrapper.vkCreateFramebuffer(device, &createInfo, NULL, &framebuffer);
+    LOG_IF_REFUSED("vkCreateFramebuffer", result);
 
     VT_SERIALIZE_CMD(VkFramebuffer, framebuffer);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -1118,8 +1172,15 @@ void vt_handle_vkCreateRenderPass(VkContext* context) {
     vt_unserialize_vkCreateRenderPass((VkDevice)&deviceId, &createInfo, NULL, NULL, context->inputBuffer, &context->memoryPool);
     VkDevice device = VkObject_fromId(deviceId);
 
+    for (int i = 0; i < createInfo.attachmentCount; i++) {
+        VkAttachmentDescription* attachment = (VkAttachmentDescription*)&createInfo.pAttachments[i];
+        attachment->initialLayout = shownLayout(attachment->initialLayout);
+        attachment->finalLayout = shownLayout(attachment->finalLayout);
+    }
+
     VkRenderPass renderPass;
     VkResult result = vulkanWrapper.vkCreateRenderPass(device, &createInfo, NULL, &renderPass);
+    LOG_IF_REFUSED("vkCreateRenderPass", result);
 
     VT_SERIALIZE_CMD(VkRenderPass, renderPass);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -1578,8 +1639,9 @@ void vt_handle_vkCmdCopyBufferToImage(VkContext* context) {
     VkBufferImageCopy regions[regionCount];
     vt_unserialize_vkCmdCopyBufferToImage(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, NULL, NULL, regions, context->inputBuffer, &context->memoryPool);
 
-    if (context->textureDecoder && TextureDecoder_containsImage(context->textureDecoder, dstImage)) {
-        TextureDecoder_copyBufferToImage(context->textureDecoder, commandBuffer, srcBuffer, dstImage, dstImageLayout, regionCount, regions);
+    TextureDecoder* textureDecoder = TextureDecoder_ofImage(context, dstImage);
+    if (textureDecoder) {
+        TextureDecoder_copyBufferToImage(textureDecoder, commandBuffer, srcBuffer, dstImage, dstImageLayout, regionCount, regions);
     }
     else vulkanWrapper.vkCmdCopyBufferToImage(commandBuffer, srcBuffer, dstImage, dstImageLayout, regionCount, regions);
 }
@@ -1742,6 +1804,7 @@ void vt_handle_vkCmdWaitEvents(VkContext* context) {
     VkImageMemoryBarrier imageMemoryBarriers[imageMemoryBarrierCount];
     vt_unserialize_vkCmdWaitEvents(VK_NULL_HANDLE, NULL, events, NULL, NULL, NULL, memoryBarriers, NULL, bufferMemoryBarriers, NULL, imageMemoryBarriers, context->inputBuffer, &context->memoryPool);
 
+    showImageBarriers(imageMemoryBarrierCount, imageMemoryBarriers);
     vulkanWrapper.vkCmdWaitEvents(commandBuffer, eventCount, events, srcStageMask, dstStageMask, memoryBarrierCount, memoryBarriers, bufferMemoryBarrierCount, bufferMemoryBarriers, imageMemoryBarrierCount, imageMemoryBarriers);
 }
 
@@ -1762,6 +1825,7 @@ void vt_handle_vkCmdPipelineBarrier(VkContext* context) {
     VkImageMemoryBarrier imageMemoryBarriers[imageMemoryBarrierCount];
     vt_unserialize_vkCmdPipelineBarrier(VK_NULL_HANDLE, NULL, NULL, NULL, NULL, memoryBarriers, NULL, bufferMemoryBarriers, NULL, imageMemoryBarriers, context->inputBuffer, &context->memoryPool);
 
+    showImageBarriers(imageMemoryBarrierCount, imageMemoryBarriers);
     vulkanWrapper.vkCmdPipelineBarrier(commandBuffer, srcStageMask, dstStageMask, dependencyFlags, memoryBarrierCount, memoryBarriers, bufferMemoryBarrierCount, bufferMemoryBarriers, imageMemoryBarrierCount, imageMemoryBarriers);
 }
 
@@ -1991,12 +2055,23 @@ void vt_handle_vkCreateSwapchainKHR(VkContext* context) {
 
     RingBuffer_unsetStatus(context->clientRing, SWAPCHAIN_STATUS_SUBOPTIMAL);
 
+    // Pulse: the window's new size comes to the X server over another connection than this request, so it may still be on its way.
+    // If it stays different, the picture is cut or padded (XWindowSwapchain_presentImage) rather than refused.
+    for (int i = 0; i < 50 && (createInfo.imageExtent.width != windowSize[0] || createInfo.imageExtent.height != windowSize[1]); i++) {
+        const struct timespec moment = {.tv_nsec = 4000000};
+        nanosleep(&moment, NULL);
+        getWindowSize(&context->jmethods, windowId, windowSize);
+    }
+
     XWindowSwapchain* swapchain = NULL;
-    if (createInfo.imageExtent.width == windowSize[0] && createInfo.imageExtent.height == windowSize[1]) {
+    if (windowSize[0] > 0 && windowSize[1] > 0 && createInfo.imageExtent.width > 0 && createInfo.imageExtent.height > 0) {
         swapchain = XWindowSwapchain_create(device, context->graphicsQueueIndex, &createInfo, &context->jmethods, windowId);
-        if (!swapchain) result = VK_ERROR_INITIALIZATION_FAILED;
+        if (swapchain) ArrayList_add(&context->swapchains, swapchain);
+        else result = VK_ERROR_INITIALIZATION_FAILED;
     }
     else result = VK_ERROR_SURFACE_LOST_KHR;
+    logDriver("vkCreateSwapchainKHR %ux%u for a %dx%d window, format %d, usage 0x%x, present mode %d, %u images: VkResult %d", createInfo.imageExtent.width, createInfo.imageExtent.height,
+              windowSize[0], windowSize[1], createInfo.imageFormat, createInfo.imageUsage, createInfo.presentMode, createInfo.minImageCount, result);
 
     VT_SERIALIZE_CMD(VkSwapchainKHR, (VkSwapchainKHR)swapchain);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -2010,6 +2085,7 @@ void vt_handle_vkDestroySwapchainKHR(VkContext* context) {
     VkDevice device = VkObject_fromId(deviceId);
     XWindowSwapchain* swapchain = VkObject_fromId(swapchainId);
 
+    ArrayList_remove(&context->swapchains, swapchain);
     XWindowSwapchain_destroy(device, swapchain);
 }
 
@@ -2222,7 +2298,7 @@ void vt_handle_vkGetMemoryFdKHR(VkContext* context) {
     ResourceMemory* resourceMemory = VkObject_fromId(memoryId);
 
     VkResult result = resourceMemory->fd != -1 ? VK_SUCCESS : VK_ERROR_OUT_OF_HOST_MEMORY;
-    send_fds(context->clientFd, &resourceMemory->fd, 1, &result, sizeof(VkResult));
+    sendFd(context, resourceMemory->fd, result);
 }
 
 void vt_handle_vkGetPhysicalDeviceExternalSemaphoreProperties(VkContext* context) {
@@ -2247,9 +2323,9 @@ void vt_handle_vkGetSemaphoreFdKHR(VkContext* context) {
     VkDevice device = VkObject_fromId(deviceId);
     getFdInfo.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
 
-    int fd;
+    int fd = -1;
     VkResult result = vulkanWrapper.vkGetSemaphoreFd(device, &getFdInfo, &fd);
-    send_fds(context->clientFd, &fd, 1, &result, sizeof(VkResult));
+    sendFd(context, fd, result);
     CLOSEFD(fd);
 }
 
@@ -2275,9 +2351,9 @@ void vt_handle_vkGetFenceFdKHR(VkContext* context) {
     VkDevice device = VkObject_fromId(deviceId);
     getFdInfo.handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT;
 
-    int fd;
+    int fd = -1;
     VkResult result = vulkanWrapper.vkGetFenceFd(device, &getFdInfo, &fd);
-    send_fds(context->clientFd, &fd, 1, &result, sizeof(VkResult));
+    sendFd(context, fd, result);
     CLOSEFD(fd);
 }
 
@@ -2324,14 +2400,15 @@ void vt_handle_vkBindBufferMemory2(VkContext* context) {
     VkDevice device = VkObject_fromId(deviceId);
 
     VkBindBufferMemoryInfo bindInfos[bindInfoCount];
-    if (context->textureDecoder) {
+    TextureDecoder* textureDecoder = TextureDecoder_ofDevice(context, device);
+    if (textureDecoder) {
         vortekSerializerCastVkObject = false;
         vt_unserialize_vkBindBufferMemory2(VK_NULL_HANDLE, NULL, bindInfos, context->inputBuffer, &context->memoryPool);
         vortekSerializerCastVkObject = true;
 
         for (int i = 0; i < bindInfoCount; i++) {
             ResourceMemory* resourceMemory = (ResourceMemory*)bindInfos[i].memory;
-            TextureDecoder_addBoundBuffer(context->textureDecoder, resourceMemory, bindInfos[i].buffer, bindInfos[i].memoryOffset);
+            TextureDecoder_addBoundBuffer(textureDecoder, resourceMemory, bindInfos[i].buffer, bindInfos[i].memoryOffset);
             bindInfos[i].memory = resourceMemory->memory;
         }
     }
@@ -2339,8 +2416,8 @@ void vt_handle_vkBindBufferMemory2(VkContext* context) {
 
     VkResult result = vulkanWrapper.vkBindBufferMemory2(device, bindInfoCount, bindInfos);
 
-    if (result != VK_SUCCESS && context->textureDecoder) {
-        for (int i = 0; i < bindInfoCount; i++) TextureDecoder_removeBoundBuffer(context->textureDecoder, bindInfos[i].buffer);
+    if (result != VK_SUCCESS && textureDecoder) {
+        for (int i = 0; i < bindInfoCount; i++) TextureDecoder_removeBoundBuffer(textureDecoder, bindInfos[i].buffer);
     }
 
     vt_send(context->clientRing, result, NULL, 0);
@@ -2628,8 +2705,15 @@ void vt_handle_vkCreateRenderPass2(VkContext* context) {
     vt_unserialize_vkCreateRenderPass2((VkDevice)&deviceId, &createInfo, NULL, NULL, context->inputBuffer, &context->memoryPool);
     VkDevice device = VkObject_fromId(deviceId);
 
+    for (int i = 0; i < createInfo.attachmentCount; i++) {
+        VkAttachmentDescription2* attachment = (VkAttachmentDescription2*)&createInfo.pAttachments[i];
+        attachment->initialLayout = shownLayout(attachment->initialLayout);
+        attachment->finalLayout = shownLayout(attachment->finalLayout);
+    }
+
     VkRenderPass renderPass;
     VkResult result = vulkanWrapper.vkCreateRenderPass2(device, &createInfo, NULL, &renderPass);
+    LOG_IF_REFUSED("vkCreateRenderPass2", result);
 
     VT_SERIALIZE_CMD(VkRenderPass, renderPass);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -2740,6 +2824,7 @@ void vt_handle_vkCmdBindTransformFeedbackBuffersEXT(VkContext* context) {
     VkBuffer buffers[bindingCount];
     VkDeviceSize offsets[bindingCount];
     VkDeviceSize sizes[bindingCount];
+    FILL_ARRAY(sizes, bindingCount, VK_WHOLE_SIZE);
     vt_unserialize_vkCmdBindTransformFeedbackBuffersEXT(VK_NULL_HANDLE, NULL, NULL, buffers, offsets, sizes, context->inputBuffer, &context->memoryPool);
 
     vulkanWrapper.vkCmdBindTransformFeedbackBuffers(commandBuffer, firstBinding, bindingCount, buffers, offsets, sizes);
@@ -2755,6 +2840,8 @@ void vt_handle_vkCmdBeginTransformFeedbackEXT(VkContext* context) {
 
     VkBuffer counterBuffers[counterBufferCount];
     VkDeviceSize counterBufferOffsets[counterBufferCount];
+    FILL_ARRAY(counterBuffers, counterBufferCount, VK_NULL_HANDLE);
+    FILL_ARRAY(counterBufferOffsets, counterBufferCount, 0);
     vt_unserialize_vkCmdBeginTransformFeedbackEXT(VK_NULL_HANDLE, NULL, NULL, counterBuffers, counterBufferOffsets, context->inputBuffer, &context->memoryPool);
 
     vulkanWrapper.vkCmdBeginTransformFeedback(commandBuffer, firstCounterBuffer, counterBufferCount, counterBuffers, counterBufferOffsets);
@@ -2770,6 +2857,8 @@ void vt_handle_vkCmdEndTransformFeedbackEXT(VkContext* context) {
 
     VkBuffer counterBuffers[counterBufferCount];
     VkDeviceSize counterBufferOffsets[counterBufferCount];
+    FILL_ARRAY(counterBuffers, counterBufferCount, VK_NULL_HANDLE);
+    FILL_ARRAY(counterBufferOffsets, counterBufferCount, 0);
     vt_unserialize_vkCmdEndTransformFeedbackEXT(VK_NULL_HANDLE, NULL, NULL, counterBuffers, counterBufferOffsets, context->inputBuffer, &context->memoryPool);
 
     vulkanWrapper.vkCmdEndTransformFeedback(commandBuffer, firstCounterBuffer, counterBufferCount, counterBuffers, counterBufferOffsets);
@@ -2930,9 +3019,11 @@ void vt_handle_vkCmdBindVertexBuffers2(VkContext* context) {
     VkDeviceSize offsets[bindingCount];
     VkDeviceSize sizes[bindingCount];
     VkDeviceSize strides[bindingCount];
+    FILL_ARRAY(sizes, bindingCount, VK_WHOLE_SIZE);
+    FILL_ARRAY(strides, bindingCount, UINT64_MAX);
     vt_unserialize_vkCmdBindVertexBuffers2(VK_NULL_HANDLE, NULL, NULL, buffers, offsets, sizes, strides, context->inputBuffer, &context->memoryPool);
 
-    vulkanWrapper.vkCmdBindVertexBuffers2(commandBuffer, firstBinding, bindingCount, buffers, offsets, sizes, strides);
+    vulkanWrapper.vkCmdBindVertexBuffers2(commandBuffer, firstBinding, bindingCount, buffers, offsets, sizes, bindingCount > 0 && strides[0] != UINT64_MAX ? strides : NULL);
 }
 
 void vt_handle_vkCmdSetDepthTestEnable(VkContext* context) {
@@ -3295,8 +3386,9 @@ void vt_handle_vkCmdCopyBufferToImage2(VkContext* context) {
     vt_unserialize_vkCmdCopyBufferToImage2((VkCommandBuffer)&commandBufferId, &copyBufferToImageInfo, context->inputBuffer, &context->memoryPool);
     VkCommandBuffer commandBuffer = VkObject_fromId(commandBufferId);
 
-    if (context->textureDecoder && TextureDecoder_containsImage(context->textureDecoder, copyBufferToImageInfo.dstImage)) {
-        TextureDecoder_copyBufferToImage2(context->textureDecoder, commandBuffer, copyBufferToImageInfo.srcBuffer, copyBufferToImageInfo.dstImage, copyBufferToImageInfo.dstImageLayout, &copyBufferToImageInfo);
+    TextureDecoder* textureDecoder = TextureDecoder_ofImage(context, copyBufferToImageInfo.dstImage);
+    if (textureDecoder) {
+        TextureDecoder_copyBufferToImage2(textureDecoder, commandBuffer, copyBufferToImageInfo.srcBuffer, copyBufferToImageInfo.dstImage, copyBufferToImageInfo.dstImageLayout, &copyBufferToImageInfo);
     }
     else vulkanWrapper.vkCmdCopyBufferToImage2(commandBuffer, &copyBufferToImageInfo);
 }
@@ -3343,6 +3435,7 @@ void vt_handle_vkCmdSetEvent2(VkContext* context) {
     VkCommandBuffer commandBuffer = VkObject_fromId(commandBufferId);
     VkEvent event = VkObject_fromId(eventId);
 
+    showImageBarriers2(&dependencyInfo);
     vulkanWrapper.vkCmdSetEvent2(commandBuffer, event, &dependencyInfo);
 }
 
@@ -3369,6 +3462,7 @@ void vt_handle_vkCmdWaitEvents2(VkContext* context) {
     VkDependencyInfo dependencyInfos[eventCount];
     vt_unserialize_vkCmdWaitEvents2(VK_NULL_HANDLE, NULL, events, dependencyInfos, context->inputBuffer, &context->memoryPool);
 
+    for (int i = 0; i < eventCount; i++) showImageBarriers2(&dependencyInfos[i]);
     vulkanWrapper.vkCmdWaitEvents2(commandBuffer, eventCount, events, dependencyInfos);
 }
 
@@ -3379,6 +3473,7 @@ void vt_handle_vkCmdPipelineBarrier2(VkContext* context) {
     vt_unserialize_vkCmdPipelineBarrier2((VkCommandBuffer)&commandBufferId, &dependencyInfo, context->inputBuffer, &context->memoryPool);
     VkCommandBuffer commandBuffer = VkObject_fromId(commandBufferId);
 
+    showImageBarriers2(&dependencyInfo);
     vulkanWrapper.vkCmdPipelineBarrier2(commandBuffer, &dependencyInfo);
 }
 
@@ -3392,16 +3487,18 @@ void vt_handle_vkQueueSubmit2(VkContext* context) {
     VkFence fence = VkObject_fromId(fenceId);
 
     bool clientWaiting = RingBuffer_hasStatus(context->clientRing, RING_STATUS_WAIT);
-    if (context->textureDecoder) {
-        TextureDecoder_decodeAll(context->textureDecoder);
+    if (context->textureDecoders.size > 0) {
+        TextureDecoder_decodeAllOf(context);
         if (clientWaiting && !(clientWaiting = false)) vt_send(context->clientRing, VK_SUCCESS, NULL, 0);
     }
 
     VkSubmitInfo2 submits[submitCount];
     vt_unserialize_vkQueueSubmit2(VK_NULL_HANDLE, NULL, submits, VK_NULL_HANDLE, context->inputBuffer, &context->memoryPool);
 
+    pthread_mutex_lock(&context->queueMutex);
     VkResult result = vulkanWrapper.vkQueueSubmit2(queue, submitCount, submits, fence);
-    if (result == VK_ERROR_DEVICE_LOST) context->status = result;
+    pthread_mutex_unlock(&context->queueMutex);
+    LOG_IF_REFUSED("vkQueueSubmit2", result);
 
     if (clientWaiting) vt_send(context->clientRing, result, NULL, 0);
 }

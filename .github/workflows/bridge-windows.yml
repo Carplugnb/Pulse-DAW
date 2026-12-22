@@ -9,6 +9,7 @@ on:
       - 'tests/plugin/**'
       - 'third_party/fst/**'
       - 'tools/make_wine_runtime.sh'
+      - 'tools/patches/**'
       - 'third_party/winlator/vortek-client/**'
       - '.github/workflows/bridge-windows.yml'
   workflow_dispatch:
@@ -64,7 +65,8 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q gcc-aarch64-linux-gnu g++-aarch64-linux-gnu patchelf ninja-build zip
+          sudo apt-get install -y -q gcc-aarch64-linux-gnu g++-aarch64-linux-gnu patchelf ninja-build zip \
+            g++-mingw-w64-x86-64-posix meson glslang-tools   # DXVK 1.10.3
           tools/make_wine_runtime.sh bridge-win/PocketDAWBridge.exe pocketdaw-wine-runtime.zip 2>&1 | tee pack.log
       - name: 오류 요약
         if: failure()
@@ -106,17 +108,45 @@ jobs:
           aws s3 cp PulseBridge-windows-x64.zip "s3://$BUCKET/pc-bridge/PulseBridge-windows-x64.zip" \
             --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --content-type application/zip --cache-control "no-cache, max-age=0"
 
-  # 안드로이드 앱이 뒤에서 미리 받아 까는 Wine 런타임 (src/bridge/RuntimeSetup.cpp): R2 에 묶음과 latest.json 을 올린다
-  # (main 만, R2 비밀값이 있을 때). 주소: <공개 주소>/runtimes/wine-box64/latest.json
+  # 안드로이드 앱이 뒤에서 미리 받아 까는 Wine 런타임 (src/bridge/RuntimeSetup.cpp): GitHub 릴리스 windows-runtime 에
+  # 묶음과 latest.json 을 올린다 (main 만). R2 비밀값이 있으면 거기에도: <공개 주소>/runtimes/wine-box64/latest.json
   publish-wine-runtime:
     needs: wine-runtime
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: windows-runtime-publish
+      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: pocketdaw-wine-runtime
           path: rt
+      - name: GitHub 릴리스 windows-runtime 바꾸기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          VERSION="${GITHUB_SHA::7}"
+          FILE="Pulse-windows-runtime-$VERSION.zip"
+          mv rt/pocketdaw-wine-runtime.zip "$FILE"
+          SIZE=$(stat -c %s "$FILE")
+          SHA=$(sha256sum "$FILE" | cut -d' ' -f1)
+          jq -n --arg v "$VERSION" --arg u "https://github.com/$REPO/releases/download/windows-runtime/$FILE" --argjson s "$SIZE" --arg h "$SHA" \
+            '{id: "wine-box64", version: $v, url: $u, size: $s, sha256: $h}' > latest.json
+          cat latest.json
+          gh release view windows-runtime -R "$REPO" > /dev/null 2>&1 || gh release create windows-runtime -R "$REPO" --target "$GITHUB_SHA" --prerelease \
+            --title "Pulse Windows 플러그인 런타임" \
+            --notes "안드로이드 앱이 Windows VST3 를 돌릴 때 스스로 받는 묶음이에요 (Wine · Box64 · DXVK · 글꼴). 직접 받을 필요는 없어요. 들어 있는 것과 라이선스 · 소스 주소는 묶음 안 NOTICE.txt 에 있어요."
+          # 묶음 먼저, 그다음 latest.json. 이름에 판이 들어가 있어 받는 중인 앱도 끊기지 않는다. 옛 묶음은 하나만 남긴다
+          gh release upload windows-runtime "$FILE" -R "$REPO" --clobber
+          gh release upload windows-runtime latest.json -R "$REPO" --clobber
+          gh release view windows-runtime -R "$REPO" --json assets \
+            -q '[.assets[] | select(.name | startswith("Pulse-windows-runtime-"))] | sort_by(.createdAt) | reverse | .[2:] | .[].name' \
+            | while read -r old; do gh release delete-asset windows-runtime "$old" -R "$REPO" --yes || true; done
+          mkdir -p rt && mv "$FILE" rt/pocketdaw-wine-runtime.zip
       - name: R2에 올리기 (Wine 런타임)
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}

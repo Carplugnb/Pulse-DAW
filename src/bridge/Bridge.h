@@ -83,8 +83,22 @@ constexpr const char* rootPlaceholder =
 static_assert (std::char_traits<char>::length (rootPlaceholder) == 128);
 bool patchRootPlaceholder (const juce::File& file, const juce::File& root, juce::String& error);
 
-/** 런타임 묶음(.zip, 안에 runtime.json)을 runtimesFolder()에 푼다. 성공하면 그 런타임 id. */
+/** 런타임 묶음(.zip, 안에 runtime.json) 깔기는 두 단계다: 풀기(오래 걸린다. 그동안 플러그인을 써도 된다)와 갈아 끼우기(폴더 이름만 바꾼다). */
+constexpr const char* runtimeVersionFile = ".pd-version";
+/** runtimesFolder()/<이름>.ready 에 푼다 (아직 쓰이지 않는다). 뒤 스레드에서. version 은 폴더 안 .pd-version 에 적는다. */
+bool unpackRuntime (juce::InputStream& zipData, const juce::String& folderName, const juce::String& version, juce::String& error);
+/** 풀어 두고 아직 갈아 끼우지 않은 것의 판. 없으면 빈 문자열. */
+juce::String readyRuntimeVersion (const juce::String& folderName);
+enum class RuntimeSwap { done, nothing, inUse, failed };
+/** 풀어 둔 것으로 갈아 끼운다. 깔아 둔 Windows 플러그인 · 프리셋 · 인증(접두)은 그대로 옮겨 온다.
+    Windows 플러그인 · 검사 · 설치 프로그램이 돌고 있으면 아무것도 하지 않고 inUse. */
+RuntimeSwap swapInRuntime (const juce::String& folderName, juce::String& error);
+/** 갈아 끼우고 남은 옛 폴더를 지운다 (파일이 많아 오래 걸린다: 뒤 스레드에서). */
+void removeOldRuntimes();
+/** 풀고 바로 갈아 끼우기까지 (파일로 깔기 · 시험). 성공하면 그 런타임 id. 쓰는 중이면 빈 값과 까닭: 다음에 앱을 켤 때 갈아 끼운다. */
 juce::String installRuntime (juce::InputStream& zipData, const juce::String& folderName, juce::String& error);
+/** 들고 있는 동안 그 런타임을 갈아 끼우지 않게 한다. */
+std::shared_ptr<void> holdRuntime (const Runtime&);
 
 /** 이 기기에서 쓸 수 있는(또는 왜 못 쓰는지 알려 줄) 런타임들. */
 std::vector<Runtime> findRuntimes();
@@ -133,11 +147,25 @@ struct ScanResult
 };
 ScanResult scan (te::Engine&, const Runtime&, const juce::File& folderOrPlugin, int timeoutMsPerPlugin = 120000);
 
+/** 플러그인이 여는 인터넷 주소를 앱에 넘기는 작은 스크립트를 둔다 (Wine 의 winebrowser 가 부른다: windowsSettings). 돌려주는 값: 그 스크립트. */
+juce::File writeLinkScript (const Runtime&);
+/** 플러그인이 방금 열어 달라고 한 인터넷 주소 (http · https · mailto 만. 한 번 읽으면 비운다). */
+juce::StringArray takeOpenedLinks();
+/** 플러그인 화면(Direct3D 11 · Direct2D)을 그릴 DXVK 를 호스트 옆에 둔다 (Windows 프로그램은 자기 폴더의 dll 을 먼저 찾는다).
+    묶음에는 dxvk/<판>/ 이 여럿 있다 (tools/make_wine_runtime.sh). 고르는 까닭은 GpuInfo::dxvk 에.
+    돌려주는 값: 쓰는 판. 쓸 것이 없으면 빈 문자열 (Wine 기본 wined3d 로). */
+juce::String placeDxvk (const Runtime&, const juce::String& version);
 /** Wine 접두(가짜 C: 드라이브)가 만들어졌는지. 처음 한 번 wineboot 가 몇 분 걸린다 (Box64 위에서). */
 bool isPrefixReady (const Runtime&);
+/** 런타임을 새로 깔아서 옛 접두를 새 Wine 에 맞게 고쳐야 하나 (preparePrefix 가 한다). */
+bool prefixNeedsUpdate (const Runtime&);
 /** Wine 접두를 만든다 (wineboot -i). 이미 있으면 바로 true. 뒤 스레드에서만 부른다.
     한 번에 하나만 돌고, 다른 쪽이 만드는 중이면 끝날 때까지 기다린다. log 에 출력 끝부분. */
 bool preparePrefix (const Runtime&, juce::String& log, int timeoutMs = 10 * 60 * 1000);
+/** 묶음에 OpenGL (Mesa, gl/) 이 들어 있는가: OpenGL 로만 그리는 플러그인의 화면도 나온다. */
+bool hasOpenGL (const Runtime&);
+/** preparePrefix 가 접두에 넣는 Wine 설정 (.reg 글: 그래픽 드라이버 · 글꼴 이름 잇기 · 창 관리자 없음). 넣을 것이 없으면 비어 있다. */
+juce::String windowsSettings (const Runtime&);
 
 /** Wine 런타임 플러그인을 한 블록 늦게 받아 쓸지 (기본 켬). 시험에서 끄고 바로 받는 길과 비교한다. */
 inline std::atomic<bool> pipelineEmulated { true };
@@ -152,6 +180,26 @@ void registerFormat (te::Engine&);
 class Process;
 
 /** 브리지 너머의 플러그인 하나. */
+struct PendingReply;
+
+/** 이것이 있는 동안 메시지 스레드는 플러그인 상태들을 모두 합쳐 이만큼만 기다린다 (앱이 뒤로 갈 때 · 자동 저장).
+    넘으면 마지막으로 받아 둔 상태를 쓴다. 0 이면 기다리지 않는다. */
+struct StatePatience
+{
+    explicit StatePatience (int totalMs);
+    ~StatePatience();
+    static int remaining (int wantedMs);
+
+private:
+    static inline double until_ = 0.0;
+    const double previous_;
+};
+
+/** 브리지 플러그인들의 상태를 새로 부탁해 둔다 (기다리지 않는다. 바뀐 것이 있는 것만). */
+void refreshStates (te::Edit&);
+/** 부탁해 둔 상태 가운데 아직 안 온 것이 있나. */
+bool statesPending (te::Edit&);
+
 class BridgedInstance : public juce::AudioPluginInstance
 {
 public:
@@ -160,13 +208,26 @@ public:
                                                     double sampleRate, int blockSize, juce::String& error);
     ~BridgedInstance() override;
 
+    /** 화면 스레드가 브리지의 답을 기다리는 가장 긴 시간. 안드로이드는 5초 멈추면 앱을 닫으려 든다. */
+    static inline std::atomic<int> uiPatienceMs {
+       #if JUCE_ANDROID
+        4000
+       #else
+        20000
+       #endif
+    };
+
     bool isAlive() const;
+    /** 살아 있고, 부탁에 제때 답하고 있나. */
+    bool isAnswering() const;
     /** 같은 Wine 프로세스에 함께 있는 플러그인 수 (자기 포함). 혼자 띄웠으면 0. */
     int sharedSessions() const;
     /** 플러그인 자체 화면을 호스트 쪽 창으로 연다 (Wine 창). */
     bool showRemoteEditor();
-    /** 테스트용: 호스트 프로세스를 강제로 끝낸다. */
-    void killHostForTesting();
+    /** 호스트 프로세스를 강제로 끝낸다 (답이 없는 플러그인을 다시 켤 때). 같은 프로세스의 플러그인도 함께 끝난다. */
+    void killHost();
+    /** 시험용: 호스트의 화면 스레드를 이만큼 붙잡아 둔다 (멈춘 플러그인 흉내). */
+    void holdHostForTesting (int ms);
     int numLateBlocks() const { return lateBlocks_.load(); }
 
     void fillInPluginDescription (juce::PluginDescription& d) const override { d = desc_; }
@@ -181,7 +242,7 @@ public:
     bool hasEditor() const override;
     juce::AudioProcessorEditor* createEditor() override;
     /** 브리지에 메시지 하나 보내고 답을 기다린다 (플러그인 화면 그림 · 입력, 스레드에서). */
-    juce::ValueTree editorRequest (juce::ValueTree msg, int timeoutMs);
+    juce::ValueTree editorRequest (juce::ValueTree msg, int timeoutMs, const std::function<bool()>& cancelled = {});
 
     int getNumPrograms() override { return programs_.size(); }
     int getCurrentProgram() override { return currentProgram_; }
@@ -191,6 +252,10 @@ public:
 
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
+    /** 상태를 새로 부탁해 둔다 (기다리지 않는다). 바뀐 것이 없으면 false. */
+    bool refreshState();
+    /** 부탁한 상태가 아직 안 왔나. */
+    bool isStatePending() const;
 
     bool remoteHasEditor() const { return remoteHasEditor_; }
 
@@ -208,6 +273,7 @@ private:
     BridgedInstance (std::unique_ptr<Process>, const juce::PluginDescription&, const juce::ValueTree& info);
 
     void handleNotification (const juce::ValueTree&);
+    void becomePrepared (const juce::ValueTree& reply);
     void queueParam (int index, float value);
     juce::String textFor (int index, float value);
     float valueFor (int index, const juce::String& text);
@@ -260,8 +326,13 @@ private:
     std::atomic<int> currentProgram_ { 0 };
     std::atomic<bool> prepared_ { false };
     std::atomic<int> lateBlocks_ { 0 };
-    juce::MemoryBlock lastState_;
+    juce::MemoryBlock lastState_;               // 마지막으로 받았거나 넣은 상태 (stateLock_)
+    std::atomic<std::uint32_t> changes_ { 1 };  // 상태가 바뀌었을 수 있는 일마다 +1
+    std::uint32_t stateOf_ = 0;                 // lastState_ 가 담은 데까지의 번호 (stateLock_)
+    std::shared_ptr<PendingReply> stateFetch_;  // 부탁해 둔 상태 (stateLock_)
+    bool externalEditor_ = false;
     juce::CriticalSection stateLock_;
+    int prepareRound_ = 0;
 
     juce::AbstractFifo paramFifo_ { 2048 };
     std::vector<pdbridge::ParamChange> paramQueue_ = std::vector<pdbridge::ParamChange> (2048);
@@ -269,6 +340,7 @@ private:
 
     static BusesProperties busesFor (int numInputs, int numOutputs);
 
+    JUCE_DECLARE_WEAK_REFERENCEABLE (BridgedInstance)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BridgedInstance)
 };
 

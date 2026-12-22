@@ -6,6 +6,7 @@
 #include "../input/Actions.h"
 #include "../input/PointerInput.h"
 #include "../plugins/ArticulationSource.h"
+#include "TrimHandle.h"
 
 namespace pd
 {
@@ -96,7 +97,12 @@ public:
     double pixelsPerBeat() const { return pixelsPerBeat_; }
     /** 화면 왼쪽 끝에 보이는 박 (리전 안에서의 박). 컨트롤러 레인이 같은 가로 보기를 쓴다. */
     double scrollBeats() const { return scrollBeats_; }
-    double clipLengthBeats() const { return clipLength(); }
+    /** 리전이 보여 주는 구간 (리전 안의 박). 앞을 잘라 낸 리전은 0 보다 뒤에서 시작한다. */
+    double clipFromBeats() const { return clipFrom(); }
+    double clipEndBeats() const { return clipFrom() + clipLength(); }
+    /** 길이 손잡이의 자리 (시험용). 보이지 않으면 빈 네모. */
+    juce::Rectangle<float> noteHandle (const te::MidiNote&, trimhandle::End) const;
+    juce::Rectangle<float> clipEndHandle() const;
     double playheadInClip() const { return localPlayhead(); }
     /** 컨트롤러 레인에서 두 손가락으로 민 것·핀치를 넘겨받는다 (가로만). */
     void panZoomFromLane (juce::Point<float> centre, float deltaX, float scaleX) { panZoom ({ centre.x, rulerHeight + 1.0f }, { deltaX, 0.0f }, scaleX, 1.0f); }
@@ -111,7 +117,7 @@ public:
     static constexpr float keyWidth = 56.0f;
 
 private:
-    enum class Drag { none, done, ruler, audition, move, trimEnd, trimStart, brush, velocity, marquee, touchPending, touchPan };
+    enum class Drag { none, done, ruler, audition, move, trimEnd, trimStart, brush, velocity, marquee, touchPending, touchPan, openClip, clipEnd };
     enum class Edge { none, start, end };
 
     // PointerInput::Listener
@@ -147,7 +153,10 @@ public:
 private:
     const juce::Array<te::MidiNote*>& noteArray() const;
     double clipLength() const;
-    double clipStart() const;
+    /** 리전 안의 박 0 의 편곡 자리. */
+    double contentStart() const;
+    /** 리전이 시작하는 자리 (리전 안의 박). 보통 0, 앞을 잘라 냈으면 그만큼. */
+    double clipFrom() const;
     double localPlayhead() const;
     void scrollToNotes();
     void fitClipWidth();
@@ -155,6 +164,10 @@ private:
     juce::Rectangle<float> noteBounds (const te::MidiNote&) const;
     te::MidiNote* noteAt (juce::Point<float>) const;
     Edge edgeAt (const te::MidiNote&, juce::Point<float>, PointerKind) const;
+    /** 길이 손잡이를 보일 노트: 고른 것이 몇 개면 모두, 많으면 마지막에 만진 것 하나 (수십 개에 다 붙이면 노트가 안 보인다). */
+    std::vector<te::MidiNote*> notesWithHandles() const;
+    te::MidiNote* noteHandleAt (juce::Point<float>, PointerKind, Edge&) const;
+    void paintHandles (juce::Graphics&);
     bool exists (const te::MidiNote*) const;
     void pruneSelection();
     void clampView();
@@ -209,6 +222,9 @@ private:
     };
     std::vector<Original> originals_;
     te::MidiNote* dragNote_ = nullptr;
+    te::MidiNote* lastTouched_ = nullptr; // 많이 골랐을 때 손잡이가 붙는 노트
+    bool holdingHandle_ = false;          // 노트 밖으로 나온 손잡이를 잡았다
+    double ghostClipEnd_ = 0.0;           // 리전 끝을 끄는 동안의 새 끝 (리전 안의 박)
 
     int previewPitch_ = -1;
     double lastPlayhead_ = -1.0;

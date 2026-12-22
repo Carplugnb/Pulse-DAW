@@ -38,10 +38,15 @@ static VkResult createWindowImage(XWindowSwapchain* swapchain, VkFormat imageFor
     jboolean useHALPixelFormatBGRA8888 = imageFormat == VK_FORMAT_B8G8R8A8_UNORM || imageFormat == VK_FORMAT_B8G8R8A8_SRGB;
     AHardwareBuffer* hardwareBuffer = getWindowHardwareBuffer(swapchain->jmethods, swapchain->windowId, useHALPixelFormatBGRA8888);
 
+    if (!hardwareBuffer) {
+        logDriver("window image: no hardware buffer for window %d (format %d)", swapchain->windowId, imageFormat); // Pulse
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+
     AHardwareBuffer_Desc ahbDesc = {0};
     AHardwareBuffer_describe(hardwareBuffer, &ahbDesc);
-    swapchain->imageSize[0] = ahbDesc.width;
-    swapchain->imageSize[1] = ahbDesc.height;
+    swapchain->windowSize[0] = ahbDesc.width;
+    swapchain->windowSize[1] = ahbDesc.height;
 
     VkExternalFormatANDROID externalFormatAndroid = {0};
     externalFormatAndroid.sType = VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_ANDROID;
@@ -61,8 +66,8 @@ static VkResult createWindowImage(XWindowSwapchain* swapchain, VkFormat imageFor
     imageInfo.flags = VK_IMAGE_CREATE_ALIAS_BIT;
     imageInfo.imageType = VK_IMAGE_TYPE_2D;
     imageInfo.format = imageFormat;
-    imageInfo.extent.width = swapchain->imageSize[0];
-    imageInfo.extent.height = swapchain->imageSize[1];
+    imageInfo.extent.width = swapchain->windowSize[0];
+    imageInfo.extent.height = swapchain->windowSize[1];
     imageInfo.extent.depth = 1;
     imageInfo.mipLevels = 1;
     imageInfo.arrayLayers = 1;
@@ -74,11 +79,13 @@ static VkResult createWindowImage(XWindowSwapchain* swapchain, VkFormat imageFor
 
     VkResult result;
     result = vulkanWrapper.vkCreateImage(swapchain->device, &imageInfo, NULL, &swapchain->windowImage);
+    LOG_IF_REFUSED("window image: vkCreateImage", result);
     if (result != VK_SUCCESS) return result;
 
     VkAndroidHardwareBufferPropertiesANDROID ahbProperties = {0};
     ahbProperties.sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID;
-    vulkanWrapper.vkGetAndroidHardwareBufferPropertiesANDROID(swapchain->device, hardwareBuffer, &ahbProperties);
+    result = vulkanWrapper.vkGetAndroidHardwareBufferPropertiesANDROID(swapchain->device, hardwareBuffer, &ahbProperties);
+    LOG_IF_REFUSED("window image: vkGetAndroidHardwareBufferPropertiesANDROID", result);
 
     VkImportAndroidHardwareBufferInfoANDROID memoryImportInfo = {0};
     memoryImportInfo.sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID;
@@ -97,10 +104,22 @@ static VkResult createWindowImage(XWindowSwapchain* swapchain, VkFormat imageFor
     memoryInfo.memoryTypeIndex = getMemoryTypeIndex(ahbProperties.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 
     result = vulkanWrapper.vkAllocateMemory(swapchain->device, &memoryInfo, NULL, &swapchain->windowMemory);
-    if (result != VK_SUCCESS) return result;
-
-    result = vulkanWrapper.vkBindImageMemory(swapchain->device, swapchain->windowImage, swapchain->windowMemory, 0);
+    if (result == VK_SUCCESS) result = vulkanWrapper.vkBindImageMemory(swapchain->device, swapchain->windowImage, swapchain->windowMemory, 0);
+    logDriver("window image: buffer %ux%u stride %u format %u usage 0x%llx, %llu bytes, memory types 0x%x -> %u: VkResult %d", ahbDesc.width, ahbDesc.height, ahbDesc.stride, ahbDesc.format,
+              (unsigned long long)ahbDesc.usage, (unsigned long long)ahbProperties.allocationSize, ahbProperties.memoryTypeBits, memoryInfo.memoryTypeIndex, result);
     return result;
+}
+
+static void destroyWindowImage(VkDevice device, XWindowSwapchain* swapchain) {
+    if (swapchain->windowImage) {
+        vulkanWrapper.vkDestroyImage(device, swapchain->windowImage, NULL);
+        swapchain->windowImage = VK_NULL_HANDLE;
+    }
+
+    if (swapchain->windowMemory) {
+        vulkanWrapper.vkFreeMemory(device, swapchain->windowMemory, NULL);
+        swapchain->windowMemory = VK_NULL_HANDLE;
+    }
 }
 
 static VkResult createOffscreenImage(XWindowSwapchain* swapchain, XWindowSwapchain_Image* swapchainImage, VkFormat imageFormat, VkImageUsageFlags imageUsage) {
@@ -143,7 +162,6 @@ static VkResult createOffscreenImage(XWindowSwapchain* swapchain, XWindowSwapcha
 
     VkFenceCreateInfo fenceInfo = {0};
     fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
     result = vulkanWrapper.vkCreateFence(swapchain->device, &fenceInfo, NULL, &swapchainImage->fence);
     return result;
 }
@@ -188,9 +206,6 @@ static void setIdleImageThread(void* param) {
     SetIdleImageRequest* req = param;
 
     XWindowSwapchain_Image* swapchainImage = &req->swapchain->images[req->imageIndex];
-    const uint64_t timeout = 100000000;
-    vulkanWrapper.vkWaitForFences(req->swapchain->device, 1, &swapchainImage->fence, VK_TRUE, timeout);
-
     uint64_t frameTime = NSEC_PER_SEC / req->maxFramerate;
     uint64_t now = nanoTime();
 
@@ -203,6 +218,7 @@ static void setIdleImageThread(void* param) {
     nanosleep(&ts, NULL);
 
     swapchainImage->acquired = false;
+    req->swapchain->pendingTasks--;
     free(req);
 }
 
@@ -229,7 +245,11 @@ XWindowSwapchain* XWindowSwapchain_create(VkDevice device, uint32_t graphicsQueu
     swapchain->imageCount = swapchainInfo->minImageCount;
     swapchain->images = calloc(swapchain->imageCount, sizeof(XWindowSwapchain_Image));
     swapchain->jmethods = jmethods;
-    getWindowSize(swapchain->jmethods, windowId, swapchain->windowSize);
+    swapchain->imageSize[0] = swapchainInfo->imageExtent.width;
+    swapchain->imageSize[1] = swapchainInfo->imageExtent.height;
+    swapchain->imageFormat = swapchainInfo->imageFormat;
+    swapchain->imageUsage = swapchainInfo->imageUsage;
+    swapchain->graphicsQueueIndex = graphicsQueueIndex;
 
     if (createWindowImage(swapchain, swapchainInfo->imageFormat, swapchainInfo->imageUsage) != VK_SUCCESS) goto error;
     if (createCopyCommandBuffers(swapchain, graphicsQueueIndex) != VK_SUCCESS) goto error;
@@ -237,6 +257,7 @@ XWindowSwapchain* XWindowSwapchain_create(VkDevice device, uint32_t graphicsQueu
     for (int i = 0; i < swapchain->imageCount; i++) {
         if (swapchain->presentMode != VK_PRESENT_MODE_IMMEDIATE_KHR) {
             VkResult result = createOffscreenImage(swapchain, &swapchain->images[i], swapchainInfo->imageFormat, swapchainInfo->imageUsage);
+            LOG_IF_REFUSED("swapchain image", result);
             if (result != VK_SUCCESS) goto error;
         }
         else {
@@ -253,17 +274,28 @@ error:
     return NULL;
 }
 
+// Pulse: how long to wait for one frame before going on without it (a driver that hangs must not take the app with it)
+#define FRAME_TIMEOUT_NS 1000000000ull
+
+/** Pulse: waits until the copy of this image to the window is really done. false: not within the time (the image stays pending). */
+static bool waitForCopy(VkDevice device, XWindowSwapchain_Image* swapchainImage, uint64_t timeout) {
+    if (!swapchainImage->pending) return true;
+    VkResult result = vulkanWrapper.vkWaitForFences(device, 1, &swapchainImage->fence, VK_TRUE, timeout);
+    if (result == VK_TIMEOUT) return false;
+    LOG_IF_REFUSED("showing a frame: vkWaitForFences", result);
+    swapchainImage->pending = false;
+    return true;
+}
+
 void XWindowSwapchain_destroy(VkDevice device, XWindowSwapchain* swapchain) {
     if (!swapchain) return;
-    if (swapchain->windowImage) {
-        vulkanWrapper.vkDestroyImage(device, swapchain->windowImage, NULL);
-        swapchain->windowImage = VK_NULL_HANDLE;
-    }
 
-    if (swapchain->windowMemory) {
-        vulkanWrapper.vkFreeMemory(device, swapchain->windowMemory, NULL);
-        swapchain->windowMemory = VK_NULL_HANDLE;
-    }
+    // Pulse: a task on the thread pool may still use this swapchain, the GPU its images
+    uint32_t busyWaitIter = 0;
+    while (swapchain->pendingTasks > 0) busyWaitIter = busyWait(busyWaitIter);
+    for (int i = 0; swapchain->images && i < swapchain->imageCount; i++) waitForCopy(device, &swapchain->images[i], FRAME_TIMEOUT_NS);
+
+    destroyWindowImage(device, swapchain);
 
     if (swapchain->commandBuffers) {
         vulkanWrapper.vkFreeCommandBuffers(device, swapchain->commandPool, swapchain->imageCount, swapchain->commandBuffers);
@@ -300,6 +332,47 @@ void XWindowSwapchain_destroy(VkDevice device, XWindowSwapchain* swapchain) {
     MEMFREE(swapchain);
 }
 
+/** Pulse: the first image nobody uses, or -1. */
+static int findIdleImage(XWindowSwapchain* swapchain) {
+    for (int i = 0; i < swapchain->imageCount; i++) {
+        XWindowSwapchain_Image* swapchainImage = &swapchain->images[i];
+        if (swapchainImage->acquired || !waitForCopy(swapchain->device, swapchainImage, 0)) continue;
+        swapchainImage->acquired = true;
+        return i;
+    }
+    return -1;
+}
+
+static void finishAcquire(AcquireNextImageRequest* req, int imageIndex, VkResult result) {
+    // Pulse: "suboptimal" is a success, so it needs an image as well
+    if (result == VK_SUCCESS && RingBuffer_hasStatus(req->context->clientRing, SWAPCHAIN_STATUS_SUBOPTIMAL)) result = VK_SUBOPTIMAL_KHR;
+
+    if (result >= 0 && imageIndex >= 0 && (req->signalSemaphore || req->fence)) {
+        VkSubmitInfo submitInfo = {0};
+        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        if (req->signalSemaphore) {
+            submitInfo.pSignalSemaphores = &req->signalSemaphore;
+            submitInfo.signalSemaphoreCount = 1;
+        }
+
+        pthread_mutex_lock(&req->context->queueMutex);
+        VkResult submitResult = vulkanWrapper.vkQueueSubmit(req->swapchain->queue, 1, &submitInfo, req->fence);
+        pthread_mutex_unlock(&req->context->queueMutex);
+        LOG_IF_REFUSED("getting an image: vkQueueSubmit", submitResult);
+
+        if (submitResult != VK_SUCCESS) {
+            req->swapchain->images[imageIndex].acquired = false;
+            imageIndex = -1;
+            result = submitResult;
+        }
+    }
+
+    char outputBuffer[8];
+    *(int*)(outputBuffer + 0) = result;
+    *(int*)(outputBuffer + 4) = imageIndex;
+    RingBuffer_write(req->responseRing, outputBuffer, sizeof(outputBuffer));
+}
+
 static void acquireNextImageThread(void* param) {
     AcquireNextImageRequest* req = param;
     VkResult result = VK_SUCCESS;
@@ -308,36 +381,12 @@ static void acquireNextImageThread(void* param) {
     int imageIndex = -1;
     uint32_t busyWaitIter = 0;
     while (req->context->status >= 0) {
-        for (int i = 0; i < req->swapchain->imageCount; i++) {
-            XWindowSwapchain_Image* swapchainImage = &req->swapchain->images[i];
-            if (!swapchainImage->acquired) {
-                if (swapchainImage->fence) {
-                    VkResult status = vulkanWrapper.vkGetFenceStatus(req->swapchain->device, swapchainImage->fence);
-                    if (status == VK_NOT_READY) continue;
-                }
-                swapchainImage->acquired = true;
-                imageIndex = i;
-                break;
-            }
-        }
-
-        if (RingBuffer_hasStatus(req->context->clientRing, SWAPCHAIN_STATUS_SUBOPTIMAL)) {
-            result = VK_SUBOPTIMAL_KHR;
-            break;
-        }
-
+        imageIndex = findIdleImage(req->swapchain);
         if (imageIndex >= 0) break;
 
-        if (req->timeout == 0) {
-            result = VK_NOT_READY;
+        if (req->timeout != UINT64_MAX && nanoTime() > endTime) {
+            result = VK_TIMEOUT;
             break;
-        }
-        else if (req->timeout != UINT64_MAX) {
-            uint64_t currentTime = nanoTime();
-            if (currentTime > endTime) {
-                result = VK_TIMEOUT;
-                break;
-            }
         }
 
         busyWaitIter = busyWait(busyWaitIter);
@@ -345,21 +394,8 @@ static void acquireNextImageThread(void* param) {
 
     if (req->context->status < 0) result = req->context->status;
 
-    if ((result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) && (req->signalSemaphore || req->fence)) {
-        VkSubmitInfo submitInfo = {0};
-        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        if (req->signalSemaphore) {
-            submitInfo.pSignalSemaphores = &req->signalSemaphore;
-            submitInfo.signalSemaphoreCount = 1;
-        }
-
-        vulkanWrapper.vkQueueSubmit(req->swapchain->queue, 1, &submitInfo, req->fence);
-    }
-
-    char outputBuffer[8];
-    *(int*)(outputBuffer + 0) = result;
-    *(int*)(outputBuffer + 4) = imageIndex;
-    RingBuffer_write(req->responseRing, outputBuffer, sizeof(outputBuffer));
+    finishAcquire(req, imageIndex, result);
+    req->swapchain->pendingTasks--;
     free(req);
 }
 
@@ -367,19 +403,62 @@ void XWindowSwapchain_acquireNextImage(XWindowSwapchain* swapchain, VkContext* c
     short windowSize[2];
     getWindowSize(swapchain->jmethods, swapchain->windowId, windowSize);
 
-    if (swapchain->windowSize[0] != windowSize[0] || swapchain->windowSize[1] != windowSize[1]) {
+    if (swapchain->imageSize[0] != windowSize[0] || swapchain->imageSize[1] != windowSize[1]) {
         RingBuffer_setStatus(context->clientRing, SWAPCHAIN_STATUS_SUBOPTIMAL);
     }
 
-    AcquireNextImageRequest* acquireNextImageRequest = calloc(1, sizeof(AcquireNextImageRequest));
-    acquireNextImageRequest->responseRing = context->ringPool[ringId].ring;
-    acquireNextImageRequest->context = context;
-    acquireNextImageRequest->swapchain = swapchain;
-    acquireNextImageRequest->signalSemaphore = signalSemaphore;
-    acquireNextImageRequest->fence = fence;
-    acquireNextImageRequest->timeout = timeout;
+    AcquireNextImageRequest request = {0};
+    request.responseRing = context->ringPool[ringId].ring;
+    request.context = context;
+    request.swapchain = swapchain;
+    request.signalSemaphore = signalSemaphore;
+    request.fence = fence;
+    request.timeout = timeout;
 
+    // Pulse: there is nearly always an idle image, so answer right here. The thread pool is only for waiting.
+    const int imageIndex = findIdleImage(swapchain);
+    if (imageIndex >= 0 || timeout == 0) {
+        finishAcquire(&request, imageIndex, imageIndex >= 0 ? VK_SUCCESS : VK_NOT_READY);
+        return;
+    }
+
+    AcquireNextImageRequest* acquireNextImageRequest = calloc(1, sizeof(AcquireNextImageRequest));
+    *acquireNextImageRequest = request;
+    swapchain->pendingTasks++;
     ThreadPool_run(context->threadPool, acquireNextImageThread, acquireNextImageRequest);
+}
+
+/** Pulse: the window has changed size since the swapchain was made. Take its new buffer: a plug-in that draws only
+    when something changes would otherwise leave the window empty until it is touched. */
+static void followWindowSize(XWindowSwapchain* swapchain) {
+    short windowSize[2];
+    getWindowSize(swapchain->jmethods, swapchain->windowId, windowSize);
+    if (windowSize[0] <= 0 || windowSize[1] <= 0) return;
+    if (swapchain->windowImage && windowSize[0] == swapchain->windowSize[0] && windowSize[1] == swapchain->windowSize[1]) return;
+
+    for (int i = 0; i < swapchain->imageCount; i++) {
+        if (!waitForCopy(swapchain->device, &swapchain->images[i], FRAME_TIMEOUT_NS)) return;
+    }
+    destroyWindowImage(swapchain->device, swapchain);
+    if (createWindowImage(swapchain, swapchain->imageFormat, swapchain->imageUsage) != VK_SUCCESS) destroyWindowImage(swapchain->device, swapchain);
+}
+
+static void changeWindowImageLayout(XWindowSwapchain* swapchain, VkCommandBuffer commandBuffer, VkImageLayout from, VkImageLayout to, bool handOver) {
+    VkImageMemoryBarrier barrier = {0};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.srcAccessMask = from == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = handOver ? 0 : VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.oldLayout = from;
+    barrier.newLayout = to;
+    barrier.srcQueueFamilyIndex = handOver ? swapchain->graphicsQueueIndex : VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = handOver ? VK_QUEUE_FAMILY_FOREIGN_EXT : VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = swapchain->windowImage;
+    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.subresourceRange.levelCount = 1;
+    barrier.subresourceRange.layerCount = 1;
+
+    vulkanWrapper.vkCmdPipelineBarrier(commandBuffer, from == VK_IMAGE_LAYOUT_UNDEFINED ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                       handOver ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
 }
 
 void XWindowSwapchain_presentImage(XWindowSwapchain* swapchain, VkContext* context, uint32_t imageIndex, VkSemaphore* waitSemaphores, uint32_t waitSemaphoreCount) {
@@ -390,6 +469,8 @@ void XWindowSwapchain_presentImage(XWindowSwapchain* swapchain, VkContext* conte
         return;
     }
 
+    followWindowSize(swapchain);
+
     XWindowSwapchain_Image* swapchainImage = &swapchain->images[imageIndex];
     VkCommandBuffer commandBuffer = swapchain->commandBuffers[imageIndex];
 
@@ -398,16 +479,30 @@ void XWindowSwapchain_presentImage(XWindowSwapchain* swapchain, VkContext* conte
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vulkanWrapper.vkBeginCommandBuffer(commandBuffer, &beginInfo);
 
-    VkImageCopy region = {0};
-    region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    region.srcSubresource.layerCount = 1;
-    region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    region.dstSubresource.layerCount = 1;
-    region.extent.width = swapchain->imageSize[0];
-    region.extent.height = swapchain->imageSize[1];
-    region.extent.depth = 1;
+    // Pulse: the layouts are the ones the driver is told (Mali skips tiles it believes unchanged), and the buffer is
+    // handed over to the app's OpenGL screen. The swapchain image comes here as TRANSFER_SRC (see shownLayout).
+    if (swapchain->windowImage) {
+        changeWindowImageLayout(swapchain, commandBuffer, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, false);
 
-    vulkanWrapper.vkCmdCopyImage(commandBuffer, swapchainImage->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swapchain->windowImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        if (swapchain->windowSize[0] > swapchain->imageSize[0] || swapchain->windowSize[1] > swapchain->imageSize[1]) {
+            const VkClearColorValue black = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}};
+            const VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vulkanWrapper.vkCmdClearColorImage(commandBuffer, swapchain->windowImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
+            changeWindowImageLayout(swapchain, commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, false);
+        }
+
+        VkImageCopy region = {0};
+        region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.srcSubresource.layerCount = 1;
+        region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.dstSubresource.layerCount = 1;
+        region.extent.width = MIN(swapchain->imageSize[0], swapchain->windowSize[0]);
+        region.extent.height = MIN(swapchain->imageSize[1], swapchain->windowSize[1]);
+        region.extent.depth = 1;
+
+        vulkanWrapper.vkCmdCopyImage(commandBuffer, swapchainImage->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swapchain->windowImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        changeWindowImageLayout(swapchain, commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, true);
+    }
     vulkanWrapper.vkEndCommandBuffer(commandBuffer);
 
     VkSubmitInfo submitInfo = {0};
@@ -417,13 +512,23 @@ void XWindowSwapchain_presentImage(XWindowSwapchain* swapchain, VkContext* conte
     submitInfo.waitSemaphoreCount = waitSemaphoreCount;
     submitInfo.pWaitSemaphores = waitSemaphores;
 
-    VkPipelineStageFlags waitDstStageMask[waitSemaphoreCount];
+    VkPipelineStageFlags waitDstStageMask[waitSemaphoreCount + 1];
     if (waitSemaphoreCount > 0) {
-        for (int i = 0; i < waitSemaphoreCount; i++) waitDstStageMask[i] = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        // Pulse: what waits here is a copy, not drawing: waiting at COLOR_ATTACHMENT_OUTPUT let the copy run before the picture was drawn
+        for (int i = 0; i < waitSemaphoreCount; i++) waitDstStageMask[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
         submitInfo.pWaitDstStageMask = waitDstStageMask;
     }
 
-    vulkanWrapper.vkQueueSubmit(swapchain->queue, 1, &submitInfo, swapchainImage->fence);
+    pthread_mutex_lock(&context->queueMutex);
+    vulkanWrapper.vkResetFences(swapchain->device, 1, &swapchainImage->fence);
+    VkResult result = vulkanWrapper.vkQueueSubmit(swapchain->queue, 1, &submitInfo, swapchainImage->fence);
+    pthread_mutex_unlock(&context->queueMutex);
+    LOG_IF_REFUSED("showing a frame: vkQueueSubmit", result);
+
+    // Pulse: the app's screen reads the buffer as soon as it is told to, so tell it when the copy is done. Told earlier, it could
+    // keep showing the frame before (or nothing), and a plug-in that draws only when something changes sends no other one.
+    swapchainImage->pending = result == VK_SUCCESS;
+    if (!waitForCopy(swapchain->device, swapchainImage, FRAME_TIMEOUT_NS)) logDriver("a frame took more than a second to reach the window");
 
     (*swapchain->jmethods->env)->CallVoidMethod(swapchain->jmethods->env, swapchain->jmethods->obj,
                                                 swapchain->jmethods->updateWindowContent, swapchain->windowId);
@@ -433,6 +538,7 @@ void XWindowSwapchain_presentImage(XWindowSwapchain* swapchain, VkContext* conte
         setIdleImageRequest->swapchain = swapchain;
         setIdleImageRequest->imageIndex = imageIndex;
         setIdleImageRequest->maxFramerate = context->maxFramerate;
+        swapchain->pendingTasks++;
         ThreadPool_run(context->threadPool, setIdleImageThread, setIdleImageRequest);
     }
     else swapchainImage->acquired = false;

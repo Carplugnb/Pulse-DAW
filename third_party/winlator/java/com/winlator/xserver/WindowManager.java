@@ -209,6 +209,7 @@ public class WindowManager extends XResourceManager {
             drawableManager.removeDrawable(oldContent.id);
             Drawable newContent = drawableManager.createDrawable(oldContent.id, width, height, oldContent.visual);
             newContent.setOffscreenStorage(oldContent.isOffscreenStorage());
+            newContent.takeChildDrawables(oldContent); // Pulse: 한 번만 그리는 플러그인은 다시 얹어 주지 않는다
             newContent.setOnDrawListener(() -> triggerOnUpdateWindowContent(window));
             window.setContent(newContent);
         }

@@ -7,7 +7,8 @@ typedef struct XWindowSwapchain_Image {
     VkImage image;
     VkDeviceMemory memory;
     VkFence fence;
-    bool acquired;
+    atomic_bool acquired;
+    atomic_bool pending; // Pulse: its copy to the window has been submitted and not seen to finish
 } XWindowSwapchain_Image;
 
 typedef struct XWindowSwapchain {
@@ -17,7 +18,11 @@ typedef struct XWindowSwapchain {
     XWindowSwapchain_Image* images;
     int imageCount;
     short imageSize[2];
-    short windowSize[2];
+    short windowSize[2]; // Pulse: the size of windowImage (the window may have changed since)
+    VkFormat imageFormat;
+    VkImageUsageFlags imageUsage;
+    uint32_t graphicsQueueIndex;
+    atomic_int pendingTasks; // Pulse: tasks on the thread pool that still use this swapchain
     VkQueue queue;
     JMethods* jmethods;
     VkImage windowImage;

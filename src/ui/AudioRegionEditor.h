@@ -326,9 +326,16 @@ public:
         }
         if (! flexOn && ! pitchMode_ && ! takeMode_)
         {
-            g.setColour (theme::textDim);
-            g.setFont (theme::small (12.0f));
-            g.drawText (ui::u8 ("TimeBend 를 켜면 박(아래 눈금)을 끌어 옮길 수 있어요"), area.reduced (10.0f).removeFromTop (20.0f), juce::Justification::topLeft, false);
+            // 파형 위에 겹쳐도 읽히게 바탕을 깐다
+            const auto text = ui::u8 ("TimeBend를 켜면 박(아래 눈금)을 끌어 옮길 수 있어요");
+            const auto font = theme::small (12.0f);
+            const auto width = juce::GlyphArrangement::getStringWidth (font, text) + 16.0f;
+            const auto box = area.reduced (8.0f).removeFromTop (24.0f).removeFromLeft (width);
+            g.setColour (theme::surfaceHigh.withAlpha (0.92f));
+            g.fillRoundedRectangle (box, 8.0f);
+            g.setColour (theme::text);
+            g.setFont (font);
+            g.drawFittedText (text, box.reduced (8.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, 1);
         }
     }
 

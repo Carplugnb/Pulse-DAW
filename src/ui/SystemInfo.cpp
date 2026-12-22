@@ -99,6 +99,16 @@ juce::StringArray takeSharedFiles()
 
 void pretendShared (const juce::String&) {}
 
+bool coverForTest (bool cover)
+{
+    return call ([cover] (JNIEnv* env, jclass cls) -> bool
+    {
+        auto activity = juce::getMainActivity();
+        auto m = env->GetStaticMethodID (cls, "coverForTest", "(Landroid/app/Activity;Z)Z");
+        return m != nullptr && activity != nullptr && env->CallStaticBooleanMethod (cls, m, activity.get(), (jboolean) cover);
+    }, false);
+}
+
 juce::File copyContentUri (const juce::String& uri, const juce::File& destDir)
 {
     destDir.createDirectory();
@@ -198,6 +208,7 @@ int takeMemoryTrimLevel() { return 0; }
 static juce::StringArray& sharedForTest() { static juce::StringArray a; return a; }
 juce::StringArray takeSharedFiles() { auto out = sharedForTest(); sharedForTest().clear(); return out; }
 void pretendShared (const juce::String& url) { sharedForTest().add (url); }
+bool coverForTest (bool) { return false; }
 juce::File copyContentUri (const juce::String&, const juce::File&) { return {}; }
 juce::StringArray deviceAndChip()
 {

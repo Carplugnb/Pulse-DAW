@@ -14,6 +14,7 @@
 #include "../ui/SettingsSheet.h"
 #include "../ui/MasteringPage.h"
 #include "../ui/PluginImport.h"
+#include "../bridge/RemoteEditor.h"
 #include "../ui/SystemInfo.h"
 #include "../engine/Articulations.h"
 #include "../plugins/orchestra/OrchestraProcessor.h"
@@ -178,6 +179,89 @@ inline int runUiTest (const juce::File& outDir)
         clip = session.selectedClip();
         check (clip != nullptr && std::abs (session.clipLengthBeats (*clip) - 4.0) < 1.0e-6, "undo reverts the resize");
 
+        // 길이 손잡이: 고르면 양 끝에 보이고, 잡고 당기면 길이가 바뀐다 (리전 밖으로 나온 부분을 잡아도)
+        {
+            using E = trimhandle::End;
+            auto* region = session.createClip (*tracks[1], 22.0, 4.0);
+            region->getSequence().addNote (60, te::BeatPosition::fromBeats (0.0), te::BeatDuration::fromBeats (1.0), 100, 0, &session.undoManager());
+            region->getSequence().addNote (64, te::BeatPosition::fromBeats (3.0), te::BeatDuration::fromBeats (1.0), 100, 0, &session.undoManager());
+            const auto id = region->itemID;
+            const auto now = [&] { return dynamic_cast<te::MidiClip*> (te::findClipForID (session.edit(), id)); };
+            const auto spans = [&] { return juce::String (session.clipStartBeat (*now()), 2) + "+" + juce::String (session.clipLengthBeats (*now()), 2); };
+            const auto isAt = [&] (double start, double length) { return std::abs (session.clipStartBeat (*now()) - start) < 1.0e-6 && std::abs (session.clipLengthBeats (*now()) - length) < 1.0e-6; };
+            /** 높은 음(처음에 25박)이 편곡에서 어디 있나 */
+            const auto highNote = [&] { for (auto* n : now()->getSequence().getNotes()) if (n->getNoteNumber() == 64) return session.clipContentStart (*now()) + n->getStartBeat().inBeats(); return -1.0; };
+            const auto beats = [&] (double b) { return juce::Point<float> ((float) (b * arrange.pixelsPerBeat()), 0.0f); };
+            const auto left = arrange.trimHandleBounds (*region, 1, E::start), right = arrange.trimHandleBounds (*region, 1, E::end);
+            const auto body = arrange.pointFor (24.0, 1);
+            check (right.getWidth() >= 14.0f && left.getWidth() >= 14.0f && right.getCentreX() > body.x && left.getCentreX() < body.x,
+                   "a selected region shows a handle to pull at each end (" + right.toString() + ")");
+            snapshot ("01b-trim-handles");
+
+            // 오른쪽 손잡이의 바깥 절반을 잡고 당긴다
+            const auto outside = juce::Point<float> (arrange.pointFor (26.0, 1).x + right.getWidth() * 0.4f, right.getCentreY());
+            arrange.pointer().down (0, ev (outside, K::touch));
+            for (int i = 1; i <= 8; ++i)
+                arrange.pointer().drag (0, ev (outside + beats (2.0 * i / 8.0), K::touch));
+            snapshot ("01c-trim-pulling");
+            arrange.pointer().up (0, ev (outside + beats (2.0), K::touch));
+            check (isAt (22.0, 6.0), "pulling the right handle makes the region longer (" + spans() + ")");
+
+            // 왼쪽: 뒤로 밀면 앞이 가려지고(지워지지 않고), 앞으로 당기면 다시 나오고 그 앞은 빈다. 노트는 제자리에 있다
+            const auto pullLeft = [&] (double by)
+            {
+                const auto from = arrange.trimHandleBounds (*now(), 1, E::start).getCentre();
+                dragPath (arrange.pointer(), from, from + beats (by), K::touch);
+            };
+            pullLeft (2.0);
+            check (isAt (24.0, 4.0) && std::abs (highNote() - 25.0) < 1.0e-6 && now()->getSequence().getNumNotes() == 2,
+                   "pushing the left handle in hides the front and keeps the rest in place (" + spans() + ", note at " + juce::String (highNote(), 2) + ")");
+            juce::MemoryOutputStream exported;
+            session.exportMidi (exported, now());
+            juce::MemoryInputStream exportedIn (exported.getData(), exported.getDataSize(), false);
+            juce::MidiFile file;
+            file.readFrom (exportedIn);
+            int notesOut = 0;
+            double noteAt = -1.0;
+            for (int t = 0; t < file.getNumTracks(); ++t)
+                for (const auto* e : *file.getTrack (t))
+                    if (e->message.isNoteOn())
+                    {
+                        ++notesOut;
+                        noteAt = e->message.getTimeStamp() / file.getTimeFormat();
+                    }
+            check (notesOut == 1 && std::abs (noteAt - 1.0) < 0.01, "a trimmed region exports only what is inside it, where it sounds ("
+                                                                       + juce::String (notesOut) + " note at " + juce::String (noteAt, 2) + ")");
+            pullLeft (-4.0);
+            check (isAt (20.0, 8.0) && std::abs (highNote() - 25.0) < 1.0e-6 && now()->getSequence().getNumNotes() == 2,
+                   "pulling it out brings the front back and adds room before it (" + spans() + ", note at " + juce::String (highNote(), 2) + ")");
+            main->perform (Action::undo);
+            main->perform (Action::undo);
+            check (isAt (22.0, 6.0) && std::abs (highNote() - 25.0) < 1.0e-6, "undo gives both back (" + spans() + ")");
+
+            // 손잡이를 잡은 채 가만히 있다 당겨도 메뉴나 범위 선택으로 바뀌지 않는다
+            const auto menus = arrange.menusRequestedForTest();
+            const auto held = arrange.trimHandleBounds (*now(), 1, E::end).getCentre().translated (6.0f, 0.0f);
+            arrange.pointer().down (0, ev (held, K::touch));
+            pump (PointerInput::longPressMs + 150);
+            for (int i = 1; i <= 6; ++i)
+                arrange.pointer().drag (0, ev (held + beats (-2.0 * i / 6.0), K::touch));
+            arrange.pointer().up (0, ev (held + beats (-2.0), K::touch));
+            check (isAt (22.0, 4.0) && arrange.menusRequestedForTest() == menus && ! arrange.marqueeActive(), "holding a handle for a while before pulling still pulls (" + spans() + ")");
+
+            // 손잡이 자리를 두 번 톡 하면 그 자리에 하던 대로 새 리전
+            const auto before = tracks[1]->getClips().size();
+            const auto beside = arrange.pointFor (26.0, 1).translated (8.0f, 0.0f);
+            tap (arrange.pointer(), beside, K::touch);
+            check (session.selectedClip() == now() && isAt (22.0, 4.0), "a tap on a handle changes nothing");
+            tap (arrange.pointer(), beside, K::touch, 2);
+            check (tracks[1]->getClips().size() == before + 1 && session.selectedClip() != now(), "double-tapping next to a region still makes a new one there");
+            check (arrange.trimHandleBounds (*now(), 1, E::end).isEmpty(), "only the selected region has handles");
+            for (auto* c : std::vector<te::Clip*> { session.selectedClip(), now() })
+                if (c != nullptr)
+                    c->removeFromParent();
+        }
+
         const auto clipsOnPad = tracks[2]->getClips().size();
         dragPath (arrange.pointer(), arrange.pointFor (25.0, 2), arrange.pointFor (33.0, 2), K::mouse, juce::ModifierKeys::altModifier);
         check (tracks[2]->getClips().size() == clipsOnPad + 1, "Alt+drag copies the clip (Copy modifier)");
@@ -204,6 +288,33 @@ inline int runUiTest (const juce::File& outDir)
             check (! arrange.scrubbing() && std::abs (session.positionBeats() - 14.0) < 0.05
                        && session.loopStartBeat() == loopStart && session.loopEndBeat() == loopEnd,
                    "letting go leaves the playhead there and the cycle untouched");
+
+            // 재생 중에는 재생헤드가 지나간 좁은 줄만 다시 그린다: 그렇게 그린 것이 전체를 다시 그린 것과 같아야 한다 (자국이 남지 않게)
+            for (const auto mode : { theme::density::Mode::touch, theme::density::Mode::dense })
+            {
+                const auto before = theme::density::mode();
+                theme::density::mode() = mode;
+                const auto area = arrange.getLocalBounds();
+                session.seek (4.0);
+                auto partial = arrange.createComponentSnapshot (area, false, 1.0f);
+                double at = 4.0;
+                for (const auto next : { 4.13, 4.31, 4.52, 5.9 })
+                {
+                    session.seek (next);
+                    juce::Graphics g (partial);
+                    g.reduceClipRegion (arrange.playheadStripsForTest (at, next));
+                    arrange.paintEntireComponent (g, false);
+                    at = next;
+                }
+                const auto whole = arrange.createComponentSnapshot (area, false, 1.0f);
+                int different = 0;
+                for (int y = 0; y < whole.getHeight(); ++y)
+                    for (int x = 0; x < whole.getWidth(); ++x)
+                        different += partial.getPixelAt (x, y) != whole.getPixelAt (x, y) ? 1 : 0;
+                check (different == 0, juce::String ("the moving playhead leaves nothing behind (") + (mode == theme::density::Mode::touch ? "touch" : "dense")
+                                           + " sizes, " + juce::String (different) + " pixels)");
+                theme::density::mode() = before;
+            }
 
             // 눈금자 아래쪽 어디서나 끌면 재생헤드가 손가락을 따라간다 (헤드까지 찾아가지 않아도)
             dragPath (arrange.pointer(), arrange.playheadRowPointFor (2.0), arrange.playheadRowPointFor (6.0), K::touch);
@@ -232,7 +343,7 @@ inline int runUiTest (const juce::File& outDir)
             // 리전을 길게 누르면 바로 메뉴 (삭제 등), 빈 레인을 길게 누른 채 끌면 범위 선택, 그대로 떼면 메뉴
             auto* first = session.tracks()[0]->getClips().getFirst();
             const auto start = session.clipStartBeat (*first);
-            const auto from = arrange.pointFor (start + 0.5, 0);
+            const auto from = arrange.pointFor (start + 3.0, 0); // 끝의 길이 손잡이가 아닌 가운데
             const auto menusBefore = arrange.menusRequestedForTest();
             arrange.pointer().down (0, ev (from, K::touch));
             pump (PointerInput::longPressMs + 150);
@@ -844,6 +955,78 @@ inline int runUiTest (const juce::File& outDir)
         check (seq.getNumNotes() == before, "Delete removes the selected note");
 
         // Pencil
+        // 노트의 길이 손잡이: 고른 노트의 끝을 잡고 당긴다 (노트 밖으로 나온 부분을 잡아도). 리전 끝도 눈금자에서 당긴다
+        {
+            using E = trimhandle::End;
+            auto* region = session.selectedClip();
+            auto& seq = region->getSequence();
+            const auto notesBefore = seq.getNumNotes();
+            session.undoManager().beginNewTransaction ("test notes");
+            auto* a = seq.addNote (75, te::BeatPosition::fromBeats (8.0), te::BeatDuration::fromBeats (1.0), 100, 0, &session.undoManager());
+            auto* b = seq.addNote (75, te::BeatPosition::fromBeats (9.0), te::BeatDuration::fromBeats (0.25), 100, 0, &session.undoManager());
+            const auto lengthOfNote = [] (te::MidiNote* n) { return n->getLengthBeats().inBeats(); };
+            tap (roll.pointer(), roll.pointFor (8.5, 75), K::touch);
+            const auto end = roll.noteHandle (*a, E::end), start = roll.noteHandle (*a, E::start);
+            check (roll.selectedNotes().count (a) == 1 && end.getWidth() >= 11.0f && start.getWidth() >= 11.0f && end.getHeight() >= 14.0f,
+                   "a selected note shows a handle at each end (" + end.toString() + ")");
+            snapshot ("05b-note-handles");
+
+            // 손잡이가 옆 노트 위로 나와 있다: 톡 하면 옆 노트를 고르고, 당기면 이 노트가 길어진다
+            const auto grip = juce::Point<float> (roll.pointFor (9.0, 75).x + 5.0f, end.getCentreY());
+            tap (roll.pointer(), grip, K::touch);
+            check (roll.selectedNotes().count (b) == 1 && roll.selectedNotes().size() == 1 && std::abs (lengthOfNote (a) - 1.0) < 1.0e-6,
+                   "tapping a handle that covers the next note picks that note");
+            tap (roll.pointer(), roll.pointFor (8.5, 75), K::touch);
+            roll.pointer().down (0, ev (grip, K::touch));
+            const auto step = (float) roll.pixelsPerBeat();
+            for (int i = 1; i <= 8; ++i)
+                roll.pointer().drag (0, ev (grip.translated (step * (float) i / 8.0f, 0.0f), K::touch));
+            snapshot ("05c-note-pulling");
+            roll.pointer().up (0, ev (grip.translated (step, 0.0f), K::touch));
+            check (std::abs (lengthOfNote (a) - 2.0) < 0.01 && std::abs (lengthOfNote (b) - 0.25) < 1.0e-6,
+                   "pulling the handle makes the selected note longer (" + juce::String (lengthOfNote (a), 2) + ")");
+            const auto front = roll.noteHandle (*a, E::start).getCentre();
+            dragPath (roll.pointer(), front, front.translated (-step, 0.0f), K::touch);
+            check (std::abs (a->getStartBeat().inBeats() - 7.0) < 0.01 && std::abs (a->getEndBeat().inBeats() - 10.0) < 0.01, "the front handle pulls the start");
+
+            const auto back = roll.noteHandle (*a, E::end).getCentre();
+            dragPath (roll.pointer(), back, back.translated (step * -2.75f, 0.0f), K::touch);
+            check (std::abs (lengthOfNote (a) - 0.25) < 0.01, "and the end handle makes it short again (" + juce::String (lengthOfNote (a), 2) + ")");
+
+            // 되돌리면 노트 자체가 없어진다: 고른 목록에 남은 노트에 손잡이를 그리려다 죽지 않는다
+            for (int i = 0; i < 12 && seq.getNumNotes() > notesBefore; ++i)
+                session.undoManager().undo();
+            snapshot ("05d-after-undo");
+            check (seq.getNumNotes() == notesBefore, "undoing the notes away leaves no handles behind");
+
+            // 많이 고르면 손잡이는 마지막에 만진 것 하나에만 (노트를 다 가리지 않게)
+            focusEditor();
+            main->perform (Action::selectAll);
+            int shown = 0;
+            for (auto* n : seq.getNotes())
+                shown += roll.noteHandle (*n, E::end).isEmpty() ? 0 : 1;
+            check (roll.selectedNotes().size() == (size_t) seq.getNumNotes() && shown > 0, "select-all works with handles around");
+
+            const auto length = session.clipLengthBeats (*region);
+            roll.panZoomFromLane ({ 400.0f, 0.0f }, (float) (-(length - 12.0) * roll.pixelsPerBeat()), 1.0f);
+            const auto clipEnd = roll.clipEndHandle();
+            check (! clipEnd.isEmpty(), "the region's end can be grabbed in the ruler (" + clipEnd.toString() + ")");
+            if (! clipEnd.isEmpty())
+            {
+                const auto to = clipEnd.getCentre().translated (2.0f * (float) roll.pixelsPerBeat(), 0.0f);
+                roll.pointer().down (0, ev (clipEnd.getCentre(), K::touch));
+                for (int i = 1; i <= 8; ++i)
+                    roll.pointer().drag (0, ev (clipEnd.getCentre() + (to - clipEnd.getCentre()) * ((float) i / 8.0f), K::touch));
+                snapshot ("05e-region-end-pulling");
+                roll.pointer().up (0, ev (to, K::touch));
+                check (std::abs (session.clipLengthBeats (*region) - length - 2.0) < 0.01,
+                       "pulling the region's end in the piano roll makes the region longer (" + juce::String (session.clipLengthBeats (*region), 2) + ")");
+                session.undoManager().undo();
+            }
+            roll.panZoomFromLane ({ 400.0f, 0.0f }, 100000.0f, 1.0f);
+            tap (roll.pointer(), roll.pointFor (0.3, 90), K::touch); // 고른 것 풀기
+        }
+
         editor.modeButton (PianoRoll::Mode::pencil).setToggleState (true, juce::sendNotificationSync);
         check (roll.mode() == PianoRoll::Mode::pencil, "Pencil button switches mode");
         tap (roll.pointer(), roll.pointFor (4.3, 70), K::touch);
@@ -1764,6 +1947,16 @@ inline int runUiTest (const juce::File& outDir)
         snapshot ("62-shared-file-import");
         main->showOverlay (nullptr);
         pump (200);
+        // Windows 플러그인 화면 위 띠의 "파일 넣기" (라이선스 파일) 도 같은 창을 연다
+        if (check (bridge::RemoteEditorView::onAddFile != nullptr, "a Windows plug-in's screen can take files in"))
+        {
+            bridge::RemoteEditorView::onAddFile();
+            pump (200);
+            sheet = dynamic_cast<ui::Sheet*> (main->overlay());
+            check (sheet != nullptr && dynamic_cast<PluginImportPage*> (sheet->content()) != nullptr, "'add file' on a plug-in's screen opens the import sheet");
+            main->showOverlay (nullptr);
+            pump (200);
+        }
         shared.getParentDirectory().deleteRecursively();
     }
 
@@ -1830,8 +2023,25 @@ inline int runUiTest (const juce::File& outDir)
             home->viewport().setViewPosition (0, 0);
 
             const auto before = session.listProjects().size();
+            // 프리셋 목록과 플러그인 화면을 연 채 다른 프로젝트로: 둘 다 옛 플러그인을 놓아야 한다. 붙들고 있으면 나중에
+            // 그 플러그인이 지워질 때 이미 없어진 프로젝트를 건드려, 멈추거나 꺼졌다
+            struct Gone : te::SelectableListener
+            {
+                void selectableObjectChanged (te::Selectable*) override {}
+                void selectableObjectAboutToBeDeleted (te::Selectable*) override { gone = true; }
+                bool gone = false;
+            } old;
+            if (auto* t = session.tracks().getFirst())
+                if (auto* instrument = session.instrumentOf (*t))
+                {
+                    session.select (t, nullptr);
+                    main->browser().showPresets();
+                    main->pluginsArea().openEditor (t->itemID, instrument->itemID, false);
+                    instrument->addSelectableListener (&old);
+                }
             home->templateTile (1)->triggerClick(); // 비트
             pump (80);
+            check (old.gone, "opening another project lets go of the old project's plug-ins (preset list and plug-in screen open)");
             juce::StringArray names;
             for (auto* t : session.tracks())
                 names.add (t->getName());
@@ -2463,6 +2673,76 @@ inline int runUiTest (const juce::File& outDir)
         im.finishAnimationForTesting();
         main->setSize (1280, 800);
         pump (100);
+
+        // 이 설정을 꺼 두면 전에는 매초 전환을 새로 시작해, 가만히 있어도 화면 전체를 1초에 12번 다시 배치했다
+        const auto layouts = [] { return perf::Log::get().stats["main.resized"].count; };
+        const auto before = layouts();
+        pump (2300);
+        check (layouts() - before <= 1, "an idle screen is not laid out again and again (" + juce::String (layouts() - before) + " in 2.3 s)");
+    }
+
+    // 클립을 고르지 않았으면: 편집창 빈 자리를 톡 누르면 고른 트랙의 클립이 열린다
+    {
+        main->showPanel (MainComponent::Panel::editor);
+        te::AudioTrack* withClips = nullptr;
+        for (auto* t : session.visibleTracks())
+            if (withClips == nullptr && ! t->getClips().isEmpty() && dynamic_cast<te::MidiClip*> (t->getClips().getFirst()) != nullptr)
+                withClips = t;
+        session.select (withClips, nullptr);
+        pump (400);
+        check (withClips != nullptr && session.selectedAnyClip() == nullptr, "a track can be chosen without a clip");
+        auto& r = main->pianoRoll();
+        tap (r.pointer(), { (float) r.getWidth() * 0.6f, (float) r.getHeight() * 0.6f }, K::touch);
+        pump (200);
+        auto* opened = session.selectedAnyClip();
+        check (opened != nullptr && opened->getTrack() == withClips, "tapping the empty editor opens a clip of the chosen track");
+        check (session.selectedTrack() == withClips, "opening a clip keeps the chosen track");
+    }
+
+    // 고른 채널의 M·S 가 바탕에 묻히지 않는다 · 짧은 트랙 이름은 잘리지 않는다
+    {
+        main->showPanel (MainComponent::Panel::mixer);
+        pump (400);
+        auto* chosen = session.selectedTrack();
+        juce::Colour onChosen, onOther;
+        for (int i = 0; i < main->mixer().numStrips(); ++i)
+            (main->mixer().strip (i)->track() == chosen ? onChosen : onOther) = main->mixer().strip (i)->muteButton().findColour (juce::TextButton::buttonColourId);
+        check (onChosen == theme::raisedHi && onOther == theme::raised, "M and S stay visible on the selected mixer channel");
+        if (auto* last = main->mixer().strip (main->mixer().numStrips() - 1); last != nullptr && last->track() != nullptr)
+        {
+            session.select (last->track(), nullptr); // 기다리지 않고 바로: 바탕만 먼저 바뀌면 단추가 잠깐 사라져 보인다
+            check (last->muteButton().findColour (juce::TextButton::buttonColourId) == theme::raisedHi, "M and S change together with the selected channel");
+            session.select (chosen, nullptr);
+        }
+        juce::StringArray cut;
+        for (int i = 0; i < main->arrange().numHeaders(); ++i)
+        {
+            auto& label = main->arrange().header (i)->nameLabel();
+            const auto text = label.getText();
+            const auto room = (float) label.getBorderSize().subtractedFrom (label.getLocalBounds()).getWidth();
+            if (text.length() <= 6 && juce::GlyphArrangement::getStringWidth (label.getFont(), text) * 0.85f > room)
+                cut.add (text);
+        }
+        check (cut.isEmpty(), "short track names fit in the track header (" + cut.joinIntoString (", ") + ")");
+    }
+
+    // 안 보이는 패널은 쉬고, 보이게 되면 지금 고른 트랙으로 맞춘다
+    {
+        main->showPanel (MainComponent::Panel::none);
+        const auto rebuilds = [] { return perf::Log::get().stats["plugins.rebuild"].count; };
+        const auto all = session.tracks();
+        auto* wasTrack = session.selectedTrack();
+        auto* wasClip = session.selectedAnyClip();
+        const auto before = rebuilds();
+        for (auto* t : all)
+            session.select (t, nullptr);
+        const auto hidden = rebuilds() - before;
+        main->showPanel (MainComponent::Panel::plugins);
+        pump (100);
+        check (hidden == 0 && (all.size() < 2 || rebuilds() > before),
+               "a hidden plug-ins panel does no work while tracks are selected, and catches up when shown");
+        session.select (wasTrack, wasClip);
+        pump (100);
     }
 
     // 기기 부하: CPU가 한계에 가까우면 미리 알리고 가장 무거운 트랙을 얼릴 수 있게
@@ -2537,6 +2817,13 @@ inline int runUiTest (const juce::File& outDir)
                 pump (100);
                 check (offered && session.effectsOf (*t).size() == before,
                        "removing a plug-in offers undo in the notice and undo brings it back");
+                if (auto* back = session.effectsOf (*t).getLast())
+                    session.removePlugin (*back);
+                pump (50);
+                const auto again = bar.isVisible() && bar.actionLabel() == juce::String::fromUTF8 ("되돌리기");
+                main->perform (Action::undo);
+                check (again && ! bar.isVisible() && session.effectsOf (*t).size() == before,
+                       "undoing with the toolbar takes the notice's undo button away (it would undo something else)");
                 if (auto* back = session.effectsOf (*t).getLast())
                     session.removePlugin (*back);
                 main->snackbar().setVisible (false);
@@ -4918,6 +5205,25 @@ inline int runUiTest (const juce::File& outDir)
         }
         pump (200);
         check (! arr.isAddingTrack() && session.tracks().size() == before + 1, "the track is added right after (double taps add one)");
+
+        // 휴대폰 가로로 에디터를 열어 두면 트랙 자리가 한두 줄뿐이다: 새 트랙이 맨 아래 + 자리에 밀려나지 않고 보여야 한다
+        const auto was = main->getBounds();
+        main->setSize (914, 411);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (200);
+        arr.addTrackSoon ("Keys", [&session] { session.addInstrumentTrack (InstrumentPreset::keys); });
+        pump (300);
+        const auto row = arr.numHeaders() - 1;
+        const auto head = arr.header (row)->getBounds();
+        const auto rowHeight = juce::roundToInt (arr.trackTopForTest (row + 1) - arr.trackTopForTest (row));
+        const auto shown = juce::jmin (head.getBottom(), arr.getHeight()) - head.getY(); // 눈금자 위로 넘어간 만큼은 이미 잘려 있다
+        const auto room = arr.getHeight() - juce::roundToInt (arr.rulerHeightForTest());
+        check (session.tracks().size() == before + 2 && shown >= juce::roundToInt (0.9 * juce::jmin (rowHeight, room)),
+               "a track added on a phone is on screen, not pushed out by the empty space below (" + juce::String (shown) + " of " + juce::String (rowHeight)
+                   + " px, room for " + juce::String (room) + ")");
+        snapshot ("48-phone-track-added");
+        main->setBounds (was);
+        pump (200);
     }
 
     // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)

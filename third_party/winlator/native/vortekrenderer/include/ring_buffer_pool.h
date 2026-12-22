@@ -15,7 +15,7 @@
 typedef unsigned char ringid_t;
 
 typedef struct RingBufferPool {
-    bool acquired;
+    atomic_bool acquired; // Pulse: given back on another thread than the one that takes it next
     RingBuffer* ring;
 } RingBufferPool;
 

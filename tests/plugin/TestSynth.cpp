@@ -7,6 +7,40 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#if JUCE_WINDOWS
+ #include <juce_gui_extra/juce_gui_extra.h>
+ #include "GpuPanel.h"
+ #include "GlPanel.h"
+
+/** Windows 편집 화면: 위는 Direct2D 창에 바로 그리는 칸 (기기 GPU 길, GpuPanel.cpp), 가운데는 JUCE 기본 화면, 아래는 OpenGL 칸 (GlPanel.cpp). */
+class TestSynthEditor final : public juce::AudioProcessorEditor
+{
+public:
+    explicit TestSynthEditor (juce::AudioProcessor& p) : AudioProcessorEditor (p), generic (p)
+    {
+        addAndMakeVisible (gpu);
+        gpu.setHWND (pdCreateGpuPanel());
+        addAndMakeVisible (generic);
+        addAndMakeVisible (gl);
+        gl.setHWND (pdCreateGlPanel());
+        setSize (generic.getWidth(), gpuHeight + generic.getHeight() + glHeight);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        gpu.setBounds (r.removeFromTop (gpuHeight));
+        gl.setBounds (r.removeFromBottom (glHeight));
+        generic.setBounds (r);
+    }
+
+private:
+    static constexpr int gpuHeight = 160, glHeight = 70;
+    juce::HWNDComponent gpu, gl;
+    juce::GenericAudioProcessorEditor generic;
+};
+#endif
+
 class TestSynth final : public juce::AudioProcessor
 {
 public:
@@ -21,7 +55,14 @@ public:
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
     bool hasEditor() const override { return true; }
-    juce::AudioProcessorEditor* createEditor() override { return new juce::GenericAudioProcessorEditor (*this); }
+    juce::AudioProcessorEditor* createEditor() override
+    {
+       #if JUCE_WINDOWS
+        return new TestSynthEditor (*this);
+       #else
+        return new juce::GenericAudioProcessorEditor (*this);
+       #endif
+    }
 
     int getNumPrograms() override { return 3; }
     int getCurrentProgram() override { return program; }

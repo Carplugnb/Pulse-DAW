@@ -29,6 +29,16 @@ struct Checker
     }
 };
 
+/** 메시지를 이만큼 처리하며 기다린다. 안드로이드에는 그런 길이 없어서 그냥 기다린다 (거기서는 이 시험들을 돌리지 않는다). */
+inline void pumpMessages (int ms)
+{
+   #if JUCE_MODAL_LOOPS_PERMITTED
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (ms);
+   #else
+    juce::Thread::sleep (ms);
+   #endif
+}
+
 /** 테스트마다 비어 있는 임시 프로젝트 폴더. */
 inline juce::File freshFolder (const juce::String& name)
 {

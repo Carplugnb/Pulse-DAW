@@ -252,10 +252,31 @@ TextureDecoder* TextureDecoder_create(VkContext* context, VkPhysicalDevice physi
     textureDecoder->device = device;
     textureDecoder->imageCacheSize = context->imageCacheSize;
     textureDecoder->threadPool = context->threadPool;
+    textureDecoder->queueMutex = &context->queueMutex;
 
     createCopyCommandBuffer(textureDecoder, context->graphicsQueueIndex);
     if (context->driverID == VK_DRIVER_ID_SAMSUNG_PROPRIETARY) textureDecoder->deviceSupportedFormats = getDeviceSupportedFormats(physicalDevice);
     return textureDecoder;
+}
+
+TextureDecoder* TextureDecoder_ofDevice(VkContext* context, VkDevice device) {
+    for (int i = 0; i < context->textureDecoders.size; i++) {
+        TextureDecoder* textureDecoder = context->textureDecoders.elements[i];
+        if (textureDecoder->device == device) return textureDecoder;
+    }
+    return NULL;
+}
+
+TextureDecoder* TextureDecoder_ofImage(VkContext* context, VkImage image) {
+    for (int i = 0; i < context->textureDecoders.size; i++) {
+        TextureDecoder* textureDecoder = context->textureDecoders.elements[i];
+        if (TextureDecoder_containsImage(textureDecoder, image)) return textureDecoder;
+    }
+    return NULL;
+}
+
+void TextureDecoder_decodeAllOf(VkContext* context) {
+    for (int i = 0; i < context->textureDecoders.size; i++) TextureDecoder_decodeAll(context->textureDecoders.elements[i]);
 }
 
 void TextureDecoder_destroy(TextureDecoder* textureDecoder) {
@@ -319,7 +340,9 @@ void TextureDecoder_decodeAll(TextureDecoder* textureDecoder) {
         submitInfo.commandBufferCount = 1;
         submitInfo.pCommandBuffers = &textureDecoder->commandBuffer;
 
+        pthread_mutex_lock(textureDecoder->queueMutex);
         vulkanWrapper.vkQueueSubmit(textureDecoder->queue, 1, &submitInfo, textureDecoder->fence);
+        pthread_mutex_unlock(textureDecoder->queueMutex);
         vulkanWrapper.vkWaitForFences(textureDecoder->device, 1, &textureDecoder->fence, VK_TRUE, UINT64_MAX);
         vulkanWrapper.vkResetFences(textureDecoder->device, 1, &textureDecoder->fence);
 

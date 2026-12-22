@@ -16,5 +16,6 @@ PocketDAW 앱 안에 내장 악기로 직접 컴파일하려고 아래만 고쳤
   sst-plugininfra(경로·CPU 기능·strnatcmp, 생성 파일은 `gen/`), MTS-ESP 클라이언트는 Dexed와 같은 것을 같이 씀
 - 테마는 앱에 들어 있는 기본 벡터 테마만 (설치용 테마 묶음 35MB는 뺌)
 - `libs/sst-plugininfra/src/misc_linux.cpp`: 안드로이드 33 미만에서는 backtrace를 쓰지 않음
+- 화면(`Knob.h`·`ButtonList.h`)과 `MidiHandler.cpp`의 늦게 불리는 람다도 지워진 대상을 만지지 않게 확인한다.
 - ObxfProcessor: 패치 적용을 미루는 `Timer::callAfterDelay`와 `callAsync` 람다가 프로세서가
   지워진 뒤에 실행되면 죽던 문제를 `pocketdawAlive` weak_ptr 확인으로 막음 (트랙 삭제 직후 충돌).

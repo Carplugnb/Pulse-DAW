@@ -34,6 +34,7 @@
 - `OpenGlImage`·`OpenGlMultiImage`: OpenGL 컨텍스트가 새로 만들어지면(화면이 가려졌다 다시 보일 때, 안드로이드는
   화면 상태가 바뀔 때마다) 텍스처가 지워지는데 이미지를 다시 올리지 않아 글자·이름 칸이 검은 상자로 보였다.
   마지막 이미지를 기억해 두었다가 텍스처가 없으면 다시 올린다.
+- `FullInterface::renderOpenGL`: 배율이 바뀌면 메시지 스레드에 맡기던 일이 화면이 닫힌 뒤에 불려 앱이 죽던 문제 (`self_`).
 - 안드로이드: 화면을 vsync(`setSwapInterval(1)`)로 그린다 (프레임 제한 없이 그리면 발열로 클럭이 내려간다).
 - 화면 배율 (#64): Vital의 JUCE 포크에는 `Component::getPixelScaling()`이 있어, `FullInterface`의 하위 부품 좌표가
   화소 단위(`getWidth() * display_scale_`)로 다뤄졌다. 기본 JUCE에는 없어서 배율이 1이 아니면(안드로이드는 늘 2~3배,
@@ -51,3 +52,8 @@
   안드로이드는 앱 전체가 `-ffp-contract=fast-honor-pragmas`라 이 지시가 먹는다.
 - 확인: `tools/check_vital_neon.sh`가 SIMD 함수를 x86과 aarch64(qemu)로 돌려 비교한다 (데스크톱 CI에서도 돈다).
   별도 검증에서 시험 패치 렌더가 x86과 상관 0.99999 이상, 잔차 SNR 49.6~108 dB였다 (남은 차이는 libm 차이).
+
+## 만들기 속도 (2026-12)
+- `synthesis/framework/processor_router.{h,cpp}`·`processor.h`: 처리 순서를 정할 때 의존 관계를 이미 본 처리기 목록에서
+  하나씩 찾던 것을, 처리기마다 둔 방문 표시로 바꿨다. 순서와 결과는 그대로다 (예전 방식과 76,392번 호출을 비교해 다른 것이 없었고,
+  같은 곡을 렌더한 소리도 비트까지 같다).

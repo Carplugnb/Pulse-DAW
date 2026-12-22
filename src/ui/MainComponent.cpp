@@ -17,6 +17,7 @@
 #include "SystemInfo.h"
 #include "SettingsSheet.h"
 #include "PluginImport.h"
+#include "../bridge/RemoteEditor.h"
 #include "PcBridgePage.h"
 #include "MasteringPage.h"
 #include "AppSettings.h"
@@ -161,6 +162,7 @@ MainComponent::MainComponent (Session& s)
             gl_.detach();
     };
     plugins_.onToggleMaximize = [this] { setMaximized (! maximized_); };
+    bridge::RemoteEditorView::onAddFile = [this] { showPluginImport(); }; // Windows 플러그인 화면의 "파일 넣기" (라이선스 등)
     // 손가락으로 길게 눌러 연 메뉴는 큰 세부 창으로 (팝업 메뉴는 손끝 떨림에 닫히거나 항목이 눌려 버린다)
     ui::MenuRoute::sheet = [this] (const juce::PopupMenu& m, const juce::String& title)
     {
@@ -499,7 +501,12 @@ MainComponent::MainComponent (Session& s)
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateRenderer(); });
 
     // 아래 영역 위로 비켜 뜬다. 첫 화면은 아래 영역을 덮으므로 비킬 것이 없다 (홈 가운데에 알림이 뜨던 것)
-    snackbar_.avoidBelow = [this] { const auto h = handleArea(); return homeShown() || h.isEmpty() ? 0 : h.getY(); };
+    snackbar_.avoidBelow = [this]
+    {
+        const auto h = handleArea();
+        // 휴대폰 가로처럼 트랙이 한두 줄만 보일 때 그 위에 뜨면 방금 넣은 리전을 가린다: 그때는 화면 맨 아래에
+        return homeShown() || h.isEmpty() || arrange().getHeight() < 220 ? 0 : h.getY();
+    };
 
     // 브리지 플러그인(Wine · Box64 · PC)은 뒤에서 띄운다: 다 뜨거나 실패하면 알린다
     bridge::BridgeFormat::onLoaded = [this] (const juce::String& name, const juce::String& error)
@@ -509,11 +516,32 @@ MainComponent::MainComponent (Session& s)
         repaint();
         plugins_.refreshTiles();
     };
+    // 그 플러그인이 꺼졌거나 답이 없으면: 알리고 다시 켠다
+    session_.onBridgedPluginEnded = [this] (te::Plugin& plugin, bool again)
+    {
+        notify (again ? plugin.getName() + ui::u8 ("이(가) 꺼져서 다시 켜고 있어요")
+                      : plugin.getName() + ui::u8 ("이(가) 자꾸 꺼져요. 플러그인 화면의 '다시 켜기' 로 켤 수 있어요"));
+        if (again)
+            plugins_.restartBridged (plugin);
+    };
+    bridge::RemoteEditorView::onRestart = [this] (juce::AudioProcessor& processor)
+    {
+        for (auto* plugin : te::getAllPlugins (session_.edit(), false))
+            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin); ext != nullptr && ext->getAudioPluginInstance() == &processor)
+            {
+                notify (plugin->getName() + ui::u8 ("을(를) 다시 켜고 있어요"));
+                plugins_.restartBridged (*plugin);
+                return;
+            }
+    };
 }
 
 MainComponent::~MainComponent()
 {
     ui::MenuRoute::sheet = nullptr;
+    bridge::RemoteEditorView::onAddFile = nullptr;
+    bridge::RemoteEditorView::onRestart = nullptr;
+    session_.onBridgedPluginEnded = nullptr;
     ui::MenuRoute::closeSheet = nullptr;
     TrackHeader::onShowTrackParams = nullptr;
     bridge::BridgeFormat::onLoaded = nullptr;
@@ -605,6 +633,7 @@ bool MainComponent::perform (Action action)
         {
             // 피아노롤이 되돌리기와 함께 노트 선택도 정리한다.
             const auto ok = editor_.roll().perform (action);
+            snackbar_.withdraw (ui::u8 ("되돌리기"));
             tracks_.repaint();
             editor_.repaint(); // 컨트롤러 레인도
             return ok;
@@ -941,6 +970,7 @@ void MainComponent::renderProbeTick()
 
 void MainComponent::watchDropouts()
 {
+    bridge::setup::setBusy (session_.isPlaying() || session_.isRecording()); // 런타임 풀기 같은 무거운 일은 멈춘 뒤에
     // 재생 중 소리 끊김(xrun)이 계속 생기면 한 번 알린다. 미러링 앱(scrcpy 등)이 소리를 가져가거나
     // 화면 녹화가 켜져 있으면 오디오가 빠른 길을 못 써 매 블록이 끊긴다 (태블릿 시험에서 초당 47번).
     auto* d = session_.engine().getDeviceManager().deviceManager.getCurrentAudioDevice();
@@ -1309,8 +1339,9 @@ juce::Rectangle<int> MainComponent::handleArea() const
     // 낮은 화면(폰 가로)에서는 아래 영역을 조금 더 크게
     const auto fraction = maximized_ ? 0.86f : (getHeight() < 520 ? juce::jmax (panelFraction_, 0.5f) : panelFraction_);
     const auto minPanel = getHeight() < 520 ? 140 : 180;
-    // 플러그인 자체 화면을 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다)
-    const auto fullPlugin = maximized_ && panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr && const_cast<PluginsArea&> (plugins_).detail()->isOwnScreen();
+    // 플러그인 하나를 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다).
+    // 화면 · 간단히 · 파라미터를 오가도 높이는 그대로다
+    const auto fullPlugin = maximized_ && panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr;
     auto panelHeight = fullPlugin ? juce::jmax (minPanel, available - handleHeight())
                                   : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
                                                   (int) (available * fraction));
@@ -1353,7 +1384,6 @@ void MainComponent::resized()
         // 접히는 동안: 높이는 그대로 두고 아래 보기 막대 뒤로 미끄러져 들어간다
         controlBar_.bottomRow().setVisible (true);
         controlBar_.bottomRow().setBounds (r.removeFromBottom (bh).withHeight (ControlBar::bottomRowHeightFor (getWidth())));
-        viewBar_.toFront (false);
     }
     else
     {
@@ -1378,31 +1408,51 @@ void MainComponent::resized()
 
     const auto raiseBars = [this]
     {
-        // 밀려 들어오는 칸이 가장자리 막대 위로 지나가지 않게 막대를 그 위에 둔다
-        browser_.toFront (false);
-        inspector_.toFront (false);
-        thumbBar_.toFront (false);
-        thumbStrip_.toFront (false);
         if (expressionStrip_.isVisible())
         {
             // 오른쪽 가장자리 (오른손), 위 막대 아래부터 아래 막대 위까지 트랙 · 패널 위에 덮는다
             auto m = middleArea();
             expressionStrip_.setBounds (m.removeFromRight (ExpressionStrip::width));
-            expressionStrip_.toFront (false);
         }
-        controlBar_.bottomRow().toFront (false);
-        viewBar_.toFront (false);
-        controlBar_.toFront (false);
-        raiseFloating();
         if (home_ != nullptr)
-        {
             home_->setBounds (getLocalBounds());
-            home_->toFront (false);
-        }
-        if (overlay_ != nullptr)
-            overlay_->toFront (false);
         ripple_.setBounds (getLocalBounds());
-        ripple_.toFront (false);
+
+        // 밀려 들어오는 칸이 가장자리 막대 위로 지나가지 않게 막대를 그 위에 둔다. 아래 것부터 위로:
+        // 옆 칸 → 막대 → 뜬 창 → 첫 화면 → 시트 → 물결.
+        // 앞으로 꺼낼 때마다 그 부품 전체를 다시 그리므로, 순서가 이미 맞으면 건드리지 않는다
+        std::vector<juce::Component*> order { &browser_, &inspector_, &thumbBar_, &thumbStrip_ };
+        if (expressionStrip_.isVisible())
+            order.push_back (&expressionStrip_);
+        order.push_back (&controlBar_.bottomRow());
+        order.push_back (&viewBar_);
+        order.push_back (&controlBar_);
+        if (spliceWindow_ != nullptr)
+        {
+            spliceWindow_->keepInside();
+            order.push_back (spliceWindow_.get());
+        }
+        if (home_ != nullptr)
+            order.push_back (home_.get());
+        if (overlay_ != nullptr)
+            order.push_back (overlay_.get());
+        order.push_back (&ripple_);
+
+        // 트랙 · 아래 패널들은 모두 그 밑에
+        int last = -1;
+        for (juce::Component* c : { (juce::Component*) &tracks_, (juce::Component*) &editor_, (juce::Component*) &plugins_,
+                                    (juce::Component*) &mixer_, (juce::Component*) &keyboard_ })
+            last = juce::jmax (last, getIndexOfChildComponent (c));
+        bool inOrder = true;
+        for (auto* c : order)
+        {
+            const auto index = getIndexOfChildComponent (c);
+            inOrder = inOrder && index > last;
+            last = index;
+        }
+        if (! inOrder)
+            for (auto* c : order)
+                c->toFront (false);
     };
 
     const auto handle = handleArea();

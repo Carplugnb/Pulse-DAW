@@ -1,6 +1,7 @@
 #include "Bridge.h"
 #include "RemoteEditor.h"
 #include "WinScreen.h"
+#include "GpuInfo.h"
 #include <mutex>
 #if ! JUCE_WINDOWS
  #include <unistd.h>
@@ -21,6 +22,9 @@
 #endif
 #if JUCE_LINUX || JUCE_ANDROID || JUCE_MAC
  #include <cstdlib>
+#endif
+#if JUCE_ANDROID
+ #include <android/log.h>
 #endif
 
 namespace pd::bridge
@@ -149,6 +153,16 @@ namespace
    #endif
 }
 
+    /** 이 기기에서 쓸 DXVK 의 판. 시험: wine-env.txt 의 PD_DXVK=1.10.3 */
+    juce::String wantedDxvk()
+    {
+        if (const auto dbg = wineDebugFolder(); dbg != juce::File())
+            for (const auto& line : juce::StringArray::fromLines (dbg.getChildFile ("wine-env.txt").loadFileAsString()))
+                if (line.startsWith ("PD_DXVK="))
+                    return line.fromFirstOccurrenceOf ("=", false, false).trim();
+        return gpuInfo().dxvk();
+    }
+
     juce::StringArray wineEnvironment (const Runtime& r)
     {
         auto env = r.env;
@@ -190,6 +204,9 @@ namespace
                 const auto shaderCache = r.root.getSiblingFile (r.root.getFileName() + "-cache").getChildFile ("dxvk");
                 shaderCache.createDirectory();
                 env.add ("DXVK_STATE_CACHE_PATH=" + shaderCache.getFullPathName());
+                // GPU 가 있으면 그 GPU 에 맞는 DXVK 로, 없으면 Wine 기본(wined3d)으로 그린다. dll 이 호스트 옆에 있어서
+                // 이름을 적어 주지 않으면 Vulkan 이 없어도 DXVK 가 불려 플러그인이 화면을 열 때 죽었다
+                const auto dxvk = winscreen::hasVulkan() ? placeDxvk (r, wantedDxvk()) : juce::String();
                 for (auto extra : r.screenEnv)
                 {
                     if (extra == "DXVK_STATE_CACHE=0")
@@ -198,9 +215,8 @@ namespace
                     auto* existing = std::find_if (env.begin(), env.end(), [&] (const juce::String& e) { return e.startsWith (key); });
                     if (key == "WINEDLLOVERRIDES=" && existing != env.end())
                     {
-                        if (! winscreen::hasVulkan())
-                            continue; // Vulkan 이 없으면 DXVK 도 못 쓴다: Wine 기본(wined3d)으로 둔다
-                        *existing << (existing->endsWithChar ('=') ? "" : ";") << extra.fromFirstOccurrenceOf ("=", false, false);
+                        *existing << (existing->endsWithChar ('=') ? "" : ";")
+                                  << (dxvk.isNotEmpty() ? extra.fromFirstOccurrenceOf ("=", false, false) : juce::String ("dxgi,d3d11,d3d10core=b"));
                     }
                     else if (existing != env.end())
                         *existing = extra;
@@ -511,53 +527,170 @@ bool isPrefixReady (const Runtime& r)
     return prefix.getChildFile ("system.reg").existsAsFile() && prefix.getChildFile ("drive_c").isDirectory();
 }
 
-/** 화면 없는 기기(안드로이드)에서는 Wine 그래픽 드라이버를 null 로 둔다. 드라이버가 없으면 창을 하나도 못 만들어서
-    (JUCE 의 숨은 메시지 창 포함) 브리지가 앱의 명령을 처리하지 못하고 "플러그인을 여는 중에 브리지가 응답하지
-    않았어요"로 끝났다 (TB322FC). null 드라이버는 화면 없이 창을 만들어 준다. 한 번만 (표시 파일). */
-static void useNullGraphics (const Runtime& r, juce::String& log)
+/** Wine 에 넣을 설정 (.reg 글). 바꿀 것이 없는 런타임이면 비어 있다.
+
+    - 그래픽 드라이버: 화면 없는 기기(안드로이드)에서는 null 로 둔다. 드라이버가 없으면 창을 하나도 못 만들어서
+      (JUCE 의 숨은 메시지 창 포함) 브리지가 앱의 명령을 처리하지 못하고 "플러그인을 여는 중에 브리지가 응답하지
+      않았어요"로 끝났다 (TB322FC). 화면이 있는 런타임은 앱 X 서버를 먼저 쓰고, 없으면 (DISPLAY 없음) null 로.
+    - 글꼴: Wine 에는 Tahoma 하나뿐이라, JUCE 플러그인(기본 글꼴 Verdana)은 글자가 나오지 않고 그릴 때마다 글꼴을 찾느라
+      느렸다. 윈도우 기본 글꼴 이름을 런타임에 든 글꼴(너비가 같은 Liberation · DejaVu · Selawik)로, 없으면 Tahoma 로 잇는다.
+      이름이 같은 진짜 글꼴이 깔려 있으면 Wine 은 그것을 쓴다.
+    - 창 관리자 없음: 앱 X 서버에는 창 관리자가 없다. 그대로 두면 Wine 은 답을 기다리느라 창을 숨기거나 옮기지 못하고,
+      대화 상자에 제목 줄 · 닫기 단추도 없었다. Managed=N 이면 Wine 이 스스로 그리고 움직인다. */
+//==============================================================================
+// 플러그인이 여는 인터넷 주소 (세럼의 인증 단추 등)
+
+namespace
+{
+    std::mutex linkLock;
+    juce::Array<juce::File> linkFiles; // 스크립트가 주소를 적는 곳들
+
+   #if JUCE_ANDROID
+    const char* const unixShell = "/system/bin/sh";
+   #else
+    const char* const unixShell = "/bin/sh";
+   #endif
+
+    juce::File linkScript (const Runtime& r) { return r.root.getChildFile ("open-url.sh"); }
+}
+
+juce::File writeLinkScript (const Runtime& r)
+{
+    const auto script = linkScript (r), list = r.root.getChildFile ("open-url.txt");
+    const auto text = juce::String ("#!") + unixShell + "\nprintf '%s\\n' \"$1\" >> '" + list.getFullPathName() + "'\n";
+    if (script.loadFileAsString() != text)
+        script.replaceWithText (text, false, false, "\n");
+    const std::lock_guard<std::mutex> lock (linkLock);
+    linkFiles.addIfNotAlreadyThere (list);
+    return script;
+}
+
+juce::StringArray takeOpenedLinks()
+{
+    juce::StringArray links;
+    const std::lock_guard<std::mutex> lock (linkLock);
+    for (const auto& f : linkFiles)
+    {
+        if (! f.existsAsFile())
+            continue;
+        // 화면이 닫혀 있을 때 적힌 옛 주소를 한참 뒤에 불쑥 열지 않는다
+        const auto fresh = juce::Time::getCurrentTime() - f.getLastModificationTime() < juce::RelativeTime::seconds (10.0);
+        const auto lines = juce::StringArray::fromLines (f.loadFileAsString());
+        f.deleteFile();
+        for (const auto& line : lines)
+            if (const auto link = line.trim(); fresh && link.length() < 4000
+                                               && (link.startsWithIgnoreCase ("https://") || link.startsWithIgnoreCase ("http://") || link.startsWithIgnoreCase ("mailto:")))
+                links.addIfNotAlreadyThere (link);
+    }
+    return links;
+}
+
+bool hasOpenGL (const Runtime& r) { return r.root.getChildFile ("gl/50_mesa.json").existsAsFile(); }
+
+juce::String windowsSettings (const Runtime& r)
 {
     // Box64 (안드로이드) 이거나, 런타임이 X11 · Wayland 드라이버를 꺼 둔 경우 (화면 없이 도는 PC 시험 런타임)
     const auto noDisplayDriver = std::any_of (r.env.begin(), r.env.end(), [] (const juce::String& e)
                                               { return e.startsWith ("WINEDLLOVERRIDES=") && e.contains ("winex11.drv=;"); });
     if (! r.launcher.joinIntoString (" ").containsIgnoreCase ("box64") && ! noDisplayDriver && ! r.hasScreen)
+        return {};
+
+    juce::String s ("REGEDIT4\r\n");
+    const auto key = [&s] (const char* path) { s << "\r\n[HKEY_CURRENT_USER\\Software\\Wine\\" << path << "]\r\n"; };
+    const auto value = [&s] (const char* name, const juce::String& text) { s << "\"" << name << "\"=\"" << text << "\"\r\n"; };
+
+    key ("Drivers");
+    value ("Graphics", r.hasScreen ? "x11,null" : "null");
+    if (r.hasScreen)
+    {
+        key ("X11 Driver");
+        value ("Managed", "N");
+        // OpenGL 로 그리는 플러그인: 앱 안 X 서버에는 GLX 가 없다. 묶음에 Mesa 가 있으면 EGL 길로 (bridge/gl/pulse_egl.c)
+        if (hasOpenGL (r))
+            value ("UseEGL", "Y");
+    }
+
+    // 플러그인이 여는 인터넷 주소는 앱이 받아서 연다 (writeLinkScript). 안드로이드에는 Wine 이 찾는 xdg-open 이 없어서
+    // 세럼의 인증 단추를 눌러도 아무 일도 없었다
+    const auto opener = juce::String (unixShell) + " \\\"" + linkScript (r).getFullPathName() + "\\\"";
+    key ("WineBrowser");
+    value ("Browsers", opener);
+    value ("Mailers", opener);
+
+    const auto fonts = r.root.getChildFile ("wine/share/wine/fonts");
+    const auto pick = [&fonts] (const char* file, const char* family) { return juce::String (fonts.getChildFile (file).existsAsFile() ? family : "Tahoma"); };
+    const auto sans = pick ("LiberationSans-Regular.ttf", "Liberation Sans"), serif = pick ("LiberationSerif-Regular.ttf", "Liberation Serif"),
+               mono = pick ("LiberationMono-Regular.ttf", "Liberation Mono"), wide = pick ("DejaVuSans.ttf", "DejaVu Sans"),
+               ui = pick ("selawk.ttf", "Selawik");
+    key ("Fonts\\Replacements");
+    for (auto* name : { "Arial", "Helvetica Neue", "Microsoft Sans Serif", "Arial Unicode MS" })
+        value (name, sans);
+    for (auto* name : { "Times New Roman", "Georgia", "Cambria" })
+        value (name, serif);
+    for (auto* name : { "Courier New", "Consolas", "Lucida Console" })
+        value (name, mono);
+    for (auto* name : { "Verdana", "Trebuchet MS", "Lucida Sans Unicode", "Lucida Grande" })
+        value (name, wide);
+    for (auto* name : { "Segoe UI", "Segoe UI Variable", "Calibri" })
+        value (name, ui);
+    if (ui == "Selawik")
+    {
+        value ("Segoe UI Semibold", "Selawik Semibold");
+        value ("Segoe UI Light", "Selawik Light");
+    }
+    return s;
+}
+
+/** windowsSettings 를 접두에 넣는다. 내용이 바뀌었을 때만 (넣은 내용을 접두 안에 적어 둔다): 이미 깔린 접두도 앱을 올리면 고쳐진다. */
+static void applyWindowsSettings (const Runtime& r, juce::String& log)
+{
+    const auto settings = windowsSettings (r);
+    if (settings.isNotEmpty())
+        writeLinkScript (r); // 런타임을 새로 깔면 스크립트는 없다 (설정은 접두에 남아 있다)
+    const auto applied = r.winePrefix().getChildFile (".pulse-settings.reg"), file = r.winePrefix().getChildFile ("drive_c/pulse-settings.reg");
+    if (settings.isEmpty() || (applied.existsAsFile() && applied.loadFileAsString() == settings))
         return;
-    // 화면이 있는 런타임: 앱 X 서버를 먼저 쓰고, 없으면 (DISPLAY 없음 → winex11 실패) null 로
-    const juce::String driver = r.hasScreen ? "x11,null" : "null";
-    const auto marker = r.winePrefix().getChildFile (r.hasScreen ? ".graphics-x11-null" : ".null-graphics");
-    for (int attempt = 0; attempt < 2 && ! marker.existsAsFile(); ++attempt)
+    file.replaceWithText (settings, false, false, nullptr); // 줄 끝을 이미 넣었다
+    for (int attempt = 0; attempt < 2; ++attempt)
     {
         if (attempt > 0)
             juce::Thread::sleep (2000); // 막 끝난 wineboot 의 wineserver 가 내려가는 중이면 한 번 실패한다
         BridgeChild child;
-        if (! child.start (niced (r.programCommand ({ "reg", "add", "HKCU\\Software\\Wine\\Drivers", "/v", "Graphics", "/d", driver, "/f" }), r),
+        if (! child.start (niced (r.programCommand ({ "reg", "import", "C:\\pulse-settings.reg" }), r),
                            BridgeChild::wantStdOut | BridgeChild::wantStdErr))
             return;
         if (! child.waitForProcessToFinish (180 * 1000))
         {
             child.kill();
-            log << "\nreg add Graphics=" << driver << " timed out";
+            log << "\nreg import timed out";
             return;
         }
         juce::StringArray lines;
         for (const auto& line : juce::StringArray::fromLines (child.readAllProcessOutput()))
             if (! line.contains ("Error initializing native") && line.trim().isNotEmpty())
                 lines.add (line);
-        log << "\nreg add Graphics=" << driver << " exit " << (int) child.getExitCode() << ": " << lines.joinIntoString (" | ").getLastCharacters (600);
+        log << "\nreg import exit " << (int) child.getExitCode() << ": " << lines.joinIntoString (" | ").getLastCharacters (600);
         if (child.getExitCode() == 0)
-            marker.create();
+        {
+            applied.replaceWithText (settings, false, false, nullptr);
+            break;
+        }
     }
+    file.deleteFile();
 }
 
-#if JUCE_ANDROID
-/** 앞서 앱이 강제로 끝나면 (작업 관리자에서 밀기 · 업데이트 · 메모리 부족) Wine 프로세스들이 init 아래에 남는다.
+#if JUCE_ANDROID || JUCE_LINUX
+/** 이 폴더(런타임) 안의 프로그램으로 도는 우리 프로세스를 모두 끝낸다 (box64 · wineserver · Wine 이 띄운 것). keepChildren 이면 지금
+    앱이 직접 띄운 것은 둔다.
+
+    앞서 앱이 강제로 끝나면 (작업 관리자에서 밀기 · 업데이트 · 메모리 부족) Wine 프로세스들이 init 아래에 남는다.
     새 앱은 그 wineserver 에 붙는데, 거기 남은 브리지 · 플러그인이 멈춰 있으면 새 플러그인이 끝없이 뜨지 않았다
-    (기기 시험: 세럼 · 시험 신스 모두 8분 동안 응답 없음 → 남은 프로세스를 없애자 2초에 떴다).
-    이 앱 프로세스에서 Wine 을 처음 쓰기 전에 한 번, 우리 런타임으로 돌던 남은 프로세스를 끝낸다. */
-static int killLeftoverWineProcesses (const Runtime& r)
+    (기기 시험: 세럼 · 시험 신스 모두 8분 동안 응답 없음 → 남은 프로세스를 없애자 2초에 떴다). */
+static int killWineProcesses (const juce::File& folder, bool keepChildren)
 {
-    if (r.root == juce::File())
+    if (folder == juce::File())
         return 0;
-    const auto root = r.root.getFullPathName() + "/";
+    const auto root = folder.getFullPathName() + "/";
     const auto me = ::getpid();
     const auto uid = ::getuid();
     int killed = 0;
@@ -577,17 +710,71 @@ static int killLeftoverWineProcesses (const Runtime& r)
         // 우리 자식(이번에 띄운 것)은 건드리지 않는다
         const auto stat = d.getChildFile ("stat").loadFileAsString().fromLastOccurrenceOf (")", false, false).trim();
         const auto parent = juce::StringArray::fromTokens (stat, " ", {})[1].getIntValue();
-        if (parent == me)
+        if (keepChildren && parent == me)
             continue;
         if (::kill (pid, SIGKILL) == 0)
             ++killed;
     }
     return killed;
 }
+#else
+static int killWineProcesses (const juce::File&, bool) { return 0; }
 #endif
+
+namespace
+{
+    /** 런타임(폴더)마다 지금 쓰는 수. 플러그인 · 검사 · 설치 프로그램이 쓰는 동안은 갈아 끼우지 않는다. */
+    std::mutex runtimeLock;
+    std::map<juce::String, int> runtimeUsers;
+
+    struct RuntimeUse
+    {
+        explicit RuntimeUse (const juce::File& root) : key (root.getFullPathName())
+        {
+            const std::lock_guard<std::mutex> lock (runtimeLock);
+            ++runtimeUsers[key];
+        }
+        ~RuntimeUse()
+        {
+            const std::lock_guard<std::mutex> lock (runtimeLock);
+            if (--runtimeUsers[key] <= 0)
+                runtimeUsers.erase (key);
+        }
+        RuntimeUse (const RuntimeUse&) = delete;
+        RuntimeUse& operator= (const RuntimeUse&) = delete;
+
+        const juce::String key;
+    };
+}
+
+std::shared_ptr<void> holdRuntime (const Runtime& r) { return std::make_shared<RuntimeUse> (r.root); }
+
+/** 새 런타임으로 옮겨 온 접두에 남기는 표시: 다음 준비 때 새 Wine 에 맞게 고친다 (wineboot -u). */
+static const char* const updateMarker = ".pulse-wine-changed";
+bool prefixNeedsUpdate (const Runtime& r) { return isPrefixReady (r) && r.winePrefix().getChildFile (updateMarker).existsAsFile(); }
+
+juce::String placeDxvk (const Runtime& r, const juce::String& version)
+{
+    const auto folders = r.root.getChildFile ("dxvk");
+    if (version.isEmpty() || ! folders.isDirectory())
+        return version.isEmpty() ? juce::String() : juce::String ("2.4.1"); // 예전 묶음에는 2.4.1 만 호스트 옆에 있다
+    const auto from = folders.getChildFile (version), marker = r.root.getChildFile (".dxvk");
+    if (! from.isDirectory())
+        return {};
+    static std::mutex m;
+    const std::lock_guard<std::mutex> lock (m);
+    if (marker.loadFileAsString() == version)
+        return version;
+    for (const auto& dll : from.findChildFiles (juce::File::findFiles, false, "*.dll"))
+        if (! dll.copyFileTo (r.hostExecutable.getSiblingFile (dll.getFileName())))
+            return {};
+    marker.replaceWithText (version);
+    return version;
+}
 
 bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
 {
+    const RuntimeUse use (r.root);
     static std::mutex m; // 두 곳(검사 · 플러그인 띄우기)이 동시에 wineboot 를 돌리면 접두가 깨진다
     const std::lock_guard<std::mutex> lock (m);
    #if JUCE_ANDROID
@@ -595,7 +782,7 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
     if (! cleaned)
     {
         cleaned = true;
-        if (const auto n = killLeftoverWineProcesses (r); n > 0)
+        if (const auto n = killWineProcesses (r.root, true); n > 0)
         {
             log << "killed " << n << " leftover Wine processes from an earlier run\n";
             juce::Thread::sleep (300);
@@ -624,15 +811,18 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
         r.winePrefix().deleteRecursively();
         r.winePrefix().getChildFile ("tmp").createDirectory();
     }
-    if (isPrefixReady (r))
+    // 런타임을 새로 깔았으면 옛 접두를 새 Wine 에 맞게 고친다. 깔아 둔 플러그인과 설정은 그대로다
+    const auto changed = r.winePrefix().getChildFile (updateMarker);
+    const auto update = prefixNeedsUpdate (r);
+    if (isPrefixReady (r) && ! update)
     {
-        useNullGraphics (r, log);
+        applyWindowsSettings (r, log);
         return true;
     }
 
     r.winePrefix().createDirectory();
     BridgeChild child;
-    const auto cmd = niced (r.programCommand ({ "wineboot", "-i" }), r);
+    const auto cmd = niced (r.programCommand ({ "wineboot", update ? "-u" : "-i" }), r);
     if (! child.start (cmd, BridgeChild::wantStdOut | BridgeChild::wantStdErr))
     {
         log = "wineboot did not start";
@@ -691,20 +881,26 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
     // wineboot 가 끝나도 wineserver 가 레지스트리를 몇 초 뒤에 쓴다
     for (int i = 0; i < 100 && ! isPrefixReady (r); ++i)
         juce::Thread::sleep (200);
+    changed.deleteFile(); // 고치기가 덜 되었어도 Wine 이 뜰 때 스스로 다시 해 본다: 매번 기다리게 하지 않는다
     if (isPrefixReady (r))
-        useNullGraphics (r, log);
+        applyWindowsSettings (r, log);
     return isPrefixReady (r);
 }
 
 juce::File executableFolder()
 {
-   #if JUCE_LINUX || JUCE_ANDROID
-    // argv[0] 기준 경로는 작업 폴더가 바뀌면 틀어지므로 커널이 아는 실제 경로를 쓴다.
-    const auto self = juce::File ("/proc/self/exe").getLinkedTarget();
-    if (self.existsAsFile())
-        return self.getParentDirectory();
-   #endif
-    return juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    // 앱이 도는 동안 바뀌지 않는다: 한 번만 알아낸다
+    static const auto folder = []
+    {
+       #if JUCE_LINUX || JUCE_ANDROID
+        // argv[0] 기준 경로는 작업 폴더가 바뀌면 틀어지므로 커널이 아는 실제 경로를 쓴다.
+        const auto self = juce::File ("/proc/self/exe").getLinkedTarget();
+        if (self.existsAsFile())
+            return self.getParentDirectory();
+       #endif
+        return juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    }();
+    return folder;
 }
 
 static juce::File appFolder() { return executableFolder(); }
@@ -847,18 +1043,25 @@ std::vector<Runtime> findRuntimes()
 
 juce::File nativeLibraryFolder()
 {
-   #if JUCE_ANDROID
-    // 앱의 .so가 매핑된 경로에서 lib 폴더를 찾는다 (/data/app/.../lib/arm64).
-    juce::StringArray maps;
-    juce::File ("/proc/self/maps").readLines (maps);
-    for (const auto& line : maps)
+    // 앱이 도는 동안 바뀌지 않는다: 한 번만 알아낸다.
+    // (안드로이드에서 /proc/self/maps 는 수천 줄이라 한 번 읽는 데 20 ms 쯤 든다. 전에는 runtime.json 의 값 하나를 풀 때마다 읽어서
+    //  findRuntimes() 한 번이 300~450 ms, 프로젝트를 열거나 브라우저 · 플러그인 추가를 열 때마다 화면이 1초 넘게 멈췄다)
+    static const auto folder = []
     {
-        const auto path = line.fromFirstOccurrenceOf ("/", true, false).trim();
-        if (path.startsWith ("/data/app/") && path.endsWith (".so") && path.contains ("/lib/"))
-            return juce::File (path).getParentDirectory();
-    }
-   #endif
-    return executableFolder();
+       #if JUCE_ANDROID
+        // 앱의 .so가 매핑된 경로에서 lib 폴더를 찾는다 (/data/app/.../lib/arm64).
+        juce::StringArray maps;
+        juce::File ("/proc/self/maps").readLines (maps);
+        for (const auto& line : maps)
+        {
+            const auto path = line.fromFirstOccurrenceOf ("/", true, false).trim();
+            if (path.startsWith ("/data/app/") && path.endsWith (".so") && path.contains ("/lib/"))
+                return juce::File (path).getParentDirectory();
+        }
+       #endif
+        return executableFolder();
+    }();
+    return folder;
 }
 
 std::optional<Runtime> windowsProgramRunner()
@@ -951,6 +1154,8 @@ std::optional<Runtime> loadRuntimeManifest (const juce::File& json, juce::String
     const auto root = json.getParentDirectory();
     const auto expand = [&] (const juce::String& text)
     {
+        if (! text.containsChar ('{'))
+            return text;
         return text.replace ("{root}", root.getFullPathName())
                    .replace ("{nativeLibs}", nativeLibraryFolder().getFullPathName())
                    .replace ("{appDir}", executableFolder().getFullPathName())
@@ -1053,13 +1258,31 @@ bool patchRootPlaceholder (const juce::File& file, const juce::File& root, juce:
     return true;
 }
 
-juce::String installRuntime (juce::InputStream& zipData, const juce::String& folderName, juce::String& error)
+/** 런타임 폴더 지우기. Wine 은 접두 안에 쓰기 금지 폴더를 만들기도 해서 (그러면 안의 파일을 못 지운다) 먼저 쓰기 권한을 돌려놓는다. */
+static void clearRuntimeFolder (const juce::File& dir)
+{
+    if (! dir.exists() && ! dir.isSymbolicLink())
+        return;
+   #if ! JUCE_WINDOWS
+    if (! dir.isSymbolicLink())
+        for (const auto& d : dir.findChildFiles (juce::File::findDirectories, true))
+            if (! d.isSymbolicLink())
+                ::chmod (d.getFullPathName().toRawUTF8(), 0700);
+    ::chmod (dir.getFullPathName().toRawUTF8(), 0700);
+   #endif
+    dir.deleteRecursively (false);
+}
+
+static juce::File runtimeTarget (const juce::String& folderName) { return runtimesFolder().getChildFile (juce::File::createLegalFileName (folderName)); }
+static juce::File readyFolder (const juce::File& target) { return target.getSiblingFile (target.getFileName() + ".ready"); }
+
+bool unpackRuntime (juce::InputStream& zipData, const juce::String& folderName, const juce::String& version, juce::String& error)
 {
     juce::ZipFile zip (zipData);
     if (zip.getNumEntries() == 0)
     {
         error = u8 ("zip 파일을 읽지 못했어요");
-        return {};
+        return false;
     }
 
     // runtime.json이 있는 위치 (묶음 맨 위 또는 폴더 하나 아래)
@@ -1077,16 +1300,16 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
     if (! found)
     {
         error = u8 ("묶음 안에 runtime.json이 없어요");
-        return {};
+        return false;
     }
 
-    const auto target = runtimesFolder().getChildFile (juce::File::createLegalFileName (folderName));
+    const auto target = runtimeTarget (folderName);
     const auto temp = target.getSiblingFile (target.getFileName() + ".installing");
     temp.deleteRecursively();
     if (! temp.createDirectory())
     {
         error = u8 ("런타임 폴더를 만들지 못했어요");
-        return {};
+        return false;
     }
 
     // 하나씩 푼다: 심볼릭 링크(wine/bin 의 링크 · .so 버전 링크)는 직접 만든다.
@@ -1109,7 +1332,7 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
             {
                 error = u8 ("링크를 만들지 못했어요: ") + name;
                 temp.deleteRecursively();
-                return {};
+                return false;
             }
             continue;
         }
@@ -1117,7 +1340,7 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
         {
             error = r.getErrorMessage();
             temp.deleteRecursively();
-            return {};
+            return false;
         }
        #if ! JUCE_WINDOWS
         // zip 에 적힌 유닉스 권한(실행 비트)을 그대로: lib/wine/x86_64-unix/wine 처럼 확장자 없는 실행 파일이
@@ -1153,57 +1376,108 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
             replaceBytesSameLength (f, "/tmp/.wine-%u", "./tmp/wine-%u");
    #endif
 
-    // 예전 설치를 지운다. Wine 은 접두 안에 쓰기 금지 폴더를 만들기도 해서(그러면 안의 파일을 못 지운다)
-    // 먼저 쓰기 권한을 돌려놓고, 그래도 남으면 옆으로 치워 둔다 (다음 설치 때 다시 지운다).
-    const auto clearOld = [] (const juce::File& dir)
-    {
-        if (! dir.exists() && ! dir.isSymbolicLink())
-            return;
-       #if ! JUCE_WINDOWS
-        if (! dir.isSymbolicLink())
-            for (const auto& d : dir.findChildFiles (juce::File::findDirectories, true))
-                if (! d.isSymbolicLink())
-                    ::chmod (d.getFullPathName().toRawUTF8(), 0700);
-        ::chmod (dir.getFullPathName().toRawUTF8(), 0700);
-       #endif
-        dir.deleteRecursively (false);
-    };
-    for (const auto& old : runtimesFolder().findChildFiles (juce::File::findDirectories, false, target.getFileName() + ".old-*"))
-        clearOld (old);
-    clearOld (target);
-    if (target.exists())
-        target.moveFileTo (target.getSiblingFile (target.getFileName() + ".old-" + juce::String (juce::Time::currentTimeMillis())));
-    if (! unpacked.moveFileTo (target))
-    {
-        error = u8 ("런타임을 옮기지 못했어요");
-        temp.deleteRecursively();
-        return {};
-    }
-    temp.deleteRecursively();
-
     // 묶음 안 실행 파일에 박아 둔 자리표시 경로(ELF 인터프리터·RPATH)를 실제 설치 경로로 바꾼다.
     // 같은 길이여야 해서 남는 자리는 '/'로 채운다 (경로에서 '//'는 '/'와 같다).
-    if (auto manifest = juce::JSON::parse (target.getChildFile ("runtime.json")); auto* list = manifest["patchRoot"].getArray())
-    {
+    if (auto manifest = juce::JSON::parse (unpacked.getChildFile ("runtime.json")); auto* list = manifest["patchRoot"].getArray())
         for (const auto& rel : *list)
-        {
-            juce::String patchError;
-            if (! patchRootPlaceholder (target.getChildFile (rel.toString()), target, patchError))
+            if (! patchRootPlaceholder (unpacked.getChildFile (rel.toString()), target, error))
             {
-                error = patchError;
-                return {};
+                temp.deleteRecursively();
+                return false;
             }
+    if (version.isNotEmpty())
+        unpacked.getChildFile (runtimeVersionFile).replaceWithText (version);
+
+    // 다 푼 것만 .ready 로: 중간에 앱이 꺼져도 반쪽짜리가 쓰이지 않는다
+    const auto ready = readyFolder (target);
+    clearRuntimeFolder (ready);
+    const auto moved = unpacked.moveFileTo (ready);
+    temp.deleteRecursively();
+    if (! moved)
+        error = u8 ("런타임을 옮기지 못했어요");
+    return moved;
+}
+
+juce::String readyRuntimeVersion (const juce::String& folderName)
+{
+    return readyFolder (runtimeTarget (folderName)).getChildFile (runtimeVersionFile).loadFileAsString().trim();
+}
+
+RuntimeSwap swapInRuntime (const juce::String& folderName, juce::String& error)
+{
+    const auto target = runtimeTarget (folderName), ready = readyFolder (target);
+    if (! ready.getChildFile ("runtime.json").existsAsFile())
+        return RuntimeSwap::nothing;
+
+    // 이 잠금을 잡고 있는 동안은 새 플러그인이 뜨지 못한다 (폴더 이름만 바꾸므로 잠깐이다)
+    const std::lock_guard<std::mutex> lock (runtimeLock);
+    if (runtimeUsers[target.getFullPathName()] > 0)
+        return RuntimeSwap::inUse;
+    // 놀고 있는 wineserver 도 끝낸다: 새 Wine 이 옛 wineserver 에 붙으면 판이 달라 뜨지 않는다
+    if (killWineProcesses (target, false) > 0)
+        juce::Thread::sleep (300);
+
+    const auto aside = target.getSiblingFile (target.getFileName() + ".old-" + juce::String (juce::Time::currentTimeMillis()));
+    const auto had = target.exists();
+    if (had && ! target.moveFileTo (aside))
+    {
+        error = u8 ("예전 런타임을 치우지 못했어요");
+        return RuntimeSwap::failed;
+    }
+    if (! ready.moveFileTo (target))
+    {
+        error = u8 ("런타임을 옮기지 못했어요");
+        if (had)
+            aside.moveFileTo (target);
+        return RuntimeSwap::failed;
+    }
+    // 깔아 둔 Windows 플러그인 · 프리셋 · 인증은 접두(가짜 C: 드라이브) 안에 있다: 새 런타임으로 그대로 옮긴다
+    for (const auto* keep : { "prefix", "home" })
+    {
+        const auto old = aside.getChildFile (keep), fresh = target.getChildFile (keep);
+        if (! old.isDirectory() || old.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
+            continue;
+        fresh.deleteRecursively (false);
+        if (! old.moveFileTo (fresh))
+        {
+            // 하나라도 못 옮기면 옛것으로 되돌린다 (플러그인을 잃지 않게)
+            error = u8 ("깔아 둔 Windows 플러그인을 옮기지 못해 예전 런타임을 그대로 둬요");
+            if (juce::String (keep) == "home" && ! aside.getChildFile ("prefix").exists())
+                target.getChildFile ("prefix").moveFileTo (aside.getChildFile ("prefix"));
+            target.moveFileTo (aside.getSiblingFile (aside.getFileName() + "-new"));
+            aside.moveFileTo (target);
+            return RuntimeSwap::failed;
         }
     }
+    if (target.getChildFile ("prefix/drive_c").isDirectory())
+        target.getChildFile ("prefix").getChildFile (updateMarker).create();
+    return RuntimeSwap::done;
+}
 
-    juce::String manifestError;
-    const auto r = loadRuntimeManifest (target.getChildFile ("runtime.json"), manifestError);
-    if (! r)
-    {
-        error = manifestError;
+void removeOldRuntimes()
+{
+    for (const auto& old : runtimesFolder().findChildFiles (juce::File::findDirectories, false, "*.old-*"))
+        clearRuntimeFolder (old);
+}
+
+juce::String installRuntime (juce::InputStream& zipData, const juce::String& folderName, juce::String& error)
+{
+    if (! unpackRuntime (zipData, folderName, {}, error))
         return {};
+    switch (swapInRuntime (folderName, error))
+    {
+        case RuntimeSwap::inUse:
+            error = u8 ("받아 뒀어요. 앱을 다시 켜면 깔려요 (지금은 Windows 플러그인이 열려 있어요)");
+            return {};
+        case RuntimeSwap::nothing:
+        case RuntimeSwap::failed:
+            return {};
+        case RuntimeSwap::done:
+            break;
     }
-    return r->id;
+    removeOldRuntimes();
+    const auto r = loadRuntimeManifest (runtimeTarget (folderName).getChildFile ("runtime.json"), error);
+    return r ? r->id : juce::String();
 }
 
 std::optional<Runtime> runtimeForArch (const juce::String& archKey)
@@ -1268,6 +1542,7 @@ static juce::Array<juce::PluginDescription> scanOne (const Runtime& r, const juc
 {
     const auto out = juce::File::getSpecialLocation (juce::File::tempDirectory)
                          .getNonexistentChildFile ("pocketdaw-scan", ".xml");
+    const RuntimeUse use (r.root);
     BridgeChild child;
     const auto dbg = wineDebugFolder();
     if (! child.start (niced (r.command ({ "--scan", r.toHostPath (plugin), "--out", r.toHostPath (out) }), r),
@@ -1416,10 +1691,71 @@ void registerFormat (te::Engine& engine)
 }
 
 //==============================================================================
+/** 답이 없는 Wine 프로세스의 스레드마다 무엇을 기다리는지 기기 로그에 남긴다 (adb logcat -s PulseHang).
+    기기에서만 멈추는 플러그인은 여기서 되살려 볼 수 없어서, 멈춘 그 자리에서 적어 두어야 까닭을 안다. 실행 한 번에 네 번까지. */
+static void logWaitingThreads (const juce::String& what)
+{
+   #if JUCE_LINUX || JUCE_ANDROID
+    static std::atomic<int> reports { 0 };
+    if (++reports > 4)
+        return;
+    const auto say = [] (const juce::String& line)
+    {
+       #if JUCE_ANDROID
+        __android_log_print (ANDROID_LOG_WARN, "PulseHang", "%s", line.toRawUTF8());
+       #else
+        juce::Logger::writeToLog ("PulseHang: " + line);
+       #endif
+    };
+    say (what);
+    const auto me = juce::String ((int) getpid());
+    int lines = 0;
+    for (const auto& proc : juce::RangedDirectoryIterator (juce::File ("/proc"), false, "*", juce::File::findDirectories))
+    {
+        const auto pid = proc.getFile().getFileName();
+        if (! pid.containsOnly ("0123456789") || pid == me)
+            continue;
+        const auto cmd = proc.getFile().getChildFile ("cmdline").loadFileAsString();
+        if (! cmd.containsIgnoreCase ("wine") && ! cmd.containsIgnoreCase ("PocketDAWBridge"))
+            continue;
+        for (const auto& task : juce::RangedDirectoryIterator (proc.getFile().getChildFile ("task"), false, "*", juce::File::findDirectories))
+        {
+            const auto dir = task.getFile();
+            const auto read = [&dir] (const char* name) { return dir.getChildFile (name).loadFileAsString().trim(); };
+            const auto call = juce::StringArray::fromTokens (read ("syscall"), " ", {});
+            juce::String fd;
+            // 읽기 · 쓰기 · 소켓이면 무엇에 대고 기다리는지 (arm64 · x86_64 의 read, write, sendmsg, recvmsg)
+            if (call.size() > 2 && juce::StringArray { "63", "64", "211", "212", "0", "1", "46", "47" }.contains (call[0]))
+                fd = " fd " + proc.getFile().getChildFile ("fd/" + juce::String (call[1].getHexValue64())).getLinkedTarget().getFileName();
+            say (pid + "/" + dir.getFileName() + " " + read ("comm") + " " + read ("stat").fromLastOccurrenceOf (")", false, false).trim().substring (0, 1)
+                 + " " + read ("wchan") + " " + call.joinIntoString (" ", 0, 4) + fd);
+            if (++lines > 160)
+                return;
+        }
+    }
+   #else
+    juce::ignoreUnused (what);
+   #endif
+}
+
+/** 호스트에 보낸 부탁 하나와 그 답. */
+struct PendingReply
+{
+    int id = 0;
+    juce::WaitableEvent done { true };
+    juce::ValueTree reply;
+    bool late = false; // 기다리던 쪽이 이미 포기했다
+    /** 답이 오면 연결 스레드에서 부른다. 포기한 뒤에 와도 부른다 (late): 늦게 온 상태 · 준비됐다는 답도 쓸모가 있다. */
+    std::function<void (const juce::ValueTree&, bool late)> onReply;
+};
+
 /** 호스트 프로세스 하나: 실행, 제어 연결, 공유 메모리. */
 class Process
 {
 public:
+    using Ticket = std::shared_ptr<PendingReply>;
+    using OnReply = std::function<void (const juce::ValueTree&, bool late)>;
+
     ~Process()
     {
         quitting_ = true;
@@ -1444,6 +1780,7 @@ public:
     static std::unique_ptr<Process> launch (const Runtime& r, juce::String& error, int timeoutMs)
     {
         std::unique_ptr<Process> p (new Process());
+        p->use_ = std::make_shared<RuntimeUse> (r.root);
         if (! p->createSharedMemory())
         {
             error = u8 ("공유 메모리를 만들지 못했어요");
@@ -1548,29 +1885,70 @@ public:
     bool isAlive() const { return alive_.load() && link_ != nullptr; }
 
     /** 명령을 보내고 답을 기다린다. 실패하면 빈 ValueTree. 어느 스레드에서나 불러도 된다. */
-    juce::ValueTree request (juce::ValueTree msg, int timeoutMs)
+    juce::ValueTree request (juce::ValueTree msg, int timeoutMs, OnReply onReply = {})
+    {
+        return finish (begin (std::move (msg), std::move (onReply)), timeoutMs);
+    }
+
+    /** 명령만 보내고 기다리지 않는다. 못 보냈으면 nullptr. */
+    Ticket begin (juce::ValueTree msg, OnReply onReply = {})
     {
         if (! isAlive())
             return {};
 
-        auto pending = std::make_shared<Pending>();
-        int id;
+        auto pending = std::make_shared<PendingReply>();
+        pending->onReply = std::move (onReply);
         {
             const juce::ScopedLock sl (pendingLock_);
-            id = ++nextId_;
-            pending_[id] = pending;
+            pending->id = ++nextId_;
+            pending_[pending->id] = pending;
         }
 
-        msg.setProperty ("id", id, nullptr);
-        if (! send (msg) || ! pending->done.wait (timeoutMs))
-        {
-            const juce::ScopedLock sl (pendingLock_);
-            pending_.erase (id);
-            return {};
-        }
-
-        return pending->reply;
+        msg.setProperty ("id", pending->id, nullptr);
+        if (send (msg))
+            return pending;
+        const juce::ScopedLock sl (pendingLock_);
+        pending_.erase (pending->id);
+        return {};
     }
+
+    /** 보내 둔 명령의 답을 기다린다. cancelled 가 참이 되면 그만둔다 (답은 버린다). */
+    juce::ValueTree finish (const Ticket& ticket, int timeoutMs, const std::function<bool()>& cancelled = {})
+    {
+        if (ticket == nullptr)
+            return {};
+        // 화면 스레드가 5초 서 있으면 안드로이드가 '응답 없음' 으로 앱을 닫는다 (미디어텍 태블릿: 플러그인 화면을 연 채 앱을 내리다가
+        // 상태를 10초 기다렸다). 벌써 답이 없는 프로세스라면 잠깐만 본다.
+        if (juce::MessageManager::existsAndIsCurrentThread())
+            timeoutMs = juce::jmin (timeoutMs, isAnswering() ? BridgedInstance::uiPatienceMs.load() : 200);
+        auto arrived = false, gaveUp = false;
+        for (int waited = 0; ! arrived && ! gaveUp;)
+        {
+            const auto step = cancelled != nullptr ? juce::jlimit (0, 50, timeoutMs - waited) : timeoutMs;
+            arrived = ticket->done.wait (step);
+            waited += step;
+            gaveUp = waited >= timeoutMs || (cancelled != nullptr && cancelled());
+        }
+        if (! arrived)
+        {
+            const juce::ScopedLock sl (pendingLock_);
+            if (pending_.count (ticket->id) > 0)
+            {
+                if (ticket->onReply != nullptr)
+                    ticket->late = true;
+                else
+                    pending_.erase (ticket->id);
+                if (timeoutMs >= 400 && (cancelled == nullptr || ! cancelled()))
+                    noteSilence (timeoutMs);
+                return {};
+            }
+        }
+        ticket->done.wait (2000); // 막 도착한 답
+        return ticket->reply;
+    }
+
+    /** 호스트가 답하고 있나. 시간 안에 답이 안 온 부탁이 있으면 false, 무엇이든 답이 오면 다시 true (같은 프로세스의 플러그인이 함께 본다). */
+    bool isAnswering() const { return answering_->unanswered.load() == 0; }
 
     bool send (const juce::ValueTree& v)
     {
@@ -1678,17 +2056,21 @@ private:
         if (! reply.isValid() || ! (bool) reply["ok"] || ! p->helloReceived_.wait (20000))
             return {};
         p->child_ = host->child_;
+        p->answering_ = host->answering_;
+        p->use_ = host->use_;
         p->hostShmPath_ = r.toHostPath (p->shmFile_);
         p->poolKey_ = key;
         pool().sessions.push_back (p.get());
         return p;
     }
 
-    struct Pending
+    struct Answering { std::atomic<int> unanswered { 0 }; };
+
+    void noteSilence (int waitedMs)
     {
-        juce::WaitableEvent done;
-        juce::ValueTree reply;
-    };
+        if (answering_->unanswered.fetch_add (1) == 0)
+            juce::Thread::launch ([waitedMs] { logWaitingThreads ("a plug-in host did not answer in " + juce::String (waitedMs) + " ms"); });
+    }
 
     struct Link : public juce::InterprocessConnection
     {
@@ -1772,16 +2154,21 @@ private:
 
         if (v.hasType (pdbridge::msg::reply))
         {
-            std::shared_ptr<Pending> p;
+            answering_->unanswered = 0;
+            Ticket p;
+            auto late = false;
             {
                 const juce::ScopedLock sl (pendingLock_);
                 auto it = pending_.find ((int) v["id"]);
                 if (it == pending_.end())
                     return;
                 p = it->second;
+                late = p->late;
                 pending_.erase (it);
             }
             p->reply = v;
+            if (p->onReply != nullptr)
+                p->onReply (v, late);
             p->done.signal();
             return;
         }
@@ -1802,7 +2189,9 @@ private:
         pending_.clear();
     }
 
+    std::shared_ptr<RuntimeUse> use_; // 이 플러그인이 떠 있는 동안은 런타임을 갈아 끼우지 않는다 (PC 브리지는 없다)
     std::shared_ptr<BridgeChild> child_ = std::make_shared<BridgeChild>();
+    std::shared_ptr<Answering> answering_ = std::make_shared<Answering>(); // 프로세스를 나눠 쓰는 플러그인끼리 함께 본다
     bool remote_ = false;
     juce::String poolKey_;   // 같은 Wine 프로세스를 나눠 쓰는 묶음 (비면 혼자)
     bool quitting_ = false;
@@ -1817,7 +2206,7 @@ private:
     std::atomic<bool> alive_ { false };
 
     juce::CriticalSection pendingLock_;
-    std::map<int, std::shared_ptr<Pending>> pending_;
+    std::map<int, Ticket> pending_;
     int nextId_ = 0;
 };
 
@@ -2253,12 +2642,20 @@ BridgedInstance::~BridgedInstance()
 }
 
 bool BridgedInstance::isAlive() const { return process_ != nullptr && process_->isAlive(); }
+bool BridgedInstance::isAnswering() const { return isAlive() && process_->isAnswering(); }
 int BridgedInstance::sharedSessions() const { return process_ != nullptr ? process_->sessionsInProcess() : 0; }
 
-void BridgedInstance::killHostForTesting()
+void BridgedInstance::killHost()
 {
     if (process_ != nullptr)
         process_->kill();
+}
+
+void BridgedInstance::holdHostForTesting (int ms)
+{
+    juce::ValueTree q (pdbridge::msg::ping);
+    q.setProperty ("hold", ms, nullptr);
+    process_->begin (q);
 }
 
 bool BridgedInstance::hasEditor() const
@@ -2270,16 +2667,22 @@ juce::AudioProcessorEditor* BridgedInstance::createEditor()
 {
     if (! hasEditor())
         return nullptr;
-    return new RemoteEditorView (*this, [this] (juce::ValueTree v, int timeoutMs) { return editorRequest (std::move (v), timeoutMs); });
+    return new RemoteEditorView (*this, [this] (juce::ValueTree v, int timeoutMs, const RemoteEditorView::Cancelled& cancelled)
+                                        { return editorRequest (std::move (v), timeoutMs, cancelled); },
+                                 [this] { return isAlive(); });
 }
 
-juce::ValueTree BridgedInstance::editorRequest (juce::ValueTree msg, int timeoutMs)
+juce::ValueTree BridgedInstance::editorRequest (juce::ValueTree msg, int timeoutMs, const std::function<bool()>& cancelled)
 {
-    return process_ != nullptr ? process_->request (std::move (msg), timeoutMs) : juce::ValueTree();
+    // 그림을 받아 오는 것 · 답하는지 보는 것 말고는 (누르기 · 글자 · 열고 닫기) 설정이 바뀔 수 있다
+    if (! msg.hasType (pdbridge::msg::editorFrame) && ! msg.hasType (pdbridge::msg::ping))
+        ++changes_;
+    return process_ != nullptr ? process_->finish (process_->begin (std::move (msg)), timeoutMs, cancelled) : juce::ValueTree();
 }
 
 bool BridgedInstance::showRemoteEditor()
 {
+    externalEditor_ = true; // 따로 뜬 창에서 무엇을 만지는지는 다 알 수 없다: 이제부터 상태를 늘 새로 받는다
     const auto r = process_->request (juce::ValueTree (pdbridge::msg::showEditor), 20000);
     return r.isValid() && (bool) r["ok"];
 }
@@ -2291,6 +2694,7 @@ bool BridgedInstance::isBusesLayoutSupported (const BusesLayout& l) const
 
 void BridgedInstance::handleNotification (const juce::ValueTree& v)
 {
+    ++changes_; // 플러그인 쪽에서 무엇이든 바뀌었다고 알려 왔다
     using namespace pdbridge;
     if (v.hasType (msg::paramChanged))
     {
@@ -2312,6 +2716,7 @@ void BridgedInstance::handleNotification (const juce::ValueTree& v)
 
 void BridgedInstance::queueParam (int index, float value)
 {
+    ++changes_;
     const juce::SpinLock::ScopedLockType sl (paramWriteLock_);
     const auto scope = paramFifo_.write (1);
     if (scope.blockSize1 > 0)
@@ -2323,7 +2728,7 @@ void BridgedInstance::queueParam (int index, float value)
 juce::String BridgedInstance::textFor (int index, float value)
 {
     // 오디오 스레드 등에서는 기다리지 않는다.
-    if (juce::MessageManager::existsAndIsCurrentThread() && isAlive())
+    if (juce::MessageManager::existsAndIsCurrentThread() && isAnswering())
     {
         juce::ValueTree q (pdbridge::msg::paramText);
         q.setProperty ("index", index, nullptr);
@@ -2338,7 +2743,7 @@ juce::String BridgedInstance::textFor (int index, float value)
 
 float BridgedInstance::valueFor (int index, const juce::String& text)
 {
-    if (juce::MessageManager::existsAndIsCurrentThread() && isAlive())
+    if (juce::MessageManager::existsAndIsCurrentThread() && isAnswering())
     {
         juce::ValueTree q (pdbridge::msg::textToValue);
         q.setProperty ("index", index, nullptr);
@@ -2353,6 +2758,7 @@ float BridgedInstance::valueFor (int index, const juce::String& text)
 
 void BridgedInstance::setCurrentProgram (int index)
 {
+    ++changes_;
     juce::ValueTree q (pdbridge::msg::setProgram);
     q.setProperty ("index", index, nullptr);
     const auto r = process_->request (q, 5000);
@@ -2360,34 +2766,118 @@ void BridgedInstance::setCurrentProgram (int index)
         currentProgram_ = (int) r["program"];
 }
 
+//==============================================================================
+// 상태: 자동 저장이 자주 받아 간다. Wine 너머 큰 플러그인(Serum 등)은 한 번에 수백 ms 가 걸려 그동안 화면이 멈추므로,
+//   - 지난번에 받은 뒤로 바뀐 것이 없으면 (손잡이 · 화면 조작 · 프로그램 · 프리셋 · MIDI 컨트롤러) 그때 것을 그대로 쓰고,
+//   - 자동 저장은 먼저 부탁만 해 두었다가(refreshState) 온 뒤에 쓰고,
+//   - 답이 없으면 정한 만큼만 기다리고 마지막으로 받은 것을 쓴다. 늦게 온 것도 다음 저장에 쓴다.
+StatePatience::StatePatience (int totalMs) : previous_ (until_)
+{
+    until_ = juce::Time::getMillisecondCounterHiRes() + (double) totalMs;
+}
+
+StatePatience::~StatePatience() { until_ = previous_; }
+
+int StatePatience::remaining (int wantedMs)
+{
+    if (until_ <= 0.0 || ! juce::MessageManager::existsAndIsCurrentThread())
+        return wantedMs;
+    return juce::jlimit (0, wantedMs, juce::roundToInt (until_ - juce::Time::getMillisecondCounterHiRes()));
+}
+
+bool BridgedInstance::refreshState()
+{
+    const juce::ScopedLock sl (stateLock_);
+    if (isStatePending())
+        return true;
+    const auto upTo = changes_.load();
+    if (upTo == stateOf_ && ! externalEditor_)
+        return false;
+    stateFetch_ = process_->begin (juce::ValueTree (pdbridge::msg::getState), [this, upTo] (const juce::ValueTree& r, bool)
+    {
+        auto* data = (bool) r["ok"] ? r["data"].getBinaryData() : nullptr;
+        const juce::ScopedLock keep (stateLock_);
+        if (data != nullptr && (std::int32_t) (upTo - stateOf_) >= 0) // 그사이 프로젝트가 넣은 것이 더 새것이면 버린다
+        {
+            lastState_ = *data;
+            stateOf_ = upTo;
+        }
+    });
+    return stateFetch_ != nullptr;
+}
+
+bool BridgedInstance::isStatePending() const
+{
+    const juce::ScopedLock sl (stateLock_);
+    return isAlive() && stateFetch_ != nullptr && ! stateFetch_->done.wait (0);
+}
+
 void BridgedInstance::getStateInformation (juce::MemoryBlock& dest)
 {
-    const auto r = process_->request (juce::ValueTree (pdbridge::msg::getState), 10000);
-    const juce::ScopedLock sl (stateLock_);
-    if (r.isValid() && (bool) r["ok"])
-        if (auto* data = r["data"].getBinaryData())
-            lastState_ = *data;
+    const auto wanted = changes_.load();
+    // 벌써 오고 있던 것이 그 뒤의 변화를 못 담았으면 한 번 더
+    for (int tries = 0; tries < 2; ++tries)
+    {
+        const auto wait = StatePatience::remaining (10000);
+        if (wait <= 0 || ! refreshState())
+            break;
+        std::shared_ptr<PendingReply> fetch;
+        {
+            const juce::ScopedLock sl (stateLock_);
+            fetch = stateFetch_;
+        }
+        if (! process_->finish (fetch, wait).isValid())
+            break;
+        const juce::ScopedLock sl (stateLock_);
+        if ((std::int32_t) (stateOf_ - wanted) >= 0)
+            break;
+    }
 
     // 브리지가 죽었어도 마지막으로 알던 상태를 돌려줘서 프로젝트에서 설정이 사라지지 않게 한다.
+    const juce::ScopedLock sl (stateLock_);
     dest = lastState_;
 }
 
 void BridgedInstance::setStateInformation (const void* data, int size)
 {
     {
+        // 플러그인이 이대로 받는다: 다음에 바뀔 때까지는 이것이 플러그인의 상태다
         const juce::ScopedLock sl (stateLock_);
         lastState_.replaceAll (data, (size_t) size);
+        stateOf_ = ++changes_;
     }
 
     juce::ValueTree q (pdbridge::msg::setState);
     q.setProperty ("data", juce::var (juce::MemoryBlock (data, (size_t) size)), nullptr);
-    const auto r = process_->request (q, 20000);
-    if (r.isValid() && (bool) r["ok"])
-        currentProgram_ = (int) r["program"];
+    const auto r = process_->request (q, 20000, [this] (const juce::ValueTree& reply, bool)
+    {
+        if ((bool) reply["ok"])
+            currentProgram_ = (int) reply["program"];
+    });
+    juce::ignoreUnused (r);
+}
+
+void refreshStates (te::Edit& edit)
+{
+    for (auto* p : te::getAllPlugins (edit, false))
+        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p))
+            if (auto* inst = dynamic_cast<BridgedInstance*> (ext->getAudioPluginInstance()))
+                inst->refreshState();
+}
+
+bool statesPending (te::Edit& edit)
+{
+    for (auto* p : te::getAllPlugins (edit, false))
+        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p))
+            if (auto* inst = dynamic_cast<BridgedInstance*> (ext->getAudioPluginInstance()))
+                if (inst->isStatePending())
+                    return true;
+    return false;
 }
 
 bool BridgedInstance::loadPresetFile (const juce::String& fileName, const juce::MemoryBlock& data, juce::String& error)
 {
+    ++changes_;
     juce::ValueTree q (pdbridge::msg::loadPreset);
     q.setProperty ("name", fileName, nullptr);
     q.setProperty ("data", juce::var (data), nullptr);
@@ -2436,30 +2926,47 @@ void BridgedInstance::prepareToPlay (double sampleRate, int blockSize)
         pipeMidiTemp_.ensureSize (8192);
         pipeMidiOut_.ensureSize (2048);
     }
-    const auto r = process_->request (q, 20000);
-    if (r.isValid() && (bool) r["ok"])
+    // 늦게라도 준비됐다고 하면 그때부터 소리를 낸다 (예전에는 기다리다 포기하면 다음에 다시 준비할 때까지 조용했다)
+    const auto round = ++prepareRound_;
+    const juce::WeakReference<BridgedInstance> weak (this);
+    const auto r = process_->request (q, 20000, [weak, round] (const juce::ValueTree& reply, bool late)
     {
-        auto latency = (int) r["latency"];
-        pluginLatency_ = latency;
-        if (pipelined_)
-            latency += pipeLive_.load() ? pipeLatency_ : pipeDepth_;
-        if (remote_ != nullptr)
-        {
-            // PC 브리지: 응답을 이만큼 늦게 쓴다. DAW가 지연을 맞춰 준다.
-            remote_->reset();
-            remote_->pluginLatency = latency;
-            remote_->delaySamples = juce::roundToInt (remote_->latencyMs * sampleRate / 1000.0);
-            latency += remote_->delaySamples;
-        }
-        if (latency != getLatencySamples())
-            setLatencySamples (latency);
-        prepared_ = true;
+        if (late)
+            juce::MessageManager::callAsync ([weak, round, reply]
+            {
+                if (weak != nullptr && weak->prepareRound_ == round)
+                    weak->becomePrepared (reply);
+            });
+    });
+    if (r.isValid())
+        becomePrepared (r);
+}
+
+void BridgedInstance::becomePrepared (const juce::ValueTree& r)
+{
+    if (! (bool) r["ok"])
+        return;
+    auto latency = (int) r["latency"];
+    pluginLatency_ = latency;
+    if (pipelined_)
+        latency += pipeLive_.load() ? pipeLatency_ : pipeDepth_;
+    if (remote_ != nullptr)
+    {
+        // PC 브리지: 응답을 이만큼 늦게 쓴다. DAW가 지연을 맞춰 준다.
+        remote_->reset();
+        remote_->pluginLatency = latency;
+        remote_->delaySamples = juce::roundToInt (remote_->latencyMs * sampleRate_ / 1000.0);
+        latency += remote_->delaySamples;
     }
+    if (latency != getLatencySamples())
+        setLatencySamples (latency);
+    prepared_ = true;
 }
 
 void BridgedInstance::releaseResources()
 {
     prepared_ = false;
+    ++prepareRound_; // 아직 안 온 "준비됐다" 는 이제 옛것이다
     process_->request (juce::ValueTree (pdbridge::msg::release), 5000);
 }
 
@@ -2710,6 +3217,8 @@ void BridgedInstance::fillRequest (pdbridge::SharedBlock& s, const juce::AudioBu
         e.sampleOffset = meta.samplePosition - start;
         e.size = (std::uint8_t) meta.numBytes;
         std::memcpy (e.data, meta.data, (size_t) meta.numBytes);
+        if (const auto kind = e.data[0] & 0xf0; kind == 0xb0 || kind == 0xc0)
+            ++changes_; // 컨트롤러 · 프로그램 바꾸기는 플러그인 설정을 바꿀 수 있다
     }
     s.numMidiIn = numMidi;
 
@@ -2721,6 +3230,8 @@ void BridgedInstance::fillRequest (pdbridge::SharedBlock& s, const juce::AudioBu
         for (int i = 0; i < scope.blockSize2; ++i)
             s.paramChanges[n++] = paramQueue_[(size_t) (scope.startIndex2 + i)];
         s.numParamChanges = n;
+        if (n > 0)
+            ++changes_; // 이제야 플러그인에 닿는다 (보내기 전에 받은 상태에는 안 들어 있다)
     }
 
     s.hasPosition = 0;

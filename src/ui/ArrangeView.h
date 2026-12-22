@@ -8,6 +8,7 @@
 #include "Icons.h"
 #include "TouchMargin.h"
 #include "Components.h"
+#include "TrimHandle.h"
 #include <set>
 
 namespace pd
@@ -70,7 +71,10 @@ public:
 
     /** 트랙이 지워졌으면 nullptr. (포인터를 들고 있지 않고 ID로 찾는다) */
     te::AudioTrack* track() const;
-    void refresh();
+    /** 이름 · 켜짐 · 볼륨을 모델에 맞춘다. known · selected: 부르는 쪽이 이미 찾아 둔 이 트랙과 고른 트랙
+        (헤더마다 곡 전체를 뒤지지 않게. nullptr 이면 직접 찾는다). */
+    void refresh (te::AudioTrack* known = nullptr, te::AudioTrack* selected = nullptr);
+    te::EditItemID trackId() const { return id_; }
     void setCompact (bool);
     /** 접힌 헤더: 색 띠와 짧은 이름만 (M·S·볼륨 숨김). */
     void setFolded (bool);
@@ -94,6 +98,7 @@ public:
     /** 묶음 트랙의 접기 단추 (묶음 트랙이 아니면 숨어 있다). */
     IconButton& foldButton() { return fold_; }
     juce::TextButton& muteButton() { return mute_; }
+    juce::Label& nameLabel() { return name_; }
     juce::Slider& volumeSlider() { return volume_; }
     /** 트랙이 지워진 뒤에도 남아 있는 마지막 이름·색 (사라지는 헤더를 그릴 때). */
     juce::String lastName() const { return lastName_; }
@@ -269,7 +274,8 @@ public:
     float rulerHeightForTest() const { return rulerBand_; }
     /** 코드 트랙 줄 (보일 때만 높이가 있다)의 그 박 자리 · 코드 상자. */
     juce::Point<float> chordLanePointFor (double beat) const { return { beatToX (beat), rulerBand_ + (rulerHeight - rulerBand_) * 0.5f }; }
-    juce::Rectangle<float> chordBounds (int index) const;
+    juce::Rectangle<float> chordBounds (int index) const { return chordBounds (session_.chordEvents(), index); }
+    juce::Rectangle<float> chordBounds (const std::vector<Session::ChordEvent>&, int index) const;
     bool chordLaneVisible() const { return rulerHeight > rulerBand_ + 1.0f; }
     /** 코드 줄을 톡 했을 때 (index -1 = 빈 곳에 새 코드). 화면이 코드 고르기 시트를 연다. */
     std::function<void (double beat, int index)> onEditChord;
@@ -280,9 +286,18 @@ public:
     double pixelsPerBeat() const { return pixelsPerBeat_; }
     double scrollBeats() const { return scrollBeats_; }
     void setScrollBeatsForTest (double b) { scrollBeats_ = b; clampView(); layoutHeaders(); repaint(); }
+    juce::RectangleList<int> playheadStripsForTest (double fromBeat, double toBeat) const { return playheadStrips (beatToX (fromBeat), beatToX (toBeat)); }
     /** 그 줄들(first..last)이 다 보이게 위아래로 스크롤한다 (이미 보이면 그대로). 새로 생긴 트랙을 보여 줄 때. */
     void revealRows (int first, int last);
-    void scrollToTrackForTest (int row) { scrollY_ = juce::jmax (0.0, row * trackHeight_ - trackHeight_); clampView(); layoutHeaders(); repaint(); }
+    /** 이 줄이 보이게 (두 줄이 들어가면 한 줄 위부터). */
+    void scrollToTrackForTest (int row)
+    {
+        const auto above = (double) (getHeight() - rulerHeight) >= 2.0 * trackHeight_ ? trackHeight_ : 0.0;
+        scrollY_ = juce::jmax (0.0, row * trackHeight_ - above);
+        clampView();
+        layoutHeaders();
+        repaint();
+    }
     int numHeaders() const { return headers_.size(); }
     TrackHeader* header (int i) { return headers_[i]; }
     float trackTopForTest (int index) const { return trackTop (index); }
@@ -290,6 +305,8 @@ public:
     /** + 메뉴의 "MIDI 트랙" 뒤: 브라우저의 악기 목록을 연다 (MainComponent) */
     std::function<void()> onPickInstrument;
     void trackAdded();
+    /** 맨 아래로. 새 줄(lastRow)은 꼭 보이고, 자리가 남으면 그 아래 + 자리도 보인다. */
+    void scrollToEnd (int lastRow);
     /** 트랙 추가는 기기에서 수백 ms가 걸릴 수 있다 (악기 만들기 + 재생 그래프 다시 짜기).
         누르자마자 "추가하는 중" 줄을 먼저 그리고, 다음 화면 뒤에 실제로 추가한다. */
     void addTrackSoon (const juce::String& name, std::function<void()> add);
@@ -297,7 +314,7 @@ public:
     void paintOverChildren (juce::Graphics&) override;
 
 private:
-    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan, autoPoint, autoPending, autoBrush, autoCurve, fadeIn, fadeOut, chord };
+    enum class Drag { none, done, move, resize, ruler, playhead, marquee, touchPending, touchPan, autoPoint, autoPending, autoBrush, autoCurve, fadeIn, fadeOut, chord, trimStart };
 
     struct Hit
     {
@@ -305,6 +322,7 @@ private:
         te::Clip* clip = nullptr;
         int trackIndex = -1;
         bool onRightEdge = false;
+        bool onLeftEdge = false; // 고른 리전의 왼쪽 손잡이를 잡았을 때만
     };
 
     // PointerInput::Listener
@@ -321,7 +339,8 @@ private:
 
     // Session::Listener
     void editReplaced() override;
-    void selectionChanged() override { syncChordLane(); noteSelection(); repaint(); for (auto* h : headers_) h->refresh(); }
+    void selectionChanged() override { syncChordLane(); noteSelection(); repaint(); refreshHeaders(); }
+    void refreshHeaders();
 
     void timerCallback() override;
     /** animate: 트랙이 생기고 지워질 때 줄을 미끄러지게 (프로젝트를 바꿀 때는 아니다). */
@@ -342,7 +361,8 @@ private:
     void promptMarkerName (int index);
 public:
     /** 마커 깃발의 화면 자리 (시험용). */
-    juce::Rectangle<float> markerBounds (int index) const;
+    juce::Rectangle<float> markerBounds (int index) const { return markerBounds (session_.markers(), index); }
+    juce::Rectangle<float> markerBounds (const std::vector<Session::Marker>&, int index) const;
 private:
 
     // ---- 페이드 손잡이 (고른 오디오 리전의 위쪽 두 모서리) ----
@@ -353,6 +373,19 @@ private:
 public:
     /** 페이드 손잡이의 화면 자리 (시험용). which: 1 인 · 2 아웃 */
     juce::Point<float> fadeHandlePosition (te::Clip&, int trackIndex, int which) const;
+private:
+
+    // ---- 길이 손잡이 (고른 리전의 양 끝: 잡고 당긴다) ----
+    bool trimHandlesShown() const { return mode_ == Mode::trim && ! selectMod_ && ! copyMod_ && ! session_.isRecording(); }
+    /** 고른 리전의 손잡이 위인가 (손가락은 조금 넉넉하게). 아니면 false. */
+    bool trimHandleAt (juce::Point<float>, PointerKind, Hit&) const;
+    juce::Rectangle<float> trimHandleIn (juce::Rectangle<float> clip, bool isAudio, trimhandle::End) const;
+    void paintTrimHandles (juce::Graphics&);
+    double ghostStart_ = 0.0; // 왼쪽 손잡이를 끄는 동안의 새 시작 박
+    bool holdingHandle_ = false;
+public:
+    /** 길이 손잡이의 화면 자리 (시험용). 보이지 않으면 빈 네모. */
+    juce::Rectangle<float> trimHandleBounds (te::Clip&, int trackIndex, trimhandle::End) const;
 private:
 
     // ---- 오토메이션 ----
@@ -400,8 +433,9 @@ private:
     juce::Rectangle<float> clipBounds (const te::Clip&, int trackIndex) const;
     void syncRegionProxies();
     juce::OwnedArray<a11y::Proxy> regionProxies_;
-    juce::String regionProxyKey_;
+    juce::uint64 regionProxyKey_ = 0; // 보이는 리전들의 자리 · 이름 · 고름을 섞은 값
     Hit hitTest (juce::Point<float>, PointerKind) const;
+    juce::RectangleList<int> playheadStrips (float oldX, float newX) const; // 재생 위치가 옮겨 가면 다시 그릴 자리
     void repaintPlayheadStrip (float oldX, float newX);
     void renameClip (te::EditItemID);
     /** 오디오 리전 파형 (파일마다 하나, 뒤에서 읽는다). */
@@ -412,7 +446,8 @@ private:
     mutable std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbs_;
     bool wasRecording_ = false;
     bool wasWritingAutomation_ = false;
-    void drawClip (juce::Graphics&, const te::Clip&, juce::Rectangle<float>, juce::Colour, bool selected) const;
+    /** trimmedStart: 왼쪽 끝을 끄는 중이면 그만큼(박) 앞이 가려진 모양으로 (음수면 앞이 늘어난 모양). length: 끄는 중인 길이 (박, 음수면 지금 길이) */
+    void drawClip (juce::Graphics&, const te::Clip&, juce::Rectangle<float>, juce::Colour, bool selected, double trimmedStart = 0.0, double length = -1.0) const;
 
     // 눈금자 높이: 손가락은 44, 촘촘한 화면도 36 (태블릿은 큰 화면이라 촘촘해도 손가락으로 재생헤드를 잡는다)
     // rulerBand_ 는 눈금자 자체, rulerHeight 는 트랙 줄이 시작하는 자리 (= 눈금자 + 보이면 코드 트랙 줄)

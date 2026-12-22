@@ -31,6 +31,7 @@ typedef struct TextureDecoder {
     ThreadPool* threadPool;
     uint32_t deviceSupportedFormats;
 
+    pthread_mutex_t* queueMutex; // Pulse
     VkDevice device;
     VkQueue queue;
     VkCommandPool commandPool;
@@ -42,6 +43,11 @@ typedef struct TextureDecoder {
     uint32_t bufferSize;
     void* decompressedData;
 } TextureDecoder;
+
+// Pulse: NULL when there is none (the GPU reads BC textures itself, or it is another device's image)
+extern TextureDecoder* TextureDecoder_ofDevice(VkContext* context, VkDevice device);
+extern TextureDecoder* TextureDecoder_ofImage(VkContext* context, VkImage image);
+extern void TextureDecoder_decodeAllOf(VkContext* context);
 
 extern TextureDecoder* TextureDecoder_create(VkContext* context, VkPhysicalDevice physicalDevice, VkDevice device, VkPhysicalDeviceFeatures* supportedFeatures);
 extern void TextureDecoder_destroy(TextureDecoder* textureDecoder);

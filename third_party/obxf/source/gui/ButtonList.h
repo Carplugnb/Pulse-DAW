@@ -234,7 +234,8 @@ class ButtonList final : public juce::ComboBox, public HasScaleFactor, public Ha
             }
         }
 
-        juce::MessageManager::callAsync([this] { showPopup(); });
+        juce::MessageManager::callAsync(
+            [safe = SafePointer<ButtonList>(this)] { if (safe != nullptr) safe->showPopup(); });
     }
 
     void mouseWheelMove(const juce::MouseEvent &event,

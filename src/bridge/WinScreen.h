@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <cstdint>
 
 /** Wine 플러그인 화면을 앱 안에 띄우는 X 서버 (안드로이드: WinScreen.java, Winlator 의 X 서버 · Vortek).
 
@@ -12,6 +13,10 @@ namespace pd::winscreen
 /** X 서버 번호 (DISPLAY=:37). 다른 앱의 X 서버(:0)와 겹치지 않게. */
 constexpr int displayNumber = 37;
 
+/** 이 이름표(속성)가 있는 컴포넌트는 앱 화면과 따로인 안드로이드 화면(Surface)을 띄우고 있다. 그동안 앱은 자기 OpenGL 을
+    내려놓아야 한다 (MainComponent::wantsGpu): 나중에 붙은 앱 화면이 플러그인 화면을 통째로 덮어 까맣게 보였다. */
+inline const juce::Identifier nativeSurface { "pdNativeSurface" };
+
 /** 이 기기에서 쓸 수 있나 (안드로이드). */
 bool available();
 /** 켠다 (이미 켜져 있으면 그대로). 실패하면 false 와 까닭. */
@@ -21,6 +26,12 @@ bool running();
 bool hasVulkan();
 /** 지금 보이는 X 창 수 (시험용). */
 int mappedWindows();
+
+/** 인터넷 주소를 기기의 브라우저로 연다. 열 앱이 없으면 false. */
+bool openLink (const juce::String& address);
+
+/** 그림이 거의 한 가지 색뿐인가 (플러그인이 아무것도 그리지 못했다). 마우스 포인터만 떠 있는 것도 빈 화면으로 본다. */
+bool mostlyOneColour (const std::uint32_t* pixels, int width, int height);
 
 /** X 화면을 보여 주는 칸. 플러그인 창은 X 화면 왼쪽 위 (w × h) 에 있다.
     손가락은 Java 쪽에서 바로 X 마우스로 바뀐다 (톡 = 클릭, 끌기, 0.5초 꾹 = 오른쪽 클릭, 두 손가락 = 휠).
@@ -35,8 +46,12 @@ public:
     bool attach();
     bool attached() const;
     void setContentSize (int w, int h);
-    /** 화면 그림을 읽는다 (시험용, GL 스레드에서 읽어 온다). 실패하면 빈 그림. */
+    /** 지금 기기 화면에 떠 있는 그림을 읽는다 (새로 그리게 하지 않는다: 보이는 그대로). 실패하면 빈 그림. */
     juce::Image capture (int timeoutMs = 2000);
+    /** X 창 · 그리는 목록 · 화면 상태 (시험 · 문제 찾기용). */
+    juce::String describe();
+    /** 지금 화면이 비어 있나. 읽지 못했으면 false (모르면 비었다고 하지 않는다). */
+    bool looksBlank();
 
     void resized() override;
     void visibilityChanged() override;

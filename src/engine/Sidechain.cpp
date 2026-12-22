@@ -33,7 +33,7 @@ void Session::setSidechainSource (te::Plugin& p, te::AudioTrack* source)
         if (auto* comp = dynamic_cast<te::CompressorPlugin*> (&p))
             comp->useSidechainTrigger = true;
     }
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 } // namespace pd

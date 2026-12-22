@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "engine/Session.h"
 #include "tests/PaintBench.h"
+#include "tests/PerfBench.h"
 #include "tests/SelfTest.h"
 #include "tests/UiTest.h"
 #include "tests/DeviceScenario.h"
@@ -130,14 +131,18 @@ private:
     juce::BorderSize<int> lastInsets_;
 };
 
-/** --runtime-setup: Windows 플러그인 런타임을 받아 깔고 준비하는 것만 (UI 없이). 단계가 바뀔 때마다 한 줄씩 찍는다. */
+/** --runtime-setup: Windows 플러그인 런타임을 받아 깔고 준비하는 것만 (UI 없이). 단계가 바뀔 때마다 한 줄씩 찍는다.
+    --while-playing 을 붙이면 켤 때 뒤에서 받는 것처럼, 처음 20초는 재생 중인 셈으로 (무거운 일이 그동안 미뤄지는지). */
 class RuntimeCheck : private juce::Timer
 {
 public:
-    explicit RuntimeCheck (std::function<void (int)> done) : done_ (std::move (done))
+    RuntimeCheck (bool whilePlaying, std::function<void (int)> done) : done_ (std::move (done))
     {
-        std::cout << "runtime-setup: " << bridge::setup::latestUrl() << std::endl;
-        bridge::setup::start (true);
+        std::cout << "runtime-setup: " << bridge::setup::latestUrls().joinIntoString (", ") << std::endl;
+        bridge::setup::setBusy (whilePlaying);
+        bridge::setup::start (! whilePlaying);
+        if (whilePlaying)
+            juce::Timer::callAfterDelay (20000, [] { std::cout << "runtime-setup: (stopped playing)" << std::endl; bridge::setup::setBusy (false); });
         startTimer (300);
     }
 
@@ -210,6 +215,13 @@ public:
             return;
         }
 
+        if (commandLine.contains ("--perfbench"))
+        {
+            setApplicationReturnValue (runPerfBench());
+            quit();
+            return;
+        }
+
         if (commandLine.contains ("--uitest"))
         {
             const auto outDir = juce::File::getCurrentWorkingDirectory().getChildFile ("uitest-output");
@@ -223,7 +235,7 @@ public:
         if (commandLine.contains ("--runtime-setup"))
         {
             folders::ensureAll();
-            runtimeCheck_ = std::make_unique<RuntimeCheck> ([this] (int rc) { setApplicationReturnValue (rc); quit(); });
+            runtimeCheck_ = std::make_unique<RuntimeCheck> (commandLine.contains ("--while-playing"), [this] (int rc) { setApplicationReturnValue (rc); quit(); });
             return;
         }
 
@@ -236,6 +248,7 @@ public:
         folders::ensureAll();
         folders::migrateOnce();
         folders::renameLegacyFolders();
+        bridge::setup::finishPending(); // 받아 둔 새 Windows 런타임이 있으면 프로젝트를 열기 전에 갈아 끼운다
 
         session_ = std::make_unique<Session> (Session::defaultProjectsFolder(), true);
         window_ = std::make_unique<MainWindow> ("Pulse", *session_); // 보이는 이름 (내부 이름·데이터 폴더는 PocketDAW 그대로)
@@ -281,6 +294,8 @@ public:
         {
             if (session_->isPlaying())
                 session_->togglePlay();
+            // 답이 늦은 Windows 플러그인을 오래 기다리면 안드로이드가 '응답 없음' 으로 앱을 닫는다
+            const bridge::StatePatience patience (2500);
             session_->save();
         }
     }

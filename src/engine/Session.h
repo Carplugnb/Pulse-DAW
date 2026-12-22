@@ -2,6 +2,7 @@
 #include <deque>
 #include <array>
 #include <atomic>
+#include <future>
 
 #include "AudioRecorder.h"
 #include "BarMap.h"
@@ -104,6 +105,13 @@ public:
     std::function<void (te::WaveAudioClip&)> onAudioImported;
     /** 플러그인·트랙을 지웠을 때 (화면은 "되돌리기" 단추가 있는 알림을 띄운다). */
     std::function<void (const juce::String&)> onRemoved;
+    /** Windows · PC 플러그인의 프로세스가 갑자기 끝났다. again 이면 다시 켤 차례다 (화면이 restartBridged 를 부른다),
+        아니면 자꾸 꺼져서 저절로는 더 켜지 않는다. 없으면 Session 이 바로 다시 켠다. */
+    std::function<void (te::Plugin&, bool again)> onBridgedPluginEnded;
+    /** 멈췄거나 꺼진 Windows · PC 플러그인을 마지막으로 받은 설정으로 다시 켠다. 자체 화면은 먼저 닫아야 한다. */
+    void restartBridged (te::Plugin&);
+    /** 꺼진 Windows · PC 플러그인을 찾아 다시 켠다 (타이머가 1초마다). */
+    void pollBridged();
     /** 지금 장치의 왕복 지연 (입력+출력+버퍼, ms). 장치가 없으면 0. */
     double roundTripLatencyMs() const;
 
@@ -126,7 +134,14 @@ public:
     void newProject (ProjectTemplate);
     static juce::String templateName (ProjectTemplate);
     bool open (const juce::File&);
+    /** 지금 저장한다 (다 쓸 때까지 기다린다). */
     bool save();
+    /** 자동 저장: 프로젝트 상태를 모으는 것만 여기서 하고, XML 만들기 · 파일 쓰기 · 백업은 뒤에서 한다 (화면이 멈추지 않게).
+        못 썼으면 다시 '저장 안 됨' 으로 돌려 다음 번에 또 해 본다. */
+    void autoSave();
+    /** 뒤에서 쓰는 중인 자동 저장이 있으면 끝날 때까지 기다린다 (같은 파일을 만지기 전에). */
+    void finishAutoSave();
+    bool isAutoSaving() const { return autoSaveJob_.valid(); }
 
     // ---- 백업·복구 (앱이 죽어도 작업을 잃지 않게) ----
     static constexpr int maxBackups = 10;
@@ -456,6 +471,8 @@ public:
     te::AudioTrack* bus (Bus) const;
     /** 지금 있는 버스들 (번호 순서). */
     std::vector<Bus> buses() const;
+    /** 버스 번호와 그 숨은 트랙 (번호 순서). */
+    std::vector<std::pair<Bus, te::AudioTrack*>> busTracks() const;
     /** 자유 버스를 하나 만든다 ("Bus 3" …, 이펙트 없이). 되돌리기 한 번. 더 만들 수 없으면 nullopt. */
     std::optional<Bus> createBus (const juce::String& name = {});
     /** 버스와 그리로 보내는 센드를 모두 지운다 (리버브·딜레이 버스도). 되돌리기 한 번. */
@@ -469,7 +486,7 @@ public:
             return existing;
         newTransaction ("New bus");
         auto* made = ensureBus (which);
-        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        notifySelection();
         return made;
     }
     /** 이 트랙이 버스 트랙이면 그 번호. */
@@ -578,6 +595,8 @@ public:
     te::MidiClip* selectedClip() const;
     /** 선택한 클립 (MIDI·오디오 무엇이든). */
     te::Clip* selectedAnyClip() const;
+    /** 클립을 고르지 않았을 때 편집창이 열어 줄 클립: 고른 트랙에서 재생헤드가 놓인 것, 없으면 가장 가까운 것. */
+    te::Clip* clipToOpen() const;
     void select (te::AudioTrack*, te::Clip*);
 
     //==============================================================================
@@ -683,8 +702,29 @@ public:
         ~ScopedSameTransaction() { --session.batchDepth_; }
         Session& session;
     };
+
+    /** 여러 트랙 · 리전을 한꺼번에 만드는 동안 '고른 것이 바뀜' 알림을 모았다가 끝에 한 번만 보낸다. */
+    struct ScopedNotifyOnce
+    {
+        explicit ScopedNotifyOnce (Session& s) : session (s) { ++session.notifyHold_; }
+        ~ScopedNotifyOnce()
+        {
+            if (--session.notifyHold_ == 0 && std::exchange (session.notifyPending_, false))
+                session.notifySelection();
+        }
+        Session& session;
+        JUCE_DECLARE_NON_COPYABLE (ScopedNotifyOnce)
+    };
     double clipStartBeat (const te::Clip&) const;
     double clipLengthBeats (const te::Clip&) const;
+    /** 리전 안의 박 0 이 놓이는 편곡 자리 (박). 앞을 잘라 낸 리전(나누기의 뒤쪽 조각 등)은 시작보다 앞이다.
+        노트의 편곡 자리 = 이 값 + 노트의 시작 박. */
+    double clipContentStart (const te::Clip&) const;
+    /** 리전의 앞 가장자리를 옮긴다. 안에 든 것과 끝은 제자리에 남는다: 뒤로 밀면 앞이 가려지고(지워지지 않는다), 앞으로 당기면
+        가려진 것이 다시 나오고 그 앞은 비어 있다. 오디오는 파일의 처음까지만 당겨진다. */
+    void trimClipStart (te::Clip&, double newStartBeat);
+    /** 앞 가장자리를 끌 때 갈 수 있는 자리로 맞춘다 (끝에서 1박 앞까지, 오디오는 파일의 처음까지). */
+    double limitClipStart (const te::Clip&, double wantedBeat) const;
     /** 클립들이 끝나는 지점을 마디 단위로 올림한 값. 최소 4마디. */
     double songLengthBeats() const;
 
@@ -804,6 +844,8 @@ public:
     int chordIndexAt (double beat) const;
     /** index 번째 코드가 끝나는 박 (다음 코드, 마지막은 그 코드가 든 마디의 끝). */
     double chordEndBeat (int index) const;
+    /** 이미 읽어 둔 목록(chordEvents)으로: 여러 코드의 끝을 잇달아 물을 때 목록을 매번 다시 읽지 않게. */
+    double chordEndBeat (const std::vector<ChordEvent>&, int index) const;
     /** 그 박에 코드를 놓는다 (같은 자리에 있으면 바꾼다). 들어간 자리의 번호. */
     int setChord (double beat, const chords::Chord&);
     /** 코드를 다른 박으로 옮긴다 (그 자리의 다른 코드는 덮는다). 옮긴 뒤의 번호. */
@@ -1034,7 +1076,11 @@ private:
     void seedCanonDemo();
     void routeMidiInputsToSelectedTrack();
     juce::File uniqueProjectFile (const juce::String& baseName) const;
+    /** 조금 뒤에 한다. 그 사이 세션이 지워졌으면 하지 않는다 (예약한 일이 지워진 세션을 만지면 앱이 죽는다). */
+    void callLater (int ms, std::function<void()> fn);
     void notifySelection();
+    int notifyHold_ = 0;
+    bool notifyPending_ = false;
     void newTransaction (const char* name);
     /** 카운트인·펀치 프리롤 동안 사이클을 잠깐 꺼 둔다 (구간 앞에서 재생을 시작할 수 있게). 끝나면 저절로 다시 켠다. */
     void suspendLoopForPreroll (double prerollMs);
@@ -1165,6 +1211,14 @@ private:
     void restoreFreezeFiles (const juce::File& editFile, const te::ProjectItemRef&);
     std::unique_ptr<te::Edit> loadEditOrBackup (const juce::File&);
     double lastSaveMs_ = 0.0, lastBackupMs_ = 0.0;
+    std::future<bool> autoSaveJob_;
+    int autoSaveWaits_ = 0; // 플러그인 설정이 오기를 기다린 초 (0 이면 안 기다리는 중)
+    void pollAutoSave (int ticks);
+    std::map<te::EditItemID, std::vector<double>> bridgeRestarts_; // 저절로 다시 켠 때
+    static bool writeProjectFile (const juce::ValueTree&, const juce::File&);
+    static void writeBackup (const juce::File& project, const juce::File& backupDir);
+    static juce::Array<juce::File> backupsIn (const juce::File& backupDir);
+    bool backupDue (bool force);
     juce::String recoveryMessage_;
     static te::ProjectItemID stableEditId (const juce::File& editFile);
     int countInBars_ = 0, countInGeneration_ = 0;

@@ -25,7 +25,10 @@ public:
     /** 설정 "입력 방식에 맞추기" */
     void setEnabled (bool on)
     {
-        enabled_ = on;
+        // 화면이 1초마다 설정값으로 부른다. 바뀐 때만 움직인다
+        // (전에는 꺼 둔 동안 매초 전환을 새로 시작해서, 가만히 있어도 화면 전체를 1초에 12번 다시 배치하고 그렸다)
+        if (std::exchange (enabled_, on) == on)
+            return;
         if (! on)
         {
             pointerTarget_ = 0.0f;
@@ -114,6 +117,9 @@ private:
 
     void startAnimating()
     {
+        if (! isTimerRunning() && juce::approximatelyEqual (theme::density::pointerWeight(), pointerTarget_)
+            && juce::approximatelyEqual (quickBarHide_, quickBarHideTarget_))
+            return; // 이미 그 모양이다
         animStart_ = juce::Time::getMillisecondCounterHiRes();
         fromPointer_ = theme::density::pointerWeight();
         fromQuick_ = quickBarHide_;

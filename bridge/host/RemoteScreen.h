@@ -25,6 +25,12 @@ struct Frame
 /** 화면(가상 화면) 크기. */
 void screenSize (int& width, int& height);
 
+/** 창 전체를 다시 그리게 한다. 그리는 것은 창이 제 차례에 한다 (여기서 끝나기를 기다리지 않는다). */
+void redraw (void* editorWindow);
+
+/** 1 ms 쯤 잔다. Wine 에서 JUCE 의 짧은 잠(이벤트 기다리기)은 매번 wineserver 를 거쳐서, 플러그인마다 1초에 천 번씩 서버를 깨웠다. */
+void shortSleep();
+
 /** 담는 방법.
     surface: 창 표면을 그대로 (PrintWindow)
     redraw: 먼저 창 전체를 다시 그리게 한다 (RedrawWindow UPDATENOW). JUCE 8 은 다시 그리기를 모니터 VBlank 에

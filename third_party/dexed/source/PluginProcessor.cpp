@@ -72,7 +72,8 @@ DexedAudioProcessor::DexedAudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("output", AudioChannelSet::stereo(), true)),
       parameters (*this, nullptr) {
 
-    MemoryLogger::getInstance()->install();
+    // Pulse: the app keeps its own logger (Dexed used to take over every log line of the app here).
+    // DXLOG writes to MemoryLogger directly, so Dexed's own debug log still works.
 
     DXLOG("     _                   _ ");
     DXLOG("  __| | _____  _____  __| |");

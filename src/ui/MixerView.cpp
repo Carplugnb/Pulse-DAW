@@ -224,15 +224,19 @@ void ChannelStrip::refresh()
     if (state != lastState_)
     {
         lastState_ = state;
+        // 고른 채널은 바탕이 단추 색(raised)과 같아져 M·S 가 안 보인다: 트랙 헤더처럼 한 단계 밝게
+        const auto chosen = t != nullptr && session_.selectedTrack() == t;
+        for (auto* b : { &mute_, &solo_ })
+            b->setColour (juce::TextButton::buttonColourId, chosen ? theme::raisedHi : theme::raised);
         repaint();
     }
 }
 
-void ChannelStrip::updateMeter()
+void ChannelStrip::updateMeter (te::AudioTrack* known)
 {
     if (master_)
         meter_.setLevel (session_.takePeakDb (nullptr));
-    else if (auto* tr = track())
+    else if (auto* tr = known != nullptr && known->itemID == id_ ? known : track())
         meter_.setLevel (session_.takePeakDb (tr));
 }
 
@@ -461,9 +465,8 @@ MixerView::~MixerView()
 juce::Array<te::EditItemID> MixerView::currentBusIds() const
 {
     juce::Array<te::EditItemID> ids;
-    for (auto which : session_.buses())
-        if (auto* b = session_.bus (which))
-            ids.add (b->itemID);
+    for (const auto& [which, track] : session_.busTracks())
+        ids.add (track->itemID);
     return ids;
 }
 
@@ -499,29 +502,45 @@ void MixerView::rebuild()
     resized();
 }
 
-void MixerView::timerCallback()
+void MixerView::syncStrips()
 {
+    if (! ui::isVisibleInTree (*this))
+        return;
     juce::Array<te::EditItemID> ids;
     for (auto* t : session_.tracks())
         ids.add (t->itemID);
 
     if (ids != ids_ || currentBusIds() != busIds_)
         rebuild();
+}
 
+void MixerView::refreshStrips()
+{
+    if (! ui::isVisibleInTree (*this))
+        return;
+    for (auto* s : strips_)
+        s->refresh();
+    master_->refresh();
+    for (auto* b : buses_)
+        b->refresh();
+}
+
+void MixerView::timerCallback()
+{
+    if (! ui::isVisibleInTree (*this))
+        return;
+    if (tick_ % 3 == 0) // 초마다 10번이면 충분하다
+        syncStrips();
     if (! isShowing())
         return;
 
     if (++tick_ % 6 == 0)
-    {
-        for (auto* s : strips_)
-            s->refresh();
-        master_->refresh();
-        for (auto* b : buses_)
-            b->refresh();
-    }
+        refreshStrips();
 
-    for (auto* s : strips_)
-        s->updateMeter();
+    // 트랙 포인터를 한 번에 받아 넘긴다 (채널마다 ID 로 곡 전체를 뒤지지 않게)
+    const auto tracks = session_.tracks();
+    for (int i = 0; i < strips_.size(); ++i)
+        strips_[i]->updateMeter (tracks[i]);
     master_->updateMeter();
     for (auto* b : buses_)
         b->updateMeter();

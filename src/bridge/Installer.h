@@ -365,6 +365,7 @@ namespace installer
             if (shouldStop && shouldStop())
                 break;
             juce::ChildProcess child;
+            const auto inUse = bridge::holdRuntime (*runner); // 설치 프로그램이 도는 동안 런타임을 갈아 끼우지 않게
             const auto full = runner->programCommand (cmd);
             res.log.add ("$ " + full.joinIntoString (" "));
             if (! child.start (full, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))

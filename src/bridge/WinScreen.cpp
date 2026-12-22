@@ -3,9 +3,27 @@
 #include <juce_core/juce_core.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "WinScreen.h"
+#include <unordered_map>
 
 namespace pd::winscreen
 {
+bool mostlyOneColour (const std::uint32_t* pixels, int width, int height)
+{
+    if (pixels == nullptr || width <= 0 || height <= 0)
+        return false;
+    // 듬성듬성 세어도 충분하다: 가장 많은 색이 98.5% 를 넘으면 빈 화면 (포인터 화살표는 1% 도 안 된다)
+    const auto step = juce::jlimit (1, 5, juce::jmin (width, height) / 60);
+    std::unordered_map<std::uint32_t, int> counts;
+    int total = 0, most = 0;
+    for (int y = 0; y < height; y += step)
+        for (int x = 0; x < width; x += step)
+        {
+            most = juce::jmax (most, ++counts[pixels[(size_t) y * (size_t) width + (size_t) x] & 0xffffffu]);
+            ++total;
+        }
+    return (double) most > 0.985 * total;
+}
+
 #if JUCE_ANDROID
 namespace
 {
@@ -116,6 +134,17 @@ int mappedWindows()
     return clearException (env) ? 0 : n;
 }
 
+bool openLink (const juce::String& address)
+{
+    auto* env = juce::getEnv();
+    auto cls = env != nullptr ? screenClass (env) : nullptr;
+    if (cls == nullptr)
+        return false;
+    auto m = env->GetStaticMethodID (cls, "openLink", "(Landroid/content/Context;Ljava/lang/String;)Z");
+    const bool ok = m != nullptr && env->CallStaticBooleanMethod (cls, m, juce::getAppContext().get(), juce::javaString (address).get());
+    return ! clearException (env) && ok;
+}
+
 struct View::Impl
 {
     juce::AndroidViewComponent host;
@@ -136,6 +165,30 @@ struct View::Impl
                 env->CallStaticVoidMethod (cls, m, view.get(), (jboolean) (a != 0));
         }
         clearException (env);
+    }
+
+    /** 화면 픽셀: [너비, 높이, 픽셀…] (GL 이라 아래에서 위로). 못 읽으면 비어 있다. */
+    std::vector<jint> readPixels (int timeoutMs)
+    {
+        auto* env = juce::getEnv();
+        auto cls = env != nullptr ? screenClass (env) : nullptr;
+        if (cls == nullptr || view.get() == nullptr)
+            return {};
+        auto m = env->GetStaticMethodID (cls, "capture", "(Landroid/view/View;I)[I");
+        if (m == nullptr)
+        {
+            clearException (env);
+            return {};
+        }
+        auto arr = (jintArray) env->CallStaticObjectMethod (cls, m, view.get(), (jint) timeoutMs);
+        if (clearException (env) || arr == nullptr)
+            return {};
+        std::vector<jint> data ((size_t) env->GetArrayLength (arr));
+        env->GetIntArrayRegion (arr, 0, (jsize) data.size(), data.data());
+        env->DeleteLocalRef (arr);
+        if (data.size() <= 2 || data[0] <= 0 || data[1] <= 0 || (juce::int64) data[0] * data[1] + 2 > (juce::int64) data.size())
+            return {};
+        return data;
     }
 
     void setActive (bool active) { callStatic ("setActive", "(Landroid/view/View;Z)V", active ? 1 : 0, 0, false); }
@@ -195,40 +248,45 @@ void View::setContentSize (int w, int h)
 
 juce::Image View::capture (int timeoutMs)
 {
+    const auto data = impl_->readPixels (timeoutMs);
+    if (data.empty())
+        return {};
+    const int w = data[0], h = data[1];
+    juce::Image img (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
+    juce::Image::BitmapData bd (img, juce::Image::BitmapData::writeOnly);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const auto px = (juce::uint32) data[(size_t) (2 + (h - 1 - y) * w + x)]; // GL 은 아래에서 위로
+            bd.setPixelColour (x, y, juce::Colour ((juce::uint8) (px & 0xff), (juce::uint8) ((px >> 8) & 0xff), (juce::uint8) ((px >> 16) & 0xff)));
+        }
+    return img;
+}
+
+juce::String View::describe()
+{
     auto* env = juce::getEnv();
     auto cls = env != nullptr ? screenClass (env) : nullptr;
     if (cls == nullptr || impl_->view.get() == nullptr)
-        return {};
-    auto m = env->GetStaticMethodID (cls, "capture", "(Landroid/view/View;I)[I");
+        return "no view";
+    auto m = env->GetStaticMethodID (cls, "describe", "(Landroid/view/View;)Ljava/lang/String;");
     if (m == nullptr)
     {
         clearException (env);
-        return {};
+        return "no describe";
     }
-    auto arr = (jintArray) env->CallStaticObjectMethod (cls, m, impl_->view.get(), (jint) timeoutMs);
-    if (clearException (env) || arr == nullptr)
-        return {};
-    const auto n = env->GetArrayLength (arr);
-    juce::Image img;
-    if (n > 2)
-    {
-        std::vector<jint> data ((size_t) n);
-        env->GetIntArrayRegion (arr, 0, n, data.data());
-        const int w = data[0], h = data[1];
-        if (w > 0 && h > 0 && (juce::int64) w * h + 2 <= n)
-        {
-            img = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
-            juce::Image::BitmapData bd (img, juce::Image::BitmapData::writeOnly);
-            for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x)
-                {
-                    const auto px = (juce::uint32) data[(size_t) (2 + (h - 1 - y) * w + x)]; // GL 은 아래에서 위로
-                    bd.setPixelColour (x, y, juce::Colour ((juce::uint8) (px & 0xff), (juce::uint8) ((px >> 8) & 0xff), (juce::uint8) ((px >> 16) & 0xff)));
-                }
-        }
-    }
-    env->DeleteLocalRef (arr);
-    return img;
+    auto s = (jstring) env->CallStaticObjectMethod (cls, m, impl_->view.get());
+    if (clearException (env) || s == nullptr)
+        return "describe failed";
+    const auto r = juce::juceString (s);
+    env->DeleteLocalRef (s);
+    return r;
+}
+
+bool View::looksBlank()
+{
+    const auto data = impl_->readPixels (250);
+    return ! data.empty() && mostlyOneColour (reinterpret_cast<const std::uint32_t*> (data.data() + 2), data[0], data[1]);
 }
 
 void View::resized() { impl_->host.setBounds (getLocalBounds()); }
@@ -250,6 +308,7 @@ bool start (juce::String& error)
 bool running() { return false; }
 bool hasVulkan() { return false; }
 int mappedWindows() { return 0; }
+bool openLink (const juce::String& address) { return juce::Process::openDocument (address, {}); }
 
 struct View::Impl
 {
@@ -261,6 +320,8 @@ bool View::attach() { return false; }
 bool View::attached() const { return false; }
 void View::setContentSize (int, int) {}
 juce::Image View::capture (int) { return {}; }
+juce::String View::describe() { return {}; }
+bool View::looksBlank() { return false; }
 void View::resized() {}
 void View::visibilityChanged() {}
 

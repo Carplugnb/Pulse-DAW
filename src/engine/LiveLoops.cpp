@@ -310,7 +310,7 @@ bool Session::launchCell (te::AudioTrack& track, int scene)
         handle->play (at);
         notePerformance (track, clip, at);
     }
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
     return true;
 }
 
@@ -369,7 +369,7 @@ void Session::launchScene (int scene)
     }
     if (! wasPlaying)
         transport.play (false);
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 void Session::stopAllCells (bool immediately)
@@ -483,7 +483,7 @@ void Session::setPerformanceRecording (bool on)
                 if (auto* clip = slot != nullptr ? slot->getClip() : nullptr)
                     if (auto handle = clip->getLaunchHandle(); handle != nullptr && handle->getPlayingStatus() == te::LaunchHandle::PlayState::playing)
                         perfEvents_.push_back ({ t->itemID, positionBeats(), clip->state.createCopy() });
-        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        notifySelection();
         return;
     }
     finishPerformanceRecording (positionBeats());
@@ -532,7 +532,7 @@ int Session::finishPerformanceRecording (double endBeat)
             }
         }
     });
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
     return made;
 }
 
@@ -570,7 +570,7 @@ void Session::returnToArrangement (bool immediately)
     }
     if (! pendingReturn_.isEmpty())
         liveLoopTimer_.startTimer (25);
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 bool Session::recordIntoCell (te::AudioTrack& track, int scene, int bars)
@@ -597,7 +597,7 @@ bool Session::recordIntoCell (te::AudioTrack& track, int scene, int bars)
         return false;
     cellRecord_ = { track.itemID, scene, start, end, true };
     liveLoopTimer_.startTimer (25);
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
     return true;
 }
 
@@ -641,7 +641,7 @@ void Session::finishCellRecording()
             });
         }
         launchCell (*track, rec.scene);
-        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        notifySelection();
         return;
     }
     auto* recorded = stopRecording();
@@ -671,7 +671,7 @@ void Session::finishCellRecording()
         });
     }
     launchCell (*track, rec.scene); // 녹음이 끝난 마디선에서 바로 이어 돈다
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 void Session::pollLiveLoops()

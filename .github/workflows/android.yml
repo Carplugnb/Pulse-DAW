@@ -6,6 +6,8 @@ on:
   push:
     paths:
       - 'src/**'
+      - 'android/**'
+      - 'CMakeLists.txt'
       - 'third_party/**'
       - 'bridge/**'
       - 'resources/**'
@@ -30,9 +32,14 @@ on:
         description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지'
         type: string
         default: '1'
+      apk_run:
+        description: '새로 빌드하지 않고 이미 끝난 Android 실행의 APK 로 테스트만 (실행 번호)'
+        type: string
+        default: ''
 
 jobs:
   apk:
+    if: ${{ inputs.apk_run == '' || inputs.apk_run == null }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     defaults:
@@ -173,7 +180,9 @@ jobs:
   # 비워 두면 arm64 실기기 태블릿 중 안드로이드 버전이 가장 높은 둘을 고른다.
   testlab:
     needs: apk
-    if: github.event_name == 'workflow_dispatch' && inputs.testlab || contains(github.event.head_commit.message, '[testlab]')
+    if: >-
+      ${{ !cancelled() && (needs.apk.result == 'success' || (needs.apk.result == 'skipped' && inputs.apk_run))
+          && (github.event_name == 'workflow_dispatch' && inputs.testlab || contains(github.event.head_commit.message, '[testlab]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     permissions:
@@ -201,6 +210,8 @@ jobs:
         with:
           name: PocketDAW-android
           path: apk
+          run-id: ${{ inputs.apk_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       # 시나리오 2: 가장 최근에 성공한 Windows 브리지 빌드의 런타임 묶음 · 시험 신스를 기기 Download 폴더에 넣는다
       - name: Wine 런타임 묶음 받기 (시나리오 2)
@@ -216,10 +227,13 @@ jobs:
           gh run download "$id" -R "$GITHUB_REPOSITORY" -n pocketdaw-bridge-windows -D bridge
           mv pocketdaw-wine-runtime.zip pd-wine-runtime.zip
           (cd bridge && zip -qr ../pd-testsynth.zip PDTestSynth.vst3)
+          # 플러그인 자체 화면(Direct2D → DXVK → Vortek → 기기 GPU) 검사도 같은 신스로 한다: 칩마다 가장 갈리는 곳이다
+          cp pd-testsynth.zip extra-plugin.zip
+          echo PDTestSynth > extra-plugin.txt
           ls -la
           # 앱 전용 외부 폴더에 넣는다 (다운로드 폴더는 게임 루프에서 저장소 권한이 없어 읽히지 않았다)
           d=/sdcard/Android/data/com.pocketdaw.app/files
-          echo "files=$d/pd-wine-runtime.zip=wine-files/pd-wine-runtime.zip,$d/pd-testsynth.zip=wine-files/pd-testsynth.zip" >> "$GITHUB_OUTPUT"
+          echo "files=$d/pd-wine-runtime.zip=wine-files/pd-wine-runtime.zip,$d/pd-testsynth.zip=wine-files/pd-testsynth.zip,$d/extra-plugin.zip=wine-files/extra-plugin.zip,$d/extra-plugin.txt=wine-files/extra-plugin.txt" >> "$GITHUB_OUTPUT"
 
       - uses: google-github-actions/auth@v2
         if: steps.key.outputs.ok == '1'
@@ -306,6 +320,16 @@ jobs:
         if: steps.key.outputs.ok == '1'
         run: |
           rc="${{ steps.run.outputs.rc }}"
+          # 게임 루프의 "Passed" 는 앱이 죽지 않았다는 뜻일 뿐이다: 앱 안 검사가 실패했는지는 logcat 으로 본다
+          bad=$(find ftl-results -name 'logcat*' -exec grep -lE "PulseScenario: SCENARIO FAILED" {} + 2>/dev/null || true)
+          if [ -n "$bad" ]; then
+            for f in $bad; do
+              echo "== $(basename "$(dirname "$f")")"
+              grep -aoE "PulseScenario: \[FAIL\].*" "$f" | sort -u | head -30
+            done
+            echo "::error title=Test Lab::앱은 죽지 않았지만 시나리오 검사가 실패했어요: $(for f in $bad; do basename "$(dirname "$f")"; done | tr '\n' ' ')"
+            exit 1
+          fi
           case "$rc" in
             0)  echo "실기기 테스트 통과" ;;
             10) echo "::error title=Test Lab::실기기에서 크래시나 실패가 있었어요 (위 logcat 요약 참고)"; exit 1 ;;

@@ -357,14 +357,19 @@ private:
     void handle (const ValueTree& v)
     {
         using namespace pdbridge;
-        if (! v.hasType (msg::editorFrame) && ! v.hasType (msg::editorInput))
+        if (! v.hasType (msg::editorFrame) && ! v.hasType (msg::editorInput) && ! v.hasType (msg::ping))
             log (v.getType().toString() + (v.hasProperty ("index") ? " " + v["index"].toString() : String()));
         ValueTree reply (msg::reply);
         reply.setProperty ("id", v["id"], nullptr);
         bool ok = true;
         String error;
 
-        if (v.hasType (msg::spawnSession))
+        if (v.hasType (msg::ping))
+        {
+            if (const auto hold = jlimit (0, 20000, (int) v["hold"]); hold > 0)
+                Thread::sleep (hold);
+        }
+        else if (v.hasType (msg::spawnSession))
         {
             ok = onSpawn != nullptr && onSpawn ((int) v["port"]);
             if (! ok)
@@ -447,7 +452,8 @@ private:
         else if (v.hasType (msg::editorOpen))
             ok = openRemoteEditor (reply, error);
         else if (v.hasType (msg::editorFrame))
-            ok = captureRemoteEditor ((bool) v["full"], (int) v.getProperty ("method", 1), reply, error);
+            ok = (bool) v["redrawOnly"] ? redrawRemoteEditor (error)
+                                        : captureRemoteEditor ((bool) v["full"], (int) v.getProperty ("method", 1), reply, error);
         else if (v.hasType (msg::editorInput))
             ok = inputRemoteEditor (v, error);
         else if (v.hasType (msg::editorClose))
@@ -712,6 +718,18 @@ private:
         return true;
     }
 
+    /** 앱 안 X 서버로 보이는 화면: 창 전체를 다시 그리게만 한다 (그림은 X 서버로 바로 간다). */
+    bool redrawRemoteEditor (String& error)
+    {
+        if (remoteEditor == nullptr)
+        {
+            error = "no editor";
+            return false;
+        }
+        remotescreen::redraw (remoteEditor->hwnd());
+        return true;
+    }
+
     bool captureRemoteEditor (bool full, int method, ValueTree& reply, String& error)
     {
         if (remoteEditor == nullptr)
@@ -861,7 +879,7 @@ private:
                     if (++idle < 50)
                         cpuPause();
                     else
-                        Thread::sleep (1);
+                        remotescreen::shortSleep();
                     continue;
                 }
                 if (++idle < 2000)

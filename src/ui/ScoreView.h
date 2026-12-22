@@ -70,6 +70,8 @@ private:
 
     void timerCallback() override
     {
+        if (! ui::isVisibleInTree (*this))
+            return; // 악보 보기가 아닐 때는 쉰다 (보이면 다음 번에 바로 맞춘다)
         rebuild (false);
         // 재생 중: 지금 줄이 보이게
         if (session_.isPlaying() && ! systems_.empty())

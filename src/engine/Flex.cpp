@@ -26,7 +26,7 @@ void Session::setClipFlex (te::AudioClipBase& c, bool on)
         }
         c.setWarpTime (on);
     });
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 std::vector<Session::FlexMarker> Session::flexMarkers (te::AudioClipBase& c) const

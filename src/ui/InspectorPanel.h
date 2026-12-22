@@ -501,9 +501,12 @@ private:
         }
     }
 
-    void selectionChanged() override { refresh(); }
-    void editReplaced() override { refresh(); }
-    void timerCallback() override { refresh(); }
+    // 안 보이는 동안에는 고치지 않는다. 보이게 되면 그때 맞춘다
+    void refreshIfVisible() { if (ui::isVisibleInTree (*this)) refresh(); }
+    void visibilityChanged() override { refreshIfVisible(); }
+    void selectionChanged() override { refreshIfVisible(); }
+    void editReplaced() override { refreshIfVisible(); }
+    void timerCallback() override { refreshIfVisible(); }
 
     Session& session_;
     juce::TextEditor trackName_;

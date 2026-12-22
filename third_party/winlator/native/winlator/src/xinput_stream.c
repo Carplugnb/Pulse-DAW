@@ -35,7 +35,7 @@ static void growInputBufferIfNecessary(XInputBuffer* buffer) {
 
 static void compactInputBuffer(XInputBuffer* buffer) {
     int remaining = buffer->limit - buffer->position;
-    memcpy(buffer->data + 0, buffer->data + buffer->position, remaining);
+    memmove(buffer->data + 0, buffer->data + buffer->position, remaining); // Pulse: the two overlap
     buffer->position = remaining;
     buffer->limit = buffer->capacity;
 }
@@ -66,7 +66,8 @@ static void XInputStream_destroy(XInputStream* inputStream) {
 
 static int XInputStream_read(XInputStream* inputStream) {
     int remaining = inputStream->buffer.limit - inputStream->buffer.position;
-    int bytesRead = read(inputStream->fd, inputStream->buffer.data + inputStream->buffer.position, remaining);
+    int bytesRead;
+    do bytesRead = read(inputStream->fd, inputStream->buffer.data + inputStream->buffer.position, remaining); while (bytesRead < 0 && errno == EINTR); // Pulse
     if (bytesRead > 0) {
         inputStream->buffer.position += bytesRead;
         return bytesRead;

@@ -647,7 +647,8 @@ void FullInterface::renderOpenGL() {
   float render_scale = open_gl_.context.getRenderingScale();
   if (render_scale != last_render_scale_) {
     last_render_scale_ = render_scale;
-    MessageManager::callAsync([=] { checkShouldReposition(true); });
+    // PocketDAW: 화면을 열자마자 닫으면 이 호출이 지워진 화면에 닿아 앱이 죽었다
+    MessageManager::callAsync([self = self_] { if (self != nullptr) self->checkShouldReposition(true); });
   }
 
   ScopedLock lock(open_gl_critical_section_);

@@ -75,12 +75,14 @@ public:
     juce::TextButton& masteringButton() { return mastering_; }
 
     te::AudioTrack* track() const;
+    juce::TextButton& muteButton() { return mute_; }
     /** 이 스트립의 음량·팬 파라미터 (마스터면 마스터의 것). */
     te::AutomatableParameter* volumeParam() const;
     te::AutomatableParameter* panParam() const;
     bool isMaster() const { return master_; }
     void refresh();
-    void updateMeter();
+    /** known: 이미 찾아 둔 이 채널의 트랙 (없거나 다르면 ID 로 찾는다). */
+    void updateMeter (te::AudioTrack* known = nullptr);
 
     juce::Slider& fader() { return fader_; }
     juce::Slider& panKnob() { return pan_; }
@@ -149,8 +151,20 @@ public:
     bool isRows() const { return rows_; }
 
 private:
-    void editReplaced() override { rebuild(); }
-    void selectionChanged() override { repaint(); for (auto* s : strips_) s->repaint(); }
+    void editReplaced() override
+    {
+        strips_.clear();
+        buses_.clear();
+        ids_.clear();
+        busIds_.clear();
+        syncStrips();
+    }
+    void visibilityChanged() override { syncStrips(); refreshStrips(); }
+    /** 트랙 · 버스가 바뀌었으면 채널을 다시 만든다 (보일 때만: 숨은 믹서는 보이게 될 때 만든다). */
+    void syncStrips();
+    void selectionChanged() override { refreshStrips(); }
+    /** 채널 값을 지금 맞춘다 (바뀐 채널만 다시 그린다). 숨어 있으면 보이게 될 때 맞춘다. */
+    void refreshStrips();
     void timerCallback() override;
     void rebuild();
 

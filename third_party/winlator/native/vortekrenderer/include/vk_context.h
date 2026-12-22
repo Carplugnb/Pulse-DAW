@@ -39,9 +39,15 @@ typedef struct VkContext {
 
     int graphicsQueueIndex;
 
-    TextureDecoder* textureDecoder;
+    ArrayList textureDecoders; // Pulse: one per VkDevice (a plug-in process has several at the same time)
     ShaderInspector* shaderInspector;
     ThreadPool* threadPool;
+    pthread_mutex_t queueMutex; // Pulse: Vulkan wants one thread at a time on a queue
+
+    // Pulse: what this client has not destroyed itself, to give the memory back when it goes away
+    ArrayList devices;
+    ArrayList swapchains;
+    ArrayList resourceMemories;
 
     ArrayList extraDataRequests;
     pthread_mutex_t extraDataRequestsMutex;
@@ -62,6 +68,7 @@ typedef struct ExtraDataRequest {
 
 extern VkContext* createVkContext(JNIEnv *env, jobject obj, int clientFd, jobject options);
 extern void destroyVkContext(JNIEnv *env, VkContext* context);
+extern void releaseVkDevice(VkContext* context, VkDevice device);
 extern bool handleExtraDataRequest(VkContext* context, uint16_t requestId, int requestLength);
 
 #endif

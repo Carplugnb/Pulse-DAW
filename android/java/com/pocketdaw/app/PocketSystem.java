@@ -151,6 +151,23 @@ public final class PocketSystem
         return out.toArray (new String[0]);
     }
 
+    /** 시험: 파일 고르기 화면을 앱 위에 띄운다 / 닫는다 (브라우저에 다녀오거나 파일을 고를 때처럼 앱이 뒤로 갔다 온다). */
+    public static boolean coverForTest (android.app.Activity activity, boolean cover)
+    {
+        if (activity == null)
+            return false;
+        try
+        {
+            final int code = 47111;
+            if (cover)
+                activity.startActivityForResult (new Intent (Intent.ACTION_OPEN_DOCUMENT).addCategory (Intent.CATEGORY_OPENABLE).setType ("*/*"), code);
+            else
+                activity.finishActivity (code);
+            return true;
+        }
+        catch (Exception e) { return false; }
+    }
+
     /** content:// 주소의 파일을 destDir 안으로 복사하고 만든 파일 경로를 돌려준다 (실패하면 null).
         이름은 제공자가 알려 주는 표시 이름. 문서 API 로 못 여는 주소(미디어 저장소 · 파일 앱의 FileProvider)도 연다. */
     public static String copyContentUri (Context context, String uriString, String destDir)

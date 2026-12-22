@@ -581,6 +581,24 @@ public:
         openView (trackId, pluginId, instrument ? PluginDetailView::View::quick : PluginDetailView::View::params);
     }
 
+    /** Windows · PC 플러그인을 껐다 켠다. 그 플러그인의 화면이 열려 있으면 먼저 닫고, 다시 뜨면 보던 화면으로 돌아온다. */
+    void restartBridged (te::Plugin& p)
+    {
+        const te::Plugin::Ptr keep (&p);
+        const auto shown = detail_ != nullptr && detail_->pluginId() == p.itemID;
+        const auto trackId = shown ? detail_->trackId() : te::EditItemID();
+        const auto wasNative = shown && detail_->isNative();
+        if (shown)
+            detail_.reset(); // 자체 화면 · 파라미터 화면은 지워질 인스턴스를 가리킨다
+        session_.restartBridged (p);
+        if (shown)
+        {
+            openView (trackId, p.itemID, PluginDetailView::View::params);
+            if (wasNative && detail_ != nullptr)
+                detail_->switchToScreenWhenReady();
+        }
+    }
+
     static bool isWindowsPlugin (te::Plugin& p)
     {
         auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
@@ -672,7 +690,18 @@ private:
     static int tileWidth (int height) { return juce::jlimit (190, 250, height); }
 
     void selectionChanged() override { rebuildIfNeeded(); }
-    void editReplaced() override { closeDetail(); rebuild(); }
+    void editReplaced() override
+    {
+        closeDetail();
+        dropTiles(); // 옛 프로젝트의 플러그인을 가리키는 손잡이를 남기지 않는다
+        rebuildIfNeeded();
+    }
+    void visibilityChanged() override { rebuildIfNeeded(); }
+    void dropTiles()
+    {
+        tiles_.clear();
+        shownIds_.clear();
+    }
 
     void timerCallback() override
     {
@@ -709,8 +738,13 @@ private:
                 closeDetail();
         }
 
-        if (currentIds() != shownIds_)
+        if (currentIds() == shownIds_)
+            return;
+        // 안 보이는 동안에는 만들지 않는다 (전에는 트랙을 고를 때마다 숨은 패널이 손잡이를 모두 새로 만들었다). 보이게 되면 만든다
+        if (ui::isVisibleInTree (*this))
             rebuild();
+        else
+            dropTiles();
     }
 
     void rebuild()

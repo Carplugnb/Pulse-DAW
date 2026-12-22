@@ -29,17 +29,24 @@ int AHardwareBuffer_getFd(AHardwareBuffer* hardwareBuffer) {
 EGLImageKHR createImageKHR(AHardwareBuffer* hardwareBuffer, int textureId) {
     const EGLint attribList[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
 
-    AHardwareBuffer_acquire(hardwareBuffer);
+    // Pulse: 여기서 한 번 더 잡으면(acquire) 놓는 곳이 없어 창을 닫을 때마다 그림 버퍼가 남았다. EGLImage 가 스스로 잡는다
+    if (!hardwareBuffer) return NULL;
 
     EGLClientBuffer clientBuffer = eglGetNativeClientBufferANDROID(hardwareBuffer);
     if (!clientBuffer) return NULL;
 
     EGLDisplay eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     EGLImageKHR imageKHR = eglCreateImageKHR(eglDisplay, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, clientBuffer, attribList);
-    if (!imageKHR) return NULL;
+    if (!imageKHR) {
+        __android_log_print(ANDROID_LOG_WARN, "PulseVortek", "eglCreateImageKHR refused a window buffer: 0x%x", eglGetError()); // Pulse
+        return NULL;
+    }
 
+    while (glGetError() != GL_NO_ERROR) {}
     glBindTexture(GL_TEXTURE_2D, textureId);
     glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, imageKHR);
+    GLenum error = glGetError();
+    if (error != GL_NO_ERROR) __android_log_print(ANDROID_LOG_WARN, "PulseVortek", "the window buffer can not be a texture: 0x%x", error); // Pulse
     glBindTexture(GL_TEXTURE_2D, 0);
 
     return imageKHR;
@@ -54,7 +61,8 @@ AHardwareBuffer* createHardwareBuffer(int width, int height, bool cpuAccess, boo
     buffDesc.format = useHALPixelFormatBGRA8888 ? HAL_PIXEL_FORMAT_BGRA_8888 : AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
 
     AHardwareBuffer* hardwareBuffer = NULL;
-    AHardwareBuffer_allocate(&buffDesc, &hardwareBuffer);
+    int error = AHardwareBuffer_allocate(&buffDesc, &hardwareBuffer);
+    if (error != 0) __android_log_print(ANDROID_LOG_WARN, "PulseVortek", "no %dx%d window buffer (format %u): %d", width, height, buffDesc.format, error); // Pulse
 
     return hardwareBuffer;
 }

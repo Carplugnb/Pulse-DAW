@@ -6,7 +6,9 @@ on:
   workflow_run:
     workflows: [Android]
     types: [completed]
+    branches: [main]
   push:
+    branches: [main]
     paths:
       - '.github/workflows/android-publish.yml'
   workflow_dispatch:
@@ -14,6 +16,11 @@ on:
 permissions:
   contents: write
   actions: read
+
+# 두 번 겹쳐 돌면 APK 와 latest.json 이 서로 다른 빌드의 것이 될 수 있다: 하나씩
+concurrency:
+  group: android-publish
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -31,7 +38,7 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_run" ]; then
             run_id="${{ github.event.workflow_run.id }}"
           else
-            run_id=$(gh run list -R "$REPO" --workflow Android --status success --limit 1 --json databaseId -q '.[0].databaseId')
+            run_id=$(gh run list -R "$REPO" --workflow Android --branch main --status success --limit 1 --json databaseId -q '.[0].databaseId')
           fi
           echo "run: $run_id"
           gh run download "$run_id" -R "$REPO" -n PocketDAW-android -D apk
@@ -50,16 +57,28 @@ jobs:
           IFS=. read -r MA MI PA <<< "$VERSION"
           CODE=$((MA * 10000 + MI * 100 + PA))
           SIZE=$(stat -c %s Pulse-android-arm64.apk)
-          NOTES=$(gh api "repos/$REPO/commits/$SHA" -q '.commit.message' | head -1)
+          # 바뀐 점은 docs/RELEASE_NOTES.md 에서 이 판의 것만 (없으면 커밋 첫 줄)
+          gh api "repos/$REPO/contents/docs/RELEASE_NOTES.md?ref=$SHA" -q .content 2>/dev/null | base64 -d > all-notes.md || true
+          awk -v v="$VERSION" '$0 == "## " v {on=1; next} /^## /{on=0} on' all-notes.md | sed -e '/./,$!d' > notes.md
+          [ -s notes.md ] || gh api "repos/$REPO/commits/$SHA" -q '.commit.message' | head -1 > notes.md
+          NOTES=$(head -1 notes.md)
           APK_URL="https://github.com/$REPO/releases/download/android-latest/Pulse-android-arm64.apk"
           jq -n --arg v "$VERSION" --argjson c "$CODE" --arg a "$APK_URL" --argjson s "$SIZE" --arg n "$NOTES" \
             '{version: $v, versionCode: $c, apk: $a, size: $s, notes: $n}' > latest.json
           cat latest.json
-          gh release delete android-latest -R "$REPO" --yes --cleanup-tag || true
-          gh release create android-latest Pulse-android-arm64.apk latest.json -R "$REPO" \
-            --target "$SHA" --prerelease \
-            --title "Pulse 안드로이드 최신 빌드" \
-            --notes "커밋 ${SHA:0:7} 에서 자동으로 빌드한 arm64 APK예요."
+          { cat notes.md; printf '\n커밋 %s 에서 자동으로 빌드한 arm64 APK예요. 앱에서는 설정 → 정보 → 업데이트 확인으로 받을 수 있어요.\n' "${SHA:0:7}"; } > body.md
+          TITLE="Pulse $VERSION (안드로이드)"
+          # 지우고 새로 만들면 그사이(또는 중간에 실패하면 계속) 받을 곳이 없다: 있는 릴리스의 파일을 바꾼다.
+          # APK 먼저, 그다음 latest.json (앱이 새 판이라고 안 뒤에 옛 APK 를 받지 않게)
+          if gh release view android-latest -R "$REPO" > /dev/null 2>&1; then
+            gh release upload android-latest Pulse-android-arm64.apk -R "$REPO" --clobber
+            gh release upload android-latest latest.json -R "$REPO" --clobber
+            gh api -X PATCH "repos/$REPO/git/refs/tags/android-latest" -f sha="$SHA" -F force=true > /dev/null || echo "::warning::태그를 옮기지 못했어요"
+            gh release edit android-latest -R "$REPO" --title "$TITLE" --notes-file body.md --prerelease
+          else
+            gh release create android-latest Pulse-android-arm64.apk latest.json -R "$REPO" \
+              --target "$SHA" --prerelease --title "$TITLE" --notes-file body.md
+          fi
 
       # 자체 업데이트: Cloudflare R2 버킷에 APK와 latest.json을 올린다 (main만).
       # 비밀값: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (버킷에 쓰기 권한이 있는 R2 API 토큰). 없으면 건너뛴다.
@@ -89,7 +108,7 @@ jobs:
           IFS=. read -r MA MI PA <<< "$VERSION"
           CODE=$((MA * 10000 + MI * 100 + PA))
           SIZE=$(stat -c %s Pulse-android-arm64.apk)
-          NOTES=$(gh api "repos/$REPO/commits/$SHA" -q '.commit.message' | head -1)
+          NOTES=$(head -1 notes.md)
           KEY="android/Pulse-$VERSION-arm64.apk"
           jq -n --arg v "$VERSION" --argjson c "$CODE" --arg a "$DOWNLOAD_BASE/$KEY" --argjson s "$SIZE" --arg n "$NOTES" \
             '{version: $v, versionCode: $c, apk: $a, size: $s, notes: $n}' > latest.json

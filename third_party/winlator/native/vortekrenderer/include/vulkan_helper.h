@@ -22,6 +22,20 @@ static const char* globalImplementedDeviceExtensions[] = {"VK_KHR_swapchain", "V
 
 extern VulkanWrapper vulkanWrapper;
 
+// Pulse: what the driver refuses goes to the device log (tag PulseVortek, a few times per place): one log tells why a plug-in screen stays empty
+extern void logDriver(const char* format, ...);
+#define LOG_IF_REFUSED(what, result) \
+    do { \
+        static int refusals = 0; \
+        if ((result) < 0 && refusals++ < 5) logDriver("%s refused: VkResult %d", what, (int)(result)); \
+    } while (0)
+
+// Pulse: this server makes the swapchain images itself, so the driver never has a swapchain to know "ready to be shown" from.
+// For it that is "ready to be copied" (to the window's buffer, XWindowSwapchain_presentImage).
+static inline VkImageLayout shownLayout(VkImageLayout layout) {
+    return layout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : layout;
+}
+
 extern void initVulkanInstance(VkContext* context, VkInstance instance, const VkApplicationInfo* applicationInfo);
 extern void initVulkanDevice(VkContext* context, VkPhysicalDevice physicalDevice, VkDevice device);
 extern uint32_t getMemoryTypeIndex(uint32_t typeBits, VkFlags properties);

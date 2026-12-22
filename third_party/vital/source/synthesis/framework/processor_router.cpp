@@ -16,6 +16,8 @@
 
 #include "processor_router.h"
 
+#include <atomic>
+
 #include "feedback.h"
 #include "synth_constants.h"
 
@@ -32,7 +34,6 @@ namespace vital {
       global_feedback_order_(new std::vector<const Feedback*>()),
       global_changes_(new int(0)), local_changes_(0),
       dependencies_(new CircularQueue<const Processor*>(kMaxModulationConnections)),
-      dependencies_visited_(new CircularQueue<const Processor*>(kMaxModulationConnections)),
       dependency_inputs_(new CircularQueue<const Processor*>(kMaxModulationConnections)) { }
 
   ProcessorRouter::ProcessorRouter(const ProcessorRouter& original) :
@@ -223,7 +224,7 @@ namespace vital {
 
     for (int i = 0; i < num_processors; ++i) {
       Processor* current_processor = global_order_->at(i);
-      if (current_processor != processor && dependencies_->contains(current_processor))
+      if (current_processor != processor && isDependency(current_processor))
         global_reorder_->push_back(current_processor);
     }
 
@@ -232,7 +233,7 @@ namespace vital {
 
     for (int i = 0; i < num_processors; ++i) {
       Processor* current_processor = global_order_->at(i);
-      if (current_processor != processor && !dependencies_->contains(current_processor))
+      if (current_processor != processor && !isDependency(current_processor))
         global_reorder_->push_back(current_processor);
     }
 
@@ -245,7 +246,7 @@ namespace vital {
 
   bool ProcessorRouter::isDownstream(const Processor* first, const Processor* second) const {
     getDependencies(second);
-    return dependencies_->contains(first);
+    return isDependency(first);
   }
 
   bool ProcessorRouter::areOrdered(const Processor* first, const Processor* second) const {
@@ -392,37 +393,44 @@ namespace vital {
   }
 
   void ProcessorRouter::getDependencies(const Processor* processor) const {
+    // PocketDAW: "already seen?" was a linear search through the queues, which made building one synth quadratic
+    // (half of the time to add a VitaRM track). Each search now takes a new number and leaves it on the processors
+    // it reaches. The resulting queues hold the same processors in the same order as before.
+    static std::atomic<uint64_t> next_stamp { 0 };
+    const uint64_t stamp = ++next_stamp;
+    dependency_stamp_ = stamp;
+
     dependencies_->clear();
-    dependencies_visited_->clear();
     dependency_inputs_->clear();
     const Processor* context = getContext(processor);
 
     dependency_inputs_->ensureSpace();
     dependency_inputs_->push_back(processor);
     for (size_t i = 0; i < dependency_inputs_->size(); ++i) {
-      const Processor* dependency = getContext(dependency_inputs_->at(i));
+      const Processor* current = dependency_inputs_->at(i);
+      const Processor* dependency = getContext(current);
 
       if (dependency) {
-        if (!dependencies_->contains(dependency)) {
+        if (dependency->dependency_mark_ != stamp) {
+          dependency->dependency_mark_ = stamp;
           dependencies_->ensureSpace();
           dependencies_->push_back(dependency);
         }
 
-        for (int j = 0; j < dependency_inputs_->at(i)->numInputs(); ++j) {
-          const Input* input = dependency_inputs_->at(i)->ownedInput(j);
-          if (input->source && input->source->owner && !dependencies_visited_->contains(input->source->owner)) {
+        for (int j = 0; j < current->numInputs(); ++j) {
+          const Input* input = current->ownedInput(j);
+          const Processor* owner = input->source ? input->source->owner : nullptr;
+          if (owner && owner->visited_mark_ != stamp) {
+            owner->visited_mark_ = stamp;
             dependency_inputs_->ensureSpace();
-            dependency_inputs_->push_back(input->source->owner);
-
-            if (!dependencies_visited_->contains(input->source->owner)) {
-              dependencies_visited_->ensureSpace();
-              dependencies_visited_->push_back(input->source->owner);
-            }
+            dependency_inputs_->push_back(owner);
           }
         }
       }
     }
 
     dependencies_->removeAll(context);
+    if (context)
+      context->dependency_mark_ = 0;
   }
 } // namespace vital

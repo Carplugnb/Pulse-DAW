@@ -3,6 +3,8 @@
 
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
+#include "../bridge/WinScreen.h"
+#include "../bridge/GpuInfo.h"
 
 #include "TestUtils.h"
 #include "../engine/Tuner.h"
@@ -3624,6 +3626,7 @@ inline int runSelfTest()
             if (check (inst != nullptr && builtInIdOf (*inst) == "dexed" && session.instrumentLabel (*t) == "Dexed",
                        "Dexed track is created with the built-in plug-in"))
             {
+                check (juce::Logger::getCurrentLogger() == nullptr, "Dexed does not take over the app's log");
                 const auto programs = session.programNames (*inst);
                 check (programs.size() == 32, "Dexed exposes its 32 cartridge programs (" + juce::String (programs.size()) + ")");
                 check (inst->getAutomatableParameters().size() > 100, "Dexed parameters are visible to the engine ("
@@ -4749,6 +4752,105 @@ inline int runSelfTest()
                     check (inst->numLateBlocks() == 0, "offline render never waited too long ("
                                                        + juce::String (inst->numLateBlocks()) + " late blocks)");
 
+                    // 상태 다시 쓰기: 바뀐 것이 없으면 호스트에 묻지 않고, 손잡이를 바꾸면 새 상태를 받는다
+                    if (auto* gain = [&]() -> te::AutomatableParameter*
+                        {
+                            for (auto* p : ext->getAutomatableParameters())
+                                if (p->getParameterName() == "Gain")
+                                    return p;
+                            return nullptr;
+                        }())
+                    {
+                        const auto original = gain->getCurrentValue();
+                        juce::MemoryBlock a, b, c;
+                        gain->setParameter (0.7f, juce::sendNotificationSync);
+                        juce::ignoreUnused (test::renderToBuffer (session, sr, true)); // 바꾼 값이 플러그인에 닿게
+                        inst->getStateInformation (a);
+                        inst->getStateInformation (b);
+                        gain->setParameter (original, juce::sendNotificationSync);
+                        juce::ignoreUnused (test::renderToBuffer (session, sr, true));
+                        inst->getStateInformation (c);
+                        check (a.getSize() > 0 && a == b && ! (a == c), "a bridged plug-in's state is reused until something changes, then read again");
+                    }
+
+                    // 답이 없는 플러그인: 화면 스레드는 정한 만큼만 기다리고 지난번 상태를 쓴다. 늦게 온 답도 버리지 않는다
+                    // (미디어텍 태블릿: 멈춘 플러그인의 상태를 10초 기다리다 앱이 '응답 없음' 으로 닫혔다)
+                    {
+                        auto* gain = inst->getParameters()[0];
+                        for (auto* p : inst->getParameters())
+                            if (p->getName (32) == "Gain")
+                                gain = p;
+                        const auto original = gain->getValue();
+                        const auto patience = bridge::BridgedInstance::uiPatienceMs.exchange (500);
+                        const auto playBlocks = [inst] (int blocks)
+                        {
+                            juce::AudioBuffer<float> block (2, 512);
+                            auto peak = 0.0f;
+                            for (int b = 0; b < blocks; ++b)
+                            {
+                                juce::MidiBuffer m;
+                                if (b == 0)
+                                    m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 110), 0);
+                                block.clear();
+                                inst->processBlock (block, m);
+                                peak = juce::jmax (peak, block.getMagnitude (0, 512));
+                                juce::Thread::sleep (2);
+                            }
+                            return peak;
+                        };
+                        const auto waitFor = [] (const std::function<bool()>& done, int ms)
+                        {
+                            const auto until = juce::Time::getMillisecondCounter() + (juce::uint32) ms;
+                            while (! done() && juce::Time::getMillisecondCounter() < until)
+                                test::pumpMessages (10);
+                            return done();
+                        };
+                        const auto timed = [] (const std::function<void()>& fn)
+                        {
+                            const auto start = juce::Time::getMillisecondCounterHiRes();
+                            fn();
+                            return juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - start);
+                        };
+                        inst->prepareToPlay (44100.0, 512);
+                        juce::MemoryBlock before, during, after;
+                        inst->getStateInformation (before);
+                        inst->holdHostForTesting (2500);
+                        gain->setValue (original > 0.5f ? 0.25f : 0.75f);
+                        playBlocks (4); // 소리 쪽은 멈추지 않는다: 바꾼 값이 플러그인에 닿는다
+                        const auto first = timed ([&] { inst->getStateInformation (during); });
+                        const auto quick = timed ([&] { inst->getStateInformation (after); gain->getText (0.5f, 32); });
+                        check (first >= 450 && first < 1500 && quick < 450 && during == before && inst->isAlive() && ! inst->isAnswering(),
+                               "a bridged plug-in that does not answer holds the app up only briefly, once (" + juce::String (first) + " ms, then "
+                                   + juce::String (quick) + " ms), and its last known state is kept");
+                        const auto arrived = waitFor ([&] { return inst->isAnswering() && ! inst->isStatePending(); }, 8000);
+                        {
+                            const bridge::StatePatience noWaiting (0);
+                            inst->getStateInformation (after);
+                        }
+                        check (arrived && ! (after == before), "the state that arrives late is used for the next save");
+
+                        inst->refreshState();
+                        const auto noWait = timed ([&] { const bridge::StatePatience noWaiting (0); inst->getStateInformation (during); });
+                        check (noWait < 50, "autosave takes what has been asked for before without waiting (" + juce::String (noWait) + " ms)");
+
+                        // 준비(prepare)가 늦어도 끝나면 소리가 난다
+                        waitFor ([&] { return ! inst->isStatePending(); }, 4000);
+                        bridge::BridgedInstance::uiPatienceMs = 450;
+                        inst->holdHostForTesting (1200);
+                        const auto prepareMs = timed ([&] { inst->prepareToPlay (44100.0, 512); });
+                        const auto tooEarly = playBlocks (6);
+                        waitFor ([&] { return inst->isAnswering(); }, 8000);
+                        test::pumpMessages (60);
+                        const auto later = playBlocks (20);
+                        check (prepareMs < 1000 && tooEarly < 1.0e-6f && later > 0.02f,
+                               "a plug-in that gets ready late plays from then on (" + juce::String (prepareMs) + " ms, peak " + juce::String (tooEarly, 3)
+                                   + " -> " + juce::String (later, 3) + ")");
+                        bridge::BridgedInstance::uiPatienceMs = patience;
+                        gain->setValue (original);
+                        playBlocks (4);
+                        inst->releaseResources();
+                    }
+
                     // 저장하고 다시 열면 새 프로세스에서 상태가 돌아온다.
                     const auto trackName = t->getName();
                     check (session.save(), "save project with a bridged plug-in");
@@ -4770,13 +4872,46 @@ inline int runSelfTest()
                     // 플러그인 프로세스가 죽어도 DAW는 살아 있고, 그 트랙만 조용해진다.
                     if (inst2 != nullptr)
                     {
-                        inst2->killHostForTesting();
+                        inst2->killHost();
                         juce::Thread::sleep (200);
                         const auto dead = test::renderToBuffer (session, sr, true);
                         check (! inst2->isAlive() && dead.getNumSamples() > 0 && peakOf (dead) < 1.0e-6f,
                                "a crashed bridge process only silences its own track");
                         session.setSolo (*again, false);
                         check (peakOf (test::renderToBuffer (session, sr, true)) > 0.01f, "other tracks keep playing after the crash");
+
+                        // 꺼진 플러그인은 저절로 다시 켜진다 (마지막 설정으로). 자꾸 꺼지면 5분에 두 번까지만
+                        const auto gainNow = [ext2]
+                        {
+                            for (auto* p : ext2->getAutomatableParameters())
+                                if (p->getParameterName() == "Gain")
+                                    return p->getCurrentValue();
+                            return -1.0f;
+                        };
+                        const auto live = [ext2] { return dynamic_cast<bridge::BridgedInstance*> (ext2->getAudioPluginInstance()); };
+                        const auto undoBefore = session.undoManager().getUndoDescriptions().size();
+                        session.pollBridged();
+                        test::pumpMessages (300); // 옛 인스턴스가 지워진다
+                        session.setSolo (*again, true);
+                        const auto back = live() != nullptr && live()->isAlive() ? peakOf (test::renderToBuffer (session, sr, true)) : 0.0f;
+                        check (back > 0.01f && std::abs (gainNow() - 0.2f) < 0.01f && session.undoManager().getUndoDescriptions().size() == undoBefore,
+                               "a bridged plug-in that ended is started again by itself with its settings (peak " + juce::String (back, 3) + ", Gain "
+                                   + juce::String (gainNow(), 3) + ")");
+                        const auto endAndPoll = [&]
+                        {
+                            if (live() == nullptr)
+                                return false;
+                            live()->killHost();
+                            juce::Thread::sleep (100);
+                            session.pollBridged();
+                            test::pumpMessages (300);
+                            return live() != nullptr && live()->isAlive();
+                        };
+                        const auto second = endAndPoll(), third = endAndPoll();
+                        check (second && ! third, "a plug-in that keeps ending is not started over and over");
+                        session.restartBridged (*ext2);
+                        check (live() != nullptr && live()->isAlive() && std::abs (gainNow() - 0.2f) < 0.01f, "it can still be started again by hand");
+                        session.setSolo (*again, false);
                         session.deleteTrack (*again);
                     }
                 }
@@ -4872,6 +5007,78 @@ inline int runSelfTest()
                         check (test::rms (test::renderToBuffer (session, sr, true)) > 0.01f, "runtime pack plug-in makes sound");
                         session.deleteTrack (*t);
                     }
+                }
+
+                // 런타임을 새 판으로 갈아도 깔아 둔 Windows 플러그인(접두)은 그대로여야 하고, 열려 있는 플러그인의 발밑을 갈면 안 된다
+                {
+                    const auto install = [&] (juce::String& why)
+                    {
+                        juce::MemoryInputStream zip (zipData.getData(), zipData.getDataSize(), false);
+                        return bridge::installRuntime (zip, "Update pack", why);
+                    };
+                    juce::String why;
+                    const auto pack = runtimes.getChildFile ("Update pack");
+                    const auto firstId = install (why);
+                    const auto mine = pack.getChildFile ("prefix/drive_c/Program Files/Common Files/VST3/Mine.vst3");
+                    mine.create();
+                    pack.getChildFile ("home").createDirectory();
+                    pack.getChildFile ("home/keep.txt").replaceWithText ("mine");
+                    pack.getChildFile ("left-over.txt").create();
+
+                    bridge::Runtime running;
+                    running.root = pack;
+                    auto open = bridge::holdRuntime (running); // 플러그인이 열려 있다
+                    const auto refused = install (why);
+                    check (firstId == "test-manifest" && refused.isEmpty() && why.isNotEmpty() && mine.exists() && pack.getChildFile ("left-over.txt").exists(),
+                           "a runtime update does not replace the files under an open Windows plug-in");
+
+                    open.reset(); // 닫았다 (또는 앱을 다시 켰다): 풀어 둔 것으로 갈아 끼운다
+                    why.clear();
+                    const auto swapped = bridge::swapInRuntime ("Update pack", why);
+                    bridge::removeOldRuntimes();
+                    const auto leftovers = runtimes.findChildFiles (juce::File::findDirectories, false, "Update pack.*").size();
+                    const auto binary = pack.getChildFile ("bin/fake-box64").loadFileAsString();
+                    check (swapped == bridge::RuntimeSwap::done && pack.getChildFile ("runtime.json").existsAsFile() && binary.contains (pack.getFullPathName() + "/")
+                               && ! pack.getChildFile ("left-over.txt").exists() && mine.exists()
+                               && pack.getChildFile ("home/keep.txt").loadFileAsString() == "mine" && leftovers == 0
+                               && bridge::swapInRuntime ("Update pack", why) == bridge::RuntimeSwap::nothing,
+                           "the update goes in once the plug-in is closed and keeps the installed plug-ins (" + juce::String ((int) swapped) + ", "
+                               + juce::String (leftovers) + " left, " + (mine.exists() ? "kept" : "lost") + ") " + why);
+                    pack.deleteRecursively();
+                }
+
+                // 플러그인 화면(Direct3D)을 그릴 DXVK: GPU 를 보고 고르고, 고른 판의 dll 을 호스트 옆에 둔다
+                {
+                    const auto gpu = [] (int minor, bool robust)
+                    {
+                        bridge::GpuInfo g;
+                        g.found = true;
+                        g.version = (std::uint32_t) ((1 << 22) | (minor << 12));
+                        g.robustness2 = robust;
+                        return g.dxvk();
+                    };
+                    check (gpu (3, true) == "2.4.1" && gpu (4, true) == "2.4.1" && gpu (3, false) == "1.10.3" && gpu (1, false) == "1.10.3"
+                               && gpu (1, true) == "1.10.3" && gpu (0, false).isEmpty() && bridge::GpuInfo().dxvk().isEmpty(),
+                           "the DXVK version follows the GPU driver (Mali has no VK_EXT_robustness2)");
+
+                    bridge::Runtime r;
+                    r.root = runtimes.getChildFile ("dxvk-test");
+                    r.hostExecutable = r.root.getChildFile ("Host.exe");
+                    r.root.createDirectory();
+                    const auto beside = r.root.getChildFile ("d3d11.dll");
+                    beside.replaceWithText ("as shipped");
+                    const auto oldPack = bridge::placeDxvk (r, "1.10.3") == "2.4.1" && beside.loadFileAsString() == "as shipped";
+                    for (const auto* v : { "2.4.1", "1.10.3" })
+                    {
+                        r.root.getChildFile ("dxvk").getChildFile (v).createDirectory();
+                        r.root.getChildFile ("dxvk").getChildFile (v).getChildFile ("d3d11.dll").replaceWithText (v);
+                    }
+                    const auto first = bridge::placeDxvk (r, "1.10.3"), one = beside.loadFileAsString();
+                    const auto second = bridge::placeDxvk (r, "2.4.1"), two = beside.loadFileAsString();
+                    check (oldPack && first == "1.10.3" && one == "1.10.3" && second == "2.4.1" && two == "2.4.1" && bridge::placeDxvk (r, {}).isEmpty()
+                               && bridge::placeDxvk (r, "9.9").isEmpty(),
+                           "the chosen DXVK is put next to the plug-in host");
+                    r.root.deleteRecursively();
                 }
 
                 // 시험용 런타임으로 찾은 플러그인은 목록에서 다시 뺀다 (목록은 기기에 저장되므로, 남겨 두면
@@ -5107,6 +5314,39 @@ inline int runSelfTest()
             auto* tail = session.splitClip (*clip, 22.0);
             check (tail != nullptr && keys->getClips().size() == 4 && std::abs (session.clipStartBeat (*tail) - 22.0) < 1.0e-6,
                    "split a clip at a beat");
+            // 나눈 뒤쪽 조각: 안에 든 노트는 제자리에 있고(앞은 가려졌을 뿐), 내보낸 파일도 들리는 대로다
+            if (auto* second = dynamic_cast<te::MidiClip*> (tail); second != nullptr)
+            {
+                const auto start = session.clipStartBeat (*second), end = start + session.clipLengthBeats (*second);
+                const auto addAt = [&] (double beat, int pitch)
+                {
+                    second->getSequence().addNote (pitch, beatPos (beat - session.clipContentStart (*second)), beatLen (0.5), 100, 0, &um);
+                };
+                addAt (end - 1.0, 60);                                 // 이 조각 안
+                addAt (session.clipContentStart (*second) + 0.25, 62); // 앞 조각에 있던 것 (가려졌다)
+                int inside = 0, exported = 0;
+                auto shifted = false;
+                for (auto* n : second->getSequence().getNotes())
+                {
+                    const auto from = session.clipContentStart (*second) + n->getStartBeat().inBeats();
+                    inside += from < end - 1.0e-6 && from + n->getLengthBeats().inBeats() > start + 1.0e-6 ? 1 : 0;
+                }
+                juce::MemoryOutputStream out;
+                session.exportMidi (out, second);
+                juce::MemoryInputStream in (out.getData(), out.getDataSize(), false);
+                juce::MidiFile file;
+                file.readFrom (in);
+                for (int t = 0; t < file.getNumTracks(); ++t)
+                    for (const auto* e : *file.getTrack (t))
+                        if (e->message.isNoteOn())
+                        {
+                            ++exported;
+                            shifted = shifted || e->message.getTimeStamp() / file.getTimeFormat() >= end - start;
+                        }
+                check (std::abs (session.clipContentStart (*second) - session.clipStartBeat (*clip)) < 1.0e-6 && inside > 0 && exported == inside && ! shifted,
+                       "the second half of a split shows and exports its own notes, not the first half's (" + juce::String (inside) + " inside, "
+                           + juce::String (exported) + " exported)");
+            }
             um.undo();
             check (keys->getClips().size() == 3, "undo the split");
 
@@ -6273,6 +6513,130 @@ inline int runSelfTest()
     {
         Session again (folder, true);
         check (std::abs (again.bpm() - 133.0) < 0.01, "changes are saved on exit and the last project reopens");
+    }
+
+    //==========================================================================
+    // Windows 플러그인 화면이 까맣기만 한지 알아보기 (포인터만 떠 있는 것도 빈 화면, 손잡이가 있으면 그려진 화면)
+    {
+        constexpr int w = 428, h = 285;
+        std::vector<std::uint32_t> px ((size_t) (w * h), 0xff000000u);
+        const auto fill = [&] (int x0, int y0, int fw, int fh, std::uint32_t c)
+        {
+            for (int y = y0; y < y0 + fh; ++y)
+                for (int x = x0; x < x0 + fw; ++x)
+                    px[(size_t) (y * w + x)] = c;
+        };
+        check (winscreen::mostlyOneColour (px.data(), w, h), "an all-black plug-in screen counts as blank");
+        fill (4, 4, 12, 18, 0xffffffffu);
+        check (winscreen::mostlyOneColour (px.data(), w, h), "a screen with only the mouse pointer counts as blank");
+        fill (60, 60, 70, 70, 0xff3366ccu);
+        check (! winscreen::mostlyOneColour (px.data(), w, h), "a screen with a knob on it does not count as blank");
+        check (! winscreen::mostlyOneColour (nullptr, 0, 0), "a screen that cannot be read is not called blank");
+    }
+
+    //==========================================================================
+    // Windows 플러그인 화면이 실제로 보이는 데 필요한 것: 앱의 OpenGL 이 비켜 있기 · Wine 설정(글꼴 · 창 관리자 없음)
+    {
+        juce::Component holder, editor, inner;
+        holder.addAndMakeVisible (editor);
+        editor.addAndMakeVisible (inner);
+        check (! usesOwnOpenGL (holder), "a plain plug-in screen leaves the app's own GPU drawing on");
+        inner.getProperties().set (winscreen::nativeSurface, true);
+        check (usesOwnOpenGL (holder), "a Windows plug-in's screen makes the app's own GPU drawing step aside");
+
+        const auto root = test::freshFolder ("wine-settings");
+        bridge::Runtime rt;
+        rt.id = "wine-box64";
+        rt.root = root;
+        rt.windowsPaths = true;
+        rt.launcher = { root.getChildFile ("box64/box64").getFullPathName(), root.getChildFile ("wine/bin/wine").getFullPathName() };
+        rt.hasScreen = true;
+        const auto plain = bridge::windowsSettings (rt);
+        check (plain.startsWith ("REGEDIT4\r\n") && plain.contains ("\"Graphics\"=\"x11,null\"") && plain.contains ("[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n\"Managed\"=\"N\""),
+               "Wine draws and closes its own windows (the app's X server has no window manager)");
+        check (plain.contains ("[HKEY_CURRENT_USER\\Software\\Wine\\Fonts\\Replacements]") && plain.contains ("\"Verdana\"=\"Tahoma\"") && plain.contains ("\"Segoe UI\"=\"Tahoma\""),
+               "Windows font names fall back to the one font Wine has");
+        const auto fonts = root.getChildFile ("wine/share/wine/fonts");
+        fonts.createDirectory();
+        for (auto* f : { "LiberationSans-Regular.ttf", "DejaVuSans.ttf", "selawk.ttf" })
+            fonts.getChildFile (f).create();
+        const auto rich = bridge::windowsSettings (rt);
+        check (rich.contains ("\"Arial\"=\"Liberation Sans\"") && rich.contains ("\"Verdana\"=\"DejaVu Sans\"") && rich.contains ("\"Segoe UI Semibold\"=\"Selawik Semibold\"")
+                   && rich.contains ("\"Courier New\"=\"Tahoma\""),
+               "fonts that came with the runtime are used under their Windows names");
+        root.getChildFile ("gl").createDirectory();
+        root.getChildFile ("gl/50_mesa.json").replaceWithText ("{}");
+        check (! rich.contains ("UseEGL") && bridge::hasOpenGL (rt) && bridge::windowsSettings (rt).contains ("X11 Driver]\r\n\"Managed\"=\"N\"\r\n\"UseEGL\"=\"Y\""),
+               "plug-ins that draw with OpenGL get it when the runtime has it");
+        {
+            // 플러그인이 여는 인터넷 주소: Wine 이 부르는 스크립트 → 앱. 주소는 글자 하나 바뀌지 않고, 다른 것(파일 등)은 열지 않는다
+            const auto script = bridge::writeLinkScript (rt);
+            const auto address = juce::String ("https://example.com/license?m=a%2Bb+c%3D&n=1#x");
+            juce::ChildProcess sh;
+            const auto run = [&sh, &script] (const juce::String& what)
+            {
+                return sh.start (juce::StringArray { "/bin/sh", script.getFullPathName(), what }) && sh.waitForProcessToFinish (5000);
+            };
+            const auto ran = run (address) && run ("file:///etc/passwd") && run ("javascript:alert(1)");
+            const auto links = bridge::takeOpenedLinks();
+            check (ran && links == juce::StringArray (address) && bridge::takeOpenedLinks().isEmpty()
+                       && rich.contains ("[HKEY_CURRENT_USER\\Software\\Wine\\WineBrowser]") && rich.contains (script.getFullPathName()),
+                   "a web page a Windows plug-in opens (a licence button) reaches the app unchanged (" + links.joinIntoString (" | ") + ")");
+            run (address);
+            root.getChildFile ("open-url.txt").setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::seconds (60));
+            check (bridge::takeOpenedLinks().isEmpty() && ! root.getChildFile ("open-url.txt").exists(), "an old address is not opened later out of the blue");
+        }
+
+        rt.hasScreen = false;
+        check (bridge::windowsSettings (rt).contains ("\"Graphics\"=\"null\"") && ! bridge::windowsSettings (rt).contains ("Managed"), "a runtime without a screen keeps the null driver");
+        rt.launcher = { "/usr/bin/wine" };
+        check (bridge::windowsSettings (rt).isEmpty(), "a PC's own Wine is left as it is");
+        root.deleteRecursively();
+    }
+
+    //==========================================================================
+    // 자동 저장: 뒤에서 쓴다 · 다 쓴 파일에 고친 것이 들어 있다 · 못 쓰면 '저장 안 됨' 으로 돌아온다
+    {
+        const auto autoFolder = test::freshFolder ("autosave");
+        Session session (autoFolder, false);
+        session.newProject (false);
+        session.setBpm (111.0);
+        const auto file = session.currentFile();
+        session.autoSave();
+        check (session.isAutoSaving() && ! session.hasUnsavedChanges(), "autosave hands the writing to a background thread");
+        session.setBpm (112.0); // 쓰는 동안 고친 것은 이번 저장에 섞이지 않고, 아직 저장 안 된 것으로 남는다
+        session.finishAutoSave();
+        check (session.hasUnsavedChanges(), "an edit made while autosave is writing is still unsaved");
+        const auto info = Session::readProjectInfo (file);
+        check (! file.getSiblingFile (file.getFileName() + ".saving").exists() && std::abs (info.bpm - 111.0) < 0.01,
+               "the autosaved file has the project as it was when saving began (" + juce::String (info.bpm, 1) + " BPM)");
+        session.autoSave();
+        check (session.open (file) && std::abs (session.bpm() - 112.0) < 0.01, "opening a project waits for its autosave to finish");
+
+        session.setBpm (113.0);
+        autoFolder.deleteRecursively(); // 쓸 곳이 없어졌다 (저장 공간이 빠진 것처럼)
+        session.autoSave();
+        session.finishAutoSave();
+        check (session.hasUnsavedChanges(), "a failed autosave leaves the project marked as unsaved, so it is tried again");
+        autoFolder.createDirectory();
+        check (session.save() && ! session.hasUnsavedChanges(), "and it can be saved once the folder is back");
+    }
+
+    // 트랙 여러 개를 한꺼번에 만드는 일은 '고른 것이 바뀜' 을 한 번만 알린다 (패널마다 여러 번 새로 만들지 않게)
+    {
+        struct Counter : Session::Listener
+        {
+            void selectionChanged() override { ++selections; }
+            void editReplaced() override { ++replaced; }
+            int selections = 0, replaced = 0;
+        } counter;
+        const auto onceFolder = test::freshFolder ("notifyonce");
+        Session session (onceFolder, false);
+        session.addListener (&counter);
+        session.newProject (Session::ProjectTemplate::band);
+        check (counter.replaced == 1 && counter.selections == 1 && session.tracks().size() == 3 && session.selectedClip() != nullptr,
+               "making a project with several tracks notifies the screen once (" + juce::String (counter.selections) + ")");
+        session.removeListener (&counter);
     }
 
     //==========================================================================

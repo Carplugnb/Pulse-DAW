@@ -52,7 +52,7 @@ static jboolean XOutputStream_send(XOutputStream* outputStream) {
         bytesSent = send_fds(outputStream->fd, &outputStream->ancillaryFd, 1, outputStream->buffer.data, outputStream->buffer.limit);
         outputStream->ancillaryFd = 0;
     }
-    else bytesSent = write(outputStream->fd, outputStream->buffer.data, outputStream->buffer.limit);
+    else bytesSent = sock_write(outputStream->fd, outputStream->buffer.data, outputStream->buffer.limit); // Pulse: all of it, also after a signal
 
     outputStream->buffer.limit = outputStream->buffer.capacity;
     return bytesSent >= 0 ? JNI_TRUE : JNI_FALSE;
