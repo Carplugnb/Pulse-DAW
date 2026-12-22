@@ -539,10 +539,24 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
     lastEvent_ = ev;
 }
 
+/** 누른 자리에 있는 것을 고른다: 리전, 빈 줄이면 트랙만, 트랙 아래 빈 곳이면 리전만 놓는다. */
+void ArrangeView::selectAt (const PointerEvent& ev)
+{
+    if (ev.pos.x < lanesLeft() || ev.pos.y < rulerHeight)
+        return;
+    const auto hit = hitTest (ev.pos, ev.kind);
+    extraSelection_.clear();
+    session_.select (hit.track != nullptr ? hit.track : session_.selectedTrack(), hit.clip);
+}
+
 void ArrangeView::pointerUp (const PointerEvent& ev)
 {
     const auto allTracks = rows();
     auto* clip = te::findClipForID (session_.edit(), dragClipId_);
+
+    // 손잡이를 당기지 않고 톡: 그 아래 있던 것을 톡 한 것으로 (리전 밖으로 나온 부분이면 빈 곳이나 옆 리전)
+    if (holdingHandle_ && ! moved_ && (drag_ == Drag::resize || drag_ == Drag::trimStart))
+        selectAt (ev);
 
     switch (drag_)
     {
@@ -583,6 +597,8 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
         case Drag::playhead:
             if (! moved_ && ! scrubGrabbedHead_)
                 session_.seek (juce::jmax (0.0, std::round (xToBeat (ev.pos.x)))); // 톡 = 가까운 박으로
+            else if (! moved_)
+                selectAt (ev); // 빈 줄에서 재생헤드 근처를 톡: 끌지 않았으면 빈 곳을 톡 한 것이다
             break;
 
         case Drag::move:
@@ -626,15 +642,9 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
 
         case Drag::touchPending:
         case Drag::none:
-        {
-            const auto index = trackIndexAt (ev.pos.y);
-            if (! moved_ && ev.pos.x >= lanesLeft() && ev.pos.y >= rulerHeight && juce::isPositiveAndBelow (index, allTracks.size()))
-            {
-                extraSelection_.clear();
-                session_.select (allTracks[index], nullptr);
-            }
+            if (! moved_)
+                selectAt (ev);
             break;
-        }
 
         case Drag::autoPending:
         {

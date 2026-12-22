@@ -382,6 +382,7 @@ private:
     bool trimHandlesShown() const { return mode_ == Mode::trim && ! selectMod_ && ! copyMod_ && ! session_.isRecording(); }
     /** 고른 리전의 손잡이 위인가 (손가락은 조금 넉넉하게). 아니면 false. */
     bool trimHandleAt (juce::Point<float>, PointerKind, Hit&) const;
+    void selectAt (const PointerEvent&);
     juce::Rectangle<float> trimHandleIn (juce::Rectangle<float> clip, bool isAudio, trimhandle::End) const;
     void paintTrimHandles (juce::Graphics&);
     double ghostStart_ = 0.0; // 왼쪽 손잡이를 끄는 동안의 새 시작 박
