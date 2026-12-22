@@ -22,6 +22,14 @@ static const char* globalImplementedDeviceExtensions[] = {"VK_KHR_swapchain", "V
 
 extern VulkanWrapper vulkanWrapper;
 
+// Pulse: what the driver refuses goes to the device log (tag PulseVortek, a few times per place): one log tells why a plug-in screen stays empty
+extern void logDriver(const char* format, ...);
+#define LOG_IF_REFUSED(what, result) \
+    do { \
+        static int refusals = 0; \
+        if ((result) < 0 && refusals++ < 5) logDriver("%s refused: VkResult %d", what, (int)(result)); \
+    } while (0)
+
 extern void initVulkanInstance(VkContext* context, VkInstance instance, const VkApplicationInfo* applicationInfo);
 extern void initVulkanDevice(VkContext* context, VkPhysicalDevice physicalDevice, VkDevice device);
 extern uint32_t getMemoryTypeIndex(uint32_t typeBits, VkFlags properties);

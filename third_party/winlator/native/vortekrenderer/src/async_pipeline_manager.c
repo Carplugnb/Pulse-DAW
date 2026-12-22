@@ -97,6 +97,7 @@ static void createGraphicsPipelinesThread(void* param) {
     }
 
     result = vulkanWrapper.vkCreateGraphicsPipelines(req->device, req->pipelineCache, req->pipelineCount, req->createInfos, NULL, pipelines);
+    LOG_IF_REFUSED("vkCreateGraphicsPipelines", result);
 
     if (asyncCreation) {
         for (int i = 0; i < req->busyObjects.size; i++) markVkObjectAsUnused(manager, req->busyObjects.values[i]);
@@ -130,6 +131,7 @@ static void createComputePipelinesThread(void* param) {
         ShaderInspector_inspectShaderStages(shaderInspector, req->device, (VkPipelineShaderStageCreateInfo*)&req->createInfos[i].stage, 1, NULL);
     }
     result = vulkanWrapper.vkCreateComputePipelines(req->device, req->pipelineCache, req->pipelineCount, req->createInfos, NULL, pipelines);
+    LOG_IF_REFUSED("vkCreateComputePipelines", result);
     mp_free(&req->memoryPool);
 
     int bufferSize = sizeof(VkResult) + req->pipelineCount * VK_HANDLE_BYTE_COUNT;

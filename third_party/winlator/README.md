@@ -29,11 +29,12 @@ Pulse 는 Windows 플러그인(Wine + Box64)의 자체 화면을 앱 안에 띄�
 - 앱 화면의 OpenGL 보다 위에 (`XServerView`: `setZOrderMediaOverlay`).
 - GPU 로 그린 자식 창: 새 프레임마다 화면을 다시 그리고 (`Drawable.forceUpdate`), 겉창 크기가 바뀌어도 이어지고, 여럿이어도 되고,
   없어진 창은 까맣게 남지 않는다 (`ChildDrawable` 은 그림 대신 창 번호를 적는다).
-- 플러그인이 띄운 대화 상자 · 메뉴가 보기 칸 밖으로 나가면 그동안만 칸을 넓힌다 (`GLRenderer.updateShownRegion`).
+- 플러그인이 띄운 대화 상자 · 메뉴가 보기 칸 밖으로 나가면 그동안만 칸을 넓히고, 플러그인이 제 크기를 바꾸면 따라간다 (`GLRenderer.updateShownRegion`).
 - 올리는 동안 창에 새로 그려진 부분이 빠지지 않게 (`Texture.updateFromDrawable`), 창을 닫을 때마다 그림 버퍼가 남지 않게 (`gpu_image.c`).
 - Mali(미디어텍 · 구글 텐서 · 삼성 일부): 드라이버에 `VK_EXT_robustness2` 가 없어 DXVK 2 가 장치를 못 만든다. 앱이 1.10.3 을 고르고
   (`src/bridge/GpuInfo.h`), Vortek 은 1.10.3 이 Direct3D 기능 수준 10_0 이상을 주는 데 찾는 것(`geometryStreams` 등)을 있다고 답한다
   (`vulkan_helper.c`. 장치를 만들 때는 드라이버에 있는 것만 켠다).
+- 드라이버가 거절한 것을 기기 로그에 남긴다 (`adb logcat -s PulseVortek`): 화면이 비어 있을 때 까닭을 알 수 있게 (`logDriver`, `LOG_IF_REFUSED`).
 - Winlator 액티비티 · 설정 창 · androidx 대신 작은 대역 (`XServerDisplayActivity`, `contentdialog`, `androidx/...`).
 - 새 NDK 에서 빠진 헤더 포함 (`time.h`, `string.h`), 쓰지 않는 `wine_registry_editor.c` 는 뺐다.
 

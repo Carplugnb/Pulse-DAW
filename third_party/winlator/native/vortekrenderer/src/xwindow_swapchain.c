@@ -38,6 +38,11 @@ static VkResult createWindowImage(XWindowSwapchain* swapchain, VkFormat imageFor
     jboolean useHALPixelFormatBGRA8888 = imageFormat == VK_FORMAT_B8G8R8A8_UNORM || imageFormat == VK_FORMAT_B8G8R8A8_SRGB;
     AHardwareBuffer* hardwareBuffer = getWindowHardwareBuffer(swapchain->jmethods, swapchain->windowId, useHALPixelFormatBGRA8888);
 
+    if (!hardwareBuffer) {
+        logDriver("window image: no hardware buffer for window %d (format %d)", swapchain->windowId, imageFormat); // Pulse
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+
     AHardwareBuffer_Desc ahbDesc = {0};
     AHardwareBuffer_describe(hardwareBuffer, &ahbDesc);
     swapchain->imageSize[0] = ahbDesc.width;
@@ -74,11 +79,13 @@ static VkResult createWindowImage(XWindowSwapchain* swapchain, VkFormat imageFor
 
     VkResult result;
     result = vulkanWrapper.vkCreateImage(swapchain->device, &imageInfo, NULL, &swapchain->windowImage);
+    LOG_IF_REFUSED("window image: vkCreateImage", result);
     if (result != VK_SUCCESS) return result;
 
     VkAndroidHardwareBufferPropertiesANDROID ahbProperties = {0};
     ahbProperties.sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID;
-    vulkanWrapper.vkGetAndroidHardwareBufferPropertiesANDROID(swapchain->device, hardwareBuffer, &ahbProperties);
+    result = vulkanWrapper.vkGetAndroidHardwareBufferPropertiesANDROID(swapchain->device, hardwareBuffer, &ahbProperties);
+    LOG_IF_REFUSED("window image: vkGetAndroidHardwareBufferPropertiesANDROID", result);
 
     VkImportAndroidHardwareBufferInfoANDROID memoryImportInfo = {0};
     memoryImportInfo.sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID;
@@ -97,9 +104,9 @@ static VkResult createWindowImage(XWindowSwapchain* swapchain, VkFormat imageFor
     memoryInfo.memoryTypeIndex = getMemoryTypeIndex(ahbProperties.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 
     result = vulkanWrapper.vkAllocateMemory(swapchain->device, &memoryInfo, NULL, &swapchain->windowMemory);
-    if (result != VK_SUCCESS) return result;
-
-    result = vulkanWrapper.vkBindImageMemory(swapchain->device, swapchain->windowImage, swapchain->windowMemory, 0);
+    if (result == VK_SUCCESS) result = vulkanWrapper.vkBindImageMemory(swapchain->device, swapchain->windowImage, swapchain->windowMemory, 0);
+    logDriver("window image: buffer %ux%u stride %u format %u usage 0x%llx, %llu bytes, memory types 0x%x -> %u: VkResult %d", ahbDesc.width, ahbDesc.height, ahbDesc.stride, ahbDesc.format,
+              (unsigned long long)ahbDesc.usage, (unsigned long long)ahbProperties.allocationSize, ahbProperties.memoryTypeBits, memoryInfo.memoryTypeIndex, result);
     return result;
 }
 
@@ -237,6 +244,7 @@ XWindowSwapchain* XWindowSwapchain_create(VkDevice device, uint32_t graphicsQueu
     for (int i = 0; i < swapchain->imageCount; i++) {
         if (swapchain->presentMode != VK_PRESENT_MODE_IMMEDIATE_KHR) {
             VkResult result = createOffscreenImage(swapchain, &swapchain->images[i], swapchainInfo->imageFormat, swapchainInfo->imageUsage);
+            LOG_IF_REFUSED("swapchain image", result);
             if (result != VK_SUCCESS) goto error;
         }
         else {
@@ -423,7 +431,8 @@ void XWindowSwapchain_presentImage(XWindowSwapchain* swapchain, VkContext* conte
         submitInfo.pWaitDstStageMask = waitDstStageMask;
     }
 
-    vulkanWrapper.vkQueueSubmit(swapchain->queue, 1, &submitInfo, swapchainImage->fence);
+    VkResult result = vulkanWrapper.vkQueueSubmit(swapchain->queue, 1, &submitInfo, swapchainImage->fence);
+    LOG_IF_REFUSED("showing a frame: vkQueueSubmit", result);
 
     (*swapchain->jmethods->env)->CallVoidMethod(swapchain->jmethods->env, swapchain->jmethods->obj,
                                                 swapchain->jmethods->updateWindowContent, swapchain->windowId);

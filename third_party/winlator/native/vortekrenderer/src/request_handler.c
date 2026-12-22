@@ -26,6 +26,7 @@ void vt_handle_vkCreateInstance(VkContext* context) {
 
     VkInstance instance;
     VkResult result = vulkanWrapper.vkCreateInstance(&createInfo, NULL, &instance);
+    LOG_IF_REFUSED("vkCreateInstance", result);
     if (result == VK_SUCCESS) initVulkanInstance(context, instance, createInfo.pApplicationInfo);
 
     VT_SERIALIZE_CMD(VkInstance, instance);
@@ -167,6 +168,10 @@ void vt_handle_vkCreateDevice(VkContext* context) {
     VkDevice device;
     VkResult result = vulkanWrapper.vkCreateDevice(physicalDevice, &createInfo, NULL, &device);
     if (result == VK_SUCCESS) initVulkanDevice(context, physicalDevice, device);
+    VkPhysicalDeviceProperties deviceProperties = {0};
+    vulkanWrapper.vkGetPhysicalDeviceProperties(physicalDevice, &deviceProperties);
+    logDriver("vkCreateDevice on %s, Vulkan %u.%u.%u, driver %u, %u extensions: VkResult %d", deviceProperties.deviceName, VK_VERSION_MAJOR(deviceProperties.apiVersion),
+              VK_VERSION_MINOR(deviceProperties.apiVersion), VK_VERSION_PATCH(deviceProperties.apiVersion), deviceProperties.driverVersion, createInfo.enabledExtensionCount, result);
 
     VT_SERIALIZE_CMD(VkDevice, device);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -264,6 +269,7 @@ void vt_handle_vkQueueSubmit(VkContext* context) {
     }
 
     VkResult result = vulkanWrapper.vkQueueSubmit(queue, submitCount, submits, fence);
+    LOG_IF_REFUSED("vkQueueSubmit", result);
     if (result == VK_ERROR_DEVICE_LOST) context->status = result;
 
     if (clientWaiting) vt_send(context->clientRing, result, NULL, 0);
@@ -295,6 +301,7 @@ void vt_handle_vkAllocateMemory(VkContext* context) {
 
     ResourceMemory* resourceMemory = ResourceMemory_allocate(context, device, &allocateInfo);
     VkResult result = resourceMemory ? VK_SUCCESS : VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    LOG_IF_REFUSED("vkAllocateMemory", result);
 
     if (result == VK_SUCCESS) {
         VT_SERIALIZE_CMD(VkDeviceMemory, (VkDeviceMemory)resourceMemory);
@@ -696,6 +703,7 @@ void vt_handle_vkCreateBuffer(VkContext* context) {
 
     VkBuffer buffer;
     VkResult result = vulkanWrapper.vkCreateBuffer(device, &createInfo, NULL, &buffer);
+    LOG_IF_REFUSED("vkCreateBuffer", result);
 
     VT_SERIALIZE_CMD(VkBuffer, buffer);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -722,6 +730,7 @@ void vt_handle_vkCreateBufferView(VkContext* context) {
 
     VkBufferView view;
     VkResult result = vulkanWrapper.vkCreateBufferView(device, &createInfo, NULL, &view);
+    LOG_IF_REFUSED("vkCreateBufferView", result);
 
     VT_SERIALIZE_CMD(VkBufferView, view);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -752,6 +761,7 @@ void vt_handle_vkCreateImage(VkContext* context) {
         if (result == VK_SUCCESS) RingBuffer_setStatus(context->clientRing, RING_STATUS_WAIT);
     }
     else result = vulkanWrapper.vkCreateImage(device, &createInfo, NULL, &image);
+    LOG_IF_REFUSED("vkCreateImage", result);
 
     VT_SERIALIZE_CMD(VkImage, image);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -800,6 +810,7 @@ void vt_handle_vkCreateImageView(VkContext* context) {
 
     VkImageView view;
     VkResult result = vulkanWrapper.vkCreateImageView(device, &createInfo, NULL, &view);
+    LOG_IF_REFUSED("vkCreateImageView", result);
 
     VT_SERIALIZE_CMD(VkImageView, view);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -825,6 +836,7 @@ void vt_handle_vkCreateShaderModule(VkContext* context) {
 
     ShaderModule* shaderModule;
     VkResult result = ShaderInspector_createModule(context->shaderInspector, device, createInfo.pCode, createInfo.codeSize, &shaderModule);
+    LOG_IF_REFUSED("vkCreateShaderModule", result);
 
     VT_SERIALIZE_CMD(VkShaderModule, (VkShaderModule)shaderModule);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -1095,6 +1107,7 @@ void vt_handle_vkCreateFramebuffer(VkContext* context) {
 
     VkFramebuffer framebuffer;
     VkResult result = vulkanWrapper.vkCreateFramebuffer(device, &createInfo, NULL, &framebuffer);
+    LOG_IF_REFUSED("vkCreateFramebuffer", result);
 
     VT_SERIALIZE_CMD(VkFramebuffer, framebuffer);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -1120,6 +1133,7 @@ void vt_handle_vkCreateRenderPass(VkContext* context) {
 
     VkRenderPass renderPass;
     VkResult result = vulkanWrapper.vkCreateRenderPass(device, &createInfo, NULL, &renderPass);
+    LOG_IF_REFUSED("vkCreateRenderPass", result);
 
     VT_SERIALIZE_CMD(VkRenderPass, renderPass);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -1997,6 +2011,8 @@ void vt_handle_vkCreateSwapchainKHR(VkContext* context) {
         if (!swapchain) result = VK_ERROR_INITIALIZATION_FAILED;
     }
     else result = VK_ERROR_SURFACE_LOST_KHR;
+    logDriver("vkCreateSwapchainKHR %ux%u for a %dx%d window, format %d, usage 0x%x, present mode %d, %u images: VkResult %d", createInfo.imageExtent.width, createInfo.imageExtent.height,
+              windowSize[0], windowSize[1], createInfo.imageFormat, createInfo.imageUsage, createInfo.presentMode, createInfo.minImageCount, result);
 
     VT_SERIALIZE_CMD(VkSwapchainKHR, (VkSwapchainKHR)swapchain);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -2630,6 +2646,7 @@ void vt_handle_vkCreateRenderPass2(VkContext* context) {
 
     VkRenderPass renderPass;
     VkResult result = vulkanWrapper.vkCreateRenderPass2(device, &createInfo, NULL, &renderPass);
+    LOG_IF_REFUSED("vkCreateRenderPass2", result);
 
     VT_SERIALIZE_CMD(VkRenderPass, renderPass);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -3401,6 +3418,7 @@ void vt_handle_vkQueueSubmit2(VkContext* context) {
     vt_unserialize_vkQueueSubmit2(VK_NULL_HANDLE, NULL, submits, VK_NULL_HANDLE, context->inputBuffer, &context->memoryPool);
 
     VkResult result = vulkanWrapper.vkQueueSubmit2(queue, submitCount, submits, fence);
+    LOG_IF_REFUSED("vkQueueSubmit2", result);
     if (result == VK_ERROR_DEVICE_LOST) context->status = result;
 
     if (clientWaiting) vt_send(context->clientRing, result, NULL, 0);
