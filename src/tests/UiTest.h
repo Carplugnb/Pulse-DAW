@@ -253,7 +253,24 @@ inline int runUiTest (const juce::File& outDir)
             const auto before = tracks[1]->getClips().size();
             const auto beside = arrange.pointFor (26.0, 1).translated (8.0f, 0.0f);
             tap (arrange.pointer(), beside, K::touch);
-            check (session.selectedClip() == now() && isAt (22.0, 4.0), "a tap on a handle changes nothing");
+            check (session.selectedClip() == nullptr && isAt (22.0, 4.0) && arrange.trimHandleBounds (*now(), 1, E::end).isEmpty(),
+                   "a tap just outside a region puts it down, also where its handle was");
+            const auto gone = [&] (juce::Point<float> where)
+            {
+                tap (arrange.pointer(), arrange.pointFor (24.0, 1), K::touch);
+                const auto shown = ! arrange.trimHandleBounds (*now(), 1, E::end).isEmpty();
+                tap (arrange.pointer(), where, K::touch);
+                return shown && session.selectedAnyClip() != now() && arrange.trimHandleBounds (*now(), 1, E::end).isEmpty();
+            };
+            tap (arrange.pointer(), arrange.pointFor (24.0, 1), K::touch);
+            tap (arrange.pointer(), arrange.trimHandleBounds (*now(), 1, E::end).getCentre().translated (-3.0f, 0.0f), K::touch);
+            check (session.selectedClip() == now(), "a tap on the part of a handle inside the region keeps it");
+            const auto headWas = session.positionBeats();
+            check (gone (arrange.pointFor (30.0, 1)) && gone (arrange.pointFor (30.0, 2)), "the handles go away with a tap on an empty place or another track");
+            session.seek (30.0);
+            check (gone (arrange.pointFor (30.0, 1).translated (3.0f, 0.0f)), "also right next to the playhead");
+            session.seek (headWas);
+            check (gone ({ arrange.pointFor (30.0, 0).x, arrange.pointFor (30.0, tracks.size() - 1).y + 80.0f }), "and below the last track");
             tap (arrange.pointer(), beside, K::touch, 2);
             check (tracks[1]->getClips().size() == before + 1 && session.selectedClip() != now(), "double-tapping next to a region still makes a new one there");
             check (arrange.trimHandleBounds (*now(), 1, E::end).isEmpty(), "only the selected region has handles");
