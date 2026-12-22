@@ -1,0 +1,53 @@
+[
+  {
+    "id": 1000,
+    "description": "브라우저에서 Splice 로그인을 마치면 시스템이 앱을 다시 부른다. 시작한 적 없는 로그인이라 '이 앱에서 시작한 연결이 아니에요' 라는 알림이 떠야 맞다 (화면 사진 returned-*)",
+    "contextDescriptor": {
+      "condition": "app_under_test_shown"
+    },
+    "actions": [
+      {
+        "eventType": "WAIT",
+        "delayTime": 15000
+      },
+      {
+        "eventType": "ADB_SHELL_COMMAND",
+        "command": "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'com.pocketdaw.app:/splice?code=test&state=none'",
+        "expectedOutputRegex": "(?s).*com\\.pocketdaw\\.app.*"
+      },
+      {
+        "eventType": "WAIT",
+        "delayTime": 1500
+      },
+      {
+        "eventType": "TAKE_SCREENSHOT",
+        "screenshotName": "returned-in-front"
+      },
+      {
+        "eventType": "WAIT",
+        "delayTime": 4000
+      },
+      {
+        "eventType": "ADB_SHELL_COMMAND",
+        "command": "input keyevent KEYCODE_HOME"
+      },
+      {
+        "eventType": "WAIT",
+        "delayTime": 3000
+      },
+      {
+        "eventType": "ADB_SHELL_COMMAND",
+        "command": "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'com.pocketdaw.app:/splice?code=test&state=none'",
+        "expectedOutputRegex": "(?s).*com\\.pocketdaw\\.app.*"
+      },
+      {
+        "eventType": "WAIT",
+        "delayTime": 1500
+      },
+      {
+        "eventType": "TAKE_SCREENSHOT",
+        "screenshotName": "returned-from-background"
+      }
+    ]
+  }
+]

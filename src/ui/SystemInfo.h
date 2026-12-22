@@ -28,7 +28,7 @@ juce::StringArray takeSharedFiles();
 inline constexpr const char* sharedSoundPrefix = "sound:";
 /** 안드로이드 content:// 주소의 파일을 destDir 안으로 복사한다 (ContentResolver). 실패하거나 안드로이드가 아니면 빈 File. */
 juce::File copyContentUri (const juce::String& uri, const juce::File& destDir);
-/** 시험용: 다른 앱에서 넘어온 것처럼 (데스크톱만). */
+/** 시험용: 다른 앱에서 넘어온 것처럼. */
 void pretendShared (const juce::String& url);
 
 /** 시험용: 다른 화면을 앱 위에 띄운다 / 닫는다 (앱이 뒤로 갔다 온다). 안드로이드가 아니면 false. */

@@ -128,6 +128,16 @@ jobs:
           fi
           PocketDAW/tools/prepare_android.sh "$PWD/build-projucer/extras/Projucer/Projucer_artefacts/Release/Projucer"
 
+      # 메이븐 저장소가 잠깐 막히면(429) 빌드가 통째로 실패했다: 받은 부품을 남겨 두고, 받는 단계만 몇 번 다시 해 본다
+      - name: Gradle 부품 캐시
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('PocketDAW/tools/gen_jucer.py') }}
+          restore-keys: gradle-
+
       - name: APK (Release, arm64-v8a)
         run: |
           exec > >(tee -a "$LOG") 2>&1
@@ -137,6 +147,12 @@ jobs:
           ls "$ANDROID_HOME/platforms" || true
           sed -i "s/^def ndkVersionString = .*/def ndkVersionString = \"$NDK_REV\"/" app/build.gradle
           grep -n ndkVersionString app/build.gradle | head -2
+          for i in 1 2 3 4; do
+            ./gradlew --no-daemon :app:dependencies > gradle-deps.log 2>&1 && break
+            grep -m3 -E "Could not GET|status code" gradle-deps.log || tail -3 gradle-deps.log
+            echo "부품을 받지 못했어요 ($i). 조금 뒤에 다시 해요"
+            sleep $((i * 45))
+          done
           ./gradlew --no-daemon assembleRelease_Release
 
       - name: 컴파일 오류 전부 모으기
@@ -213,6 +229,13 @@ jobs:
           run-id: ${{ inputs.apk_run || github.run_id }}
           github-token: ${{ github.token }}
 
+      # 로보: 돌아다니기 전에 먼저 할 일 (브라우저에서 돌아오는 길)
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.ok == '1' && inputs.testtype != 'gameloop'
+        with:
+          path: repo
+          sparse-checkout: tools/robo
+
       # 시나리오 2: 가장 최근에 성공한 Windows 브리지 빌드의 런타임 묶음 · 시험 신스를 기기 Download 폴더에 넣는다
       - name: Wine 런타임 묶음 받기 (시나리오 2)
         id: wine
@@ -281,7 +304,7 @@ jobs:
               --timeout "$timeout" --results-dir "$dir" --performance-metrics --record-video "${extra[@]}" \
               --directories-to-pull /sdcard/Android/data/com.pocketdaw.app/files/scenario 2>&1 | tee ftl.log
           else
-            gcloud firebase test android run --type robo --app "$apk" "${args[@]}" \
+            gcloud firebase test android run --type robo --app "$apk" "${args[@]}" --robo-script repo/tools/robo/return-from-browser.json \
               --timeout 5m --results-dir "$dir" --performance-metrics --record-video 2>&1 | tee ftl.log
           fi
           rc=${PIPESTATUS[0]}

@@ -164,6 +164,13 @@ public final class PocketSystem
         return (type != null && type.startsWith ("audio/") ? "sound:" : "") + uri;
     }
 
+    /** 시험: 다른 앱이 이 주소로 앱을 부른 것처럼. (시스템을 거치는 길은 tools/robo/return-from-browser.json 이 본다) */
+    public static void pretendShared (android.app.Activity activity, String address)
+    {
+        if (activity != null)
+            activity.setIntent (new Intent (Intent.ACTION_VIEW, Uri.parse (address)));
+    }
+
     /** 시험: 파일 고르기 화면을 앱 위에 띄운다 / 닫는다 (브라우저에 다녀오거나 파일을 고를 때처럼 앱이 뒤로 갔다 온다). */
     public static boolean coverForTest (android.app.Activity activity, boolean cover)
     {

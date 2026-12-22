@@ -97,7 +97,18 @@ juce::StringArray takeSharedFiles()
     }, juce::StringArray());
 }
 
-void pretendShared (const juce::String&) {}
+void pretendShared (const juce::String& address)
+{
+    call ([&] (JNIEnv* env, jclass cls) -> bool
+    {
+        auto m = env->GetStaticMethodID (cls, "pretendShared", "(Landroid/app/Activity;Ljava/lang/String;)V");
+        if (m == nullptr)
+            return false;
+        const juce::LocalRef<jstring> a { juce::javaString (address) };
+        env->CallStaticVoidMethod (cls, m, juce::getMainActivity().get(), a.get());
+        return true;
+    }, false);
+}
 
 bool coverForTest (bool cover)
 {
