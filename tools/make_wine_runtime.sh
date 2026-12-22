@@ -83,7 +83,7 @@ chmod 755 "$pack"/aarch64-libs/*
 patchelf --set-interpreter "$placeholder/aarch64-libs/ld-linux-aarch64.so.1" "$pack/box64/box64"
 
 echo "== OpenGL (Mesa llvmpipe, arm64 glibc) =="
-# Direct2D · Direct3D 는 DXVK 가 기기 GPU 로 그리지만, OpenGL 로만 그리는 플러그인(Vital · Arturia · Kilohearts 등)은 길이 없어 까맸다.
+# Direct2D · Direct3D 는 DXVK 가 기기 GPU 로 그리지만, OpenGL 로만 그리는 플러그인(Vital 등)은 길이 없어 까맸다.
 # Mesa 가 CPU 로 그려 앱 안 X 서버에 보내게 한다 (까닭은 bridge/gl/pulse_egl.c). 앱이 접두에 "UseEGL" 을 켠다 (src/bridge/Bridge.cpp).
 # 기대는 라이브러리까지 gl/ 에 따로 둔다: aarch64-libs 에 섞으면 Box64 가 libX11 · libxcb 도 arm64 판으로 이어서 Wine 의 화면 전체가 달라진다.
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -108,14 +108,14 @@ make_gl() {
                ncurses-glibc liblzma-glibc; do
         gpkg_get "$pkg" || { echo "!! $pkg 를 못 받았어요"; return 1; }
     done
-    (cd "$work/debs" && apt-get download libegl-dev || { sudo apt-get update -q && apt-get download libegl-dev; }) || return 1
-    mkdir -p "$work/egl" "$pack/gl" && dpkg-deb -x "$work"/debs/libegl-dev_*.deb "$work/egl" && rm -f "$work"/debs/libegl-dev_*.deb
+    # 헤더는 glvnd 묶음의 것 (EGL · KHR 만 따로: 같은 폴더에 glibc 헤더도 있어 통째로 넣으면 교차 컴파일러의 것과 섞인다)
+    mkdir -p "$work/egl" "$pack/gl" && cp -a "$tglibc/../include/EGL" "$tglibc/../include/KHR" "$work/egl/" || return 1
     gl_add libEGL_mesa.so.0 && gl_add libEGL.so.1 || return 1
     # glvnd 의 libEGL 은 이름을 바꾼다: libEGL.so.1 이라는 이름은 아래 pulse_egl 의 것이다
     mv "$pack/gl/libEGL.so.1" "$pack/gl/libEGL_glvnd.so.1" && patchelf --set-soname libEGL_glvnd.so.1 "$pack/gl/libEGL_glvnd.so.1" || return 1
     for f in "$pack"/gl/*.so*; do patchelf --set-rpath '$ORIGIN' "$f" || return 1; done
     printf '{ "file_format_version": "1.0.0", "ICD": { "library_path": "libEGL_mesa.so.0" } }\n' > "$pack/gl/50_mesa.json"
-    aarch64-linux-gnu-gcc -O2 -fPIC -shared -Wall -DEGL_NO_X11 -I"$work/egl/usr/include" -o "$pack/aarch64-libs/libEGL.so.1" "$here/bridge/gl/pulse_egl.c" \
+    aarch64-linux-gnu-gcc -O2 -fPIC -shared -Wall -DEGL_NO_X11 -I"$work/egl" -o "$pack/aarch64-libs/libEGL.so.1" "$here/bridge/gl/pulse_egl.c" \
         -Wl,-soname,libEGL.so.1 -Wl,-rpath,'$ORIGIN/../gl' -Wl,--no-as-needed -L"$pack/gl" -l:libEGL_glvnd.so.1 -Wl,--allow-shlib-undefined -ldl || return 1
     aarch64-linux-gnu-strip "$pack/aarch64-libs/libEGL.so.1"
     chmod 755 "$pack"/gl/*.so* "$pack/aarch64-libs/libEGL.so.1"

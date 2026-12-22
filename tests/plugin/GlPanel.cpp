@@ -1,6 +1,6 @@
 // 시험 신스의 OpenGL 그림 칸 (Windows 만): 세모 하나를 색을 섞어 그린다.
 //
-// OpenGL 로만 그리는 플러그인(Vital · Arturia · Kilohearts 등)은 Direct2D · Direct3D 와 다른 길로 간다:
+// OpenGL 로만 그리는 플러그인(Vital 등)은 Direct2D · Direct3D 와 다른 길로 간다:
 // opengl32 → Wine 의 EGL → 런타임 묶음의 Mesa(CPU 로 그림) → 앱 안 X 서버. 그 길이 되는지 이 칸으로 본다.
 #include "GlPanel.h"
 
