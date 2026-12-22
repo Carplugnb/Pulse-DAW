@@ -4773,6 +4773,84 @@ inline int runSelfTest()
                         check (a.getSize() > 0 && a == b && ! (a == c), "a bridged plug-in's state is reused until something changes, then read again");
                     }
 
+                    // 답이 없는 플러그인: 화면 스레드는 정한 만큼만 기다리고 지난번 상태를 쓴다. 늦게 온 답도 버리지 않는다
+                    // (미디어텍 태블릿: 멈춘 플러그인의 상태를 10초 기다리다 앱이 '응답 없음' 으로 닫혔다)
+                    {
+                        auto* gain = inst->getParameters()[0];
+                        for (auto* p : inst->getParameters())
+                            if (p->getName (32) == "Gain")
+                                gain = p;
+                        const auto original = gain->getValue();
+                        const auto patience = bridge::BridgedInstance::uiPatienceMs.exchange (500);
+                        const auto playBlocks = [inst] (int blocks)
+                        {
+                            juce::AudioBuffer<float> block (2, 512);
+                            auto peak = 0.0f;
+                            for (int b = 0; b < blocks; ++b)
+                            {
+                                juce::MidiBuffer m;
+                                if (b == 0)
+                                    m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 110), 0);
+                                block.clear();
+                                inst->processBlock (block, m);
+                                peak = juce::jmax (peak, block.getMagnitude (0, 512));
+                                juce::Thread::sleep (2);
+                            }
+                            return peak;
+                        };
+                        const auto waitFor = [] (const std::function<bool()>& done, int ms)
+                        {
+                            const auto until = juce::Time::getMillisecondCounter() + (juce::uint32) ms;
+                            while (! done() && juce::Time::getMillisecondCounter() < until)
+                                juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+                            return done();
+                        };
+                        const auto timed = [] (const std::function<void()>& fn)
+                        {
+                            const auto start = juce::Time::getMillisecondCounterHiRes();
+                            fn();
+                            return juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - start);
+                        };
+                        inst->prepareToPlay (44100.0, 512);
+                        juce::MemoryBlock before, during, after;
+                        inst->getStateInformation (before);
+                        inst->holdHostForTesting (2500);
+                        gain->setValue (original > 0.5f ? 0.25f : 0.75f);
+                        playBlocks (4); // 소리 쪽은 멈추지 않는다: 바꾼 값이 플러그인에 닿는다
+                        const auto first = timed ([&] { inst->getStateInformation (during); });
+                        const auto quick = timed ([&] { inst->getStateInformation (after); gain->getText (0.5f, 32); });
+                        check (first >= 450 && first < 1500 && quick < 450 && during == before && inst->isAlive() && ! inst->isAnswering(),
+                               "a bridged plug-in that does not answer holds the app up only briefly, once (" + juce::String (first) + " ms, then "
+                                   + juce::String (quick) + " ms), and its last known state is kept");
+                        const auto arrived = waitFor ([&] { return inst->isAnswering() && ! inst->isStatePending(); }, 8000);
+                        {
+                            const bridge::StatePatience noWaiting (0);
+                            inst->getStateInformation (after);
+                        }
+                        check (arrived && ! (after == before), "the state that arrives late is used for the next save");
+
+                        inst->refreshState();
+                        const auto noWait = timed ([&] { const bridge::StatePatience noWaiting (0); inst->getStateInformation (during); });
+                        check (noWait < 50, "autosave takes what has been asked for before without waiting (" + juce::String (noWait) + " ms)");
+
+                        // 준비(prepare)가 늦어도 끝나면 소리가 난다
+                        waitFor ([&] { return ! inst->isStatePending(); }, 4000);
+                        bridge::BridgedInstance::uiPatienceMs = 450;
+                        inst->holdHostForTesting (1200);
+                        const auto prepareMs = timed ([&] { inst->prepareToPlay (44100.0, 512); });
+                        const auto tooEarly = playBlocks (6);
+                        waitFor ([&] { return inst->isAnswering(); }, 8000);
+                        juce::MessageManager::getInstance()->runDispatchLoopUntil (60);
+                        const auto later = playBlocks (20);
+                        check (prepareMs < 1000 && tooEarly < 1.0e-6f && later > 0.02f,
+                               "a plug-in that gets ready late plays from then on (" + juce::String (prepareMs) + " ms, peak " + juce::String (tooEarly, 3)
+                                   + " -> " + juce::String (later, 3) + ")");
+                        bridge::BridgedInstance::uiPatienceMs = patience;
+                        gain->setValue (original);
+                        playBlocks (4);
+                        inst->releaseResources();
+                    }
+
                     // 저장하고 다시 열면 새 프로세스에서 상태가 돌아온다.
                     const auto trackName = t->getName();
                     check (session.save(), "save project with a bridged plug-in");
@@ -4794,13 +4872,46 @@ inline int runSelfTest()
                     // 플러그인 프로세스가 죽어도 DAW는 살아 있고, 그 트랙만 조용해진다.
                     if (inst2 != nullptr)
                     {
-                        inst2->killHostForTesting();
+                        inst2->killHost();
                         juce::Thread::sleep (200);
                         const auto dead = test::renderToBuffer (session, sr, true);
                         check (! inst2->isAlive() && dead.getNumSamples() > 0 && peakOf (dead) < 1.0e-6f,
                                "a crashed bridge process only silences its own track");
                         session.setSolo (*again, false);
                         check (peakOf (test::renderToBuffer (session, sr, true)) > 0.01f, "other tracks keep playing after the crash");
+
+                        // 꺼진 플러그인은 저절로 다시 켜진다 (마지막 설정으로). 자꾸 꺼지면 5분에 두 번까지만
+                        const auto gainNow = [ext2]
+                        {
+                            for (auto* p : ext2->getAutomatableParameters())
+                                if (p->getParameterName() == "Gain")
+                                    return p->getCurrentValue();
+                            return -1.0f;
+                        };
+                        const auto live = [ext2] { return dynamic_cast<bridge::BridgedInstance*> (ext2->getAudioPluginInstance()); };
+                        const auto undoBefore = session.undoManager().getUndoDescriptions().size();
+                        session.pollBridged();
+                        juce::MessageManager::getInstance()->runDispatchLoopUntil (300); // 옛 인스턴스가 지워진다
+                        session.setSolo (*again, true);
+                        const auto back = live() != nullptr && live()->isAlive() ? peakOf (test::renderToBuffer (session, sr, true)) : 0.0f;
+                        check (back > 0.01f && std::abs (gainNow() - 0.2f) < 0.01f && session.undoManager().getUndoDescriptions().size() == undoBefore,
+                               "a bridged plug-in that ended is started again by itself with its settings (peak " + juce::String (back, 3) + ", Gain "
+                                   + juce::String (gainNow(), 3) + ")");
+                        const auto endAndPoll = [&]
+                        {
+                            if (live() == nullptr)
+                                return false;
+                            live()->killHost();
+                            juce::Thread::sleep (100);
+                            session.pollBridged();
+                            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+                            return live() != nullptr && live()->isAlive();
+                        };
+                        const auto second = endAndPoll(), third = endAndPoll();
+                        check (second && ! third, "a plug-in that keeps ending is not started over and over");
+                        session.restartBridged (*ext2);
+                        check (live() != nullptr && live()->isAlive() && std::abs (gainNow() - 0.2f) < 0.01f, "it can still be started again by hand");
+                        session.setSolo (*again, false);
                         session.deleteTrack (*again);
                     }
                 }

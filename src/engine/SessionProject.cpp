@@ -212,6 +212,8 @@ bool Session::save()
     if (ok)
     {
         edit_->resetChangedStatus();
+        if (bridge::statesPending (*edit_))
+            edit_->markAsChanged(); // 아직 답이 안 온 플러그인의 설정은 다음 자동 저장에 담는다
         lastSaveMs_ = juce::Time::getMillisecondCounterHiRes();
         backupIfDue();
     }
@@ -225,7 +227,10 @@ void Session::autoSave()
         return; // 앞의 것을 아직 쓰는 중이거나, 렌더하느라 잠깐 바꿔 둔 상태면 다음 번에
 
     PD_PERF ("session.autosave");
-    edit_->flushState();
+    {
+        const bridge::StatePatience noWaiting (0); // 플러그인 설정은 미리 받아 두었다 (pollAutoSave)
+        edit_->flushState();
+    }
     // 트리만 복사한다 (긴 글자는 나눠 쓰므로 가볍다). 뒤에서는 이 사본만 읽는다
     autoSaveJob_ = std::async (std::launch::async, [state = edit_->state.createCopy(), file = file_, dir = backupFolder (file_), backup = backupDue (false)]
     {

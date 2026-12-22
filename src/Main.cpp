@@ -294,6 +294,8 @@ public:
         {
             if (session_->isPlaying())
                 session_->togglePlay();
+            // 답이 늦은 Windows 플러그인을 오래 기다리면 안드로이드가 '응답 없음' 으로 앱을 닫는다
+            const bridge::StatePatience patience (2500);
             session_->save();
         }
     }

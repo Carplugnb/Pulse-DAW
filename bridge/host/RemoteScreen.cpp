@@ -214,6 +214,14 @@ std::string describeWindows (void* editorWindow)
     return out;
 }
 
+void redraw (void* editorWindow)
+{
+    if (auto editor = static_cast<HWND> (editorWindow); editor != nullptr && IsWindow (editor))
+        RedrawWindow (editor, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+}
+
+void shortSleep() { Sleep (1); }
+
 bool capture (void* editorWindow, bool full, Method method, Frame& out)
 {
     auto editor = static_cast<HWND> (editorWindow);
@@ -373,10 +381,14 @@ bool input (const std::string& action, int x, int y, int delta, const std::u32st
 } // namespace remotescreen
 
 #else
+#include <chrono>
+#include <thread>
 
 namespace remotescreen
 {
 void screenSize (int& width, int& height) { width = height = 0; }
+void redraw (void*) {}
+void shortSleep() { std::this_thread::sleep_for (std::chrono::milliseconds (1)); }
 bool capture (void*, bool, Method, Frame&) { return false; }
 bool enableSoftVBlank() { return false; }
 long softVBlankCalls() { return 0; }

@@ -516,12 +516,32 @@ MainComponent::MainComponent (Session& s)
         repaint();
         plugins_.refreshTiles();
     };
+    // 그 플러그인이 꺼졌거나 답이 없으면: 알리고 다시 켠다
+    session_.onBridgedPluginEnded = [this] (te::Plugin& plugin, bool again)
+    {
+        notify (again ? plugin.getName() + ui::u8 ("이(가) 꺼져서 다시 켜고 있어요")
+                      : plugin.getName() + ui::u8 ("이(가) 자꾸 꺼져요. 플러그인 화면의 '다시 켜기' 로 켤 수 있어요"));
+        if (again)
+            plugins_.restartBridged (plugin);
+    };
+    bridge::RemoteEditorView::onRestart = [this] (juce::AudioProcessor& processor)
+    {
+        for (auto* plugin : te::getAllPlugins (session_.edit(), false))
+            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin); ext != nullptr && ext->getAudioPluginInstance() == &processor)
+            {
+                notify (plugin->getName() + ui::u8 ("을(를) 다시 켜고 있어요"));
+                plugins_.restartBridged (*plugin);
+                return;
+            }
+    };
 }
 
 MainComponent::~MainComponent()
 {
     ui::MenuRoute::sheet = nullptr;
     bridge::RemoteEditorView::onAddFile = nullptr;
+    bridge::RemoteEditorView::onRestart = nullptr;
+    session_.onBridgedPluginEnded = nullptr;
     ui::MenuRoute::closeSheet = nullptr;
     TrackHeader::onShowTrackParams = nullptr;
     bridge::BridgeFormat::onLoaded = nullptr;

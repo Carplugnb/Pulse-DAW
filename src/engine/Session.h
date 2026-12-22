@@ -105,6 +105,13 @@ public:
     std::function<void (te::WaveAudioClip&)> onAudioImported;
     /** 플러그인·트랙을 지웠을 때 (화면은 "되돌리기" 단추가 있는 알림을 띄운다). */
     std::function<void (const juce::String&)> onRemoved;
+    /** Windows · PC 플러그인의 프로세스가 갑자기 끝났다. again 이면 다시 켤 차례다 (화면이 restartBridged 를 부른다),
+        아니면 자꾸 꺼져서 저절로는 더 켜지 않는다. 없으면 Session 이 바로 다시 켠다. */
+    std::function<void (te::Plugin&, bool again)> onBridgedPluginEnded;
+    /** 멈췄거나 꺼진 Windows · PC 플러그인을 마지막으로 받은 설정으로 다시 켠다. 자체 화면은 먼저 닫아야 한다. */
+    void restartBridged (te::Plugin&);
+    /** 꺼진 Windows · PC 플러그인을 찾아 다시 켠다 (타이머가 1초마다). */
+    void pollBridged();
     /** 지금 장치의 왕복 지연 (입력+출력+버퍼, ms). 장치가 없으면 0. */
     double roundTripLatencyMs() const;
 
@@ -1197,6 +1204,9 @@ private:
     std::unique_ptr<te::Edit> loadEditOrBackup (const juce::File&);
     double lastSaveMs_ = 0.0, lastBackupMs_ = 0.0;
     std::future<bool> autoSaveJob_;
+    int autoSaveWaits_ = 0; // 플러그인 설정이 오기를 기다린 초 (0 이면 안 기다리는 중)
+    void pollAutoSave (int ticks);
+    std::map<te::EditItemID, std::vector<double>> bridgeRestarts_; // 저절로 다시 켠 때
     static bool writeProjectFile (const juce::ValueTree&, const juce::File&);
     static void writeBackup (const juce::File& project, const juce::File& backupDir);
     static juce::Array<juce::File> backupsIn (const juce::File& backupDir);

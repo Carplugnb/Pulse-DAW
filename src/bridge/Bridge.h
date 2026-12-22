@@ -180,6 +180,26 @@ void registerFormat (te::Engine&);
 class Process;
 
 /** 브리지 너머의 플러그인 하나. */
+struct PendingReply;
+
+/** 이것이 있는 동안 메시지 스레드는 플러그인 상태들을 모두 합쳐 이만큼만 기다린다 (앱이 뒤로 갈 때 · 자동 저장).
+    넘으면 마지막으로 받아 둔 상태를 쓴다. 0 이면 기다리지 않는다. */
+struct StatePatience
+{
+    explicit StatePatience (int totalMs);
+    ~StatePatience();
+    static int remaining (int wantedMs);
+
+private:
+    static inline double until_ = 0.0;
+    const double previous_;
+};
+
+/** 브리지 플러그인들의 상태를 새로 부탁해 둔다 (기다리지 않는다. 바뀐 것이 있는 것만). */
+void refreshStates (te::Edit&);
+/** 부탁해 둔 상태 가운데 아직 안 온 것이 있나. */
+bool statesPending (te::Edit&);
+
 class BridgedInstance : public juce::AudioPluginInstance
 {
 public:
@@ -188,13 +208,26 @@ public:
                                                     double sampleRate, int blockSize, juce::String& error);
     ~BridgedInstance() override;
 
+    /** 화면 스레드가 브리지의 답을 기다리는 가장 긴 시간. 안드로이드는 5초 멈추면 앱을 닫으려 든다. */
+    static inline std::atomic<int> uiPatienceMs {
+       #if JUCE_ANDROID
+        4000
+       #else
+        20000
+       #endif
+    };
+
     bool isAlive() const;
+    /** 살아 있고, 부탁에 제때 답하고 있나. */
+    bool isAnswering() const;
     /** 같은 Wine 프로세스에 함께 있는 플러그인 수 (자기 포함). 혼자 띄웠으면 0. */
     int sharedSessions() const;
     /** 플러그인 자체 화면을 호스트 쪽 창으로 연다 (Wine 창). */
     bool showRemoteEditor();
-    /** 테스트용: 호스트 프로세스를 강제로 끝낸다. */
-    void killHostForTesting();
+    /** 호스트 프로세스를 강제로 끝낸다 (답이 없는 플러그인을 다시 켤 때). 같은 프로세스의 플러그인도 함께 끝난다. */
+    void killHost();
+    /** 시험용: 호스트의 화면 스레드를 이만큼 붙잡아 둔다 (멈춘 플러그인 흉내). */
+    void holdHostForTesting (int ms);
     int numLateBlocks() const { return lateBlocks_.load(); }
 
     void fillInPluginDescription (juce::PluginDescription& d) const override { d = desc_; }
@@ -209,7 +242,7 @@ public:
     bool hasEditor() const override;
     juce::AudioProcessorEditor* createEditor() override;
     /** 브리지에 메시지 하나 보내고 답을 기다린다 (플러그인 화면 그림 · 입력, 스레드에서). */
-    juce::ValueTree editorRequest (juce::ValueTree msg, int timeoutMs);
+    juce::ValueTree editorRequest (juce::ValueTree msg, int timeoutMs, const std::function<bool()>& cancelled = {});
 
     int getNumPrograms() override { return programs_.size(); }
     int getCurrentProgram() override { return currentProgram_; }
@@ -219,6 +252,10 @@ public:
 
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
+    /** 상태를 새로 부탁해 둔다 (기다리지 않는다). 바뀐 것이 없으면 false. */
+    bool refreshState();
+    /** 부탁한 상태가 아직 안 왔나. */
+    bool isStatePending() const;
 
     bool remoteHasEditor() const { return remoteHasEditor_; }
 
@@ -236,6 +273,7 @@ private:
     BridgedInstance (std::unique_ptr<Process>, const juce::PluginDescription&, const juce::ValueTree& info);
 
     void handleNotification (const juce::ValueTree&);
+    void becomePrepared (const juce::ValueTree& reply);
     void queueParam (int index, float value);
     juce::String textFor (int index, float value);
     float valueFor (int index, const juce::String& text);
@@ -288,10 +326,13 @@ private:
     std::atomic<int> currentProgram_ { 0 };
     std::atomic<bool> prepared_ { false };
     std::atomic<int> lateBlocks_ { 0 };
-    juce::MemoryBlock lastState_;
-    std::atomic<bool> stateDirty_ { true }; // 지난번에 상태를 받은 뒤로 바뀐 것이 있을 수 있는지
+    juce::MemoryBlock lastState_;               // 마지막으로 받았거나 넣은 상태 (stateLock_)
+    std::atomic<std::uint32_t> changes_ { 1 };  // 상태가 바뀌었을 수 있는 일마다 +1
+    std::uint32_t stateOf_ = 0;                 // lastState_ 가 담은 데까지의 번호 (stateLock_)
+    std::shared_ptr<PendingReply> stateFetch_;  // 부탁해 둔 상태 (stateLock_)
     bool externalEditor_ = false;
     juce::CriticalSection stateLock_;
+    int prepareRound_ = 0;
 
     juce::AbstractFifo paramFifo_ { 2048 };
     std::vector<pdbridge::ParamChange> paramQueue_ = std::vector<pdbridge::ParamChange> (2048);
@@ -299,6 +340,7 @@ private:
 
     static BusesProperties busesFor (int numInputs, int numOutputs);
 
+    JUCE_DECLARE_WEAK_REFERENCEABLE (BridgedInstance)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BridgedInstance)
 };
 

@@ -373,18 +373,13 @@ void Session::timerCallback()
 {
     PD_PERF ("session.timer");
     pollStemJob();
-    // 자동 저장: 모바일 앱은 언제든 꺼지거나 죽을 수 있어서 바뀐 게 있으면 조용히 저장한다.
-    // 멈춰 있으면 15초마다, 재생 중이면 1분마다 (녹음 중에는 녹음이 끝난 뒤에).
     static int ticks = 0;
     ++ticks;
     if (autoSaveJob_.valid() && autoSaveJob_.wait_for (std::chrono::seconds (0)) == std::future_status::ready)
         finishAutoSave();
-    if (hasUnsavedChanges() && ! recording_)
-    {
-        const auto sinceSave = (juce::Time::getMillisecondCounterHiRes() - lastSaveMs_) / 1000.0;
-        if ((! isPlaying() && ticks % 15 == 0) || (isPlaying() && sinceSave >= 60.0))
-            autoSave();
-    }
+    // 모바일 앱은 언제든 꺼지거나 죽을 수 있어서 바뀐 게 있으면 조용히 저장한다 (녹음 중에는 녹음이 끝난 뒤에)
+    pollAutoSave (ticks);
+    pollBridged();
     // 살아 있다는 표시 (앱이 죽었을 때 마지막 자동 저장 시각을 알리는 데 쓴다)
     if (ticks % 30 == 0)
         folder_.getChildFile (".running").setLastModificationTime (juce::Time::getCurrentTime());

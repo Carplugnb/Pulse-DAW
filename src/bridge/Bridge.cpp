@@ -23,6 +23,9 @@
 #if JUCE_LINUX || JUCE_ANDROID || JUCE_MAC
  #include <cstdlib>
 #endif
+#if JUCE_ANDROID
+ #include <android/log.h>
+#endif
 
 namespace pd::bridge
 {
@@ -1688,10 +1691,71 @@ void registerFormat (te::Engine& engine)
 }
 
 //==============================================================================
+/** 답이 없는 Wine 프로세스의 스레드마다 무엇을 기다리는지 기기 로그에 남긴다 (adb logcat -s PulseHang).
+    기기에서만 멈추는 플러그인은 여기서 되살려 볼 수 없어서, 멈춘 그 자리에서 적어 두어야 까닭을 안다. 실행 한 번에 네 번까지. */
+static void logWaitingThreads (const juce::String& what)
+{
+   #if JUCE_LINUX || JUCE_ANDROID
+    static std::atomic<int> reports { 0 };
+    if (++reports > 4)
+        return;
+    const auto say = [] (const juce::String& line)
+    {
+       #if JUCE_ANDROID
+        __android_log_print (ANDROID_LOG_WARN, "PulseHang", "%s", line.toRawUTF8());
+       #else
+        juce::Logger::writeToLog ("PulseHang: " + line);
+       #endif
+    };
+    say (what);
+    const auto me = juce::String ((int) getpid());
+    int lines = 0;
+    for (const auto& proc : juce::RangedDirectoryIterator (juce::File ("/proc"), false, "*", juce::File::findDirectories))
+    {
+        const auto pid = proc.getFile().getFileName();
+        if (! pid.containsOnly ("0123456789") || pid == me)
+            continue;
+        const auto cmd = proc.getFile().getChildFile ("cmdline").loadFileAsString();
+        if (! cmd.containsIgnoreCase ("wine") && ! cmd.containsIgnoreCase ("PocketDAWBridge"))
+            continue;
+        for (const auto& task : juce::RangedDirectoryIterator (proc.getFile().getChildFile ("task"), false, "*", juce::File::findDirectories))
+        {
+            const auto dir = task.getFile();
+            const auto read = [&dir] (const char* name) { return dir.getChildFile (name).loadFileAsString().trim(); };
+            const auto call = juce::StringArray::fromTokens (read ("syscall"), " ", {});
+            juce::String fd;
+            // 읽기 · 쓰기 · 소켓이면 무엇에 대고 기다리는지 (arm64 · x86_64 의 read, write, sendmsg, recvmsg)
+            if (call.size() > 2 && juce::StringArray { "63", "64", "211", "212", "0", "1", "46", "47" }.contains (call[0]))
+                fd = " fd " + proc.getFile().getChildFile ("fd/" + juce::String (call[1].getHexValue64())).getLinkedTarget().getFileName();
+            say (pid + "/" + dir.getFileName() + " " + read ("comm") + " " + read ("stat").fromLastOccurrenceOf (")", false, false).trim().substring (0, 1)
+                 + " " + read ("wchan") + " " + call.joinIntoString (" ", 0, 4) + fd);
+            if (++lines > 160)
+                return;
+        }
+    }
+   #else
+    juce::ignoreUnused (what);
+   #endif
+}
+
+/** 호스트에 보낸 부탁 하나와 그 답. */
+struct PendingReply
+{
+    int id = 0;
+    juce::WaitableEvent done { true };
+    juce::ValueTree reply;
+    bool late = false; // 기다리던 쪽이 이미 포기했다
+    /** 답이 오면 연결 스레드에서 부른다. 포기한 뒤에 와도 부른다 (late): 늦게 온 상태 · 준비됐다는 답도 쓸모가 있다. */
+    std::function<void (const juce::ValueTree&, bool late)> onReply;
+};
+
 /** 호스트 프로세스 하나: 실행, 제어 연결, 공유 메모리. */
 class Process
 {
 public:
+    using Ticket = std::shared_ptr<PendingReply>;
+    using OnReply = std::function<void (const juce::ValueTree&, bool late)>;
+
     ~Process()
     {
         quitting_ = true;
@@ -1821,29 +1885,70 @@ public:
     bool isAlive() const { return alive_.load() && link_ != nullptr; }
 
     /** 명령을 보내고 답을 기다린다. 실패하면 빈 ValueTree. 어느 스레드에서나 불러도 된다. */
-    juce::ValueTree request (juce::ValueTree msg, int timeoutMs)
+    juce::ValueTree request (juce::ValueTree msg, int timeoutMs, OnReply onReply = {})
+    {
+        return finish (begin (std::move (msg), std::move (onReply)), timeoutMs);
+    }
+
+    /** 명령만 보내고 기다리지 않는다. 못 보냈으면 nullptr. */
+    Ticket begin (juce::ValueTree msg, OnReply onReply = {})
     {
         if (! isAlive())
             return {};
 
-        auto pending = std::make_shared<Pending>();
-        int id;
+        auto pending = std::make_shared<PendingReply>();
+        pending->onReply = std::move (onReply);
         {
             const juce::ScopedLock sl (pendingLock_);
-            id = ++nextId_;
-            pending_[id] = pending;
+            pending->id = ++nextId_;
+            pending_[pending->id] = pending;
         }
 
-        msg.setProperty ("id", id, nullptr);
-        if (! send (msg) || ! pending->done.wait (timeoutMs))
-        {
-            const juce::ScopedLock sl (pendingLock_);
-            pending_.erase (id);
-            return {};
-        }
-
-        return pending->reply;
+        msg.setProperty ("id", pending->id, nullptr);
+        if (send (msg))
+            return pending;
+        const juce::ScopedLock sl (pendingLock_);
+        pending_.erase (pending->id);
+        return {};
     }
+
+    /** 보내 둔 명령의 답을 기다린다. cancelled 가 참이 되면 그만둔다 (답은 버린다). */
+    juce::ValueTree finish (const Ticket& ticket, int timeoutMs, const std::function<bool()>& cancelled = {})
+    {
+        if (ticket == nullptr)
+            return {};
+        // 화면 스레드가 5초 서 있으면 안드로이드가 '응답 없음' 으로 앱을 닫는다 (미디어텍 태블릿: 플러그인 화면을 연 채 앱을 내리다가
+        // 상태를 10초 기다렸다). 벌써 답이 없는 프로세스라면 잠깐만 본다.
+        if (juce::MessageManager::existsAndIsCurrentThread())
+            timeoutMs = juce::jmin (timeoutMs, isAnswering() ? BridgedInstance::uiPatienceMs.load() : 200);
+        auto arrived = false, gaveUp = false;
+        for (int waited = 0; ! arrived && ! gaveUp;)
+        {
+            const auto step = cancelled != nullptr ? juce::jlimit (0, 50, timeoutMs - waited) : timeoutMs;
+            arrived = ticket->done.wait (step);
+            waited += step;
+            gaveUp = waited >= timeoutMs || (cancelled != nullptr && cancelled());
+        }
+        if (! arrived)
+        {
+            const juce::ScopedLock sl (pendingLock_);
+            if (pending_.count (ticket->id) > 0)
+            {
+                if (ticket->onReply != nullptr)
+                    ticket->late = true;
+                else
+                    pending_.erase (ticket->id);
+                if (timeoutMs >= 400 && (cancelled == nullptr || ! cancelled()))
+                    noteSilence (timeoutMs);
+                return {};
+            }
+        }
+        ticket->done.wait (2000); // 막 도착한 답
+        return ticket->reply;
+    }
+
+    /** 호스트가 답하고 있나. 시간 안에 답이 안 온 부탁이 있으면 false, 무엇이든 답이 오면 다시 true (같은 프로세스의 플러그인이 함께 본다). */
+    bool isAnswering() const { return answering_->unanswered.load() == 0; }
 
     bool send (const juce::ValueTree& v)
     {
@@ -1951,6 +2056,7 @@ private:
         if (! reply.isValid() || ! (bool) reply["ok"] || ! p->helloReceived_.wait (20000))
             return {};
         p->child_ = host->child_;
+        p->answering_ = host->answering_;
         p->use_ = host->use_;
         p->hostShmPath_ = r.toHostPath (p->shmFile_);
         p->poolKey_ = key;
@@ -1958,11 +2064,13 @@ private:
         return p;
     }
 
-    struct Pending
+    struct Answering { std::atomic<int> unanswered { 0 }; };
+
+    void noteSilence (int waitedMs)
     {
-        juce::WaitableEvent done;
-        juce::ValueTree reply;
-    };
+        if (answering_->unanswered.fetch_add (1) == 0)
+            juce::Thread::launch ([waitedMs] { logWaitingThreads ("a plug-in host did not answer in " + juce::String (waitedMs) + " ms"); });
+    }
 
     struct Link : public juce::InterprocessConnection
     {
@@ -2046,16 +2154,21 @@ private:
 
         if (v.hasType (pdbridge::msg::reply))
         {
-            std::shared_ptr<Pending> p;
+            answering_->unanswered = 0;
+            Ticket p;
+            auto late = false;
             {
                 const juce::ScopedLock sl (pendingLock_);
                 auto it = pending_.find ((int) v["id"]);
                 if (it == pending_.end())
                     return;
                 p = it->second;
+                late = p->late;
                 pending_.erase (it);
             }
             p->reply = v;
+            if (p->onReply != nullptr)
+                p->onReply (v, late);
             p->done.signal();
             return;
         }
@@ -2078,6 +2191,7 @@ private:
 
     std::shared_ptr<RuntimeUse> use_; // 이 플러그인이 떠 있는 동안은 런타임을 갈아 끼우지 않는다 (PC 브리지는 없다)
     std::shared_ptr<BridgeChild> child_ = std::make_shared<BridgeChild>();
+    std::shared_ptr<Answering> answering_ = std::make_shared<Answering>(); // 프로세스를 나눠 쓰는 플러그인끼리 함께 본다
     bool remote_ = false;
     juce::String poolKey_;   // 같은 Wine 프로세스를 나눠 쓰는 묶음 (비면 혼자)
     bool quitting_ = false;
@@ -2092,7 +2206,7 @@ private:
     std::atomic<bool> alive_ { false };
 
     juce::CriticalSection pendingLock_;
-    std::map<int, std::shared_ptr<Pending>> pending_;
+    std::map<int, Ticket> pending_;
     int nextId_ = 0;
 };
 
@@ -2528,12 +2642,20 @@ BridgedInstance::~BridgedInstance()
 }
 
 bool BridgedInstance::isAlive() const { return process_ != nullptr && process_->isAlive(); }
+bool BridgedInstance::isAnswering() const { return isAlive() && process_->isAnswering(); }
 int BridgedInstance::sharedSessions() const { return process_ != nullptr ? process_->sessionsInProcess() : 0; }
 
-void BridgedInstance::killHostForTesting()
+void BridgedInstance::killHost()
 {
     if (process_ != nullptr)
         process_->kill();
+}
+
+void BridgedInstance::holdHostForTesting (int ms)
+{
+    juce::ValueTree q (pdbridge::msg::ping);
+    q.setProperty ("hold", ms, nullptr);
+    process_->begin (q);
 }
 
 bool BridgedInstance::hasEditor() const
@@ -2545,14 +2667,17 @@ juce::AudioProcessorEditor* BridgedInstance::createEditor()
 {
     if (! hasEditor())
         return nullptr;
-    return new RemoteEditorView (*this, [this] (juce::ValueTree v, int timeoutMs) { return editorRequest (std::move (v), timeoutMs); });
+    return new RemoteEditorView (*this, [this] (juce::ValueTree v, int timeoutMs, const RemoteEditorView::Cancelled& cancelled)
+                                        { return editorRequest (std::move (v), timeoutMs, cancelled); },
+                                 [this] { return isAlive(); });
 }
 
-juce::ValueTree BridgedInstance::editorRequest (juce::ValueTree msg, int timeoutMs)
+juce::ValueTree BridgedInstance::editorRequest (juce::ValueTree msg, int timeoutMs, const std::function<bool()>& cancelled)
 {
-    if (! msg.hasType (pdbridge::msg::editorFrame)) // 그림을 받아 오는 것 말고는 (누르기 · 글자 · 열고 닫기) 설정이 바뀔 수 있다
-        stateDirty_ = true;
-    return process_ != nullptr ? process_->request (std::move (msg), timeoutMs) : juce::ValueTree();
+    // 그림을 받아 오는 것 · 답하는지 보는 것 말고는 (누르기 · 글자 · 열고 닫기) 설정이 바뀔 수 있다
+    if (! msg.hasType (pdbridge::msg::editorFrame) && ! msg.hasType (pdbridge::msg::ping))
+        ++changes_;
+    return process_ != nullptr ? process_->finish (process_->begin (std::move (msg)), timeoutMs, cancelled) : juce::ValueTree();
 }
 
 bool BridgedInstance::showRemoteEditor()
@@ -2569,7 +2694,7 @@ bool BridgedInstance::isBusesLayoutSupported (const BusesLayout& l) const
 
 void BridgedInstance::handleNotification (const juce::ValueTree& v)
 {
-    stateDirty_ = true; // 플러그인 쪽에서 무엇이든 바뀌었다고 알려 왔다
+    ++changes_; // 플러그인 쪽에서 무엇이든 바뀌었다고 알려 왔다
     using namespace pdbridge;
     if (v.hasType (msg::paramChanged))
     {
@@ -2591,7 +2716,7 @@ void BridgedInstance::handleNotification (const juce::ValueTree& v)
 
 void BridgedInstance::queueParam (int index, float value)
 {
-    stateDirty_ = true;
+    ++changes_;
     const juce::SpinLock::ScopedLockType sl (paramWriteLock_);
     const auto scope = paramFifo_.write (1);
     if (scope.blockSize1 > 0)
@@ -2603,7 +2728,7 @@ void BridgedInstance::queueParam (int index, float value)
 juce::String BridgedInstance::textFor (int index, float value)
 {
     // 오디오 스레드 등에서는 기다리지 않는다.
-    if (juce::MessageManager::existsAndIsCurrentThread() && isAlive())
+    if (juce::MessageManager::existsAndIsCurrentThread() && isAnswering())
     {
         juce::ValueTree q (pdbridge::msg::paramText);
         q.setProperty ("index", index, nullptr);
@@ -2618,7 +2743,7 @@ juce::String BridgedInstance::textFor (int index, float value)
 
 float BridgedInstance::valueFor (int index, const juce::String& text)
 {
-    if (juce::MessageManager::existsAndIsCurrentThread() && isAlive())
+    if (juce::MessageManager::existsAndIsCurrentThread() && isAnswering())
     {
         juce::ValueTree q (pdbridge::msg::textToValue);
         q.setProperty ("index", index, nullptr);
@@ -2633,7 +2758,7 @@ float BridgedInstance::valueFor (int index, const juce::String& text)
 
 void BridgedInstance::setCurrentProgram (int index)
 {
-    stateDirty_ = true;
+    ++changes_;
     juce::ValueTree q (pdbridge::msg::setProgram);
     q.setProperty ("index", index, nullptr);
     const auto r = process_->request (q, 5000);
@@ -2641,47 +2766,118 @@ void BridgedInstance::setCurrentProgram (int index)
         currentProgram_ = (int) r["program"];
 }
 
+//==============================================================================
+// 상태: 자동 저장이 자주 받아 간다. Wine 너머 큰 플러그인(Serum 등)은 한 번에 수백 ms 가 걸려 그동안 화면이 멈추므로,
+//   - 지난번에 받은 뒤로 바뀐 것이 없으면 (손잡이 · 화면 조작 · 프로그램 · 프리셋 · MIDI 컨트롤러) 그때 것을 그대로 쓰고,
+//   - 자동 저장은 먼저 부탁만 해 두었다가(refreshState) 온 뒤에 쓰고,
+//   - 답이 없으면 정한 만큼만 기다리고 마지막으로 받은 것을 쓴다. 늦게 온 것도 다음 저장에 쓴다.
+StatePatience::StatePatience (int totalMs) : previous_ (until_)
+{
+    until_ = juce::Time::getMillisecondCounterHiRes() + (double) totalMs;
+}
+
+StatePatience::~StatePatience() { until_ = previous_; }
+
+int StatePatience::remaining (int wantedMs)
+{
+    if (until_ <= 0.0 || ! juce::MessageManager::existsAndIsCurrentThread())
+        return wantedMs;
+    return juce::jlimit (0, wantedMs, juce::roundToInt (until_ - juce::Time::getMillisecondCounterHiRes()));
+}
+
+bool BridgedInstance::refreshState()
+{
+    const juce::ScopedLock sl (stateLock_);
+    if (isStatePending())
+        return true;
+    const auto upTo = changes_.load();
+    if (upTo == stateOf_ && ! externalEditor_)
+        return false;
+    stateFetch_ = process_->begin (juce::ValueTree (pdbridge::msg::getState), [this, upTo] (const juce::ValueTree& r, bool)
+    {
+        auto* data = (bool) r["ok"] ? r["data"].getBinaryData() : nullptr;
+        const juce::ScopedLock keep (stateLock_);
+        if (data != nullptr && (std::int32_t) (upTo - stateOf_) >= 0) // 그사이 프로젝트가 넣은 것이 더 새것이면 버린다
+        {
+            lastState_ = *data;
+            stateOf_ = upTo;
+        }
+    });
+    return stateFetch_ != nullptr;
+}
+
+bool BridgedInstance::isStatePending() const
+{
+    const juce::ScopedLock sl (stateLock_);
+    return isAlive() && stateFetch_ != nullptr && ! stateFetch_->done.wait (0);
+}
+
 void BridgedInstance::getStateInformation (juce::MemoryBlock& dest)
 {
-    // 자동 저장이 15초마다 부른다. Wine 너머 큰 플러그인(Serum 등)은 상태를 받는 데 수백 ms 가 걸려 그동안 화면이 멈추므로,
-    // 지난번에 받은 뒤로 바뀐 것이 없으면 (손잡이 · 화면 조작 · 프로그램 · 프리셋 · MIDI 컨트롤러) 그때 것을 그대로 쓴다.
-    if (! stateDirty_.exchange (false) && ! externalEditor_)
+    const auto wanted = changes_.load();
+    // 벌써 오고 있던 것이 그 뒤의 변화를 못 담았으면 한 번 더
+    for (int tries = 0; tries < 2; ++tries)
     {
+        const auto wait = StatePatience::remaining (10000);
+        if (wait <= 0 || ! refreshState())
+            break;
+        std::shared_ptr<PendingReply> fetch;
+        {
+            const juce::ScopedLock sl (stateLock_);
+            fetch = stateFetch_;
+        }
+        if (! process_->finish (fetch, wait).isValid())
+            break;
         const juce::ScopedLock sl (stateLock_);
-        dest = lastState_;
-        return;
+        if ((std::int32_t) (stateOf_ - wanted) >= 0)
+            break;
     }
 
-    const auto r = process_->request (juce::ValueTree (pdbridge::msg::getState), 10000);
-    const juce::ScopedLock sl (stateLock_);
-    auto* data = r.isValid() && (bool) r["ok"] ? r["data"].getBinaryData() : nullptr;
-    if (data != nullptr)
-        lastState_ = *data;
-    else
-        stateDirty_ = true; // 못 받았다: 다음에 다시
-
     // 브리지가 죽었어도 마지막으로 알던 상태를 돌려줘서 프로젝트에서 설정이 사라지지 않게 한다.
+    const juce::ScopedLock sl (stateLock_);
     dest = lastState_;
 }
 
 void BridgedInstance::setStateInformation (const void* data, int size)
 {
-    stateDirty_ = true;
     {
+        // 플러그인이 이대로 받는다: 다음에 바뀔 때까지는 이것이 플러그인의 상태다
         const juce::ScopedLock sl (stateLock_);
         lastState_.replaceAll (data, (size_t) size);
+        stateOf_ = ++changes_;
     }
 
     juce::ValueTree q (pdbridge::msg::setState);
     q.setProperty ("data", juce::var (juce::MemoryBlock (data, (size_t) size)), nullptr);
-    const auto r = process_->request (q, 20000);
-    if (r.isValid() && (bool) r["ok"])
-        currentProgram_ = (int) r["program"];
+    const auto r = process_->request (q, 20000, [this] (const juce::ValueTree& reply, bool)
+    {
+        if ((bool) reply["ok"])
+            currentProgram_ = (int) reply["program"];
+    });
+    juce::ignoreUnused (r);
+}
+
+void refreshStates (te::Edit& edit)
+{
+    for (auto* p : te::getAllPlugins (edit, false))
+        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p))
+            if (auto* inst = dynamic_cast<BridgedInstance*> (ext->getAudioPluginInstance()))
+                inst->refreshState();
+}
+
+bool statesPending (te::Edit& edit)
+{
+    for (auto* p : te::getAllPlugins (edit, false))
+        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (p))
+            if (auto* inst = dynamic_cast<BridgedInstance*> (ext->getAudioPluginInstance()))
+                if (inst->isStatePending())
+                    return true;
+    return false;
 }
 
 bool BridgedInstance::loadPresetFile (const juce::String& fileName, const juce::MemoryBlock& data, juce::String& error)
 {
-    stateDirty_ = true;
+    ++changes_;
     juce::ValueTree q (pdbridge::msg::loadPreset);
     q.setProperty ("name", fileName, nullptr);
     q.setProperty ("data", juce::var (data), nullptr);
@@ -2730,30 +2926,47 @@ void BridgedInstance::prepareToPlay (double sampleRate, int blockSize)
         pipeMidiTemp_.ensureSize (8192);
         pipeMidiOut_.ensureSize (2048);
     }
-    const auto r = process_->request (q, 20000);
-    if (r.isValid() && (bool) r["ok"])
+    // 늦게라도 준비됐다고 하면 그때부터 소리를 낸다 (예전에는 기다리다 포기하면 다음에 다시 준비할 때까지 조용했다)
+    const auto round = ++prepareRound_;
+    const juce::WeakReference<BridgedInstance> weak (this);
+    const auto r = process_->request (q, 20000, [weak, round] (const juce::ValueTree& reply, bool late)
     {
-        auto latency = (int) r["latency"];
-        pluginLatency_ = latency;
-        if (pipelined_)
-            latency += pipeLive_.load() ? pipeLatency_ : pipeDepth_;
-        if (remote_ != nullptr)
-        {
-            // PC 브리지: 응답을 이만큼 늦게 쓴다. DAW가 지연을 맞춰 준다.
-            remote_->reset();
-            remote_->pluginLatency = latency;
-            remote_->delaySamples = juce::roundToInt (remote_->latencyMs * sampleRate / 1000.0);
-            latency += remote_->delaySamples;
-        }
-        if (latency != getLatencySamples())
-            setLatencySamples (latency);
-        prepared_ = true;
+        if (late)
+            juce::MessageManager::callAsync ([weak, round, reply]
+            {
+                if (weak != nullptr && weak->prepareRound_ == round)
+                    weak->becomePrepared (reply);
+            });
+    });
+    if (r.isValid())
+        becomePrepared (r);
+}
+
+void BridgedInstance::becomePrepared (const juce::ValueTree& r)
+{
+    if (! (bool) r["ok"])
+        return;
+    auto latency = (int) r["latency"];
+    pluginLatency_ = latency;
+    if (pipelined_)
+        latency += pipeLive_.load() ? pipeLatency_ : pipeDepth_;
+    if (remote_ != nullptr)
+    {
+        // PC 브리지: 응답을 이만큼 늦게 쓴다. DAW가 지연을 맞춰 준다.
+        remote_->reset();
+        remote_->pluginLatency = latency;
+        remote_->delaySamples = juce::roundToInt (remote_->latencyMs * sampleRate_ / 1000.0);
+        latency += remote_->delaySamples;
     }
+    if (latency != getLatencySamples())
+        setLatencySamples (latency);
+    prepared_ = true;
 }
 
 void BridgedInstance::releaseResources()
 {
     prepared_ = false;
+    ++prepareRound_; // 아직 안 온 "준비됐다" 는 이제 옛것이다
     process_->request (juce::ValueTree (pdbridge::msg::release), 5000);
 }
 
@@ -3005,7 +3218,7 @@ void BridgedInstance::fillRequest (pdbridge::SharedBlock& s, const juce::AudioBu
         e.size = (std::uint8_t) meta.numBytes;
         std::memcpy (e.data, meta.data, (size_t) meta.numBytes);
         if (const auto kind = e.data[0] & 0xf0; kind == 0xb0 || kind == 0xc0)
-            stateDirty_ = true; // 컨트롤러 · 프로그램 바꾸기는 플러그인 설정을 바꿀 수 있다
+            ++changes_; // 컨트롤러 · 프로그램 바꾸기는 플러그인 설정을 바꿀 수 있다
     }
     s.numMidiIn = numMidi;
 
@@ -3018,7 +3231,7 @@ void BridgedInstance::fillRequest (pdbridge::SharedBlock& s, const juce::AudioBu
             s.paramChanges[n++] = paramQueue_[(size_t) (scope.startIndex2 + i)];
         s.numParamChanges = n;
         if (n > 0)
-            stateDirty_ = true; // 이제야 플러그인에 닿는다 (보내기 전에 받은 상태에는 안 들어 있다)
+            ++changes_; // 이제야 플러그인에 닿는다 (보내기 전에 받은 상태에는 안 들어 있다)
     }
 
     s.hasPosition = 0;

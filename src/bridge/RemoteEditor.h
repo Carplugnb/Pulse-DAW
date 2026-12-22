@@ -24,11 +24,13 @@ juce::StringArray takeOpenedLinks(); // Bridge.h
 class RemoteEditorView : public juce::AudioProcessorEditor, private juce::Thread, private juce::Timer
 {
 public:
-    /** request: 브리지에 메시지 하나 보내고 답을 기다린다 (스레드에서 부른다). */
-    using Request = std::function<juce::ValueTree (juce::ValueTree, int timeoutMs)>;
+    using Cancelled = std::function<bool()>;
+    /** request: 브리지에 메시지 하나 보내고 답을 기다린다 (스레드에서 부른다). cancelled 가 참이 되면 그만 기다린다. */
+    using Request = std::function<juce::ValueTree (juce::ValueTree, int timeoutMs, const Cancelled&)>;
 
-    RemoteEditorView (juce::AudioProcessor& p, Request request)
-        : juce::AudioProcessorEditor (p), juce::Thread ("Pulse plug-in screen"), request_ (std::move (request))
+    /** alive: 플러그인 프로세스가 살아 있나. */
+    RemoteEditorView (juce::AudioProcessor& p, Request request, std::function<bool()> alive)
+        : juce::AudioProcessorEditor (p), juce::Thread ("Pulse plug-in screen"), request_ (std::move (request)), alive_ (std::move (alive))
     {
         setOpaque (true);
         // X 서버 화면은 앱 화면과 따로인 안드로이드 화면이다: 여는 동안부터 앱이 자기 OpenGL 을 내려놓고 있게 한다
@@ -45,6 +47,16 @@ public:
         file_.setWantsKeyboardFocus (false);
         file_.onClick = [] { if (onAddFile) onAddFile(); };
         addChildComponent (file_);
+        restart_.setButtonText (juce::String::fromUTF8 ("다시 켜기"));
+        restart_.setTooltip (juce::String::fromUTF8 ("플러그인을 껐다 켜요. 설정은 마지막으로 저장된 대로예요"));
+        restart_.setWantsKeyboardFocus (false);
+        restart_.onClick = [this]
+        {
+            // 이 화면이 그 안에서 지워지므로 단추 처리가 끝난 뒤에
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<RemoteEditorView> (this)]
+                                             { if (safe != nullptr && onRestart) onRestart (safe->processor); });
+        };
+        addChildComponent (restart_);
         startThread();
         startTimerHz (30);
     }
@@ -60,8 +72,16 @@ public:
     /** "파일 넣기" 를 눌렀을 때 (앱 화면이 파일 고르기를 연다). 없으면 단추도 없다. */
     static inline std::function<void()> onAddFile;
 
+    /** "다시 켜기" 를 눌렀을 때 (답이 없거나 끝난 플러그인). 이 화면은 그 안에서 지워진다. */
+    static inline std::function<void (juce::AudioProcessor&)> onRestart;
+
+    /** 플러그인이 부탁에 답하고 있나: 답이 없으면(멈췄거나 아주 바쁘면) 위 띠에 알리고 다시 켤 수 있게 한다. */
+    enum class Health { fine, silent, ended };
+    Health health() const { return health_.load(); }
+
     // 시험용
     bool isOpen() const { return opened_.load(); }
+    juce::Button& restartButton() { return restart_; }
     juce::String errorText() const { const juce::ScopedLock sl (lock_); return error_; }
     int framesReceived() const { return frames_.load(); }
     juce::Image snapshot() const { const juce::ScopedLock sl (lock_); return image_.createCopy(); }
@@ -88,15 +108,19 @@ public:
         g.fillAll (juce::Colour (0xff101010));
         if (screen_ != nullptr)
         {
-            const auto note = blank_.load() ? juce::String::fromUTF8 ("이 플러그인은 아직 화면을 그리지 못해요. 소리는 그대로 나요.\n"
+            const auto note = healthNote().isNotEmpty() ? healthNote()
+                            : blank_.load() ? juce::String::fromUTF8 ("이 플러그인은 아직 화면을 그리지 못해요. 소리는 그대로 나요.\n"
                                                                       "위의 '간단히' · '파라미터' 보기에서 조작할 수 있어요.")
                                             : note_;
             if (note.isNotEmpty())
             {
                 g.setColour (juce::Colours::white.withAlpha (0.85f));
                 g.setFont (juce::FontOptions (14.0f));
-                g.drawFittedText (note, getLocalBounds().removeFromTop (barHeight()).withTrimmedLeft (12).withTrimmedRight (200),
-                                  juce::Justification::centredLeft, 2);
+                auto line = getLocalBounds().removeFromTop (barHeight()).withTrimmedLeft (12);
+                for (auto* b : { &keys_, &file_, &restart_ })
+                    if (b->isVisible())
+                        line.setRight (juce::jmin (line.getRight(), b->getX() - 6));
+                g.drawFittedText (note, line, juce::Justification::centredLeft, 2);
             }
             return;
         }
@@ -117,6 +141,15 @@ public:
             g.setFont (juce::FontOptions (15.0f));
             g.drawFittedText (error_.isNotEmpty() ? error_ : juce::String::fromUTF8 ("플러그인 화면을 여는 중…"), getLocalBounds().reduced (20), juce::Justification::centred, 3);
         }
+        if (const auto note = healthNote(); note.isNotEmpty() && image_.isValid())
+        {
+            auto bar = getLocalBounds().removeFromTop (42);
+            g.setColour (juce::Colour (0xe6101010));
+            g.fillRect (bar);
+            g.setColour (juce::Colours::white.withAlpha (0.85f));
+            g.setFont (juce::FontOptions (14.0f));
+            g.drawFittedText (note, bar.withTrimmedLeft (12).withRight (restart_.getX() - 6), juce::Justification::centredLeft, 2);
+        }
     }
 
     void resized() override
@@ -128,11 +161,13 @@ public:
             auto bar = r.removeFromTop (barHeight());
             keys_.setBounds (bar.removeFromRight (96).withHeight (normalBar).reduced (3));
             file_.setBounds (bar.removeFromRight (96).withHeight (normalBar).reduced (3));
+            restart_.setBounds (bar.removeFromRight (96).withHeight (normalBar).reduced (3));
             screen_->setBounds (r);
             return;
         }
         keys_.setBounds (getWidth() - 96, 6, 90, 30);
         file_.setBounds (getWidth() - 192, 6, 90, 30);
+        restart_.setBounds (getWidth() - 288, 6, 90, 30);
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -210,8 +245,14 @@ private:
         checkScreen();
         if (repaintNeeded_.exchange (false))
             repaint();
+        if (const auto h = health_.load(); h != shownHealth_)
+        {
+            shownHealth_ = h;
+            repaint();
+        }
         keys_.setVisible (opened_.load());
         file_.setVisible (opened_.load() && onAddFile != nullptr);
+        restart_.setVisible (shownHealth_ != Health::fine && onRestart != nullptr);
         if (++ticks_ % 10 == 0 && opened_.load())
             openLinks();
     }
@@ -254,10 +295,36 @@ private:
         }), true);
     }
 
+    juce::String healthNote() const
+    {
+        switch (health_.load())
+        {
+            case Health::silent: return juce::String::fromUTF8 ("플러그인이 답하지 않아요. 바쁜 중일 수 있어요. 계속 이러면 다시 켜 주세요.");
+            case Health::ended:  return juce::String::fromUTF8 ("플러그인이 꺼졌어요.");
+            case Health::fine:   break;
+        }
+        return {};
+    }
+
+    /** 부탁 하나 (화면 스레드가 아닌 이 스레드에서). 화면을 닫으면 기다리지 않고 돌아온다. */
+    juce::ValueTree ask (juce::ValueTree v, int timeoutMs)
+    {
+        const auto r = request_ (std::move (v), timeoutMs, [this] { return threadShouldExit(); });
+        lastAsked_ = juce::Time::getMillisecondCounter();
+        if (! threadShouldExit())
+            health_ = r.isValid() ? Health::fine : alive_ != nullptr && ! alive_() ? Health::ended : Health::silent;
+        return r;
+    }
+
     void run() override
     {
-        juce::ValueTree open (pdbridge_msg ("editorOpen"));
-        const auto r = request_ (open, 90000);
+        auto open = pdbridge_msg ("editorOpen");
+        const auto r = ask (open, 90000);
+        if (threadShouldExit())
+        {
+            closeRemote(); // 여는 중에 닫았다
+            return;
+        }
         if (! r.isValid() || ! (bool) r["ok"])
         {
             const juce::ScopedLock sl (lock_);
@@ -294,14 +361,14 @@ private:
             }
             for (auto& in : batch)
             {
-                juce::ValueTree v (pdbridge_msg ("editorInput"));
+                auto v = pdbridge_msg ("editorInput");
                 v.setProperty ("action", in.action, nullptr);
                 v.setProperty ("x", in.x, nullptr);
                 v.setProperty ("y", in.y, nullptr);
                 v.setProperty ("delta", in.delta, nullptr);
                 v.setProperty ("text", in.text, nullptr);
                 v.setProperty ("key", in.key, nullptr);
-                request_ (v, 3000);
+                ask (v, 3000);
             }
             if (x11_.load())
             {
@@ -314,11 +381,14 @@ private:
                     ++redraws;
                 if (due || redrawWanted_.exchange (false))
                 {
-                    juce::ValueTree f (pdbridge_msg ("editorFrame"));
+                    auto f = pdbridge_msg ("editorFrame");
+                    f.setProperty ("redrawOnly", true, nullptr);
                     f.setProperty ("full", false, nullptr);
                     f.setProperty ("method", 1, nullptr);
-                    request_ (f, 8000);
+                    ask (f, 8000);
                 }
+                else if (juce::Time::getMillisecondCounter() - lastAsked_ > 2500)
+                    ask (pdbridge_msg ("ping"), 6000); // 화면이 멈춘 것을 알아채게
                 wait (50);
                 continue;
             }
@@ -328,7 +398,7 @@ private:
             if (first || now - lastFrame >= (busy ? 45u : 160u))
             {
                 lastFrame = now;
-                juce::ValueTree f (pdbridge_msg ("editorFrame"));
+                auto f = pdbridge_msg ("editorFrame");
                 f.setProperty ("full", first, nullptr);
                 // JUCE 8 플러그인은 Wine null 화면에서 스스로 다시 그리지 않는다 (VBlank 없음): 만지는 동안 · 0.5초마다 다시 그리게
                 auto method = method_.load();
@@ -339,7 +409,7 @@ private:
                         lastRedraw = now;
                 }
                 f.setProperty ("method", method, nullptr);
-                const auto reply = request_ (f, 8000);
+                const auto reply = ask (f, 8000);
                 if (reply.isValid() && (bool) reply["ok"])
                 {
                     first = false;
@@ -348,8 +418,15 @@ private:
             }
             wait (busy ? 10 : 40);
         }
-        juce::ValueTree close (pdbridge_msg ("editorClose"));
-        request_ (close, 3000);
+        closeRemote();
+    }
+
+    /** 플러그인 창을 닫게 한다. 답하던 플러그인이면 닫힐 때까지 잠깐 기다린다 (화면을 떼기 전에 창이 먼저 없어지게). */
+    void closeRemote()
+    {
+        const auto until = juce::Time::getMillisecondCounter() + 2000;
+        request_ (pdbridge_msg ("editorClose"), 2000, [until, wait = health_.load() == Health::fine && opened_.load()]
+                  { return ! wait || juce::Time::getMillisecondCounter() > until; });
     }
 
     void apply (const juce::ValueTree& r)
@@ -470,9 +547,13 @@ private:
     static constexpr int normalBar = 36;
     int barHeight() const { return blank_.load() ? 48 : normalBar; }
 
-    static juce::Identifier pdbridge_msg (const char* name) { return juce::Identifier (name); }
+    static juce::ValueTree pdbridge_msg (const char* name) { return juce::ValueTree (juce::Identifier (name)); }
 
     Request request_;
+    std::function<bool()> alive_;
+    std::atomic<Health> health_ { Health::fine };
+    Health shownHealth_ = Health::fine;
+    juce::uint32 lastAsked_ = 0; // 부탁하는 스레드만
     juce::CriticalSection lock_, queueLock_;
     juce::Image image_;
     int frameW_ = 0, frameH_ = 0, editorW_ = 0, editorH_ = 0;
@@ -489,7 +570,7 @@ private:
     juce::Point<int> pressAt_;
     juce::uint32 pressTime_ = 0;
     Press pressState_ = Press::none;
-    juce::TextButton keys_, file_;
+    juce::TextButton keys_, file_, restart_;
 };
 
 } // namespace pd::bridge

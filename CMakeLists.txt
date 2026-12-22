@@ -73,6 +73,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/SessionBuses.cpp
     src/engine/SessionAutomation.cpp
     src/engine/SessionFreeze.cpp
+    src/engine/SessionBridged.cpp
     src/engine/SessionClips.cpp
     src/engine/SessionTransport.cpp
     src/engine/SessionRecording.cpp
