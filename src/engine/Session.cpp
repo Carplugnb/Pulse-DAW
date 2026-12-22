@@ -444,6 +444,11 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
     cancelAllFreezeJobs();
 
     learnTarget_ = nullptr;
+    // 옛 프로젝트는 화면들이 그 플러그인 · 리전을 놓을 때까지 (아래 editReplaced) 살려 둔다. 먼저 지우면, 화면이 마지막으로
+    // 붙들고 있던 플러그인이 지워지면서 없어진 프로젝트를 건드린다 (다른 프로젝트를 연 뒤 가끔 멈추거나 꺼지던 것)
+    const std::unique_ptr<te::Edit> retired (std::move (edit_));
+    if (retired != nullptr)
+        retired->getTransport().freePlaybackContext();
     edit_ = std::move (newEdit);
     file_ = file;
     undoWatch_.onChange = [this]

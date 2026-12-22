@@ -4802,7 +4802,7 @@ inline int runSelfTest()
                         {
                             const auto until = juce::Time::getMillisecondCounter() + (juce::uint32) ms;
                             while (! done() && juce::Time::getMillisecondCounter() < until)
-                                juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+                                test::pumpMessages (10);
                             return done();
                         };
                         const auto timed = [] (const std::function<void()>& fn)
@@ -4840,7 +4840,7 @@ inline int runSelfTest()
                         const auto prepareMs = timed ([&] { inst->prepareToPlay (44100.0, 512); });
                         const auto tooEarly = playBlocks (6);
                         waitFor ([&] { return inst->isAnswering(); }, 8000);
-                        juce::MessageManager::getInstance()->runDispatchLoopUntil (60);
+                        test::pumpMessages (60);
                         const auto later = playBlocks (20);
                         check (prepareMs < 1000 && tooEarly < 1.0e-6f && later > 0.02f,
                                "a plug-in that gets ready late plays from then on (" + juce::String (prepareMs) + " ms, peak " + juce::String (tooEarly, 3)
@@ -4891,7 +4891,7 @@ inline int runSelfTest()
                         const auto live = [ext2] { return dynamic_cast<bridge::BridgedInstance*> (ext2->getAudioPluginInstance()); };
                         const auto undoBefore = session.undoManager().getUndoDescriptions().size();
                         session.pollBridged();
-                        juce::MessageManager::getInstance()->runDispatchLoopUntil (300); // 옛 인스턴스가 지워진다
+                        test::pumpMessages (300); // 옛 인스턴스가 지워진다
                         session.setSolo (*again, true);
                         const auto back = live() != nullptr && live()->isAlive() ? peakOf (test::renderToBuffer (session, sr, true)) : 0.0f;
                         check (back > 0.01f && std::abs (gainNow() - 0.2f) < 0.01f && session.undoManager().getUndoDescriptions().size() == undoBefore,
@@ -4904,7 +4904,7 @@ inline int runSelfTest()
                             live()->killHost();
                             juce::Thread::sleep (100);
                             session.pollBridged();
-                            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+                            test::pumpMessages (300);
                             return live() != nullptr && live()->isAlive();
                         };
                         const auto second = endAndPoll(), third = endAndPoll();
@@ -5314,6 +5314,39 @@ inline int runSelfTest()
             auto* tail = session.splitClip (*clip, 22.0);
             check (tail != nullptr && keys->getClips().size() == 4 && std::abs (session.clipStartBeat (*tail) - 22.0) < 1.0e-6,
                    "split a clip at a beat");
+            // 나눈 뒤쪽 조각: 안에 든 노트는 제자리에 있고(앞은 가려졌을 뿐), 내보낸 파일도 들리는 대로다
+            if (auto* second = dynamic_cast<te::MidiClip*> (tail); second != nullptr)
+            {
+                const auto start = session.clipStartBeat (*second), end = start + session.clipLengthBeats (*second);
+                const auto addAt = [&] (double beat, int pitch)
+                {
+                    second->getSequence().addNote (pitch, beatPos (beat - session.clipContentStart (*second)), beatLen (0.5), 100, 0, &um);
+                };
+                addAt (end - 1.0, 60);                                 // 이 조각 안
+                addAt (session.clipContentStart (*second) + 0.25, 62); // 앞 조각에 있던 것 (가려졌다)
+                int inside = 0, exported = 0;
+                auto shifted = false;
+                for (auto* n : second->getSequence().getNotes())
+                {
+                    const auto from = session.clipContentStart (*second) + n->getStartBeat().inBeats();
+                    inside += from < end - 1.0e-6 && from + n->getLengthBeats().inBeats() > start + 1.0e-6 ? 1 : 0;
+                }
+                juce::MemoryOutputStream out;
+                session.exportMidi (out, second);
+                juce::MemoryInputStream in (out.getData(), out.getDataSize(), false);
+                juce::MidiFile file;
+                file.readFrom (in);
+                for (int t = 0; t < file.getNumTracks(); ++t)
+                    for (const auto* e : *file.getTrack (t))
+                        if (e->message.isNoteOn())
+                        {
+                            ++exported;
+                            shifted = shifted || e->message.getTimeStamp() / file.getTimeFormat() >= end - start;
+                        }
+                check (std::abs (session.clipContentStart (*second) - session.clipStartBeat (*clip)) < 1.0e-6 && inside > 0 && exported == inside && ! shifted,
+                       "the second half of a split shows and exports its own notes, not the first half's (" + juce::String (inside) + " inside, "
+                           + juce::String (exported) + " exported)");
+            }
             um.undo();
             check (keys->getClips().size() == 3, "undo the split");
 
