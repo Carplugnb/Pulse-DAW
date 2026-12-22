@@ -143,6 +143,8 @@ public:
     void refreshReceived()
     {
         items_ = samples::scan (folder());
+        for (auto& s : items_)
+            search_.complete (s);
         // 최근에 받은 것이 위로
         std::sort (items_.begin(), items_.end(), [] (const samples::SampleInfo& a, const samples::SampleInfo& b)
         {
@@ -359,17 +361,27 @@ public:
         return insertFile (items_[(size_t) row].file);
     }
 
+    /** 템포와 키는 Splice 가 알려 준 것이 있으면 그것으로 (이름으로 짐작하지 않는다). */
+    samples::SampleInfo describe (const juce::File& f)
+    {
+        auto s = samples::describe (f, f.isAChildOf (folder()) ? folder() : f.getParentDirectory());
+        search_.complete (s);
+        return s;
+    }
+
     te::WaveAudioClip* insertFile (const juce::File& f)
     {
-        const auto s = samples::describe (f, folder());
+        const auto s = describe (f);
         if (samples::isMidiFile (s.file))
         {
             const auto n = session_.importMidiFile (s.file, session_.positionBeats());
             notice (n > 0 ? ui::u8 ("MIDI를 새 트랙에 넣었어요: ") + s.name : ui::u8 ("이 MIDI 파일을 읽지 못했어요"));
             return nullptr;
         }
-        auto* clip = session_.addSample (s.file, session_.positionBeats(), s.bpm, true);
-        notice (clip != nullptr ? ui::u8 ("샘플을 넣었어요: ") + s.name : session_.lastImportError());
+        auto* clip = session_.addSample (s.file, session_.positionBeats(), s.bpm, true, nullptr, s.semitones);
+        notice (clip == nullptr ? session_.lastImportError()
+                : s.semitones == 0 ? ui::u8 ("샘플을 넣었어요: ") + s.name
+                                   : ui::u8 ("곡에 맞게 ") + (s.semitones > 0 ? "+" : "") + juce::String (s.semitones) + ui::u8 ("반음 옮겨 넣었어요: ") + s.name);
         return clip;
     }
 

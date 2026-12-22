@@ -11,7 +11,7 @@
 namespace pd
 {
 
-/** Splice 에서 찾기 (공식 연결): 한국어로도 찾고, 곡의 템포와 키에 맞추고, 눌러서 받는다.
+/** Splice 에서 찾기 (공식 연결): 악기 이름을 톡 누르거나 한국어로 적어 찾고, 곡의 템포와 키에 맞추고, 눌러서 받는다.
     줄을 톡 = 듣기 (받은 소리는 여기서, 아직 안 받은 소리는 Splice 페이지에서), ↓ = 받기 (크레딧), 받은 뒤에는 + = 넣기,
     ⋯ = 어울리는 소리 · 비슷한 소리. 로그인은 브라우저에서 하고 앱은 비밀번호를 보지 않는다. */
 class SpliceSearch : public juce::Component, private juce::ListBoxModel
@@ -29,8 +29,32 @@ public:
         field_.setJustification (juce::Justification::centredLeft);
         field_.setIndents (theme::space::m, 0);
         field_.onReturnKey = [this] { field_.giveAwayKeyboardFocus(); searchText(); };
-        field_.onEscapeKey = [this] { field_.clear(); };
+        field_.onEscapeKey = [this] { field_.clear(); startOver(); };
+        field_.onTextChange = [this] { if (field_.isEmpty()) startOver(); };
         addChildComponent (field_);
+
+        // 처음 화면: 적지 않고 누르기만 해도 되게
+        using Type = splice::Query::Type;
+        fitsSong_.setClickingTogglesState (false);
+        fitsSong_.setTooltip (ui::u8 ("곡에 넣은 Splice 소리와 어울리는 것을 찾아요"));
+        fitsSong_.onClick = [this] { haptics::click(); searchForSong(); };
+        addChildComponent (fitsSong_);
+        for (const auto& [name, type] : std::initializer_list<std::pair<const char*, Type>> {
+                 { "드럼 루프", Type::loop }, { "퍼커션", Type::loop }, { "베이스", Type::loop }, { "코드", Type::loop }, { "피아노", Type::loop }, { "기타", Type::loop },
+                 { "신스", Type::loop }, { "패드", Type::loop }, { "스트링", Type::loop }, { "보컬", Type::loop }, { "킥", Type::oneShot }, { "스네어", Type::oneShot },
+                 { "클랩", Type::oneShot }, { "하이햇", Type::oneShot }, { "808", Type::oneShot }, { "효과음", Type::oneShot } })
+        {
+            auto* chip = starters_.add (new ui::Chip (ui::u8 (name)));
+            chip->setClickingTogglesState (false);
+            chip->onClick = [this, text = ui::u8 (name), type]
+            {
+                haptics::click();
+                loops_.setToggleState (type == Type::loop, juce::dontSendNotification);
+                shots_.setToggleState (type == Type::oneShot, juce::dontSendNotification);
+                searchFor (text);
+            };
+            addChildComponent (chip);
+        }
 
         // 좁으면 옆으로 밀어서 본다
         chipsView_.setViewedComponent (&chips_, false);
@@ -68,7 +92,7 @@ public:
     /** 받은 소리를 재생 위치에 넣는다. */
     std::function<void (const juce::File&)> onInsert;
     /** 웹 주소 열기 (시험에서 바꾼다). */
-    std::function<void (const juce::String&)> openAddress = [] (const juce::String& a) { juce::URL (a).launchInDefaultBrowser(); };
+    std::function<void (const juce::String&)> openAddress = [] (const juce::String& a) { juce::URL::createWithoutParsing (a).launchInDefaultBrowser(); };
 
     splice::Catalog& catalog() { return *catalog_; }
     /** 다른 서버로 (시험). */
@@ -78,6 +102,8 @@ public:
         catalog_->onUrl = [this] (const juce::String& address)
         {
             loginAddress_ = address;
+            loginSince_ = juce::Time::getMillisecondCounter();
+            reopened_ = false;
             state_ = State::waiting;
             openAddress (address);
             refresh();
@@ -112,9 +138,18 @@ public:
         connect_.setButtonText (state_ == State::waiting ? ui::u8 ("로그인 창 다시 열기") : ui::u8 ("Splice 연결"));
         field_.setVisible (ready);
         chipsView_.setVisible (ready);
-        leave_.setVisible (ready && views_.size() > 1);
+        tempo_.setEnabled (! shots_.getToggleState()); // 원샷에는 템포가 없다
+        leave_.setVisible (ready && ! views_.empty());
         list_.setVisible (ready && ! sounds().empty());
         list_.updateContent();
+        showsStart_ = ready && views_.empty();
+        songHasSeeds_ = showsStart_ && ! songSeeds().fitsWith.isEmpty();
+        if (! showsStart_)
+        {
+            fitsSong_.setVisible (false);
+            for (auto* c : starters_)
+                c->setVisible (false);
+        }
         resized();
         repaint();
     }
@@ -136,10 +171,47 @@ public:
     void searchFrom (const splice::Sound& s, bool fits)
     {
         splice::Query q;
-        (fits ? q.fitsWith : q.similarTo) = s.uuid;
-        View v;
-        v.title = ui::u8 (fits ? "어울리는 소리: " : "비슷한 소리: ") + juce::File::createLegalFileName (s.name).upToLastOccurrenceOf (".", false, false);
-        open (q, v.title);
+        if (fits)
+            q.fitsWith = juce::StringArray (s.uuid);
+        else
+            q.similarTo = s.uuid;
+        open (q, ui::u8 (fits ? "어울리는 소리: " : "비슷한 소리: ") + s.name.upToLastOccurrenceOf (".", false, false));
+    }
+
+    /** 곡에 넣은 Splice 소리들에 어울리는 소리. */
+    void searchForSong()
+    {
+        field_.clear();
+        views_.clear();
+        open (songSeeds(), ui::u8 ("이 곡에 어울리는 소리"));
+    }
+
+    /** 처음 화면으로. */
+    void startOver()
+    {
+        ++runs_; // 아직 안 온 답은 버린다
+        busy_ = false;
+        views_.clear();
+        message_ = {};
+        refresh();
+    }
+
+    /** 받아 둔 소리면 Splice 가 알려 준 템포와 키로, 어울리게 찾은 소리면 옮길 음까지 채운다. */
+    void complete (samples::SampleInfo& s)
+    {
+        const auto folder = folder_();
+        if (s.file.getParentDirectory() != folder)
+            return;
+        if (const auto* e = catalog_->received (folder).entryFor (s.file.getFileName()))
+        {
+            s.bpm = e->bpm;
+            s.isLoop = e->bpm > 0;
+            if (e->key.isNotEmpty())
+                s.key = e->key;
+            for (const auto& found : sounds())
+                if (found.uuid == e->uuid)
+                    s.semitones = found.semitones;
+        }
     }
 
     void more()
@@ -163,7 +235,10 @@ public:
     juce::Button& tempoChip() { return tempo_; }
     juce::Button& keyChip() { return key_; }
     juce::Button& loopChip() { return loops_; }
+    juce::Button& oneShotChip() { return shots_; }
     juce::Button& leaveButton() { return leave_; }
+    juce::Button& songButton() { return fitsSong_; }
+    juce::Button& starter (int i) { return *starters_[i]; }
 
     /** 받기. 처음에는 크레딧을 쓴다고 묻는다. */
     void receive (int row)
@@ -171,7 +246,7 @@ public:
         if (! juce::isPositiveAndBelow (row, (int) sounds().size()))
             return;
         const auto s = sounds()[(size_t) row];
-        if (splice::Catalog::existing (s, folder_()) != juce::File() || settings::flag ("spliceCreditOk"))
+        if (catalog_->existing (s, folder_()) != juce::File() || settings::flag ("spliceCreditOk"))
             return receiveNow (s);
         juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                           .withIconType (juce::MessageBoxIconType::QuestionIcon)
@@ -204,18 +279,15 @@ public:
             g.drawFittedText (text, textArea_, juce::Justification::centredBottom, 5);
             return;
         }
-        if (views_.size() > 1)
+        if (hasTitle())
         {
             g.setColour (theme::text);
             g.drawText (views_.back().title, titleArea_, juce::Justification::centredLeft, true);
         }
-        if (sounds().empty())
+        if (sounds().empty() && ! views_.empty())
         {
             g.setColour (theme::textDim);
-            g.drawFittedText (busy_ ? ui::u8 ("찾는 중…")
-                              : message_.isNotEmpty() ? message_
-                                                      : ui::u8 ("악기나 느낌을 적고 찾아 보세요.\n한국어로 적어도 돼요."),
-                              list_.getBounds().reduced (theme::space::l), juce::Justification::centredTop, 5);
+            g.drawFittedText (busy_ ? ui::u8 ("찾는 중…") : message_, list_.getBounds().reduced (theme::space::l), juce::Justification::centredTop, 5);
         }
     }
 
@@ -232,23 +304,37 @@ public:
         }
         field_.setBounds (r.removeFromTop (theme::size::control).withTrimmedRight (firstRowInset_));
         r.removeFromTop (theme::space::xs);
-        chipsView_.setBounds (r.removeFromTop (theme::size::control));
+        auto chipsRow = r.removeFromTop (theme::size::control);
+        if (leave_.isVisible())
+            leave_.setBounds (chipsRow.removeFromLeft (theme::size::control));
+        chipsView_.setBounds (chipsRow);
         int x = 0;
         for (auto* c : { &tempo_, &key_, &loops_, &shots_ })
         {
-            const auto w = (int) std::ceil (juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label, true), c->getButtonText())) + 48;
-            c->setBounds (x, 0, w, theme::size::control);
-            x += w + theme::space::xs;
+            c->setBounds (x, 0, chipWidth (*c, 48), theme::size::control);
+            x = c->getRight() + theme::space::xs;
         }
         chips_.setSize (juce::jmax (x - theme::space::xs, chipsView_.getWidth()), theme::size::control);
-        if (leave_.isVisible())
-        {
-            auto line = r.removeFromTop (theme::size::control);
-            leave_.setBounds (line.removeFromLeft (theme::size::control));
-            titleArea_ = line.withTrimmedLeft (theme::space::xs);
-        }
+        titleArea_ = hasTitle() ? r.removeFromTop (28).withTrimmedLeft (theme::space::s) : juce::Rectangle<int>();
         r.removeFromTop (theme::space::xs);
         list_.setBounds (r);
+
+        // 처음 화면의 이름들: 칸에 맞게 줄을 바꾸고, 들어가지 않는 줄은 감춘다
+        r.removeFromTop (theme::space::s); // 위의 조건 칩과 갈라 보이게
+        auto at = r.getPosition();
+        const auto put = [&] (ui::Chip& c, bool wanted)
+        {
+            const auto w = juce::jmin (chipWidth (c, 28), r.getWidth());
+            if (wanted && at.x > r.getX() && at.x + w > r.getRight())
+                at = { r.getX(), at.y + theme::size::control };
+            c.setBounds (at.x, at.y, w, theme::size::control);
+            c.setVisible (wanted && c.getBottom() <= r.getBottom());
+            if (wanted)
+                at.x += w + theme::space::xs;
+        };
+        put (fitsSong_, songHasSeeds_);
+        for (auto* c : starters_)
+            put (*c, showsStart_);
     }
 
     // ListBoxModel ------------------------------------------------------------
@@ -273,7 +359,7 @@ public:
             return;
         }
         const auto& s = sounds()[(size_t) row];
-        const auto file = splice::Catalog::existing (s, folder_());
+        const auto file = catalog_->existing (s, folder_());
         const auto here = file != juce::File();
         const auto playing = here && preview_.isPlaying (file);
         if (playing)
@@ -307,7 +393,7 @@ public:
         if (! juce::isPositiveAndBelow (row, (int) sounds().size()))
             return more();
         const auto s = sounds()[(size_t) row];
-        const auto file = splice::Catalog::existing (s, folder_());
+        const auto file = catalog_->existing (s, folder_());
         const auto right = list_.getVisibleRowWidth();
         if (x >= right - buttonWidth)
         {
@@ -382,28 +468,61 @@ private:
     };
     static constexpr int iconWidth = 40, buttonWidth = 48, moreWidth = 40;
 
+    static int chipWidth (const juce::Button& c, int margins)
+    {
+        return (int) std::ceil (juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label, true), c.getButtonText())) + margins;
+    }
+    bool hasTitle() const { return ! views_.empty() && views_.back().title.isNotEmpty(); }
     bool hasMoreRow() const { return ! views_.empty() && views_.back().results.more && ! sounds().empty(); }
 
     void startConnecting()
     {
-        if (state_ == State::waiting && loginAddress_.isNotEmpty())
+        // 창을 닫았을 뿐이면 같은 주소를 한 번 더, 그래도 안 되거나 오래됐으면 등록부터 새로
+        const auto again = state_ == State::waiting;
+        if (again && ! reopened_ && juce::Time::getMillisecondCounter() - loginSince_ < 5 * 60 * 1000)
+        {
+            reopened_ = true;
             return openAddress (loginAddress_);
+        }
         state_ = State::starting;
         refresh();
-        catalog_->connect();
+        catalog_->connect (again);
+    }
+
+    /** 곡에 넣은 Splice 소리 가운데 음이 있는 것 (옮겨 쓰고 있으면 옮긴 만큼도). */
+    splice::Query songSeeds()
+    {
+        splice::Query q;
+        const auto& book = catalog_->received (folder_());
+        for (auto* t : session_.tracks())
+            for (auto* c : t->getClips())
+                if (auto* w = dynamic_cast<te::WaveAudioClip*> (c))
+                    if (const auto* e = book.entryFor (w->getOriginalFile().getFileName()); e != nullptr && e->key.isNotEmpty() && ! q.fitsWith.contains (e->uuid))
+                    {
+                        q.fitsWith.add (e->uuid);
+                        q.fitsPitch.add (juce::roundToInt (w->getPitchChange()));
+                    }
+        return q;
     }
 
     /** 칩을 바꿨을 때: 지금 찾던 것을 새 조건으로. */
     void again()
     {
-        if (! views_.empty())
+        if (views_.empty())
+            refresh();
+        else
             run (views_.back().query, false);
     }
 
     void goBack()
     {
         if (views_.size() < 2)
-            return;
+        {
+            field_.clear();
+            return startOver();
+        }
+        ++runs_; // 아직 안 온 답은 앞의 결과에 섞이지 않게 버린다
+        busy_ = false;
         views_.pop_back();
         message_ = {};
         refresh();
@@ -436,11 +555,11 @@ private:
         busy_ = true;
         message_ = {};
         refresh();
-        catalog_->search (q, [this, append] (splice::Results r)
+        catalog_->search (q, [this, append, number = ++runs_] (splice::Results r)
         {
-            busy_ = false;
-            if (views_.empty())
+            if (number != runs_ || views_.empty())
                 return;
+            busy_ = false;
             auto& view = views_.back();
             if (r.error.isNotEmpty())
                 message_ = r.error;
@@ -495,20 +614,23 @@ private:
     State state_ = State::signedOut;
     juce::String keyName_, message_, loginAddress_;
     std::vector<View> views_; // 맨 뒤가 지금 보는 것
-    bool busy_ = false;
-    int firstRowInset_ = 0;
+    bool busy_ = false, reopened_ = false, showsStart_ = false, songHasSeeds_ = false;
+    juce::uint32 loginSince_ = 0;
+    int firstRowInset_ = 0, runs_ = 0;
     juce::TextButton connect_;
     juce::TextEditor field_;
     juce::Component chips_;
     ui::Chip tempo_ { {} }, key_ { {} }, loops_ { ui::u8 ("루프") }, shots_ { ui::u8 ("원샷") };
     juce::Viewport chipsView_; // 안의 칩보다 먼저 없어진다
-    IconButton leave_ { ui::u8 ("앞의 결과로"), icons::Kind::back };
+    IconButton leave_ { ui::u8 ("앞의 화면으로"), icons::Kind::back };
+    ui::Chip fitsSong_ { ui::u8 ("이 곡에 어울리는 소리") };
+    juce::OwnedArray<ui::Chip> starters_;
     juce::ListBox list_;
     juce::Rectangle<int> textArea_, titleArea_;
     // 받은 소리는 잡아서 트랙에 놓을 수 있다
     sampledrag::ListDragStarter drag_ { list_, [this] (int row)
     {
-        return juce::isPositiveAndBelow (row, (int) sounds().size()) ? splice::Catalog::existing (sounds()[(size_t) row], folder_()) : juce::File();
+        return juce::isPositiveAndBelow (row, (int) sounds().size()) ? catalog_->existing (sounds()[(size_t) row], folder_()) : juce::File();
     } };
     std::unique_ptr<splice::Catalog> catalog_; // 맨 먼저 없어진다: 늦게 온 답이 없는 화면을 찾지 않게
 };

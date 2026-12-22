@@ -38,6 +38,7 @@ struct SampleInfo
     juce::String key;           // "Am", "F#", "C#m" … 모르면 빈 문자열
     double seconds = 0;
     bool isLoop = false;        // 이름에 loop가 있거나 BPM이 있으면
+    int semitones = 0;          // 넣을 때 이만큼 음을 옮긴다 (곡에 어울리게 찾은 소리)
 };
 
 inline bool isAudioFile (const juce::File& f)
@@ -52,6 +53,13 @@ inline bool isMidiFile (const juce::File& f)
 }
 
 inline bool isLibraryFile (const juce::File& f) { return isAudioFile (f) || isMidiFile (f); }
+
+/** 파일 이름으로 쓸 수 있게. JUCE 의 것과 달리 '#' 은 남긴다 (지우면 C# 소리가 C 로 보인다). */
+inline juce::String legalFileName (const juce::String& name)
+{
+    constexpr juce::juce_wchar sharp = 0x266f;
+    return juce::File::createLegalFileName (name.replaceCharacter ('#', sharp)).replaceCharacter (sharp, '#');
+}
 
 /** 이름에서 BPM: "128bpm", "128 BPM", "_128_", "-90-" (60~200 사이 숫자만). */
 inline double bpmFromName (const juce::String& name)

@@ -1209,14 +1209,38 @@ void DeviceScenario::build()
             d->maximizeButton().onClick();
     });
 
-    // 10. Splice 웹 화면: 플러그인 OpenGL 화면을 닫은 뒤 열어도 빈 칸이 아니게 (GPU 그리기를 내려놓는다)
+    // 10. Splice 에서 찾기: 브라우저에서 로그인을 마치면 시스템이 이 주소로 앱을 부른다.
+    //     여기서는 앱이 스스로 그 주소를 열어 본다 (시작한 적 없는 로그인이므로 거절해야 맞다)
     then (800, [this]
     {
         main_.pluginsArea().closeDetail();
         main_.showPanel (MainComponent::Panel::none);
-        log ("VIDEO-MARK splice-open");
         main_.showSide (MainComponent::Side::browser);
+        main_.browser().splicePane().setWebMode (false);
         main_.browser().showSplice();
+    });
+    then (1500, [this]
+    {
+        check (main_.browser().splicePane().search().isShowing() && main_.isRenderingWithGpu() == settings::gpuRendering(), "Splice opens with the search in the app, not a web page");
+        snap ("15-splice-search");
+       #if JUCE_ANDROID
+        juce::URL::createWithoutParsing (juce::String (splice::Catalog::appRedirect) + "?code=test&state=none").launchInDefaultBrowser();
+       #endif
+    });
+    then (3000, [this]
+    {
+       #if JUCE_ANDROID
+        check (main_.snackbar().isVisible() && main_.snackbar().text().contains (juce::String::fromUTF8 ("이 앱에서 시작한 연결이 아니에요")) && main_.overlay() == nullptr,
+               "the address a browser returns to after signing in reaches the app (" + main_.snackbar().text() + ")");
+       #endif
+        snap ("15-splice-return");
+    });
+
+    // 11. Splice 웹 화면: 플러그인 OpenGL 화면을 닫은 뒤 열어도 빈 칸이 아니게 (GPU 그리기를 내려놓는다)
+    then (800, [this]
+    {
+        log ("VIDEO-MARK splice-open");
+        main_.browser().splicePane().setWebMode (true);
     });
     then (5000, [this]
     {
@@ -1229,6 +1253,7 @@ void DeviceScenario::build()
        #endif
         snap ("15-splice");
         log ("VIDEO-MARK splice-end");
+        main_.browser().splicePane().setWebMode (false);
         main_.showSide (MainComponent::Side::none);
     });
     then (1500, [this]

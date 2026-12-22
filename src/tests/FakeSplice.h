@@ -33,6 +33,8 @@ public:
     std::atomic<int> registrations { 0 }, refreshes { 0 }, initialises { 0 }, calls { 0 }, downloads { 0 }, badRequests { 0 };
     /** 지금 토큰을 못 쓰게 한다 (시간이 지난 것처럼). */
     void expireToken() { const juce::ScopedLock sl (lock_); access_ = "expired-" + juce::Uuid().toString(); }
+    /** 등록한 앱들을 잊는다. */
+    void forgetClients() { const juce::ScopedLock sl (lock_); clients_.clear(); }
     /** 서버가 이어 둔 것을 잊는다 (다시 켜진 것처럼). */
     void forgetSessions() { const juce::ScopedLock sl (lock_); session_ = {}; }
     juce::String lastTool() const { const juce::ScopedLock sl (lock_); return tool_; }
@@ -201,6 +203,8 @@ private:
     {
         const auto grant = query (r.body, "grant_type");
         auto fine = clients_.contains (query (r.body, "client_id"));
+        if (! fine)
+            return send (s, 401, "application/json", "{\"error\":\"invalid_client\"}");
         if (grant == "authorization_code")
         {
             const auto verifier = query (r.body, "code_verifier");
@@ -256,8 +260,15 @@ private:
             text = arguments_["query"].toString() == "nothing" ? juce::String ("## Search results for: \"nothing\"\nShowing 0 of 0 total results\n") : page (juce::jmax (1, (int) arguments_["page"]));
         else if (tool_ == "find_compatible_sounds" || tool_ == "find_similar_sounds")
         {
-            failed = arguments_["seed_asset_uuids"][0].toString().endsWith ("02");
-            text = failed ? juce::String ("drums and percussion have no key, so sounds can't be fitted to them harmonically") : compatible();
+            text = compatible();
+            if (auto* seeds = arguments_["seed_asset_uuids"].getArray())
+                for (const auto& seed : *seeds)
+                    if (const auto drums = seed.toString().endsWith ("02"); drums || seed.toString().endsWith ("99"))
+                    {
+                        failed = true;
+                        text = drums ? "drums and percussion have no key, so sounds can't be fitted to them harmonically"
+                                     : "a chosen sound has no compatibility data yet, so sounds that fit it can't be found; try another sound";
+                    }
         }
         else if (tool_ == "download_asset")
         {

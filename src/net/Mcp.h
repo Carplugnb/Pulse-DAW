@@ -47,10 +47,12 @@ public:
     /** resource: MCP 서버 주소, store: 토큰을 둘 파일 (앱만 읽는 폴더). */
     Account (juce::String resource, juce::File store, Canceller* = nullptr);
 
-    bool isConnected() const;
+    /** 기다리지 않는다 (화면이 물어도 된다). */
+    bool isConnected() const { return connected_; }
 
-    /** 연결 시작: 브라우저로 열 주소. redirects 는 우리에게 돌아올 주소들(앞의 것부터 써 본다). 실패하면 빈 글과 error. */
-    juce::String begin (const juce::StringArray& redirects, juce::String& error);
+    /** 연결 시작: 브라우저로 열 주소. redirects 는 우리에게 돌아올 주소들(앞의 것부터 써 본다). 실패하면 빈 글과 error.
+        fresh: 앱 등록부터 새로 (서버가 앞의 등록을 잊었을 때). */
+    juce::String begin (const juce::StringArray& redirects, juce::String& error, bool fresh = false);
     /** begin 이 고른, 돌아올 주소. */
     juce::String redirect() const;
     /** 돌아온 주소(code·state 가 붙어 있다)로 마무리. */
@@ -64,6 +66,7 @@ private:
     bool discover (juce::String& error);
     bool registerClient (const juce::StringArray& redirects, juce::String& error);
     bool takeTokens (const juce::var& json);
+    void forgetClientIfUnknown (const Response&);
     void save() const;
 
     const juce::String resource_;
@@ -73,7 +76,10 @@ private:
     juce::String authorizeUrl_, tokenUrl_, registerUrl_, scope_;
     juce::String clientId_, clientSecret_, redirect_, access_, refresh_;
     juce::int64 expiresAt_ = 0;
-    juce::String verifier_, state_; // 연결하는 동안만
+    std::atomic<bool> connected_ { false };
+    // 연결하는 동안만. 브라우저에 가 있는 사이 안드로이드가 앱을 끄기도 해서 파일에도 잠깐 둔다
+    juce::String verifier_, state_;
+    juce::int64 startedAt_ = 0;
 };
 
 /** 데스크톱에서 브라우저가 돌아올 곳: 이 컴퓨터 안에서만 열리는 작은 문. */
@@ -108,6 +114,8 @@ public:
         bool ok() const { return error.isEmpty(); }
     };
     Result call (const juce::String& tool, const juce::var& arguments);
+    /** 계정이 바뀌었다: 다음에 부를 때 처음부터 인사한다. */
+    void reset() { ready_ = false; session_ = {}; }
 
 private:
     juce::var rpc (const juce::String& method, const juce::var& params, bool expectAnswer, Result&);

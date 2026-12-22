@@ -30,11 +30,36 @@ void uiTestSpliceSearch (Session& session, MainComponent& main, test::Checker& c
     check (until ([&] { return opened.size() == 1; }) && opened[0].startsWith (server.base()), "connecting opens the sign-in page in the browser");
     snapshot ("44b-splice-waiting");
     systeminfo::pretendShared (server.approve (opened[0])); // 브라우저가 앱을 다시 부른 것처럼
-    check (until ([&] { return s.isConnected(); }) && ! s.connectButton().isVisible() && s.tempoChip().isVisible() && main.overlay() == nullptr,
+    check (until ([&] { return s.isConnected() && ! s.connectButton().isVisible(); }) && s.tempoChip().isVisible() && main.overlay() == nullptr,
            "coming back from the browser shows the search, not the plug-in import");
 
     session.setBpm (128.0);
     s.refresh();
+    main.resized();
+    pump (50);
+    const auto starterCalled = [&s] (const char* name) -> juce::Button&
+    {
+        int i = 0;
+        while (s.starter (i).getButtonText() != juce::String::fromUTF8 (name))
+            ++i;
+        return s.starter (i);
+    };
+    check (starterCalled ("드럼 루프").isVisible() && starterCalled ("효과음").isVisible() && ! s.songButton().isVisible() && ! s.leaveButton().isVisible(),
+           "the search starts with instruments to tap, nothing needs to be typed");
+    snapshot ("44f-splice-start");
+    starterCalled ("코드").triggerClick();
+    check (until ([&] { return ! s.isBusy() && s.sounds().size() == 3; }) && server.lastArguments()["query"] == juce::var ("chords") && server.lastArguments()["type"] == juce::var ("loop")
+               && (int) server.lastArguments()["bpm_min"] == 122 && s.loopChip().getToggleState() && ! starterCalled ("코드").isVisible(),
+           "one tap finds loops near the song's tempo");
+    s.leaveButton().triggerClick();
+    check (until ([&] { return starterCalled ("킥").isVisible(); }) && s.sounds().empty(), "back leads to the instruments again");
+    starterCalled ("킥").triggerClick();
+    check (until ([&] { return ! s.isBusy() && server.lastArguments()["query"] == juce::var ("kicks"); }) && ! server.lastArguments().hasProperty ("bpm_min") && ! s.tempoChip().isEnabled(),
+           "a kick is a one-shot, so the tempo does not matter");
+    s.leaveButton().triggerClick();
+    s.oneShotChip().triggerClick(); // 끈다
+    until ([&] { return s.tempoChip().isEnabled(); });
+
     s.searchFor (juce::String::fromUTF8 ("따뜻한 코드"));
     check (until ([&] { return ! s.isBusy() && s.sounds().size() == 3; }) && s.list().isVisible() && s.list().getListBoxModel()->getNumRows() == 4,
            "a search lists the sounds and offers more (" + s.message() + ")");
@@ -58,11 +83,15 @@ void uiTestSpliceSearch (Session& session, MainComponent& main, test::Checker& c
         check (itemOn (0) && ! itemOn (1), "sounds that fit can be looked for from a melody, not from a drum");
     }
     s.searchFrom (s.sounds()[0], true);
+    s.leaveButton().triggerClick();
+    pump (250);
+    check (! s.isBusy() && s.sounds().size() == 3 && s.sounds()[0].name.contains ("keys_warm"), "leaving before the answer came does not mix it into the first results");
+    s.searchFrom (s.sounds()[0], true);
     check (until ([&] { return ! s.isBusy() && s.sounds().size() == 3 && s.sounds()[1].semitones == -3; }) && s.leaveButton().isVisible(), "sounds that fit open on top of the search");
     pump (50);
     snapshot ("44d-splice-fits");
     s.leaveButton().triggerClick();
-    check (until ([&] { return s.sounds().size() == 3 && s.sounds()[0].name.contains ("keys_warm"); }) && ! s.leaveButton().isVisible(), "and back leads to the first results");
+    check (until ([&] { return s.sounds().size() == 3 && s.sounds()[0].name.contains ("keys_warm"); }), "and back leads to the first results");
 
     const auto right = s.list().getVisibleRowWidth() - 10;
     s.tapped (0, 60);
@@ -76,8 +105,31 @@ void uiTestSpliceSearch (Session& session, MainComponent& main, test::Checker& c
     pump (50);
     check (session.tracks().size() == before + 1 && server.downloads == 1, "after that the same place puts it on a track");
     s.tapped (0, 60);
-    check (opened.size() == 2 && main.browser().sampleBrowser().preview().isPlaying (splice::Catalog::existing (s.sounds()[0], pane.folder())), "and it plays here");
+    check (opened.size() == 2 && main.browser().sampleBrowser().preview().isPlaying (s.catalog().existing (s.sounds()[0], pane.folder())), "and it plays here");
     main.browser().sampleBrowser().preview().stop();
+
+    // 곡에 넣은 소리에 어울리는 소리: 넣으면 음까지 맞는다
+    s.leaveButton().triggerClick();
+    pump (50);
+    check (s.songButton().isVisible(), "with a Splice sound in the song, sounds that fit the song can be looked for");
+    snapshot ("44g-splice-start-song");
+    s.songButton().triggerClick();
+    check (until ([&] { return ! s.isBusy() && s.sounds().size() == 3 && s.sounds()[1].semitones == -3; }) && server.lastTool() == "find_compatible_sounds"
+               && server.lastArguments()["seed_asset_uuids"][0].toString().endsWith ("01"),
+           "they are looked for from what is in the song");
+    s.tapped (1, right);
+    until ([&] { return pane.numReceived() == 2; });
+    session.select (nullptr, nullptr);
+    s.tapped (1, right);
+    pump (50);
+    {
+        auto* t = session.tracks().getLast();
+        auto* clip = t != nullptr && t->getClips().size() > 0 ? dynamic_cast<te::WaveAudioClip*> (t->getClips().getFirst()) : nullptr;
+        check (clip != nullptr && juce::approximatelyEqual (clip->getPitchChange(), -3.0f) && clip->getAutoTempo(),
+               "putting one in moves it to the song's key and tempo (" + juce::String (clip != nullptr ? clip->getPitchChange() : 0.0f) + ")");
+        session.undo();
+        check (session.tracks().size() <= before + 2 && (session.tracks().getLast()->getClips().isEmpty() || session.tracks().size() == before + 1), "and one undo takes it out again");
+    }
     while (session.tracks().size() > before)
         session.deleteTrack (*session.tracks().getLast());
     main.snackbar().setVisible (false);
@@ -102,6 +154,10 @@ void uiTestSpliceSearch (Session& session, MainComponent& main, test::Checker& c
     check (s.loopChip().getWidth() >= 60 && s.loopChip().getWidth() == s.loopChip().getParentComponent()->getLocalArea (&s.loopChip(), s.loopChip().getLocalBounds()).getWidth(),
            "the condition chips keep their size and scroll sideways");
     snapshot ("44e-splice-phone");
+    s.leaveButton().triggerClick();
+    pump (80);
+    check (starterCalled ("드럼 루프").isVisible() && ! starterCalled ("효과음").isVisible(), "on a phone the instruments that fit are shown");
+    snapshot ("44h-splice-phone-start");
     main.setSize (1280, 800);
     pump (80);
 

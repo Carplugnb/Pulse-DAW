@@ -1,5 +1,6 @@
 #pragma once
 #include "Mcp.h"
+#include <map>
 #include <vector>
 
 /** Splice 의 공식 연결(https://mcp.splice.com/mcp)로 소리를 찾고 받는다.
@@ -27,7 +28,8 @@ struct Query
     juce::String key;             // "C" … "B" (올림표), 비면 상관없음
     bool minor = false;
     Type type = Type::any;
-    juce::String fitsWith;        // 이 소리에 어울리는 것
+    juce::StringArray fitsWith;   // 이 소리들에 어울리는 것 (16개까지)
+    juce::Array<int> fitsPitch;   // 그 소리들을 곡에서 옮겨 쓰고 있는 만큼 (반음, 같은 차례)
     juce::String similarTo;       // 이 소리와 비슷한 것
     int page = 1;
 };
@@ -41,6 +43,33 @@ struct Results
     bool signInAgain = false;
 };
 
+/** 받은 소리의 장부 (소리 폴더 안의 .splice.json): 이 파일이 Splice 의 어느 소리인지, 템포와 키가 무엇인지.
+    이름이 똑같은 다른 소리들이 있어서 이름만으로는 이미 받은 것인지 알 수 없다. 메시지 스레드에서만 쓴다. */
+class Received
+{
+public:
+    struct Entry
+    {
+        juce::String uuid, file, key;
+        double bpm = 0;           // 루프가 아니면 0
+    };
+    explicit Received (juce::File folder);
+    const juce::File& folder() const { return folder_; }
+    /** 이미 받은 파일 (없으면 빈 File). 장부에 없는 파일은 이름이 같으면 그 소리로 본다 (웹 화면이나 Splice 앱에서 받은 것). */
+    juce::File find (const Sound&) const;
+    /** 새로 받은 파일이 들어갈 자리: 이름이 같은 다른 소리가 있으면 비켜선다. */
+    juce::File place (const Sound&) const;
+    void add (const Sound&, const juce::File&);
+    /** 이 이름의 파일에 대해 적어 둔 것. 없으면 nullptr. */
+    const Entry* entryFor (const juce::String& fileName) const;
+
+private:
+    juce::File folder_;
+    std::vector<Entry> entries_;
+};
+
+/** 한국어 악기 이름을 서버가 아는 이름표로 ("코드" 만 적으면 엉뚱한 보컬이 나온다). 모르는 말은 그대로 둔다. */
+juce::String searchWords (const juce::String&);
 /** 서버가 준 글을 소리 목록으로. */
 Results parseResults (const juce::String& text);
 /** "a minor" → "Am", "c#" → "C#" */
@@ -60,8 +89,8 @@ public:
     ~Catalog();
 
     bool isConnected() const;
-    /** 연결 시작. onUrl 로 브라우저에 열 주소가 온다 (앱이 연다). 다 되면 onChanged. */
-    void connect();
+    /** 연결 시작. onUrl 로 브라우저에 열 주소가 온다 (앱이 연다). 다 되면 onChanged. fresh: 앱 등록부터 새로. */
+    void connect (bool fresh = false);
     /** 브라우저가 돌려보낸 주소. 우리 것이면 true. */
     bool handleRedirect (const juce::String& address);
     void disconnect();
@@ -70,8 +99,10 @@ public:
     void search (const Query&, std::function<void (Results)>);
     /** 크레딧을 쓸 수 있다: 부르기 전에 사용자가 누른 것이어야 한다. 이미 받은 파일이 있으면 그것을 돌려준다. */
     void download (const Sound&, const juce::File& folder, std::function<void (juce::File, juce::String error)>);
+    /** 이 폴더의 장부. */
+    Received& received (const juce::File& folder);
     /** 이미 받은 파일 (없으면 빈 File). */
-    static juce::File existing (const Sound&, const juce::File& folder);
+    juce::File existing (const Sound& s, const juce::File& folder) { return received (folder).find (s); }
     bool isDownloading (const juce::String& uuid) const { return downloading_.contains (uuid); }
 
     std::function<void (const juce::String& address)> onUrl;
@@ -88,6 +119,7 @@ private:
     std::unique_ptr<net::LoopbackListener> listener_;
     juce::ThreadPool pool_ { juce::ThreadPoolOptions().withThreadName ("Splice").withNumberOfThreads (1) };
     juce::StringArray downloading_;
+    Received received_ { juce::File() };
     int searches_ = 0;
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>> (true);
 };

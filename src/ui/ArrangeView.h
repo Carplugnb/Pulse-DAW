@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "../engine/SampleLibrary.h"
 #include "../engine/Session.h"
 #include "../input/Actions.h"
 #include "../input/PointerInput.h"
@@ -259,6 +260,8 @@ public:
     DropTarget dropTarget() const { return drop_; }
     /** 브라우저의 악기·이펙트 줄을 트랙에 놓았을 때 (trackIndex -1 = 빈 곳: 새 트랙). MainComponent가 브라우저에 넘긴다. */
     std::function<void (const juce::var& description, int trackIndex)> onRowDropped;
+    /** 놓은 샘플의 템포와 옮길 음 (브라우저가 이름보다 잘 알고 있을 때 바꿔 넣는다). */
+    std::function<samples::SampleInfo (const juce::File&)> describeSample = [] (const juce::File& f) { return samples::describe (f, f.getParentDirectory()); };
     /** 이 화면 안 한 점에 놓으면 어디로 가는지 (Splice 웹에서 끌어올 때처럼 JUCE 끌기가 아닌 경우). */
     DropTarget dropTargetAt (juce::Point<float> local, const juce::String& name) const;
     /** 놓일 곳 미리 보기 (track == -2면 지운다). */

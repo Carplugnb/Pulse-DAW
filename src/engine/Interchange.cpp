@@ -1,6 +1,7 @@
 // 파일 주고받기: MIDI 파일 가져오기·내보내기, 오디오 파일 가져오기 (오디오 트랙)
 #include "Session.h"
 #include "PerfLog.h"
+#include "SampleLibrary.h"
 
 namespace pd
 {
@@ -520,7 +521,7 @@ bool Session::isAudioTrack (te::AudioTrack& track) const
     return track.state.getProperty ("pocketdawAudio", false);
 }
 
-te::WaveAudioClip* Session::addSample (const juce::File& sample, double atBeat, double sampleBpm, bool matchTempo, te::AudioTrack* into)
+te::WaveAudioClip* Session::addSample (const juce::File& sample, double atBeat, double sampleBpm, bool matchTempo, te::AudioTrack* into, int semitones)
 {
     if (into == nullptr)
         if (auto* t = selectedTrack(); t != nullptr && isAudioTrack (*t))
@@ -539,6 +540,8 @@ te::WaveAudioClip* Session::addSample (const juce::File& sample, double atBeat, 
         clip = importAudio (in, sample.getFileName(), atBeat, into);
         if (clip == nullptr)
             return;
+        if (semitones != 0)
+            setClipPitch (*clip, (float) semitones);
 
         const auto info = clip->getAudioFile().getInfo();
         if (info.sampleRate <= 0 || info.lengthInSamples <= 0)
@@ -574,7 +577,7 @@ te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::Stri
     auto folder = audioFolder();
     folder.createDirectory();
 
-    const auto base = juce::File::createLegalFileName (fileName.isNotEmpty() ? fileName : juce::String ("audio.wav"));
+    const auto base = samples::legalFileName (fileName.isNotEmpty() ? fileName : juce::String ("audio.wav"));
     auto target = folder.getNonexistentChildFile (juce::File (base).getFileNameWithoutExtension(), juce::File (base).getFileExtension().toLowerCase(), false);
 
     // 일단 그대로 복사

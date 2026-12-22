@@ -222,12 +222,10 @@ MainComponent::MainComponent (Session& s)
                     safe->arrange().trackAdded();
                 return;
             }
-            const auto info = samples::describe (f, f.getParentDirectory());
-            auto* clip = safe->session_.addSample (f, safe->session_.positionBeats(), info.bpm, true);
-            if (clip == nullptr)
-                safe->notify (safe->session_.lastImportError());
+            safe->browser_.splicePane().insertFile (f);
         });
     };
+    arrange().describeSample = [this] (const juce::File& f) { return browser_.splicePane().describe (f); };
     browser_.onPcBridge = [this] { showPcBridge(); };
     browser_.onWideChanged = [this] { resized(); };
     // 프리셋 탭: 열린 플러그인 화면이 있으면 그 플러그인, 없으면 고른 트랙의 악기
@@ -1593,12 +1591,12 @@ void MainComponent::placeSpliceSample (const juce::File& f, const PendingDrop& d
         }
         return;
     }
-    const auto info = samples::describe (f, f.getParentDirectory());
+    const auto info = browser_.splicePane().describe (f);
     const auto tracks = session_.visibleTracks(); // 트랙 화면의 줄 번호
     auto* into = juce::isPositiveAndBelow (drop.track, tracks.size()) ? tracks[drop.track] : nullptr;
     if (into == nullptr)
         session_.select (nullptr, nullptr); // 새 오디오 트랙으로
-    if (session_.addSample (f, drop.beat, info.bpm, true, into) != nullptr)
+    if (session_.addSample (f, drop.beat, info.bpm, true, into, info.semitones) != nullptr)
     {
         haptics::click();
         if (into == nullptr)

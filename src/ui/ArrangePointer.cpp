@@ -988,13 +988,13 @@ void ArrangeView::itemDropped (const SourceDetails& d)
         }
         return;
     }
-    const auto info = samples::describe (file, file.getParentDirectory());
+    const auto info = describeSample (file);
     const auto tracks = rows();
     auto* into = t.track >= 0 ? tracks[t.track] : nullptr;
     // 새 트랙으로 갈 때는 고른 트랙에 들어가지 않게 고른 것을 비운다
     if (into == nullptr)
         session_.select (nullptr, nullptr);
-    if (session_.addSample (file, t.beat, info.bpm, true, into) != nullptr)
+    if (session_.addSample (file, t.beat, info.bpm, true, into, info.semitones) != nullptr)
     {
         haptics::click();
         if (into == nullptr)

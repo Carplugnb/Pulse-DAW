@@ -39,6 +39,11 @@ inline void selfTestSplice (Checker& check)
         check (findDownloadUrl ("Get it: [here](https://files.example.com/a.wav?sig=1%2F2&x=3), page https://splice.com/sounds/sample/a", {}) == "https://files.example.com/a.wav?sig=1%2F2&x=3"
                    && findDownloadUrl ("See https://splice.com/plans.", {}).isEmpty(),
                "the file's address is told apart from the page about it");
+        check (findDownloadUrl ("{\"page\":\"https://splice.com/x\",\"asset\":{\"download_url\":\"https://files.example.com/a.wav?A=1\\u0026B=%2F\"}}", {}) == "https://files.example.com/a.wav?A=1&B=%2F",
+               "also when the answer is JSON");
+        const auto ko = [] (const char* t) { return juce::String::fromUTF8 (t); };
+        check (searchWords (ko ("따뜻한 로즈 코드")) == ko ("따뜻한 rhodes chords") && searchWords ("dark reese 808") == "dark reese 808" && searchWords (ko ("코드")) == "chords",
+               "Korean instrument names become the words the service knows, the rest stays");
         check (net::findAnswer ("event: message\ndata: {\"id\":4,\"result\":1}\n\nevent: message\ndata: {\"id\":5,\r\ndata: \"result\":{\"a\":7}}\n\n", 5)["result"]["a"] == juce::var (7)
                    && net::findAnswer ("data: {\"id\":5,\"resu", 5).isVoid(),
                "an answer split over lines is put together, half an answer is not taken");
@@ -65,6 +70,17 @@ inline void selfTestSplice (Checker& check)
                "signing in again works without registering the app twice (" + error + ")");
         check (net::Account (server.mcp(), accountFile).isConnected() && ! net::Account ("https://other.example/mcp", accountFile).isConnected(),
                "the sign-in is kept for next time, for that service only");
+        const auto pending = server.approve (account.begin ({ "com.pocketdaw.app:/splice" }, error));
+        net::Account reopened (server.mcp(), accountFile);
+        check (reopened.finish (pending, error) && reopened.isConnected() && ! net::Account (server.mcp(), accountFile).finish (pending, error),
+               "a sign-in is finished even if the app was closed while the browser was open (" + error + ")");
+        account.begin ({ "com.pocketdaw.app:/splice" }, error, true);
+        check (server.registrations == 2 && account.finish (server.approve (account.begin ({ "com.pocketdaw.app:/splice" }, error)), error) && server.registrations == 2,
+               "a fresh start registers the app again, once");
+        server.forgetClients();
+        check (account.token (true).isEmpty() && ! account.isConnected() && account.finish (server.approve (account.begin ({ "com.pocketdaw.app:/splice" }, error)), error)
+                   && server.registrations == 3,
+               "if the service forgot the app, the next sign-in registers it again (" + error + ")");
         check (! account.finish ("com.pocketdaw.app:/splice?error=access_denied&state=" + FakeSplice::query (account.begin ({ "com.pocketdaw.app:/splice" }, error), "state"), error)
                    && error == juce::String::fromUTF8 ("연결을 취소했어요"),
                "cancelling in the browser says so");
@@ -138,7 +154,7 @@ inline void selfTestSplice (Checker& check)
         catalog.search (q, take);
         pumpUntil ([&] { return answers == 1; });
         auto a = server.lastArguments();
-        check (got.sounds.size() == 3 && server.lastTool() == "describe_a_sound" && a["query"].toString() == q.text && (int) a["bpm_min"] == 122 && (int) a["bpm_max"] == 134
+        check (got.sounds.size() == 3 && server.lastTool() == "describe_a_sound" && a["query"].toString() == juce::String::fromUTF8 ("따뜻한 chords") && (int) a["bpm_min"] == 122 && (int) a["bpm_max"] == 134
                    && a["key"] == juce::var ("A") && a["scale"] == juce::var ("minor") && a["type"] == juce::var ("loop") && ! a.hasProperty ("page"),
                "a search carries the song's tempo and key");
         q.page = 2;
@@ -150,15 +166,33 @@ inline void selfTestSplice (Checker& check)
         pumpUntil ([&] { return answers == 3; });
         pumpMessages (100);
         check (answers == 3 && server.lastArguments()["query"] == juce::var ("two") && ! server.lastArguments().hasProperty ("bpm_min"), "only the last of two quick searches answers");
+        const auto search = [&] (const Query& what)
+        {
+            const auto before = answers;
+            catalog.search (what, take);
+            pumpUntil ([&] { return answers > before; });
+        };
+        q.type = Query::Type::oneShot;
+        search (q);
+        check (! server.lastArguments().hasProperty ("bpm_min") && server.lastArguments()["type"] == juce::var ("oneshot"), "one-shots are looked for without a tempo, they have none");
+        const auto uuid = [] (int n) { return "00000000-0000-0000-0000-0000000000" + juce::String (n).paddedLeft ('0', 2); };
         Query fits;
-        fits.fitsWith = "00000000-0000-0000-0000-000000000001";
-        catalog.search (fits, take);
-        pumpUntil ([&] { return answers == 4; });
-        check (server.lastTool() == "find_compatible_sounds" && server.lastArguments()["seed_asset_uuids"][0].toString() == fits.fitsWith && got.sounds[1].semitones == -3,
+        fits.fitsWith = { uuid (1) };
+        search (fits);
+        check (server.lastTool() == "find_compatible_sounds" && server.lastArguments()["seed_asset_uuids"][0].toString() == uuid (1) && got.sounds[1].semitones == -3
+                   && ! server.lastArguments().hasProperty ("seed_pitch_offsets"),
                "sounds that fit a sound are found");
-        fits.fitsWith = "00000000-0000-0000-0000-000000000002";
-        catalog.search (fits, take);
-        pumpUntil ([&] { return answers == 5; });
+        fits.fitsWith = { uuid (99), uuid (5) };
+        fits.fitsPitch = { 0, 2 };
+        search (fits);
+        check (got.error.isEmpty() && got.sounds.size() == 3 && server.lastArguments()["seed_asset_uuids"].size() == 1 && server.lastArguments()["seed_asset_uuids"][0].toString() == uuid (5)
+                   && (int) server.lastArguments()["seed_pitch_offsets"][0] == 2,
+               "one sound the service knows nothing about does not spoil the others");
+        fits.fitsWith = { uuid (99) };
+        search (fits);
+        check (got.sounds.empty() && got.error.contains (juce::String::fromUTF8 ("어울림 정보가 아직 없어요")), "and alone it is explained");
+        fits.fitsWith = { uuid (2) };
+        search (fits);
         check (got.sounds.empty() && got.error.contains (juce::String::fromUTF8 ("드럼에는 음이 없어서")), "a refusal is explained in our words");
 
         const auto sounds = parseResults (FakeSplice::page (1)).sounds;
@@ -179,8 +213,35 @@ inline void selfTestSplice (Checker& check)
         check (done == 2 && file.existsAsFile() && server.downloads == 1, "a sound we already have is not asked for again");
         catalog.download (sounds[2], into, keep);
         pumpUntil ([&] { return done == 3; });
-        check (error == juce::String::fromUTF8 ("Splice 크레딧이 모자라요") && file == juce::File() && into.getNumberOfChildFiles (juce::File::findFiles) == 1,
+        check (error == juce::String::fromUTF8 ("Splice 크레딧이 모자라요") && file == juce::File() && into.getNumberOfChildFiles (juce::File::findFiles, "*.wav;*.part") == 1,
                "without credits it says so and leaves no broken file");
+
+        // 이름이 똑같은 다른 소리 (진짜 팩에 있다)
+        const auto get = [&] (const Sound& s)
+        {
+            const auto before = done;
+            catalog.download (s, into, keep);
+            pumpUntil ([&] { return done > before; });
+            return file;
+        };
+        auto twin = sounds[0];
+        twin.uuid = uuid (31);
+        check (catalog.existing (twin, into) == juce::File() && catalog.existing (sounds[0], into).existsAsFile(), "another sound with the same name does not count as received");
+        const auto first = catalog.existing (sounds[0], into), second = get (twin);
+        check (second != first && second.existsAsFile() && first.existsAsFile() && catalog.existing (twin, into) == second && catalog.existing (sounds[0], into) == first
+                   && Received (into).find (twin) == second && samples::describe (second, into).key == "Am",
+               "both are kept apart, also next time (" + second.getFileName() + ")");
+        auto sharp = sounds[2];
+        sharp.uuid = uuid (33);
+        const auto named = get (sharp);
+        check (named.getFileName() == "PULSE_126_lead_C#.wav" && Received (into).entryFor (named.getFileName()) != nullptr && Received (into).entryFor (named.getFileName())->key == "C#",
+               "a sharp in the name stays (" + named.getFileName() + ")");
+        auto kick = sounds[1];
+        kick.uuid = uuid (34);
+        kick.name = "PULSE_kick_90.wav";
+        const auto kickName = get (kick).getFileName();
+        const Received book (into);
+        check (book.entryFor (kickName) != nullptr && book.entryFor (kickName)->bpm == 0.0, "a number in a one-shot's name is not taken for its tempo");
 
         catalog.disconnect();
         pumpUntil ([&] { return ! catalog.isConnected(); });
@@ -195,6 +256,9 @@ inline void selfTestSplice (Checker& check)
             Catalog catalog (folder.getChildFile ("silent.account"), "http://127.0.0.1:48300/mcp");
             catalog.connect();
             juce::Thread::sleep (200);
+            const auto asked = juce::Time::getMillisecondCounter();
+            const auto connected = catalog.isConnected();
+            check (! connected && juce::Time::getMillisecondCounter() - asked < 50, "the screen never waits for the network to know whether we are connected");
         }
         const auto took = (int) (juce::Time::getMillisecondCounter() - start);
         check (took < 3000, "closing the app does not wait for an answer (" + juce::String (took) + " ms)");

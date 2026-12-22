@@ -43,7 +43,7 @@ Response request (const juce::String& method, const juce::String& address, const
                   Canceller* canceller, const std::function<bool (const juce::String&)>& enough)
 {
     Response r;
-    auto url = juce::URL (address);
+    auto url = juce::URL::createWithoutParsing (address); // 서명이 붙은 주소를 한 글자도 바꾸지 않게
     const auto post = method == "POST";
     if (post)
         url = url.withPOSTData (body);
@@ -71,12 +71,13 @@ Response request (const juce::String& method, const juce::String& address, const
 
 std::pair<int, juce::int64> download (const juce::String& address, const juce::File& to, Canceller* canceller)
 {
-    juce::WebInputStream in (juce::URL (address), false);
+    juce::WebInputStream in (juce::URL::createWithoutParsing (address), false);
     in.withConnectionTimeout (20000).withNumRedirectsToFollow (5);
     const Watched watched (canceller, in);
     if (! in.connect (nullptr))
         return { 0, 0 };
     const auto status = in.getStatusCode();
+    to.deleteFile(); // 있던 파일 뒤에 이어 쓰지 않게
     juce::FileOutputStream out (to);
     if (status >= 400 || ! out.openedOk())
         return { status, 0 };
@@ -144,6 +145,8 @@ static bool isSecure (const juce::String& address)
     return address.startsWith ("https://") || address.startsWith ("http://127.0.0.1:"); // 뒤의 것은 이 기기 안 (시험)
 }
 
+static constexpr juce::int64 signInLife = 10 * 60 * 1000; // 로그인 창을 열고 이만큼 안에 돌아와야 한다
+
 //==============================================================================
 Account::Account (juce::String resource, juce::File store, Canceller* c) : resource_ (std::move (resource)), store_ (std::move (store)), canceller_ (c)
 {
@@ -160,6 +163,13 @@ Account::Account (juce::String resource, juce::File store, Canceller* c) : resou
     access_ = v["access"].toString();
     refresh_ = v["refresh"].toString();
     expiresAt_ = (juce::int64) v["expires"];
+    connected_ = access_.isNotEmpty();
+    startedAt_ = (juce::int64) v["startedAt"];
+    if (juce::isPositiveAndBelow (juce::Time::currentTimeMillis() - startedAt_, signInLife))
+    {
+        verifier_ = v["verifier"].toString();
+        state_ = v["state"].toString();
+    }
 }
 
 void Account::save() const
@@ -177,14 +187,14 @@ void Account::save() const
     o->setProperty ("access", access_);
     o->setProperty ("refresh", refresh_);
     o->setProperty ("expires", expiresAt_);
+    if (state_.isNotEmpty())
+    {
+        o->setProperty ("state", state_);
+        o->setProperty ("verifier", verifier_);
+        o->setProperty ("startedAt", startedAt_);
+    }
     store_.getParentDirectory().createDirectory();
     store_.replaceWithText (juce::JSON::toString (v));
-}
-
-bool Account::isConnected() const
-{
-    const juce::ScopedLock sl (lock_);
-    return access_.isNotEmpty();
 }
 
 juce::String Account::redirect() const
@@ -198,6 +208,7 @@ void Account::forget()
     const juce::ScopedLock sl (lock_);
     access_ = refresh_ = verifier_ = state_ = {};
     expiresAt_ = 0;
+    connected_ = false;
     save(); // 등록한 앱 번호는 남긴다: 다시 연결할 때 새로 등록하지 않게
 }
 
@@ -273,10 +284,12 @@ bool Account::registerClient (const juce::StringArray& redirects, juce::String& 
     return false;
 }
 
-juce::String Account::begin (const juce::StringArray& redirects, juce::String& error)
+juce::String Account::begin (const juce::StringArray& redirects, juce::String& error, bool fresh)
 {
     const juce::ScopedLock sl (lock_);
     error = {};
+    if (fresh)
+        clientId_ = clientSecret_ = {};
     if (redirects.isEmpty() || ! discover (error))
         return {};
     if (clientId_.isEmpty() || ! redirects.contains (redirect_))
@@ -284,6 +297,7 @@ juce::String Account::begin (const juce::StringArray& redirects, juce::String& e
             return {};
     verifier_ = secret();
     state_ = secret();
+    startedAt_ = juce::Time::currentTimeMillis();
     save();
     const auto hash = juce::SHA256 (verifier_.toRawUTF8(), verifier_.getNumBytesAsUTF8()).getRawData();
     return authorizeUrl_ + (authorizeUrl_.containsChar ('?') ? "&" : "?")
@@ -302,6 +316,7 @@ bool Account::takeTokens (const juce::var& json)
         refresh_ = refresh;
     const auto seconds = (juce::int64) json["expires_in"];
     expiresAt_ = seconds > 0 ? juce::Time::currentTimeMillis() + seconds * 1000 : 0;
+    connected_ = true;
     save();
     return true;
 }
@@ -318,6 +333,7 @@ bool Account::finish (const juce::String& address, juce::String& error)
     }
     const auto verifier = std::exchange (verifier_, {});
     state_ = {};
+    save();
     if (const auto refused = queryValue (address, "error"); refused.isNotEmpty())
     {
         error = refused == "access_denied" ? u8 ("연결을 취소했어요") : u8 ("연결하지 못했어요: ") + refused;
@@ -329,8 +345,18 @@ bool Account::finish (const juce::String& address, juce::String& error)
                             { "Content-Type: application/x-www-form-urlencoded", "Accept: application/json" }, canceller_);
     if (r.ok() && takeTokens (r.json()))
         return true;
+    forgetClientIfUnknown (r);
     error = r.status == 0 ? u8 ("인터넷 연결을 확인해 주세요") : u8 ("연결을 마치지 못했어요. 다시 해 주세요") + " (HTTP " + juce::String (r.status) + ")";
     return false;
+}
+
+/** 서버가 우리 앱의 등록을 잊었으면 다음에 새로 등록한다. */
+void Account::forgetClientIfUnknown (const Response& r)
+{
+    if (r.json()["error"].toString() != "invalid_client")
+        return;
+    clientId_ = clientSecret_ = {};
+    save();
 }
 
 juce::String Account::token (bool forceRefresh)
@@ -349,8 +375,10 @@ juce::String Account::token (bool forceRefresh)
             return access_;
         if (r.status == 0 || r.status >= 500)
             return access_; // 잠깐의 문제: 로그인은 그대로 두고 다음에 다시
+        forgetClientIfUnknown (r);
     }
     access_ = refresh_ = {};
+    connected_ = false;
     save();
     return {};
 }
@@ -535,8 +563,10 @@ McpClient::Result McpClient::call (const juce::String& tool, const juce::var& ar
         juce::StringArray texts;
         if (auto* parts = answer["content"].getArray())
             for (const auto& part : *parts)
-                if (part["type"].toString() == "text")
+                if (const auto type = part["type"].toString(); type == "text")
                     texts.add (part["text"].toString());
+                else if (type == "resource_link")
+                    texts.add (part["uri"].toString());
         result.text = texts.joinIntoString ("\n");
         result.structured = answer["structuredContent"];
         if ((bool) answer["isError"])
