@@ -539,10 +539,24 @@ void ArrangeView::pointerDrag (const PointerEvent& ev)
     lastEvent_ = ev;
 }
 
+/** 누른 자리에 있는 것을 고른다: 리전, 빈 줄이면 트랙만, 트랙 아래 빈 곳이면 리전만 놓는다. */
+void ArrangeView::selectAt (const PointerEvent& ev)
+{
+    if (ev.pos.x < lanesLeft() || ev.pos.y < rulerHeight)
+        return;
+    const auto hit = hitTest (ev.pos, ev.kind);
+    extraSelection_.clear();
+    session_.select (hit.track != nullptr ? hit.track : session_.selectedTrack(), hit.clip);
+}
+
 void ArrangeView::pointerUp (const PointerEvent& ev)
 {
     const auto allTracks = rows();
     auto* clip = te::findClipForID (session_.edit(), dragClipId_);
+
+    // 손잡이를 당기지 않고 톡: 그 아래 있던 것을 톡 한 것으로 (리전 밖으로 나온 부분이면 빈 곳이나 옆 리전)
+    if (holdingHandle_ && ! moved_ && (drag_ == Drag::resize || drag_ == Drag::trimStart))
+        selectAt (ev);
 
     switch (drag_)
     {
@@ -583,6 +597,8 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
         case Drag::playhead:
             if (! moved_ && ! scrubGrabbedHead_)
                 session_.seek (juce::jmax (0.0, std::round (xToBeat (ev.pos.x)))); // 톡 = 가까운 박으로
+            else if (! moved_)
+                selectAt (ev); // 빈 줄에서 재생헤드 근처를 톡: 끌지 않았으면 빈 곳을 톡 한 것이다
             break;
 
         case Drag::move:
@@ -626,15 +642,9 @@ void ArrangeView::pointerUp (const PointerEvent& ev)
 
         case Drag::touchPending:
         case Drag::none:
-        {
-            const auto index = trackIndexAt (ev.pos.y);
-            if (! moved_ && ev.pos.x >= lanesLeft() && ev.pos.y >= rulerHeight && juce::isPositiveAndBelow (index, allTracks.size()))
-            {
-                extraSelection_.clear();
-                session_.select (allTracks[index], nullptr);
-            }
+            if (! moved_)
+                selectAt (ev);
             break;
-        }
 
         case Drag::autoPending:
         {
@@ -809,8 +819,8 @@ juce::Rectangle<float> ArrangeView::trimHandleIn (juce::Rectangle<float> clip, b
     // 오디오 리전의 위쪽 모서리에는 페이드 손잡이가 있다: 그 아래에 둔다
     if (isAudio)
         clip = clip.withTop (juce::jmin (clip.getBottom() - 14.0f, clip.getY() + juce::jmin (22.0f, clip.getHeight() * 0.35f) + 8.0f));
-    const auto h = juce::jmin (theme::density::pick (36.0f, 24.0f), clip.getHeight() - 4.0f);
-    auto r = trimhandle::boundsFor (clip, end, theme::density::pick (20.0f, 14.0f), h, 44.0f);
+    const auto size = trimhandle::sizeFor (clip, theme::density::pick (26.0f, 20.0f), theme::density::pick (56.0f, 44.0f));
+    auto r = trimhandle::boundsFor (clip, end, size.x, size.y, 44.0f);
     if (end == trimhandle::End::start && clip.getX() >= lanesLeft() - 1.0f)
         r.setX (juce::jmax (r.getX(), lanesLeft() + 1.0f)); // 맨 앞에 붙은 리전: 헤더 뒤로 숨지 않게
     return r;
@@ -845,7 +855,7 @@ bool ArrangeView::trimHandleAt (juce::Point<float> pos, PointerKind kind, Hit& h
     {
         const auto r = trimHandleBounds (*clip, index, end);
         // 위아래로는 리전 높이만큼 어디를 잡아도 된다
-        if (r.isEmpty() || ! r.withY (row.getY()).withHeight (row.getHeight()).expanded (reach, 0.0f).contains (pos))
+        if (r.isEmpty() || ! trimhandle::grip (r, theme::density::pick (20.0f, 14.0f), 0.0f).withY (row.getY()).withHeight (row.getHeight()).expanded (reach, 0.0f).contains (pos))
             continue;
         hit.clip = clip;
         hit.track = tracks[index];

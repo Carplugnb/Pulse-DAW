@@ -253,7 +253,24 @@ inline int runUiTest (const juce::File& outDir)
             const auto before = tracks[1]->getClips().size();
             const auto beside = arrange.pointFor (26.0, 1).translated (8.0f, 0.0f);
             tap (arrange.pointer(), beside, K::touch);
-            check (session.selectedClip() == now() && isAt (22.0, 4.0), "a tap on a handle changes nothing");
+            check (session.selectedClip() == nullptr && isAt (22.0, 4.0) && arrange.trimHandleBounds (*now(), 1, E::end).isEmpty(),
+                   "a tap just outside a region puts it down, also where its handle was");
+            const auto gone = [&] (juce::Point<float> where)
+            {
+                tap (arrange.pointer(), arrange.pointFor (24.0, 1), K::touch);
+                const auto shown = ! arrange.trimHandleBounds (*now(), 1, E::end).isEmpty();
+                tap (arrange.pointer(), where, K::touch);
+                return shown && session.selectedAnyClip() != now() && arrange.trimHandleBounds (*now(), 1, E::end).isEmpty();
+            };
+            tap (arrange.pointer(), arrange.pointFor (24.0, 1), K::touch);
+            tap (arrange.pointer(), arrange.trimHandleBounds (*now(), 1, E::end).getCentre().translated (-3.0f, 0.0f), K::touch);
+            check (session.selectedClip() == now(), "a tap on the part of a handle inside the region keeps it");
+            const auto headWas = session.positionBeats();
+            check (gone (arrange.pointFor (30.0, 1)) && gone (arrange.pointFor (30.0, 2)), "the handles go away with a tap on an empty place or another track");
+            session.seek (30.0);
+            check (gone (arrange.pointFor (30.0, 1).translated (3.0f, 0.0f)), "also right next to the playhead");
+            session.seek (headWas);
+            check (gone ({ arrange.pointFor (30.0, 0).x, arrange.pointFor (30.0, tracks.size() - 1).y + 80.0f }), "and below the last track");
             tap (arrange.pointer(), beside, K::touch, 2);
             check (tracks[1]->getClips().size() == before + 1 && session.selectedClip() != now(), "double-tapping next to a region still makes a new one there");
             check (arrange.trimHandleBounds (*now(), 1, E::end).isEmpty(), "only the selected region has handles");
@@ -967,9 +984,15 @@ inline int runUiTest (const juce::File& outDir)
             const auto lengthOfNote = [] (te::MidiNote* n) { return n->getLengthBeats().inBeats(); };
             tap (roll.pointer(), roll.pointFor (8.5, 75), K::touch);
             const auto end = roll.noteHandle (*a, E::end), start = roll.noteHandle (*a, E::start);
-            check (roll.selectedNotes().count (a) == 1 && end.getWidth() >= 11.0f && start.getWidth() >= 11.0f && end.getHeight() >= 14.0f,
+            check (roll.selectedNotes().count (a) == 1 && end.getWidth() >= 7.0f && start.getWidth() >= 7.0f && end.getHeight() >= 10.0f,
                    "a selected note shows a handle at each end (" + end.toString() + ")");
             snapshot ("05b-note-handles");
+            {
+                const auto size = [] (float w, float h) { return trimhandle::sizeFor ({ 0.0f, 0.0f, w, h }, 22.0f, 40.0f); };
+                check (size (20.0f, 7.0f).x < size (72.0f, 20.0f).x && size (72.0f, 20.0f).x < size (300.0f, 40.0f).x && size (72.0f, 7.0f).y < size (72.0f, 40.0f).y
+                           && trimhandle::grip ({ 0.0f, 0.0f, 7.0f, 10.0f }, 16.0f, 14.0f).getWidth() >= 16.0f,
+                       "handles grow and shrink with what they belong to, but stay as easy to grab");
+            }
 
             // 손잡이가 옆 노트 위로 나와 있다: 톡 하면 옆 노트를 고르고, 당기면 이 노트가 길어진다
             const auto grip = juce::Point<float> (roll.pointFor (9.0, 75).x + 5.0f, end.getCentreY());
