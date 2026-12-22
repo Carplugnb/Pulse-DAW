@@ -36,7 +36,8 @@ namespace
         for (const auto& dir : dirs)
         {
             juce::MemoryBlock raw;
-            if (! dir.getChildFile ("cmdline").loadFileAsData (raw) || raw.getSize() == 0)
+            dir.getChildFile ("cmdline").loadFileAsData (raw); // /proc 파일은 크기가 0 으로 보여서 읽고도 false 를 돌려준다 (그래서 늘 0개로 세었다)
+            if (raw.isEmpty())
                 continue;
             juce::String cmd (static_cast<const char*> (raw.getData()), raw.getSize());
             cmd = cmd.replaceCharacter (0, ' ').trim();
@@ -100,6 +101,14 @@ namespace
         while (out.size() > 60)
             out.remove (out.size() - 1);
         return out;
+    }
+
+    /** Wine 쪽 기록(검사 · 브리지 출력의 끝부분)을 결과 폴더에 함께 둔다: 기기에서 앱 폴더 밖으로 나오는 것은 결과 폴더뿐이다. */
+    void keepWineLogs (const juce::File& out)
+    {
+        for (const auto* pattern : { "scan-*.txt", "bridge-*.txt", "wineboot*.txt" })
+            for (const auto& f : wineEnvFile().getParentDirectory().findChildFiles (juce::File::findFiles, false, pattern))
+                out.getChildFile (f.getFileName()).replaceWithText (f.loadFileAsString().getLastCharacters (100000));
     }
 
     /** 그림 위쪽(시험 신스의 GPU 칸)만. */
@@ -316,6 +325,7 @@ void DeviceScenario::buildWine()
             names.add (d.name);
         log ("scan took " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s: " + main_.browser().lastScanMessage() + " [" + names.joinIntoString (", ") + "]");
         check (names.contains ("PDTestSynth"), "the Windows synth is found through Wine + Box64");
+        keepWineLogs (out_);
         check (worstGapMs_ < 700.0, "the screen keeps moving while scanning (worst stall " + juce::String (worstGapMs_, 0) + " ms)");
         snap ("w2-scanned");
     });
@@ -725,6 +735,7 @@ void DeviceScenario::buildWine()
                 png.writeImageToStream (img, *out);
             main_.pluginsArea().closeDetail();
         }
+        keepWineLogs (out_);
         wineEnvFile().deleteFile();
     });
 }
