@@ -9,6 +9,7 @@ on:
       - 'tests/plugin/**'
       - 'third_party/fst/**'
       - 'tools/make_wine_runtime.sh'
+      - 'tools/patches/**'
       - 'third_party/winlator/vortek-client/**'
       - '.github/workflows/bridge-windows.yml'
   workflow_dispatch:
@@ -64,7 +65,8 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q gcc-aarch64-linux-gnu g++-aarch64-linux-gnu patchelf ninja-build zip
+          sudo apt-get install -y -q gcc-aarch64-linux-gnu g++-aarch64-linux-gnu patchelf ninja-build zip \
+            g++-mingw-w64-x86-64-posix meson glslang-tools   # DXVK 1.10.3
           tools/make_wine_runtime.sh bridge-win/PocketDAWBridge.exe pocketdaw-wine-runtime.zip 2>&1 | tee pack.log
       - name: 오류 요약
         if: failure()

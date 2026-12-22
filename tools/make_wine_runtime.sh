@@ -177,13 +177,45 @@ echo "== DXVK =="
 # Mali 드라이버(미디어텍 · 구글 텐서 · 삼성 일부)에는 그 확장이 없어서 1.10.3 으로 그린다 (Winlator 도 이 두 판을 쓴다).
 dxvk_ver="2.4.1"
 dxvk_old="1.10.3"
-for v in "$dxvk_ver" "$dxvk_old"; do
-    curl -fsSL --retry 3 -o "$work/dxvk-$v.tar.gz" "https://github.com/doitsujin/dxvk/releases/download/v$v/dxvk-$v.tar.gz"
-    tar -xzf "$work/dxvk-$v.tar.gz" -C "$work"
-    mkdir -p "$pack/dxvk/$v"
-    for dll in dxgi d3d11 d3d10core; do cp "$work/dxvk-$v/x64/$dll.dll" "$pack/dxvk/$v/"; done
-done
+dxvk_old_commit="e4fd5e9e8d335e8a2c0814829207cbd421f7e40e"   # v1.10.3
+mkdir -p "$pack/dxvk/$dxvk_ver" "$pack/dxvk/$dxvk_old"
+curl -fsSL --retry 3 -o "$work/dxvk.tar.gz" "https://github.com/doitsujin/dxvk/releases/download/v$dxvk_ver/dxvk-$dxvk_ver.tar.gz"
+tar -xzf "$work/dxvk.tar.gz" -C "$work"
+for dll in dxgi d3d11 d3d10core; do cp "$work/dxvk-$dxvk_ver/x64/$dll.dll" "$pack/dxvk/$dxvk_ver/"; done
 cp "$pack/dxvk/$dxvk_ver"/*.dll "$pack/"   # 예전 앱은 호스트 옆의 것을 그대로 쓴다
+# 1.10.3 은 플러그인 창을 여닫을 때마다 GPU 메모리를 320 MB 씩 흘려서, 열 몇 번 뒤에는 화면이 안 나왔다.
+# 2.0 에서 고쳐진 것이라 그 부분만 옮겨 직접 빌드한다 (까닭과 내용: tools/patches/dxvk-1.10.3.patch)
+git init -q "$work/dxvk-src"
+git -C "$work/dxvk-src" fetch -q --depth 1 https://github.com/doitsujin/dxvk.git "$dxvk_old_commit"
+git -C "$work/dxvk-src" checkout -q FETCH_HEAD
+git -C "$work/dxvk-src" apply "$here/tools/patches/dxvk-$dxvk_old.patch"
+cat > "$work/dxvk-cross.txt" <<'MESON'
+[binaries]
+c = 'x86_64-w64-mingw32-gcc-posix'
+cpp = 'x86_64-w64-mingw32-g++-posix'
+ar = 'x86_64-w64-mingw32-ar'
+strip = 'x86_64-w64-mingw32-strip'
+windres = 'x86_64-w64-mingw32-windres'
+[properties]
+needs_exe_wrapper = true
+[host_machine]
+system = 'windows'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'
+MESON
+# 요즘 GCC 는 표준 헤더를 덜 끌어온다: 1.10.3 이 적지 않은 것을 넣어 준다
+meson setup "$work/dxvk-build" "$work/dxvk-src" --cross-file "$work/dxvk-cross.txt" --buildtype release \
+    -Denable_d3d9=false -Denable_tests=false "-Dcpp_args=-include cstdint -include cstring -include algorithm -include utility" > "$work/dxvk-meson.log" \
+    || { tail -40 "$work/dxvk-meson.log"; exit 1; }
+ninja -C "$work/dxvk-build" src/dxgi/dxgi.dll src/d3d11/d3d11.dll src/d3d10/d3d10core.dll > "$work/dxvk-build.log" 2>&1 \
+    || { grep -A6 -E "error|FAILED" "$work/dxvk-build.log" | head -60; exit 1; }
+for dll in dxgi/dxgi d3d11/d3d11 d3d10/d3d10core; do
+    x86_64-w64-mingw32-strip -o "$pack/dxvk/$dxvk_old/$(basename "$dll").dll" "$work/dxvk-build/src/$dll.dll"
+done
+# 시스템 것이 아닌 DLL(libstdc++ 등)을 찾으면 Wine 에서 안 올라간다
+if objdump -p "$pack/dxvk/$dxvk_old"/*.dll | grep "DLL Name" | grep -iE "libstdc|libgcc|winpthread"; then echo "!! DXVK 가 묶음에 없는 DLL 을 찾아요"; exit 1; fi
+ls -l "$pack"/dxvk/*/
 curl -fsSL --retry 3 -o "$pack/LICENSE-DXVK" "https://raw.githubusercontent.com/doitsujin/dxvk/v$dxvk_ver/LICENSE"
 
 echo "== Wine: $WINE_URL =="
@@ -316,6 +348,7 @@ Wine $wine_ver (wine/)                         LGPL-2.1-or-later            http
 Box64 (box64/)                                 MIT                          https://github.com/ptitSeb/box64/tree/$box64_commit
 DXVK $dxvk_ver, $dxvk_old (dxgi, d3d11, d3d10core)  zlib                    https://github.com/doitsujin/dxvk/tree/v$dxvk_ver
                                                                             https://github.com/doitsujin/dxvk/tree/v$dxvk_old
+                                                                            $dxvk_old is a modified build: tools/patches/dxvk-$dxvk_old.patch
 Vortek client (vortek/)                        LGPL-2.1                     https://github.com/Carplugnb/Pulse-DAW (third_party/winlator/vortek-client),
                                                                             from https://github.com/brunodev85/winlator
 Vulkan loader $vkver (aarch64-libs)            Apache-2.0                   https://github.com/KhronosGroup/Vulkan-Loader/tree/$vkver
