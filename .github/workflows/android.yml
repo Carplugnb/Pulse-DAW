@@ -6,6 +6,8 @@ on:
   push:
     paths:
       - 'src/**'
+      - 'android/**'
+      - 'CMakeLists.txt'
       - 'third_party/**'
       - 'bridge/**'
       - 'resources/**'
