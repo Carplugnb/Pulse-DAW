@@ -361,6 +361,7 @@ Session::~Session()
     if (recording_)
         stopRecording();
     finishAutomationWrites();
+    finishAutoSave();
     if (hasUnsavedChanges())
         save();
     folder_.getChildFile (".running").deleteFile(); // 깔끔하게 닫힘
@@ -404,11 +405,13 @@ void Session::timerCallback()
     // 멈춰 있으면 15초마다, 재생 중이면 1분마다 (녹음 중에는 녹음이 끝난 뒤에).
     static int ticks = 0;
     ++ticks;
+    if (autoSaveJob_.valid() && autoSaveJob_.wait_for (std::chrono::seconds (0)) == std::future_status::ready)
+        finishAutoSave();
     if (hasUnsavedChanges() && ! recording_)
     {
         const auto sinceSave = (juce::Time::getMillisecondCounterHiRes() - lastSaveMs_) / 1000.0;
         if ((! isPlaying() && ticks % 15 == 0) || (isPlaying() && sinceSave >= 60.0))
-            save();
+            autoSave();
     }
     // 살아 있다는 표시 (앱이 죽었을 때 마지막 자동 저장 시각을 알리는 데 쓴다)
     if (ticks % 30 == 0)
@@ -449,6 +452,7 @@ void Session::clearMeters()
 
 void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& file)
 {
+    finishAutoSave(); // 옛 프로젝트를 아직 쓰는 중이면 다 쓴 뒤에
     if (recording_ && edit_ != nullptr)
         stopRecording(); // 지금 프로젝트에 남기고 바꾼다
     resumeSuspendedLoop();
@@ -582,6 +586,7 @@ juce::String Session::templateName (ProjectTemplate t)
 
 void Session::newProject (ProjectTemplate kind)
 {
+    finishAutoSave();
     if (edit_ != nullptr && hasUnsavedChanges())
         save();
 
@@ -590,6 +595,8 @@ void Session::newProject (ProjectTemplate kind)
     for (auto* t : te::getAudioTracks (*created)) // 빈 Edit에 기본으로 들어 있는 트랙은 지우고 우리 트랙으로 채운다
         created->deleteTrack (t);
 
+    // 트랙 · 리전을 만들 때마다 모든 패널이 새로 그리지 않게, 다 만든 뒤에 한 번만 알린다
+    const ScopedNotifyOnce once (*this);
     installEdit (std::move (created), file);
     configureNewEdit();
 
@@ -674,6 +681,7 @@ bool Session::open (const juce::File& file)
     if (! file.existsAsFile())
         return false;
 
+    finishAutoSave(); // 같은 파일을 다시 열 때 쓰다 만 것을 읽지 않게
     if (edit_ != nullptr && hasUnsavedChanges())
         save();
 
@@ -689,17 +697,36 @@ bool Session::open (const juce::File& file)
     return true;
 }
 
+bool Session::writeProjectFile (const juce::ValueTree& state, const juce::File& file)
+{
+    // 저장하는 도중에 앱이 죽어도 프로젝트가 깨지지 않게: 옆 파일에 다 쓴 뒤 한 번에 바꿔치기한다
+    const auto temp = file.getSiblingFile (file.getFileName() + ".saving");
+    temp.deleteFile();
+    auto ok = false;
+    if (const auto xml = state.createXml())
+    {
+        juce::FileOutputStream out (temp);
+        if (out.openedOk())
+        {
+            xml->writeTo (out);
+            out.flush();
+            ok = out.getStatus().wasOk() && out.getPosition() > 0;
+        }
+    }
+    ok = ok && temp.moveFileTo (file);
+    temp.deleteFile();
+    return ok;
+}
+
 bool Session::save()
 {
     PD_PERF ("session.save");
+    finishAutoSave();
     if (file_ == juce::File())
         return false;
 
-    // 저장하는 도중에 앱이 죽어도 프로젝트가 깨지지 않게: 옆 파일에 다 쓴 뒤 한 번에 바꿔치기한다
-    const auto temp = file_.getSiblingFile (file_.getFileName() + ".saving");
-    auto ok = te::EditFileOperations (*edit_).writeToFile (temp, false) && temp.getSize() > 0;
-    ok = ok && temp.moveFileTo (file_);
-    temp.deleteFile();
+    edit_->flushState();
+    const auto ok = writeProjectFile (edit_->state, file_);
     if (ok)
     {
         edit_->resetChangedStatus();
@@ -710,37 +737,76 @@ bool Session::save()
     return ok;
 }
 
+void Session::autoSave()
+{
+    if (file_ == juce::File() || autoSaveJob_.valid() || edit_->isSaveInhibited())
+        return; // 앞의 것을 아직 쓰는 중이거나, 렌더하느라 잠깐 바꿔 둔 상태면 다음 번에
+
+    PD_PERF ("session.autosave");
+    edit_->flushState();
+    // 트리만 복사한다 (긴 글자는 나눠 쓰므로 가볍다). 뒤에서는 이 사본만 읽는다
+    autoSaveJob_ = std::async (std::launch::async, [state = edit_->state.createCopy(), file = file_, dir = backupFolder (file_), backup = backupDue (false)]
+    {
+        const auto ok = writeProjectFile (state, file);
+        if (ok && backup)
+            writeBackup (file, dir);
+        return ok;
+    });
+    edit_->resetChangedStatus();
+    lastSaveMs_ = juce::Time::getMillisecondCounterHiRes();
+}
+
+void Session::finishAutoSave()
+{
+    if (! autoSaveJob_.valid())
+        return;
+    if (! autoSaveJob_.get() && edit_ != nullptr)
+        edit_->markAsChanged(); // 못 썼다 (저장 공간 부족 등): 다음 번에 다시
+}
+
 //==============================================================================
 juce::File Session::backupFolder (const juce::File& project) const
 {
     return folder_.getChildFile (".backup").getChildFile (project.getFileNameWithoutExtension());
 }
 
-juce::Array<juce::File> Session::backupsOf (const juce::File& project) const
+juce::Array<juce::File> Session::backupsIn (const juce::File& backupDir)
 {
-    auto files = backupFolder (project).findChildFiles (juce::File::findFiles, false, "*" + juce::String (fileExtension));
+    auto files = backupDir.findChildFiles (juce::File::findFiles, false, "*" + juce::String (fileExtension));
     struct NewestFirst { static int compareElements (const juce::File& a, const juce::File& b)
                          { return b.getFileName().compare (a.getFileName()); } } order; // 이름이 시각이라 이름 순 = 시간 순
     files.sort (order);
     return files;
 }
 
-void Session::backupIfDue (bool force)
+juce::Array<juce::File> Session::backupsOf (const juce::File& project) const { return backupsIn (backupFolder (project)); }
+
+bool Session::backupDue (bool force)
 {
     // 자동 저장과 별도로 5분마다 사본을 남긴다 (프로젝트마다 최근 10개). 잘못 지운 것·깨진 파일을 되살리는 용도
     const auto now = juce::Time::getMillisecondCounterHiRes();
     if (! force && lastBackupMs_ > 0.0 && now - lastBackupMs_ < 5.0 * 60.0 * 1000.0)
-        return;
+        return false;
     lastBackupMs_ = now;
+    return true;
+}
 
-    const auto dir = backupFolder (file_);
-    dir.createDirectory();
+void Session::writeBackup (const juce::File& project, const juce::File& backupDir)
+{
+    backupDir.createDirectory();
     const auto name = juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S") + juce::String (fileExtension);
-    file_.copyFileTo (dir.getChildFile (name));
+    project.copyFileTo (backupDir.getChildFile (name));
 
-    const auto all = backupsOf (file_);
+    const auto all = backupsIn (backupDir);
     for (int i = maxBackups; i < all.size(); ++i)
         all[i].deleteFile();
+}
+
+void Session::backupIfDue (bool force)
+{
+    finishAutoSave();
+    if (backupDue (force))
+        writeBackup (file_, backupFolder (file_));
 }
 
 std::unique_ptr<te::Edit> Session::loadEditOrBackup (const juce::File& file)
@@ -793,12 +859,13 @@ bool Session::saveAs (const juce::String& name)
         return false;
     }
 
-    listeners_.call ([] (Listener& l) { l.selectionChanged(); }); // 제목 표시 갱신용
+    notifySelection(); // 제목 표시 갱신용
     return true;
 }
 
 bool Session::deleteProject (const juce::File& f)
 {
+    finishAutoSave();
     if (f == file_ || f.getParentDirectory() != folder_)
         return false;
 
@@ -842,6 +909,7 @@ juce::File Session::duplicateProject (const juce::File& f)
     if (f.getParentDirectory() != folder_ || ! f.existsAsFile())
         return {};
 
+    finishAutoSave();
     if (f == file_)
         save();
 
@@ -1660,18 +1728,30 @@ std::optional<Session::Bus> Session::busOfTrack (te::AudioTrack& t) const
 {
     if (! t.state.hasProperty (busId))
         return std::nullopt;
+    const auto key = t.state[busId].toString();
     for (int n = 0; n < maxBuses; ++n)
-        if (t.state[busId].toString() == busKey ((Bus) n))
+        if (key == busKey ((Bus) n))
             return (Bus) n;
     return std::nullopt;
+}
+
+std::vector<std::pair<Session::Bus, te::AudioTrack*>> Session::busTracks() const
+{
+    // 트랙을 한 번만 훑는다 (전에는 버스 번호마다 다시 훑었고, 믹서가 1초에 30번 물었다)
+    std::vector<std::pair<Bus, te::AudioTrack*>> out;
+    for (auto* t : te::getAudioTracks (*edit_))
+        if (const auto which = busOfTrack (*t))
+            out.push_back ({ *which, t });
+    std::stable_sort (out.begin(), out.end(), [] (const auto& a, const auto& b) { return (int) a.first < (int) b.first; });
+    return out;
 }
 
 std::vector<Session::Bus> Session::buses() const
 {
     std::vector<Bus> out;
-    for (int n = 0; n < maxBuses; ++n)
-        if (bus ((Bus) n) != nullptr)
-            out.push_back ((Bus) n);
+    for (const auto& [which, track] : busTracks())
+        if (out.empty() || out.back() != which)
+            out.push_back (which);
     return out;
 }
 
@@ -1702,7 +1782,7 @@ std::optional<Session::Bus> Session::createBus (const juce::String& name)
             return std::nullopt;
         if (name.trim().isNotEmpty())
             bus ((Bus) n)->setName (name.trim());
-        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        notifySelection();
         return (Bus) n;
     }
     return std::nullopt;
@@ -1718,7 +1798,7 @@ void Session::deleteBus (Bus which)
         if (auto* send = busSendPlugin (*t, which))
             send->deleteFromParent();
     edit_->deleteTrack (track);
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 te::Plugin* Session::busPlugin (Bus which) const
@@ -3125,6 +3205,11 @@ te::Clip* Session::splitClip (te::Clip& clip, double beat)
 
 void Session::notifySelection()
 {
+    if (notifyHold_ > 0)
+    {
+        notifyPending_ = true;
+        return;
+    }
     listeners_.call ([] (Listener& l) { l.selectionChanged(); });
 }
 
@@ -3642,7 +3727,7 @@ int Session::addTimeSignature (double atBeat, int numerator, int denominator)
     item.setProperty (sigDenId, denominator, &undoManager());
 
     syncMetronome();
-    for (auto* l : listeners_.getListeners()) l->selectionChanged(); // 화면이 눈금을 다시 그리도록
+    notifySelection(); // 화면이 눈금을 다시 그리도록
     const auto all = timeSignatures();
     for (size_t i = 0; i < all.size(); ++i)
         if (all[i].bar == bar)
@@ -3675,7 +3760,7 @@ int Session::moveTimeSignature (int index, int bar)
     newTransaction ("Time Signature");
     item.setProperty (sigBarId, bar, &undoManager());
     syncMetronome();
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
     const auto all = timeSignatures();
     for (size_t i = 0; i < all.size(); ++i)
         if (all[i].bar == bar)
@@ -3693,7 +3778,7 @@ void Session::removeTimeSignature (int index)
     newTransaction ("Time Signature");
     item.getParent().removeChild (item, &undoManager());
     syncMetronome();
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 int Session::timeSigNumerator() const { return barMap().segmentAt (positionBeats()).numerator; }
@@ -3789,7 +3874,7 @@ bool Session::startRecording()
     {
         // 묶음 트랙은 소리를 모으기만 한다
         lastRecordError_ = juce::String::fromUTF8 ("묶음 트랙에는 녹음할 수 없어요. 안의 트랙을 골라 주세요.");
-        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        notifySelection();
         return false;
     }
     // 녹음 대기한 오디오 트랙이 있으면 그 트랙들에 한꺼번에 (고른 트랙이 MIDI 여도)
@@ -3861,7 +3946,7 @@ bool Session::startRecording()
     if (! isPlaying())
         edit_->getTransport().play (false);
 
-    for (auto* l : listeners_.getListeners()) l->selectionChanged(); // 화면이 녹음 표시를 하도록
+    notifySelection(); // 화면이 녹음 표시를 하도록
     return true;
 }
 
@@ -4059,7 +4144,7 @@ void Session::setInputChannel (te::AudioTrack& t, int channel)
         t.state.removeProperty ("pdInput", &undoManager());
     else
         t.state.setProperty ("pdInput", channel, &undoManager());
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 void Session::setRecordArmed (te::AudioTrack& t, bool on)
@@ -4077,7 +4162,7 @@ void Session::setRecordArmed (te::AudioTrack& t, bool on)
                 latencyChanged = bridged->setLivePlaying (on) || latencyChanged;
     if (latencyChanged)
         edit_->restartPlayback();
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 juce::Array<te::AudioTrack*> Session::armedAudioTracks() const
@@ -4096,7 +4181,7 @@ bool Session::startAudioRecording (te::AudioTrack& track)
     if (recording_ || ! isAudioTrack (track))
         return false;
 
-    const auto notify = [this] { for (auto* l : listeners_.getListeners()) l->selectionChanged(); };
+    const auto notify = [this] { notifySelection(); };
 
     if (! recordTestInput_ && ! juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio))
     {
@@ -4147,7 +4232,7 @@ bool Session::startAudioRecording (te::AudioTrack& track)
                 if (generation != inputOpenGeneration_)
                     return; // 그 사이 취소했다
                 inputOpening_ = false;
-                const auto notifyAll = [this] { for (auto* l : listeners_.getListeners()) l->selectionChanged(); };
+                const auto notifyAll = [this] { notifySelection(); };
                 if (error.isNotEmpty())
                 {
                     lastRecordError_ = juce::String::fromUTF8 ("오디오 입력을 열 수 없어요") + " (" + error + ")";
@@ -4344,7 +4429,7 @@ bool Session::setInputMonitor (te::AudioTrack* track)
 {
     lastRecordError_.clear();
     auto& bus = InputMonitorBus::shared();
-    const auto notify = [this] { for (auto* l : listeners_.getListeners()) l->selectionChanged(); };
+    const auto notify = [this] { notifySelection(); };
 
     if (track == nullptr)
     {
@@ -4442,7 +4527,7 @@ void Session::pollInputMonitor()
             recDeviceManager_->removeAudioCallback (&bus);
         closeInputDeviceIfUnused();
     }
-    for (auto* l : listeners_.getListeners()) l->selectionChanged();
+    notifySelection();
 }
 
 float Session::recordInputLevel()
@@ -4495,7 +4580,7 @@ te::WaveAudioClip* Session::stopAudioRecording()
     const auto samples = recorder_->stop();
     recorder_.reset();
 
-    const auto notify = [this] { for (auto* l : listeners_.getListeners()) l->selectionChanged(); };
+    const auto notify = [this] { notifySelection(); };
     auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, trackId));
     if (! recAudioTargets_.contains (trackId))
         recAudioTargets_.insert (0, trackId);
@@ -4736,7 +4821,7 @@ te::MidiClip* Session::stopRecording()
         // 마이크를 여는 중이었다: 열려도 녹음하지 않는다
         inputOpening_ = false;
         ++inputOpenGeneration_;
-        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        notifySelection();
     }
     if (recAudio_)
     {
@@ -4853,7 +4938,7 @@ te::MidiClip* Session::stopRecording()
     if (clip != nullptr)
         select (track, clip);
     else
-        for (auto* l : listeners_.getListeners()) l->selectionChanged();
+        notifySelection();
 
     return clip;
 }

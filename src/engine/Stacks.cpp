@@ -100,6 +100,7 @@ te::AudioTrack* Session::createStack (const juce::Array<te::AudioTrack*>& wanted
     if (members.isEmpty())
         return nullptr;
 
+    const ScopedNotifyOnce once (*this);
     te::AudioTrack* result = nullptr;
     batch ("Create stack", [&]
     {

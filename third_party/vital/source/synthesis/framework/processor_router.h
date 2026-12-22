@@ -103,8 +103,13 @@ namespace vital {
       std::shared_ptr<int> global_changes_;
       int local_changes_;
 
+      // PocketDAW: number of the last getDependencies() call. A processor is in _dependencies_ if its mark matches.
+      mutable uint64_t dependency_stamp_ = 0;
+      force_inline bool isDependency(const Processor* processor) const {
+        return processor && processor->dependency_mark_ == dependency_stamp_;
+      }
+
       std::shared_ptr<CircularQueue<const Processor*>> dependencies_;
-      std::shared_ptr<CircularQueue<const Processor*>> dependencies_visited_;
       std::shared_ptr<CircularQueue<const Processor*>> dependency_inputs_;
 
       JUCE_LEAK_DETECTOR(ProcessorRouter)

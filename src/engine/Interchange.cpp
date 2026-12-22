@@ -54,6 +54,7 @@ int Session::importMidiFile (const juce::File& f, double atBeat)
 
 int Session::importMidi (juce::InputStream& in, const juce::String& fileName, double atBeat)
 {
+    const ScopedNotifyOnce once (*this); // 트랙이 여럿이어도 화면은 끝에 한 번만 고친다
     juce::MidiFile file;
     int fileType = 1;
     if (! file.readFrom (in, true, &fileType))

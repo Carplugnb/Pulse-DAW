@@ -698,13 +698,18 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
 
 juce::File executableFolder()
 {
-   #if JUCE_LINUX || JUCE_ANDROID
-    // argv[0] 기준 경로는 작업 폴더가 바뀌면 틀어지므로 커널이 아는 실제 경로를 쓴다.
-    const auto self = juce::File ("/proc/self/exe").getLinkedTarget();
-    if (self.existsAsFile())
-        return self.getParentDirectory();
-   #endif
-    return juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    // 앱이 도는 동안 바뀌지 않는다: 한 번만 알아낸다
+    static const auto folder = []
+    {
+       #if JUCE_LINUX || JUCE_ANDROID
+        // argv[0] 기준 경로는 작업 폴더가 바뀌면 틀어지므로 커널이 아는 실제 경로를 쓴다.
+        const auto self = juce::File ("/proc/self/exe").getLinkedTarget();
+        if (self.existsAsFile())
+            return self.getParentDirectory();
+       #endif
+        return juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+    }();
+    return folder;
 }
 
 static juce::File appFolder() { return executableFolder(); }
@@ -847,18 +852,25 @@ std::vector<Runtime> findRuntimes()
 
 juce::File nativeLibraryFolder()
 {
-   #if JUCE_ANDROID
-    // 앱의 .so가 매핑된 경로에서 lib 폴더를 찾는다 (/data/app/.../lib/arm64).
-    juce::StringArray maps;
-    juce::File ("/proc/self/maps").readLines (maps);
-    for (const auto& line : maps)
+    // 앱이 도는 동안 바뀌지 않는다: 한 번만 알아낸다.
+    // (안드로이드에서 /proc/self/maps 는 수천 줄이라 한 번 읽는 데 20 ms 쯤 든다. 전에는 runtime.json 의 값 하나를 풀 때마다 읽어서
+    //  findRuntimes() 한 번이 300~450 ms, 프로젝트를 열거나 브라우저 · 플러그인 추가를 열 때마다 화면이 1초 넘게 멈췄다)
+    static const auto folder = []
     {
-        const auto path = line.fromFirstOccurrenceOf ("/", true, false).trim();
-        if (path.startsWith ("/data/app/") && path.endsWith (".so") && path.contains ("/lib/"))
-            return juce::File (path).getParentDirectory();
-    }
-   #endif
-    return executableFolder();
+       #if JUCE_ANDROID
+        // 앱의 .so가 매핑된 경로에서 lib 폴더를 찾는다 (/data/app/.../lib/arm64).
+        juce::StringArray maps;
+        juce::File ("/proc/self/maps").readLines (maps);
+        for (const auto& line : maps)
+        {
+            const auto path = line.fromFirstOccurrenceOf ("/", true, false).trim();
+            if (path.startsWith ("/data/app/") && path.endsWith (".so") && path.contains ("/lib/"))
+                return juce::File (path).getParentDirectory();
+        }
+       #endif
+        return executableFolder();
+    }();
+    return folder;
 }
 
 std::optional<Runtime> windowsProgramRunner()
@@ -951,6 +963,8 @@ std::optional<Runtime> loadRuntimeManifest (const juce::File& json, juce::String
     const auto root = json.getParentDirectory();
     const auto expand = [&] (const juce::String& text)
     {
+        if (! text.containsChar ('{'))
+            return text;
         return text.replace ("{root}", root.getFullPathName())
                    .replace ("{nativeLibs}", nativeLibraryFolder().getFullPathName())
                    .replace ("{appDir}", executableFolder().getFullPathName())
@@ -2275,11 +2289,14 @@ juce::AudioProcessorEditor* BridgedInstance::createEditor()
 
 juce::ValueTree BridgedInstance::editorRequest (juce::ValueTree msg, int timeoutMs)
 {
+    if (! msg.hasType (pdbridge::msg::editorFrame)) // 그림을 받아 오는 것 말고는 (누르기 · 글자 · 열고 닫기) 설정이 바뀔 수 있다
+        stateDirty_ = true;
     return process_ != nullptr ? process_->request (std::move (msg), timeoutMs) : juce::ValueTree();
 }
 
 bool BridgedInstance::showRemoteEditor()
 {
+    externalEditor_ = true; // 따로 뜬 창에서 무엇을 만지는지는 다 알 수 없다: 이제부터 상태를 늘 새로 받는다
     const auto r = process_->request (juce::ValueTree (pdbridge::msg::showEditor), 20000);
     return r.isValid() && (bool) r["ok"];
 }
@@ -2291,6 +2308,7 @@ bool BridgedInstance::isBusesLayoutSupported (const BusesLayout& l) const
 
 void BridgedInstance::handleNotification (const juce::ValueTree& v)
 {
+    stateDirty_ = true; // 플러그인 쪽에서 무엇이든 바뀌었다고 알려 왔다
     using namespace pdbridge;
     if (v.hasType (msg::paramChanged))
     {
@@ -2312,6 +2330,7 @@ void BridgedInstance::handleNotification (const juce::ValueTree& v)
 
 void BridgedInstance::queueParam (int index, float value)
 {
+    stateDirty_ = true;
     const juce::SpinLock::ScopedLockType sl (paramWriteLock_);
     const auto scope = paramFifo_.write (1);
     if (scope.blockSize1 > 0)
@@ -2353,6 +2372,7 @@ float BridgedInstance::valueFor (int index, const juce::String& text)
 
 void BridgedInstance::setCurrentProgram (int index)
 {
+    stateDirty_ = true;
     juce::ValueTree q (pdbridge::msg::setProgram);
     q.setProperty ("index", index, nullptr);
     const auto r = process_->request (q, 5000);
@@ -2362,11 +2382,22 @@ void BridgedInstance::setCurrentProgram (int index)
 
 void BridgedInstance::getStateInformation (juce::MemoryBlock& dest)
 {
+    // 자동 저장이 15초마다 부른다. Wine 너머 큰 플러그인(Serum 등)은 상태를 받는 데 수백 ms 가 걸려 그동안 화면이 멈추므로,
+    // 지난번에 받은 뒤로 바뀐 것이 없으면 (손잡이 · 화면 조작 · 프로그램 · 프리셋 · MIDI 컨트롤러) 그때 것을 그대로 쓴다.
+    if (! stateDirty_.exchange (false) && ! externalEditor_)
+    {
+        const juce::ScopedLock sl (stateLock_);
+        dest = lastState_;
+        return;
+    }
+
     const auto r = process_->request (juce::ValueTree (pdbridge::msg::getState), 10000);
     const juce::ScopedLock sl (stateLock_);
-    if (r.isValid() && (bool) r["ok"])
-        if (auto* data = r["data"].getBinaryData())
-            lastState_ = *data;
+    auto* data = r.isValid() && (bool) r["ok"] ? r["data"].getBinaryData() : nullptr;
+    if (data != nullptr)
+        lastState_ = *data;
+    else
+        stateDirty_ = true; // 못 받았다: 다음에 다시
 
     // 브리지가 죽었어도 마지막으로 알던 상태를 돌려줘서 프로젝트에서 설정이 사라지지 않게 한다.
     dest = lastState_;
@@ -2374,6 +2405,7 @@ void BridgedInstance::getStateInformation (juce::MemoryBlock& dest)
 
 void BridgedInstance::setStateInformation (const void* data, int size)
 {
+    stateDirty_ = true;
     {
         const juce::ScopedLock sl (stateLock_);
         lastState_.replaceAll (data, (size_t) size);
@@ -2388,6 +2420,7 @@ void BridgedInstance::setStateInformation (const void* data, int size)
 
 bool BridgedInstance::loadPresetFile (const juce::String& fileName, const juce::MemoryBlock& data, juce::String& error)
 {
+    stateDirty_ = true;
     juce::ValueTree q (pdbridge::msg::loadPreset);
     q.setProperty ("name", fileName, nullptr);
     q.setProperty ("data", juce::var (data), nullptr);
@@ -2710,6 +2743,8 @@ void BridgedInstance::fillRequest (pdbridge::SharedBlock& s, const juce::AudioBu
         e.sampleOffset = meta.samplePosition - start;
         e.size = (std::uint8_t) meta.numBytes;
         std::memcpy (e.data, meta.data, (size_t) meta.numBytes);
+        if (const auto kind = e.data[0] & 0xf0; kind == 0xb0 || kind == 0xc0)
+            stateDirty_ = true; // 컨트롤러 · 프로그램 바꾸기는 플러그인 설정을 바꿀 수 있다
     }
     s.numMidiIn = numMidi;
 
@@ -2721,6 +2756,8 @@ void BridgedInstance::fillRequest (pdbridge::SharedBlock& s, const juce::AudioBu
         for (int i = 0; i < scope.blockSize2; ++i)
             s.paramChanges[n++] = paramQueue_[(size_t) (scope.startIndex2 + i)];
         s.numParamChanges = n;
+        if (n > 0)
+            stateDirty_ = true; // 이제야 플러그인에 닿는다 (보내기 전에 받은 상태에는 안 들어 있다)
     }
 
     s.hasPosition = 0;

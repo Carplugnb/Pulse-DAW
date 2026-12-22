@@ -316,6 +316,12 @@ namespace vital {
 
       static const Output null_source_;
 
+    private:
+      friend class ProcessorRouter;
+      // PocketDAW: marks of the last dependency search that reached this processor (see ProcessorRouter::getDependencies).
+      mutable uint64_t visited_mark_ = 0;
+      mutable uint64_t dependency_mark_ = 0;
+
       JUCE_LEAK_DETECTOR(Processor)
   };
 } // namespace vital

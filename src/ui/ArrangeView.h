@@ -70,7 +70,10 @@ public:
 
     /** 트랙이 지워졌으면 nullptr. (포인터를 들고 있지 않고 ID로 찾는다) */
     te::AudioTrack* track() const;
-    void refresh();
+    /** 이름 · 켜짐 · 볼륨을 모델에 맞춘다. known · selected: 부르는 쪽이 이미 찾아 둔 이 트랙과 고른 트랙
+        (헤더마다 곡 전체를 뒤지지 않게. nullptr 이면 직접 찾는다). */
+    void refresh (te::AudioTrack* known = nullptr, te::AudioTrack* selected = nullptr);
+    te::EditItemID trackId() const { return id_; }
     void setCompact (bool);
     /** 접힌 헤더: 색 띠와 짧은 이름만 (M·S·볼륨 숨김). */
     void setFolded (bool);
@@ -269,7 +272,8 @@ public:
     float rulerHeightForTest() const { return rulerBand_; }
     /** 코드 트랙 줄 (보일 때만 높이가 있다)의 그 박 자리 · 코드 상자. */
     juce::Point<float> chordLanePointFor (double beat) const { return { beatToX (beat), rulerBand_ + (rulerHeight - rulerBand_) * 0.5f }; }
-    juce::Rectangle<float> chordBounds (int index) const;
+    juce::Rectangle<float> chordBounds (int index) const { return chordBounds (session_.chordEvents(), index); }
+    juce::Rectangle<float> chordBounds (const std::vector<Session::ChordEvent>&, int index) const;
     bool chordLaneVisible() const { return rulerHeight > rulerBand_ + 1.0f; }
     /** 코드 줄을 톡 했을 때 (index -1 = 빈 곳에 새 코드). 화면이 코드 고르기 시트를 연다. */
     std::function<void (double beat, int index)> onEditChord;
@@ -321,7 +325,8 @@ private:
 
     // Session::Listener
     void editReplaced() override;
-    void selectionChanged() override { syncChordLane(); noteSelection(); repaint(); for (auto* h : headers_) h->refresh(); }
+    void selectionChanged() override { syncChordLane(); noteSelection(); repaint(); refreshHeaders(); }
+    void refreshHeaders();
 
     void timerCallback() override;
     /** animate: 트랙이 생기고 지워질 때 줄을 미끄러지게 (프로젝트를 바꿀 때는 아니다). */
@@ -342,7 +347,8 @@ private:
     void promptMarkerName (int index);
 public:
     /** 마커 깃발의 화면 자리 (시험용). */
-    juce::Rectangle<float> markerBounds (int index) const;
+    juce::Rectangle<float> markerBounds (int index) const { return markerBounds (session_.markers(), index); }
+    juce::Rectangle<float> markerBounds (const std::vector<Session::Marker>&, int index) const;
 private:
 
     // ---- 페이드 손잡이 (고른 오디오 리전의 위쪽 두 모서리) ----
@@ -400,7 +406,7 @@ private:
     juce::Rectangle<float> clipBounds (const te::Clip&, int trackIndex) const;
     void syncRegionProxies();
     juce::OwnedArray<a11y::Proxy> regionProxies_;
-    juce::String regionProxyKey_;
+    juce::uint64 regionProxyKey_ = 0; // 보이는 리전들의 자리 · 이름 · 고름을 섞은 값
     Hit hitTest (juce::Point<float>, PointerKind) const;
     void repaintPlayheadStrip (float oldX, float newX);
     void renameClip (te::EditItemID);

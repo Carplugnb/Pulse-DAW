@@ -132,6 +132,7 @@ namespace
 
 int Session::importLmms (juce::InputStream& in, const juce::String& fileName, juce::String& report)
 {
+    const ScopedNotifyOnce once (*this); // 트랙이 여럿이어도 화면은 끝에 한 번만 고친다
     const auto text = readProjectText (in);
     auto xml = juce::parseXML (text);
     if (xml == nullptr || ! xml->hasTagName ("lmms-project"))

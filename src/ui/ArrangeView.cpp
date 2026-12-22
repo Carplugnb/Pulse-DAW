@@ -124,11 +124,14 @@ void TrackHeader::toggleInputMonitor()
     refresh();
 }
 
-void TrackHeader::refresh()
+void TrackHeader::refresh (te::AudioTrack* known, te::AudioTrack* selected)
 {
-    auto* tr = track();
+    auto* tr = known != nullptr && known->itemID == id_ ? known : track();
     if (tr == nullptr)
         return;
+    if (selected == nullptr)
+        selected = session_.selectedTrack();
+    const auto chosen = selected == tr;
 
     if (! name_.isBeingEdited() && name_.getText() != tr->getName())
         name_.setText (tr->getName(), juce::dontSendNotification);
@@ -141,17 +144,19 @@ void TrackHeader::refresh()
         // TalkBack 이 읽는 이름
         const auto name = tr->getName();
         auto title = juce::String::fromUTF8 ("트랙 ") + name;
-        if (session_.selectedTrack() == tr)
+        if (chosen)
             title << juce::String::fromUTF8 (", 선택됨");
         if (tr->isMuted (false))
             title << juce::String::fromUTF8 (", 음소거");
         if (tr->isSolo (false))
             title << juce::String::fromUTF8 (", 솔로");
         if (a11y_.getTitle() != title)
+        {
             a11y_.setTitle (title);
-        mute_.setTitle (name + juce::String::fromUTF8 (" 음소거"));
-        solo_.setTitle (name + juce::String::fromUTF8 (" 솔로"));
-        volume_.setTitle (name + juce::String::fromUTF8 (" 볼륨"));
+            mute_.setTitle (name + juce::String::fromUTF8 (" 음소거"));
+            solo_.setTitle (name + juce::String::fromUTF8 (" 솔로"));
+            volume_.setTitle (name + juce::String::fromUTF8 (" 볼륨"));
+        }
     }
     if (volume_.findColour (juce::Slider::trackColourId) != tr->getColour())
         volume_.setColour (juce::Slider::trackColourId, tr->getColour());
@@ -161,7 +166,8 @@ void TrackHeader::refresh()
         volume_.setValue (db, juce::dontSendNotification);
 
     const auto stack = session_.isStack (*tr);
-    const auto member = session_.stackOf (*tr) != nullptr;
+    auto* owner = session_.stackOf (*tr);
+    const auto member = owner != nullptr;
     const auto stackFolded = stack && session_.stackFolded (*tr);
     fold_.setIcon (stackFolded ? icons::Kind::chevronRight : icons::Kind::chevronDown);
     if (stack != stack_ || member != member_)
@@ -184,15 +190,14 @@ void TrackHeader::refresh()
     }
 
     // 주기적으로 불리므로, 보이는 것이 바뀐 때만 다시 그린다.
-    auto* owner = session_.stackOf (*tr);
-    const auto state = tr->getColour().toString() + juce::String ((int) (session_.selectedTrack() == tr)) + juce::String ((int) monitoring)
+    const auto state = tr->getColour().toString() + juce::String ((int) chosen) + juce::String ((int) monitoring)
                        + session_.instrumentLabel (*tr) + (stack ? juce::String (session_.stackMembers (*tr).size()) + (stackFolded ? "f" : "o") : juce::String())
                        + (owner != nullptr ? owner->getColour().toString() : juce::String());
     if (state != lastState_)
     {
         lastState_ = state;
         // 선택된 헤더는 바탕이 버튼 색(raised)과 같아지므로 M·S 버튼을 한 단계 밝게 해 보이게 한다.
-        const auto buttonFill = session_.selectedTrack() == tr ? theme::raisedHi : theme::raised;
+        const auto buttonFill = chosen ? theme::raisedHi : theme::raised;
         for (auto* b : { &mute_, &solo_ })
             b->setColour (juce::TextButton::buttonColourId, buttonFill);
         repaint();
@@ -1846,9 +1851,40 @@ void ArrangeView::syncRegionProxies()
     struct Item { te::Clip* clip; te::AudioTrack* track; juce::Rectangle<int> bounds; juce::String title; };
     std::vector<Item> items;
     const auto lanes = juce::Rectangle<float> ((float) lanesLeft(), (float) rulerHeight, (float) getWidth() - (float) lanesLeft(), (float) getHeight() - (float) rulerHeight);
-    const auto bars = session_.barMap();
     const auto tracks = rows();
-    juce::String key;
+    // 0.5초마다 불리지만 대개 그대로다: 글자를 만들지 않고 숫자 열쇠로 먼저 견준다
+    juce::uint64 key = 1469598103934665603ull;
+    const auto mix = [&key] (juce::uint64 v) { key = (key ^ v) * 1099511628211ull; };
+    const auto bars = session_.barMap(); // 이름에 마디 번호가 들어간다
+    for (const auto& seg : bars.segments)
+        mix (((juce::uint64) seg.bar << 16) ^ (juce::uint64) (seg.numerator * 32 + seg.denominator));
+    std::set<const te::Clip*> chosen;
+    for (auto* c : selectedClips())
+        chosen.insert (c);
+    for (int i = 0; i < tracks.size(); ++i)
+    {
+        const auto top = trackTop (i);
+        if (top > (float) getHeight() || top + (float) trackHeight_ < (float) rulerHeight)
+            continue;
+        mix ((juce::uint64) tracks[i]->getName().hashCode64());
+        for (auto* c : tracks[i]->getClips())
+        {
+            const auto visible = clipBounds (*c, i).getIntersection (lanes);
+            if (visible.getWidth() < 2.0f || visible.getHeight() < 2.0f)
+                continue;
+            const auto b = visible.toNearestInt();
+            mix (c->itemID.getRawID());
+            mix (((juce::uint64) (juce::uint32) b.getX() << 32) ^ (juce::uint64) (juce::uint32) b.getY());
+            mix (((juce::uint64) (juce::uint32) b.getWidth() << 32) ^ (juce::uint64) (juce::uint32) b.getHeight());
+            mix ((juce::uint64) juce::roundToInt (session_.clipStartBeat (*c) * 960.0));
+            mix ((juce::uint64) juce::roundToInt (session_.clipLengthBeats (*c) * 960.0));
+            mix ((juce::uint64) c->getName().hashCode64() + (chosen.count (c) > 0 ? 1u : 0u));
+        }
+    }
+    if (key == regionProxyKey_)
+        return;
+    regionProxyKey_ = key;
+
     for (int i = 0; i < tracks.size(); ++i)
         for (auto* c : tracks[i]->getClips())
         {
@@ -1862,14 +1898,10 @@ void ArrangeView::syncRegionProxies()
             auto title = tracks[i]->getName() + juce::String::fromUTF8 (" 트랙 ")
                        + (dynamic_cast<te::MidiClip*> (c) != nullptr ? juce::String::fromUTF8 ("MIDI 리전 ") : juce::String::fromUTF8 ("오디오 리전 "))
                        + c->getName() + ", " + juce::String (firstBar) + juce::String::fromUTF8 ("마디부터 ") + juce::String (barsLong) + juce::String::fromUTF8 ("마디");
-            if (isSelected (c))
+            if (chosen.count (c) > 0)
                 title << juce::String::fromUTF8 (", 선택됨");
             items.push_back ({ c, tracks[i], b.toNearestInt(), title });
-            key << c->itemID.toString() << b.toNearestInt().toString() << title << ";";
         }
-    if (key == regionProxyKey_)
-        return;
-    regionProxyKey_ = key;
     regionProxies_.clear();
     for (auto& it : items)
     {
@@ -2371,9 +2403,8 @@ void ArrangeView::trackAdded()
 }
 
 //==============================================================================
-juce::Rectangle<float> ArrangeView::markerBounds (int index) const
+juce::Rectangle<float> ArrangeView::markerBounds (const std::vector<Session::Marker>& all, int index) const
 {
-    const auto all = session_.markers();
     if (! juce::isPositiveAndBelow (index, (int) all.size()))
         return {};
     const auto& m = all[(size_t) index];
@@ -2385,9 +2416,9 @@ juce::Rectangle<float> ArrangeView::markerBounds (int index) const
 int ArrangeView::markerAt (juce::Point<float> p, PointerKind kind) const
 {
     const auto grow = kind == PointerKind::touch ? 8.0f : 2.0f;
-    const auto count = (int) session_.markers().size();
-    for (int i = count; --i >= 0;)
-        if (markerBounds (i).expanded (grow, grow).contains (p))
+    const auto all = session_.markers();
+    for (int i = (int) all.size(); --i >= 0;)
+        if (markerBounds (all, i).expanded (grow, grow).contains (p))
             return i;
     return -1;
 }
@@ -2414,20 +2445,19 @@ void ArrangeView::promptMarkerName (int index)
 //==============================================================================
 // 코드 트랙 줄
 
-juce::Rectangle<float> ArrangeView::chordBounds (int index) const
+juce::Rectangle<float> ArrangeView::chordBounds (const std::vector<Session::ChordEvent>& events, int index) const
 {
-    const auto events = session_.chordEvents();
     if (! chordLaneVisible() || ! juce::isPositiveAndBelow (index, (int) events.size()))
         return {};
-    const auto x0 = beatToX (events[(size_t) index].beat), x1 = beatToX (session_.chordEndBeat (index));
+    const auto x0 = beatToX (events[(size_t) index].beat), x1 = beatToX (session_.chordEndBeat (events, index));
     return { x0, rulerBand_ + 3.0f, juce::jmax (22.0f, x1 - x0), rulerHeight - rulerBand_ - 7.0f };
 }
 
 int ArrangeView::chordAt (juce::Point<float> p) const
 {
-    const auto count = (int) session_.chordEvents().size();
-    for (int i = count; --i >= 0;)
-        if (chordBounds (i).withY (rulerBand_).withHeight (rulerHeight - rulerBand_).contains (p))
+    const auto events = session_.chordEvents();
+    for (int i = (int) events.size(); --i >= 0;)
+        if (chordBounds (events, i).withY (rulerBand_).withHeight (rulerHeight - rulerBand_).contains (p))
             return i;
     return -1;
 }
@@ -2453,6 +2483,9 @@ void ArrangeView::paintChordLane (juce::Graphics& g)
 
     juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (lane.toNearestInt());
+    const auto dirty = g.getClipBounds().toFloat();
+    if (dirty.isEmpty())
+        return;
     const auto events = session_.chordEvents();
     const auto playing = session_.chordIndexAt (session_.positionBeats());
     const auto font = theme::font (13.0f, true);
@@ -2467,15 +2500,15 @@ void ArrangeView::paintChordLane (juce::Graphics& g)
     const auto dragging = drag_ == Drag::chord && moved_ && juce::isPositiveAndBelow (chordDragIndex_, (int) events.size());
     for (int i = 0; i < (int) events.size(); ++i)
     {
-        const auto b = chordBounds (i);
-        if (b.getRight() < left || b.getX() > w)
+        const auto b = chordBounds (events, i);
+        if (b.getRight() < left || b.getX() > w || ! b.intersects (dirty))
             continue;
         draw (b, session_.chordName (events[(size_t) i].chord), i == playing, dragging && i == chordDragIndex_ ? 0.3f : 1.0f);
     }
     if (dragging)
     {
         // 끄는 동안: 놓일 자리에 같은 너비로
-        const auto b = chordBounds (chordDragIndex_);
+        const auto b = chordBounds (events, chordDragIndex_);
         draw (b.withX (beatToX (chordDragBeat_)), session_.chordName (events[(size_t) chordDragIndex_].chord), true, 0.95f);
     }
     if (events.empty())
@@ -3108,6 +3141,14 @@ void ArrangeView::panZoom (juce::Point<float> centre, juce::Point<float> deltaPx
     repaint();
 }
 
+void ArrangeView::refreshHeaders()
+{
+    const auto tracks = rows();
+    auto* selected = session_.selectedTrack();
+    for (int i = 0; i < headers_.size(); ++i)
+        headers_[i]->refresh (tracks[i], selected);
+}
+
 void ArrangeView::timerCallback()
 {
     juce::Array<te::EditItemID> ids;
@@ -3124,8 +3165,7 @@ void ArrangeView::timerCallback()
 
     static int tick = 0;
     if (++tick % 4 == 0)
-        for (auto* h : headers_)
-            h->refresh();
+        refreshHeaders();
     if (tick % 15 == 0)
         syncRegionProxies();
 
@@ -3237,11 +3277,14 @@ void ArrangeView::renameClip (te::EditItemID id)
 
 juce::AudioThumbnail* ArrangeView::thumbnailFor (const juce::File& file) const
 {
+    // 그릴 때마다 불리므로, 이미 만든 파형이면 파일이 있는지 다시 묻지 않는다 (안드로이드의 공용 저장소는 묻는 것도 느리다)
+    const auto path = file.getFullPathName();
+    if (const auto found = thumbs_.find (path); found != thumbs_.end() && found->second != nullptr)
+        return found->second.get();
     if (! file.existsAsFile())
         return nullptr;
 
-    auto& t = thumbs_[file.getFullPathName()];
-    if (t == nullptr)
+    auto& t = thumbs_[path];
     {
         if (thumbFormats_.getNumKnownFormats() == 0)
             thumbFormats_.registerBasicFormats();
@@ -3256,6 +3299,10 @@ juce::AudioThumbnail* ArrangeView::thumbnailFor (const juce::File& file) const
 void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangle<float> b, juce::Colour colour, bool selected) const
 {
     if (b.getRight() < lanesLeft() || b.getX() > (float) getWidth())
+        return;
+    // 다시 그릴 칸에 안 걸치면 아무것도 하지 않는다 (재생 중에는 초마다 30번, 재생 위치의 좁은 줄만 다시 그린다)
+    const auto dirty = g.getClipBounds().toFloat();
+    if (! dirty.intersects (b.expanded (2.0f)))
         return;
 
     // 리전에 따로 정한 색이 있으면 그 색, 음소거한 리전은 빛바랜 색
@@ -3282,7 +3329,7 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
         auto title = b.withHeight (titleHeight + 2.0f);
         if (title.getX() < lanesLeft())
             title.setLeft (juce::jmin (lanesLeft(), title.getRight() - 30.0f));
-        if (title.getWidth() > 30.0f)
+        if (title.getWidth() > 30.0f && title.intersects (dirty))
         {
             g.setColour (juce::Colours::black.withAlpha (0.85f));
             g.setFont (theme::font (juce::jmin (12.5f, titleHeight - 3.0f), true));
@@ -3368,6 +3415,8 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
                 {
                     const auto x = b.getX() + (float) n->getStartBeat().inBeats() * ppb;
                     const auto w = juce::jmax (2.0f, (float) n->getLengthBeats().inBeats() * ppb - 1.0f);
+                    if (x > dirty.getRight() || x + w < dirty.getX())
+                        continue;
                     const auto y = area.getBottom() - ((float) (n->getNoteNumber() - lo) + 1.0f) * (area.getHeight() / range);
                     g.fillRect (x, y, w, juce::jmin (rowH, 3.0f));
                 }
@@ -3433,12 +3482,14 @@ void ArrangeView::paint (juce::Graphics& g)
     const auto left = lanesLeft();
     const auto allTracks = rows();
     auto* selTrack = session_.selectedTrack();
+    // 다시 그릴 칸 (재생 중에는 재생 위치의 좁은 줄뿐): 여기에 안 걸리는 줄 · 격자 · 리전은 건너뛴다
+    const auto dirty = g.getClipBounds().toFloat();
 
     // 레인
     for (int i = 0; i < allTracks.size(); ++i)
     {
         const auto top = trackTop (i);
-        if (top > h || top + trackHeight_ < rulerHeight)
+        if (top > h || top + trackHeight_ < rulerHeight || top > dirty.getBottom() || top + (float) trackHeight_ < dirty.getY())
             continue;
 
         g.setColour (allTracks[i] == selTrack ? theme::laneSelected : theme::background);
@@ -3457,7 +3508,7 @@ void ArrangeView::paint (juce::Graphics& g)
     bars.forEachLine (scrollBeats_, viewEndBeat, beatsVisible, [&] (double beat, bool isBar, int)
     {
         const auto x = beatToX (beat);
-        if (x >= left)
+        if (x >= left && x >= dirty.getX() - 2.0f && x <= dirty.getRight() + 2.0f)
             theme::gridLine (g, x, (float) rulerHeight, (float) h, isBar ? theme::lineMid : theme::line);
     });
 
@@ -3496,7 +3547,7 @@ void ArrangeView::paint (juce::Graphics& g)
                     {
                         const auto x1 = beatToX (session_.clipStartBeat (*c));
                         const auto x2 = beatToX (session_.clipStartBeat (*c) + session_.clipLengthBeats (*c));
-                        if (x2 < left || x1 > w)
+                        if (x2 < juce::jmax (left, dirty.getX() - 2.0f) || x1 > juce::jmin (w, dirty.getRight() + 2.0f))
                             continue;
                         auto colour = session_.clipColour (*c);
                         if (colour.isTransparent())
@@ -3636,6 +3687,8 @@ void ArrangeView::paint (juce::Graphics& g)
             if (bar % barStep != 0)
                 return;
             const auto x = beatToX (beat);
+            if (x > dirty.getRight() || x + 46.0f < dirty.getX())
+                return;
             g.setColour (theme::textDim);
             g.fillRect (x, rulerBand_ - 8.0f, 1.0f, 8.0f);
             g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, 13.0f, 40.0f, rulerBand_ - 15.0f), juce::Justification::centredLeft);
@@ -3696,7 +3749,7 @@ void ArrangeView::paint (juce::Graphics& g)
             const auto all = session_.markers();
             for (int i = 0; i < (int) all.size(); ++i)
             {
-                const auto flag = markerBounds (i);
+                const auto flag = markerBounds (all, i);
                 if (flag.getRight() < left || flag.getX() > w)
                     continue;
                 g.setColour (markerColour.withAlpha (0.28f));

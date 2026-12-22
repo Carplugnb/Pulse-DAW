@@ -75,7 +75,12 @@ private:
         if (++ticks_ % 20 == 0) // 5초마다 (JNI)
             thermal_ = systeminfo::thermalStatus();
         evaluate (false);
-        repaint();
+        // 보이는 것이 바뀐 때만 그린다 (멈춰 있을 때 화면을 깨우지 않게)
+        if (const auto shown = juce::roundToInt (cpu_ * 100.0f) * 10 + thermal_; shown != shown_)
+        {
+            shown_ = shown;
+            repaint();
+        }
     }
 
     void evaluate (bool immediately)
@@ -137,6 +142,7 @@ private:
         ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40));
     }
 
+    int shown_ = -1;
     Session& session_;
     float cpu_ = 0.0f;
     int thermal_ = -1, ticks_ = 0, overloadTicks_ = 0;

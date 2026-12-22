@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "engine/Session.h"
 #include "tests/PaintBench.h"
+#include "tests/PerfBench.h"
 #include "tests/SelfTest.h"
 #include "tests/UiTest.h"
 #include "tests/DeviceScenario.h"
@@ -206,6 +207,13 @@ public:
         if (commandLine.contains ("--paintbench"))
         {
             setApplicationReturnValue (runPaintBench());
+            quit();
+            return;
+        }
+
+        if (commandLine.contains ("--perfbench"))
+        {
+            setApplicationReturnValue (runPerfBench());
             quit();
             return;
         }

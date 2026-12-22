@@ -80,7 +80,8 @@ public:
     te::AutomatableParameter* panParam() const;
     bool isMaster() const { return master_; }
     void refresh();
-    void updateMeter();
+    /** known: 이미 찾아 둔 이 채널의 트랙 (없거나 다르면 ID 로 찾는다). */
+    void updateMeter (te::AudioTrack* known = nullptr);
 
     juce::Slider& fader() { return fader_; }
     juce::Slider& panKnob() { return pan_; }
@@ -149,7 +150,17 @@ public:
     bool isRows() const { return rows_; }
 
 private:
-    void editReplaced() override { rebuild(); }
+    void editReplaced() override
+    {
+        strips_.clear();
+        buses_.clear();
+        ids_.clear();
+        busIds_.clear();
+        syncStrips();
+    }
+    void visibilityChanged() override { syncStrips(); }
+    /** 트랙 · 버스가 바뀌었으면 채널을 다시 만든다 (보일 때만: 숨은 믹서는 보이게 될 때 만든다). */
+    void syncStrips();
     void selectionChanged() override { repaint(); for (auto* s : strips_) s->repaint(); }
     void timerCallback() override;
     void rebuild();

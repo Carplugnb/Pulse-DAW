@@ -672,7 +672,18 @@ private:
     static int tileWidth (int height) { return juce::jlimit (190, 250, height); }
 
     void selectionChanged() override { rebuildIfNeeded(); }
-    void editReplaced() override { closeDetail(); rebuild(); }
+    void editReplaced() override
+    {
+        closeDetail();
+        dropTiles(); // 옛 프로젝트의 플러그인을 가리키는 손잡이를 남기지 않는다
+        rebuildIfNeeded();
+    }
+    void visibilityChanged() override { rebuildIfNeeded(); }
+    void dropTiles()
+    {
+        tiles_.clear();
+        shownIds_.clear();
+    }
 
     void timerCallback() override
     {
@@ -709,8 +720,13 @@ private:
                 closeDetail();
         }
 
-        if (currentIds() != shownIds_)
+        if (currentIds() == shownIds_)
+            return;
+        // 안 보이는 동안에는 만들지 않는다 (전에는 트랙을 고를 때마다 숨은 패널이 손잡이를 모두 새로 만들었다). 보이게 되면 만든다
+        if (ui::isVisibleInTree (*this))
             rebuild();
+        else
+            dropTiles();
     }
 
     void rebuild()

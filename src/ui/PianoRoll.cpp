@@ -1184,6 +1184,9 @@ void PianoRoll::paint (juce::Graphics& g)
     const auto lowPitch = yToPitch (h);
     const auto highPitch = yToPitch (rulerHeight);
     const auto gridArea = juce::Rectangle<float> (keyWidth, rulerHeight, w - keyWidth, h - rulerHeight);
+    // 다시 그릴 칸 (재생 중에는 재생 위치의 좁은 줄뿐): 안 걸치는 격자선 · 노트 · 글자 · 건반은 건너뛴다
+    const auto dirty = g.getClipBounds().toFloat();
+    const auto touchesX = [&dirty] (float x0, float x1) { return x1 >= dirty.getX() - 1.0f && x0 <= dirty.getRight() + 1.0f; };
     const auto whiteRow = theme::rollWhite;
     const auto blackRow = theme::rollBlack;
 
@@ -1207,10 +1210,12 @@ void PianoRoll::paint (juce::Graphics& g)
         const auto viewEnd = scrollBeats_ + (w - keyWidth) / pixelsPerBeat_;
         if (showFine)
             for (auto beat = std::floor (scrollBeats_ / unit) * unit; beat < viewEnd; beat += unit)
-                theme::gridLine (g, (float) beatToX (beat), (float) rulerHeight, h, theme::line);
+                if (const auto x = (float) beatToX (beat); touchesX (x, x))
+                    theme::gridLine (g, x, (float) rulerHeight, h, theme::line);
         bars.forEachLine (clipStart() + scrollBeats_, clipStart() + viewEnd, true, [&] (double absolute, bool isBar, int)
         {
-            theme::gridLine (g, (float) beatToX (absolute - clipStart()), (float) rulerHeight, h, isBar ? theme::lineStrong : theme::lineMid);
+            if (const auto x = (float) beatToX (absolute - clipStart()); touchesX (x, x))
+                theme::gridLine (g, x, (float) rulerHeight, h, isBar ? theme::lineStrong : theme::lineMid);
         });
 
         // 클립 끝 바깥은 어둡게
@@ -1230,7 +1235,8 @@ void PianoRoll::paint (juce::Graphics& g)
         for (auto* n : noteArray())
         {
             auto b = noteBounds (*n).reduced (0.5f, 1.0f);
-            if (b.getRight() < keyWidth || b.getX() > w || b.getBottom() < rulerHeight || b.getY() > h)
+            if (b.getRight() < keyWidth || b.getX() > w || b.getBottom() < rulerHeight || b.getY() > h
+                || ! dirty.intersects (b.expanded (1.5f)))
                 continue;
 
             const auto selected = selection_.count (n) > 0;
@@ -1311,6 +1317,8 @@ void PianoRoll::paint (juce::Graphics& g)
             if (pixelsPerBeat_ * perBar < 36.0 && bar % 2 != 0)
                 continue;
             const auto x = beatToX (rulerBars.barStart (bar) - clipStart());
+            if (! touchesX ((float) x, (float) x + 46.0f))
+                continue;
             const auto absoluteBar = bar + 1;
             g.setColour (theme::textDim);
             g.fillRect (x, rulerHeight - 7.0f, 1.0f, 7.0f);
@@ -1329,9 +1337,10 @@ void PianoRoll::paint (juce::Graphics& g)
     g.fillRect (0.0f, rulerHeight - 1.0f, w, 1.0f);
 
     // 왼쪽 건반 (Logic처럼 실제 건반 모양)
-    g.setColour (juce::Colour (0xffdcdce0));
-    g.fillRect (0.0f, rulerHeight, keyWidth, h - rulerHeight);
+    if (dirty.getX() < keyWidth)
     {
+        g.setColour (juce::Colour (0xffdcdce0));
+        g.fillRect (0.0f, rulerHeight, keyWidth, h - rulerHeight);
         juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (juce::Rectangle<float> (0.0f, rulerHeight, keyWidth, h - rulerHeight).toNearestInt());
         g.setFont (theme::small (juce::jmin (10.5f, rowH - 2.0f), true));

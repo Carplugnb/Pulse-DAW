@@ -11,6 +11,16 @@ namespace pd::ui
 
 inline juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
 
+/** 자신과 위의 부품이 모두 보이는 상태인지. 안 보이는 패널이 주기적으로 하는 일을 쉬게 하는 데 쓴다.
+    (isShowing 과 달리 창에 붙어 있지 않아도 된다: 화면 없이 도는 시험에서도 같은 답) */
+inline bool isVisibleInTree (const juce::Component& c)
+{
+    for (auto* p = &c; p != nullptr; p = p->getParentComponent())
+        if (! p->isVisible())
+            return false;
+    return true;
+}
+
 } // namespace pd::ui
 
 namespace pd

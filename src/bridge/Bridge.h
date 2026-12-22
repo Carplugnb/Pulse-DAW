@@ -261,6 +261,8 @@ private:
     std::atomic<bool> prepared_ { false };
     std::atomic<int> lateBlocks_ { 0 };
     juce::MemoryBlock lastState_;
+    std::atomic<bool> stateDirty_ { true }; // 지난번에 상태를 받은 뒤로 바뀐 것이 있을 수 있는지
+    bool externalEditor_ = false;
     juce::CriticalSection stateLock_;
 
     juce::AbstractFifo paramFifo_ { 2048 };

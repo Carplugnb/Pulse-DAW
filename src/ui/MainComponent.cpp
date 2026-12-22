@@ -1353,7 +1353,6 @@ void MainComponent::resized()
         // 접히는 동안: 높이는 그대로 두고 아래 보기 막대 뒤로 미끄러져 들어간다
         controlBar_.bottomRow().setVisible (true);
         controlBar_.bottomRow().setBounds (r.removeFromBottom (bh).withHeight (ControlBar::bottomRowHeightFor (getWidth())));
-        viewBar_.toFront (false);
     }
     else
     {
@@ -1378,31 +1377,51 @@ void MainComponent::resized()
 
     const auto raiseBars = [this]
     {
-        // 밀려 들어오는 칸이 가장자리 막대 위로 지나가지 않게 막대를 그 위에 둔다
-        browser_.toFront (false);
-        inspector_.toFront (false);
-        thumbBar_.toFront (false);
-        thumbStrip_.toFront (false);
         if (expressionStrip_.isVisible())
         {
             // 오른쪽 가장자리 (오른손), 위 막대 아래부터 아래 막대 위까지 트랙 · 패널 위에 덮는다
             auto m = middleArea();
             expressionStrip_.setBounds (m.removeFromRight (ExpressionStrip::width));
-            expressionStrip_.toFront (false);
         }
-        controlBar_.bottomRow().toFront (false);
-        viewBar_.toFront (false);
-        controlBar_.toFront (false);
-        raiseFloating();
         if (home_ != nullptr)
-        {
             home_->setBounds (getLocalBounds());
-            home_->toFront (false);
-        }
-        if (overlay_ != nullptr)
-            overlay_->toFront (false);
         ripple_.setBounds (getLocalBounds());
-        ripple_.toFront (false);
+
+        // 밀려 들어오는 칸이 가장자리 막대 위로 지나가지 않게 막대를 그 위에 둔다. 아래 것부터 위로:
+        // 옆 칸 → 막대 → 뜬 창 → 첫 화면 → 시트 → 물결.
+        // 앞으로 꺼낼 때마다 그 부품 전체를 다시 그리므로, 순서가 이미 맞으면 건드리지 않는다
+        std::vector<juce::Component*> order { &browser_, &inspector_, &thumbBar_, &thumbStrip_ };
+        if (expressionStrip_.isVisible())
+            order.push_back (&expressionStrip_);
+        order.push_back (&controlBar_.bottomRow());
+        order.push_back (&viewBar_);
+        order.push_back (&controlBar_);
+        if (spliceWindow_ != nullptr)
+        {
+            spliceWindow_->keepInside();
+            order.push_back (spliceWindow_.get());
+        }
+        if (home_ != nullptr)
+            order.push_back (home_.get());
+        if (overlay_ != nullptr)
+            order.push_back (overlay_.get());
+        order.push_back (&ripple_);
+
+        // 트랙 · 아래 패널들은 모두 그 밑에
+        int last = -1;
+        for (juce::Component* c : { (juce::Component*) &tracks_, (juce::Component*) &editor_, (juce::Component*) &plugins_,
+                                    (juce::Component*) &mixer_, (juce::Component*) &keyboard_ })
+            last = juce::jmax (last, getIndexOfChildComponent (c));
+        bool inOrder = true;
+        for (auto* c : order)
+        {
+            const auto index = getIndexOfChildComponent (c);
+            inOrder = inOrder && index > last;
+            last = index;
+        }
+        if (! inOrder)
+            for (auto* c : order)
+                c->toFront (false);
     };
 
     const auto handle = handleArea();

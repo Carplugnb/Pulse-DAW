@@ -451,7 +451,7 @@ te::MidiClip* Session::createSessionPlayer (te::AudioTrack& track, const PlayerS
     if (! events.empty())
     {
         from = floorToBar (events.front().beat);
-        to = chordEndBeat ((int) events.size() - 1);
+        to = chordEndBeat (events, (int) events.size() - 1);
     }
     if (loopEnabled() && loopEndBeat() > loopStartBeat() + 0.5)
     {
