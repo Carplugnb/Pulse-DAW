@@ -25,7 +25,7 @@ juce_add_plugin(PDTestSynth
     NEEDS_MIDI_INPUT TRUE
     FORMATS VST3)
 
-target_sources(PDTestSynth PRIVATE TestSynth.cpp)
+target_sources(PDTestSynth PRIVATE TestSynth.cpp GpuPanel.cpp)
 
 target_compile_definitions(PDTestSynth PUBLIC
     JUCE_WEB_BROWSER=0

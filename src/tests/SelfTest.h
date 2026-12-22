@@ -3,6 +3,7 @@
 
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
+#include "../bridge/WinScreen.h"
 
 #include "TestUtils.h"
 #include "../engine/Tuner.h"
@@ -6294,6 +6295,25 @@ inline int runSelfTest()
     {
         Session again (folder, true);
         check (std::abs (again.bpm() - 133.0) < 0.01, "changes are saved on exit and the last project reopens");
+    }
+
+    //==========================================================================
+    // Windows 플러그인 화면이 까맣기만 한지 알아보기 (포인터만 떠 있는 것도 빈 화면, 손잡이가 있으면 그려진 화면)
+    {
+        constexpr int w = 428, h = 285;
+        std::vector<std::uint32_t> px ((size_t) (w * h), 0xff000000u);
+        const auto fill = [&] (int x0, int y0, int fw, int fh, std::uint32_t c)
+        {
+            for (int y = y0; y < y0 + fh; ++y)
+                for (int x = x0; x < x0 + fw; ++x)
+                    px[(size_t) (y * w + x)] = c;
+        };
+        check (winscreen::mostlyOneColour (px.data(), w, h), "an all-black plug-in screen counts as blank");
+        fill (4, 4, 12, 18, 0xffffffffu);
+        check (winscreen::mostlyOneColour (px.data(), w, h), "a screen with only the mouse pointer counts as blank");
+        fill (60, 60, 70, 70, 0xff3366ccu);
+        check (! winscreen::mostlyOneColour (px.data(), w, h), "a screen with a knob on it does not count as blank");
+        check (! winscreen::mostlyOneColour (nullptr, 0, 0), "a screen that cannot be read is not called blank");
     }
 
     //==========================================================================

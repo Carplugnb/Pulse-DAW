@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <cstdint>
 
 /** Wine 플러그인 화면을 앱 안에 띄우는 X 서버 (안드로이드: WinScreen.java, Winlator 의 X 서버 · Vortek).
 
@@ -22,6 +23,9 @@ bool hasVulkan();
 /** 지금 보이는 X 창 수 (시험용). */
 int mappedWindows();
 
+/** 그림이 거의 한 가지 색뿐인가 (플러그인이 아무것도 그리지 못했다). 마우스 포인터만 떠 있는 것도 빈 화면으로 본다. */
+bool mostlyOneColour (const std::uint32_t* pixels, int width, int height);
+
 /** X 화면을 보여 주는 칸. 플러그인 창은 X 화면 왼쪽 위 (w × h) 에 있다.
     손가락은 Java 쪽에서 바로 X 마우스로 바뀐다 (톡 = 클릭, 끌기, 0.5초 꾹 = 오른쪽 클릭, 두 손가락 = 휠).
     화면은 하나라 가장 나중에 붙은 칸이 가져간다. */
@@ -37,6 +41,8 @@ public:
     void setContentSize (int w, int h);
     /** 화면 그림을 읽는다 (시험용, GL 스레드에서 읽어 온다). 실패하면 빈 그림. */
     juce::Image capture (int timeoutMs = 2000);
+    /** 지금 화면이 비어 있나. 읽지 못했으면 false (모르면 비었다고 하지 않는다). */
+    bool looksBlank();
 
     void resized() override;
     void visibilityChanged() override;

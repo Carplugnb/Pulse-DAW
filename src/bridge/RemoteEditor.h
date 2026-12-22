@@ -72,7 +72,18 @@ public:
     {
         g.fillAll (juce::Colour (0xff101010));
         if (screen_ != nullptr)
+        {
+            if (blank_.load())
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.85f));
+                g.setFont (juce::FontOptions (14.0f));
+                g.drawFittedText (juce::String::fromUTF8 ("이 플러그인은 아직 화면을 그리지 못해요. 소리는 그대로 나요.\n"
+                                                          "위의 '간단히' · '파라미터' 보기에서 조작할 수 있어요."),
+                                  getLocalBounds().removeFromTop (barHeight()).withTrimmedLeft (12).withTrimmedRight (104),
+                                  juce::Justification::centredLeft, 2);
+            }
             return;
+        }
         const juce::ScopedLock sl (lock_);
         if (image_.isValid() && ! blank_.load())
             g.drawImageAt (image_, 0, 0);
@@ -98,8 +109,8 @@ public:
         {
             // X 화면은 안드로이드 뷰라 그 위에 JUCE 단추를 그릴 수 없다: 위 띠에 단추, 아래가 화면
             auto r = getLocalBounds();
-            auto bar = r.removeFromTop (barHeight);
-            keys_.setBounds (bar.removeFromRight (96).reduced (3));
+            auto bar = r.removeFromTop (barHeight());
+            keys_.setBounds (bar.removeFromRight (96).withHeight (normalBar).reduced (3));
             screen_->setBounds (r);
             return;
         }
@@ -178,6 +189,7 @@ private:
             }
             setSize (juce::jmax (100, w), juce::jmax (100, h));
         }
+        checkScreen();
         if (repaintNeeded_.exchange (false))
             repaint();
         keys_.setVisible (opened_.load());
@@ -372,13 +384,36 @@ private:
         screen_->setContentSize (w, h);
         keys_.toFront (false);
         // 플러그인 크기로 한 번 알린 뒤 늘였다 줄였다 할 수 있게 (변환으로 줄이면 안드로이드 뷰가 따라 줄지 않는다)
-        setSize (w, h + barHeight);
+        setSize (w, h + barHeight());
+        nextScreenCheck_ = juce::Time::getMillisecondCounter() + 6000; // 큰 플러그인은 첫 그림까지 몇 초 걸린다
+        screenChecks_ = 0;
         setResizable (true, false);
         resized();
         repaint();
     }
 
-    static constexpr int barHeight = 36;
+    /** 앱 안 X 서버 화면이 비어 있으면 (플러그인이 그리지 못함) 위 띠에 안내를 띄우고, 그려지면 거둔다.
+        화면은 가리지 않는다: 늦게 그려지는 플러그인도 있다. 한 번 그려진 것을 보면 더 보지 않는다. */
+    void checkScreen()
+    {
+        constexpr int maxChecks = 20;
+        const auto now = juce::Time::getMillisecondCounter();
+        if (screen_ == nullptr || screenChecks_ >= maxChecks || now < nextScreenCheck_ || ! isShowing())
+            return;
+        ++screenChecks_;
+        nextScreenCheck_ = now + 3000;
+        const auto blank = screen_->looksBlank();
+        if (! blank)
+            screenChecks_ = maxChecks;
+        if (blank_.exchange (blank) != blank)
+        {
+            resized();
+            repaint();
+        }
+    }
+
+    static constexpr int normalBar = 36;
+    int barHeight() const { return blank_.load() ? 48 : normalBar; }
 
     static juce::Identifier pdbridge_msg (const char* name) { return juce::Identifier (name); }
 
@@ -391,7 +426,8 @@ private:
     std::deque<Input> inputs_;
     std::atomic<bool> opened_ { false }, sizeChanged_ { false }, repaintNeeded_ { false }, blank_ { false }, x11_ { false };
     std::unique_ptr<winscreen::View> screen_;
-    juce::uint32 firstUniform_ = 0;
+    juce::uint32 firstUniform_ = 0, nextScreenCheck_ = 0;
+    int screenChecks_ = 0;
     std::atomic<int> frames_ { 0 };
     std::atomic<juce::uint32> lastInput_ { 0 };
     juce::Point<int> pressAt_;
