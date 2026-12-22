@@ -949,6 +949,7 @@ void MainComponent::renderProbeTick()
 
 void MainComponent::watchDropouts()
 {
+    bridge::setup::setBusy (session_.isPlaying() || session_.isRecording()); // 런타임 풀기 같은 무거운 일은 멈춘 뒤에
     // 재생 중 소리 끊김(xrun)이 계속 생기면 한 번 알린다. 미러링 앱(scrcpy 등)이 소리를 가져가거나
     // 화면 녹화가 켜져 있으면 오디오가 빠른 길을 못 써 매 블록이 끊긴다 (태블릿 시험에서 초당 47번).
     auto* d = session_.engine().getDeviceManager().deviceManager.getCurrentAudioDevice();

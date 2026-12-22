@@ -39,6 +39,8 @@ namespace
         notifyListeners();
     }
 
+    std::atomic<bool>& busy() { static std::atomic<bool> b { false }; return b; }
+
     juce::File installedFolder() { return runtimesFolder().getChildFile (folderName); }
 
     std::optional<Runtime> installedWine()
@@ -85,7 +87,7 @@ namespace
         Worker() : juce::Thread ("Pulse runtime setup") {}
         ~Worker() override { stopThread (10000); }
 
-        bool userAsked = false;
+        std::atomic<bool> userAsked { false };
 
         void run() override
         {
@@ -120,6 +122,9 @@ namespace
                 return;
 
             // 열려 있는 Windows 플러그인의 발밑을 갈지 않는다: 다 닫히면, 아니면 다음에 앱을 켤 때 (finishPending)
+            waitForQuiet();
+            if (threadShouldExit())
+                return;
             juce::String error;
             auto swap = swapInRuntime (folderName, error);
             if (swap == RuntimeSwap::inUse && installed)
@@ -160,52 +165,81 @@ namespace
                 return fail (juce::String::fromUTF8 ("저장 공간이 모자라요. ") + megabytes (need) + juce::String::fromUTF8 (" 가 있어야 하는데 ") + megabytes (room)
                              + juce::String::fromUTF8 (" 남았어요"));
 
-            // 받기 (앱 캐시에, 이어 받지는 않는다)
+            // 받기 (앱 캐시에, 이어 받지는 않는다). 지난번에 다 받아 두고 깔지 못한 채 꺼졌으면 그것을 쓴다
             const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pd-wine-runtime-download.zip");
-            const juce::ScopeGuard cleanUp { [&] { temp.deleteFile(); } };
-            temp.deleteFile();
-            {
-                set (Stage::downloading, {}, 0.0f, 0, latest.size);
-                auto in = juce::URL (latest.url).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                                                                        .withConnectionTimeoutMs (20000).withNumRedirectsToFollow (8));
-                juce::FileOutputStream out (temp);
-                if (in == nullptr || ! out.openedOk())
-                    return fail (juce::String::fromUTF8 ("받지 못했어요 (연결)"));
-                const auto total = latest.size > 0 ? latest.size : in->getTotalLength();
-                juce::HeapBlock<char> buffer (1 << 16);
-                juce::int64 done = 0, lastReport = 0;
-                for (;;)
-                {
-                    if (threadShouldExit())
-                        return false;
-                    const auto n = in->read (buffer, 1 << 16);
-                    if (n <= 0)
-                        break;
-                    out.write (buffer, (size_t) n);
-                    done += n;
-                    if (done - lastReport > 512 * 1024)
-                    {
-                        lastReport = done;
-                        set (Stage::downloading, {}, total > 0 ? (float) ((double) done / (double) total) : 0.0f, done, total);
-                    }
-                }
-                out.flush();
-                if (latest.size > 0 && done != latest.size)
-                    return fail (juce::String::fromUTF8 ("받다가 끊겼어요 (") + megabytes (done) + " / " + megabytes (latest.size) + ")");
-            }
-
-            set (Stage::installing, juce::String::fromUTF8 ("확인하고 까는 중…"));
-            juce::FileInputStream zipIn (temp);
-            if (latest.sha256.isNotEmpty())
+            const auto intact = [&]
             {
                 juce::FileInputStream check (temp);
-                if (juce::SHA256 (check).toHexString().toLowerCase() != latest.sha256)
+                return check.openedOk() && (latest.sha256.isEmpty() || juce::SHA256 (check).toHexString().toLowerCase() == latest.sha256);
+            };
+            if (latest.sha256.isEmpty() || temp.getSize() != latest.size || ! intact())
+            {
+                if (const auto why = download (latest, temp); why.isNotEmpty() || threadShouldExit())
+                {
+                    temp.deleteFile();
+                    return ! threadShouldExit() && fail (why);
+                }
+                set (Stage::installing, juce::String::fromUTF8 ("확인하고 까는 중…"));
+                if (! intact())
+                {
+                    temp.deleteFile();
                     return fail (juce::String::fromUTF8 ("받은 파일이 깨졌어요. 다시 받아 주세요"));
+                }
             }
+
+            waitForQuiet();
+            if (threadShouldExit())
+                return false; // 받은 파일은 남겨 둔다
+            set (Stage::installing, juce::String::fromUTF8 ("확인하고 까는 중…"));
             juce::String error;
-            if (! unpackRuntime (zipIn, folderName, latest.version, error))
-                return fail (error.isNotEmpty() ? error : juce::String::fromUTF8 ("깔지 못했어요"));
-            return true;
+            bool unpacked = false;
+            {
+                juce::FileInputStream zipIn (temp);
+                unpacked = unpackRuntime (zipIn, folderName, latest.version, error);
+            }
+            temp.deleteFile();
+            return unpacked || fail (error.isNotEmpty() ? error : juce::String::fromUTF8 ("깔지 못했어요"));
+        }
+
+        /** 받아서 temp 에 적는다. 못 받았으면 까닭. */
+        juce::String download (const Latest& latest, const juce::File& temp)
+        {
+            temp.deleteFile();
+            set (Stage::downloading, {}, 0.0f, 0, latest.size);
+            auto in = juce::URL (latest.url).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                                                    .withConnectionTimeoutMs (20000).withNumRedirectsToFollow (8));
+            juce::FileOutputStream out (temp);
+            if (in == nullptr || ! out.openedOk())
+                return juce::String::fromUTF8 ("받지 못했어요 (연결)");
+            const auto total = latest.size > 0 ? latest.size : in->getTotalLength();
+            juce::HeapBlock<char> buffer (1 << 16);
+            juce::int64 done = 0, lastReport = 0;
+            while (! threadShouldExit())
+            {
+                const auto n = in->read (buffer, 1 << 16);
+                if (n <= 0)
+                    break;
+                out.write (buffer, (size_t) n);
+                done += n;
+                if (done - lastReport > 512 * 1024)
+                {
+                    lastReport = done;
+                    set (Stage::downloading, {}, total > 0 ? (float) ((double) done / (double) total) : 0.0f, done, total);
+                }
+            }
+            out.flush();
+            if (latest.size > 0 && done != latest.size)
+                return juce::String::fromUTF8 ("받다가 끊겼어요 (") + megabytes (done) + " / " + megabytes (latest.size) + ")";
+            return {};
+        }
+
+        /** 풀기(파일 4천여 개)와 Windows 준비는 무겁다: 재생 · 녹음하는 동안에는 소리가 끊기지 않게 미룬다. 사용자가 시킨 것이면 바로. */
+        void waitForQuiet()
+        {
+            if (busy().load() && ! userAsked.load() && ! installedWine())
+                set (Stage::installing, juce::String::fromUTF8 ("재생이 멈추면 이어서 준비해요"));
+            while (busy().load() && ! userAsked.load() && ! threadShouldExit())
+                wait (1000);
         }
 
         /** Windows 준비 (wineboot) 를 미리: 처음 플러그인을 고를 때 20초쯤 기다리지 않게. */
@@ -217,6 +251,9 @@ namespace
             }
             if (! isPrefixReady (r) || prefixNeedsUpdate (r))
             {
+                waitForQuiet();
+                if (threadShouldExit())
+                    return;
                 set (Stage::preparing, juce::String::fromUTF8 ("Windows 를 준비하는 중… (한 번만)"));
                 juce::String log;
                 if (! preparePrefix (r, log))
@@ -236,6 +273,8 @@ namespace
 
     std::unique_ptr<Worker>& worker() { static std::unique_ptr<Worker> w; return w; }
 }
+
+void setBusy (bool playingOrRecording) { busy() = playingOrRecording; }
 
 Status status()
 {

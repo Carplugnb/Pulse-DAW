@@ -131,14 +131,18 @@ private:
     juce::BorderSize<int> lastInsets_;
 };
 
-/** --runtime-setup: Windows 플러그인 런타임을 받아 깔고 준비하는 것만 (UI 없이). 단계가 바뀔 때마다 한 줄씩 찍는다. */
+/** --runtime-setup: Windows 플러그인 런타임을 받아 깔고 준비하는 것만 (UI 없이). 단계가 바뀔 때마다 한 줄씩 찍는다.
+    --while-playing 을 붙이면 켤 때 뒤에서 받는 것처럼, 처음 20초는 재생 중인 셈으로 (무거운 일이 그동안 미뤄지는지). */
 class RuntimeCheck : private juce::Timer
 {
 public:
-    explicit RuntimeCheck (std::function<void (int)> done) : done_ (std::move (done))
+    RuntimeCheck (bool whilePlaying, std::function<void (int)> done) : done_ (std::move (done))
     {
         std::cout << "runtime-setup: " << bridge::setup::latestUrls().joinIntoString (", ") << std::endl;
-        bridge::setup::start (true);
+        bridge::setup::setBusy (whilePlaying);
+        bridge::setup::start (! whilePlaying);
+        if (whilePlaying)
+            juce::Timer::callAfterDelay (20000, [] { std::cout << "runtime-setup: (stopped playing)" << std::endl; bridge::setup::setBusy (false); });
         startTimer (300);
     }
 
@@ -231,7 +235,7 @@ public:
         if (commandLine.contains ("--runtime-setup"))
         {
             folders::ensureAll();
-            runtimeCheck_ = std::make_unique<RuntimeCheck> ([this] (int rc) { setApplicationReturnValue (rc); quit(); });
+            runtimeCheck_ = std::make_unique<RuntimeCheck> (commandLine.contains ("--while-playing"), [this] (int rc) { setApplicationReturnValue (rc); quit(); });
             return;
         }
 

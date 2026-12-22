@@ -35,6 +35,8 @@ void start (bool userAsked);
 void finishPending();
 /** 앱을 켤 때 (안드로이드만, 시험 · 시나리오에서는 부르지 않는다). 설정에서 끄면 아무것도 안 한다. */
 void startAtLaunch();
+/** 재생 · 녹음 중인가 (앱 화면이 1초마다 알려 준다). 그동안 뒤에서 하는 무거운 일(풀기 · Windows 준비)을 미룬다. */
+void setBusy (bool playingOrRecording);
 /** 앱을 닫을 때 받던 것을 멈춘다. */
 void stop();
 
