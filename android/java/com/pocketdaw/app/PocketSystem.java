@@ -164,7 +164,7 @@ public final class PocketSystem
         return (type != null && type.startsWith ("audio/") ? "sound:" : "") + uri;
     }
 
-    /** 시험: 다른 앱이 이 주소로 앱을 부른 것처럼. (시스템을 거치는 길은 tools/robo/return-from-browser.json 이 본다) */
+    /** 시험: 다른 앱이 이 주소로 앱을 부른 것처럼. */
     public static void pretendShared (android.app.Activity activity, String address)
     {
         if (activity != null)

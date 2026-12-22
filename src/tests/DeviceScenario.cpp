@@ -1210,7 +1210,8 @@ void DeviceScenario::build()
     });
 
     // 10. Splice 에서 찾기. 브라우저에서 로그인을 마치면 이 주소로 앱이 불린다 (시작한 적 없는 로그인이므로 거절해야 맞다).
-    //     게임 루프의 앱은 시험 도구의 작업 안에서 돌아서, 시스템이 부르는 길은 tools/robo/return-from-browser.json 으로 따로 본다
+    //     게임 루프의 앱은 시험 도구의 작업 안에서 돌아서 시스템이 부르면 앱이 한 벌 더 뜬다. 그래서 주소만 넣어 본다. 시스템이 부르는 길은 adb 로:
+    //     am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'com.pocketdaw.app:/splice?code=test&state=none'
     then (800, [this]
     {
         main_.pluginsArea().closeDetail();

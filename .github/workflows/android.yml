@@ -229,13 +229,6 @@ jobs:
           run-id: ${{ inputs.apk_run || github.run_id }}
           github-token: ${{ github.token }}
 
-      # 로보: 돌아다니기 전에 먼저 할 일 (브라우저에서 돌아오는 길)
-      - uses: actions/checkout@v4
-        if: steps.key.outputs.ok == '1' && inputs.testtype != 'gameloop'
-        with:
-          path: repo
-          sparse-checkout: tools/robo
-
       # 시나리오 2: 가장 최근에 성공한 Windows 브리지 빌드의 런타임 묶음 · 시험 신스를 기기 Download 폴더에 넣는다
       - name: Wine 런타임 묶음 받기 (시나리오 2)
         id: wine
@@ -304,7 +297,7 @@ jobs:
               --timeout "$timeout" --results-dir "$dir" --performance-metrics --record-video "${extra[@]}" \
               --directories-to-pull /sdcard/Android/data/com.pocketdaw.app/files/scenario 2>&1 | tee ftl.log
           else
-            gcloud firebase test android run --type robo --app "$apk" "${args[@]}" --robo-script repo/tools/robo/return-from-browser.json \
+            gcloud firebase test android run --type robo --app "$apk" "${args[@]}" \
               --timeout 5m --results-dir "$dir" --performance-metrics --record-video 2>&1 | tee ftl.log
           fi
           rc=${PIPESTATUS[0]}
