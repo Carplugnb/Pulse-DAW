@@ -24,6 +24,8 @@ int takeMemoryTrimLevel();
 
 /** 다른 앱에서 'Pulse로 열기' · '공유' 로 넘어온 파일 주소들 (content:// · file://). 한 번 가져가면 비운다. 안드로이드가 아니면 빈 목록. */
 juce::StringArray takeSharedFiles();
+/** 소리 파일이면 주소 앞에 이것이 붙어 온다 (PocketSystem.java 의 takeSharedUris). */
+inline constexpr const char* sharedSoundPrefix = "sound:";
 /** 안드로이드 content:// 주소의 파일을 destDir 안으로 복사한다 (ContentResolver). 실패하거나 안드로이드가 아니면 빈 File. */
 juce::File copyContentUri (const juce::String& uri, const juce::File& destDir);
 /** 시험용: 다른 앱에서 넘어온 것처럼 (데스크톱만). */

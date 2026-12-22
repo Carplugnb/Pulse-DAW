@@ -129,12 +129,12 @@ public final class PocketSystem
         try
         {
             if (Intent.ACTION_VIEW.equals (action) && intent.getData() != null)
-                out.add (intent.getData().toString());
+                out.add (labelled (activity, intent.getData(), intent.getType()));
             else if (Intent.ACTION_SEND.equals (action))
             {
                 Object u = intent.getParcelableExtra (Intent.EXTRA_STREAM);
                 if (u instanceof Uri)
-                    out.add (u.toString());
+                    out.add (labelled (activity, (Uri) u, intent.getType()));
             }
             else if (Intent.ACTION_SEND_MULTIPLE.equals (action))
             {
@@ -142,13 +142,26 @@ public final class PocketSystem
                 if (list != null)
                     for (Object u : list)
                         if (u instanceof Uri)
-                            out.add (u.toString());
+                            out.add (labelled (activity, (Uri) u, intent.getType()));
             }
         }
         catch (Exception ignored) {}
         if (Intent.ACTION_VIEW.equals (action) || Intent.ACTION_SEND.equals (action) || Intent.ACTION_SEND_MULTIPLE.equals (action))
             intent.setAction ("com.pocketdaw.app.HANDLED");
         return out.toArray (new String[0]);
+    }
+
+    /** 소리 파일이면 앞에 "sound:" 를 붙인다 (받는 쪽: SystemInfo.h 의 sharedSoundPrefix). */
+    private static String labelled (Context context, Uri uri, String type)
+    {
+        try
+        {
+            final String own = "content".equals (uri.getScheme()) ? context.getContentResolver().getType (uri) : null;
+            if (own != null)
+                type = own;
+        }
+        catch (Exception ignored) {}
+        return (type != null && type.startsWith ("audio/") ? "sound:" : "") + uri;
     }
 
     /** 시험: 파일 고르기 화면을 앱 위에 띄운다 / 닫는다 (브라우저에 다녀오거나 파일을 고를 때처럼 앱이 뒤로 갔다 온다). */

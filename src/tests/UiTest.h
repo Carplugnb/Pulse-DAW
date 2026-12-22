@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TestUtils.h"
+#include "UiTestSplice.h"
 #include "../ui/MainComponent.h"
 #include "../ui/MenuSheet.h"
 #include "../ui/ChordSheet.h"
@@ -2158,8 +2159,12 @@ inline int runUiTest (const juce::File& outDir)
         main->browser().showSplice();
         pump (100);
         main->resized();
-        check (main->browser().getWidth() >= 500, "the browser widens for the Splice page (" + juce::String (main->browser().getWidth()) + " px)");
         auto& sp = main->browser().splicePane();
+        uiTestSpliceSearch (session, *main, check, snapshot, pump);
+        sp.setWebMode (true);
+        pump (100);
+        main->resized();
+        check (main->browser().getWidth() >= 500, "the browser widens for the Splice page (" + juce::String (main->browser().getWidth()) + " px)");
         check (visibleIn (sp) && ! main->browser().sampleBrowser().isVisible() && main->browser().showingSplice()
                    && main->browser().spliceSourceButton().getHeight() >= 30,
                "the samples tab switches to Splice inside the browser");

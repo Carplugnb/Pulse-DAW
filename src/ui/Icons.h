@@ -14,7 +14,7 @@ namespace icons
     enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod,
                       trimTool, pencilTool, brushTool, velocityTool, splitTool, automationTool,
                       chevronUp, chevronDown, chevronLeft, chevronRight,
-                      home, refresh, popOut, dock, liveLoops, tracksView, more };
+                      home, refresh, popOut, dock, liveLoops, tracksView, more, download };
 
     inline juce::Path make (Kind kind)
     {
@@ -358,6 +358,15 @@ namespace icons
                     s.startNewSubPath (0.8f, 0.2f); s.lineTo (0.52f, 0.48f);
                     s.startNewSubPath (0.52f, 0.3f); s.lineTo (0.52f, 0.48f); s.lineTo (0.7f, 0.48f);
                 }
+                juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                break;
+            }
+            case Kind::download: // 아래로 받기: 화살표 + 받침
+            {
+                juce::Path s;
+                s.startNewSubPath (0.5f, 0.18f); s.lineTo (0.5f, 0.6f);
+                s.startNewSubPath (0.31f, 0.43f); s.lineTo (0.5f, 0.62f); s.lineTo (0.69f, 0.43f);
+                s.startNewSubPath (0.22f, 0.8f); s.lineTo (0.78f, 0.8f);
                 juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
                 break;
             }

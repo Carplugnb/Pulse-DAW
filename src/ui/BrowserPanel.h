@@ -81,6 +81,7 @@ public:
         (settings::flag ("sampleSourceSplice") ? spliceSource_ : mySamples_).setToggleState (true, juce::dontSendNotification);
         addChildComponent (splice_);
         splice_.onNotice = [this] (const juce::String& t) { if (onNotice) onNotice (t); };
+        splice_.onModeChanged = [this] { showTab(); };
         bringSpliceBack_.setButtonText (juce::String::fromUTF8 ("Splice 창을 여기로 가져오기"));
         ui::style (bringSpliceBack_, ui::Variant::secondary);
         bringSpliceBack_.onClick = [this] { if (splice_.onDock) splice_.onDock(); };
@@ -680,7 +681,7 @@ public:
     std::function<void()> onPcBridge;
     /** Splice 화면이 보이게 되거나 가려질 때 (옆 칸을 넓히려고). */
     std::function<void()> onWideChanged;
-    bool wantsWide() const { return showingSplice() && splice_.getParentComponent() == this; }
+    bool wantsWide() const { return showingSplice() && splice_.isWebMode() && splice_.getParentComponent() == this; }
 
     /** PC의 플러그인 목록을 받아 엔진 목록에 넣는다 (뒤에서). */
     void fetchPcPlugins()
@@ -1138,7 +1139,7 @@ private:
         updateChips();
         const auto samples = samplesTab_.getToggleState();
         const auto useSplice = samples && spliceSource_.getToggleState();
-        if (const auto wide = samples && useSplice; wide != lastWide_)
+        if (const auto wide = samples && useSplice && splice_.isWebMode(); wide != lastWide_)
         {
             lastWide_ = wide;
             if (onWideChanged)

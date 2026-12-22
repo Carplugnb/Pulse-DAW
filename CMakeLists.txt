@@ -121,6 +121,8 @@ target_sources(PocketDAW PRIVATE
     src/ui/Updater.cpp
     src/ui/SystemInfo.cpp
     src/ui/SpliceWeb.cpp
+    src/net/Mcp.cpp
+    src/net/SpliceCatalog.cpp
     src/ui/SystemColours.cpp
     src/ui/Theme.cpp
     src/engine/Articulations.cpp

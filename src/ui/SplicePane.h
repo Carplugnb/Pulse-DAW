@@ -1,5 +1,6 @@
 #pragma once
 #include "SampleBrowser.h"
+#include "SpliceSearch.h"
 #include "SpliceWeb.h"
 #include "SampleDrag.h"
 #include "AppSettings.h"
@@ -10,8 +11,8 @@
 namespace pd
 {
 
-/** 샘플 브라우저의 Splice: Splice 웹을 그대로 띄우고(로그인은 사용자가 Splice 화면에서),
-    받은 샘플은 Samples/Splice로 들어와 아래 '받은 샘플' 줄에서 바로 듣고 넣는다.
+/** 샘플 브라우저의 Splice: 공식 연결로 찾거나(SpliceSearch, 기본) Splice 웹을 그대로 띄운다(로그인은 사용자가 Splice 화면에서).
+    어느 쪽이든 받은 샘플은 Samples/Splice로 들어와 아래 '받은 샘플' 줄에서 바로 듣고 넣는다.
     '작게 띄우기'를 누르면 화면 위 작은 창으로 옮겨 가 타임라인을 보며 고를 수 있다. */
 class SplicePane : public juce::Component, private juce::ListBoxModel, private juce::Timer
 {
@@ -25,7 +26,18 @@ public:
         reload_.onClick = [this] { haptics::tick(); web_.reload(); };
         popOut_.onClick = [this] { haptics::click(); if (floating_ ? onDock != nullptr : onPopOut != nullptr) (floating_ ? onDock : onPopOut)(); };
 
-        addAndMakeVisible (web_);
+        addChildComponent (web_);
+        addChildComponent (search_);
+        search_.onNotice = [this] (const juce::String& t) { notice (t); };
+        search_.onReceived = [this] (const juce::File& f) { arrived (f); };
+        search_.onInsert = [this] (const juce::File& f) { insertFile (f); };
+        ui::style (mode_, ui::Variant::ghost);
+        mode_.onClick = [this] { haptics::tick(); setWebMode (! webMode_); };
+        addAndMakeVisible (mode_);
+        account_.onClick = [this] { showAccountMenu(); };
+        addChildComponent (account_);
+        popOut_.toFront (false); // 낮은 화면에서는 찾는 칸 위에 선다
+        webMode_ = settings::flag ("spliceWeb");
 
         // 데스크톱: 웹 화면 대신 안내 + 기본 브라우저로 열기
         openInBrowser_.setButtonText (ui::u8 ("브라우저에서 Splice 열기"));
@@ -52,10 +64,32 @@ public:
             if (prev)
                 prev();
             received_.repaint();
+            search_.list().repaint();
         };
         updateHint();
+        applyMode();
         startTimer (300);
     }
+
+    /** 공식 연결로 찾기 ↔ Splice 웹 화면. */
+    void setWebMode (bool web)
+    {
+        if (web == webMode_)
+            return;
+        webMode_ = web;
+        settings::setFlag ("spliceWeb", web);
+        applyMode();
+        if (isVisible())
+            activate();
+        if (onModeChanged)
+            onModeChanged();
+    }
+    bool isWebMode() const { return webMode_; }
+    /** 찾는 화면인데 높이가 모자라 한 줄이라도 아껴야 하는지. */
+    bool isLow() const { return ! webMode_ && getHeight() < 300; }
+    SpliceSearch& search() { return search_; }
+    juce::Button& modeButton() { return mode_; }
+    std::function<void()> onModeChanged;
 
     /** 받은 샘플 하나가 들어왔을 때 (트랙에 넣기 단추가 달린 알림용). */
     std::function<void (const juce::File&)> onDownloaded;
@@ -99,7 +133,10 @@ public:
     void activate()
     {
         folder().createDirectory();
-        web_.ensureCreated (folder());
+        if (webMode_)
+            web_.ensureCreated (folder()); // 무거우니 웹으로 볼 때만
+        else
+            search_.refresh();
         refreshReceived();
     }
 
@@ -180,10 +217,10 @@ public:
         g.fillAll (theme::surface);
         g.setColour (theme::text);
         g.setFont (theme::font (theme::type::label, true));
-        if (! floating_) // 작은 창은 제목 막대에 이름이 있다
+        if (! floating_ && ! isLow()) // 작은 창은 제목 막대에 이름이 있다
             g.drawText ("Splice", titleArea_, juce::Justification::centredLeft);
 
-        if (! splice::available())
+        if (webMode_ && ! splice::available())
         {
             g.setColour (theme::surfaceLow);
             g.fillRoundedRectangle (webArea_.toFloat(), theme::corner::chip);
@@ -192,7 +229,7 @@ public:
             g.drawFittedText (ui::u8 ("Splice 화면은 안드로이드 앱에서 열려요.\n이 기기에서는 브라우저로 받은 뒤 'Splice' 폴더에 넣으면 아래에 보여요."),
                               webArea_.reduced (theme::space::l).withTrimmedBottom (56), juce::Justification::centred, 4);
         }
-        if (! receivedFolded_)
+        if (! receivedFolded_ && ! isLow())
         {
             g.setColour (theme::outlineVariant);
             g.fillRect (receivedHeader_.getBounds().withHeight (1).translated (0, -1));
@@ -201,7 +238,7 @@ public:
         {
             g.setColour (theme::textDim);
             g.setFont (theme::font (theme::type::caption));
-            g.drawFittedText (ui::u8 ("Splice에서 + 를 눌러 라이브러리에 담고 ↓ 로 받으면 여기에 나와요"),
+            g.drawFittedText (webMode_ ? ui::u8 ("Splice에서 + 를 눌러 라이브러리에 담고 ↓ 로 받으면 여기에 나와요") : ui::u8 ("↓ 로 받은 소리가 여기에 모여요"),
                               received_.getBounds().reduced (theme::space::m), juce::Justification::centred, 2);
         }
     }
@@ -209,14 +246,36 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
+        // 낮은 화면(폰 가로)에서 찾을 때: 단추를 찾는 칸 옆에 두고 받은 샘플 줄은 접어 결과가 보이게 (받은 것은 '내 샘플' 에도 있다)
+        const auto low = isLow();
+        mode_.setVisible (! low);
+        receivedHeader_.setVisible (! low);
+        if (low)
+        {
+            received_.setVisible (false);
+            openInBrowser_.setVisible (false);
+            titleArea_ = {};
+            auto buttons = r.withHeight (theme::size::control);
+            if (popOut_.isVisible())
+                popOut_.setBounds (buttons.removeFromRight (theme::size::control).reduced (3));
+            account_.setBounds (buttons.removeFromRight (theme::size::control).reduced (3));
+            search_.setFirstRowInset (r.getWidth() - buttons.getWidth());
+            webArea_ = r;
+            search_.setBounds (r);
+            return;
+        }
+        search_.setFirstRowInset (0);
         const auto barH = theme::density::pick (44, 36);
         auto bar = r.removeFromTop (floating_ ? theme::density::pick (40, 32) : barH);
         const auto b = bar.getHeight();
-        back_.setBounds (bar.removeFromLeft (b).reduced (3));
-        home_.setBounds (bar.removeFromLeft (b).reduced (3));
-        reload_.setBounds (bar.removeFromLeft (b).reduced (3));
+        if (webMode_)
+            for (auto* button : { &back_, &home_, &reload_ })
+                button->setBounds (bar.removeFromLeft (b).reduced (3));
         if (popOut_.isVisible())
             popOut_.setBounds (bar.removeFromRight (b).reduced (3));
+        if (account_.isVisible())
+            account_.setBounds (bar.removeFromRight (b).reduced (3));
+        mode_.setBounds (bar.removeFromRight (juce::jmin (84, bar.getWidth())));
         titleArea_ = bar.withTrimmedLeft (theme::space::s);
 
         if (hint_.isVisible())
@@ -238,7 +297,8 @@ public:
 
         webArea_ = r.reduced (0, 2);
         web_.setBounds (webArea_);
-        openInBrowser_.setVisible (! splice::available());
+        search_.setBounds (webArea_);
+        openInBrowser_.setVisible (webMode_ && ! splice::available());
         openInBrowser_.setBounds (juce::Rectangle<int> (juce::jmin (webArea_.getWidth() - 24, 260), 40)
                                       .withCentre ({ webArea_.getCentreX(), webArea_.getBottom() - 44 }));
     }
@@ -296,7 +356,12 @@ public:
         if (! juce::isPositiveAndBelow (row, (int) items_.size()))
             return nullptr;
         haptics::click();
-        const auto& s = items_[(size_t) row];
+        return insertFile (items_[(size_t) row].file);
+    }
+
+    te::WaveAudioClip* insertFile (const juce::File& f)
+    {
+        const auto s = samples::describe (f, folder());
         if (samples::isMidiFile (s.file))
         {
             const auto n = session_.importMidiFile (s.file, session_.positionBeats());
@@ -334,6 +399,31 @@ public:
 private:
     void notice (const juce::String& t) { if (onNotice) onNotice (t); }
 
+    void applyMode()
+    {
+        for (auto* b : { &back_, &home_, &reload_ })
+            b->setVisible (webMode_);
+        web_.setVisible (webMode_);
+        search_.setVisible (! webMode_);
+        account_.setVisible (! webMode_);
+        mode_.setButtonText (webMode_ ? ui::u8 ("앱에서 찾기") : ui::u8 ("웹 화면"));
+        updateHint();
+        repaint();
+    }
+
+    void showAccountMenu()
+    {
+        haptics::tick();
+        juce::PopupMenu m;
+        const juce::Component::SafePointer<SplicePane> safe (this);
+        if (isLow())
+            m.addItem (ui::u8 ("웹 화면으로 보기"), [safe] { if (safe != nullptr) safe->setWebMode (true); });
+        m.addItem (ui::u8 ("Splice 연결 끊기"), search_.isConnected(), false, [safe] { if (safe != nullptr) safe->search_.catalog().disconnect(); });
+        m.addItem (ui::u8 ("받기 전에 크레딧 묻기"), true, ! settings::flag ("spliceCreditOk"),
+                   [] { settings::setFlag ("spliceCreditOk", ! settings::flag ("spliceCreditOk")); });
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&account_).withStandardItemHeight (theme::size::row));
+    }
+
     float webScale() const
     {
         const auto& displays = juce::Desktop::getInstance().getDisplays();
@@ -348,7 +438,7 @@ private:
 
     void updateHint()
     {
-        const auto show = ! settings::flag ("spliceHintSeen") && splice::available();
+        const auto show = webMode_ && ! settings::flag ("spliceHintSeen") && splice::available();
         hint_.setVisible (show);
         closeHint_.setVisible (show);
         resized();
@@ -360,6 +450,10 @@ private:
                reload_ { ui::u8 ("새로 고침"), icons::Kind::refresh }, popOut_ { ui::u8 ("작게 띄우기 (타임라인을 보며 고르기)"), icons::Kind::popOut },
                closeHint_ { ui::u8 ("안내 닫기"), icons::Kind::close };
     splice::WebView web_;
+    SpliceSearch search_ { session_, preview_, [this] { return folder(); } };
+    juce::TextButton mode_;
+    IconButton account_ { ui::u8 ("Splice 계정"), icons::Kind::more };
+    bool webMode_ = false;
     juce::TextButton openInBrowser_;
     juce::Label hint_;
     juce::TextButton receivedHeader_ { ui::u8 ("받은 샘플") };

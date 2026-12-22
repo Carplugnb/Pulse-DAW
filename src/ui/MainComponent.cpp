@@ -212,7 +212,7 @@ MainComponent::MainComponent (Session& s)
     {
         // 받자마자 '넣기' 한 번이면 재생 위치에 (고른 오디오 트랙, 없으면 새 트랙)
         juce::Component::SafePointer<MainComponent> safe (this);
-        snackbar_.show (ui::u8 ("Splice에서 받았어요: ") + f.getFileNameWithoutExtension(), ui::u8 ("넣기"), [safe, f]
+        snackbar_.show (ui::u8 ("받았어요: ") + f.getFileNameWithoutExtension(), ui::u8 ("넣기"), [safe, f]
         {
             if (safe == nullptr || ! f.existsAsFile())
                 return;
@@ -846,9 +846,9 @@ void MainComponent::timerCallback()
         if (const auto level = pd::systeminfo::takeMemoryTrimLevel(); level > 0)
             releaseMemory (level);
         watchDropouts();
-        // 다른 앱에서 'Pulse로 열기' · '공유' 로 넘어온 플러그인 파일 (설치 프로그램 · .vst3 · .zip · 라이선스)
+        // 다른 앱에서 'Pulse로 열기' · '공유' 로 넘어온 것
         if (const auto shared = pd::systeminfo::takeSharedFiles(); ! shared.isEmpty())
-            showPluginImport (shared);
+            openShared (shared);
         {
             PD_PERF ("timer.settings");
             inputMode_.setEnabled (settings::adaptToInput());
@@ -998,6 +998,50 @@ void MainComponent::watchDropouts()
         snackbar_.show (ui::u8 ("소리가 끊기고 있어요 · 화면 미러링 · 녹화 앱을 끄거나 버퍼를 늘려 보세요"), ui::u8 ("오디오"),
                         [safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->showAudioSettings(); });
     }
+}
+
+void MainComponent::openShared (const juce::StringArray& shared)
+{
+    juce::StringArray sounds, others;
+    for (const auto& s : shared)
+    {
+        if (browser_.splicePane().search().catalog().handleRedirect (s))
+            continue; // Splice 로그인을 마치고 돌아왔다
+        const auto isSound = s.startsWith (systeminfo::sharedSoundPrefix);
+        (isSound ? sounds : others).add (isSound ? s.substring (juce::String (systeminfo::sharedSoundPrefix).length()) : s);
+    }
+    if (! sounds.isEmpty())
+        importSharedSounds (sounds);
+    if (! others.isEmpty())
+        showPluginImport (others); // 플러그인 파일 (설치 프로그램 · .vst3 · .zip · 라이선스)
+}
+
+void MainComponent::importSharedSounds (const juce::StringArray& uris)
+{
+    // 큰 파일일 수 있어 뒤에서 옮긴다. Splice 앱의 '공유' 도 이리로 온다
+    const auto into = browser_.splicePane().folder();
+    juce::Thread::launch ([uris, into, safe = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        juce::Array<juce::File> got;
+        for (const auto& u : uris)
+        {
+            const auto f = u.startsWith ("/") ? juce::File (u) : systeminfo::copyContentUri (u, into);
+            if (f.existsAsFile() && samples::isLibraryFile (f))
+                got.add (f);
+        }
+        juce::MessageManager::callAsync ([safe, got, asked = uris.size()]
+        {
+            if (safe == nullptr)
+                return;
+            auto& pane = safe->browser_.splicePane();
+            pane.refreshReceived();
+            if (got.size() == 1 && pane.onDownloaded)
+                pane.onDownloaded (got[0]); // '넣기' 단추가 달린 알림
+            else
+                safe->notify (got.isEmpty() ? ui::u8 ("넘어온 소리를 읽지 못했어요")
+                                            : juce::String (got.size()) + ui::u8 ("개 소리를 받았어요: 브라우저 → 샘플 → Splice"));
+        });
+    });
 }
 
 void MainComponent::showPluginImport (const juce::StringArray& sharedFiles)
