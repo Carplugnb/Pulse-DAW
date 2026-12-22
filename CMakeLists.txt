@@ -68,6 +68,15 @@ juce_add_gui_app(PocketDAW
 target_sources(PocketDAW PRIVATE
     src/Main.cpp
     src/engine/Session.cpp
+    src/engine/SessionProject.cpp
+    src/engine/SessionTracks.cpp
+    src/engine/SessionBuses.cpp
+    src/engine/SessionAutomation.cpp
+    src/engine/SessionFreeze.cpp
+    src/engine/SessionClips.cpp
+    src/engine/SessionTransport.cpp
+    src/engine/SessionRecording.cpp
+    src/engine/SessionDemos.cpp
     src/engine/LmmsImport.cpp
     src/engine/Interchange.cpp
     src/engine/Stacks.cpp
@@ -98,6 +107,11 @@ target_sources(PocketDAW PRIVATE
     src/bridge/RuntimeSetup.cpp
     src/bridge/WinScreen.cpp
     src/ui/ArrangeView.cpp
+    src/ui/ArrangePaint.cpp
+    src/ui/ArrangePointer.cpp
+    src/ui/ArrangeMenus.cpp
+    src/ui/ArrangeAutomation.cpp
+    src/ui/TrackHeader.cpp
     src/ui/MainComponent.cpp
     src/ui/MixerView.cpp
     src/ui/PianoRoll.cpp

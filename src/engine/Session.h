@@ -1059,6 +1059,8 @@ private:
     void seedCanonDemo();
     void routeMidiInputsToSelectedTrack();
     juce::File uniqueProjectFile (const juce::String& baseName) const;
+    /** 조금 뒤에 한다. 그 사이 세션이 지워졌으면 하지 않는다 (예약한 일이 지워진 세션을 만지면 앱이 죽는다). */
+    void callLater (int ms, std::function<void()> fn);
     void notifySelection();
     int notifyHold_ = 0;
     bool notifyPending_ = false;
