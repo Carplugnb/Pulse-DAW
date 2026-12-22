@@ -269,6 +269,8 @@ class ObxfAudioProcessor final
     Program &getActiveProgram() { return activeProgram; }
 
     StateManager &getStateManager() { return *state; };
+    // PocketDAW: 늦게 불리는 일이 프로세서가 아직 있는지 볼 때
+    std::weak_ptr<int> getAliveFlag() const { return pocketdawAlive; }
 
   private:
     void sendChangeMessageWithUndoSuppressed();

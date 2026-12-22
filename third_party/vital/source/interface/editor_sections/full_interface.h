@@ -216,6 +216,8 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     std::unique_ptr<ExpiredSection> expired_section_;
     SynthSection* full_screen_section_;
 
+    // PocketDAW: 그리는 스레드가 맡긴 일이 이 화면이 닫힌 뒤에 불리지 않게 (메시지 스레드에서 만들어 두고 베껴 쓴다)
+    const SafePointer<FullInterface> self_{this};
     int width_;
     int resized_width_;
     float last_render_scale_;

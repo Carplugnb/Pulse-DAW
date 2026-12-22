@@ -278,7 +278,9 @@ void MidiHandler::handleRPN()
         const int semitones = std::min(static_cast<int>(dataEntryMSB), MAX_MPE_BEND_RANGE);
         const bool isMasterChannel = (midiMsg->getChannel() == 1);
 
-        juce::MessageManager::callAsync([this, semitones, isMasterChannel]() {
+        juce::MessageManager::callAsync([this, semitones, isMasterChannel, alive = processor.getAliveFlag()]() {
+            if (alive.expired()) // PocketDAW
+                return;
             if (isMasterChannel)
             {
                 processor.setGlobalPitchBendRange(semitones);

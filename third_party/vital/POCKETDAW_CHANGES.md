@@ -34,6 +34,7 @@
 - `OpenGlImage`·`OpenGlMultiImage`: OpenGL 컨텍스트가 새로 만들어지면(화면이 가려졌다 다시 보일 때, 안드로이드는
   화면 상태가 바뀔 때마다) 텍스처가 지워지는데 이미지를 다시 올리지 않아 글자·이름 칸이 검은 상자로 보였다.
   마지막 이미지를 기억해 두었다가 텍스처가 없으면 다시 올린다.
+- `FullInterface::renderOpenGL`: 배율이 바뀌면 메시지 스레드에 맡기던 일이 화면이 닫힌 뒤에 불려 앱이 죽던 문제 (`self_`).
 - 안드로이드: 화면을 vsync(`setSwapInterval(1)`)로 그린다 (프레임 제한 없이 그리면 발열로 클럭이 내려간다).
 - 화면 배율 (#64): Vital의 JUCE 포크에는 `Component::getPixelScaling()`이 있어, `FullInterface`의 하위 부품 좌표가
   화소 단위(`getWidth() * display_scale_`)로 다뤄졌다. 기본 JUCE에는 없어서 배율이 1이 아니면(안드로이드는 늘 2~3배,
