@@ -116,6 +116,8 @@ private:
     int xruns0_ = 0, menus_ = 0;
     int tracksBefore_ = 0;
     te::EditItemID songClip_, joinTrack_;
+    std::unique_ptr<juce::ChildProcess> linkOpener_; // Wine 안에서 인터넷 주소를 여는 프로그램
+    juce::StringArray links_;
     juce::String menuText_;
     juce::PopupMenu lastMenu_;
     std::thread songThread_;

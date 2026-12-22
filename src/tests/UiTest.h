@@ -14,6 +14,7 @@
 #include "../ui/SettingsSheet.h"
 #include "../ui/MasteringPage.h"
 #include "../ui/PluginImport.h"
+#include "../bridge/RemoteEditor.h"
 #include "../ui/SystemInfo.h"
 #include "../engine/Articulations.h"
 #include "../plugins/orchestra/OrchestraProcessor.h"

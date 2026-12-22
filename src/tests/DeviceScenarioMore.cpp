@@ -84,6 +84,7 @@ namespace
     /** 시험하는 동안만 켜는 들여다보기 파일 (Bridge.cpp wineDebugFolder): DXVK 가 기기 GPU 를 어떻게 보았는지 기록에 남긴다. */
     juce::File wineEnvFile() { return DeviceScenario::defaultOutputFolder().getParentDirectory().getChildFile ("wine-env.txt"); }
 
+    const char* const linkForTest = "https://example.com/pulse?m=a%2Bb&n=1";
     const char* const dxvkLogSettings = "DXVK_LOG_LEVEL=info\nDXVK_LOG_PATH=none\n";
 
     /** 가장 최근 브리지 출력에서 GPU 쪽 줄만. */
@@ -670,6 +671,29 @@ void DeviceScenario::buildWine()
         });
         then (1500, [] {});
     }
+
+    // 7b. Windows 프로그램이 여는 인터넷 주소가 앱까지 오는지 (세럼의 인증 단추가 이 길이다). 브라우저는 열지 않는다
+    then (100, [this]
+    {
+        links_.clear();
+        linkOpener_.reset();
+        if (const auto r = wineRuntime(); r && r->isAvailable())
+        {
+            linkOpener_ = std::make_unique<juce::ChildProcess>();
+            linkOpener_->start (r->programCommand ({ "start", linkForTest }), 0);
+        }
+    });
+    waitUntil ("a web page opened inside Wine", 60 * 1000, [this]
+    {
+        links_.addArray (bridge::takeOpenedLinks());
+        return linkOpener_ == nullptr || ! links_.isEmpty();
+    });
+    then (100, [this]
+    {
+        if (linkOpener_ != nullptr)
+            check (links_.contains (linkForTest), "a web page opened by a Windows program reaches the app (" + links_.joinIntoString (" | ") + ")");
+        linkOpener_.reset();
+    });
 
     // 8. 이 GPU 에서 다른 DXVK 로는 어떤지: 고르는 규칙(GpuInfo::dxvk)이 맞는지 기기마다 알아 둔다 (기록만 하고 판정하지 않는다)
     then (300, [this]
