@@ -511,41 +511,94 @@ bool isPrefixReady (const Runtime& r)
     return prefix.getChildFile ("system.reg").existsAsFile() && prefix.getChildFile ("drive_c").isDirectory();
 }
 
-/** 화면 없는 기기(안드로이드)에서는 Wine 그래픽 드라이버를 null 로 둔다. 드라이버가 없으면 창을 하나도 못 만들어서
-    (JUCE 의 숨은 메시지 창 포함) 브리지가 앱의 명령을 처리하지 못하고 "플러그인을 여는 중에 브리지가 응답하지
-    않았어요"로 끝났다 (TB322FC). null 드라이버는 화면 없이 창을 만들어 준다. 한 번만 (표시 파일). */
-static void useNullGraphics (const Runtime& r, juce::String& log)
+/** Wine 에 넣을 설정 (.reg 글). 바꿀 것이 없는 런타임이면 비어 있다.
+
+    - 그래픽 드라이버: 화면 없는 기기(안드로이드)에서는 null 로 둔다. 드라이버가 없으면 창을 하나도 못 만들어서
+      (JUCE 의 숨은 메시지 창 포함) 브리지가 앱의 명령을 처리하지 못하고 "플러그인을 여는 중에 브리지가 응답하지
+      않았어요"로 끝났다 (TB322FC). 화면이 있는 런타임은 앱 X 서버를 먼저 쓰고, 없으면 (DISPLAY 없음) null 로.
+    - 글꼴: Wine 에는 Tahoma 하나뿐이라, JUCE 플러그인(기본 글꼴 Verdana)은 글자가 나오지 않고 그릴 때마다 글꼴을 찾느라
+      느렸다. 윈도우 기본 글꼴 이름을 런타임에 든 글꼴(너비가 같은 Liberation · DejaVu · Selawik)로, 없으면 Tahoma 로 잇는다.
+      이름이 같은 진짜 글꼴이 깔려 있으면 Wine 은 그것을 쓴다.
+    - 창 관리자 없음: 앱 X 서버에는 창 관리자가 없다. 그대로 두면 Wine 은 답을 기다리느라 창을 숨기거나 옮기지 못하고,
+      대화 상자에 제목 줄 · 닫기 단추도 없었다. Managed=N 이면 Wine 이 스스로 그리고 움직인다. */
+juce::String windowsSettings (const Runtime& r)
 {
     // Box64 (안드로이드) 이거나, 런타임이 X11 · Wayland 드라이버를 꺼 둔 경우 (화면 없이 도는 PC 시험 런타임)
     const auto noDisplayDriver = std::any_of (r.env.begin(), r.env.end(), [] (const juce::String& e)
                                               { return e.startsWith ("WINEDLLOVERRIDES=") && e.contains ("winex11.drv=;"); });
     if (! r.launcher.joinIntoString (" ").containsIgnoreCase ("box64") && ! noDisplayDriver && ! r.hasScreen)
+        return {};
+
+    juce::String s ("REGEDIT4\r\n");
+    const auto key = [&s] (const char* path) { s << "\r\n[HKEY_CURRENT_USER\\Software\\Wine\\" << path << "]\r\n"; };
+    const auto value = [&s] (const char* name, const juce::String& text) { s << "\"" << name << "\"=\"" << text << "\"\r\n"; };
+
+    key ("Drivers");
+    value ("Graphics", r.hasScreen ? "x11,null" : "null");
+    if (r.hasScreen)
+    {
+        key ("X11 Driver");
+        value ("Managed", "N");
+    }
+
+    const auto fonts = r.root.getChildFile ("wine/share/wine/fonts");
+    const auto pick = [&fonts] (const char* file, const char* family) { return juce::String (fonts.getChildFile (file).existsAsFile() ? family : "Tahoma"); };
+    const auto sans = pick ("LiberationSans-Regular.ttf", "Liberation Sans"), serif = pick ("LiberationSerif-Regular.ttf", "Liberation Serif"),
+               mono = pick ("LiberationMono-Regular.ttf", "Liberation Mono"), wide = pick ("DejaVuSans.ttf", "DejaVu Sans"),
+               ui = pick ("selawk.ttf", "Selawik");
+    key ("Fonts\\Replacements");
+    for (auto* name : { "Arial", "Helvetica Neue", "Microsoft Sans Serif", "Arial Unicode MS" })
+        value (name, sans);
+    for (auto* name : { "Times New Roman", "Georgia", "Cambria" })
+        value (name, serif);
+    for (auto* name : { "Courier New", "Consolas", "Lucida Console" })
+        value (name, mono);
+    for (auto* name : { "Verdana", "Trebuchet MS", "Lucida Sans Unicode", "Lucida Grande" })
+        value (name, wide);
+    for (auto* name : { "Segoe UI", "Segoe UI Variable", "Calibri" })
+        value (name, ui);
+    if (ui == "Selawik")
+    {
+        value ("Segoe UI Semibold", "Selawik Semibold");
+        value ("Segoe UI Light", "Selawik Light");
+    }
+    return s;
+}
+
+/** windowsSettings 를 접두에 넣는다. 내용이 바뀌었을 때만 (넣은 내용을 접두 안에 적어 둔다): 이미 깔린 접두도 앱을 올리면 고쳐진다. */
+static void applyWindowsSettings (const Runtime& r, juce::String& log)
+{
+    const auto settings = windowsSettings (r);
+    const auto applied = r.winePrefix().getChildFile (".pulse-settings.reg"), file = r.winePrefix().getChildFile ("drive_c/pulse-settings.reg");
+    if (settings.isEmpty() || (applied.existsAsFile() && applied.loadFileAsString() == settings))
         return;
-    // 화면이 있는 런타임: 앱 X 서버를 먼저 쓰고, 없으면 (DISPLAY 없음 → winex11 실패) null 로
-    const juce::String driver = r.hasScreen ? "x11,null" : "null";
-    const auto marker = r.winePrefix().getChildFile (r.hasScreen ? ".graphics-x11-null" : ".null-graphics");
-    for (int attempt = 0; attempt < 2 && ! marker.existsAsFile(); ++attempt)
+    file.replaceWithText (settings, false, false, nullptr); // 줄 끝을 이미 넣었다
+    for (int attempt = 0; attempt < 2; ++attempt)
     {
         if (attempt > 0)
             juce::Thread::sleep (2000); // 막 끝난 wineboot 의 wineserver 가 내려가는 중이면 한 번 실패한다
         BridgeChild child;
-        if (! child.start (niced (r.programCommand ({ "reg", "add", "HKCU\\Software\\Wine\\Drivers", "/v", "Graphics", "/d", driver, "/f" }), r),
+        if (! child.start (niced (r.programCommand ({ "reg", "import", "C:\\pulse-settings.reg" }), r),
                            BridgeChild::wantStdOut | BridgeChild::wantStdErr))
             return;
         if (! child.waitForProcessToFinish (180 * 1000))
         {
             child.kill();
-            log << "\nreg add Graphics=" << driver << " timed out";
+            log << "\nreg import timed out";
             return;
         }
         juce::StringArray lines;
         for (const auto& line : juce::StringArray::fromLines (child.readAllProcessOutput()))
             if (! line.contains ("Error initializing native") && line.trim().isNotEmpty())
                 lines.add (line);
-        log << "\nreg add Graphics=" << driver << " exit " << (int) child.getExitCode() << ": " << lines.joinIntoString (" | ").getLastCharacters (600);
+        log << "\nreg import exit " << (int) child.getExitCode() << ": " << lines.joinIntoString (" | ").getLastCharacters (600);
         if (child.getExitCode() == 0)
-            marker.create();
+        {
+            applied.replaceWithText (settings, false, false, nullptr);
+            break;
+        }
     }
+    file.deleteFile();
 }
 
 #if JUCE_ANDROID
@@ -626,7 +679,7 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
     }
     if (isPrefixReady (r))
     {
-        useNullGraphics (r, log);
+        applyWindowsSettings (r, log);
         return true;
     }
 
@@ -692,7 +745,7 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
     for (int i = 0; i < 100 && ! isPrefixReady (r); ++i)
         juce::Thread::sleep (200);
     if (isPrefixReady (r))
-        useNullGraphics (r, log);
+        applyWindowsSettings (r, log);
     return isPrefixReady (r);
 }
 

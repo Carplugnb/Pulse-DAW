@@ -15,6 +15,7 @@
 #   dxgi/d3d11/d3d10core.dll  DXVK (zlib): Direct3D 11 → Vulkan. 플러그인 화면(Direct2D · D3D)을 그린다
 #   vortek/              Vortek 클라이언트 ICD (LGPL-2.1, third_party/winlator/vortek-client): Wine 의 Vulkan 호출을
 #                        앱 안 Vortek 서버로 보내 기기 GPU 드라이버로 그린다 (Adreno · Mali · Xclipse 모두)
+#   wine/share/wine/fonts/  윈도우 기본 글꼴 대신 쓰는 글꼴 (Liberation · Selawik: OFL-1.1, DejaVu: Bitstream Vera)
 #   aarch64-libs/libvulkan.so.1  Khronos Vulkan 로더 (Apache-2.0, arm64 glibc). Box64 가 Wine 의 libvulkan 을 여기로 잇는다
 # Box64의 ELF 인터프리터는 128자 자리표시 경로로 박아 두고, 앱이 설치할 때 실제 경로로 바꾼다
 # (runtime.json의 patchRoot). 안드로이드 Box64(bionic) 빌드는 리눅스 프로그램을 못 돌려서 glibc 빌드를 쓴다.
@@ -150,6 +151,28 @@ cp -a "$work"/root/usr/lib/x86_64-linux-gnu/*.so* "$pack/x86_64-libs/" 2>/dev/nu
 cp -a "$work"/root/lib/x86_64-linux-gnu/*.so* "$pack/x86_64-libs/" 2>/dev/null || true
 cp -aL "$work"/root/usr/lib64/ld-linux-x86-64.so.2 "$pack/x86_64-libs/" 2>/dev/null \
     || cp -aL "$work"/root/lib64/ld-linux-x86-64.so.2 "$pack/x86_64-libs/"
+
+echo "== 글꼴 =="
+# Wine 에는 Tahoma 하나뿐이라 Verdana · Arial · Segoe UI 를 찾는 플러그인은 글자가 안 나오거나 엉뚱한 글꼴로 나왔다.
+# 글자 너비가 같은 글꼴을 넣고, 이름은 앱이 접두에 이어 준다 (src/bridge/Bridge.cpp windowsSettings: 파일 이름을 보고 고른다).
+fonts="$pack/wine/share/wine/fonts"
+(cd "$work/debs" && apt-get download fonts-liberation fonts-dejavu-core)
+for d in "$work"/debs/fonts-*.deb; do dpkg-deb -x "$d" "$work/fontroot"; done
+for f in LiberationSans-{Regular,Bold,Italic,BoldItalic} LiberationSerif-{Regular,Bold} LiberationMono-{Regular,Bold}; do
+    cp "$work/fontroot/usr/share/fonts/truetype/liberation/$f.ttf" "$fonts/"
+done
+cp "$work"/fontroot/usr/share/fonts/truetype/dejavu/DejaVuSans{,-Bold}.ttf "$fonts/"
+cp "$work/fontroot/usr/share/doc/fonts-liberation/copyright" "$pack/LICENSE-fonts-Liberation"
+cp "$work/fontroot/usr/share/doc/fonts-dejavu-core/copyright" "$pack/LICENSE-fonts-DejaVu"
+# Selawik: 마이크로소프트가 낸 Segoe UI 와 너비가 같은 글꼴 (OFL-1.1). 못 받으면 앱이 Tahoma 로 잇는다
+if curl -fsSL --retry 3 -o "$work/selawik.zip" "https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip" \
+   && echo "3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423  $work/selawik.zip" | sha256sum -c - > /dev/null; then
+    unzip -q -o -j "$work/selawik.zip" 'selawk.ttf' 'selawkb.ttf' 'selawksb.ttf' 'selawkl.ttf' -d "$fonts"
+    cp "$here/tools/licenses/OFL-Selawik.txt" "$pack/LICENSE-fonts-Selawik"
+else
+    echo "!! Selawik 글꼴을 못 받았어요 (Segoe UI 는 Tahoma 로 보여요)"
+fi
+ls "$fonts"/*.ttf
 
 # 빠진 x86_64 라이브러리가 없는지 확인 (Wine 의 unix 쪽 .so 와 x86_64-libs 의 NEEDED)
 missing=0

@@ -6317,6 +6317,43 @@ inline int runSelfTest()
     }
 
     //==========================================================================
+    // Windows 플러그인 화면이 실제로 보이는 데 필요한 것: 앱의 OpenGL 이 비켜 있기 · Wine 설정(글꼴 · 창 관리자 없음)
+    {
+        juce::Component holder, editor, inner;
+        holder.addAndMakeVisible (editor);
+        editor.addAndMakeVisible (inner);
+        check (! usesOwnOpenGL (holder), "a plain plug-in screen leaves the app's own GPU drawing on");
+        inner.getProperties().set (winscreen::nativeSurface, true);
+        check (usesOwnOpenGL (holder), "a Windows plug-in's screen makes the app's own GPU drawing step aside");
+
+        const auto root = test::freshFolder ("wine-settings");
+        bridge::Runtime rt;
+        rt.id = "wine-box64";
+        rt.root = root;
+        rt.windowsPaths = true;
+        rt.launcher = { root.getChildFile ("box64/box64").getFullPathName(), root.getChildFile ("wine/bin/wine").getFullPathName() };
+        rt.hasScreen = true;
+        const auto plain = bridge::windowsSettings (rt);
+        check (plain.startsWith ("REGEDIT4\r\n") && plain.contains ("\"Graphics\"=\"x11,null\"") && plain.contains ("[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n\"Managed\"=\"N\""),
+               "Wine draws and closes its own windows (the app's X server has no window manager)");
+        check (plain.contains ("[HKEY_CURRENT_USER\\Software\\Wine\\Fonts\\Replacements]") && plain.contains ("\"Verdana\"=\"Tahoma\"") && plain.contains ("\"Segoe UI\"=\"Tahoma\""),
+               "Windows font names fall back to the one font Wine has");
+        const auto fonts = root.getChildFile ("wine/share/wine/fonts");
+        fonts.createDirectory();
+        for (auto* f : { "LiberationSans-Regular.ttf", "DejaVuSans.ttf", "selawk.ttf" })
+            fonts.getChildFile (f).create();
+        const auto rich = bridge::windowsSettings (rt);
+        check (rich.contains ("\"Arial\"=\"Liberation Sans\"") && rich.contains ("\"Verdana\"=\"DejaVu Sans\"") && rich.contains ("\"Segoe UI Semibold\"=\"Selawik Semibold\"")
+                   && rich.contains ("\"Courier New\"=\"Tahoma\""),
+               "fonts that came with the runtime are used under their Windows names");
+        rt.hasScreen = false;
+        check (bridge::windowsSettings (rt).contains ("\"Graphics\"=\"null\"") && ! bridge::windowsSettings (rt).contains ("Managed"), "a runtime without a screen keeps the null driver");
+        rt.launcher = { "/usr/bin/wine" };
+        check (bridge::windowsSettings (rt).isEmpty(), "a PC's own Wine is left as it is");
+        root.deleteRecursively();
+    }
+
+    //==========================================================================
     // 자동 저장: 뒤에서 쓴다 · 다 쓴 파일에 고친 것이 들어 있다 · 못 쓰면 '저장 안 됨' 으로 돌아온다
     {
         const auto autoFolder = test::freshFolder ("autosave");
