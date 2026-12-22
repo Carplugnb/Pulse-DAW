@@ -30,9 +30,14 @@ on:
         description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지'
         type: string
         default: '1'
+      apk_run:
+        description: '새로 빌드하지 않고 이미 끝난 Android 실행의 APK 로 테스트만 (실행 번호)'
+        type: string
+        default: ''
 
 jobs:
   apk:
+    if: ${{ inputs.apk_run == '' || inputs.apk_run == null }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     defaults:
@@ -173,7 +178,9 @@ jobs:
   # 비워 두면 arm64 실기기 태블릿 중 안드로이드 버전이 가장 높은 둘을 고른다.
   testlab:
     needs: apk
-    if: github.event_name == 'workflow_dispatch' && inputs.testlab || contains(github.event.head_commit.message, '[testlab]')
+    if: >-
+      ${{ !cancelled() && (needs.apk.result == 'success' || (needs.apk.result == 'skipped' && inputs.apk_run))
+          && (github.event_name == 'workflow_dispatch' && inputs.testlab || contains(github.event.head_commit.message, '[testlab]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     permissions:
@@ -201,6 +208,8 @@ jobs:
         with:
           name: PocketDAW-android
           path: apk
+          run-id: ${{ inputs.apk_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       # 시나리오 2: 가장 최근에 성공한 Windows 브리지 빌드의 런타임 묶음 · 시험 신스를 기기 Download 폴더에 넣는다
       - name: Wine 런타임 묶음 받기 (시나리오 2)
