@@ -12,6 +12,7 @@ public class VertexAttribute {
     private final String name;
     private final byte itemSize;
     private boolean needsUpdate = true;
+    private int epoch = 0; // Pulse: 버퍼를 만든 GL 컨텍스트
 
     public VertexAttribute(String name, int itemSize) {
         this.name = name;
@@ -28,6 +29,12 @@ public class VertexAttribute {
     }
 
     public void update() {
+        if (epoch != GLContextEpoch.current()) {
+            epoch = GLContextEpoch.current();
+            bufferId = 0;
+            location = -1;
+            needsUpdate = true;
+        }
         if (!needsUpdate || buffer == null) return;
         if (bufferId == 0) {
             int[] bufferIds = new int[1];
@@ -59,11 +66,11 @@ public class VertexAttribute {
     public void destroy() {
         clear();
 
-        if (bufferId > 0) {
+        if (bufferId > 0 && epoch == GLContextEpoch.current()) {
             int[] bufferIds = new int[]{bufferId};
             GLES20.glDeleteBuffers(bufferIds.length, bufferIds, 0);
-            bufferId = 0;
         }
+        bufferId = 0;
     }
 
     public void clear() {

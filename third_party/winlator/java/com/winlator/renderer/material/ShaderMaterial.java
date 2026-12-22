@@ -3,13 +3,17 @@ package com.winlator.renderer.material;
 import android.graphics.Color;
 import android.opengl.GLES20;
 
+import com.winlator.renderer.GLContextEpoch;
+
 public abstract class ShaderMaterial {
     private static final float INV_255 = 1.0f / 255.0f;
     public int programId;
+    private int epoch = 0; // Pulse: 셰이더를 만든 GL 컨텍스트
 
     public static class Uniform {
         public final String name;
         public int location = -1;
+        private int epoch = 0;
 
         public Uniform(String name) {
             this.name = name;
@@ -65,19 +69,23 @@ public abstract class ShaderMaterial {
     }
 
     public void use() {
-        if (programId == 0) programId = compileShaders(getVertexShader(), getFragmentShader());
+        if (programId == 0 || epoch != GLContextEpoch.current()) {
+            epoch = GLContextEpoch.current();
+            programId = compileShaders(getVertexShader(), getFragmentShader());
+        }
         GLES20.glUseProgram(programId);
     }
 
     private int getUniformLocation(Uniform uniform) {
-        if (uniform.location != -1) return uniform.location;
+        if (uniform.location != -1 && uniform.epoch == epoch) return uniform.location;
+        uniform.epoch = epoch;
         int location = programId != 0 ? GLES20.glGetUniformLocation(programId, uniform.name) : -1;
         uniform.location = location;
         return location;
     }
 
     public void destroy() {
-        GLES20.glDeleteProgram(programId);
+        if (epoch == GLContextEpoch.current()) GLES20.glDeleteProgram(programId);
         programId = 0;
     }
 

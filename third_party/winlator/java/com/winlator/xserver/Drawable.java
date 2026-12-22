@@ -23,7 +23,10 @@ public class Drawable extends XResource {
     private boolean offscreenStorage = false;
     private Callback<Drawable> onDestroyListener;
     public final Object renderLock = new Object();
-    private ChildDrawable childDrawable;
+    // Pulse: GPU 로 그리는 자식 창이 둘 이상일 수 있다. 읽는 쪽(그리는 스레드)이 잠그지 않게 바꿀 때마다 새 배열로 간다
+    private static final ChildDrawable[] NO_CHILDREN = new ChildDrawable[0];
+    private volatile ChildDrawable[] childDrawables = NO_CHILDREN;
+    private volatile boolean drawn = false;
 
     static {
         System.loadLibrary("winlator");
@@ -60,12 +63,45 @@ public class Drawable extends XResource {
         this.texture = texture;
     }
 
-    public ChildDrawable getChildDrawable() {
-        return childDrawable;
+    public ChildDrawable[] getChildDrawables() {
+        return childDrawables;
     }
 
-    public void setChildDrawable(ChildDrawable childDrawable) {
-        this.childDrawable = childDrawable;
+    /** 자식 창 그림을 얹는다. 이미 있으면 자리만 고친다 (순서는 처음 얹은 대로). 새로 얹거나 옮겼으면 true. */
+    public synchronized boolean putChildDrawable(int id, int x, int y) {
+        for (ChildDrawable child : childDrawables) {
+            if (child.id == id) {
+                if (child.x == (short)x && child.y == (short)y) return false;
+                child.x = (short)x;
+                child.y = (short)y;
+                return true;
+            }
+        }
+        ChildDrawable[] children = java.util.Arrays.copyOf(childDrawables, childDrawables.length + 1);
+        children[childDrawables.length] = new ChildDrawable(id, x, y);
+        childDrawables = children;
+        return true;
+    }
+
+    public synchronized void removeChildDrawable(int id) {
+        for (int i = 0; i < childDrawables.length; i++) {
+            if (childDrawables[i].id != id) continue;
+            ChildDrawable[] children = new ChildDrawable[childDrawables.length - 1];
+            System.arraycopy(childDrawables, 0, children, 0, i);
+            System.arraycopy(childDrawables, i + 1, children, i, children.length - i);
+            childDrawables = children;
+            return;
+        }
+    }
+
+    /** 창 크기가 바뀌어 그림이 새것이 되었을 때, 얹어 둔 자식 창을 이어받는다. */
+    public synchronized void takeChildDrawables(Drawable old) {
+        childDrawables = old.childDrawables;
+    }
+
+    /** 한 번이라도 그려졌는가. */
+    public boolean isDrawn() {
+        return drawn;
     }
 
     @Nullable
@@ -201,10 +237,13 @@ public class Drawable extends XResource {
     }
 
     public void forceUpdate() {
-        if (!offscreenStorage || useSharedData) {
-            texture.setNeedsUpdate(true);
-            if (onDrawListener != null) onDrawListener.run();
-        }
+        drawn = true;
+        // Pulse: 겉창 밖에서 그리는 창(GPU 로 그리는 플러그인 화면)도 알린다. 이 창은 겉창 위에 얹혀 보이는데, 알리지 않으면
+        // 새 프레임이 와도 화면을 다시 그리지 않아서 손을 댈 때까지 까맣거나 멈춰 있었다
+        Texture texture = this.texture;
+        if (texture != null) texture.setNeedsUpdate(true);
+        Runnable listener = onDrawListener;
+        if (listener != null) listener.run();
     }
 
     public boolean isUseSharedData() {

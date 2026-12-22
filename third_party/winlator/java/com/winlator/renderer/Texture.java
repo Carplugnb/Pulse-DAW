@@ -15,7 +15,8 @@ public class Texture {
     protected int magFilter = GLES20.GL_LINEAR;
     protected int minFilter = GLES20.GL_LINEAR;
     protected int format = GLES11Ext.GL_BGRA;
-    protected boolean needsUpdate = true;
+    protected volatile boolean needsUpdate = true;
+    private volatile int epoch = 0; // Pulse: 이 텍스처를 만든 GL 컨텍스트 (GLContextEpoch)
     private boolean flipY = false;
     protected Drawable owner;
 
@@ -27,6 +28,7 @@ public class Texture {
         int[] textureIds = new int[1];
         GLES20.glGenTextures(1, textureIds, 0);
         textureId = textureIds[0];
+        epoch = GLContextEpoch.current();
     }
 
     protected void setTextureParameters() {
@@ -123,15 +125,17 @@ public class Texture {
             allocateTexture(owner.width, owner.height, data);
         }
         else if (needsUpdate) {
+            // Pulse: 표시를 먼저 내린다. 올리는 동안 창에 새로 그려지면 표시가 다시 서서 다음 프레임에 또 올린다
+            // (올린 뒤에 내리면 그사이 그려진 부분이 화면에 끝내 나오지 않을 수 있었다)
+            needsUpdate = false;
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
             GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, owner.width, owner.height, format, GLES20.GL_UNSIGNED_BYTE, data);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
-            needsUpdate = false;
         }
     }
 
     public boolean isAllocated() {
-        return textureId > 0;
+        return textureId > 0 && epoch == GLContextEpoch.current();
     }
 
     public int getTextureId() {
@@ -158,10 +162,11 @@ public class Texture {
     }
 
     public void destroy() {
-        if (textureId > 0) {
+        // Pulse: 예전 컨텍스트의 번호면 지우지 않는다 (지금 컨텍스트에서는 다른 창의 텍스처일 수 있다)
+        if (isAllocated()) {
             int[] textureIds = new int[]{textureId};
             GLES20.glDeleteTextures(textureIds.length, textureIds, 0);
-            textureId = 0;
         }
+        textureId = 0;
     }
 }

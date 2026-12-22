@@ -38,7 +38,11 @@ public class GPUImage extends Texture {
 
     @Override
     public void allocateTexture(short width, short height, ByteBuffer data) {
-        if (isAllocated()) return;
+        if (isAllocated() || hardwareBufferPtr == 0) return;
+        if (imageKHRPtr != 0) {
+            destroyImageKHR(imageKHRPtr); // Pulse: 예전 GL 컨텍스트의 텍스처에 묶여 있던 것
+            imageKHRPtr = 0;
+        }
         super.allocateTexture(width, height, null);
         imageKHRPtr = createImageKHR(hardwareBufferPtr, textureId);
     }

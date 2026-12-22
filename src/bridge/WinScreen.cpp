@@ -252,6 +252,26 @@ juce::Image View::capture (int timeoutMs)
     return img;
 }
 
+juce::String View::describe()
+{
+    auto* env = juce::getEnv();
+    auto cls = env != nullptr ? screenClass (env) : nullptr;
+    if (cls == nullptr || impl_->view.get() == nullptr)
+        return "no view";
+    auto m = env->GetStaticMethodID (cls, "describe", "(Landroid/view/View;)Ljava/lang/String;");
+    if (m == nullptr)
+    {
+        clearException (env);
+        return "no describe";
+    }
+    auto s = (jstring) env->CallStaticObjectMethod (cls, m, impl_->view.get());
+    if (clearException (env) || s == nullptr)
+        return "describe failed";
+    const auto r = juce::juceString (s);
+    env->DeleteLocalRef (s);
+    return r;
+}
+
 bool View::looksBlank()
 {
     const auto data = impl_->readPixels (250);
@@ -288,6 +308,7 @@ bool View::attach() { return false; }
 bool View::attached() const { return false; }
 void View::setContentSize (int, int) {}
 juce::Image View::capture (int) { return {}; }
+juce::String View::describe() { return {}; }
 bool View::looksBlank() { return false; }
 void View::resized() {}
 void View::visibilityChanged() {}

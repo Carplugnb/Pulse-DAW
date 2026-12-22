@@ -78,6 +78,32 @@ namespace
             }
         return placeholder;
     }
+
+    /** 시험하는 동안만 켜는 들여다보기 파일 (Bridge.cpp wineDebugFolder): DXVK 가 기기 GPU 를 어떻게 보았는지 기록에 남긴다. */
+    juce::File wineEnvFile() { return DeviceScenario::defaultOutputFolder().getParentDirectory().getChildFile ("wine-env.txt"); }
+
+    /** 가장 최근 브리지 출력에서 GPU 쪽 줄만. */
+    juce::StringArray gpuLines()
+    {
+        auto files = wineEnvFile().getParentDirectory().findChildFiles (juce::File::findFiles, false, "bridge-*.txt");
+        std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
+        juce::StringArray out;
+        for (int i = 0; i < juce::jmin (2, files.size()); ++i)
+            for (const auto& line : juce::StringArray::fromLines (files[i].loadFileAsString().getLastCharacters (200000)))
+                if (line.startsWith ("err:") || line.startsWith ("warn:") || line.contains ("DXVK: v") || line.contains ("Vulkan:") || line.contains ("Driver")
+                    || line.contains ("eature level") || line.contains ("kipping") || line.contains ("resenter") || line.contains ("Mali") || line.contains ("Adreno")
+                    || line.contains ("Xclipse") || line.contains ("fixme:") || line.contains ("err:"))
+                    out.addIfNotAlreadyThere (line.trim().substring (0, 220));
+        while (out.size() > 60)
+            out.remove (out.size() - 1);
+        return out;
+    }
+
+    /** 그림 위쪽(시험 신스의 GPU 칸)만. */
+    juce::Image topPart (const juce::Image& img, float share)
+    {
+        return img.isValid() ? img.getClippedImage (img.getBounds().withHeight (juce::jmax (1, juce::roundToInt ((float) img.getHeight() * share)))) : img;
+    }
 }
 
 void DeviceScenario::watchHealth (const juce::String& phase)
@@ -112,6 +138,7 @@ void DeviceScenario::buildWine()
             xruns0_ = dev->getXRunCount();
             log ("audio " + juce::String (dev->getCurrentSampleRate(), 0) + " Hz, buffer " + juce::String (dev->getCurrentBufferSizeSamples()));
         }
+        wineEnvFile().replaceWithText ("DXVK_LOG_LEVEL=info\nDXVK_LOG_PATH=none\n");
         // 지난 시험 프로젝트를 다시 열면 그 안의 Wine 플러그인들이 접두 만들기와 겹쳐 떠서 시간이 몇 배로 늘었다:
         // 새 프로젝트에서 시작한다
         if (session_.isPlaying())
@@ -503,6 +530,9 @@ void DeviceScenario::buildWine()
             log ("plug-in screen path: " + juce::String (view->usesScreen() ? "app X server (winex11 + Vortek)" : "captured frames")
                  + ", X server " + juce::String (winscreen::running() ? "on" : "off") + ", Vulkan " + juce::String (winscreen::hasVulkan() ? "yes" : "no")
                  + ", X windows " + juce::String (winscreen::mappedWindows()));
+            log ("plug-in screen state: " + view->describeScreen());
+            for (const auto& line : gpuLines())
+                log ("  gpu: " + line);
             log ("auto method colours: " + juce::String (colourCount (screenImage (true))));
             if (! view->usesScreen() && colourCount (view->snapshot()) <= 20)
                 view->setMethod (2); // 다른 방법: WM_PRINTCLIENT
@@ -521,11 +551,27 @@ void DeviceScenario::buildWine()
             view->setMethod (-1);
         }
     });
+    // 시험 신스는 위쪽이 GPU(Direct2D)로 그리는 칸이다: 손대지 않아도 그 칸까지 그려지는지 (한 번만 그리는 플러그인도 보여야 한다)
+    waitUntil ("the GPU part of the plug-in screen", 20 * 1000, [this]
+    {
+        auto* view = remoteView();
+        return extraName_ != "PDTestSynth" || view == nullptr || ! view->usesScreen() || colourCount (topPart (screenImage(), 0.5f)) > 60;
+    });
     then (1500, [this]
     {
         auto* view = remoteView();
         if (extraName_.isEmpty())
             return;
+        if (view != nullptr && view->usesScreen())
+        {
+            log ("plug-in screen state: " + view->describeScreen());
+            check (! main_.isRenderingWithGpu(), "the app's own GPU screen is out of the way of the plug-in's screen");
+            if (extraName_ == "PDTestSynth")
+            {
+                const auto n = colourCount (topPart (screenImage (true), 0.5f));
+                check (n > 60, "the part drawn with the GPU shows without a touch (" + juce::String (n) + " colours)");
+            }
+        }
         check (view != nullptr && (view->framesReceived() > 0 || view->usesScreen()),
                extraName_ + "'s screen shows in the app (" + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s"
                + (view != nullptr && view->errorText().isNotEmpty() ? ", " + view->errorText() : juce::String())
@@ -567,9 +613,55 @@ void DeviceScenario::buildWine()
             if (auto out = out_.getChildFile ("x4-screen-raw.png").createOutputStream())
                 png.writeImageToStream (after, *out);
         }
-        main_.pluginsArea().closeDetail (false);
+        main_.pluginsArea().closeDetail();
     });
     then (3000, [this] { if (extraName_.isNotEmpty()) logMemory ("plug-in screen closed"); });
+
+    // 7. 닫았다 다시 열어도 보이는지 (화면을 떼면 GL 자원이 모두 사라진다: 두 번째부터 까맣던 적이 있다)
+    for (int round = 2; round <= 3; ++round)
+    {
+        then (300, [this]
+        {
+            before_ = {};
+            screenCache_ = {};
+            if (extraName_.isEmpty())
+                return;
+            auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+            auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+            if (ext == nullptr)
+                return;
+            main_.showPanel (MainComponent::Panel::plugins);
+            main_.pluginsArea().openView (t->itemID, ext->itemID, PluginDetailView::View::native);
+            t0_ = juce::Time::getMillisecondCounterHiRes();
+        });
+        waitUntil ("plug-in screen opens again", 60 * 1000, [this]
+        {
+            auto* view = remoteView();
+            return extraName_.isEmpty() || view == nullptr || view->errorText().isNotEmpty()
+                   || colourCount (screenImage()) > (extraName_ == "PDTestSynth" && view->usesScreen() ? 60 : 20);
+        });
+        then (2000, [this, round]
+        {
+            auto* view = remoteView();
+            if (extraName_.isEmpty() || view == nullptr)
+                return;
+            const auto img = screenImage (true);
+            const auto colours = colourCount (img);
+            log ("plug-in screen state: " + view->describeScreen());
+            check (colours > 20, extraName_ + "'s screen is drawn when opened again (time " + juce::String (round) + ", " + juce::String (colours) + " colours)");
+            juce::PNGImageFormat png;
+            if (auto out = out_.getChildFile ("x5-again-" + juce::String (round) + ".png").createOutputStream())
+                png.writeImageToStream (img, *out);
+            main_.pluginsArea().closeDetail();
+        });
+        then (1500, [] {});
+    }
+    then (100, [this]
+    {
+        for (const auto& line : gpuLines())
+            log ("  gpu: " + line);
+        wineEnvFile().deleteFile();
+    });
 }
 
 juce::Image DeviceScenario::screenImage (bool fresh)

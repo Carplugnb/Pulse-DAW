@@ -79,7 +79,7 @@ public class XServer {
     /** Pulse: GL 자원 정리는 화면(그리는 스레드)에서. 화면이 아직 없으면 바로 (GL 텍스처는 화면이 있어야 만들어진다). */
     public void runOnRenderThread(Runnable r) {
         GLRenderer current = renderer;
-        if (current != null) current.xServerView.queueEvent(r);
+        if (current != null) current.xServerView.cleanUp(r);
         else r.run();
     }
 

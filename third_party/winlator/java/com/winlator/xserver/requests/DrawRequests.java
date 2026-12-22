@@ -7,7 +7,6 @@ import com.winlator.xconnector.XOutputStream;
 import com.winlator.xconnector.XStreamLock;
 import com.winlator.xserver.Drawable;
 import com.winlator.xserver.GraphicsContext;
-import com.winlator.xserver.ChildDrawable;
 import com.winlator.xserver.Window;
 import com.winlator.xserver.XClient;
 import com.winlator.xserver.errors.BadDrawable;
@@ -133,12 +132,10 @@ public abstract class DrawRequests {
         if (dstDrawable == null) throw new BadDrawable(dstDrawableId);
 
         if (srcDrawable.isOffscreenStorage() && (srcDrawable.getData() == null || srcDrawable.isUseSharedData())) {
-            synchronized (dstDrawable.renderLock) {
-                ChildDrawable childDrawable = dstDrawable.getChildDrawable();
-                if (childDrawable == null) dstDrawable.setChildDrawable(childDrawable = new ChildDrawable());
-                childDrawable.drawable = srcDrawable;
-                childDrawable.x = dstX;
-                childDrawable.y = dstY;
+            // Pulse: 새로 얹었을 때만 한 번 더 그리게 한다 (그 뒤의 프레임은 Vortek 이 알린다)
+            if (dstDrawable.putChildDrawable(srcDrawableId, dstX, dstY)) {
+                Runnable redraw = dstDrawable.getOnDrawListener();
+                if (redraw != null) redraw.run();
             }
 
             if (srcDrawableId != client.xServer.activity.frameRatingWindowId) {

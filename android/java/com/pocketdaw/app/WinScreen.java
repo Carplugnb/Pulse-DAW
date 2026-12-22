@@ -1,11 +1,17 @@
 package com.pocketdaw.app;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.util.Log;
 import android.view.MotionEvent;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewGroup;
 
 import com.winlator.XServerDisplayActivity;
 import com.winlator.renderer.GLRenderer;
@@ -137,22 +143,107 @@ public final class WinScreen
         else xv.onPause();
     }
 
-    /** 시험용: 화면 그림 [w, h, RGBA(작은 끝: 0xAABBGGRR) ...], 아래에서 위로. 못 읽으면 null. */
+    /** 지금 기기 화면에 떠 있는 그림 [w, h, RGBA(작은 끝: 0xAABBGGRR) ...], 아래에서 위로. 못 읽으면 null.
+        새로 그리게 하지 않는다: 그려 놓고도 화면에 내보내지 않은 것을 "보인다" 고 잘못 알지 않게. */
     public static int[] capture (View v, int timeoutMs)
     {
         if (! (v instanceof XServerView))
             return null;
         final XServerView xv = (XServerView) v;
-        final int[][] result = new int[1][];
+        final ViewTransformation t = xv.getRenderer().viewTransformation;
+        final int x = Math.max (0, t.viewOffsetX), y = Math.max (0, t.viewOffsetY);
+        final int w = Math.min (t.viewWidth, xv.getWidth() - x), h = Math.min (t.viewHeight, xv.getHeight() - y);
+        if (w <= 0 || h <= 0 || ! xv.isAttachedToWindow() || ! xv.getHolder().getSurface().isValid())
+            return null;
+
+        final Bitmap bitmap = Bitmap.createBitmap (w, h, Bitmap.Config.ARGB_8888);
         final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch (1);
-        xv.queueEvent (() -> {
-            try { result[0] = xv.getRenderer().readFrame(); }
-            catch (Throwable t) { Log.w (TAG, "capture", t); }
-            finally { done.countDown(); }
-        });
-        try { done.await (timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS); }
-        catch (InterruptedException ignored) {}
-        return result[0];
+        final int[] status = { -1 };
+        try
+        {
+            // 답은 다른 스레드로 받는다 (부르는 쪽은 메시지 스레드라 거기서 기다린다)
+            PixelCopy.request (xv, new Rect (x, y, x + w, y + h), bitmap, r -> { status[0] = r; done.countDown(); }, copyHandler());
+            done.await (timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+        catch (Exception e) { Log.w (TAG, "capture", e); }
+        if (status[0] != PixelCopy.SUCCESS)
+            return null; // 늦게 끝날 수도 있으니 그림은 지우지 않고 둔다
+
+        final int[] out = new int[2 + w * h];
+        out[0] = w; out[1] = h;
+        final int[] row = new int[w];
+        for (int i = 0; i < h; ++i)
+        {
+            bitmap.getPixels (row, 0, w, 0, i, w, 1);
+            final int at = 2 + (h - 1 - i) * w;
+            for (int j = 0; j < w; ++j)
+                out[at + j] = (row[j] & 0xff00ff00) | ((row[j] & 0xff) << 16) | ((row[j] >> 16) & 0xff);
+        }
+        bitmap.recycle();
+        return out;
+    }
+
+    private static Handler copyHandler;
+    private static synchronized Handler copyHandler()
+    {
+        if (copyHandler == null)
+        {
+            HandlerThread thread = new HandlerThread ("Pulse screen copy");
+            thread.start();
+            copyHandler = new Handler (thread.getLooper());
+        }
+        return copyHandler;
+    }
+
+    /** X 창 · 그리는 목록 · 화면 상태를 글로 (시험 · 문제 찾기용). */
+    public static String describe (View v)
+    {
+        final StringBuilder sb = new StringBuilder();
+        if (v instanceof XServerView)
+        {
+            final XServerView xv = (XServerView) v;
+            sb.append ("view ").append (xv.getWidth()).append ('x').append (xv.getHeight()).append ('+').append (xv.getLeft()).append ('+').append (xv.getTop())
+              .append (xv.isShown() ? " shown" : " hidden").append (xv.isAttachedToWindow() ? "" : " detached")
+              .append (xv.getHolder().getSurface().isValid() ? "" : " no-surface").append (", ").append (xv.getRenderer().describeScene());
+            if (xv.getParent() instanceof ViewGroup)
+            {
+                final ViewGroup parent = (ViewGroup) xv.getParent();
+                for (int i = 0; i < parent.getChildCount(); ++i)
+                    if (parent.getChildAt (i) instanceof SurfaceView && parent.getChildAt (i) != xv)
+                        sb.append (", other surface ").append (parent.getChildAt (i).getClass().getSimpleName()).append (parent.getChildAt (i).isShown() ? " shown" : " hidden");
+            }
+        }
+        final XServer server;
+        synchronized (WinScreen.class) { server = xServer; }
+        if (server == null)
+            return sb.append (", no X server").toString();
+        try (com.winlator.xserver.XLock lock = server.lock (XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.DRAWABLE_MANAGER))
+        {
+            describe (server.windowManager.rootWindow, sb, 0);
+        }
+        return sb.toString();
+    }
+
+    private static void describe (com.winlator.xserver.Window w, StringBuilder sb, int depth)
+    {
+        for (com.winlator.xserver.Window c : w.getChildren())
+        {
+            final com.winlator.xserver.Drawable d = c.getContent();
+            if (c.attributes.isMapped() && c.getWidth() > 1 && c.getHeight() > 1)
+            {
+                sb.append (" | ").append (depth > 0 ? "- " : "").append (c.getWidth()).append ('x').append (c.getHeight())
+                  .append ('+').append (c.getX()).append ('+').append (c.getY());
+                if (d != null)
+                {
+                    if (d.isOffscreenStorage()) sb.append (" offscreen");
+                    if (d.getTexture() instanceof com.winlator.renderer.GPUImage) sb.append (" gpu");
+                    sb.append (d.isDrawn() ? " drawn" : " not-drawn");
+                    if (d.getChildDrawables().length > 0) sb.append (" children=").append (d.getChildDrawables().length);
+                }
+            }
+            if (c.attributes.isMapped())
+                describe (c, sb, depth + 1);
+        }
     }
 
     /** 손가락 → X 마우스: 누름 = 왼쪽 누름, 끌기 = 누른 채 움직이기, 0.5 초 누르고 있기 = 오른쪽 누름, 두 손가락 위아래 = 휠. */

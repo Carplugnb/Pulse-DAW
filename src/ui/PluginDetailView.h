@@ -130,13 +130,15 @@ public:
 
     EmbeddedEditorHolder* nativeHolder() { return native_ ? static_cast<EmbeddedEditorHolder*> (body_.get()) : nullptr; }
 
-    /** 자체 화면이 OpenGL로 그리는지. 숨기면 OpenGL 문맥이 떨어지므로 한 번 본 것은 기억하고,
-        막 연 뒤 잠깐(문맥이 붙기 전)은 그렇다고 본다. */
+    /** 자체 화면이 앱 화면과 따로인 Surface 에 그리는지 (OpenGL 플러그인 · Windows 플러그인 화면). OpenGL 은 숨기면 문맥이
+        떨어지므로 한 번 본 것은 기억하고, 막 연 뒤 잠깐(문맥이 붙기 전)은 그렇다고 본다. */
     bool editorUsesOpenGL()
     {
         auto* holder = nativeHolder();
         if (holder == nullptr)
             return false;
+        if (holder->editor().getProperties().contains (winscreen::nativeSurface))
+            return true;
         if (! usesGL_ && usesOwnOpenGL (holder->editor()))
             usesGL_ = true;
         return usesGL_ || juce::Time::getMillisecondCounter() - createdAt_ < 800;

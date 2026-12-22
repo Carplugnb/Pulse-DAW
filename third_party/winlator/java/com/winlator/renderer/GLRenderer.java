@@ -83,7 +83,12 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+        // Pulse: 화면을 (다시) 붙였다. 예전 GL 번호는 버리고, 이미 떠 있는 창들로 그릴 목록을 만든다.
+        // 목록은 창이 바뀔 때만 새로 만들어서, 플러그인 창이 먼저 뜨고 화면이 나중에 붙으면 끝까지 비어 있었다 (까만 화면)
+        GLContextEpoch.next();
         GPUHelper.setGlobalEGLContext();
+        updateScene();
+        viewportNeedsUpdate = true;
 
         GLES20.glFrontFace(GLES20.GL_CCW);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
@@ -100,17 +105,35 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     // Pulse: 화면 전체 대신 왼쪽 위의 한 칸(플러그인 창)만 보여 준다 (0 이면 화면 전체)
     private volatile int contentWidth = 0, contentHeight = 0;
+    // 지금 보이는 칸: 플러그인이 띄운 대화 상자 · 메뉴가 칸 밖으로 나가면 그동안만 넓어진다 (안 보이는 대화 상자에 막히지 않게)
+    private volatile int shownWidth = 0, shownHeight = 0;
 
     public void setContentRegion(int width, int height) {
         contentWidth = width;
         contentHeight = height;
-        if (surfaceWidth > 0) {
-            xServerView.queueEvent(() -> {
-                updateViewTransformation();
-                viewportNeedsUpdate = true;
-            });
-        }
+        xServerView.queueEvent(() -> {
+            try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.DRAWABLE_MANAGER)) {
+                updateShownRegion();
+            }
+        });
         xServerView.requestRender();
+    }
+
+    private void updateShownRegion() {
+        int width = contentWidth, height = contentHeight;
+        if (width > 0 && height > 0) {
+            for (Window window : xServer.windowManager.rootWindow.getChildren()) {
+                // 말풍선 도움말처럼 작은 창은 넘어가도 그대로 둔다
+                if (!window.isRenderable() || window.getWidth() < 80 || window.getHeight() < 48) continue;
+                width = Math.max(width, Math.min(xServer.screenInfo.width, window.getX() + window.getWidth()));
+                height = Math.max(height, Math.min(xServer.screenInfo.height, window.getY() + window.getHeight()));
+            }
+        }
+        if (width == shownWidth && height == shownHeight) return;
+        shownWidth = width;
+        shownHeight = height;
+        if (surfaceWidth > 0) updateViewTransformation();
+        viewportNeedsUpdate = true;
     }
 
     /** Pulse: 지금 그림을 한 번 그려 읽는다 (GL 스레드에서, 시험용). [w, h, RGBA...] */
@@ -128,8 +151,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         return out;
     }
 
-    public int getContentWidth() { return contentWidth > 0 ? contentWidth : xServer.screenInfo.width; }
-    public int getContentHeight() { return contentHeight > 0 ? contentHeight : xServer.screenInfo.height; }
+    public int getContentWidth() { return shownWidth > 0 ? shownWidth : xServer.screenInfo.width; }
+    public int getContentHeight() { return shownHeight > 0 ? shownHeight : xServer.screenInfo.height; }
 
     private void updateViewTransformation() {
         viewTransformation.update(surfaceWidth, surfaceHeight, getContentWidth(), getContentHeight());
@@ -183,9 +206,9 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         }
 
         XForm.makeTransform(tmpXForm2, -pointerX, -pointerY, magnifierZoom, magnifierZoom, 0);
-        if (contentWidth > 0 && contentHeight > 0) {
+        if (shownWidth > 0 && shownHeight > 0) {
             // 화면 좌표 (0..cw, 0..ch) 가 보기 칸 전체가 되게 늘린다
-            XForm.makeTransform(tmpXForm2, 0, 0, (float)xServer.screenInfo.width / contentWidth, (float)xServer.screenInfo.height / contentHeight, 0);
+            XForm.makeTransform(tmpXForm2, 0, 0, (float)xServer.screenInfo.width / shownWidth, (float)xServer.screenInfo.height / shownHeight, 0);
         }
 
         renderWindows();
@@ -220,7 +243,15 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         if (resized) {
             xServerView.queueEvent(this::updateScene);
         }
-        else xServerView.queueEvent(() -> updateWindowPosition(window));
+        else {
+            xServerView.queueEvent(() -> {
+                updateWindowPosition(window);
+                if (window.getParent() != xServer.windowManager.rootWindow) return;
+                try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.DRAWABLE_MANAGER)) {
+                    updateShownRegion();
+                }
+            });
+        }
         xServerView.requestRender();
     }
 
@@ -275,9 +306,9 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
 
-            ChildDrawable childDrawable = drawable.getChildDrawable();
-            if (childDrawable != null) {
-                renderWindowDrawable(childDrawable.drawable, x + childDrawable.x, y + childDrawable.y, transparent, fullscreenTransformation);
+            for (ChildDrawable child : drawable.getChildDrawables()) {
+                Drawable content = child.resolve(xServer);
+                if (content != null) renderWindowDrawable(content, x + child.x, y + child.y, transparent, fullscreenTransformation);
             }
         }
     }
@@ -331,10 +362,23 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         return Drawable.fromBitmap(bitmap);
     }
 
+    /** Pulse: 지금 그리는 창 목록 (시험용). */
+    public String describeScene() {
+        StringBuilder sb = new StringBuilder("scene");
+        for (RenderableWindow w : renderableWindows) {
+            sb.append(" [").append(w.content.width).append('x').append(w.content.height).append('+').append(w.rootX).append('+').append(w.rootY);
+            if (w.content.isOffscreenStorage()) sb.append(" off");
+            if (w.transparent) sb.append(" transparent");
+            sb.append(']');
+        }
+        return sb.append(", showing ").append(getContentWidth()).append('x').append(getContentHeight()).append(", surface ").append(surfaceWidth).append('x').append(surfaceHeight).append(", context ").append(GLContextEpoch.current()).toString();
+    }
+
     private void updateScene() {
         try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.DRAWABLE_MANAGER)) {
             renderableWindows.clear();
             collectRenderableWindows(xServer.windowManager.rootWindow, xServer.windowManager.rootWindow.getX(), xServer.windowManager.rootWindow.getY());
+            updateShownRegion();
         }
     }
 

@@ -29,7 +29,8 @@ int AHardwareBuffer_getFd(AHardwareBuffer* hardwareBuffer) {
 EGLImageKHR createImageKHR(AHardwareBuffer* hardwareBuffer, int textureId) {
     const EGLint attribList[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
 
-    AHardwareBuffer_acquire(hardwareBuffer);
+    // Pulse: 여기서 한 번 더 잡으면(acquire) 놓는 곳이 없어 창을 닫을 때마다 그림 버퍼가 남았다. EGLImage 가 스스로 잡는다
+    if (!hardwareBuffer) return NULL;
 
     EGLClientBuffer clientBuffer = eglGetNativeClientBufferANDROID(hardwareBuffer);
     if (!clientBuffer) return NULL;

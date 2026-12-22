@@ -29,6 +29,9 @@ public:
         : juce::AudioProcessorEditor (p), juce::Thread ("Pulse plug-in screen"), request_ (std::move (request))
     {
         setOpaque (true);
+        // X 서버 화면은 앱 화면과 따로인 안드로이드 화면이다: 여는 동안부터 앱이 자기 OpenGL 을 내려놓고 있게 한다
+        if (winscreen::available())
+            getProperties().set (winscreen::nativeSurface, true);
         setSize (720, 420);
         keys_.setButtonText (juce::String::fromUTF8 ("글자 넣기"));
         keys_.setTooltip (juce::String::fromUTF8 ("플러그인의 글자 칸을 먼저 톡 하고 눌러요"));
@@ -64,6 +67,8 @@ public:
     bool usesScreen() const { return x11_.load(); }
     /** X 화면 그림 (시험용). 그림을 담아 보내는 길이면 snapshot() 과 같다. */
     juce::Image screenSnapshot() { return screen_ != nullptr && screen_->attached() ? screen_->capture (3000) : snapshot(); }
+    /** 화면 상태를 글로 (시험 · 문제 찾기용). */
+    juce::String describeScreen() { return screen_ != nullptr ? screen_->describe() : juce::String ("no screen"); }
 
     /** 그림이 계속 한 가지 색뿐이면 (플러그인이 이 기기에서 그리지 못함) 알림을 띄운다. */
     bool looksBlank() const { return blank_.load(); }
@@ -246,8 +251,13 @@ private:
             juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<RemoteEditorView> (this)]
                                              { if (safe != nullptr) safe->showScreen(); });
         }
+        else
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<RemoteEditorView> (this)]
+                                             { if (safe != nullptr) safe->getProperties().remove (winscreen::nativeSurface); });
         bool first = true;
         juce::uint32 lastFrame = 0, lastRedraw = 0;
+        const auto openedAt = juce::Time::getMillisecondCounter();
+        size_t redraws = 0;
         while (! threadShouldExit())
         {
             std::deque<Input> batch;
@@ -268,7 +278,21 @@ private:
             }
             if (x11_.load())
             {
-                wait (50); // 화면은 X 서버가 바로 보여 준다: 글자 넣기만 보낸다
+                // 화면은 X 서버가 바로 보여 준다: 글자 넣기만 보낸다.
+                // 바뀔 때만 그리는 플러그인은 창이 자리를 잡기 전에 나간 첫 그림이 사라지면 손댈 때까지 비어 있다:
+                // 열고 나서 몇 번, 그리고 빈 화면을 알아챘을 때 창 전체를 다시 그리게 한다 (담아 온 그림은 버린다)
+                static constexpr juce::uint32 redrawAfter[] = { 400, 1500, 4000 };
+                const auto due = redraws < std::size (redrawAfter) && juce::Time::getMillisecondCounter() - openedAt >= redrawAfter[redraws];
+                if (due)
+                    ++redraws;
+                if (due || redrawWanted_.exchange (false))
+                {
+                    juce::ValueTree f (pdbridge_msg ("editorFrame"));
+                    f.setProperty ("full", false, nullptr);
+                    f.setProperty ("method", 1, nullptr);
+                    request_ (f, 8000);
+                }
+                wait (50);
                 continue;
             }
             // 손가락을 움직이는 동안은 자주 (약 20장/초), 가만히 있으면 덜 자주 (약 6장/초)
@@ -379,6 +403,7 @@ private:
             removeChildComponent (screen_.get());
             screen_.reset();
             x11_ = false; // 그림을 담아 보내는 길로
+            getProperties().remove (winscreen::nativeSurface);
             return;
         }
         screen_->setContentSize (w, h);
@@ -405,6 +430,8 @@ private:
         const auto blank = screen_->looksBlank();
         if (! blank)
             screenChecks_ = maxChecks;
+        else
+            redrawWanted_ = true;
         if (blank_.exchange (blank) != blank)
         {
             resized();
@@ -424,7 +451,7 @@ private:
     juce::String error_, windows_;
     std::atomic<int> method_ { -1 };
     std::deque<Input> inputs_;
-    std::atomic<bool> opened_ { false }, sizeChanged_ { false }, repaintNeeded_ { false }, blank_ { false }, x11_ { false };
+    std::atomic<bool> opened_ { false }, sizeChanged_ { false }, repaintNeeded_ { false }, blank_ { false }, x11_ { false }, redrawWanted_ { false };
     std::unique_ptr<winscreen::View> screen_;
     juce::uint32 firstUniform_ = 0, nextScreenCheck_ = 0;
     int screenChecks_ = 0;

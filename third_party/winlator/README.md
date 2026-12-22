@@ -23,7 +23,14 @@ Pulse 는 Windows 플러그인(Wine + Box64)의 자체 화면을 앱 안에 띄�
   (libxcb 가 먼저 찾는 추상 이름), Vortek 은 `@pulse.vortek` (클라이언트는 `VORTEK_SERVER_PATH` 환경 변수).
 - MIT-SHM · GLX 확장은 알리지 않는다 (SysV 공유 메모리는 앱에서 막힐 수 있고, GLX 렌더러는 싣지 않는다).
 - `GLRenderer.setContentRegion`: X 화면 왼쪽 위의 플러그인 창 자리만 보여 준다. `readFrame`: 시험용 화면 읽기.
-- 화면(GL)이 아직 없을 때도 자원 정리가 되게 (`XServer.runOnRenderThread`).
+- 화면(GL)이 아직 없거나 떼어졌을 때도 자원 정리가 되게 (`XServer.runOnRenderThread`, `XServerView.cleanUp`).
+- 화면을 나중에 붙이거나 뗐다 다시 붙여도 보이게: 붙을 때 그릴 창 목록을 새로 만들고 (`GLRenderer.onSurfaceCreated`),
+  GL 컨텍스트가 바뀌면 예전 텍스처 · 셰이더 · 버퍼 번호를 버린다 (`GLContextEpoch`). 원래 Winlator 는 화면을 먼저 만들고 떼지 않는다.
+- 앱 화면의 OpenGL 보다 위에 (`XServerView`: `setZOrderMediaOverlay`).
+- GPU 로 그린 자식 창: 새 프레임마다 화면을 다시 그리고 (`Drawable.forceUpdate`), 겉창 크기가 바뀌어도 이어지고, 여럿이어도 되고,
+  없어진 창은 까맣게 남지 않는다 (`ChildDrawable` 은 그림 대신 창 번호를 적는다).
+- 플러그인이 띄운 대화 상자 · 메뉴가 보기 칸 밖으로 나가면 그동안만 칸을 넓힌다 (`GLRenderer.updateShownRegion`).
+- 올리는 동안 창에 새로 그려진 부분이 빠지지 않게 (`Texture.updateFromDrawable`), 창을 닫을 때마다 그림 버퍼가 남지 않게 (`gpu_image.c`).
 - Winlator 액티비티 · 설정 창 · androidx 대신 작은 대역 (`XServerDisplayActivity`, `contentdialog`, `androidx/...`).
 - 새 NDK 에서 빠진 헤더 포함 (`time.h`, `string.h`), 쓰지 않는 `wine_registry_editor.c` 는 뺐다.
 

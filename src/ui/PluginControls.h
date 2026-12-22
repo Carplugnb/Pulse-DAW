@@ -7,6 +7,7 @@
 #include "../engine/Session.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
+#include "../bridge/WinScreen.h"
 #include "../engine/Presets.h"
 #include "Icons.h"
 #include "Widgets.h"
@@ -458,10 +459,11 @@ inline void showProgramMenu (Session& session, te::Plugin& p, juce::Component& t
                             .withMaximumNumColumns (many ? 2 : 1));
 }
 
-/** 컴포넌트 아래 어딘가에 자기 OpenGL 화면을 붙인 것이 있는지 (Vial 등). */
+/** 컴포넌트 아래 어딘가에 자기 화면(안드로이드 Surface)을 붙인 것이 있는지: OpenGL 을 붙인 것(Vial 등)이나
+    Windows 플러그인 화면. 앱 화면의 OpenGL 이 함께 붙어 있으면 나중에 붙은 쪽이 앞선 것을 통째로 덮는다. */
 inline bool usesOwnOpenGL (juce::Component& c)
 {
-    if (juce::OpenGLContext::getContextAttachedTo (c) != nullptr)
+    if (juce::OpenGLContext::getContextAttachedTo (c) != nullptr || c.getProperties().contains (winscreen::nativeSurface))
         return true;
 
     for (auto* child : c.getChildren())

@@ -13,6 +13,10 @@ namespace pd::winscreen
 /** X 서버 번호 (DISPLAY=:37). 다른 앱의 X 서버(:0)와 겹치지 않게. */
 constexpr int displayNumber = 37;
 
+/** 이 이름표(속성)가 있는 컴포넌트는 앱 화면과 따로인 안드로이드 화면(Surface)을 띄우고 있다. 그동안 앱은 자기 OpenGL 을
+    내려놓아야 한다 (MainComponent::wantsGpu): 나중에 붙은 앱 화면이 플러그인 화면을 통째로 덮어 까맣게 보였다. */
+inline const juce::Identifier nativeSurface { "pdNativeSurface" };
+
 /** 이 기기에서 쓸 수 있나 (안드로이드). */
 bool available();
 /** 켠다 (이미 켜져 있으면 그대로). 실패하면 false 와 까닭. */
@@ -39,8 +43,10 @@ public:
     bool attach();
     bool attached() const;
     void setContentSize (int w, int h);
-    /** 화면 그림을 읽는다 (시험용, GL 스레드에서 읽어 온다). 실패하면 빈 그림. */
+    /** 지금 기기 화면에 떠 있는 그림을 읽는다 (새로 그리게 하지 않는다: 보이는 그대로). 실패하면 빈 그림. */
     juce::Image capture (int timeoutMs = 2000);
+    /** X 창 · 그리는 목록 · 화면 상태 (시험 · 문제 찾기용). */
+    juce::String describe();
     /** 지금 화면이 비어 있나. 읽지 못했으면 false (모르면 비었다고 하지 않는다). */
     bool looksBlank();
 
