@@ -12,6 +12,7 @@
  #include <dirent.h>
 #endif
 #include "../engine/AppFolders.h"
+#include "../ui/SystemInfo.h"
 
 namespace pd
 {
@@ -83,6 +84,17 @@ namespace
 
     /** 시험하는 동안만 켜는 들여다보기 파일 (Bridge.cpp wineDebugFolder): DXVK 가 기기 GPU 를 어떻게 보았는지 기록에 남긴다. */
     juce::File wineEnvFile() { return DeviceScenario::defaultOutputFolder().getParentDirectory().getChildFile ("wine-env.txt"); }
+
+    /** 두 그림에서 다른 점 수 (4픽셀마다 하나). 크기가 다르면 0. */
+    int samplesChanged (const juce::Image& a, const juce::Image& b)
+    {
+        int n = 0;
+        if (a.isValid() && b.isValid() && a.getBounds() == b.getBounds())
+            for (int y = 0; y < a.getHeight(); y += 4)
+                for (int x = 0; x < a.getWidth(); x += 4)
+                    n += a.getPixelAt (x, y) != b.getPixelAt (x, y) ? 1 : 0;
+        return n;
+    }
 
     const char* const linkForTest = "https://example.com/pulse?m=a%2Bb&n=1";
     const char* const dxvkLogSettings = "DXVK_LOG_LEVEL=info\nDXVK_LOG_PATH=none\n";
@@ -614,11 +626,7 @@ void DeviceScenario::buildWine()
         if (extraName_.isEmpty() || view == nullptr || ! before_.isValid())
             return;
         const auto after = screenImage (true);
-        int diff = 0;
-        if (after.getWidth() == before_.getWidth() && after.getHeight() == before_.getHeight())
-            for (int y = 0; y < after.getHeight(); y += 4)
-                for (int x = 0; x < after.getWidth(); x += 4)
-                    diff += after.getPixelAt (x, y) != before_.getPixelAt (x, y) ? 1 : 0;
+        const auto diff = samplesChanged (before_, after);
         log (extraName_ + " screen after a tap: " + juce::String (view->framesReceived() - frames0_) + " updates, " + juce::String (diff) + " samples changed");
         check (view->framesReceived() > frames0_ || diff > 0, extraName_ + "'s screen answers a tap");
         snap ("x4-tapped");
@@ -671,6 +679,62 @@ void DeviceScenario::buildWine()
         });
         then (1500, [] {});
     }
+
+    // 7a. 플러그인 화면을 연 채 다른 화면에 갔다 와도 보이고 눌리는지 (인증하러 브라우저에 다녀오기 · 라이선스 파일 고르기)
+    then (300, [this]
+    {
+        before_ = {};
+        screenCache_ = {};
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        if (auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr; ext != nullptr && extraName_.isNotEmpty())
+        {
+            main_.showPanel (MainComponent::Panel::plugins);
+            main_.pluginsArea().openView (t->itemID, ext->itemID, PluginDetailView::View::native);
+        }
+    });
+    waitUntil ("plug-in screen before leaving the app", 60 * 1000, [this]
+    {
+        auto* view = remoteView();
+        return view == nullptr || view->errorText().isNotEmpty() || (view->isOpen() && colourCount (screenImage()) > 20);
+    });
+    then (2500, [this]
+    {
+        covered_ = remoteView() != nullptr && remoteView()->usesScreen() && systeminfo::coverForTest (true);
+    });
+    then (4000, [this]
+    {
+        if (! covered_)
+            return;
+        if (auto* view = remoteView())
+            log ("app covered by another screen: " + view->describeScreen().upToFirstOccurrenceOf (", scene", false, false));
+        systeminfo::coverForTest (false);
+    });
+    then (2500, [this]
+    {
+        auto* view = remoteView();
+        if (! covered_ || view == nullptr)
+            return;
+        before_ = screenImage (true);
+        const auto colours = colourCount (before_), gpuColours = colourCount (topPart (before_, 0.5f));
+        log ("back in the app: " + view->describeScreen());
+        check (colours > 20 && (extraName_ != "PDTestSynth" || gpuColours > 60),
+               extraName_ + "'s screen is still there after leaving the app and coming back (" + juce::String (colours) + " colours, GPU part " + juce::String (gpuColours) + ")");
+        const auto area = view->editorArea();
+        view->sendTap ({ area.getWidth() / 3, area.getHeight() / 4 });
+    });
+    then (2500, [this]
+    {
+        auto* view = remoteView();
+        if (! covered_ || view == nullptr || ! before_.isValid())
+            return;
+        const auto after = screenImage (true);
+        check (after.isValid() && samplesChanged (before_, after) > 0, extraName_ + "'s screen answers a tap after coming back");
+        juce::PNGImageFormat png;
+        if (auto out = out_.getChildFile ("x5-back.png").createOutputStream())
+            png.writeImageToStream (after, *out);
+        main_.pluginsArea().closeDetail();
+    });
+    then (1500, [] {});
 
     // 7b. Windows 프로그램이 여는 인터넷 주소가 앱까지 오는지 (세럼의 인증 단추가 이 길이다). 브라우저는 열지 않는다
     then (100, [this]

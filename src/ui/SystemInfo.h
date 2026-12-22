@@ -29,6 +29,9 @@ juce::File copyContentUri (const juce::String& uri, const juce::File& destDir);
 /** 시험용: 다른 앱에서 넘어온 것처럼 (데스크톱만). */
 void pretendShared (const juce::String& url);
 
+/** 시험용: 다른 화면을 앱 위에 띄운다 / 닫는다 (앱이 뒤로 갔다 온다). 안드로이드가 아니면 false. */
+bool coverForTest (bool cover);
+
 /** 제조사 · 모델 · 칩 ("samsung", "SM-X920", "MediaTek MT6989"). */
 juce::StringArray deviceAndChip();
 /** 칩 이름으로 짐작한 계열 ("Snapdragon", "Dimensity", "Exynos", "Tensor", 모르면 빈 문자열). */
