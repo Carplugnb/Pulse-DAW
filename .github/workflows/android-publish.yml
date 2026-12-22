@@ -31,7 +31,7 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_run" ]; then
             run_id="${{ github.event.workflow_run.id }}"
           else
-            run_id=$(gh run list -R "$REPO" --workflow Android --status success --limit 1 --json databaseId -q '.[0].databaseId')
+            run_id=$(gh run list -R "$REPO" --workflow Android --branch main --status success --limit 1 --json databaseId -q '.[0].databaseId')
           fi
           echo "run: $run_id"
           gh run download "$run_id" -R "$REPO" -n PocketDAW-android -D apk
