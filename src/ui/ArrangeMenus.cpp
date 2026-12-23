@@ -6,6 +6,7 @@
 #include "AppSettings.h"
 #include "../plugins/BuiltIns.h"
 #include "SampleDrag.h"
+#include "SoundMenu.h"
 #include "../engine/SampleLibrary.h"
 #include "ArrangeInternal.h"
 
@@ -508,24 +509,21 @@ void ArrangeView::showChordLaneMenu (int index, double beat, juce::Point<float> 
 
     // 코드를 따라 연주하는 새 트랙 (Pulse Band 처럼 단순하게)
     juce::PopupMenu players;
-    const std::tuple<Session::ChordStyle, InstrumentPreset, const char*, const char*> styles[] = {
-        { Session::ChordStyle::pad, InstrumentPreset::pad, "패드 - 코드를 길게", "코드 패드" },
-        { Session::ChordStyle::rhythm, InstrumentPreset::keys, "리듬 - 8분음표로 코드를", "코드 리듬" },
-        { Session::ChordStyle::arpeggio, InstrumentPreset::pluck, "아르페지오 - 16분음표로 한 음씩", "코드 아르페지오" },
-        { Session::ChordStyle::bass, InstrumentPreset::bass, "베이스 - 박마다 근음", "코드 베이스" },
-        { Session::ChordStyle::bassFifth, InstrumentPreset::bass, "베이스 - 근음 · 5도 · 옥타브", "코드 베이스 2" } };
-    for (const auto& [style, preset, label, trackName] : styles)
-        players.addItem (u8 (label), ! events.empty(), false, [this, style = style, preset = preset, trackName = trackName]
+    const std::tuple<Session::ChordStyle, const char*, const char*, const char*> styles[] = {
+        { Session::ChordStyle::pad, "warmpad", "패드 - 코드를 길게", "코드 패드" },
+        { Session::ChordStyle::rhythm, "tine", "리듬 - 8분음표로 코드를", "코드 리듬" },
+        { Session::ChordStyle::arpeggio, "pluck", "아르페지오 - 16분음표로 한 음씩", "코드 아르페지오" },
+        { Session::ChordStyle::bass, "finger", "베이스 - 박마다 근음", "코드 베이스" },
+        { Session::ChordStyle::bassFifth, "finger", "베이스 - 근음 · 5도 · 옥타브", "코드 베이스 2" } };
+    for (const auto& [style, sound, label, trackName] : styles)
+        players.addItem (u8 (label), ! events.empty(), false, [this, style = style, sound = sound, trackName = trackName]
         {
-            addTrackSoon (u8 (trackName), [this, style, preset, trackName]
+            addTrackSoon (u8 (trackName), [this, style, sound, trackName]
             {
                 session_.batch ("Chord player", [&]
                 {
-                    if (auto* t = session_.addInstrumentTrack (preset))
-                    {
-                        t->setName (u8 (trackName));
+                    if (auto* t = session_.addSoundTrack (sound, u8 (trackName)))
                         session_.createClipFromChords (*t, style);
-                    }
                 });
             });
         });
@@ -567,16 +565,12 @@ void ArrangeView::showAddTrackMenu()
     // 머리글은 하나만 둔다: 손가락으로 열면 아래쪽 세부 창이 되고 그 머리글이 창 제목이 된다
     juce::PopupMenu m;
     m.addSectionHeader (u8 ("트랙 추가"));
-    m.addItem (u8 ("MIDI 트랙 - 빈 소프트웨어 악기 (건반으로 시작, 브라우저에서 바꾸기)"), [this]
+    m.addItem (u8 ("악기 트랙 - 피아노로 시작하고, 브라우저에서 소리를 골라요"), [this]
     {
-        addTrackSoon ("MIDI", [this]
+        addTrackSoon (u8 ("피아노"), [this]
         {
-            if (auto* t = session_.addInstrumentTrack (InstrumentPreset::keys))
-            {
-                t->setName ("MIDI");
-                if (onPickInstrument)
-                    onPickInstrument();
-            }
+            if (session_.addSoundTrack ("grand") != nullptr && onPickInstrument)
+                onPickInstrument();
         });
     });
     m.addItem (u8 ("오디오 트랙 - 마이크 · 인터페이스 녹음, 오디오 파일"), [this]
@@ -604,7 +598,7 @@ void ArrangeView::showAddTrackMenu()
                     session_.batch ("Pulse Band", [&]
                     {
                         auto* t = kind == Session::PlayerKind::drums ? session_.addBuiltInTrack ("drums")
-                                : session_.addInstrumentTrack (kind == Session::PlayerKind::bass ? InstrumentPreset::bass : InstrumentPreset::keys);
+                                : session_.addSoundTrack (kind == Session::PlayerKind::bass ? "finger" : "grand");
                         if (t == nullptr)
                             return;
                         t->setName (trackName);
@@ -631,6 +625,11 @@ void ArrangeView::showAddTrackMenu()
     // 악기를 골라서 만들기
     {
         juce::PopupMenu instruments;
+        addSoundItems (instruments, {}, [this] (const juce::String& id, const juce::String& name)
+        {
+            addTrackSoon (name, [this, id, name] { addTrackWithSound (session_, id, name); });
+        });
+        instruments.addSeparator();
         for (int i = 0; i < numPresets; ++i)
         {
             const auto p = (InstrumentPreset) i;
@@ -641,7 +640,7 @@ void ArrangeView::showAddTrackMenu()
         }
         instruments.addSeparator();
         for (auto& b : builtInPlugins())
-            if (b.isInstrument)
+            if (b.isInstrument && b.id != "sounds" && b.id != "drums")
                 instruments.addItem (b.name + " - " + b.description, [this, id = b.id, name = b.name]
                 {
                     addTrackSoon (name, [this, id] { session_.addBuiltInTrack (id); });

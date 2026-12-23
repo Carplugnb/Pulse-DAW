@@ -29,7 +29,7 @@ on:
         options: [robo, gameloop, return]
         default: robo
       scenario:
-        description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지'
+        description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지 · 4 한계 재기(트랙 수 · 지연 · 켜지는 시간)'
         type: string
         default: '1'
       apk_run:
@@ -110,12 +110,49 @@ jobs:
           [ -s PocketDAW/Builds/android-assets/stems/spleeter4.bin ] || PocketDAW/tools/fetch_stem_model.sh PocketDAW/Builds/android-assets/stems/spleeter4.bin
           ls -la PocketDAW/Builds/android-assets/stems
 
-      - name: 드럼 소리
+      # 녹음한 악기 묶음(.psnd, 약 210 MB): 만드는 법이 바뀐 것만 다시 만든다 (docs/SOUNDS.md). 처음에는 원래 녹음을 받아 다듬느라 30분쯤 걸린다
+      - name: 악기 소리 캐시
+        id: packs
+        uses: actions/cache/restore@v4
+        with:
+          path: sound-packs
+          key: sound-packs-${{ hashFiles('PocketDAW/tools/sounds/build_instruments.py', 'PocketDAW/tools/sounds/melodic.py', 'PocketDAW/tools/sounds/dsp.py', 'PocketDAW/tools/sounds/sfzread.py') }}
+          restore-keys: sound-packs-
+
+      - name: 악기 소리 만들기
+        if: steps.packs.outputs.cache-hit != 'true'
         run: |
           exec > >(tee -a "$LOG") 2>&1
-          # 저장소에 든 소리(resources/sounds)를 APK 에셋으로. 캐시에 남은 옛것은 지우고 새로 넣는다
+          python3 -m venv "$RUNNER_TEMP/py" && . "$RUNNER_TEMP/py/bin/activate"
+          pip install --quiet numpy scipy soundfile
+          python3 PocketDAW/tools/sounds/build_instruments.py --src "$RUNNER_TEMP/sfz" --out sound-packs --clone --jobs 4
+          rm -rf "$RUNNER_TEMP/sfz"
+          ls -la sound-packs
+
+      - name: 악기 소리 캐시에 넣기
+        if: steps.packs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: sound-packs
+          key: sound-packs-${{ hashFiles('PocketDAW/tools/sounds/build_instruments.py', 'PocketDAW/tools/sounds/melodic.py', 'PocketDAW/tools/sounds/dsp.py', 'PocketDAW/tools/sounds/sfzread.py') }}
+
+      - name: 소리를 APK 에셋으로
+        run: |
+          exec > >(tee -a "$LOG") 2>&1
+          # 저장소에 든 소리(resources/sounds)와 악기 묶음. 캐시에 남은 옛것은 지우고 새로 넣는다
           rm -rf PocketDAW/Builds/android-assets/sounds
           cp -r PocketDAW/resources/sounds PocketDAW/Builds/android-assets/sounds
+          mkdir -p PocketDAW/Builds/android-assets/sounds/packs
+          cp sound-packs/*.psnd PocketDAW/Builds/android-assets/sounds/packs/
+          # 목록에 있는 묶음이 빠지면 그 소리가 안 난다: 여기서 멈춘다
+          python3 - <<'PY'
+          import json, os
+          root = "PocketDAW/Builds/android-assets/sounds/"
+          need = {p["pack"] for p in json.load(open(root + "patches.json"))["patches"] if p.get("pack")}
+          have = {f[:-5] for f in os.listdir(root + "packs")}
+          assert need <= have, f"빠진 악기 묶음: {need - have}"
+          print(f"악기 묶음 {len(have)}개")
+          PY
           du -sh PocketDAW/Builds/android-assets/sounds
 
       - name: Builds/Android

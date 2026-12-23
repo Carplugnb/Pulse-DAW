@@ -35,16 +35,7 @@ public:
         if (hasNativeEditor (p) || hasPulseScreen (p))
             addAndMakeVisible (native_);
 
-        // 간단히 보기와 같은 한국어 이름을 쓴다 (밝기 · 울림 …)
-        const auto smart = smartParameters (p, 32);
-        for (auto* param : mainParameters (p, instrument_ ? 6 : 4))
-        {
-            auto* knob = knobs_.add (new ParamKnob (*param, false));
-            for (auto& sp : smart)
-                if (sp.param == param && sp.label != param->getParameterName())
-                    knob->setDisplayName (sp.label);
-            addAndMakeVisible (knob);
-        }
+        makeKnobs (p);
 
         addAndMakeVisible (power_);
         power_.setClickingTogglesState (true);
@@ -187,9 +178,32 @@ private:
         }
     }
 
+    void makeKnobs (te::Plugin& p)
+    {
+        knobs_.clear();
+        if (auto* s = soundsOf (&p))
+            patch_ = s->patch();
+        // 간단히 보기와 같은 한국어 이름을 쓴다 (밝기 · 울림 …)
+        const auto smart = smartParameters (p, 32);
+        for (auto* param : mainParameters (p, instrument_ ? 6 : 4))
+        {
+            auto* knob = knobs_.add (new ParamKnob (*param, false));
+            for (auto& sp : smart)
+                if (sp.param == param && sp.label != parameterName (*param))
+                    knob->setDisplayName (sp.label);
+            addAndMakeVisible (knob);
+        }
+    }
+
     void timerCallback() override
     {
         updateProgramText();
+        // 순정 소리를 바꾸면 손잡이도 그 소리의 것으로
+        if (auto* p = plugin(); soundsOf (p) != nullptr && soundsOf (p)->patch() != patch_)
+        {
+            makeKnobs (*p);
+            resized();
+        }
         // Wine 너머 플러그인(Serum 등)은 앱을 켜고 몇 초 뒤에야 떠서, 타일을 만들 때는 자체 화면이 있는지 모른다:
         // 뜨고 나면 '화면' 단추를 붙인다 (전에는 다시 고를 때까지 안 보여 타일을 눌러도 파라미터만 나왔다)
         if (! native_.isVisible())
@@ -334,6 +348,7 @@ public:
     void fireHoldForTesting() { hold_.stopTimer(); if (hold_.onFire) hold_.onFire(); }
 private:
     juce::OwnedArray<ParamKnob> knobs_;
+    const sounds::Patch* patch_ = nullptr;
     IconButton power_ { "Bypass", icons::Kind::power, true };
     IconButton more_ { "More", icons::Kind::more };
     IconButton left_ { "Move left", icons::Kind::left }, right_ { "Move right", icons::Kind::right },
@@ -563,6 +578,9 @@ public:
     {
         openView (trackId, pluginId, native ? PluginDetailView::View::native : PluginDetailView::View::params);
     }
+
+    /** 시험용: 타일의 이름 · 편집 단추를 누른 것과 같다 */
+    void openDefaultForTest (te::EditItemID trackId, te::EditItemID pluginId) { openDefault (trackId, pluginId); }
 
     /** 악기면 '간단히', 이펙트면 파라미터로 연다 (타일 이름·편집 단추). */
     void openDefault (te::EditItemID trackId, te::EditItemID pluginId)

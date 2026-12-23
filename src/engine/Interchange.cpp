@@ -1,6 +1,7 @@
 // 파일 주고받기: MIDI 파일 가져오기·내보내기, 오디오 파일 가져오기 (오디오 트랙)
 #include "Session.h"
 #include "PerfLog.h"
+#include "Sounds.h"
 #include "SampleLibrary.h"
 
 namespace pd
@@ -17,21 +18,6 @@ namespace
             if (e->message.isTrackNameEvent())
                 return e->message.getTextFromTextMetaEvent().trim();
         return {};
-    }
-
-    /** 가져오기 전에 이름에 따라 고를 4OSC 프리셋. */
-    InstrumentPreset presetForName (const juce::String& name, int lowestNote)
-    {
-        const auto n = name.toLowerCase();
-        if (n.contains ("bass") || n.contains (juce::String::fromUTF8 ("베이스")) || lowestNote < 40)
-            return InstrumentPreset::bass;
-        if (n.contains ("pad") || n.contains ("string") || n.contains ("choir"))
-            return InstrumentPreset::pad;
-        if (n.contains ("lead") || n.contains ("melody") || n.contains ("vocal") || n.contains ("synth"))
-            return InstrumentPreset::lead;
-        if (n.contains ("pluck") || n.contains ("guitar") || n.contains ("arp"))
-            return InstrumentPreset::pluck;
-        return InstrumentPreset::keys;
     }
 
     juce::String uniqueName (const juce::String& base, const juce::StringArray& taken)
@@ -133,13 +119,19 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
         }
 
         // 타입 0 파일은 채널별로 나눠 트랙을 만든다
-        struct Part { juce::String label; juce::MidiMessageSequence notes, controllers; };
+        struct Part
+        {
+            juce::String label;
+            juce::MidiMessageSequence notes, controllers;
+            int channel = 1, program = -1; // program: 파일이 정한 악기 (표준 MIDI 악기 번호, 없으면 -1)
+        };
         std::vector<Part> parts;
         for (int t = 0; t < file.getNumTracks(); ++t)
         {
             const auto& seq = *file.getTrack (t);
             const auto name = trackNameOf (seq);
             std::map<int, juce::MidiMessageSequence> byChannel, controllersByChannel;
+            std::map<int, int> programs;
             for (auto* e : seq)
             {
                 if (e->message.isNoteOnOrOff())
@@ -147,6 +139,8 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                 // 컨트롤러·피치 벤드·채널 압력도 같이 가져온다 (같은 채널의 노트 클립에 붙는다)
                 else if (e->message.isController() || e->message.isPitchWheel() || e->message.isChannelPressure())
                     controllersByChannel[e->message.getChannel()].addEvent (e->message);
+                else if (e->message.isProgramChange())
+                    programs.try_emplace (e->message.getChannel(), e->message.getProgramChangeNumber()); // 처음 것
             }
 
             for (auto& [channel, notes] : byChannel)
@@ -156,7 +150,8 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                     label = (channel == 10 ? juce::String ("Drums")
                                            : (name.isNotEmpty() ? name : fileName.upToLastOccurrenceOf (".", false, false)))
                             + (byChannel.size() > 1 && channel != 10 ? " " + juce::String (channel) : juce::String());
-                parts.push_back ({ label, notes, controllersByChannel[channel] });
+                const auto program = programs.find (channel);
+                parts.push_back ({ label, notes, controllersByChannel[channel], channel, program != programs.end() ? program->second : -1 });
             }
         }
 
@@ -187,9 +182,29 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
 
             const auto name = uniqueName (label.isNotEmpty() ? label : juce::String ("MIDI"), taken);
             taken.add (name);
-            auto* track = addInstrumentTrack (presetForName (label, lowest), name);
+            // 드럼 채널(10)은 드럼 킷, 나머지는 파일이 정한 악기, 그것도 없으면 이름과 음역으로 고른다
+            te::AudioTrack* track = nullptr;
+            if (part.channel == 10)
+            {
+                track = addBuiltInTrack ("drums", name);
+                if (track != nullptr)
+                    setDrumKit (*track, drumKitForProgram (juce::jmax (0, part.program)));
+            }
+            else
+                track = addSoundTrack (part.program >= 0 ? soundForProgram (part.program) : soundForName (label, lowest), name);
             if (track == nullptr)
                 continue;
+            // 채널 음량(CC 7) · 팬(CC 10)의 처음 값은 트랙의 음량 · 팬으로
+            for (const auto cc : { 7, 10 })
+                for (int i = 0; i < part.controllers.getNumEvents(); ++i)
+                    if (const auto& m = part.controllers.getEventPointer (i)->message; m.isController() && m.getControllerNumber() == cc)
+                    {
+                        if (cc == 7)
+                            setVolumeDb (*track, juce::jlimit (-60.0f, 6.0f, 40.0f * std::log10 (juce::jmax (1.0f, (float) m.getControllerValue()) / 100.0f)), false);
+                        else
+                            setPan (*track, juce::jlimit (-1.0f, 1.0f, (float) (m.getControllerValue() - 64) / 63.0f), false);
+                        break;
+                    }
 
             const auto from = atBeat + floorToBar (firstBeat);
             const auto to = atBeat + ceilToBar (juce::jmax (lastBeat, firstBeat + 0.25));

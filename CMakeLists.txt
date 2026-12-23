@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PocketDAW VERSION 0.16.0 LANGUAGES C CXX)
+project(PocketDAW VERSION 0.17.0 LANGUAGES C CXX)
 
 # 데스크톱(Windows / macOS / Linux) 개발용 빌드.
 # JUCE의 CMake는 안드로이드를 지원하지 않으므로 안드로이드는 PocketDAW.jucer(Projucer)로 내보낸다.
@@ -97,12 +97,17 @@ target_sources(PocketDAW PRIVATE
     src/engine/AppAssets.cpp
     src/engine/DrumKits.cpp
     src/plugins/drums/DrumKit.cpp
+    src/engine/Sounds.cpp
+    src/plugins/sounds/Patch.cpp
+    src/plugins/sounds/SoundPack.cpp
+    src/plugins/sounds/PulseSounds.cpp
     src/engine/Stems.cpp
     src/engine/Expression.cpp
     src/engine/Flashback.cpp
     src/tests/DeviceScenario.cpp
     src/tests/DeviceScenarioMore.cpp
     src/tests/DeviceScenarioSong.cpp
+    src/tests/DeviceScenarioBench.cpp
     src/plugins/BuiltIns.cpp
     third_party/fat1/retuner.cc
     third_party/fat1/resampler.cc
@@ -125,6 +130,7 @@ target_sources(PocketDAW PRIVATE
     src/ui/Guide.cpp
     src/ui/SystemInfo.cpp
     src/net/Mcp.cpp
+    src/net/ApkDelta.cpp
     src/net/SpliceCatalog.cpp
     src/ui/SystemColours.cpp
     src/ui/Theme.cpp

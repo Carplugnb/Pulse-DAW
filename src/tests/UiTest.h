@@ -4,6 +4,7 @@
 #include "UiTestSplice.h"
 #include "UiTestPluginZoom.h"
 #include "UiTestGuide.h"
+#include "UiTestSounds.h"
 #include "../ui/MainComponent.h"
 #include "../ui/MenuSheet.h"
 #include "../ui/ChordSheet.h"
@@ -106,6 +107,14 @@ inline int runUiTest (const juce::File& outDir)
         main.reset();
         folder.deleteRecursively();
         return check.finish ("UITEST(guide)");
+    }
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "sounds")
+    {
+        uiTestSounds (session, *main, check, snapshot, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(sounds)");
     }
 
     /** 창이 화면에 올라가 있지 않아도 (시험) 보이는지: 자기와 조상이 모두 보이면 참. */
@@ -5238,6 +5247,7 @@ inline int runUiTest (const juce::File& outDir)
     }
 
     uiTestGuide (session, *main, check, snapshot, pump);
+    uiTestSounds (session, *main, check, snapshot, pump);
 
     // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)
     {

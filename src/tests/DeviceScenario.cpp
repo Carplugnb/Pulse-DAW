@@ -201,6 +201,8 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         buildWine();
     else if (number_ == 3)
         buildSong();
+    else if (number_ == 4)
+        buildBench();
     else
         build();
     log ("start scenario " + juce::String (number_) + ", output " + out_.getFullPathName());
@@ -1140,7 +1142,8 @@ void DeviceScenario::build()
     {
         auto* d = main_.pluginsArea().detail();
         check (d != nullptr && d->nativeHolder() != nullptr, "VitaRM's own screen opens");
-        check (main_.isMaximized() && main_.arrange().getHeight() < 40, "a plug-in's own screen opens full size over the tracks");
+        // 작은 화면에서는 위 막대까지 덮고 혼자 쓴다 (soloPlugin)
+        check (main_.pluginHasWholeWindow() || (main_.isMaximized() && main_.arrange().getHeight() < 40), "a plug-in's own screen opens full size over the tracks");
         if (d != nullptr && d->nativeHolder() != nullptr)
             log ("vitarm holder " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describe (&d->nativeHolder()->editor()) + " "
                  + touchdiag::describeGL (d->nativeHolder()->editor()));

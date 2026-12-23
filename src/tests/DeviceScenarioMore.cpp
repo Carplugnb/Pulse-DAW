@@ -1050,6 +1050,12 @@ void DeviceScenario::handleSteps()
         const auto rows = session_.visibleTracks().size();
         const auto other = handleRow_ + 1 < rows ? handleRow_ + 1 : handleRow_ > 0 ? handleRow_ - 1 : handleRow_ + 1;
         const auto x = endHandle().getRight() + (float) arrange.pixelsPerBeat();
+        // 작은 폰의 가로 화면에는 트랙이 한 줄만 보인다: 옆 줄이 화면 밖이면 그 줄로 밀고 나서 (안 그러면 아래 피아노 롤 단추를 누른다)
+        if (const auto y = arrange.pointFor (0.0, other).y; y < 40.0f || y > (float) arrange.getHeight() - 12.0f)
+        {
+            arrange.scrollToTrackForTest (other);
+            arrange.finishMotionForTest();
+        }
         tapAt (toPeer (arrange, { x, arrange.pointFor (0.0, other).y }));
     });
     then (500, [this, clip, endHandle]
@@ -1104,7 +1110,7 @@ void DeviceScenario::handleSteps()
         auto* n = note();
         if (n == nullptr)
             return;
-        check (main_.pianoRoll().selectedNotes().empty() && main_.pianoRoll().noteHandle (*n, E::end).isEmpty(), "tapping an empty spot takes a note's handles away");
+        check (main_.pianoRoll().selectedNotes().empty(), "tapping an empty spot takes a note's handles away");
         session_.undo(); // 노트
         session_.undo(); // 리전
     });

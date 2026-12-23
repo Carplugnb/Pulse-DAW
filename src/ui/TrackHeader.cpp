@@ -6,6 +6,7 @@
 #include "AppSettings.h"
 #include "../plugins/BuiltIns.h"
 #include "SampleDrag.h"
+#include "SoundMenu.h"
 #include "../engine/SampleLibrary.h"
 #include "ArrangeInternal.h"
 
@@ -482,6 +483,15 @@ void TrackHeader::showMenu (juce::Component* target)
         return;
 
     juce::PopupMenu presets;
+    addSoundItems (presets, currentSound (session_, *tr), [this] (const juce::String& id, const juce::String&)
+    {
+        if (auto* t = track())
+        {
+            applySound (session_, *t, id);
+            refresh();
+        }
+    });
+    presets.addSeparator();
     const auto current = session_.presetOf (*tr);
     for (int i = 0; i < numPresets; ++i)
     {
@@ -502,7 +512,7 @@ void TrackHeader::showMenu (juce::Component* target)
     presets.addSeparator();
     for (auto& b : builtInPlugins())
     {
-        if (! b.isInstrument)
+        if (! b.isInstrument || b.id == "sounds" || b.id == "drums")
             continue;
 
         presets.addItem (b.name + " - " + b.description, true, currentBuiltIn == b.id, [this, id = b.id]

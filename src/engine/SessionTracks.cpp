@@ -7,6 +7,7 @@
 #include "Articulations.h"
 #include "InputMonitor.h"
 #include "Metronome.h"
+#include "Sounds.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 
@@ -372,6 +373,11 @@ void Session::setProgram (te::Plugin& p, int index)
     auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
     if (ext == nullptr || ! juce::isPositiveAndBelow (index, ext->getNumPrograms()))
         return;
+    if (soundsOf (ext) != nullptr)
+    {
+        changeSound (*ext, sounds::PatchBank::get().patches()[(size_t) index].id);
+        return;
+    }
 
     ext->setCurrentProgram (index, true);
     p.state.removeProperty ("pdPresetName", nullptr); // 불러왔던 프리셋 파일 이름 (presets::loadedName) 대신 프로그램을 보인다
@@ -390,6 +396,8 @@ juce::String Session::instrumentLabel (te::AudioTrack& track) const
 
     if (auto* p = instrumentOf (track))
     {
+        if (auto* s = soundsOf (p); s != nullptr && s->patch() != nullptr)
+            return s->patch()->name;
         if (auto id = builtInIdOf (*p); id.isNotEmpty())
             return findBuiltIn (id)->name;
 

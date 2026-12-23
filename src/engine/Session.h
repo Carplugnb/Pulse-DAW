@@ -588,6 +588,12 @@ public:
     int currentProgram (te::Plugin&) const;
     void setProgram (te::Plugin&, int index);
 
+    /** 순정 소리(Pulse Sounds) 트랙이 쓰는 소리 id ("grand", "finger" …). 다른 악기면 빈 글자. (Sounds.cpp) */
+    juce::String sound (te::AudioTrack&) const;
+    /** 트랙의 악기를 이 순정 소리로 바꾼다 (되돌리기 한 번. 만지던 손잡이까지 돌아온다). */
+    bool setSound (te::AudioTrack&, const juce::String& id);
+    te::AudioTrack* addSoundTrack (const juce::String& id, const juce::String& name = {});
+
     /** 드럼 트랙(Pulse Drums)이 쓰는 킷 이름 ("studio", "trap" …). 드럼 트랙이 아니면 빈 글자. */
     juce::String drumKit (te::AudioTrack&) const;
     bool setDrumKit (te::AudioTrack&, const juce::String& kit);
@@ -1079,6 +1085,11 @@ public:
 
 private:
     void timerCallback() override;
+    // 순정 소리 (Sounds.cpp): 소리를 바꾼 것도 되돌리기에 남긴다
+    bool changeSound (te::Plugin&, const juce::String& id);
+    void startSound (te::AudioTrack&, const juce::String& id);
+    std::map<te::EditItemID, juce::String> soundMarks() const;
+    void restoreSounds (const std::map<te::EditItemID, juce::String>& before);
     void installEdit (std::unique_ptr<te::Edit>, const juce::File&);
     void configureNewEdit();
     void seedDemo();

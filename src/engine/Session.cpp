@@ -605,9 +605,13 @@ bool Session::undo()
 {
     // 리전 파라미터는 재생 그래프를 다시 만들어야 들린다
     const auto rebuild = undoManager().getUndoDescription() == regionParamsTransaction || undoManager().getUndoDescription() == trackParamsTransaction;
+    const auto sounds = soundMarks();
     const auto ok = undoManager().undo();
     if (ok)
+    {
         syncParametersFromState (*edit_);
+        restoreSounds (sounds);
+    }
     if (ok && rebuild)
         edit_->restartPlayback();
     return ok;
@@ -616,9 +620,13 @@ bool Session::undo()
 bool Session::redo()
 {
     const auto rebuild = undoManager().getRedoDescription() == regionParamsTransaction || undoManager().getRedoDescription() == trackParamsTransaction;
+    const auto sounds = soundMarks();
     const auto ok = undoManager().redo();
     if (ok)
+    {
         syncParametersFromState (*edit_);
+        restoreSounds (sounds);
+    }
     if (ok && rebuild)
         edit_->restartPlayback();
     return ok;

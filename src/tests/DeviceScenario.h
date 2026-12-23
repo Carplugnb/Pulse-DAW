@@ -45,6 +45,13 @@ private:
     void build();
     void buildWine();  // 2: Wine + Box64 런타임 설치 · 접두 · 검사 · 플러그인 띄우기 · 소리 · 화면 멈춤
     void buildSong();  // 3: 곡 하나를 처음부터 끝까지 (DeviceScenarioSong.cpp)
+    void buildBench(); // 4: 한계 재기 (DeviceScenarioBench.cpp)
+    int lateSounds() const;
+    juce::int64 soundMemoryMb() const;
+    bool benchStopped_ = false;
+    int benchBest_ = 0, benchLate_ = 0, benchBuffer0_ = 0;
+    double benchCpu_ = 0.0, benchPeakCpu_ = 0.0;
+    juce::Array<int> benchBuffers_;
     void handleSteps(); // 1 가운데 길이 손잡이 부분 (DeviceScenarioMore.cpp)
     /** 기다리는 동안 화면 스레드가 얼마나 멈췄는지 · 메모리 · 자식 프로세스를 재서 남긴다 */
     void watchHealth (const juce::String& phase);

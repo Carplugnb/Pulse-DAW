@@ -3,6 +3,7 @@
 #include "PluginControls.h"
 #include "ScreenTools.h"
 #include "FourOscScreen.h"
+#include "SoundsView.h"
 
 namespace pd
 {
@@ -33,6 +34,8 @@ public:
             body_ = std::make_unique<EmbeddedEditorHolder> (std::move (nativeEditor));
         else if (pulseScreen_)
             body_ = std::make_unique<FourOscScreen> (s, *dynamic_cast<te::FourOscPlugin*> (&plugin));
+        else if (view_ == View::quick && soundsOf (&plugin) != nullptr)
+            body_ = std::make_unique<SoundsView> (s, plugin);
         else if (view_ == View::quick)
             body_ = std::make_unique<QuickView> (s, plugin);
         else
@@ -125,7 +128,8 @@ public:
     std::function<void (View)> onSwitchView;
     View view() const { return view_; }
     ui::Segmented* viewControl() { return mode_.get(); }
-    QuickView* quickView() { return view_ == View::quick ? static_cast<QuickView*> (body_.get()) : nullptr; }
+    QuickView* quickView() { return dynamic_cast<QuickView*> (body_.get()); }
+    SoundsView* soundsView() { return dynamic_cast<SoundsView*> (body_.get()); }
 
     te::EditItemID pluginId() const { return plugin_->itemID; }
     te::EditItemID trackId() const { return trackId_; }

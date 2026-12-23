@@ -98,8 +98,8 @@ void Session::newProject (ProjectTemplate kind)
             auto* drums = addBuiltInTrack ("drums");
             if (drums != nullptr)
                 drums->setName ("Drums");
-            auto* bass = addInstrumentTrack (InstrumentPreset::bass, "Bass");
-            auto* keys = addInstrumentTrack (InstrumentPreset::keys, "Keys");
+            auto* bass = addSoundTrack ("finger", "Bass");
+            auto* keys = addSoundTrack ("tine", "Keys");
             te::MidiClip* first = nullptr;
             for (auto* t : { drums, bass, keys })
                 if (t != nullptr)
@@ -125,7 +125,7 @@ void Session::newProject (ProjectTemplate kind)
             for (const auto& [kindOf, name] : players)
             {
                 auto* t = kindOf == PlayerKind::drums ? addBuiltInTrack ("drums")
-                                                      : addInstrumentTrack (kindOf == PlayerKind::bass ? InstrumentPreset::bass : InstrumentPreset::keys);
+                                                      : addSoundTrack (kindOf == PlayerKind::bass ? "finger" : "grand");
                 if (t == nullptr)
                     continue;
                 t->setName (name);
@@ -143,7 +143,7 @@ void Session::newProject (ProjectTemplate kind)
         case ProjectTemplate::recording:
         {
             // 목소리·악기를 받을 오디오 트랙 하나 + 반주를 칠 건반 (오디오 트랙을 고른 채로: 녹음 단추가 바로 그 트랙에)
-            auto* keys = addInstrumentTrack (InstrumentPreset::keys, "Keys");
+            auto* keys = addSoundTrack ("grand", "Piano");
             if (keys != nullptr)
                 createClip (*keys, 0.0, 16.0);
             if (auto* voice = addAudioTrack ("Vocal"))
@@ -153,7 +153,7 @@ void Session::newProject (ProjectTemplate kind)
 
         case ProjectTemplate::empty:
         {
-            auto* t = addInstrumentTrack (InstrumentPreset::keys);
+            auto* t = addSoundTrack ("grand");
             if (auto* clip = createClip (*t, 0.0, 16.0))
                 select (t, clip);
             break;

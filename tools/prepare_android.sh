@@ -23,6 +23,12 @@ fi
 sed -i 's/compileSdk([0-9]*)/compileSdk(35)/' "$here/Builds/Android/app/build.gradle"
 grep -n "compileSdk\|targetSdkVersion" "$here/Builds/Android/app/build.gradle"
 
+# 악기 소리 묶음(.psnd)은 압축하지 않고 넣는다: APK 안에서 그대로 비춰 읽는다 (src/engine/AppAssets.cpp 의 map)
+if ! grep -q noCompress "$here/Builds/Android/app/build.gradle"; then
+    sed -i '0,/^android {/s//android {\n    androidResources { noCompress "psnd" }/' "$here/Builds/Android/app/build.gradle"
+fi
+grep -n "noCompress" "$here/Builds/Android/app/build.gradle"
+
 # Wine 플러그인 화면용 Winlator X 서버·Vortek 네이티브 라이브러리 (third_party/winlator, LGPL-2.1).
 # Projucer는 네이티브 하위 프로젝트를 모르니 만들어진 CMakeLists.txt 끝에 붙인다. gradle은 만든 .so를 모두 담는다.
 cmake_app="$here/Builds/Android/app/CMakeLists.txt"

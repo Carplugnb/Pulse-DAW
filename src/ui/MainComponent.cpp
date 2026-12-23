@@ -387,8 +387,11 @@ MainComponent::MainComponent (Session& s)
     startTimerHz (30);
     // 메모리: 시스템의 줄이기 요청을 받고, 메모리가 적은 기기(6GB 미만)는 처음부터 오디오 파일 캐시를 작게
     pd::systeminfo::watchMemory();
-    if (const auto total = pd::systeminfo::totalMemoryMB(); total > 0 && total < 6000)
+    const auto totalMemory = pd::systeminfo::totalMemoryMB();
+    if (totalMemory > 0 && totalMemory < 6000)
         session_.engine().getAudioFileManager().cache.setCacheSizeSamples (48000 * 2);
+    // 순정 악기가 풀어 둔 소리를 기억해 두는 메모리: 많을수록 같은 음을 다시 풀지 않는다
+    sounds::SoundPack::setMemoryBudget (totalMemory <= 0 ? (juce::int64) 256 << 20 : juce::jlimit ((juce::int64) 64 << 20, (juce::int64) 512 << 20, ((juce::int64) totalMemory << 20) / 32));
 
    #if JUCE_ANDROID
     // 자체 업데이트: 켤 때 하루 한 번, 뒤에서 확인하고 새 버전이면 알린다 (받기·설치는 설정 → 정보)
@@ -1651,7 +1654,7 @@ bool MainComponent::checkFirstUseNotices()
         return false; // 다른 화면 · 따라 하기 · 다른 알림이 먼저다
     std::vector<notices::Item> fresh;
     for (auto& item : notices::forSession (session_))
-        if (! notices::seen (item.key))
+        if (! item.quiet && ! notices::seen (item.key))
             fresh.push_back (item);
     if (fresh.empty())
         return false;

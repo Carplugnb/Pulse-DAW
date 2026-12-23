@@ -5,6 +5,7 @@
 #include <juce_opengl/juce_opengl.h>
 #include "../engine/PluginCatalog.h"
 #include "../engine/Session.h"
+#include "../engine/Sounds.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 #include "../bridge/WinScreen.h"
@@ -62,19 +63,11 @@ inline juce::Array<te::AutomatableParameter*> mainParameters (te::Plugin& p, int
         if (ext != nullptr && (param == ext->dryGain.get() || param == ext->wetGain.get()))
             continue;
 
-        if (result.size() < maxCount)
+        if (result.size() < maxCount && ! isUnusedParameter (*param))
             result.add (param);
     }
 
     return result;
-}
-
-/** 노브를 잡았다(true)·놓았다(false)를 알리는 곳. 화면 맨 위(MainComponent)가 채워 두고 Session 의
-    오토메이션 쓰기로 넘긴다 (노브는 Session 을 모르므로). */
-inline std::function<void (te::AutomatableParameter&, bool)>& paramGestureHook()
-{
-    static std::function<void (te::AutomatableParameter&, bool)> hook;
-    return hook;
 }
 
 /** 파라미터 하나에 붙는 노브. 값은 정규화(0~1)로 주고받는다. */
@@ -104,7 +97,7 @@ public:
         slider_.onDragStart = [this] { if (param_ != nullptr && paramGestureHook()) paramGestureHook() (*param_, true); };
         slider_.onDragEnd = [this] { if (param_ != nullptr && paramGestureHook()) paramGestureHook() (*param_, false); };
 
-        name_ = param.getParameterName();
+        name_ = parameterName (param);
         horizontal_ = horizontal;
         if (ownTimer)
             startTimerHz (10);
@@ -477,7 +470,7 @@ inline bool usesOwnOpenGL (juce::Component& c)
 class GenericParameterView : public juce::Component, private juce::Timer
 {
 public:
-    explicit GenericParameterView (te::Plugin& plugin)
+    explicit GenericParameterView (te::Plugin& plugin) : plugin_ (&plugin)
     {
         addAndMakeVisible (viewport_);
         viewport_.setViewedComponent (&content_, false);
@@ -485,8 +478,7 @@ public:
         viewport_.setScrollBarThickness (10);
         viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
 
-        for (auto* p : plugin.getAutomatableParameters())
-            content_.addAndMakeVisible (rows_.add (new ParamKnob (*p, true, false)));
+        build();
         startTimerHz (10);
     }
 
@@ -494,6 +486,12 @@ public:
 
     void timerCallback() override
     {
+        // 순정 소리는 고른 소리에 따라 손잡이의 이름과 개수가 바뀐다
+        if (auto* s = soundsOf (plugin_.get()); s != nullptr && s->patch() != patch_)
+        {
+            build();
+            resized();
+        }
         // 화면에 보이는 줄만 값을 따라간다 (Vial처럼 파라미터가 수백 개여도 가볍게)
         const auto visible = viewport_.getViewArea();
         for (auto* row : rows_)
@@ -515,6 +513,18 @@ public:
     }
 
 private:
+    void build()
+    {
+        rows_.clear();
+        if (auto* s = soundsOf (plugin_.get()))
+            patch_ = s->patch();
+        for (auto* p : plugin_->getAutomatableParameters())
+            if (! isUnusedParameter (*p))
+                content_.addAndMakeVisible (rows_.add (new ParamKnob (*p, true, false)));
+    }
+
+    te::Plugin::Ptr plugin_;
+    const sounds::Patch* patch_ = nullptr;
     juce::Viewport viewport_;
     juce::Component content_;
     juce::OwnedArray<ParamKnob> rows_;

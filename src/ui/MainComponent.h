@@ -157,6 +157,8 @@ public:
     GuideOverlay* guideOverlay() { return guide_.get(); }
     juce::Component* overlay() { return overlay_.get(); }
     bool isMaximized() const { return maximized_; }
+    /** 작은 화면에서 플러그인 화면이 창 전체를 혼자 쓰는 중 */
+    bool pluginHasWholeWindow() const { return soloPlugin(); }
     bool isRenderingWithGpu() const { return gl_.isAttached(); }
     void toggleMaximized() { setMaximized (! maximized_); }
     /** 위 트랙과 아래 영역 사이 손잡이 (시험에서도 쓴다). */

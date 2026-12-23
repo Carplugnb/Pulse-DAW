@@ -38,6 +38,8 @@ public:
         };
         return p;
     }
+    /** 진짜 드럼을 녹음한 킷인지 (나머지는 전자 드럼) */
+    static bool isRecorded (const juce::String& id) { return id == "studio" || id == "vintage" || id == "jazz"; }
     static int presetIndex (const juce::String& id)
     {
         for (size_t i = 0; i < presets().size(); ++i)

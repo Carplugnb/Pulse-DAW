@@ -101,7 +101,7 @@ void DeviceScenario::buildSong()
         });
     };
 
-    addFromPlus (juce::String::fromUTF8 ("MIDI 트랙"), "MIDI track");
+    addFromPlus (juce::String::fromUTF8 ("악기 트랙"), "instrument track");
     then (300, [this]
     {
         auto* t = lastTrack (session_);

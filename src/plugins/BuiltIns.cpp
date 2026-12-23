@@ -1,6 +1,7 @@
 #include "BuiltIns.h"
 #include "orchestra/OrchestraProcessor.h"
 #include "drums/PulseDrums.h"
+#include "sounds/PulseSounds.h"
 #include "tune/PulseTune.h"
 #include "loudness/PulseLoudness.h"
 #include "master/PulseMaster.h"
@@ -95,6 +96,10 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
     static const std::vector<BuiltInPlugin> list = []
     {
         std::vector<BuiltInPlugin> l {
+        // 순정 소리: 녹음한 악기 · 합성기 · 톤휠 오르간 (목록은 resources/sounds/patches.json)
+        { "sounds", "Pulse Sounds", juce::String::fromUTF8 ("피아노 · 기타 · 베이스 · 현악 · 관악 · 신스 ") + juce::String (sounds::PatchBank::get().patches().size()) + juce::String::fromUTF8 ("가지"),
+          "Semanti Labs", "GPLv3", true, 2,
+          [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<sounds::PulseSoundsProcessor>()); }, {}, {}, {} },
         { "dexed", "Dexed", juce::String::fromUTF8 ("DX7 FM 신스 · 프리셋 32개"), "Digital Suburban", "GPLv3", true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (pocketdaw_createDexed()); }, {}, {}, {},
           { "syx" }, pocketdaw_dexed::loadPresetFile },

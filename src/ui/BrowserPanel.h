@@ -4,6 +4,8 @@
 #include "../bridge/RuntimeSetup.h"
 #include "SampleBrowser.h"
 #include "SplicePane.h"
+#include "SoundMenu.h"
+#include "SoundPreview.h"
 #include "Haptics.h"
 #include "AppSettings.h"
 
@@ -273,31 +275,9 @@ public:
         rebuildRows();
     }
 
-    /** 악기 · 프리셋을 고르면 그 소리로 짧게 (도-미-솔-도 펼침화음) 들려준다. 재생 중이거나 설정에서 끄면 조용히. */
-    void previewSound()
-    {
-        if (! settings::browserPreview() || session_.isPlaying() || session_.isRecording())
-            return;
-        ++previewGeneration_;
-        const auto generation = previewGeneration_;
-        static const int notes[] = { 60, 64, 67, 72 };
-        // 악기가 막 바뀌었으면 소리를 만들 준비가 될 때까지 잠깐 기다린다
-        for (int i = 0; i < 4; ++i)
-        {
-            juce::Timer::callAfterDelay (180 + i * 140, [safe = juce::Component::SafePointer<BrowserPanel> (this), generation, n = notes[i]]
-            {
-                if (safe != nullptr && safe->previewGeneration_ == generation)
-                    safe->session_.previewNoteOn (n, 92);
-            });
-            juce::Timer::callAfterDelay (180 + i * 140 + (i == 3 ? 700 : 520), [safe = juce::Component::SafePointer<BrowserPanel> (this), n = notes[i]]
-            {
-                if (safe != nullptr)
-                    safe->session_.previewNoteOff (n);
-            });
-        }
-        ++previewsPlayed_;
-    }
-    int previewsPlayed() const { return previewsPlayed_; }
+    /** 악기 · 프리셋을 고르면 그 소리로 짧게 들려준다. */
+    void previewSound() { preview_.play(); }
+    int previewsPlayed() const { return preview_.played(); }
 
     /** 즐겨찾기 넣기 · 빼기 (별 단추) */
     void toggleFavorite (const juce::String& key)
@@ -383,6 +363,7 @@ private:
 
         if (instruments_.getToggleState())
         {
+            addSoundRows();
             rows_.push_back ({ true, juce::String::fromUTF8 ("내장 신스 · 4OSC"), {}, {}, {} });
             for (int i = 0; i < numPresets; ++i)
             {
@@ -554,6 +535,73 @@ private:
 
         list_.updateContent();
         list_.repaint();
+    }
+
+    /** 순정 소리: 갈래마다 한 섹션. 드럼은 녹음한 킷 · 전자 킷 */
+    void addSoundRows()
+    {
+        const auto& bank = sounds::PatchBank::get();
+        const auto* track = session_.selectedTrack();
+        const auto now = track != nullptr ? session_.sound (*session_.selectedTrack()) : juce::String();
+        for (const auto& c : bank.categories())
+        {
+            rows_.push_back ({ true, c.name, {}, {}, {} });
+            for (const auto& p : bank.patches())
+            {
+                if (p.category != c.id)
+                    continue;
+                rows_.push_back ({ false, p.name, p.about,
+                                   [this, id = p.id]
+                                   {
+                                       if (auto* t = session_.selectedTrack())
+                                       {
+                                           session_.setSound (*t, id);
+                                           soundChosen();
+                                       }
+                                   },
+                                   [this, id = p.id] { session_.addSoundTrack (id); } });
+                auto& row = rows_.back();
+                row.tags = p.tags;
+                row.tags.add (c.name);
+                row.key = "sound:" + p.id;
+                row.ticked = p.id == now;
+                row.preview = true;
+            }
+        }
+        rows_.push_back ({ true, juce::String::fromUTF8 ("드럼 킷"), {}, {}, {} });
+        const auto kitNow = track != nullptr ? session_.drumKit (*session_.selectedTrack()) : juce::String();
+        for (const auto& k : drums::PulseDrumsProcessor::presets())
+        {
+            const auto id = juce::String::fromUTF8 (k.id);
+            if (id.startsWith ("synth"))
+                continue; // 예전 합성 킷은 프리셋 목록에만
+            rows_.push_back ({ false, juce::String::fromUTF8 (k.name) + juce::String::fromUTF8 (" 킷"),
+                               drums::PulseDrumsProcessor::isRecorded (id) ? juce::String::fromUTF8 ("녹음한 진짜 드럼") : juce::String::fromUTF8 ("전자 드럼"),
+                               [this, id]
+                               {
+                                   if (auto* t = session_.selectedTrack())
+                                   {
+                                       applySound (session_, *t, "kit:" + id);
+                                       soundChosen();
+                                   }
+                               },
+                               [this, id, name = juce::String::fromUTF8 (k.name)] { addTrackWithSound (session_, "kit:" + id, name + juce::String::fromUTF8 (" 킷")); } });
+            auto& row = rows_.back();
+            row.tags = tags::split ("드럼,drum,kit,킷");
+            row.key = "kit:" + id;
+            row.ticked = id == kitNow;
+            row.preview = true;
+        }
+    }
+
+    /** 고른 줄의 표시를 옮긴다 (목록을 만든 줄의 일이 끝난 뒤에) */
+    void soundChosen()
+    {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this)]
+        {
+            if (safe != nullptr && safe->instruments_.getToggleState())
+                safe->rebuildRows();
+        });
     }
 
     /** 브리지 (다른 OS용 플러그인) 항목: 런타임 상태, 검사 버튼, 찾은 플러그인들. */
@@ -863,7 +911,7 @@ private:
     juce::String lastScanMessage_, installMessage_;
     bool installing_ = false;
 
-    int previewGeneration_ = 0, previewsPlayed_ = 0;
+    SoundPreview preview_ { session_ };
     juce::Array<juce::File> fresh_;      // 방금 설치한 플러그인 자리
     juce::StringArray knownBefore_;      // 검사하기 전에 알던 플러그인
     bool rescanAgain_ = false;

@@ -22,8 +22,8 @@ from xml.sax.saxutils import quoteattr
 # Projucer 는 첫 intent-filter 에 MAIN 을 채우므로 MAIN 을 먼저 적는다.
 manifest_xml = quoteattr('<manifest><application android:label="Pulse" android:icon="@mipmap/ic_launcher" android:fullBackupContent="@xml/backup_rules"><receiver android:name="com.pocketdaw.app.PocketUpdate$Receiver" '
                          'android:exported="false"/>'
-                         # 게임 루프 시나리오 수: 1 조작성 · 2 Windows 플러그인(Wine+Box64) · 3 곡 하나 끝까지 만들기
-                         '<meta-data android:name="com.google.test.loops" android:value="3"/>'
+                         # 게임 루프 시나리오 수: 1 조작성 · 2 Windows 플러그인(Wine+Box64) · 3 곡 하나 끝까지 만들기 · 4 한계 재기
+                         '<meta-data android:name="com.google.test.loops" android:value="4"/>'
                          '<activity><intent-filter><action android:name="android.intent.action.MAIN"/>'
                          '<category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
                          '<intent-filter><action android:name="com.google.intent.action.TEST_LOOP"/>'
