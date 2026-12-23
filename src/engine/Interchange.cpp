@@ -1,5 +1,6 @@
 // 파일 주고받기: MIDI 파일 가져오기·내보내기, 오디오 파일 가져오기 (오디오 트랙)
 #include "Session.h"
+#include "SessionInternal.h"
 #include "PerfLog.h"
 #include "Sounds.h"
 #include "SampleLibrary.h"
@@ -20,14 +21,6 @@ namespace
         return {};
     }
 
-    juce::String uniqueName (const juce::String& base, const juce::StringArray& taken)
-    {
-        if (! taken.contains (base))
-            return base;
-        for (int i = 2;; ++i)
-            if (! taken.contains (base + " " + juce::String (i)))
-                return base + " " + juce::String (i);
-    }
 }
 
 //==============================================================================

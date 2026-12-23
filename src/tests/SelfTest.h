@@ -3121,7 +3121,7 @@ inline int runSelfTest()
             auto* clip = dynamic_cast<te::MidiClip*> (tracks[i]->getClips().getFirst());
             check (clip != nullptr && clip->getSequence().getNumNotes() == expectedNotes[i],
                    tracks[i]->getName() + " clip has " + juce::String (expectedNotes[i]) + " notes");
-            check (session.synthOf (*tracks[i]) != nullptr, tracks[i]->getName() + " has a 4OSC synth");
+            check (session.sound (*tracks[i]).isNotEmpty(), tracks[i]->getName() + " plays a stock sound (" + session.sound (*tracks[i]) + ")");
         }
 
         check (session.currentFile().existsAsFile(), "new project is saved immediately");
@@ -6456,6 +6456,11 @@ inline int runSelfTest()
         session.addEffect (*session.tracks()[2], "airwindows_tapedelay");
         session.setVolumeDb (*session.tracks()[2], -9.0f, true);
         session.setPan (*session.tracks()[3], -0.5f, true);
+        // 순정 소리와 그 노브, 4OSC 프리셋이 저장되고 다시 열리는지 (패드 트랙 · 리드 트랙)
+        const auto padSound = session.sound (*session.tracks()[2]);
+        if (auto* pad = soundsOf (session.instrumentOf (*session.tracks()[2])))
+            pad->getParameters()[0]->setValueNotifyingHost (0.31f);
+        session.applyPreset (*session.tracks()[3], InstrumentPreset::pad);
         session.setTrackName (*session.tracks()[0], juce::String::fromUTF8 ("뽕짝 베이스"));
         session.setBpm (128.0);
         session.setMetronomeEnabled (true);
@@ -6500,11 +6505,15 @@ inline int runSelfTest()
             check (reopened[0]->getName() == juce::String::fromUTF8 ("뽕짝 베이스"), "Korean track name survives save/load");
             check (std::abs (session.volumeDb (*reopened[2]) + 9.0f) < 0.1f, "track volume survives save/load");
             check (std::abs (session.pan (*reopened[3]) + 0.5f) < 0.01f, "track pan survives save/load");
-            check (session.presetOf (*reopened[2]) == InstrumentPreset::pad, "instrument preset survives save/load");
+            auto* padSounds = soundsOf (session.instrumentOf (*reopened[2]));
+            check (padSounds != nullptr && padSound.isNotEmpty() && session.sound (*reopened[2]) == padSound
+                       && std::abs (padSounds->getParameters()[0]->getValue() - 0.31f) < 0.005f,
+                   "a stock sound and its knobs survive save/load (" + session.sound (*reopened[2]) + ")");
+            check (session.presetOf (*reopened[3]) == InstrumentPreset::pad, "instrument preset survives save/load");
             check (session.effectsOf (*reopened[2]).size() == 1
                        && session.effectsOf (*reopened[2])[0]->getPluginType() == "airwindows_tapedelay",
                    "effects survive save/load");
-            auto* padSynth = session.synthOf (*reopened[2]);
+            auto* padSynth = session.synthOf (*reopened[3]);
             check (padSynth != nullptr && std::abs (padSynth->masterLevelValue.get() + 16.0f) < 0.01f
                        && std::abs (padSynth->masterLevel->getCurrentValue() + 16.0f) < 0.01f
                        && padSynth->reverbOnValue.get(),

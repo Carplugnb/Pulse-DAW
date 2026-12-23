@@ -8,7 +8,9 @@ namespace pd
 
 /** 순정 소리(Pulse Sounds)의 '간단히' 화면.
     위: 갈래 칩 (피아노 · 베이스 …). 왼쪽: 그 갈래의 소리 (톡 = 바꾸고 짧게 듣기). 오른쪽: 이름 · 주법 · 이 소리에 있는 손잡이만.
-    아래: 건반 (잘 어울리는 음역이 밝다). 좁은 화면에서는 목록이 손잡이 위로 온다. */
+    아래: 건반 (잘 어울리는 음역이 밝다). 좁은 화면에서는 목록이 손잡이 위로 온다.
+    자리가 모자라면 덜 필요한 것부터 뺀다: 건반(건반 화면이 따로 있다) → 이름(목록에 있다). 손잡이는 줄이지 않고 넘겨 본다.
+    눕힌 폰의 낮은 칸에서는 갈래 칩 대신 모든 소리를 갈래 제목과 함께 한 목록에 둔다. */
 class SoundsView : public juce::Component,
                    private juce::ListBoxModel,
                    private juce::MidiKeyboardState::Listener,
@@ -44,6 +46,14 @@ public:
         addAndMakeVisible (keyboard_);
         state_.addListener (this);
 
+        more_.onClick = [this]
+        {
+            ++page_;
+            haptics::tick();
+            resized();
+        };
+        addChildComponent (more_);
+
         if (sound_ != nullptr)
             sound_->addChangeListener (this);
         showPatch();
@@ -65,10 +75,17 @@ public:
         category_ = id;
         rows_.clear();
         const auto& all = sounds::PatchBank::get().patches();
-        for (int i = 0; i < (int) all.size(); ++i)
-            if (all[(size_t) i].category == id)
-                rows_.push_back (i);
         const auto& cats = sounds::PatchBank::get().categories();
+        for (int c = 0; c < (int) cats.size(); ++c)
+        {
+            if (! oneList_ && cats[(size_t) c].id != id)
+                continue;
+            if (oneList_)
+                rows_.push_back (-1 - c); // 갈래 제목
+            for (int i = 0; i < (int) all.size(); ++i)
+                if (all[(size_t) i].category == cats[(size_t) c].id)
+                    rows_.push_back (i);
+        }
         for (int i = 0; i < chips_.size(); ++i)
         {
             const auto on = cats[(size_t) i].id == id;
@@ -85,7 +102,7 @@ public:
     /** 목록의 줄을 누른 것과 같다 */
     void chooseRow (int row)
     {
-        if (! juce::isPositiveAndBelow (row, (int) rows_.size()))
+        if (! juce::isPositiveAndBelow (row, (int) rows_.size()) || rows_[(size_t) row] < 0)
             return;
         session_.setProgram (*plugin_, rows_[(size_t) row]);
         showPatch();
@@ -94,11 +111,12 @@ public:
 
     // 시험용
     int numChips() const { return chips_.size(); }
-    int numSoundsShown() const { return (int) rows_.size(); }
+    int numSoundsShown() const { return (int) std::count_if (rows_.begin(), rows_.end(), [] (int r) { return r >= 0; }); }
     int numKnobs() const { return knobs_.size(); }
     QuickKnob* knob (int i) const { return knobs_[i]; }
     int numSwitches() const { return switches_.size(); }
     juce::Component* articulations() const { return arts_.get(); }
+    juce::Button& moreKnobs() { return more_; }
     juce::ListBox& soundList() { return list_; }
     const juce::String& category() const { return category_; }
     SoundPreview& preview() { return preview_; }
@@ -108,28 +126,32 @@ public:
     {
         g.fillAll (theme::background);
         g.setColour (theme::separator);
-        g.fillRect (chipsArea_.withTop (chipsArea_.getBottom() - 1));
+        if (! chipsArea_.isEmpty())
+            g.fillRect (chipsArea_.withTop (chipsArea_.getBottom() - 1));
         if (! stacked_)
             g.fillRect (listArea_.withLeft (listArea_.getRight() - 1));
         else
             g.fillRect (listArea_.withTop (listArea_.getBottom() - 1));
 
         const auto* p = sound_ != nullptr ? sound_->patch() : nullptr;
-        if (p == nullptr || titleArea_.isEmpty())
+        if (p == nullptr)
             return;
-        auto r = titleArea_;
-        g.setColour (theme::text);
-        g.setFont (theme::font (stacked_ ? theme::type::body : theme::type::title, true));
-        const auto nameWidth = juce::jmin (r.getWidth(), (int) std::ceil (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), p->name)) + 12);
-        g.drawText (p->name, r.removeFromLeft (nameWidth), juce::Justification::centredLeft, true);
         const auto error = sound_->lastError();
-        g.setColour (error.isNotEmpty() ? theme::red : theme::textDim);
-        g.setFont (theme::small (theme::type::caption));
-        g.drawText (error.isNotEmpty() ? error : p->about, r, juce::Justification::centredLeft, true);
-        if (shownProgress_ < 1.0f && error.isEmpty())
+        if (! titleArea_.isEmpty())
         {
-            // 소리를 여는 동안: 이름 아래 가는 막대
-            const auto bar = titleArea_.withTop (titleArea_.getBottom() - 3).toFloat();
+            auto r = titleArea_;
+            g.setColour (theme::text);
+            g.setFont (theme::font (stacked_ ? theme::type::body : theme::type::title, true));
+            const auto nameWidth = juce::jmin (r.getWidth(), (int) std::ceil (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), p->name)) + 12);
+            g.drawText (p->name, r.removeFromLeft (nameWidth), juce::Justification::centredLeft, true);
+            g.setColour (error.isNotEmpty() ? theme::red : theme::textDim);
+            g.setFont (theme::small (theme::type::caption));
+            g.drawText (error.isNotEmpty() ? error : p->about, r, juce::Justification::centredLeft, true);
+        }
+        if (shownProgress_ < 1.0f && error.isEmpty() && ! progressArea_.isEmpty())
+        {
+            // 소리를 여는 동안: 이름 아래(이름이 없으면 손잡이 칸 맨 위)에 가는 막대
+            const auto bar = progressArea_.toFloat();
             g.setColour (theme::raised);
             g.fillRoundedRectangle (bar, 1.5f);
             g.setColour (theme::primary);
@@ -140,29 +162,53 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        stacked_ = r.getWidth() < 560;
+        constexpr auto gap = theme::space::xs;
+        const auto low = r.getHeight() < 200; // 눕힌 폰의 아래 칸
         const auto tight = r.getHeight() < 330;
-        chipsArea_ = r.removeFromTop (tight ? 40 : 48);
+        stacked_ = ! low && r.getWidth() < 560;
+        if (oneList_ != low)
+        {
+            oneList_ = low;
+            showCategory (category_);
+        }
+        list_.setRowHeight (tight ? 44 : theme::density::pick (52, 46));
+
+        chipsArea_ = r.removeFromTop (low ? 0 : tight ? 40 : 48);
+        chipsView_.setVisible (! low);
         chipsView_.setBounds (chipsArea_.reduced (theme::space::m, 0));
         layoutChips();
 
-        const auto keysH = juce::jlimit (56, 120, getHeight() / (stacked_ ? 5 : 4));
+        // 꼭 있어야 하는 것(목록 · 주법 · 손잡이 한 줄)부터 자리를 주고, 남으면 건반, 그다음 이름
+        const auto artsH = arts_ != nullptr ? (tight ? 34 : 40) + gap : 0;
+        const auto listH = stacked_ ? list_.getRowHeight() * 2 : 0;
+        auto spare = r.getHeight() - listH - artsH - knobMinH - gap * (low ? 1 : 2);
+        const auto titleWanted = tight ? 24 : 34;
+        auto keysH = spare >= 56 ? juce::jmin (juce::jlimit (56, 120, getHeight() / (stacked_ ? 5 : 4)), spare) : 0;
+        if (keysH > 56 && spare - keysH < titleWanted)
+            keysH = juce::jmax (56, spare - titleWanted);
+        spare -= keysH;
+        const auto titleH = spare >= 24 ? juce::jmin (titleWanted, spare) : 0;
+        spare -= titleH;
+
+        keyboard_.setVisible (keysH > 0);
         keyboard_.setBounds (r.removeFromBottom (keysH));
         keyboard_.setKeyWidth (juce::jlimit (26.0f, 44.0f, (float) getWidth() / 22.0f));
 
-        listArea_ = stacked_ ? r.removeFromTop (juce::jmax (list_.getRowHeight() * 2, r.getHeight() * 2 / 5))
-                             : r.removeFromLeft (juce::jlimit (190, 340, getWidth() * 3 / 10));
+        // 세로로 쌓을 때 더 남으면 손잡이 두 줄까지, 그다음은 목록
+        const auto knobsExtra = stacked_ ? juce::jmin (spare, 2 * 112 - knobMinH) : spare;
+        listArea_ = stacked_ ? r.removeFromTop (listH + spare - knobsExtra)
+                             : r.removeFromLeft (juce::jlimit (low ? 150 : 190, 340, getWidth() * 3 / 10));
         list_.setBounds (listArea_.withTrimmedRight (stacked_ ? 0 : 1).withTrimmedBottom (stacked_ ? 1 : 0));
 
-        auto right = r.reduced (theme::space::l, tight ? theme::space::xs : theme::space::s);
-        titleArea_ = right.removeFromTop (tight ? 24 : 34);
+        auto right = r.reduced (tight ? theme::space::m : theme::space::l, 0).withTrimmedTop (gap).withTrimmedBottom (low ? 0 : gap);
+        titleArea_ = right.removeFromTop (titleH);
+        progressArea_ = titleH > 0 ? titleArea_.withTop (titleArea_.getBottom() - 3) : right.withY (r.getY()).withHeight (3);
         if (arts_ != nullptr)
         {
-            right.removeFromTop (theme::space::xs);
             const auto w = juce::jmin (right.getWidth(), 120 * arts_->numOptions());
-            arts_->setBounds (right.removeFromTop (tight ? 32 : 40).withWidth (w).reduced (0, tight ? 0 : 2));
+            arts_->setBounds (right.removeFromTop (artsH - gap).withWidth (w).reduced (0, tight ? 0 : 2));
+            right.removeFromTop (gap);
         }
-        right.removeFromTop (theme::space::xs);
         layoutKnobs (right);
     }
 
@@ -235,6 +281,7 @@ private:
             return;
         }
         shown_ = p;
+        page_ = 0;
 
         knobs_.clear();
         switches_.clear();
@@ -317,20 +364,38 @@ private:
             chipsView_.setViewPosition (juce::jmax (0, b.getCentreX() - chipsView_.getWidth() / 2), 0);
     }
 
+    /** 손잡이 여덟 개까지: 들어가면 다 (넓으면 네 개씩 두 줄, 낮고 넓으면 한 줄), 아니면 한 줄에 놓고 ▸ 로 넘긴다.
+        손가락에 잡히는 크기보다 작아지지 않게 한다. */
     void layoutKnobs (juce::Rectangle<int> r)
     {
         const auto n = order_.size();
-        if (n == 0)
-            return;
-        // 여덟 개까지: 넓으면 네 개씩, 아주 낮고 넓으면 한 줄로. 손가락 하나 크기보다 작아지지 않게
-        auto cols = r.getWidth() >= 4 * 76 ? 4 : r.getWidth() >= 3 * 76 ? 3 : 2;
-        if (r.getHeight() < 2 * 84 && r.getWidth() >= n * 76)
+        auto cols = r.getWidth() >= 4 * knobMinW ? 4 : juce::jmax (1, r.getWidth() / knobMinW);
+        if (r.getHeight() < 2 * knobMinH && r.getWidth() >= n * knobMinW)
             cols = n;
-        cols = juce::jmin (cols, n);
-        const auto rows = (n + cols - 1) / cols;
-        const auto cw = juce::jmin (r.getWidth() / cols, 190), ch = juce::jmin (r.getHeight() / rows, cw + 36);
+        cols = juce::jmax (1, juce::jmin (cols, n));
+        auto rows = (n + cols - 1) / cols;
+        const auto paged = n > 0 && rows > 1 && r.getHeight() < rows * knobMinH;
+        auto first = 0, shown = n;
+        more_.setVisible (paged);
+        if (paged)
+        {
+            more_.setBounds (r.removeFromRight (44).withSizeKeepingCentre (44, juce::jmin (44, r.getHeight())));
+            cols = juce::jlimit (1, n, r.getWidth() / knobMinW);
+            rows = 1;
+            page_ %= (n + cols - 1) / cols;
+            first = juce::jmin (page_ * cols, n - cols); // 마지막 쪽도 꽉 채운다
+            shown = cols;
+        }
+        else
+            page_ = 0;
+        const auto cw = juce::jmin (r.getWidth() / cols, 190), ch = juce::jmin (r.getHeight() / juce::jmax (1, rows), cw + 36);
         for (int i = 0; i < n; ++i)
-            order_[i]->setBounds (r.getX() + (i % cols) * cw, r.getY() + (i / cols) * ch, cw, ch);
+        {
+            const auto k = i - first;
+            order_[i]->setVisible (k >= 0 && k < shown);
+            if (k >= 0 && k < shown)
+                order_[i]->setBounds (r.getX() + (k % cols) * cw, r.getY() + (k / cols) * ch, cw, ch);
+        }
     }
 
     //==============================================================================
@@ -340,6 +405,14 @@ private:
     {
         if (! juce::isPositiveAndBelow (row, (int) rows_.size()))
             return;
+        if (rows_[(size_t) row] < 0)
+        {
+            g.setColour (theme::primary);
+            g.setFont (theme::font (theme::type::label, true));
+            g.drawText (sounds::PatchBank::get().categories()[(size_t) (-1 - rows_[(size_t) row])].name,
+                        juce::Rectangle<int> (width, height).reduced (theme::space::l, theme::space::s), juce::Justification::bottomLeft, true);
+            return;
+        }
         const auto& p = sounds::PatchBank::get().patches()[(size_t) rows_[(size_t) row]];
         auto r = juce::Rectangle<int> (width, height).reduced (theme::space::xs, theme::space::xxs);
         if (selected)
@@ -358,7 +431,10 @@ private:
 
     juce::String getNameForRow (int row) override
     {
-        return juce::isPositiveAndBelow (row, (int) rows_.size()) ? sounds::PatchBank::get().patches()[(size_t) rows_[(size_t) row]].name : juce::String();
+        if (! juce::isPositiveAndBelow (row, (int) rows_.size()))
+            return {};
+        const auto r = rows_[(size_t) row];
+        return r >= 0 ? sounds::PatchBank::get().patches()[(size_t) r].name : sounds::PatchBank::get().categories()[(size_t) (-1 - r)].name;
     }
 
     void listBoxItemClicked (int row, const juce::MouseEvent&) override
@@ -393,7 +469,7 @@ private:
         if (now != shownProgress_)
         {
             shownProgress_ = now;
-            repaint (titleArea_);
+            repaint (titleArea_.getUnion (progressArea_));
         }
         for (auto* s : switches_)
             s->refresh();
@@ -407,7 +483,7 @@ private:
     SoundPreview preview_;
     const sounds::Patch* shown_ = nullptr;
     juce::String category_;
-    std::vector<int> rows_; // 이 갈래의 소리 (목록 전체에서의 번호)
+    std::vector<int> rows_; // 이 갈래의 소리 (목록 전체에서의 번호). 음수는 갈래 제목
 
     juce::Viewport chipsView_;
     juce::Component chipsContent_;
@@ -419,8 +495,11 @@ private:
     juce::Array<juce::Component*> order_;
     juce::MidiKeyboardState state_;
     RangeKeyboard keyboard_ { state_, juce::MidiKeyboardComponent::horizontalKeyboard };
-    juce::Rectangle<int> chipsArea_, listArea_, titleArea_;
-    bool stacked_ = false;
+    IconButton more_ { "More knobs", icons::Kind::chevronRight };
+    int page_ = 0; // 손잡이를 넘겨 볼 때
+    static constexpr int knobMinW = 72, knobMinH = 88;
+    juce::Rectangle<int> chipsArea_, listArea_, titleArea_, progressArea_;
+    bool stacked_ = false, oneList_ = false;
     float shownProgress_ = -1.0f;
 };
 

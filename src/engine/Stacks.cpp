@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "SessionInternal.h"
 
 namespace pd
 {
@@ -8,15 +9,6 @@ namespace pd
 //   구성원 트랙 : pdStackParent = 묶음 트랙의 ID. 출력이 묶음 트랙으로 간다.
 // 트랙 순서는 늘 "묶음 트랙, 그 구성원들…" 로 붙어 있게 한다. 묶음 안에 묶음은 넣지 않는다.
 static const juce::Identifier stackId { "pdStack" }, stackParentId { "pdStackParent" }, stackFoldedId { "pdStackFolded" };
-
-static juce::String uniqueName (const juce::String& base, const juce::StringArray& taken)
-{
-    if (! taken.contains (base))
-        return base;
-    for (int i = 2;; ++i)
-        if (! taken.contains (base + " " + juce::String (i)))
-            return base + " " + juce::String (i);
-}
 
 bool Session::isStack (const te::AudioTrack& t) const { return (bool) t.state.getProperty (stackId, false); }
 

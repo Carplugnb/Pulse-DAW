@@ -53,6 +53,24 @@ static juce::String encoded (sounds::PulseSoundsProcessor& s)
     return b.toBase64Encoding();
 }
 
+/** 이름을 따로 짓지 않은 트랙(소리 이름 그대로인 것)은 이름도 새 소리를 따라간다. 그 이름을 물려받은 리전도 함께. */
+static void followSoundName (Session& session, te::AudioTrack& track, const juce::String& before, const juce::String& after)
+{
+    const auto name = track.getName();
+    const auto number = name.fromFirstOccurrenceOf (before, false, false).trim();
+    if (! name.startsWith (before) || (number.isNotEmpty() && ! number.containsOnly ("0123456789")))
+        return;
+    juce::StringArray taken;
+    for (auto* t : session.tracks())
+        if (t != &track)
+            taken.add (t->getName());
+    const auto fresh = uniqueName (after, taken);
+    for (auto* clip : track.getClips())
+        if (clip->getName() == name)
+            clip->setName (fresh);
+    track.setName (fresh);
+}
+
 bool Session::changeSound (te::Plugin& plugin, const juce::String& id)
 {
     auto* s = soundsOf (&plugin);
@@ -63,8 +81,11 @@ bool Session::changeSound (te::Plugin& plugin, const juce::String& id)
     // 되돌리면 앞 소리와 만지던 손잡이가 그대로 돌아온다 (restoreSounds 가 이 속성을 보고 되살린다)
     plugin.state.setProperty (soundState, encoded (*s), nullptr);
     newTransaction ("Change sound");
+    const auto* before = s->patch();
     s->loadPatch (id);
     plugin.state.setProperty (soundState, encoded (*s), &undoManager());
+    if (auto* track = dynamic_cast<te::AudioTrack*> (plugin.getOwnerTrack()); track != nullptr && before != nullptr)
+        followSoundName (*this, *track, before->name, sounds::PatchBank::get().find (id)->name);
     plugin.state.removeProperty ("pdPresetName", nullptr);
     edit_->markAsChanged();
     return true;

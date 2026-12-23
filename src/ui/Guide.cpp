@@ -217,12 +217,7 @@ std::vector<Lesson> make()
                 work (m);
                 auto* t = trackNamed (m, "Melody");
                 if (t == nullptr)
-                {
-                    t = s.addBuiltInTrack ("vial", "Melody");
-                    if (t != nullptr)
-                        if (auto* inst = s.instrumentOf (*t))
-                            s.setProgram (*inst, 4); // Pluck
-                }
+                    t = s.addSoundTrack ("pluck", "Melody");
                 if (t != nullptr)
                     s.select (t, nullptr);
                 m.showPanel (MainComponent::Panel::keyboard);

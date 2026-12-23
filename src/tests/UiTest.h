@@ -2495,7 +2495,7 @@ inline int runUiTest (const juce::File& outDir)
             check (false, "its button opens the whole notice");
         bool allSeen = true;
         for (auto& item : notices::forSession (session))
-            allSeen = allSeen && notices::seen (item.key);
+            allSeen = allSeen && (item.quiet || notices::seen (item.key)); // 앱에 든 소리의 출처는 알림 없이 라이선스 화면에만
         check (allSeen && main->overlay() == nullptr && ! main->checkFirstUseNotices(), "and it does not come back");
         main->firstUseNoticesEnabled_ = false;
     }
@@ -4311,12 +4311,13 @@ inline int runUiTest (const juce::File& outDir)
             for (juce::PopupMenu::MenuItemIterator it (addMenu); it.next();)
                 if (! it.getItem().isSectionHeader && ! it.getItem().isSeparator)
                     top.add (it.getItem().text);
-            check (menusNow() == shown + 1 && top.size() > 5 && top[0].startsWith ("MIDI") && top[1].startsWith (ui::u8 ("오디오 트랙")) && top[2].startsWith (ui::u8 ("드럼 트랙"))
-                       && top[3].startsWith ("Pulse Band"),
-                   "+ opens the new-track menu: MIDI, audio, drums first, then Pulse Band players right there (" + juce::String (top.size()) + ": " + top.joinIntoString (" | ") + ")");
-            check (pickFromMenu ("MIDI"), "(pick MIDI track)");
+            check (menusNow() == shown + 1 && top.size() > 5 && top[0].startsWith (ui::u8 ("악기 트랙")) && top[1].startsWith (ui::u8 ("오디오 트랙"))
+                       && top[2].startsWith (ui::u8 ("드럼 트랙")) && top[3].startsWith ("Pulse Band"),
+                   "+ opens the new-track menu: instrument, audio, drums first, then Pulse Band players right there (" + juce::String (top.size()) + ": " + top.joinIntoString (" | ") + ")");
+            check (pickFromMenu (ui::u8 ("악기 트랙")), "(pick instrument track)");
             pump (300);
-            check (session.tracks().size() == before + 1 && ! session.isStack (*session.tracks().getLast()), "and it adds one ordinary track, not a folder");
+            check (session.tracks().size() == before + 1 && ! session.isStack (*session.tracks().getLast()) && session.sound (*session.tracks().getLast()).isNotEmpty(),
+                   "and it adds one ordinary track with a stock sound, not a folder");
             main->perform (Action::undo);
             pump (200);
             check (session.tracks().size() == before, "undo takes it away");

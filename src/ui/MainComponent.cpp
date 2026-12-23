@@ -96,6 +96,17 @@ MainComponent::MainComponent (Session& s)
             header->showMenu (&target);
     };
     tracks_.arrange().onShowTuner = [this] { perform (Action::showTuner); };
+    // 고른 트랙의 아이콘을 톡: 악기 화면을 열고, 다시 톡하면 닫는다 (오디오 트랙은 이펙트 칸)
+    TrackHeader::onOpenInstrument = [this] (te::AudioTrack& t)
+    {
+        const auto shown = panel_ == Panel::plugins;
+        showPanel (Panel::plugins);
+        if (! plugins_.openInstrument (t) && shown)
+        {
+            plugins_.closeDetail();
+            showPanel (Panel::none);
+        }
+    };
     plugins_.onPickInstrument = [this]
     {
         showSide (Side::browser);
@@ -538,6 +549,7 @@ MainComponent::~MainComponent()
     session_.onBridgedPluginEnded = nullptr;
     ui::MenuRoute::closeSheet = nullptr;
     TrackHeader::onShowTrackParams = nullptr;
+    TrackHeader::onOpenInstrument = nullptr;
     bridge::BridgeFormat::onLoaded = nullptr;
     snackbar_.avoidBelow = nullptr;
     paramGestureHook() = nullptr;

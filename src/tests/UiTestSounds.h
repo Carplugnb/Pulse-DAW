@@ -1,4 +1,6 @@
 #pragma once
+
+#include <set>
 #include "TestUtils.h"
 #include "../ui/MainComponent.h"
 #include "../ui/SoundsView.h"
@@ -130,26 +132,43 @@ void uiTestSounds (Session& session, MainComponent& main, test::Checker& check, 
             session.setSound (*track, id);
             pump (60);
             juce::StringArray wrong;
-            juce::Array<juce::Component*> parts;
-            for (int i = 0; i < view->numKnobs(); ++i)
-                parts.add (view->knob (i));
-            if (view->articulations() != nullptr)
-                parts.add (view->articulations());
-            parts.add (&view->soundList());
-            parts.add (&view->keyboard());
-            for (int i = 0; i < parts.size(); ++i)
+            std::set<int> seen;
+            // 다 들어가지 않으면 ▸ 로 넘기는데, 쪽마다 겹치지 않고 모든 손잡이가 나와야 한다
+            for (int page = 0; page < 4; ++page)
             {
-                const auto b = parts[i]->getBounds();
-                const auto least = dynamic_cast<QuickKnob*> (parts[i]) != nullptr ? 40 : 28;
-                if (b.getWidth() < least || b.getHeight() < least || ! view->getLocalBounds().contains (b))
-                    wrong.add (juce::String (i) + " " + b.toString());
-                for (int k = i + 1; k < parts.size(); ++k)
-                    if (b.intersects (parts[k]->getBounds()))
-                        wrong.add (juce::String (i) + " over " + juce::String (k));
+                juce::Array<juce::Component*> parts;
+                for (int i = 0; i < view->numKnobs(); ++i)
+                    if (view->knob (i)->isVisible())
+                    {
+                        parts.add (view->knob (i));
+                        seen.insert (i);
+                    }
+                if (view->articulations() != nullptr)
+                    parts.add (view->articulations());
+                parts.add (&view->soundList());
+                if (view->keyboard().isVisible())
+                    parts.add (&view->keyboard());
+                if (view->moreKnobs().isVisible())
+                    parts.add (&view->moreKnobs());
+                for (int i = 0; i < parts.size(); ++i)
+                {
+                    const auto b = parts[i]->getBounds();
+                    const auto isKnob = dynamic_cast<QuickKnob*> (parts[i]) != nullptr;
+                    if (b.getWidth() < (isKnob ? 68 : 28) || b.getHeight() < (isKnob ? 80 : 28) || ! view->getLocalBounds().contains (b))
+                        wrong.add (juce::String (i) + " " + b.toString());
+                    for (int k = i + 1; k < parts.size(); ++k)
+                        if (b.intersects (parts[k]->getBounds()))
+                            wrong.add (juce::String (i) + " over " + juce::String (k));
+                }
+                if (! view->moreKnobs().isVisible())
+                    break;
+                view->moreKnobs().triggerClick();
+                pump (30);
             }
-            check (wrong.isEmpty() && view->soundList().getHeight() >= view->soundList().getRowHeight() * 3 / 2,
-                   juce::String (name) + ": " + id + " fits (view " + juce::String (view->getWidth()) + " x " + juce::String (view->getHeight()) + ") " + wrong.joinIntoString (", "));
-            if (id == juce::String ("strings"))
+            check (wrong.isEmpty() && (int) seen.size() == view->numKnobs() && view->soundList().getHeight() >= view->soundList().getRowHeight() * 3 / 2,
+                   juce::String (name) + ": " + id + " fits (view " + juce::String (view->getWidth()) + " x " + juce::String (view->getHeight()) + ", " + juce::String ((int) seen.size())
+                       + " knobs" + (view->moreKnobs().isVisible() ? " in pages" : "") + (view->keyboard().isVisible() ? ", keyboard" : "") + ") " + wrong.joinIntoString (", "));
+            if (juce::String (id) == "strings")
                 snapshot (juce::String ("93-sounds-") + name);
         }
     }

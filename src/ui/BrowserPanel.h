@@ -152,7 +152,8 @@ public:
         if (! juce::isPositiveAndBelow (i, (int) rows_.size()) || rows_[(size_t) i].header || rows_[(size_t) i].apply == nullptr)
             return;
         const auto preview = rows_[(size_t) i].preview;
-        rows_[(size_t) i].apply();
+        const auto apply = rows_[(size_t) i].apply; // 하는 일이 목록을 다시 만들어도 괜찮게 베껴 두고 부른다
+        apply();
         if (preview)
             previewSound();
     }
@@ -911,7 +912,6 @@ private:
     juce::String lastScanMessage_, installMessage_;
     bool installing_ = false;
 
-    SoundPreview preview_ { session_ };
     juce::Array<juce::File> fresh_;      // 방금 설치한 플러그인 자리
     juce::StringArray knownBefore_;      // 검사하기 전에 알던 플러그인
     bool rescanAgain_ = false;
@@ -1012,13 +1012,12 @@ private:
             toggleFavorite (r.key);
             return;
         }
-        if (onPlus)
-            r.addTrack();
-        else if (r.apply != nullptr)
+        const auto preview = r.preview;
+        const auto run = onPlus ? r.addTrack : r.apply; // 하는 일이 목록을 다시 만들어도 괜찮게 베껴 두고 부른다
+        if (run != nullptr)
         {
-            const auto preview = r.preview;
-            r.apply();
-            if (preview)
+            run();
+            if (preview && ! onPlus)
                 previewSound();
         }
 
@@ -1027,6 +1026,7 @@ private:
     }
 
     Session& session_;
+    SoundPreview preview_ { session_ }; // session_ 다음에 (먼저 만들면 아직 이어지지 않은 참조를 들고 있게 된다)
     juce::TextButton instruments_ { juce::String::fromUTF8 ("악기") }, effects_ { juce::String::fromUTF8 ("이펙트") },
                      presetsTab_ { juce::String::fromUTF8 ("프리셋") }, samplesTab_ { juce::String::fromUTF8 ("샘플") };
     juce::TextEditor search_;

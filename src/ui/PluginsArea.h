@@ -579,6 +579,16 @@ public:
         openView (trackId, pluginId, native ? PluginDetailView::View::native : PluginDetailView::View::params);
     }
 
+    /** 이 트랙의 악기 화면을 연다. 이미 열려 있으면 false (부르는 쪽이 닫는다) */
+    bool openInstrument (te::AudioTrack& t)
+    {
+        auto* inst = session_.instrumentOf (t);
+        if (inst == nullptr || (detail_ != nullptr && detail_->pluginId() == inst->itemID))
+            return false;
+        openDefault (t.itemID, inst->itemID);
+        return true;
+    }
+
     /** 시험용: 타일의 이름 · 편집 단추를 누른 것과 같다 */
     void openDefaultForTest (te::EditItemID trackId, te::EditItemID pluginId) { openDefault (trackId, pluginId); }
 

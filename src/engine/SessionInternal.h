@@ -7,6 +7,16 @@
 namespace pd
 {
 
+/** 이미 있는 이름이면 뒤에 번호를 붙인다 ("피아노" → "피아노 2") */
+inline juce::String uniqueName (const juce::String& base, const juce::StringArray& taken)
+{
+    if (! taken.contains (base))
+        return base;
+    for (int i = 2;; ++i)
+        if (! taken.contains (base + " " + juce::String (i)))
+            return base + " " + juce::String (i);
+}
+
 //==============================================================================
 inline const juce::Identifier busId { "pdBus" };
 

@@ -69,6 +69,9 @@ public:
     TrackHeader (Session&, te::AudioTrack&);
     /** 트랙 메뉴의 '트랙 설정 - 조옮김 · 세기 · 건반 범위' (MainComponent 가 시트를 띄운다) */
     static inline std::function<void (te::AudioTrack&)> onShowTrackParams;
+    /** 고른 트랙의 종류 아이콘을 톡: 그 트랙의 악기 화면을 연다 (열려 있으면 닫는다. MainComponent) */
+    static inline std::function<void (te::AudioTrack&)> onOpenInstrument;
+    juce::Rectangle<int> typeIconBounds() const { return typeIcon_; }
 
     /** 트랙이 지워졌으면 nullptr. (포인터를 들고 있지 않고 ID로 찾는다) */
     te::AudioTrack* track() const;

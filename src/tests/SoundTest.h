@@ -315,6 +315,21 @@ inline void selfTestSounds (Checker& check)
             session.undo();
             check (session.sound (*bass) == "sub", "and that can be undone");
 
+            // 이름을 따로 짓지 않은 트랙은 이름도 소리를 따라가고, 지은 이름은 그대로다
+            const auto nameOf = [&bank] (const char* id) { return bank.find (id)->name; };
+            auto* region = session.createClip (*bass, 0.0, 4.0);
+            check (bass->getName() == nameOf ("sub") && region != nullptr, "a track that was never named takes the new sound's name (" + bass->getName() + ")");
+            region->setName (bass->getName());
+            session.setSound (*bass, "acid");
+            check (bass->getName() == nameOf ("acid") && region->getName() == nameOf ("acid"), "and so does its region");
+            session.undo();
+            check (bass->getName() == nameOf ("sub") && region->getName() == nameOf ("sub"), "undo brings the names back too");
+            session.setTrackName (*bass, "My bass");
+            session.setSound (*bass, "acid");
+            check (bass->getName() == "My bass" && session.sound (*bass) == "acid", "a name given by hand stays");
+            session.setSound (*bass, "sub");
+            session.deleteClip (*region);
+
             juce::StringArray names;
             for (const auto& target : session.automationTargets (*bass))
                 names.add (target.name);

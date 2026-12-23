@@ -254,6 +254,7 @@ public:
             const auto s = row1.getHeight();
             undo_.setVisible (true);
             redo_.setVisible (true);
+            rewind_.setVisible (true);
             place (menu_, row1, true, s);
             place (undo_, row1, true, s);
             place (redo_, row1, true, s);
@@ -270,22 +271,23 @@ public:
         const auto s = r.getHeight();
         const auto narrow = getWidth() < 700;
 
+        // 작은 폰의 가로 화면: '처음으로' 대신 되돌리기를 둔다 (정지를 누르면 어차피 처음으로 간다)
         place (menu_, r, true, s);
-        undo_.setVisible (! narrow);
+        undo_.setVisible (true);
         redo_.setVisible (! narrow);
+        rewind_.setVisible (! narrow);
+        place (undo_, r, true, s);
         if (! narrow)
-        {
-            place (undo_, r, true, s);
             place (redo_, r, true, s);
-        }
         place (settings_, r, false, s);
         const auto leftEdge = r.getX();
 
         // 가운데 묶음
-        const auto buttonsW = 6 * (s + gap);
+        const auto buttonsW = (narrow ? 5 : 6) * (s + gap);
         const auto lcdWidth = juce::jlimit (150, 300, r.getWidth() - buttonsW - 20);
         auto centre = r.withSizeKeepingCentre (juce::jmin (buttonsW + lcdWidth, r.getWidth()), s);
-        place (rewind_, centre, true, s);
+        if (! narrow)
+            place (rewind_, centre, true, s);
         place (stop_, centre, true, s);
         place (play_, centre, true, s);
         place (record_, centre, true, s);
@@ -295,7 +297,7 @@ public:
         lcd_.setBounds (centre);
 
         // 프로젝트 이름: 왼쪽 단추들과 가운데 묶음 사이 (자리가 모자라면 줄임표, 아주 좁으면 숨김)
-        const auto titleRight = rewind_.getX() - gap * 2;
+        const auto titleRight = (narrow ? stop_ : rewind_).getX() - gap * 2;
         title_.setVisible (titleRight - leftEdge >= 72);
         title_.setBounds (leftEdge, r.getY(), juce::jmax (0, titleRight - leftEdge), s);
         updateCaption();

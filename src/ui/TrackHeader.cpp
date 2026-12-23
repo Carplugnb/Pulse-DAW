@@ -469,8 +469,20 @@ void TrackHeader::pointerUp (const PointerEvent& ev)
     if (tr == nullptr || scrolled_)
         return;
 
+    // 이미 고른 트랙의 아이콘을 톡 = 그 악기 화면 (첫 톡은 고르기만 한다)
+    const auto wasSelected = session_.selectedTrack() == tr;
     auto* clip = session_.selectedAnyClip();
     session_.select (tr, clip != nullptr && clip->getTrack() == tr ? clip : nullptr);
+    const auto reach = ev.kind == PointerKind::touch ? 13.0f : 3.0f;
+    if (onOpenInstrument != nullptr && ! typeIcon_.isEmpty() && typeIcon_.toFloat().expanded (reach).contains (ev.pos) && ! name_.getBounds().toFloat().contains (ev.pos))
+    {
+        if (wasSelected || ev.clicks >= 2)
+        {
+            haptics::tick();
+            onOpenInstrument (*tr);
+        }
+        return;
+    }
 
     if (ev.clicks >= 2)
         name_.showEditor();

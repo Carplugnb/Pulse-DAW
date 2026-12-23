@@ -1,6 +1,9 @@
 #include "DeviceScenario.h"
 #include "../engine/Sounds.h"
 #include "../ui/SystemInfo.h"
+#if JUCE_LINUX || JUCE_ANDROID
+ #include <unistd.h>
+#endif
 
 namespace pd
 {
