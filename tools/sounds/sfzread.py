@@ -1,5 +1,5 @@
 """SFZ 를 읽어 '소리 조각(region)' 목록으로 편다 (#include · #define · 물려받기). 표본은 읽지 않는다."""
-import os, re, subprocess
+import fcntl, os, re, subprocess
 
 HEADERS = ("control", "global", "master", "group", "region", "curve", "effect", "midi")
 LEVEL = {"global": 0, "master": 1, "group": 2, "region": 3}
@@ -18,9 +18,11 @@ class Repo:
         return name if name in self.files else self.lower.get(name.lower())
 
     def fetch(self, names):
-        need = [n for n in names if not os.path.exists(os.path.join(self.path, n))]
-        for i in range(0, len(need), 400):
-            subprocess.run(["git", "-c", "gc.auto=0", "checkout", "-q", "HEAD", "--"] + need[i:i + 400], cwd=self.path, check=True)
+        with open(os.path.join(self.path, ".git", "pulse.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # 묶음을 여럿 함께 만들 때 한 저장소를 한 번에 하나씩
+            need = [n for n in names if not os.path.exists(os.path.join(self.path, n))]
+            for i in range(0, len(need), 400):
+                subprocess.run(["git", "-c", "gc.auto=0", "checkout", "-q", "HEAD", "--"] + need[i:i + 400], cwd=self.path, check=True)
 
     def text(self, name):
         found = self.find(name)
