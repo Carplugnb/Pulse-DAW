@@ -160,6 +160,8 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     float getResizingScale() const { return width_ * 1.0f / resized_width_; }
     float getPixelScaling() const { return display_scale_; }
     int getPixelMultiple() const override { return pixel_multiple_; }
+    // PocketDAW: 키워 보기 (pocketdaw/ContentArea.h)
+    void setContentArea(Rectangle<float> area, bool settled);
     void toggleOscillatorZoom(int index);
     void toggleFilter1Zoom();
     void toggleFilter2Zoom();
@@ -172,6 +174,12 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     void applyPixelScalingToChildren();
     Point<int> toPixels(Point<int> local) const;
     Rectangle<int> toPixels(Rectangle<int> local) const;
+
+    // PocketDAW: 전체 화면의 크기 (이 부품의 좌표). 키워 보지 않으면 이 부품의 크기와 같다
+    float contentWidth() const { return content_area_.isEmpty() ? getWidth() : content_area_.getWidth(); }
+    float contentHeight() const { return content_area_.isEmpty() ? getHeight() : content_area_.getHeight(); }
+    void updateView();
+    Rectangle<int> visiblePixels() const;
 
     bool wavetableEditorsInitialized() {
       for (int i = 0; i < vital::kNumOscillators; ++i) {
@@ -223,6 +231,12 @@ class FullInterface : public SynthSection, public AuthenticationSection::Listene
     float last_render_scale_;
     float display_scale_;
     int pixel_multiple_;
+    Rectangle<float> content_area_;
+    bool content_settled_ = true;
+    int laid_width_ = 0;
+    int laid_height_ = 0;
+    float view_scale_ = 1.0f;
+    Point<float> view_offset_;
     bool setting_all_values_;
     bool unsupported_;
     bool animate_;

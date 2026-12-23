@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginControls.h"
+#include "ScreenTools.h"
 #include "FourOscScreen.h"
 
 namespace pd
@@ -100,6 +101,12 @@ public:
             refreshSidechain();
         }
 
+        if (auto* holder = nativeHolder())
+        {
+            tools_ = std::make_unique<ScreenTools> (*holder);
+            addAndMakeVisible (*tools_);
+        }
+
         addAndMakeVisible (maximize_);
         maximize_.setTooltip (juce::String::fromUTF8 ("크게 보기"));
         maximize_.onClick = [this] { if (onToggleMaximize) onToggleMaximize(); };
@@ -109,6 +116,7 @@ public:
 
     ~PluginDetailView() override
     {
+        tools_.reset();
         body_.reset(); // 자체 화면을 플러그인보다 먼저 지운다
         session_.unwatchPluginGestures (*plugin_);
     }
@@ -148,6 +156,8 @@ public:
     GenericParameterView* parameterView() { return view_ == View::params ? static_cast<GenericParameterView*> (body_.get()) : nullptr; }
     juce::Button& programButton() { return program_; }
     juce::Button& maximizeButton() { return maximize_; }
+    /** 자체 화면 옆의 도구 줄 (조작 · 옮기기 · 크게 · 작게). 키워 볼 수 없는 화면이면 nullptr. */
+    ScreenTools* screenTools() { return tools_ != nullptr && tools_->isVisible() ? tools_.get() : nullptr; }
     juce::Button& backButton() { return back_; }
 
     void setMaximized (bool m)
@@ -190,7 +200,7 @@ public:
         header.removeFromRight (6);
         if (mode_ != nullptr)
         {
-            mode_->setBounds (header.removeFromRight ((getWidth() < 620 ? 62 : 80) * views_.size()).reduced (0, 2));
+            mode_->setBounds (header.removeFromRight ((getWidth() < 760 ? 62 : 80) * views_.size()).reduced (0, 2));
             header.removeFromRight (8);
         }
         if (sidechain_.isVisible())
@@ -221,6 +231,8 @@ public:
             audition_->setForcedFold (getHeight() < 400);
             audition_->setBounds (r.removeFromBottom (audition_->preferredHeight()));
         }
+        if (screenTools() != nullptr)
+            tools_->setBounds (r.removeFromRight (ScreenTools::width));
         body_->setBounds (r);
     }
 
@@ -287,8 +299,23 @@ private:
             program_.setButtonText (text);
     }
 
+    void refreshTools()
+    {
+        auto* holder = nativeHolder();
+        if (holder == nullptr)
+            return;
+        holder->refresh();
+        if (holder->canZoom() != tools_->isVisible())
+        {
+            tools_->setVisible (holder->canZoom());
+            resized();
+        }
+        tools_->refresh();
+    }
+
     void timerCallback() override
     {
+        refreshTools();
         // 열 때는 플러그인이 아직 뜨는 중이라 '화면' 칸이 없었다: 생기면 다시 만든다 (원하면 바로 그 화면으로)
         if (! canShowNative_ && onSwitchView != nullptr && hasNativeEditor (*plugin_))
         {
@@ -324,6 +351,7 @@ private:
                prev_ { "Previous preset", icons::Kind::left }, next_ { "Next preset", icons::Kind::right },
                maximize_ { "Maximize", icons::Kind::expand };
     juce::TextButton program_, sidechain_;
+    std::unique_ptr<ScreenTools> tools_;
 };
 
 } // namespace pd

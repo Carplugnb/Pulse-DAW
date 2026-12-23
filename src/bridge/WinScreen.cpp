@@ -167,6 +167,8 @@ struct View::Impl
         clearException (env);
     }
 
+    std::array<float, 3> currentView() const; // 배율, 가운데 x · y
+
     /** 화면 픽셀: [너비, 높이, 픽셀…] (GL 이라 아래에서 위로). 못 읽으면 비어 있다. */
     std::vector<jint> readPixels (int timeoutMs)
     {
@@ -232,6 +234,8 @@ bool View::attach()
     if (auto* previous = owner.exchange (this); previous != nullptr && previous != this)
         previous->impl_->host.setView (nullptr);
     impl_->host.setView (impl_->view.get());
+    setView (1.0f, { 0.5f, 0.5f }); // 앞의 플러그인에서 키운 채로 넘어오지 않게
+    setMoveTool (false);
     impl_->setActive (isShowing());
     if (impl_->contentW > 0)
         setContentSize (impl_->contentW, impl_->contentH);
@@ -244,6 +248,59 @@ void View::setContentSize (int w, int h)
     impl_->contentW = w;
     impl_->contentH = h;
     impl_->callStatic ("setContentRegion", "(Landroid/view/View;II)V", w, h, true);
+}
+
+void View::setView (float z, juce::Point<float> centre)
+{
+    auto* env = juce::getEnv();
+    auto cls = env != nullptr ? screenClass (env) : nullptr;
+    if (cls == nullptr || impl_->view.get() == nullptr)
+        return;
+    if (auto m = env->GetStaticMethodID (cls, "setView", "(Landroid/view/View;FFF)V"))
+        env->CallStaticVoidMethod (cls, m, impl_->view.get(), (jfloat) z, (jfloat) centre.x, (jfloat) centre.y);
+    clearException (env);
+}
+
+std::array<float, 3> View::Impl::currentView() const
+{
+    std::array<float, 3> r { 1.0f, 0.5f, 0.5f };
+    auto* env = juce::getEnv();
+    auto cls = env != nullptr ? screenClass (env) : nullptr;
+    if (cls == nullptr || view.get() == nullptr)
+        return r;
+    auto m = env->GetStaticMethodID (cls, "view", "(Landroid/view/View;)[F");
+    auto arr = m != nullptr ? (jfloatArray) env->CallStaticObjectMethod (cls, m, view.get()) : nullptr;
+    if (clearException (env) || arr == nullptr)
+        return r;
+    env->GetFloatArrayRegion (arr, 0, 3, r.data());
+    env->DeleteLocalRef (arr);
+    return r;
+}
+
+float View::zoom() const { return impl_->currentView()[0]; }
+
+juce::Point<float> View::centre() const
+{
+    const auto v = impl_->currentView();
+    return { v[1], v[2] };
+}
+
+void View::setMoveTool (bool on) { impl_->callStatic ("setMoveTool", "(Landroid/view/View;Z)V", on ? 1 : 0, 0, false); }
+
+std::vector<int> View::touchForTest (juce::Point<float> at, float spread)
+{
+    auto* env = juce::getEnv();
+    auto cls = env != nullptr ? screenClass (env) : nullptr;
+    if (cls == nullptr || impl_->view.get() == nullptr)
+        return {};
+    auto m = env->GetStaticMethodID (cls, "touchForTest", "(Landroid/view/View;FFF)[I");
+    auto arr = m != nullptr ? (jintArray) env->CallStaticObjectMethod (cls, m, impl_->view.get(), (jfloat) at.x, (jfloat) at.y, (jfloat) spread) : nullptr;
+    if (clearException (env) || arr == nullptr)
+        return {};
+    std::vector<int> r ((size_t) env->GetArrayLength (arr));
+    env->GetIntArrayRegion (arr, 0, (jsize) r.size(), r.data());
+    env->DeleteLocalRef (arr);
+    return r;
 }
 
 juce::Image View::capture (int timeoutMs)
@@ -319,6 +376,11 @@ View::~View() = default;
 bool View::attach() { return false; }
 bool View::attached() const { return false; }
 void View::setContentSize (int, int) {}
+void View::setView (float, juce::Point<float>) {}
+float View::zoom() const { return 1.0f; }
+juce::Point<float> View::centre() const { return { 0.5f, 0.5f }; }
+void View::setMoveTool (bool) {}
+std::vector<int> View::touchForTest (juce::Point<float>, float) { return {}; }
 juce::Image View::capture (int) { return {}; }
 juce::String View::describe() { return {}; }
 bool View::looksBlank() { return false; }

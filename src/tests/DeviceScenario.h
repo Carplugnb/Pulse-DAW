@@ -45,6 +45,7 @@ private:
     void build();
     void buildWine();  // 2: Wine + Box64 런타임 설치 · 접두 · 검사 · 플러그인 띄우기 · 소리 · 화면 멈춤
     void buildSong();  // 3: 곡 하나를 처음부터 끝까지 (DeviceScenarioSong.cpp)
+    void handleSteps(); // 1 가운데 길이 손잡이 부분 (DeviceScenarioMore.cpp)
     /** 기다리는 동안 화면 스레드가 얼마나 멈췄는지 · 메모리 · 자식 프로세스를 재서 남긴다 */
     void watchHealth (const juce::String& phase);
     int number_ = 1;
@@ -117,6 +118,10 @@ private:
     int tracksBefore_ = 0;
     bool covered_ = false;
     te::EditItemID songClip_, joinTrack_;
+    te::EditItemID handleClip_; // 길이 손잡이를 볼 리전
+    int handleRow_ = 0;
+    double handleLength_ = 0.0;
+    juce::Point<float> handleAt_;
     std::unique_ptr<juce::ChildProcess> linkOpener_; // Wine 안에서 인터넷 주소를 여는 프로그램
     juce::StringArray links_;
     juce::String menuText_;

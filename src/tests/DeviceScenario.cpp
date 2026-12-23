@@ -864,6 +864,8 @@ void DeviceScenario::build()
                 tapOn (header->muteButton()); // 되돌린다
     });
 
+    handleSteps();
+
     // 4. 두 손가락 벌려 확대
     then (500, [this]
     {

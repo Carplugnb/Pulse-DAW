@@ -67,15 +67,17 @@ bool OpenGlComponent::setViewPort(Component* component, Rectangle<int> bounds, O
   Rectangle<int> global_bounds = getGlobalBounds(component, bounds);
   Rectangle<int> visible_bounds = getGlobalVisibleBounds(component, bounds);
 
-  glViewport(gl_scale * global_bounds.getX(),
-             std::ceil(scale * render_scale * top_level_bounds.getHeight()) - gl_scale * global_bounds.getBottom(),
+  // PocketDAW: 키워 볼 때는 전체 화면의 일부만 그리는 면에 들어온다
+  gl_scale *= open_gl.view_scale;
+  float surface_height = std::ceil(scale * render_scale * top_level_bounds.getHeight()) + open_gl.view_y;
+
+  glViewport(gl_scale * global_bounds.getX() - open_gl.view_x, surface_height - gl_scale * global_bounds.getBottom(),
              gl_scale * global_bounds.getWidth(), gl_scale * global_bounds.getHeight());
 
   if (visible_bounds.getWidth() <= 0 || visible_bounds.getHeight() <= 0)
     return false;
 
-  glScissor(gl_scale * visible_bounds.getX(),
-            std::ceil(scale * render_scale * top_level_bounds.getHeight()) - gl_scale * visible_bounds.getBottom(),
+  glScissor(gl_scale * visible_bounds.getX() - open_gl.view_x, surface_height - gl_scale * visible_bounds.getBottom(),
             gl_scale * visible_bounds.getWidth(), gl_scale * visible_bounds.getHeight());
 
   return true;
@@ -104,14 +106,14 @@ void OpenGlComponent::setScissorBounds(Component* component, Rectangle<int> boun
   if (scale == 1.0f)
     render_scale *= open_gl.context.getRenderingScale();
 
-  float gl_scale = render_scale * resize_scale;
+  float gl_scale = render_scale * resize_scale * open_gl.view_scale;
 
   Rectangle<int> top_level_bounds = top_level->getBounds();
   Rectangle<int> visible_bounds = getGlobalVisibleBounds(component, bounds);
 
   if (visible_bounds.getHeight() > 0 && visible_bounds.getWidth() > 0) {
-    glScissor(gl_scale * visible_bounds.getX(),
-              std::ceil(scale * render_scale * top_level_bounds.getHeight()) - gl_scale * visible_bounds.getBottom(),
+    float surface_height = std::ceil(scale * render_scale * top_level_bounds.getHeight()) + open_gl.view_y;
+    glScissor(gl_scale * visible_bounds.getX() - open_gl.view_x, surface_height - gl_scale * visible_bounds.getBottom(),
               gl_scale * visible_bounds.getWidth(), gl_scale * visible_bounds.getHeight());
   }
 }

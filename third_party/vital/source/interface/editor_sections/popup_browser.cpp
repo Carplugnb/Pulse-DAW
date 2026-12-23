@@ -977,6 +977,9 @@ void SinglePopupSelector::setPosition(Point<int> position, Rectangle<int> bounds
     x -= width;
   if (y + height > bounds.getBottom())
     y = bounds.getBottom() - height;
+  // PocketDAW: 키워 볼 때도 보이는 곳의 왼쪽 위로 벗어나지 않게
+  x = std::max(x, bounds.getX());
+  y = std::max(y, bounds.getY());
   setBounds(x, y, width, height);
 }
 
@@ -1041,6 +1044,9 @@ void DualPopupSelector::setPosition(Point<int> position, int width, Rectangle<in
     x -= width;
   if (y + height > bounds.getBottom())
     y = bounds.getBottom() - height;
+  // PocketDAW: 키워 볼 때도 보이는 곳의 왼쪽 위로 벗어나지 않게
+  x = std::max(x, bounds.getX());
+  y = std::max(y, bounds.getY());
   setBounds(x, y, width, height);
 }
 

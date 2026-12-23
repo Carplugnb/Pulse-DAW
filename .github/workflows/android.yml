@@ -24,9 +24,9 @@ on:
         type: string
         default: ''
       testtype:
-        description: 'robo = 자동 탐색, gameloop = 앱 안 조작성 시나리오 (src/tests/DeviceScenario)'
+        description: 'robo = 자동 탐색, gameloop = 앱 안 조작성 시나리오 (src/tests/DeviceScenario), return = 브라우저에서 앱으로 돌아오기 (tests/android-return)'
         type: choice
-        options: [robo, gameloop]
+        options: [robo, gameloop, return]
         default: robo
       scenario:
         description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지'
@@ -251,6 +251,15 @@ jobs:
           d=/sdcard/Android/data/com.pocketdaw.app/files
           echo "files=$d/pd-wine-runtime.zip=wine-files/pd-wine-runtime.zip,$d/pd-testsynth.zip=wine-files/pd-testsynth.zip,$d/extra-plugin.zip=wine-files/extra-plugin.zip,$d/extra-plugin.txt=wine-files/extra-plugin.txt" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.ok == '1' && inputs.testtype == 'return'
+        with:
+          path: PocketDAW
+
+      - name: 돌아오기 시험 앱 (브라우저 → 앱)
+        if: steps.key.outputs.ok == '1' && inputs.testtype == 'return'
+        run: PocketDAW/tools/build_return_test.sh return-test.apk
+
       - uses: google-github-actions/auth@v2
         if: steps.key.outputs.ok == '1'
         with:
@@ -296,6 +305,10 @@ jobs:
             gcloud firebase test android run --type game-loop --app "$apk" "${args[@]}" --scenario-numbers "$scenario" \
               --timeout "$timeout" --results-dir "$dir" --performance-metrics --record-video "${extra[@]}" \
               --directories-to-pull /sdcard/Android/data/com.pocketdaw.app/files/scenario 2>&1 | tee ftl.log
+          elif [ "${{ inputs.testtype }}" = "return" ]; then
+            gcloud firebase test android run --type instrumentation --app "$apk" --test return-test.apk "${args[@]}" \
+              --timeout 5m --results-dir "$dir" --record-video \
+              --directories-to-pull /sdcard/Android/data/com.pocketdaw.returntest/files/return 2>&1 | tee ftl.log
           else
             gcloud firebase test android run --type robo --app "$apk" "${args[@]}" \
               --timeout 5m --results-dir "$dir" --performance-metrics --record-video 2>&1 | tee ftl.log
@@ -321,7 +334,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           find ftl-results -name 'logcat*' | while read -r f; do
             echo "== $f =="
-            grep -E "PulseScenario|PulsePerf|FATAL EXCEPTION|Fatal signal|Abort message|ANR in com.pocketdaw|JUCE Assertion|ERROR: Audio" "$f" | cut -c1-600 | head -400 || true
+            grep -E "PulseScenario|PulseReturn|PulsePerf|FATAL EXCEPTION|Fatal signal|Abort message|ANR in com.pocketdaw|JUCE Assertion|ERROR: Audio" "$f" | cut -c1-600 | head -400 || true
           done
           find ftl-results -name '*.json' -path '*perf*' -o -name '*metrics*' | head -20
 

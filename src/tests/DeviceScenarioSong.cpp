@@ -20,6 +20,9 @@ namespace
         return n;
     }
 
+    /** 화면에 보이는 크기 (짧은 쪽) */
+    int knobSize (juce::Slider& k) { return juce::jmin (k.getScreenBounds().getWidth(), k.getScreenBounds().getHeight()); }
+
     double songEndBeat (Session& s)
     {
         double end = 0.0;
@@ -250,8 +253,29 @@ void DeviceScenario::buildSong()
         snap ("s3-band");
     });
 
-    // 4b. 내장 악기 자체 화면 (OB-Xf · Dexed · Pulse Drums): 화면이 뜨고, 손가락으로 노브를 끌면 값이 바뀌는지
-    const auto ownScreen = [this] (int trackIndex, const juce::String& name)
+    // 4b. 내장 악기 자체 화면 (OB-Xf · Dexed): 화면이 뜨고, 키워 보면 손가락으로 노브를 끌 수 있는지
+    const auto reachable = [] (EmbeddedEditorHolder& holder, int least) -> juce::Slider*
+    {
+        const auto area = holder.getScreenBounds();
+        juce::Slider* found = nullptr;
+        std::function<void (juce::Component&)> find = [&] (juce::Component& c)
+        {
+            for (auto* child : c.getChildren())
+            {
+                if (found != nullptr)
+                    return;
+                if (! child->isShowing())
+                    continue;
+                if (auto* sl = dynamic_cast<juce::Slider*> (child); sl != nullptr && sl->isEnabled() && knobSize (*sl) >= least && area.contains (sl->getScreenBounds().getCentre()))
+                    found = sl;
+                else
+                    find (*child);
+            }
+        };
+        find (holder.editor());
+        return found;
+    };
+    const auto ownScreen = [this, reachable] (int trackIndex, const juce::String& name)
     {
         then (400, [this, trackIndex]
         {
@@ -268,7 +292,7 @@ void DeviceScenario::buildSong()
             else
                 check (false, name + " shows a tile in the plug-ins panel");
         });
-        then (3000, [this, name]
+        then (3000, [this, name, reachable]
         {
             auto* d = main_.pluginsArea().detail();
             auto* holder = d != nullptr ? d->nativeHolder() : nullptr;
@@ -277,24 +301,22 @@ void DeviceScenario::buildSong()
             vitKnob_ = nullptr;
             if (holder == nullptr)
                 return;
-            std::function<void (juce::Component&)> find = [&] (juce::Component& c)
-            {
-                for (auto* child : c.getChildren())
-                {
-                    if (vitKnob_ != nullptr)
-                        return;
-                    if (! child->isShowing())
-                        continue;
-                    if (auto* sl = dynamic_cast<juce::Slider*> (child); sl != nullptr && sl->isEnabled()
-                                                                         && juce::jmin (sl->getScreenBounds().getWidth(), sl->getScreenBounds().getHeight()) >= 16
-                                                                         && holder->getScreenBounds().contains (sl->getScreenBounds().getCentre()))
-                        vitKnob_ = sl;
-                    else
-                        find (*child);
-                }
-            };
-            find (holder->editor());
-            check (vitKnob_ != nullptr, name + " shows a knob or slider a finger can reach");
+            auto* k = reachable (*holder, 1);
+            log (name + " fits at x" + juce::String (holder->scale(), 2) + ", a knob is " + juce::String (k != nullptr ? knobSize (*k) * mmPerPixel() : 0.0, 1) + " mm");
+            check (d->screenTools() != nullptr, name + " has the tools beside it");
+            if (d->screenTools() != nullptr)
+                tapOn (d->screenTools()->closerButton());
+        });
+        then (700, [this, name, reachable]
+        {
+            auto* d = main_.pluginsArea().detail();
+            auto* holder = d != nullptr ? d->nativeHolder() : nullptr;
+            if (holder == nullptr)
+                return;
+            snap ("s3-" + name.toLowerCase().removeCharacters (" -") + "-zoomed");
+            vitKnob_ = reachable (*holder, 24);
+            check (holder->view().zoom >= 1.55f && vitKnob_ != nullptr,
+                   name + " enlarged (x" + juce::String (holder->view().zoom, 2) + ") shows a knob a finger can reach (" + juce::String (vitKnob_ != nullptr ? knobSize (*vitKnob_) * mmPerPixel() : 0.0, 1) + " mm)");
             if (vitKnob_ == nullptr)
                 return;
             vitKnobValue_ = vitKnob_->getValue();

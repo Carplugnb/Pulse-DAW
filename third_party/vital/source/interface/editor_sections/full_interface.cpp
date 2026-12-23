@@ -375,8 +375,8 @@ void FullInterface::repaintOpenGlBackground(OpenGlComponent* component) {
 }
 
 void FullInterface::redoBackground() {
-  int width = std::ceil(display_scale_ * getWidth());
-  int height = std::ceil(display_scale_ * getHeight());
+  int width = std::ceil(display_scale_ * contentWidth());
+  int height = std::ceil(display_scale_ * contentHeight());
   if (width < vital::kMinWindowWidth || height < vital::kMinWindowHeight)
     return;
 
@@ -403,7 +403,11 @@ void FullInterface::checkShouldReposition(bool resize) {
 
 void FullInterface::applyPixelScalingToChildren() {
   const bool scaled = display_scale_ > 0.0f && std::abs(display_scale_ - 1.0f) > 1.0e-4f;
-  const AffineTransform transform = scaled ? AffineTransform::scale(1.0f / display_scale_) : AffineTransform();
+  AffineTransform transform = scaled ? AffineTransform::scale(1.0f / display_scale_) : AffineTransform();
+  if (!content_area_.isEmpty()) {
+    transform = AffineTransform::scale(view_scale_ / display_scale_)
+                    .translated(-view_offset_.x / display_scale_, -view_offset_.y / display_scale_);
+  }
   for (Component* child : getChildren()) {
     if (child->getTransform() != transform)
       child->setTransform(transform);
@@ -411,11 +415,39 @@ void FullInterface::applyPixelScalingToChildren() {
 }
 
 Point<int> FullInterface::toPixels(Point<int> local) const {
-  return (local.toFloat() * display_scale_).roundToInt();
+  return ((local.toFloat() * display_scale_ + view_offset_) / view_scale_).roundToInt();
 }
 
 Rectangle<int> FullInterface::toPixels(Rectangle<int> local) const {
-  return (local.toFloat() * display_scale_).getSmallestIntegerContainer();
+  return ((local.toFloat() * display_scale_ + view_offset_) / view_scale_).getSmallestIntegerContainer();
+}
+
+Rectangle<int> FullInterface::visiblePixels() const {
+  return toPixels(getLocalBounds()).getIntersection(Rectangle<int>(0, 0, laid_width_, laid_height_));
+}
+
+void FullInterface::updateView() {
+  view_scale_ = 1.0f;
+  view_offset_ = {};
+  if (!content_area_.isEmpty() && laid_width_ > 0) {
+    float scale = content_area_.getWidth() * display_scale_ / laid_width_;
+    // 크기를 화소로 올림한 만큼의 차이는 늘이지 않는다 (글자가 흐려진다)
+    if (std::abs(scale - 1.0f) * laid_width_ > 1.5f)
+      view_scale_ = scale;
+    view_offset_ = Point<float>(std::round(-content_area_.getX() * display_scale_),
+                                std::round(-content_area_.getY() * display_scale_));
+  }
+  applyPixelScalingToChildren();
+}
+
+void FullInterface::setContentArea(Rectangle<float> area, bool settled) {
+  ScopedLock lock(open_gl_critical_section_);
+  content_area_ = area;
+  content_settled_ = settled;
+  if (settled)
+    resized();
+  else
+    updateView();
 }
 
 void FullInterface::resized() {
@@ -435,13 +467,23 @@ void FullInterface::resized() {
 
   int left = 0;
   int top = 0;
-  int width = std::ceil(getWidth() * display_scale_);
-  int height = std::ceil(getHeight() * display_scale_);
+  int width = std::ceil(contentWidth() * display_scale_);
+  int height = std::ceil(contentHeight() * display_scale_);
   Rectangle<int> bounds(0, 0, width, height);
 
-  float width_ratio = getWidth() / (1.0f * vital::kDefaultWindowWidth);
+  // PocketDAW: 키워 보는 동안 칸의 크기만 바뀌었거나 아직 손을 떼지 않았으면 다시 놓지 않는다
+  if (!content_area_.isEmpty() && laid_width_ > 0 &&
+      (!content_settled_ || (width == laid_width_ && height == laid_height_))) {
+    updateView();
+    return;
+  }
+  laid_width_ = width;
+  laid_height_ = height;
+  updateView();
+
+  float width_ratio = contentWidth() / (1.0f * vital::kDefaultWindowWidth);
   float ratio = width_ratio * display_scale_;
-  float height_ratio = getHeight() / (1.0f * vital::kDefaultWindowHeight);
+  float height_ratio = contentHeight() / (1.0f * vital::kDefaultWindowHeight);
   if (width_ratio > height_ratio + 1.0f / vital::kDefaultWindowHeight) {
     ratio = height_ratio;
     width = height_ratio * vital::kDefaultWindowWidth * display_scale_;
@@ -653,6 +695,18 @@ void FullInterface::renderOpenGL() {
 
   ScopedLock lock(open_gl_critical_section_);
   open_gl_.display_scale = display_scale_;
+  open_gl_.view_scale = view_scale_;
+  open_gl_.view_x = view_offset_.x;
+  open_gl_.view_y = view_offset_.y;
+  if (!content_area_.isEmpty()) {
+    // PocketDAW: 전체 화면이 덮지 않는 곳은 까맣게, 바탕 그림은 전체 화면의 자리에
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    float content_height = view_scale_ * laid_height_;
+    glViewport(-view_offset_.x, std::ceil(display_scale_ * getHeight()) + view_offset_.y - content_height,
+               view_scale_ * laid_width_, content_height);
+  }
   background_.render(open_gl_);
   modulation_manager_->renderMeters(open_gl_, animate_);
   renderOpenGlComponents(open_gl_, animate_);
@@ -935,8 +989,7 @@ void FullInterface::popupSelector(Component* source, Point<int> position, const 
   popup_selector_->setCallback(callback);
   popup_selector_->setCancelCallback(cancel);
   popup_selector_->showSelections(options);
-  Rectangle<int> bounds(0, 0, std::ceil(display_scale_ * getWidth()), std::ceil(display_scale_ * getHeight()));
-  popup_selector_->setPosition(toPixels(getLocalPoint(source, position)), bounds);
+  popup_selector_->setPosition(toPixels(getLocalPoint(source, position)), visiblePixels());
   popup_selector_->setVisible(true);
 }
 
@@ -944,8 +997,7 @@ void FullInterface::dualPopupSelector(Component* source, Point<int> position, in
                                       const PopupItems& options, std::function<void(int)> callback) {
   dual_popup_selector_->setCallback(callback);
   dual_popup_selector_->showSelections(options);
-  Rectangle<int> bounds(0, 0, std::ceil(display_scale_ * getWidth()), std::ceil(display_scale_ * getHeight()));
-  dual_popup_selector_->setPosition(toPixels(getLocalPoint(source, position)), width, bounds);
+  dual_popup_selector_->setPosition(toPixels(getLocalPoint(source, position)), width, visiblePixels());
   dual_popup_selector_->setVisible(true);
 }
 

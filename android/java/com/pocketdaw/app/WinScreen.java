@@ -150,6 +150,75 @@ public final class WinScreen
             ((XServerView) v).getRenderer().setContentRegion (w, h);
     }
 
+    /** 키워 보기: 배율(1 = 칸에 맞춤)과 보기 칸의 가운데에 오는 자리 (창 전체를 1 로). */
+    public static void setView (View v, float zoom, float x, float y)
+    {
+        if (v instanceof XServerView)
+            ((XServerView) v).getRenderer().setView (zoom, x, y);
+    }
+
+    public static float[] view (View v)
+    {
+        return v instanceof XServerView ? ((XServerView) v).getRenderer().getView() : new float[] { 1, 0.5f, 0.5f };
+    }
+
+    /** 옮기기 도구: 손가락이 플러그인을 만지지 않고 화면만 움직인다. */
+    public static void setMoveTool (View v, boolean on)
+    {
+        if (v instanceof TouchView)
+            ((TouchView) v).setMoveTool (on);
+    }
+
+    /** 시험용: 손가락처럼 보기 칸의 (fx, fy) 자리를 톡 하거나 (spread = 1), 두 손가락을 그만큼 벌린다.
+        [포인터 x, y, 보기 칸 너비, 높이, 창 너비, 높이, 배율 × 1000] */
+    public static int[] touchForTest (View v, float fx, float fy, float spread)
+    {
+        if (! (v instanceof XServerView))
+            return null;
+        final float x = v.getWidth() * fx, y = v.getHeight() * fy, half = 60 * v.getResources().getDisplayMetrics().density;
+        final long t = android.os.SystemClock.uptimeMillis();
+        if (spread == 1.0f)
+        {
+            sendForTest (v, t, 0, MotionEvent.ACTION_DOWN, x, y, 1, 0);
+            sendForTest (v, t, 60, MotionEvent.ACTION_UP, x, y, 1, 0);
+        }
+        else
+        {
+            final int second = MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+            sendForTest (v, t, 0, MotionEvent.ACTION_DOWN, x - half, y, 1, 0);
+            sendForTest (v, t, 10, second, x, y, 2, half);
+            for (int i = 1; i <= 20; ++i)
+                sendForTest (v, t, 10 + i * 10, MotionEvent.ACTION_MOVE, x, y, 2, half * (1 + (spread - 1) * i / 20.0f));
+            sendForTest (v, t, 220, MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), x, y, 2, half * spread);
+            sendForTest (v, t, 230, MotionEvent.ACTION_UP, x - half * spread, y, 1, 0);
+        }
+        final XServer server;
+        synchronized (WinScreen.class) { server = xServer; }
+        final GLRenderer r = ((XServerView) v).getRenderer();
+        return new int[] { server != null ? server.pointer.getX() : -1, server != null ? server.pointer.getY() : -1, v.getWidth(), v.getHeight(),
+                           r.getContentWidth(), r.getContentHeight(), Math.round (r.getZoom() * 1000) };
+    }
+
+    /** 손가락 하나면 (x, y), 둘이면 그 양옆 half 만큼. */
+    private static void sendForTest (View v, long start, long after, int action, float x, float y, int fingers, float half)
+    {
+        final MotionEvent.PointerProperties[] ids = new MotionEvent.PointerProperties[fingers];
+        final MotionEvent.PointerCoords[] at = new MotionEvent.PointerCoords[fingers];
+        for (int i = 0; i < fingers; ++i)
+        {
+            ids[i] = new MotionEvent.PointerProperties();
+            ids[i].id = i;
+            ids[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            at[i] = new MotionEvent.PointerCoords();
+            at[i].x = fingers == 1 ? x : x + (i == 0 ? -half : half);
+            at[i].y = y;
+            at[i].pressure = at[i].size = 1;
+        }
+        final MotionEvent e = MotionEvent.obtain (start, start + after, action, fingers, ids, at, 0, 0, 1, 1, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
+        v.dispatchTouchEvent (e);
+        e.recycle();
+    }
+
     /** 플러그인 화면을 보는 동안만 그린다 (그리지 않을 때는 GL 스레드가 쉰다). */
     public static void setActive (View v, boolean active)
     {
@@ -263,13 +332,21 @@ public final class WinScreen
         }
     }
 
-    /** 손가락 → X 마우스: 누름 = 왼쪽 누름, 끌기 = 누른 채 움직이기, 0.5 초 누르고 있기 = 오른쪽 누름, 두 손가락 위아래 = 휠. */
+    /** 손가락 → X 마우스: 누름 = 왼쪽 누름, 끌기 = 누른 채 움직이기, 0.5 초 누르고 있기 = 오른쪽 누름.
+        두 손가락: 벌리고 오므리기 = 키우고 줄이기, 키운 동안 끌기 = 화면 옮기기, 키우지 않았으면 위아래 = 휠. */
     private static final class TouchView extends XServerView
     {
         private final XServer server;
         private final Handler handler = new Handler (Looper.getMainLooper());
         private boolean leftDown = false, rightDone = false, scrolling = false, moved = false;
         private float downX, downY, lastScrollY;
+        // 두 손가락: 처음 거리 · 처음 배율 · 가운데
+        private float startSpread, startZoom, startMidX, startMidY, lastMidX, lastMidY;
+        private boolean pinching = false, panning = false;
+        // 옮기기 도구
+        volatile boolean moveTool = false;
+        private float lastSpread = 0, lastTapX, lastTapY;
+        private long lastTapAt = 0;
         private final Runnable longPress = new Runnable()
         {
             @Override public void run()
@@ -291,14 +368,93 @@ public final class WinScreen
 
         private int[] toX (float vx, float vy)
         {
-            GLRenderer r = getRenderer();
-            ViewTransformation t = r.viewTransformation;
-            int cw = r.getContentWidth(), ch = r.getContentHeight();
-            float fx = t.viewWidth > 0 ? (vx - t.viewOffsetX) / t.viewWidth : 0;
-            float fy = t.viewHeight > 0 ? (vy - t.viewOffsetY) / t.viewHeight : 0;
-            int x = Math.round (Math.max (0, Math.min (1, fx)) * (cw - 1));
-            int y = Math.round (Math.max (0, Math.min (1, fy)) * (ch - 1));
-            return new int[] { x, y };
+            final float[] p = getRenderer().toScreen (vx, vy);
+            return new int[] { Math.round (p[0]), Math.round (p[1]) };
+        }
+
+        private static float spread (MotionEvent e) { return (float) Math.hypot (e.getX (0) - e.getX (1), e.getY (0) - e.getY (1)); }
+        private static float midX (MotionEvent e) { return (e.getX (0) + e.getX (1)) * 0.5f; }
+        private static float midY (MotionEvent e) { return (e.getY (0) + e.getY (1)) * 0.5f; }
+
+        /** 두 손가락이 움직였다. 키우기나 옮기기였으면 true (아니면 휠). */
+        private boolean zoomOrPan (MotionEvent e)
+        {
+            final GLRenderer r = getRenderer();
+            final float dp = getResources().getDisplayMetrics().density, d = spread (e), x = midX (e), y = midY (e);
+            if (! pinching && Math.abs (d - startSpread) > 18 * dp)
+            {
+                pinching = true;
+                startSpread = d; // 알아챈 자리부터: 갑자기 튀지 않게
+                startZoom = r.getZoom();
+            }
+            if (! pinching && ! panning && r.getZoom() > 1.01f && Math.hypot (x - startMidX, y - startMidY) > 8 * dp)
+                panning = true;
+            if (pinching)
+                r.zoomAt (startZoom * d / Math.max (1, startSpread), x, y);
+            if (pinching || panning)
+                r.panBy (x - lastMidX, y - lastMidY);
+            lastMidX = x;
+            lastMidY = y;
+            return pinching || panning;
+        }
+
+        void setMoveTool (boolean on)
+        {
+            moveTool = on;
+            // 노브를 잡은 채 도구를 바꾸면 놓는다
+            handler.removeCallbacks (longPress);
+            if (leftDown)
+                server.injectPointerButtonRelease (Pointer.Button.BUTTON_LEFT);
+            leftDown = false;
+            lastSpread = 0;
+        }
+
+        /** 옮기기 도구: 하나면 화면을 끌고, 둘이면 벌려서 키운다. 두 번 톡 하면 그 자리를 키우거나 한눈에 보기로 돌아간다. */
+        private boolean moveScreen (MotionEvent e)
+        {
+            final GLRenderer r = getRenderer();
+            final float dp = getResources().getDisplayMetrics().density;
+            final boolean two = e.getPointerCount() >= 2;
+            float x = two ? midX (e) : e.getX(), y = two ? midY (e) : e.getY();
+            switch (e.getActionMasked())
+            {
+                case MotionEvent.ACTION_DOWN:
+                    downX = x;
+                    downY = y;
+                    moved = false;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (two && lastSpread > 0)
+                        r.zoomAt (r.getZoom() * spread (e) / lastSpread, x, y);
+                    moved |= two || Math.hypot (x - downX, y - downY) > 12 * dp;
+                    if (moved)
+                        r.panBy (x - lastMidX, y - lastMidY);
+                    break;
+                case MotionEvent.ACTION_UP:
+                {
+                    final boolean again = e.getEventTime() - lastTapAt < 350 && Math.hypot (x - lastTapX, y - lastTapY) < 40 * dp;
+                    if (! moved && again)
+                        r.zoomAt (r.getZoom() > 1.05f ? 1.0f : 2.2f, x, y);
+                    lastTapAt = moved || again ? 0 : e.getEventTime();
+                    lastTapX = x;
+                    lastTapY = y;
+                    break;
+                }
+                default: break;
+            }
+            // 손가락 하나를 떼면 남은 손가락에서부터 다시 잰다 (화면이 튀지 않게)
+            if (two && e.getActionMasked() == MotionEvent.ACTION_POINTER_UP)
+            {
+                final int left = e.getActionIndex() == 0 ? 1 : 0;
+                x = e.getX (left);
+                y = e.getY (left);
+                lastSpread = 0;
+            }
+            else
+                lastSpread = two ? Math.max (1, spread (e)) : 0;
+            lastMidX = x;
+            lastMidY = y;
+            return true;
         }
 
         /** 마우스(블루투스 · 덱스): 누른 단추 그대로. 손가락처럼 12dp 여유나 꾹 누름을 두면 손잡이를 조금씩 돌릴 수 없고, 멈춰 있으면 메뉴가 떴다. */
@@ -327,7 +483,9 @@ public final class WinScreen
             if (e.getActionMasked() == MotionEvent.ACTION_SCROLL)
             {
                 final float v = e.getAxisValue (MotionEvent.AXIS_VSCROLL);
-                if (v != 0)
+                if (moveTool)
+                    getRenderer().zoomAt (getRenderer().getZoom() * (float) Math.pow (1.15, v), e.getX(), e.getY());
+                else if (v != 0)
                 {
                     final int[] p = toX (e.getX(), e.getY());
                     server.injectPointerMove (p[0], p[1]);
@@ -351,6 +509,8 @@ public final class WinScreen
         @Override
         public boolean onTouchEvent (MotionEvent e)
         {
+            if (moveTool)
+                return moveScreen (e);
             if (e.getToolType (0) == MotionEvent.TOOL_TYPE_MOUSE)
                 return mouse (e);
             final float slop = 12 * getResources().getDisplayMetrics().density;
@@ -370,14 +530,19 @@ public final class WinScreen
                     {
                         handler.removeCallbacks (longPress);
                         scrolling = true;
-                        lastScrollY = (e.getY (0) + e.getY (1)) * 0.5f;
+                        pinching = panning = false;
+                        startSpread = spread (e);
+                        startMidX = lastMidX = midX (e);
+                        startMidY = lastMidY = lastScrollY = midY (e);
                     }
                     return true;
                 case MotionEvent.ACTION_MOVE:
                 {
                     if (scrolling && e.getPointerCount() >= 2)
                     {
-                        float y = (e.getY (0) + e.getY (1)) * 0.5f;
+                        if (zoomOrPan (e) || getRenderer().getZoom() > 1.01f)
+                            return true;
+                        float y = midY (e);
                         float step = 24 * getResources().getDisplayMetrics().density;
                         while (Math.abs (y - lastScrollY) >= step)
                         {

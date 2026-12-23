@@ -42,6 +42,10 @@
   `FullInterface`가 하위 부품마다 `1/display_scale_` 변환을 걸고(`applyPixelScalingToChildren`, `childrenChanged`),
   하위 좌표를 자기 좌표로 바꿔 팝업을 놓는 다섯 곳은 `toPixels(...)`로 화소로 되돌린다.
 
+- 키워 보기: `pocketdaw/ContentArea.h`(`SynthEditor::setContentArea`). 전체 화면을 칸보다 크게 놓고 일부만 그린다.
+  `FullInterface`가 배치 크기와 보이는 자리를 따로 지니고(`content_area_`, `view_scale_`, `view_offset_`),
+  `OpenGlComponent::setViewPort`·`setScissorBounds`와 하위 부품의 변환이 그 자리를 따른다. 팝업은 보이는 곳 안에 뜬다.
+
 ## arm64(NEON)에서 x86(SSE)과 같은 소리 (2026-12)
 원본 그대로 arm64로 빌드하면 x86과 소리가 달랐다(파형 상관 0.56~0.81). 원인과 수정:
 - `producers/synth_oscillator.cpp` 무작위 시작 위상: 음수일 수 있는 float를 uint32_t에 바로 넣는 UB.

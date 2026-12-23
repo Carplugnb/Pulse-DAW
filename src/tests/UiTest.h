@@ -2,6 +2,7 @@
 
 #include "TestUtils.h"
 #include "UiTestSplice.h"
+#include "UiTestPluginZoom.h"
 #include "../ui/MainComponent.h"
 #include "../ui/MenuSheet.h"
 #include "../ui/ChordSheet.h"
@@ -1511,6 +1512,16 @@ inline int runUiTest (const juce::File& outDir)
                 tile->nativeButton().onClick();
                 pump (100);
                 check (plugins.detail() != nullptr && plugins.detail()->nativeHolder() != nullptr, "Dexed's screen opens again");
+                {
+                    // 폰 크기에서 키워 보기
+                    const auto was = main->getBounds();
+                    main->setSize (800, 360);
+                    main->showPanel (MainComponent::Panel::plugins);
+                    pump (400);
+                    uiTestPluginZoom (*main, check, snapshot, pump, "Dexed", "04i-phone-dexed");
+                    main->setBounds (was);
+                    pump (400);
+                }
                 // 보기 칸: 간단히 | 화면 | 파라미터 (Dexed는 악기라 셋 다)
                 auto* seg = plugins.detail()->viewControl();
                 check (seg != nullptr && seg->numOptions() == 3 && seg->selected() == 1, "instrument view switch has quick, screen and parameters");
@@ -1559,6 +1570,14 @@ inline int runUiTest (const juce::File& outDir)
                 pump (400);
                 check (plugins.detail() != nullptr && plugins.detail()->nativeHolder() != nullptr, "OB-Xf's own screen opens in the plug-ins area");
                 snapshot ("04e-desktop-obxf-screen");
+                {
+                    const auto was = main->getBounds();
+                    main->setSize (800, 360);
+                    pump (400);
+                    uiTestPluginZoom (*main, check, snapshot, pump, "OB-Xf", "04i-phone-obxf");
+                    main->setBounds (was);
+                    pump (400);
+                }
                 plugins.closeDetail();
             }
             if (t != nullptr)
@@ -1762,6 +1781,17 @@ inline int runUiTest (const juce::File& outDir)
                 grabScreen ("04f3-desktop-vial-with-browser-x11");
                 main->showSide (MainComponent::Side::none);
                 pump (300);
+                {
+                    // 폰 크기에서 화면 옆의 도구: VitaRM 은 스스로 일부만 그린다
+                    const auto was = main->getBounds();
+                    if (! main->isMaximized())
+                        main->toggleMaximized();
+                    main->setSize (800, 360);
+                    pump (800);
+                    uiTestPluginZoom (*main, check, [&] (const juce::String& name) { pump (700); grabScreen (name); }, pump, "VitaRM", "04i-phone-vitarm");
+                    main->setBounds (was);
+                    pump (500);
+                }
                 main->removeFromDesktop();
                #endif
                 if (main->isMaximized())

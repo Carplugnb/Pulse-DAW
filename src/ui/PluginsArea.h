@@ -642,6 +642,9 @@ public:
                                              { if (safe) safe->openView (trackId, pluginId, v); });
         };
         detail_->setMaximized (maximized_);
+        if (auto* holder = detail_->nativeHolder())
+            if (const auto last = lastViews_.find (pluginId); last != lastViews_.end())
+                holder->restore (last->second);
         addAndMakeVisible (*detail_);
         detail_->setBounds (getLocalBounds());
         detail_->setBodyHidden (covered_);
@@ -656,6 +659,8 @@ public:
         if (detail_ == nullptr)
             return;
 
+        if (auto* holder = detail_->nativeHolder())
+            lastViews_[detail_->pluginId()] = holder->view();
         detail_.reset();
         viewport_.setVisible (true);
         rebuildIfNeeded();
@@ -693,6 +698,7 @@ private:
     void editReplaced() override
     {
         closeDetail();
+        lastViews_.clear();
         dropTiles(); // 옛 프로젝트의 플러그인을 가리키는 손잡이를 남기지 않는다
         rebuildIfNeeded();
     }
@@ -793,6 +799,7 @@ private:
     juce::TextButton add_ { juce::String::fromUTF8 ("+ 이펙트") };
     juce::Array<te::EditItemID> shownIds_;
     std::unique_ptr<PluginDetailView> detail_;
+    std::map<te::EditItemID, EmbeddedEditorHolder::View> lastViews_; // 플러그인마다 마지막으로 키워 보던 자리
     bool maximized_ = false, covered_ = false;
 };
 

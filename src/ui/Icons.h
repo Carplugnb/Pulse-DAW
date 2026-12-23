@@ -14,7 +14,7 @@ namespace icons
     enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod,
                       trimTool, pencilTool, brushTool, velocityTool, splitTool, automationTool,
                       chevronUp, chevronDown, chevronLeft, chevronRight,
-                      home, refresh, popOut, dock, liveLoops, tracksView, more, download };
+                      home, refresh, popOut, dock, liveLoops, tracksView, more, download, zoomIn, zoomOut, hand, pointer };
 
     inline juce::Path make (Kind kind)
     {
@@ -310,6 +310,41 @@ namespace icons
                     s.startNewSubPath (0.8f, 0.8f); s.lineTo (0.58f, 0.58f);
                 }
                 juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                break;
+            }
+            case Kind::hand: // 편 손 (화면 옮기기)
+            {
+                const float tops[] = { 0.25f, 0.16f, 0.18f, 0.27f };
+                for (int i = 0; i < 4; ++i)
+                    p.addRoundedRectangle (0.33f + (float) i * 0.125f, tops[i], 0.092f, 0.62f - tops[i], 0.046f);
+                p.addRoundedRectangle (0.33f, 0.5f, 0.467f, 0.36f, 0.14f);
+                juce::Path thumb;
+                thumb.addRoundedRectangle (-0.05f, 0.0f, 0.1f, 0.34f, 0.05f);
+                p.addPath (thumb, juce::AffineTransform::rotation (-0.72f).translated (0.17f, 0.46f));
+                break;
+            }
+            case Kind::pointer: // 화살표 (조작)
+                p.startNewSubPath (0.28f, 0.14f);
+                p.lineTo (0.28f, 0.78f);
+                p.lineTo (0.43f, 0.64f);
+                p.lineTo (0.53f, 0.86f);
+                p.lineTo (0.64f, 0.81f);
+                p.lineTo (0.545f, 0.6f);
+                p.lineTo (0.75f, 0.58f);
+                p.closeSubPath();
+                break;
+            case Kind::zoomIn:  // 돋보기 (+ / −)
+            case Kind::zoomOut:
+            {
+                juce::Path s;
+                s.addEllipse (0.18f, 0.18f, 0.46f, 0.46f);
+                s.startNewSubPath (0.58f, 0.58f); s.lineTo (0.82f, 0.82f);
+                s.startNewSubPath (0.31f, 0.41f); s.lineTo (0.51f, 0.41f);
+                if (kind == Kind::zoomIn)
+                {
+                    s.startNewSubPath (0.41f, 0.31f); s.lineTo (0.41f, 0.51f);
+                }
+                juce::PathStrokeType (0.08f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
                 break;
             }
             case Kind::chevronUp:

@@ -19,6 +19,8 @@ Pulse 는 Windows 플러그인(Wine + Box64)의 자체 화면을 앱 안에 띄�
 
 ## 고친 곳 (Pulse)
 
+- 키워 보기 (`GLRenderer.setZoom` · `panBy` · `toScreen`): 작은 화면에서 플러그인 화면의 일부만 크게 그린다. 손가락 자리도 그에 맞춘다.
+
 - 소켓: `@` 로 시작하는 이름은 추상 소켓 (안드로이드 앱에는 `/tmp` 가 없다). X 는 `@/tmp/.X11-unix/X37`
   (libxcb 가 먼저 찾는 추상 이름), Vortek 은 `@pulse.vortek` (클라이언트는 `VORTEK_SERVER_PATH` 환경 변수).
 - MIT-SHM · GLX 확장은 알리지 않는다 (SysV 공유 메모리는 앱에서 막힐 수 있고, GLX 렌더러는 싣지 않는다).
