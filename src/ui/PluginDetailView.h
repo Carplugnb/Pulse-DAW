@@ -103,7 +103,7 @@ public:
 
         if (auto* holder = nativeHolder())
         {
-            tools_ = std::make_unique<ScreenTools> (*holder);
+            tools_ = std::make_unique<ScreenTools> (*holder, session_);
             addAndMakeVisible (*tools_);
         }
 
@@ -164,6 +164,13 @@ public:
     {
         maximize_.setIcon (m ? icons::Kind::collapse : icons::Kind::expand);
         maximize_.setTooltip (m ? juce::String::fromUTF8 ("원래 크기") : juce::String::fromUTF8 ("크게 보기"));
+    }
+
+    /** 창 전체를 혼자 쓰는 중인지 (MainComponent::soloPlugin). */
+    void setAlone (bool alone)
+    {
+        if (std::exchange (alone_, alone) != alone && tools_ != nullptr)
+            tools_->setPlayShown (alone);
     }
 
     /** 다른 창이 위를 덮을 때 자체 화면을 숨긴다 (OpenGL 화면은 위에 그린 것을 뚫고 보이므로). */
@@ -352,6 +359,7 @@ private:
                maximize_ { "Maximize", icons::Kind::expand };
     juce::TextButton program_, sidechain_;
     std::unique_ptr<ScreenTools> tools_;
+    bool alone_ = false;
 };
 
 } // namespace pd

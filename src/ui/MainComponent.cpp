@@ -1367,10 +1367,17 @@ juce::Rectangle<int> MainComponent::middleArea() const
     return r;
 }
 
+bool MainComponent::soloPlugin() const
+{
+    auto* detail = const_cast<PluginsArea&> (plugins_).detail();
+    return maximized_ && panel_ == Panel::plugins && side_ == Side::none && getHeight() < 520 && getWidth() > getHeight()
+           && detail != nullptr && detail->isOwnScreen();
+}
+
 juce::Rectangle<int> MainComponent::handleArea() const
 {
     const auto open = panel_ != Panel::none ? juce::jmax (panelOpen_.get(), 0.001f) : panelOpen_.get();
-    if (open <= 0.0f)
+    if (open <= 0.0f || soloPlugin())
         return {};
 
     auto r = middleArea();
@@ -1399,6 +1406,11 @@ void MainComponent::resized()
 {
     PD_PERF ("main.resized");
     theme::density::update (getWidth(), getHeight()); // 큰 화면이면 촘촘하게 (아래 크기 계산이 모두 이것을 본다)
+    const auto solo = soloPlugin();
+    for (juce::Component* c : { (juce::Component*) &controlBar_, (juce::Component*) &viewBar_, (juce::Component*) &tracks_ })
+        c->setVisible (! solo);
+    if (auto* detail = plugins_.detail())
+        detail->setAlone (solo);
     auto r = getLocalBounds();
     controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));
     learnBanner_.setBounds (juce::Rectangle<int> (juce::jmin (640, getWidth() - 24), 56).withCentre ({ getWidth() / 2, controlBar_.getBottom() + 40 }));
@@ -1496,6 +1508,16 @@ void MainComponent::resized()
             for (auto* c : order)
                 c->toFront (false);
     };
+
+    if (solo)
+    {
+        thumbBar_.setVisible (false);
+        thumbStrip_.setVisible (false);
+        controlBar_.bottomRow().setVisible (false);
+        plugins_.setBounds (getLocalBounds());
+        raiseBars();
+        return;
+    }
 
     const auto handle = handleArea();
     if (handle.isEmpty())
@@ -1721,10 +1743,9 @@ void MainComponent::paint (juce::Graphics& g)
     }
     g.fillAll (theme::background);
 
-    if (panel_ != Panel::none)
+    if (auto handle = handleArea(); panel_ != Panel::none && ! handle.isEmpty())
     {
-        // Logic의 크기 조절 손잡이: 얇은 막대 + 가운데 작은 손잡이
-        auto handle = handleArea();
+        // 크기 조절 손잡이: 얇은 막대 + 가운데 작은 손잡이
         g.setColour (theme::surface);
         g.fillRect (handle);
         g.setColour (theme::separator);

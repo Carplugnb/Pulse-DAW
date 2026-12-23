@@ -219,9 +219,31 @@ private:
 
     ContentAreaEditor* contentAreaEditor() const { return dynamic_cast<ContentAreaEditor*> (editor_.get()); }
 
-    /** 플러그인이 원래 생각한 크기까지 (손가락으로 만지면 그보다 조금 더), 적어도 1.6 배. */
+    /** 처음 키울 때: 작은 노브들이 손가락에 잡히는 크기로. 노브를 알 수 없으면 플러그인이 원래 생각한 크기보다 조금 크게. */
     float comfortableZoom() const
     {
+        std::vector<int> knobs;
+        const std::function<void (juce::Component&)> collect = [&] (juce::Component& c)
+        {
+            for (auto* child : c.getChildren())
+                if (! child->isVisible())
+                    continue;
+                else if (dynamic_cast<juce::Slider*> (child) != nullptr)
+                {
+                    const auto size = getLocalArea (child, child->getLocalBounds());
+                    if (const auto s = juce::jmin (size.getWidth(), size.getHeight()); s >= 5)
+                        knobs.push_back (s);
+                }
+                else
+                    collect (*child);
+        };
+        collect (*editor_);
+        if (knobs.size() >= 4)
+        {
+            const auto small = knobs.begin() + (long) knobs.size() / 5; // 가장 작은 다섯에 하나는 장식일 수 있다
+            std::nth_element (knobs.begin(), small, knobs.end());
+            return juce::jlimit (1.6f, 4.5f, theme::density::pick (36.0f, 28.0f) * view().zoom / (float) *small);
+        }
         const auto* remote = dynamic_cast<bridge::RemoteEditorView*> (editor_.get());
         const auto natural = screen() != nullptr ? remote->editorArea() : juce::Rectangle<int> (naturalW_, naturalH_);
         const auto fit = juce::jmin ((float) getWidth() / (float) juce::jmax (1, natural.getWidth()), (float) getHeight() / (float) juce::jmax (1, natural.getHeight()));

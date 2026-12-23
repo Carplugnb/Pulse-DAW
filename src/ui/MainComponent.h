@@ -183,6 +183,8 @@ private:
     /** 폰 가로처럼 낮고 넓으면 보기 막대를 왼쪽 세로 레일로 (아래 막대 높이만큼 위아래 공간이 는다). */
     bool railMode() const { return getHeight() < 520 && getWidth() >= getHeight() * 1.45; }
     juce::Rectangle<int> middleArea() const;
+    /** 낮은 화면(폰 가로)에서 플러그인 화면을 크게 보는 중: 막대들을 모두 치우고 창 전체를 준다. */
+    bool soloPlugin() const;
     /** 엄지 막대 너비 (꺼졌거나 폰 세로처럼 좁으면 0)와 붙는 쪽. */
     int thumbWidth() const;
     bool thumbOnRight() const;
