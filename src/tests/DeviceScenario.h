@@ -26,6 +26,8 @@ public:
     static int scenarioNumber();
     /** 결과 폴더: 안드로이드는 /sdcard/Android/data/<패키지>/files/scenario (Test Lab 이 가져간다). */
     static juce::File defaultOutputFolder();
+    /** 켜지는 동안과 화면이 굳는 동안의 스택 기록 (StallTrace.h, 시나리오마다 하나) */
+    static juce::File stallFile();
     /** 안드로이드: 액티비티를 닫는다 (게임 루프가 끝났다고 알린다). */
     static void finishActivity();
 

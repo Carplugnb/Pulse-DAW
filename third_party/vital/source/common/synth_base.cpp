@@ -26,7 +26,7 @@
 #include "synth_parameters.h"
 #include "utils.h"
 
-SynthBase::SynthBase() : expired_(false) {
+SynthBase::SynthBase() : expired_(false), voices_wanted_(false) {
   expired_ = LoadSave::isExpired();
   self_reference_ = std::make_shared<SynthBase*>();
   *self_reference_ = this;
@@ -70,6 +70,8 @@ void SynthBase::valueChanged(const std::string& name, vital::mono_float value) {
 void SynthBase::valueChangedInternal(const std::string& name, vital::mono_float value) {
   valueChanged(name, value);
   setValueNotifyHost(name, value);
+  if (name == "polyphony")
+    reserveVoices();
 }
 
 void SynthBase::valueChangedThroughMidi(const std::string& name, vital::mono_float value) {
@@ -335,6 +337,7 @@ void SynthBase::loadInitPreset() {
   initEngine();
   LoadSave::initSaveInfo(save_info_);
   pauseProcessing(false);
+  reserveVoices();
 }
 
 bool SynthBase::loadFromJson(const json& data) {
@@ -343,6 +346,7 @@ bool SynthBase::loadFromJson(const json& data) {
   try {
     bool result = LoadSave::jsonToState(this, save_info_, data);
     pauseProcessing(false);
+    reserveVoices();
     return result;
   }
   catch (const json::exception& e) {
@@ -754,12 +758,24 @@ void SynthBase::notifyOversamplingChanged() {
   pauseProcessing(false);
 }
 
+void SynthBase::reserveVoices() {
+  if (!voices_wanted_ || !engine_->needsVoices())
+    return;
+
+  pauseProcessing(true);
+  engine_->reserveVoices();
+  pauseProcessing(false);
+}
+
 void SynthBase::checkOversampling() {
   return engine_->checkOversampling();
 }
 
 void SynthBase::ValueChangedCallback::messageCallback() {
   if (auto synth_base = listener.lock()) {
+    if (control_name == "polyphony")
+      (*synth_base)->reserveVoices();
+
     SynthGuiInterface* gui_interface = (*synth_base)->getGuiInterface();
     if (gui_interface) {
       gui_interface->updateGuiControl(control_name, value);

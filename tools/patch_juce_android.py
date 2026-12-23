@@ -12,6 +12,7 @@
 4. pulseLatency: 막 연 스트림은 지연을 아직 모른다 (-1 샘플). 0 으로 알린다.
 5. pulseInputOnly: 녹음용으로 입력만 열 때도 박자를 맞추려고 출력 스트림을 하나 더 연다. 그것까지 빠른 길(exclusive)을 달라고 하면
    재생 중인 스트림이 밀려나 끊긴다. 소리를 내지 않는 스트림이니 보통 길(shared)로 연다.
+6. pulseKnownBuffer: 1번의 값을 앱이 기억해 두었다가 켤 때 돌려준다 (재느라 S24 에서 0.13초 걸리던 것).
 """
 import sys
 from pathlib import Path
@@ -211,6 +212,21 @@ patch("pulseInputOnly", ("""            outputStream = std::make_unique<OboeStre
             outputStream = std::make_unique<OboeStream> (outputDeviceId,
                                                          oboe::Direction::Output,
                                                          numOutputChannels > 0 ? oboe::SharingMode::Exclusive : oboe::SharingMode::Shared,
+"""))
+
+patch("pulseKnownBuffer", ("""    static bool isOboeAvailable()
+    {
+""", """    // [Pulse] pulseKnownBuffer
+    static std::atomic<int>& pulseKnownBuffer()  { return OboeAudioIODevice::pulseNativeBuffer(); }
+
+    static bool isOboeAvailable()
+    {
+"""), ("""bool isOboeAvailable()  { return OboeAudioIODeviceType::isOboeAvailable(); }
+""", """bool isOboeAvailable()  { return OboeAudioIODeviceType::isOboeAvailable(); }
+
+// [Pulse] pulseKnownBuffer: 기기가 한 번에 주고받는 크기 (0 = 모름). 앱이 지난번에 잰 값을 넣어 준다 (src/engine/AudioStream.cpp)
+void pulseSetNativeBuffer (int frames)  { OboeAudioIODeviceType::pulseKnownBuffer() = jmax (0, frames); }
+int pulseGetNativeBuffer()              { return OboeAudioIODeviceType::pulseKnownBuffer().load(); }
 """))
 
 oboe.write_text(src, encoding="utf-8")

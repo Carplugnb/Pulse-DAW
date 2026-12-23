@@ -43,6 +43,9 @@ void pretendShared (const juce::String& url);
 /** 시험용: 다른 화면을 앱 위에 띄운다 / 닫는다 (앱이 뒤로 갔다 온다). 안드로이드가 아니면 false. */
 bool coverForTest (bool cover);
 
+/** 화면 스레드의 자바 스택 (기기 시험의 기록용, StallTrace.h). 어느 스레드에서나. 안드로이드가 아니면 빈 글자. */
+juce::String mainThreadJavaStack();
+
 /** 제조사 · 모델 · 칩 ("samsung", "SM-X920", "MediaTek MT6989"). */
 juce::StringArray deviceAndChip();
 /** 칩 이름으로 짐작한 계열 ("Snapdragon", "Dimensity", "Exynos", "Tensor", 모르면 빈 문자열). */

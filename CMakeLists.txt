@@ -100,6 +100,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/AudioBoost.cpp
     src/engine/AudioDecode.cpp
     src/engine/AudioStream.cpp
+    src/engine/StallTrace.cpp
     src/engine/Export.cpp
     src/engine/PhoneMedia.cpp
     src/engine/DrumKits.cpp

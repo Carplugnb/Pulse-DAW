@@ -180,6 +180,24 @@ jobs:
           done
           ./gradlew --no-daemon assembleRelease_Release
 
+      # 기기 시험이 남긴 멈춤 기록(stalls-*.txt)에 함수 이름을 붙일 때 쓴다 (tools/stall_report.py)
+      - name: 기호 목록
+        run: |
+          exec > >(tee -a "$LOG") 2>&1
+          so="$(find PocketDAW/Builds/Android/app/build/intermediates -path '*merged_native_libs*' -name libjuce_jni.so | head -1)"
+          ls -la "$so"
+          bin="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$bin/llvm-nm" -C --defined-only "$so" | grep -E '^[0-9a-f]+ [tTwWuV] ' | cut -c1-240 | sort | gzip -9 > symbols.txt.gz
+          ls -la symbols.txt.gz
+          # 밖에 보이는 기호와 켤 때 이름으로 찾아야 하는 곳의 수: 다시 늘어나면 켜는 시간이 는다
+          echo "밖에 보이는 기호 $("$bin/llvm-nm" -D --defined-only "$so" | wc -l), 이름으로 잇는 곳 $("$bin/llvm-readelf" -r "$so" | grep -cE 'R_AARCH64_(ABS64|GLOB_DAT|JUMP_SLOT)' || true)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PocketDAW-symbols
+          path: symbols.txt.gz
+          retention-days: 7
+
       - name: 컴파일 오류 전부 모으기
         if: failure()
         run: |

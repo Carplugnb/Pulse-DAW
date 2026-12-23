@@ -1,5 +1,6 @@
 #include "DeviceScenario.h"
 #include "../engine/AudioBoost.h"
+#include "../engine/StallTrace.h"
 #include "../engine/Sounds.h"
 #include "../ui/SystemInfo.h"
 #if JUCE_LINUX || JUCE_ANDROID
@@ -14,19 +15,6 @@ namespace pd
     점수를 매기는 시험이 아니라 숫자를 남기는 시험이다 (summary.txt 의 BENCH 줄). */
 namespace
 {
-/** 프로세스가 시작한 뒤 지난 시간 (ms). 모르면 -1 */
-double sinceProcessStart()
-{
-   #if JUCE_LINUX || JUCE_ANDROID
-    const auto stat = juce::File ("/proc/self/stat").loadFileAsString().fromLastOccurrenceOf (")", false, false);
-    const auto fields = juce::StringArray::fromTokens (stat, " ", {}); // [0] 은 빈 칸, 그 뒤 3번째 항목부터
-    const auto uptime = juce::File ("/proc/uptime").loadFileAsString().upToFirstOccurrenceOf (" ", false, false).getDoubleValue();
-    if (fields.size() > 20 && uptime > 0.0)
-        return (uptime - fields[20].getDoubleValue() / (double) sysconf (_SC_CLK_TCK)) * 1000.0;
-   #endif
-    return -1.0;
-}
-
 /** 이 앱이 지금까지 쓴 CPU 시간 (ms, 모든 코어를 더한 것) */
 double cpuTimeMs()
 {
@@ -50,7 +38,7 @@ void DeviceScenario::buildBench()
 {
     then (300, [this]
     {
-        log ("BENCH home screen " + juce::String (sinceProcessStart() - 300.0, 0) + " ms after the process started");
+        log ("BENCH home screen " + juce::String (stalltrace::sinceProcessStart() - 300.0, 0) + " ms after the process started");
         log ("device " + juce::SystemStats::getDeviceManufacturer() + " " + juce::SystemStats::getDeviceDescription() + ", cores " + juce::String (juce::SystemStats::getNumCpus())
              + ", RAM " + juce::String (juce::SystemStats::getMemorySizeInMegabytes()) + " MB");
         if (auto* dev = session_.deviceManager().getCurrentAudioDevice())

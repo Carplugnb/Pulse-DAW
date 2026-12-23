@@ -67,6 +67,16 @@ public final class PocketSystem
         return info.lowMemory ? -mb : mb;
     }
 
+    /** 화면 스레드가 지금 어디에 있는지 (기기 시험의 기록용, StallTrace.h): 안쪽부터 열네 자리 */
+    public static String mainStack()
+    {
+        StringBuilder text = new StringBuilder();
+        StackTraceElement[] frames = android.os.Looper.getMainLooper().getThread().getStackTrace();
+        for (int i = 0; i < frames.length && i < 14; ++i)
+            text.append (i > 0 ? " < " : "").append (frames[i].getClassName()).append ('.').append (frames[i].getMethodName());
+        return text.toString();
+    }
+
     /** "MediaTek MT6989" · "Qualcomm SM8750" 처럼 (안드로이드 12+), 아니면 하드웨어 이름. 제조사도 붙인다. */
     public static String chipName()
     {

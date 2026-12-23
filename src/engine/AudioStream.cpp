@@ -6,6 +6,8 @@ namespace juce
 // tools/patch_juce_android.py 가 juce_Oboe_android.cpp 에 넣는다
 bool pulseSetStream (AudioIODevice&, int wanted, int ceiling);
 bool pulseGetStream (AudioIODevice&, int* values);
+void pulseSetNativeBuffer (int frames);
+int pulseGetNativeBuffer();
 }
 #endif
 
@@ -38,6 +40,24 @@ void set (juce::AudioIODevice& device, int wanted, int ceiling)
     juce::pulseSetStream (device, wanted, ceiling);
    #else
     juce::ignoreUnused (device, wanted, ceiling);
+   #endif
+}
+
+int nativeBuffer()
+{
+   #if JUCE_ANDROID
+    return juce::pulseGetNativeBuffer();
+   #else
+    return 0;
+   #endif
+}
+
+void setNativeBuffer (int frames)
+{
+   #if JUCE_ANDROID
+    juce::pulseSetNativeBuffer (frames);
+   #else
+    juce::ignoreUnused (frames);
    #endif
 }
 

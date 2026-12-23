@@ -79,7 +79,8 @@ namespace vital {
       voice_killer_(nullptr), last_num_voices_(0), last_played_note_(-1.0f),
       sustain_(), sostenuto_(), mod_wheel_values_(), pitch_wheel_values_(), zoned_pitch_wheel_values_(),
       pressure_values_(), slide_values_(), tuning_(nullptr),
-      voice_priority_(kRoundRobin), voice_override_(kKill), total_notes_(0) {
+      voice_priority_(kRoundRobin), voice_override_(kKill), total_notes_(0),
+      num_ready_aggregate_voices_(0) {
     pressed_notes_.reserve(kMidiSize);
     all_voices_.reserve(kMaxPolyphony + kParallelVoices);
     free_voices_.reserve(kMaxPolyphony + kParallelVoices);
@@ -286,6 +287,7 @@ namespace vital {
 
     int polyphony = static_cast<int>(std::roundf(input(kPolyphony)->at(0)[0]));
     setPolyphony(utils::iclamp(polyphony, 1, kMaxActivePolyphony));
+    // PocketDAW: with more polyphony than ready voices (until reserveVoices() is called) notes take over the oldest ones
 
     int priority = utils::roundToInt(input(kVoicePriority)->at(0))[0];
     voice_priority_ = static_cast<VoicePriority>(priority);
@@ -358,8 +360,24 @@ namespace vital {
     ProcessorRouter::setSampleRate(sample_rate);
     voice_router_.setSampleRate(sample_rate);
     global_router_.setSampleRate(sample_rate);
-    for (auto& aggregate_voice : all_aggregate_voices_)
-      aggregate_voice->processor->setSampleRate(sample_rate);
+    for (int i = 0; i < num_ready_aggregate_voices_; ++i)
+      all_aggregate_voices_[i]->processor->setSampleRate(sample_rate);
+  }
+
+  int VoiceHandler::getNumReadyVoices() const {
+    return num_ready_aggregate_voices_ * kParallelVoices;
+  }
+
+  void VoiceHandler::reserveVoices(int polyphony) {
+    int num_voices = std::min(2 * utils::iclamp(polyphony, 1, kMaxActivePolyphony) + 1, kMaxPolyphony);
+    int num_aggregate_voices = std::min((num_voices + kParallelVoices - 1) / kParallelVoices,
+                                        static_cast<int>(all_aggregate_voices_.size()));
+    for (; num_ready_aggregate_voices_ < num_aggregate_voices; ++num_ready_aggregate_voices_) {
+      AggregateVoice* aggregate_voice = all_aggregate_voices_[num_ready_aggregate_voices_].get();
+      aggregate_voice->processor->setSampleRate(getSampleRate()); // makes its copies of the voice modules
+      for (Voice* single_voice : aggregate_voice->voices)
+        free_voices_.push_back(single_voice);
+    }
   }
 
   int VoiceHandler::getNumActiveVoices() {
@@ -887,8 +905,7 @@ namespace vital {
       std::unique_ptr<Voice> single_voice = std::make_unique<Voice>(aggregate_voice.get());
       single_voice->setVoiceInfo(i, poly_float::equal(voice_value, i));
 
-      aggregate_voice->voices.push_back(single_voice.get());
-      free_voices_.push_back(single_voice.get());
+      aggregate_voice->voices.push_back(single_voice.get()); // free_voices_ gets it in reserveVoices()
       all_voices_.push_back(std::move(single_voice));
     }
 

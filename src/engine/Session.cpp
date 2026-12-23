@@ -13,6 +13,8 @@
 namespace pd
 {
 
+static constexpr const char* nativeBufferKey = "nativeBuffer"; // 기기가 한 번에 주고받는 묶음 (audiostream::nativeBuffer)
+
 //==============================================================================
 /** 렌더링 같은 긴 작업을 그 자리에서 끝까지 돌린다.
     (기본 구현은 아무것도 하지 않는다. 진행 표시는 나중에 여기서 붙인다) */
@@ -35,6 +37,9 @@ std::unique_ptr<te::UIBehaviour> Session::makeUIBehaviour()
 struct PocketEngineBehaviour : public te::EngineBehaviour
 {
     int getNumberOfCPUsToUseForAudio() override { return tuning::audioThreadCount(); }
+
+    /** 소리 장치는 Session 이 연다 (출력만). 엔진이 먼저 열게 두면 처음 켤 때 마이크까지 열었다가 닫고 다시 연다. */
+    bool autoInitialiseDeviceManager() override { return false; }
 
     /** 리전 파라미터 (원래 노트는 그대로, 재생할 때만): 세기 더하기 · 조옮김 · 딜레이(ms). Session::setClipPlayParams 참고. */
     juce::MidiMessageSequence createPlaybackMidiSequence (const te::MidiList& source, te::MidiClip& clip, te::MidiList::TimeBase tb, bool mpe) override
@@ -202,6 +207,37 @@ void Session::ensureOutputOnlyDevice()
     };
 }
 
+/** 처음 켤 때 열 소리 장치를 열기 전에 정한다: 출력만, 기기의 원래 샘플레이트, 이 기기에 맞는 버퍼.
+    그냥 열면 기본값(버퍼 40ms)으로 열었다가 버퍼를 맞추려고 닫고 다시 연다. 안드로이드에서는 여닫을 때마다 0.3~0.5초가 든다. */
+void Session::prepareFirstAudioSetup()
+{
+    auto& dm = engine_.getDeviceManager().deviceManager;
+    for (auto* type : dm.getAvailableDeviceTypes())
+    {
+        const auto outputs = type->getDeviceNames (false);
+        if (outputs.isEmpty())
+            continue;
+        const auto name = outputs[juce::jlimit (0, outputs.size() - 1, type->getDefaultDeviceIndex (false))];
+        const std::unique_ptr<juce::AudioIODevice> device (type->createDevice (name, {})); // 만들기만 하고 열지는 않는다
+        if (device == nullptr)
+            continue;
+        const auto rate = tuning::pickSampleRate (device->getAvailableSampleRates(), device->getCurrentSampleRate());
+        const auto buffer = tuning::pickBufferSize (device->getAvailableBufferSizes(), rate, tuning::bufferTargetMs (tuning::deviceInfo().klass));
+        if (rate <= 0.0 || buffer <= 0)
+            continue;
+
+        juce::XmlElement setup ("DEVICESETUP"); // juce::AudioDeviceManager 가 저장하는 모양 그대로
+        setup.setAttribute ("deviceType", type->getTypeName());
+        setup.setAttribute ("audioOutputDeviceName", name);
+        setup.setAttribute ("audioInputDeviceName", "");
+        setup.setAttribute ("audioDeviceRate", rate);
+        setup.setAttribute ("audioDeviceBufferSize", buffer);
+        setup.setAttribute ("audioDeviceInChans", "0");
+        engine_.getPropertyStorage().setXmlProperty (te::SettingID::audio_device_setup, setup);
+        return;
+    }
+}
+
 void Session::applyLowLatencyDefaults()
 {
     auto& dm = engine_.getDeviceManager().deviceManager;
@@ -262,6 +298,11 @@ void Session::tickAudioStream()
         // 버퍼는 CPU 빠르기로만 정한다 (메모리는 상관없다)
         static const auto klass = [] { const auto d = tuning::deviceInfo(); return tuning::classify (0, d.topFreqKHz, d.bigCores); }();
         streamName_ = device->getName();
+        if (s.burst > 0 && s.burst != audiostream::nativeBuffer()) // 지난번과 다른 장치로 소리가 나간다: 켤 때 넣어 줄 값을 고친다
+        {
+            audiostream::setNativeBuffer (s.burst);
+            engine_.getPropertyStorage().setPropertyItem (te::SettingID::audio_device_setup, nativeBufferKey, s.burst);
+        }
         savedBuffer_ = audiostream::BufferRule::Memory::fromString (loadBufferMemory != nullptr ? loadBufferMemory (streamName_) : juce::String());
         bufferRule_.open (s.burst, s.capacity, device->getCurrentSampleRate(), klass, savedBuffer_);
         perf::Log::get().log ("AUDIO stream " + streamName_ + (s.exclusive ? " exclusive" : " shared") + ", burst " + juce::String (s.burst) + ", capacity "
@@ -404,12 +445,20 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
 
     // 출력 2채널. 녹음을 붙일 때 입력 채널과 RECORD_AUDIO 권한을 추가한다.
     // 저장된 장치 설정이 없으면(처음 켤 때) 모바일 저지연 값으로 연다. 사용자가 바꾼 값은 엔진이 저장해 둔다.
-    const auto firstRun = engine_.getPropertyStorage().getXmlProperty (te::SettingID::audio_device_setup) == nullptr;
+    auto& storage = engine_.getPropertyStorage();
+    const auto firstRun = storage.getXmlProperty (te::SettingID::audio_device_setup) == nullptr;
+    audiostream::setNativeBuffer ((int) storage.getPropertyItem (te::SettingID::audio_device_setup, nativeBufferKey, 0));
+   #if JUCE_ANDROID
+    if (firstRun)
+        prepareFirstAudioSetup();
+   #endif
     engine_.getDeviceManager().initialise (0, 2);
     ensureOutputOnlyDevice();
    #if JUCE_ANDROID
     if (firstRun)
         applyLowLatencyDefaults();
+    if (const auto known = audiostream::nativeBuffer(); known > 0)
+        storage.setPropertyItem (te::SettingID::audio_device_setup, nativeBufferKey, known);
    #else
     juce::ignoreUnused (firstRun);
    #endif

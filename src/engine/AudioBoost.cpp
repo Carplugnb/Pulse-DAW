@@ -1,6 +1,7 @@
 #include "AudioBoost.h"
 #include "DeviceTuning.h"
 #include "PerfLog.h"
+#include "../plugins/BuiltIns.h"
 #include <atomic>
 
 #if JUCE_ANDROID
@@ -17,6 +18,7 @@ namespace tracktion::inline engine
 extern std::atomic<void (*) (juce::int64, juce::int64, int, double)> pulseBlockDone;
 extern std::atomic<bool> pulseSteadyLoad;
 extern std::atomic<void (*) (double)> pulseGraphBuilt;
+extern std::atomic<bool (*) (const juce::PluginDescription&)> pulseReadyToRender; // 8번
 }
 
 namespace pd::audioboost
@@ -173,6 +175,8 @@ void install()
     tracktion::engine::pulseBlockDone = blockDone;
     tracktion::engine::pulseGraphBuilt = [] (double ms) { perf::Log::get().add ("engine.graph", ms); };
     tracktion::engine::pulseSteadyLoad = ! enabled.load();
+    // Pulse 의 악기 · 효과는 렌더할 때 소리를 다 읽고 나서 연주한다: 렌더 앞에서 0.5초를 기다리지 않아도 된다
+    tracktion::engine::pulseReadyToRender = [] (const juce::PluginDescription& d) { return d.pluginFormatName == builtInFormatName; };
 }
 
 void tick()

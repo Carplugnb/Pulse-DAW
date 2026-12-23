@@ -1,4 +1,5 @@
 #include "../engine/AudioBoost.h"
+#include "../engine/StallTrace.h"
 #include "RegionParamsSheet.h"
 #include "TrackParamsSheet.h"
 #include "AddTrackSheet.h"
@@ -889,6 +890,7 @@ void MainComponent::releaseMemory (int level)
 void MainComponent::timerCallback()
 {
     perf::Log::get().tick();
+    stalltrace::beat();
     PD_PERF ("main.timer");
     // 자동 프리즈 (1초마다): 재생을 멈추고 화면을 한동안 안 만졌을 때 무거운 트랙 하나를 얼린다
     // 뒤에서 얼리는 중이면 트랙 머리의 진행률을 자주 고친다
@@ -1852,6 +1854,8 @@ void MainComponent::dockSplice()
 void MainComponent::paintOverChildren (juce::Graphics&)
 {
     perf::Log::get().frameEnd();
+    if (perf::Log::get().frames == 1)
+        stalltrace::mark ("first frame drawn");
 }
 
 void MainComponent::paint (juce::Graphics& g)

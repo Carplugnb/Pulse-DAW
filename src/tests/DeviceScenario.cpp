@@ -138,6 +138,11 @@ int DeviceScenario::scenarioNumber()
 #endif
 }
 
+juce::File DeviceScenario::stallFile()
+{
+    return defaultOutputFolder().getChildFile ("stalls-" + juce::String (scenarioNumber()) + ".txt");
+}
+
 juce::File DeviceScenario::defaultOutputFolder()
 {
 #if JUCE_ANDROID
@@ -188,7 +193,7 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         out_ = out_.getChildFile ("scenario-" + juce::String (number_));
     // 1번의 폴더 안에는 다른 시나리오의 결과 폴더가 있다: 그것은 남긴다
     for (const auto& old : out_.findChildFiles (juce::File::findFilesAndDirectories, false))
-        if (! old.isDirectory() || ! old.getFileName().startsWith ("scenario-"))
+        if (! old.getFileName().startsWith (old.isDirectory() ? "scenario-" : "stalls-")) // 막 적기 시작한 멈춤 기록도 (StallTrace.h)
             old.deleteRecursively();
     out_.createDirectory(); // 상위 폴더까지 만든다
     startedAt_ = juce::Time::currentTimeMillis();

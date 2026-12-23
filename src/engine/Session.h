@@ -98,6 +98,7 @@ public:
     /** 48kHz(있으면)와 10ms 이상인 가장 작은 버퍼로 장치를 다시 연다. 처음 켤 때 저절로 한다. */
     void applyLowLatencyDefaults();
     void ensureOutputOnlyDevice();
+    void prepareFirstAudioSetup();
 
     // ---- 버퍼: 끊기지 않는 가장 작은 값을 저절로 찾는다 (안드로이드. 규칙은 AudioStream.h) ----
     /** 화면이 0.1초마다 부른다. */

@@ -5,6 +5,7 @@
 // - 사용자가 Vial 데이터 폴더(Presets)에 넣은 .vital 파일도 목록에 함께 보여 준다.
 
 #include "synth_plugin.h"
+#include "sound_engine.h"
 #include "load_save.h"
 #include "synth_gui_interface.h"
 #include "wavetable_creator.h"
@@ -220,6 +221,10 @@ bool loadPresetFile (juce::AudioProcessor& p, const juce::File& file, juce::Stri
     refreshGui (synth);
     return true;
 }
+
+// 시험에서 본다 (src/tests/SynthVoicesTest.h)
+int readyVoices (juce::AudioProcessor& p) { return synthOf (p).getEngine()->getNumReadyVoices(); }
+int playingVoices (juce::AudioProcessor& p) { return synthOf (p).getEngine()->getNumActiveVoices(); }
 
 std::unique_ptr<juce::AudioProcessor> create()
 {

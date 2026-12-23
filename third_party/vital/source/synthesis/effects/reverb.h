@@ -18,6 +18,7 @@
 
 #include "processor.h"
 #include "one_pole_filter.h"
+#include "zeroed_memory.h"
 
 namespace vital {
 
@@ -107,8 +108,9 @@ namespace vital {
     private:
       std::unique_ptr<StereoMemory> memory_;
 
-      std::unique_ptr<poly_float[]> allpass_lookups_[kNetworkContainers];
-      std::unique_ptr<mono_float[]> feedback_memories_[kNetworkSize];
+      // PocketDAW: a reverb that is switched off takes no memory (zeroed_memory.h)
+      ZeroedMemory<poly_float> allpass_lookups_[kNetworkContainers];
+      ZeroedMemory<mono_float> feedback_memories_[kNetworkSize];
       mono_float* feedback_lookups_[kNetworkSize];
       poly_float decays_[kNetworkContainers];
 

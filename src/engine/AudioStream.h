@@ -24,6 +24,11 @@ State read (juce::AudioIODevice&);
 /** 버퍼를 바꾼다 (프레임). ceiling 은 끊길 때 콜백이 스스로 늘릴 수 있는 끝. wanted 0 = 그대로 두고 늘리지도 않는다. */
 void set (juce::AudioIODevice&, int wanted, int ceiling);
 
+/** 기기가 한 번에 주고받는 묶음 (프레임, 0 = 모름). 재려면 스트림을 하나 열었다 닫아야 해서 0.1초 넘게 걸린다:
+    한 번 잰 값을 적어 두었다가 다음에 켤 때 장치를 열기 전에 넣어 준다. 장치 목록이 바뀌면 저절로 다시 잰다. */
+int nativeBuffer();
+void setNativeBuffer (int frames);
+
 /** 지금 만드는 소리가 실제로 들리기까지 (초). 안드로이드가 알려 주는 값에는 버퍼가 이미 들어 있다. */
 double outputDelay (juce::AudioIODevice&);
 /** 마이크에 들어온 소리가 앱에 닿기까지 (초) */

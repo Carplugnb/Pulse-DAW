@@ -276,3 +276,151 @@ bool pulseMakeProxyNow (AudioClipBase& clip)
 PY
 grep -q "pulseProxyNow" "$T/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp"
 echo "Tracktion 늘인 오디오 패치 완료"
+
+# 7) 새 재생 준비(EditPlaybackContext)는 오디오가 한 블록 지나가기를 화면 스레드에서 기다린다 (1 ms 씩 200번까지). 그런데 장치를
+#    막 열었을 때는 화면 스레드가 준비를 마쳐야 오디오가 흐르므로, 기다려도 절대 지나가지 않는다: 앱을 켤 때마다, 백그라운드에서
+#    돌아와 곡을 열 때마다 0.2~0.27초를 그냥 쉬었다. 소리가 멈춰 있으면 기다리지 않는다. 표시: pulseNoIdleWait
+python3 - "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseNoIdleWait' not in s:
+    a = """    for (int i = 200; --i >= 0;)
+    {
+        juce::Thread::sleep (1);
+        if (lastStreamTime != streamTime)
+            break;
+    }
+"""
+    assert s.count(a) == 1, 'DeviceManager::addContext'
+    s = s.replace(a, """    // pulseNoIdleWait: while the callbacks are suspended (no device, or prepareToStart() is still to come, on this very
+    // thread) the stream time can't move, so there is nothing to wait for
+    if (isSuspended)
+        return;
+
+""" + a)
+    open(p, 'w').write(s)
+PY
+grep -q "pulseNoIdleWait" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"
+echo "Tracktion 재생 준비 패치 완료"
+
+# 8) 렌더(파일로 내보내기 · 스템 하나하나 · 여기서 오디오로 · 얼리기)는 시작 전에 0.5초를 실제 시간으로 흘려보낸다: 플러그인이 뒤에서
+#    샘플을 읽을 틈을 주려는 것이다. Pulse 의 악기 · 효과는 렌더할 때 소리를 다 읽고 나서 연주하므로 필요 없다 (스템 16개면 8초였다).
+#    밖의 플러그인(Windows · PC · VST3)이 하나라도 있으면 전처럼 기다린다. 표시: pulseWarmUp
+python3 - "$T/tracktion_engine/playback/graph/tracktion_NodeRenderContext.cpp" "$T/tracktion_engine/playback/graph/tracktion_NodeRenderContext.h" <<'PY'
+import sys
+p, h = sys.argv[1:3]
+s = open(p).read()
+if 'pulseWarmUp' not in s:
+    a = """//==============================================================================
+NodeRenderContext::NodeRenderContext (Renderer::RenderTask& owner_, Renderer::Parameters& p,"""
+    assert s.count(a) == 1, 'NodeRenderContext::NodeRenderContext'
+    s = s.replace(a, """// pulseWarmUp: the blocks before a render are run in real time so that plug-ins can load things in the background. The host app
+// knows which hosted plug-ins don't need that (its own ones load everything before they render), and says so here
+std::atomic<bool (*) (const juce::PluginDescription&)> pulseReadyToRender { nullptr };
+
+static bool pulseNeedsWarmUp (const Plugin::Array& plugins)
+{
+    auto* ready = pulseReadyToRender.load();
+
+    for (auto plugin : plugins)
+        if (auto external = dynamic_cast<ExternalPlugin*> (plugin))
+            if (ready == nullptr || ! ready (external->desc))
+                return true;
+
+    return false;
+}
+
+""" + a)
+    a = """    // Set the realtime property before preparing to play
+    Renderer::RenderTask::setAllPluginsRealtime (plugins, r.realTimeRender);
+"""
+    assert s.count(a) == 1, 'setAllPluginsRealtime'
+    s = s.replace(a, "    pulseWarmUpInRealTime = pulseNeedsWarmUp (plugins); // pulseWarmUp\n\n" + a)
+    a = """        // for the pre-count blocks, sleep to give things a chance to get going
+        juce::Thread::sleep ((int) (blockLength.inSeconds() * 1000));
+"""
+    assert s.count(a) == 1, 'pre-count sleep'
+    s = s.replace(a, """        // for the pre-count blocks, sleep to give things a chance to get going
+        if (pulseWarmUpInRealTime)
+            juce::Thread::sleep ((int) (blockLength.inSeconds() * 1000));
+""")
+    open(p, 'w').write(s)
+s = open(h).read()
+if 'pulseWarmUp' not in s:
+    a = "    int numPreRenderBlocks = 0;\n"
+    assert s.count(a) == 1, 'numPreRenderBlocks'
+    s = s.replace(a, a + "    bool pulseWarmUpInRealTime = true;\n")
+    open(h, 'w').write(s)
+PY
+grep -q "pulseWarmUpInRealTime" "$T/tracktion_engine/playback/graph/tracktion_NodeRenderContext.cpp"
+grep -q "pulseWarmUpInRealTime" "$T/tracktion_engine/playback/graph/tracktion_NodeRenderContext.h"
+echo "Tracktion 렌더 준비 패치 완료"
+
+# 9) 기본 신스(4OSC)의 파형 표를 만드는 데 0.3초가 들었다: 표 42장마다 배음을 처음부터 sin() 으로 더해서, 4OSC 트랙을 처음 만들 때
+#    화면이 그만큼 굳었다. 배음이 가장 적은 표부터 하나씩 더해 가며 만들고, sin 은 한 바퀴를 재어 둔 값을 읽는다 (0.01초).
+#    소리는 그대로다 (예전 표와의 차이는 -80 dB 아래). 표시: pulseWaveTables
+python3 - "$T/tracktion_engine/utilities/tracktion_Oscillators.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseWaveTables' not in s:
+    a = s[s.index("    for (float note = float (tablePerNumNotes) + 0.5f; note < 127; note += float (tablePerNumNotes))\n"):s.index("    auto elapsed = (juce::Time::getCurrentTime() - start);")]
+    assert a.count('new juce::dsp::LookupTableTransform<float>') == 3, 'BandlimitedWaveLookupTables'
+    s = s.replace(a, """    // pulseWaveTables: every table is the one above it plus some harmonics, so they are made from the highest note down, adding
+    // each harmonic once. sin (k * x) is read from one cycle of a sine: the points of a table are at i / (tableSize - 1).
+    std::vector<float> notes;
+
+    for (float note = float (tablePerNumNotes) + 0.5f; note < 127; note += float (tablePerNumNotes))
+        notes.push_back (note);
+
+    const int cycle = tableSize - 1;
+    std::vector<double> sineCycle ((size_t) cycle), sawSum ((size_t) tableSize), triangleSum ((size_t) tableSize);
+
+    for (int i = 0; i < cycle; ++i)
+        sineCycle[(size_t) i] = std::sin (juce::MathConstants<double>::twoPi * i / cycle);
+
+    auto makeTable = [tableSize] (const std::vector<double>& sum, double gain)
+    {
+        return std::make_unique<juce::dsp::LookupTableTransform<float>> ([&sum, gain, tableSize] (float value)
+               {
+                   return float (gain * sum[(size_t) juce::jlimit (0, tableSize - 1, juce::roundToInt (value * float (tableSize - 1)))]);
+               }, 0.0f, 1.0f, (size_t) tableSize);
+    };
+
+    constexpr double pi = juce::MathConstants<double>::pi;
+    int k = 1;
+
+    for (size_t n = notes.size(); n-- > 0;)
+    {
+        for (const float freq = getMidiNoteInHertz (notes[n]); freq * float (k) < sr / 2; ++k)
+        {
+            const double sawGain = double (oddEven (k)) / k;
+            const double triangleGain = k % 2 == 0 ? 0.0 : (k % 4 == 1 ? 1.0 : -1.0) / (double (k) * k);
+            const int step = k % cycle;
+
+            for (int i = 0, at = 0; i < tableSize; ++i)
+            {
+                const double value = sineCycle[(size_t) at];
+                sawSum[(size_t) i] += sawGain * value;
+                triangleSum[(size_t) i] += triangleGain * value;
+
+                if ((at += step) >= cycle)
+                    at -= cycle;
+            }
+        }
+
+        triangleFunctions.insert (0, makeTable (triangleSum, 8.0 / (pi * pi)).release());
+        sawUpFunctions.insert (0, makeTable (sawSum, -2.0 / pi).release());
+        sawDownFunctions.insert (0, makeTable (sawSum, 2.0 / pi).release());
+    }
+
+""")
+    for f in ('triangle', 'sawUp', 'sawDown'): # 이제 표를 만드는 데 쓰지 않는다
+        assert s.count('static float %s (float phase, float freq, double sampleRate)' % f) == 1, f
+        s = s.replace('static float %s (float phase, float freq, double sampleRate)' % f,
+                      '[[maybe_unused]] static float %s (float phase, float freq, double sampleRate)' % f)
+    open(p, 'w').write(s)
+PY
+grep -q "pulseWaveTables" "$T/tracktion_engine/utilities/tracktion_Oscillators.cpp"
+echo "Tracktion 파형 표 패치 완료"

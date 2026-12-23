@@ -234,6 +234,18 @@ int takeMemoryTrimLevel()
     }, 0);
 }
 
+juce::String mainThreadJavaStack()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> juce::String
+    {
+        static const auto m = env->GetStaticMethodID (cls, "mainStack", "()Ljava/lang/String;");
+        if (m == nullptr)
+            return {};
+        const juce::LocalRef<jstring> text ((jstring) env->CallStaticObjectMethod (cls, m));
+        return text != nullptr ? juce::juceString (text.get()) : juce::String();
+    }, juce::String());
+}
+
 juce::StringArray deviceAndChip()
 {
     const auto text = call ([] (JNIEnv* env, jclass cls) -> juce::String
@@ -251,6 +263,7 @@ juce::StringArray deviceAndChip()
 
 #else
 
+juce::String mainThreadJavaStack() { return {}; }
 bool batteryUnrestricted() { return true; }
 void requestBatteryUnrestricted() {}
 void openAppSettings() {}
