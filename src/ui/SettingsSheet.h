@@ -74,7 +74,8 @@ public:
                 {
                     safe->info_ = *info;
                     safe->set (State::available, info->version + ui::u8 (" 받기"));
-                    safe->say (ui::u8 ("새 버전 ") + info->version + ui::u8 ("이 있어요") + (info->notes.isNotEmpty() ? " · " + info->notes.upToFirstOccurrenceOf ("\n", false, false) : juce::String()));
+                    safe->say (ui::u8 ("새 버전 ") + info->version + ui::u8 ("이 있어요")
+                               + (info->toReceive() > 0 ? " (" + juce::File::descriptionOfSizeInBytes (info->toReceive()) + ")" : juce::String()) + (info->notes.isNotEmpty() ? " · " + info->notes.upToFirstOccurrenceOf ("\n", false, false) : juce::String()));
                 }
             });
         });
@@ -93,7 +94,7 @@ private:
         juce::Thread::launch ([safe = juce::Component::SafePointer<UpdateButton> (this), info = info_, progress = progress_, stop = stop_]
         {
             juce::String error;
-            const auto ok = updater::download (info, updater::downloadFile(), [progress] (float p) { progress->store (p); },
+            const auto ok = updater::receive (info, updater::downloadFile(), [progress] (float p) { progress->store (p); },
                                                [stop] { return stop->load(); }, error);
             juce::MessageManager::callAsync ([safe, ok, error]
             {
@@ -186,6 +187,12 @@ public:
             "Stem Separator 모델: Spleeter 4stems (MIT, Deezer)\n"
             "드럼 소리: Naked Drums (CC BY 4.0, Wilkinson Audio, creativecommons.org/licenses/by/4.0 · 마이크를 섞고 다듬어 줄였어요), "
             "Big Rusty Drums (CC0, Karoryfer Samples), Virtuosity Drums (CC0, Versilian Studios · Karoryfer Samples), body_percussion (CC0)\n"
+            "악기 소리: Salamander Grand Piano V3 (CC BY 3.0, Alexander Holm), Greg Sullivan's E-Pianos (CC BY 3.0, Greg Sullivan), "
+            "MTG Solo Saxophones (CC BY 4.0, Music Technology Group UPF · kinwie), VSCO 2 CE · VCSL (CC0, Versilian Studios), "
+            "Meatbass · Fashionbass · Growlybass · Swagbass · Emilyguitar · Black And Green Guitars · Aliexpress Erhu (CC0, Karoryfer Lecolds), "
+            "Karoryfer x bigcat cello (CC0), jRhodes GM · GM Acoustic Guitar (CC0) · jSteelDrum (Unlicense, Jeff Learman), "
+            "Spanish Classical Guitar · Ukulele · Button Accordion (CC0, FreePats project). 골라서 다듬고 이어지게 만들어 줄였어요 "
+            "(creativecommons.org/licenses/by/3.0 · by/4.0)\n"
             "글꼴: Google Sans Flex, Pretendard (SIL OFL 1.1)\n\n"
             "샘플 라이브러리 (앱에 들어 있지 않고 받거나 가져와요): VSCO 2 CE (CC0, Versilian Studios), "
             "Virtual Playing Orchestra (무료, Paul Battersby · 원본 샘플 출처는 Pulse Orchestra 화면의 '고지'). "

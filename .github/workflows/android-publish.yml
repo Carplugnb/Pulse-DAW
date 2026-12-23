@@ -62,16 +62,22 @@ jobs:
           awk -v v="$VERSION" '$0 == "## " v {on=1; next} /^## /{on=0} on' all-notes.md | sed -e '/./,$!d' > notes.md
           [ -s notes.md ] || gh api "repos/$REPO/commits/$SHA" -q '.commit.message' | head -1 > notes.md
           NOTES=$(head -1 notes.md)
-          APK_URL="https://github.com/$REPO/releases/download/android-latest/Pulse-android-arm64.apk"
-          jq -n --arg v "$VERSION" --argjson c "$CODE" --arg a "$APK_URL" --argjson s "$SIZE" --arg n "$NOTES" \
-            '{version: $v, versionCode: $c, apk: $a, size: $s, notes: $n}' > latest.json
-          cat latest.json
+          BASE="https://github.com/$REPO/releases/download/android-latest"
+          # 조각 업데이트: 앞 판 APK 와 똑같은 큰 파일(소리 · 모델)을 뺀 '바뀐 부분'만 따로 올린다 (앱의 src/net/ApkDelta)
+          gh api "repos/$REPO/contents/tools/apk_delta.py?ref=$SHA" -q .content | base64 -d > apk_delta.py
+          mkdir -p before && gh release download android-latest -R "$REPO" -p Pulse-android-arm64.apk -D before || true
+          python3 apk_delta.py Pulse-android-arm64.apk "$([ -f before/Pulse-android-arm64.apk ] && echo before/Pulse-android-arm64.apk || echo -)" Pulse-android-arm64.delta > delta.json
+          jq -n --arg v "$VERSION" --argjson c "$CODE" --arg b "$BASE" --argjson s "$SIZE" --arg n "$NOTES" --slurpfile d delta.json \
+            '{version: $v, versionCode: $c, apk: ($b + "/Pulse-android-arm64.apk"), size: $s, notes: $n, sha256: $d[0].sha256}
+             + (if $d[0].delta then {delta: ($d[0].delta + {url: ($b + "/Pulse-android-arm64.delta")})} else {} end)' > latest.json
+          jq 'del(.delta.parts)' latest.json
           { cat notes.md; printf '\n커밋 %s 에서 자동으로 빌드한 arm64 APK예요. 앱에서는 설정 → 정보 → 업데이트 확인으로 받을 수 있어요.\n' "${SHA:0:7}"; } > body.md
           TITLE="Pulse $VERSION (안드로이드)"
           # 지우고 새로 만들면 그사이(또는 중간에 실패하면 계속) 받을 곳이 없다: 있는 릴리스의 파일을 바꾼다.
           # APK 먼저, 그다음 latest.json (앱이 새 판이라고 안 뒤에 옛 APK 를 받지 않게)
           if gh release view android-latest -R "$REPO" > /dev/null 2>&1; then
             gh release upload android-latest Pulse-android-arm64.apk -R "$REPO" --clobber
+            [ ! -f Pulse-android-arm64.delta ] || gh release upload android-latest Pulse-android-arm64.delta -R "$REPO" --clobber
             gh release upload android-latest latest.json -R "$REPO" --clobber
             gh api -X PATCH "repos/$REPO/git/refs/tags/android-latest" -f sha="$SHA" -F force=true > /dev/null || echo "::warning::태그를 옮기지 못했어요"
             gh release edit android-latest -R "$REPO" --title "$TITLE" --notes-file body.md --prerelease
