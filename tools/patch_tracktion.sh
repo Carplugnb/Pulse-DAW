@@ -135,4 +135,144 @@ void Edit::flushState()
 PY
 grep -q "pulseFlushNoUndo" "$T/tracktion_engine/plugins/tracktion_Plugin.cpp"
 grep -q "pulseFlushNoUndoAll" "$T/tracktion_engine/model/edit/tracktion_Edit.cpp"
-echo "Tracktion 패치 완료"
+echo "Tracktion 되돌리기 · Loop Grid 패치 완료"
+
+# 4) 안드로이드에서 소리를 만드는 스레드 (src/engine/AudioBoost.h 에 까닭과 함께 적어 두었다). 표시: pulseAudioThreads
+#    - 일꾼 스레드가 시작할 때 앱을 부른다: 앱이 우선순위를 올린다 (엔진의 pthread_setschedparam 은 안드로이드 앱에게 거절된다).
+#    - 블록마다 걸린 시간을 앱에 알린다. 엔진이 블록 시간의 80% 를 빈 일로 채우던 것(ScopedSteadyLoad)은 끈다.
+python3 - "$T/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp" <<'PY'
+import sys
+pools, devices = sys.argv[1], sys.argv[2]
+s = open(pools).read()
+if 'pulseAudioThreads' not in s:
+    a = """namespace tracktion::inline graph {
+"""
+    assert s.count(a) == 1, 'NodePlayerThreadPools: namespace'
+    s = s.replace(a, a + """
+// pulseAudioThreads: called on every worker thread as it starts, so that the host app can raise its priority
+// (Android refuses SCHED_RR to apps, so the workers ran at normal priority while the audio thread waited for them).
+std::atomic<void (*)()> pulseWorkerStarted { nullptr };
+""")
+    a = """        juce::WorkgroupToken token;
+        workgroup.join (token);
+"""
+    assert s.count(a) == 5, 'NodePlayerThreadPools: runThread ' + str(s.count(a))
+    s = s.replace(a, a + """
+        if (auto* pulseStarted = pulseWorkerStarted.load())
+            pulseStarted();
+""")
+    open(pools, 'w').write(s)
+
+s = open(devices).read()
+if 'pulseAudioThreads' not in s:
+    a = """namespace tracktion::inline engine {
+"""
+    assert s.count(a) == 1, 'DeviceManager: namespace'
+    s = s.replace(a, a + """
+// pulseAudioThreads: tells the host app how long every block took (start and end in high-resolution ticks, samples,
+// sample rate), on the audio thread. pulseSteadyLoad brings back the idle spinning that filled 80% of every block on Android.
+std::atomic<void (*) (juce::int64, juce::int64, int, double)> pulseBlockDone { nullptr };
+std::atomic<bool> pulseSteadyLoad { false };
+
+struct PulseBlockTimer
+{
+    PulseBlockTimer (int n, double r) noexcept : samples (n), rate (r) {}
+    ~PulseBlockTimer()
+    {
+        if (auto* done = pulseBlockDone.load (std::memory_order_relaxed))
+            done (start, juce::Time::getHighResolutionTicks(), samples, rate);
+    }
+    const juce::int64 start = juce::Time::getHighResolutionTicks();
+    const int samples;
+    const double rate;
+};
+""")
+    a = """   #if JUCE_ANDROID
+    const ScopedSteadyLoad load (steadyLoadContext, numSamples);
+   #endif
+"""
+    assert s.count(a) == 1, 'DeviceManager: ScopedSteadyLoad'
+    s = s.replace(a, """   #if JUCE_ANDROID
+    std::optional<ScopedSteadyLoad> load;
+    if (pulseSteadyLoad.load (std::memory_order_relaxed))
+        load.emplace (steadyLoadContext, numSamples);
+   #endif
+    const PulseBlockTimer pulseTimer (numSamples, currentSampleRate);
+""")
+    open(devices, 'w').write(s)
+PY
+grep -q "pulseStarted();" "$T/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp"
+grep -q "pulseTimer (numSamples" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"
+echo "Tracktion 오디오 스레드 패치 완료"
+
+# 5) 재생 그래프를 만드는 데 걸린 시간을 앱의 기록(PerfLog)에 남긴다: 새 트랙 · 새 곡에서 화면이 굳는 까닭을 실기기에서 알아보려고.
+#    표시: pulseGraphTime
+python3 - "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseGraphTime' not in s:
+    a = """void EditPlaybackContext::createNode()
+{
+    CRASH_TRACER
+"""
+    assert s.count(a) == 1, 'EditPlaybackContext::createNode'
+    s = s.replace(a, """// pulseGraphTime: tells the host app how long building the playback graph took (message thread, milliseconds)
+std::atomic<void (*) (double)> pulseGraphBuilt { nullptr };
+
+void EditPlaybackContext::createNode()
+{
+    CRASH_TRACER
+    const juce::ScopeGuard pulseTimer { [start = juce::Time::getMillisecondCounterHiRes()]
+    {
+        if (auto* done = pulseGraphBuilt.load())
+            done (juce::Time::getMillisecondCounterHiRes() - start);
+    } };
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseGraphTime" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp"
+echo "Tracktion 그래프 시간 패치 완료"
+
+# 6) 늘인(템포를 따라가는 · 음높이를 바꾼) 오디오는 렌더해 둔 사본으로 튼다. 사본은 타이머와 뒤의 작업이 만들고, 렌더는 그것을
+#    기다린다. 그래서 화면 스레드에서 하는 렌더(여기서 오디오로 만들기 · 마스터링 듣기)는, 사본이 아직 없으면 영영 끝나지 않았다
+#    (다른 DAW 의 곡을 막 연 뒤, 또는 안드로이드가 캐시를 비운 뒤). 그 자리에서 만드는 함수를 둔다. 표시: pulseProxyNow
+python3 - "$T/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseProxyNow' not in s:
+    a = """void AudioClipBase::cancelCurrentRender()
+{"""
+    assert s.count(a) == 1, 'AudioClipBase::cancelCurrentRender'
+    s = s.replace(a, """// pulseProxyNow: makes the stretched copy of a clip on the calling (message) thread, if it isn't there yet. A render that
+// runs on the message thread waits for that copy, but the timer that starts making it needs the same thread.
+bool pulseMakeProxyNow (AudioClipBase& clip)
+{
+    if (! clip.canUseProxy())
+        return true;
+
+    const AudioFile original (clip.getAudioFile()), proxy (clip.getPlaybackFile());
+
+    if (proxy.isNull() || proxy == original || ! original.isValid() || ! clip.isGeneratingPlaybackFile())
+        return true;
+
+    auto& manager = clip.edit.engine.getAudioFileManager();
+
+    if (! proxy.getFile().existsAsFile() || manager.proxyGenerator.isProxyBeingGenerated (proxy))
+    {
+        // A background job for the same file is stopped, not waited for: it may be queued behind one that waits for this thread
+        manager.proxyGenerator.deleteProxy (proxy);
+        ProxyGeneratorJob job (original, proxy, clip, clip.usesTimeStretchedProxy());
+        job.runJob();
+    }
+
+    manager.checkFileForChanges (proxy);
+    return proxy.isValid();
+}
+
+""" + a)
+    open(p, 'w').write(s)
+PY
+grep -q "pulseProxyNow" "$T/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp"
+echo "Tracktion 늘인 오디오 패치 완료"

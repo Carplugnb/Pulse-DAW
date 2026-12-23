@@ -5,6 +5,7 @@
 #include <future>
 
 #include "AudioRecorder.h"
+#include "AudioStream.h"
 #include "BarMap.h"
 #include "Chords.h"
 #include <tracktion_engine/tracktion_engine.h>
@@ -17,6 +18,7 @@ namespace pd
 
 namespace te = tracktion;
 namespace articulations { class Sync; }
+namespace dawproject { struct Bundle; struct AudioPart; }
 
 /** 렌더(내보내기·바운스)하는 동안 Loop Grid 칸을 틀고 있는 트랙도 편곡의 리전을 소리 내게 한다 (끝나면 되돌린다). */
 struct ScopedArrangementOnly
@@ -97,8 +99,26 @@ public:
     void applyLowLatencyDefaults();
     void ensureOutputOnlyDevice();
 
-    /** 오디오 장치를 꽂고 뺐는지 본다 (타이머가 2초마다). 바뀌면 장치를 옮기고 onAudioNotice로 알린다. */
+    // ---- 버퍼: 끊기지 않는 가장 작은 값을 저절로 찾는다 (안드로이드. 규칙은 AudioStream.h) ----
+    /** 화면이 0.1초마다 부른다. */
+    void tickAudioStream();
+    /** 손으로 치고 있다 (건반 · 패드 · MIDI 키보드): 한동안 빠른 버퍼로. 어느 스레드에서나. */
+    void noteLivePlaying();
+    /** 저절로 고르기 (기본). 끄면 사람이 정한 버퍼 그대로. */
+    void setAutoBuffer (bool);
+    bool autoBuffer() const { return autoBuffer_; }
+    /** 지금 버퍼 · 길 (설정 화면과 기록용) */
+    audiostream::State audioStream();
+    const audiostream::BufferRule& bufferRule() const { return bufferRule_; }
+    /** 출력 장치마다 찾은 값을 기억하는 곳 (화면이 이어 준다) */
+    std::function<juce::String (const juce::String& device)> loadBufferMemory;
+    std::function<void (const juce::String& device, const juce::String& memory)> saveBufferMemory;
+
+    /** 오디오 장치를 꽂고 뺐는지 본다 (타이머가 2초마다). 바뀌면 장치를 옮기고 onAudioNotice로 알린다.
+        재생 · 녹음 중에는 쓰던 장치가 빠졌을 때만 옮긴다. */
     void checkAudioDevices();
+    /** 장치 목록이 바뀌었을지도 모르는지 (안드로이드는 시스템이 알려 준 때만 true). 없으면 늘 살펴본다. */
+    std::function<bool()> audioDevicesMayHaveChanged;
     /** 화면에 잠깐 띄울 알림 (예: "USB 오디오로 바꿨어요"). */
     std::function<void (const juce::String&)> onAudioNotice;
     /** 오디오 파일을 가져와 리전이 생겼을 때 (빠르기 짐작 · 맞추기 제안에 쓴다). */
@@ -176,19 +196,28 @@ public:
     /** 오디오 내보내기 설정. */
     struct ExportOptions
     {
-        enum class Format { wav, flac, ogg, aiff };
+        enum class Format { wav, flac, ogg, aiff, m4a };
         Format format = Format::wav;
         int bitDepth = 24;             // 16·24·32 (FLAC은 24까지, OGG는 무시)
         double sampleRate = 0;         // 0이면 지금 장치 값
         bool loopOnly = false;         // 루프 구간만
         double tailSeconds = -1;       // 끝 뒤 여유 (리버브 꼬리). -1이면 곡은 1마디, 루프는 0
         bool normalise = false;        // 최고 레벨을 -0.3dB로
+        int kbps = 256;                // m4a 의 두 채널을 합친 비트레이트
     };
+    /** 이 기기에서 만들 수 있는 형식인지 (m4a 는 휴대폰의 코덱으로 만든다) */
+    static bool canExport (ExportOptions::Format);
     static juce::String extensionFor (ExportOptions::Format);
     /** 믹스 한 파일 (뮤트·솔로 그대로). */
     bool exportAudio (const juce::File&, const ExportOptions&);
     /** 트랙마다 한 파일 (스템). 뮤트된 트랙은 건너뛰고, 솔로는 무시한다. 만든 파일 목록. */
     juce::Array<juce::File> exportStems (const juce::File& folder, const ExportOptions&);
+    /** 뒤에서 내보낸다: 화면이 멈추지 않아 진행을 보여 주고 취소할 수 있다. 끝나면 done(만든 파일들, 틀린 까닭) — 취소했으면 빈 목록.
+        그동안 이 곡은 만지면 안 되므로 부르는 쪽이 진행 화면으로 덮는다. stems 면 target 은 폴더. */
+    void startExport (const juce::File& target, const ExportOptions&, bool stems, std::function<void (juce::Array<juce::File>, juce::String)> done);
+    bool isExporting() const;
+    float exportProgress() const;
+    void cancelExport();
 
     static constexpr const char* fileExtension = ".tracktionedit";
 
@@ -635,6 +664,13 @@ public:
     bool exportReaperProject (juce::OutputStream&);
     /** 오디오 파일을 프로젝트 오디오 폴더로 복사하고 (MP3·OGG·FLAC은 WAV로 풀어서) 새 오디오 트랙(또는 into)에 넣는다. */
     te::WaveAudioClip* importAudio (juce::InputStream&, const juce::String& fileName, double atBeat = 0.0, te::AudioTrack* into = nullptr);
+    /** 미리 풀어 둔 WAV · AIFF(audiofiles::playable)를 프로젝트로 옮겨 넣는다. 베끼지 않으므로 바로 끝난다. */
+    te::WaveAudioClip* importAudioFile (const juce::File& ready, const juce::String& name, double atBeat = 0.0, te::AudioTrack* into = nullptr);
+    /** DAWproject(Bitwig · Studio One · Cubase …)를 새 프로젝트로 연다: 트랙 · 폴더 · 노트 · 오디오(박자 맞춤까지) · 템포 · 박자표 · 마커 ·
+        음량과 팬(오토메이션까지). Vital · Dexed · OB-Xf 는 소리 그대로, 이 기기에 없는 악기는 이름에 어울리는 순정 소리로 바꾼다.
+        가져온 트랙 수 (0이면 실패). report 에 결과 한 줄. bundle 은 뒤의 스레드에서 미리 풀어 둔 것 (dawproject::unpack). */
+    int importDawProject (const dawproject::Bundle&, const juce::String& name, juce::String& report);
+    int importDawProject (const juce::File& archive, juce::String& report);
     juce::String lastImportError() const { return lastImportError_; }
     /** 악기 없이 오디오 클립을 담는 트랙인지. */
     bool isAudioTrack (te::AudioTrack&) const;
@@ -647,6 +683,15 @@ public:
     /** 녹음 대기한 오디오 트랙 (트랙 순서). 있으면 녹음 단추가 이 트랙들에 한꺼번에 녹음한다. */
     juce::Array<te::AudioTrack*> armedAudioTracks() const;
     juce::File audioFolder() const;
+    /** 녹음 · 입력 모니터링에 쓸 장치. 빈 문자열(기본)이면 꽂은 오디오 인터페이스, 없으면 기기가 고르는 마이크. */
+    void setAudioInputDevice (const juce::String& name);
+    const juce::String& audioInputDevice() const { return inputDevice_; }
+    juce::StringArray audioInputDevices();
+    /** 연결된 MIDI 건반 · 컨트롤러. 꽂으면 저절로 켜지고, 쓰지 않을 것은 끈다 (이름으로 기억: mutedMidiInputs). */
+    bool midiInputEnabled (const juce::MidiDeviceInfo& d) const { return ! mutedMidi_.contains (d.name); }
+    void setMidiInputEnabled (const juce::MidiDeviceInfo&, bool);
+    const juce::StringArray& mutedMidiInputs() const { return mutedMidi_; }
+    void setMutedMidiInputs (const juce::StringArray&);
 
     /** 샘플 라이브러리 폴더 (프로젝트 폴더 옆 Samples). */
     // 앱 기본 프로젝트 폴더면 앱의 샘플 폴더, 시험처럼 다른 곳에 만든 Session이면 그 옆 (앱 폴더를 건드리지 않게)
@@ -1097,6 +1142,9 @@ private:
     void seedCanonDemo();
     void routeMidiInputsToSelectedTrack();
     juce::File uniqueProjectFile (const juce::String& baseName) const;
+    te::WaveAudioClip* placeAudioFile (const juce::File& target, const juce::String& name, double atBeat, te::AudioTrack* into);
+    te::WaveAudioClip* placeWarped (te::AudioTrack&, const dawproject::AudioPart&, const juce::File&);
+    void restoreSynth (te::AudioTrack&, const juce::File& preset);
     /** 조금 뒤에 한다. 그 사이 세션이 지워졌으면 하지 않는다 (예약한 일이 지워진 세션을 만지면 앱이 죽는다). */
     void callLater (int ms, std::function<void()> fn);
     void notifySelection();
@@ -1217,7 +1265,19 @@ private:
     int recordTestChannels_ = 1;
     juce::String lastRecordError_;
     std::unique_ptr<AudioRecorder> recorder_;
+    struct ExportPlan;
+    struct ExportJob;
+    std::unique_ptr<ExportPlan> planExport (const juce::File&, const ExportOptions&);
+    std::unique_ptr<ExportPlan> planStems (const juce::File& folder, const ExportOptions&);
+    juce::Array<juce::File> runExport (ExportPlan&);
+    std::shared_ptr<ExportJob> exportJob_; // shared_ptr: 모양은 Export.cpp 안에만 있다
+    juce::String lastExportError_;
+
     std::unique_ptr<juce::AudioDeviceManager> recDeviceManager_;
+    juce::String inputDevice_;
+    juce::StringArray mutedMidi_;
+    void enableMidiInputs();
+    juce::String inputDeviceToOpen();
     bool autoFreeze_ = true;
     std::map<te::EditItemID, double> trackCpu_;
     struct FreezeJob;
@@ -1244,7 +1304,14 @@ private:
     static te::ProjectItemID stableEditId (const juce::File& editFile);
     int countInBars_ = 0, countInGeneration_ = 0;
     juce::StringArray lastOutputs_;
-    bool outputsKnown_ = false;
+    bool outputsKnown_ = false, deviceCheckPending_ = false;
+
+    audiostream::BufferRule bufferRule_;
+    audiostream::BufferRule::Memory savedBuffer_;
+    juce::String streamName_;
+    double streamTickMs_ = 0.0;
+    std::atomic<double> liveUntilMs_ { 0.0 };
+    bool autoBuffer_ = true;
     bool countInForcedClick_ = false;
     te::EditItemID recTrackId_;
     juce::Array<te::EditItemID> recAudioTargets_; // 오디오 녹음이 들어갈 트랙들 (대기한 트랙, 없으면 고른 트랙 하나)

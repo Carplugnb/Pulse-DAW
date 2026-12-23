@@ -302,7 +302,7 @@ class FormList : public juce::Component
 public:
     void addSection (const juce::String& title)
     {
-        rows_.push_back ({ title, nullptr, true, {} });
+        rows_.push_back ({ title, nullptr, true, {}, 0, rows_.empty() ? theme::space::xxl : 0 }); // 맨 위에서는 제목줄과 덜 띄운다
     }
 
     /** 라벨과 컨트롤 한 줄. controlWidth가 0이면 컨트롤이 남은 너비를 다 쓴다. */
@@ -786,6 +786,8 @@ public:
         auto wanted = maxH;
         if (auto* sc = dynamic_cast<SheetContent*> (content()))
             wanted = juce::jmin (maxH, sc->preferredHeight (panelWidth()) + theme::size::header);
+        else if (auto* form = dynamic_cast<FormList*> (content()))
+            wanted = juce::jmin (maxH, form->preferredHeight() + theme::size::header);
         wanted = juce::jmax (juce::jmin (maxH, 220), wanted);
 
         if (isCompact())

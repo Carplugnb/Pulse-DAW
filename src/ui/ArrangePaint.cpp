@@ -236,6 +236,11 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
         auto title = b.withHeight (titleHeight + 2.0f);
         if (title.getX() < lanesLeft())
             title.setLeft (juce::jmin (lanesLeft(), title.getRight() - 30.0f));
+        // 앞 손잡이가 이름의 첫 글자를 가리지 않게 (낮은 줄에서는 손잡이가 머리띠까지 올라온다)
+        if (selected && trimHandlesShown() && session_.selectedAnyClip() == &c)
+            if (const auto grip = trimHandleIn (b, dynamic_cast<const te::AudioClipBase*> (&c) != nullptr, trimhandle::End::start);
+                grip.getY() < title.getBottom() && grip.getRight() > title.getX())
+                title.setLeft (juce::jmin (grip.getRight(), title.getRight() - 30.0f));
         if (title.getWidth() > 30.0f && title.intersects (dirty))
         {
             g.setColour (juce::Colours::black.withAlpha (0.85f));

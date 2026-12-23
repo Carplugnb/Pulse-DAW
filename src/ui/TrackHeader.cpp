@@ -253,33 +253,8 @@ void TrackHeader::paint (juce::Graphics& g)
         const auto b = typeIcon_.toFloat();
         const auto audio = session_.isAudioTrack (*tr);
         // 입력을 듣고 있는 트랙은 파형 아이콘이 주황색 ("입력" 단추가 안 보이는 좁은 헤더에서도 알 수 있게)
-        g.setColour ((audio ? (session_.isInputMonitoring (*tr) ? theme::orange : theme::accent) : tr->getColour()).withAlpha (0.95f));
-        if (audio)
-        {
-            static constexpr float heights[] = { 0.35f, 0.8f, 0.5f, 1.0f, 0.45f };
-            const auto w = b.getWidth() / 5.0f;
-            for (int i = 0; i < 5; ++i)
-            {
-                const auto h = b.getHeight() * heights[i];
-                g.fillRoundedRectangle (b.getX() + w * (float) i + 0.75f, b.getCentreY() - h * 0.5f, w - 1.5f, h, 1.0f);
-            }
-        }
-        else if (session_.instrumentLabel (*tr).containsIgnoreCase ("drum"))
-        {
-            const auto c = (b.getWidth() - 2.0f) * 0.5f;
-            for (int i = 0; i < 4; ++i)
-                g.fillRoundedRectangle (b.getX() + (float) (i % 2) * (c + 2.0f), b.getY() + (float) (i / 2) * (c + 2.0f), c, c, 2.0f);
-        }
-        else
-        {
-            g.drawRoundedRectangle (b.reduced (0.75f, 2.0f), 2.0f, 1.5f);
-            const auto w = b.getWidth() / 3.0f;
-            for (int i = 1; i < 3; ++i)
-            {
-                g.fillRect (b.getX() + w * (float) i - 0.5f, b.getY() + 2.0f, 1.0f, b.getHeight() - 4.0f);
-                g.fillRect (b.getX() + w * (float) i - 2.0f, b.getY() + 2.0f, 4.0f, (b.getHeight() - 4.0f) * 0.55f);
-            }
-        }
+        icons::drawTrack (g, b, audio ? icons::Track::audio : session_.instrumentLabel (*tr).containsIgnoreCase ("drum") ? icons::Track::drums : icons::Track::keys,
+                          (audio ? (session_.isInputMonitoring (*tr) ? theme::orange : theme::accent) : tr->getColour()).withAlpha (0.95f));
     }
 
     // 녹음 대기: 종류 아이콘 오른쪽 위 빨간 점

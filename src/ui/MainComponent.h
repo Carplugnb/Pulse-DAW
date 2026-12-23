@@ -18,6 +18,7 @@
 #include "InputMode.h"
 #include "Haptics.h"
 #include "SidePanels.h"
+#include "SoundPreview.h"
 #include "TracksArea.h"
 #include "ViewBar.h"
 #include "FloatingWindow.h"
@@ -124,6 +125,8 @@ public:
     void closeHome();
     bool homeShown() const { return home_ != nullptr && home_->isVisible(); }
     HomeScreen* home() { return home_.get(); }
+    /** "트랙 추가" 창 (+ 단추). */
+    void showAddTrack();
     /** 템포 변화 목록과 프로젝트 조 (글로벌 트랙). */
     void showTempoTrack();
     /** 코드 트랙의 코드 고르기 시트 (index -1 = 그 박에 새 코드). */
@@ -139,6 +142,8 @@ public:
     /** 다른 앱에서 넘어온 것을 갈라 연다: 로그인하고 돌아온 주소 · 소리 · 플러그인 파일. */
     void openShared (const juce::StringArray&);
     void importSharedSounds (const juce::StringArray& uris);
+    /** 파일들을 곡으로: 첫 화면에서는 새 곡, 만드는 중이면 그 곡에 (다른 DAW 의 곡은 늘 따로 연다). after: 다 읽은 뒤 */
+    void openSongs (const juce::Array<juce::File>&, std::function<void()> after);
     /** 플러그인 추가 시트: 설치 파일만 고르면 준비 · 설치 · 트랙에 넣기까지 저절로. */
     void showPluginImport (const juce::StringArray& sharedFiles = {});
     /** 방금 설치한 플러그인을 새 트랙에 (악기 하나면 바로, 여럿이면 목록을 연다). */
@@ -265,6 +270,7 @@ private:
     ui::FoldStrip thumbStrip_ { {}, icons::Kind::chevronRight }; // 접힌 엄지 막대 (가장자리 띠)
     ui::Snackbar snackbar_;
     StemProgressBar stemProgress_ { session_ };
+    SoundPreview addedPreview_ { session_ }; // "트랙 추가" 에서 고른 소리를 짧게 들려준다
     PluginInstaller installer_;
     InstallProgressBar installProgress_ { installer_ };
    #if JUCE_ANDROID

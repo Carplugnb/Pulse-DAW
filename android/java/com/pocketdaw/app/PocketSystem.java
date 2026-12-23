@@ -96,6 +96,96 @@ public final class PocketSystem
     }
 
     /** 모아 둔 수준 (0 없음, 5 이상 실행 중인데 모자람, 20 화면 뒤로, 40 이상 곧 정리될 수 있음) 을 가져가고 비운다. */
+    // ---- 완성한 곡을 휴대폰에 저장하고 다른 앱으로 보내기 ----
+    /** 파일을 모두가 보는 폴더에 넣고 그 content:// 주소를 준다: 소리는 음악 폴더(Music/Pulse), 나머지는 다운로드(Download/Pulse).
+        Android 10 부터 권한 없이 된다. 그 전이거나 실패하면 빈 글자 (부르는 쪽이 저장할 곳을 묻는다). 뒤의 스레드에서 불러도 된다. */
+    public static String saveToShared (Context context, String path, String name, String mime)
+    {
+        if (Build.VERSION.SDK_INT < 29)
+            return "";
+        android.content.ContentResolver resolver = context.getContentResolver();
+        // 시스템이 아는 이름을 쓴다 (다르면 ".wav.x" 처럼 확장자를 하나 더 붙인다)
+        String known = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension (name.substring (name.lastIndexOf ('.') + 1).toLowerCase (java.util.Locale.ROOT));
+        if (known != null && known.startsWith ("audio/") == mime.startsWith ("audio/"))
+            mime = known;
+        boolean audio = mime.startsWith ("audio/");
+        Uri collection = audio ? android.provider.MediaStore.Audio.Media.getContentUri (android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                               : android.provider.MediaStore.Downloads.getContentUri (android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put (android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put (android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+        values.put (android.provider.MediaStore.MediaColumns.RELATIVE_PATH, audio ? "Music/Pulse" : "Download/Pulse");
+        values.put (android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri uri = null;
+        try
+        {
+            uri = resolver.insert (collection, values);
+            if (uri == null)
+                return "";
+            try (java.io.InputStream in = new java.io.FileInputStream (path); java.io.OutputStream out = resolver.openOutputStream (uri))
+            {
+                byte[] buffer = new byte[1 << 17];
+                for (int n; (n = in.read (buffer)) > 0;)
+                    out.write (buffer, 0, n);
+            }
+            values.clear();
+            values.put (android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+            resolver.update (uri, values, null, null);
+            return uri.toString();
+        }
+        catch (Exception e)
+        {
+            android.util.Log.w ("Pulse", "saveToShared", e);
+            if (uri != null)
+                resolver.delete (uri, null, null);
+            return "";
+        }
+    }
+
+    /** 시스템의 공유 창으로 보낸다 (카카오톡 · 드라이브 · 메일 …) */
+    public static boolean share (android.app.Activity activity, String uri, String mime, String title)
+    {
+        try
+        {
+            Uri address = Uri.parse (uri);
+            Intent send = new Intent (Intent.ACTION_SEND);
+            send.setType (mime);
+            send.putExtra (Intent.EXTRA_STREAM, address);
+            send.putExtra (Intent.EXTRA_TITLE, title);
+            send.setClipData (android.content.ClipData.newRawUri (title, address));
+            send.addFlags (Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivity (Intent.createChooser (send, title));
+            return true;
+        }
+        catch (Exception e)
+        {
+            android.util.Log.w ("Pulse", "share", e);
+            return false;
+        }
+    }
+
+    // ---- 소리 장치를 꽂거나 뺄 때 (오디오 인터페이스 · 헤드셋 …): 바뀐 횟수만 센다. C++ 가 1초마다 물어본다 ----
+    private static volatile int audioDeviceChanges = 0;
+    private static android.media.AudioDeviceCallback audioDeviceCallback = null;
+
+    public static synchronized int audioDeviceChanges (Context context)
+    {
+        if (audioDeviceCallback == null)
+        {
+            android.media.AudioManager audio = (android.media.AudioManager) context.getApplicationContext().getSystemService (Context.AUDIO_SERVICE);
+            if (audio != null)
+            {
+                audioDeviceCallback = new android.media.AudioDeviceCallback()
+                {
+                    @Override public void onAudioDevicesAdded (android.media.AudioDeviceInfo[] added) { ++audioDeviceChanges; }
+                    @Override public void onAudioDevicesRemoved (android.media.AudioDeviceInfo[] removed) { ++audioDeviceChanges; }
+                };
+                audio.registerAudioDeviceCallback (audioDeviceCallback, new android.os.Handler (android.os.Looper.getMainLooper()));
+            }
+        }
+        return audioDeviceChanges;
+    }
+
     public static int takeTrimLevel()
     {
         int l = trimLevel;
@@ -151,7 +241,25 @@ public final class PocketSystem
         return out.toArray (new String[0]);
     }
 
-    /** 소리 파일이면 앞에 "sound:" 를 붙인다 (받는 쪽: SystemInfo.h 의 sharedSoundPrefix). */
+    /** 이름만 보고: 소리 · 동영상 · MIDI · 다른 DAW 의 곡인지. 메신저나 파일 앱은 종류를 "application/octet-stream" 으로만 알려 주기도 한다. */
+    private static final java.util.Set<String> songNames = new java.util.HashSet<> (java.util.Arrays.asList (
+        "wav", "wave", "aif", "aiff", "flac", "ogg", "oga", "opus", "mp3", "m4a", "aac", "amr", "3ga", "3gp", "mp4", "m4v", "mov", "mkv", "webm",
+        "mid", "midi", "smf", "dawproject", "mmp", "mmpz"));
+
+    private static boolean namedLikeSong (Context context, Uri uri)
+    {
+        String name = uri.getLastPathSegment();
+        try (android.database.Cursor c = context.getContentResolver().query (uri, new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null))
+        {
+            if (c != null && c.moveToFirst() && c.getString (0) != null)
+                name = c.getString (0);
+        }
+        catch (Exception ignored) {}
+        final int dot = name != null ? name.lastIndexOf ('.') : -1;
+        return dot >= 0 && songNames.contains (name.substring (dot + 1).toLowerCase (java.util.Locale.ROOT));
+    }
+
+    /** 소리 · 동영상 · 곡 파일이면 앞에 "sound:" 를 붙인다 (받는 쪽: SystemInfo.h 의 sharedSoundPrefix). */
     private static String labelled (Context context, Uri uri, String type)
     {
         try
@@ -161,7 +269,8 @@ public final class PocketSystem
                 type = own;
         }
         catch (Exception ignored) {}
-        return (type != null && type.startsWith ("audio/") ? "sound:" : "") + uri;
+        final boolean song = (type != null && (type.startsWith ("audio/") || type.startsWith ("video/"))) || namedLikeSong (context, uri);
+        return (song ? "sound:" : "") + uri;
     }
 
     /** 시험: 다른 앱이 이 주소로 앱을 부른 것처럼. */

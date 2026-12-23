@@ -225,7 +225,9 @@ public:
     /** 트랙 메뉴의 "튜너"를 누르면. */
     std::function<void()> onShowTuner;
     /** 클립 메뉴의 'MIDI 파일로 내보내기'. */
-    std::function<void()> onExportClipMidi, onImportAudio, onImportMidi;
+    std::function<void()> onExportClipMidi;
+    /** 파일 가져오기: 오디오 · MIDI · 휴대폰 녹음 · 동영상 소리 · 다른 DAW 의 곡 (여러 개도) */
+    std::function<void()> onImportFiles;
     /** Pulse Band 리전의 설정 화면을 열 때 (만든 직후 · 리전 메뉴). */
     std::function<void (te::MidiClip&)> onShowPlayer;
     /** 리전 설정 시트 (세기 · 조옮김 · 딜레이 · 퀀타이즈 / 미세 조정). */
@@ -307,7 +309,19 @@ public:
     int numHeaders() const { return headers_.size(); }
     TrackHeader* header (int i) { return headers_[i]; }
     float trackTopForTest (int index) const { return trackTop (index); }
-    void showAddTrackMenu();
+    /** + 단추 · 빈 곳 길게 누르기: "트랙 추가" 창을 연다 (MainComponent 가 띄운다). 창이 없으면 메뉴. */
+    void openAddTrack() { if (onAddTrack) onAddTrack(); else showAddTrackMenu(); }
+    std::function<void()> onAddTrack;
+    /** 트랙 추가 메뉴. extrasOnly: "트랙 추가" 창의 '더 보기' (창에 이미 있는 것은 뺀다). */
+    void showAddTrackMenu (bool extrasOnly = false);
+    /** 순정 소리(또는 "kit:<킷>")로 새 트랙 */
+    void addSoundSoon (const juce::String& id, const juce::String& name);
+    void addAudioSoon();
+    /** Pulse Band 연주자들을 넣는다. 여럿이면 코드가 없을 때 기본 코드 진행도 함께 (한 번에 되돌릴 수 있다). */
+    void addBandSoon (std::vector<Session::PlayerKind>);
+    void showBandMenu();
+    /** 새 악기 트랙이 들어온 뒤 (짧게 들려주기) */
+    std::function<void()> onSoundAdded;
     /** + 메뉴의 "MIDI 트랙" 뒤: 브라우저의 악기 목록을 연다 (MainComponent) */
     std::function<void()> onPickInstrument;
     void trackAdded();

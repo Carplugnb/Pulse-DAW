@@ -13,6 +13,31 @@
 namespace pd
 {
 
+/** 입력 전용 장치를 연다: 고른 장치가 있으면 그것, 없거나 안 열리면 기기가 고르는 것. 두 채널부터 해 보고, 안 되면 한 채널. 틀리면 까닭. */
+static juce::String openInputOn (juce::AudioDeviceManager& m, const juce::String& wanted)
+{
+    juce::AudioDeviceManager::AudioDeviceSetup setup;
+    setup.inputDeviceName = wanted;
+    juce::String error;
+    for (const auto channels : { 2, 1 })
+    {
+        error = m.initialise (channels, 0, nullptr, true, {}, wanted.isNotEmpty() ? &setup : nullptr);
+        if (error.isEmpty() && m.getCurrentAudioDevice() != nullptr)
+            return {};
+    }
+    return error.isNotEmpty() ? error : juce::String ("no input");
+}
+
+/** 입력 장치를 닫는 데 안드로이드에서 0.2~0.3초 걸린다 (S24 에서 녹음을 멈출 때마다 화면이 260ms 굳었다): 뒤에서 닫고, 관리자는 화면 스레드에서 지운다 */
+static void closeLater (std::unique_ptr<juce::AudioDeviceManager> manager)
+{
+    juce::Thread::launch ([closing = std::shared_ptr<juce::AudioDeviceManager> (std::move (manager))]() mutable
+    {
+        closing->closeAudioDevice();
+        juce::MessageManager::callAsync ([closing = std::move (closing)] {});
+    });
+}
+
 bool Session::isCountingIn() const
 {
     return recording_ && juce::Time::getMillisecondCounterHiRes() < recStartMs_;
@@ -376,21 +401,20 @@ bool Session::startAudioRecording (te::AudioTrack& track)
         const auto generation = ++inputOpenGeneration_;
         const auto id = track.itemID;
         notify();
-        juce::Thread::launch ([this, generation, id, alive = alive_]
+        // 관리자는 화면 스레드에서 만들고 지운다 (JUCE 의 MIDI 장치 목록이 화면 스레드만 받는다). 오래 걸리는 장치 열기만 뒤에서
+        auto made = std::make_shared<std::unique_ptr<juce::AudioDeviceManager>> (std::make_unique<juce::AudioDeviceManager>());
+        juce::Thread::launch ([this, generation, id, alive = alive_, wanted = inputDeviceToOpen(), manager = std::move (made)]() mutable
         {
-            auto manager = std::make_shared<std::unique_ptr<juce::AudioDeviceManager>> (std::make_unique<juce::AudioDeviceManager>());
-            auto& m = **manager;
-            auto error = m.initialise (2, 0, nullptr, true);
-            if (error.isNotEmpty() || m.getCurrentAudioDevice() == nullptr)
-                error = m.initialise (1, 0, nullptr, true);
-            if (error.isEmpty() && m.getCurrentAudioDevice() == nullptr)
-                error = "no input";
-            juce::MessageManager::callAsync ([this, generation, id, alive, manager, error]
+            const auto error = openInputOn (**manager, wanted);
+            juce::MessageManager::callAsync ([this, generation, id, alive, manager = std::move (manager), error]
             {
                 if (! *alive)
                     return;
                 if (generation != inputOpenGeneration_)
-                    return; // 그 사이 취소했다
+                {
+                    closeLater (std::move (*manager)); // 그 사이 취소했다
+                    return;
+                }
                 inputOpening_ = false;
                 const auto notifyAll = [this] { notifySelection(); };
                 if (error.isNotEmpty())
@@ -401,6 +425,8 @@ bool Session::startAudioRecording (te::AudioTrack& track)
                 }
                 if (recDeviceManager_ == nullptr)
                     recDeviceManager_ = std::move (*manager);
+                else
+                    closeLater (std::move (*manager)); // 그 사이 입력 모니터링이 열었다
                 if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit_, id)); t != nullptr && ! recording_)
                     startAudioRecording (*t);
                 else
@@ -538,24 +564,57 @@ bool Session::openInputDevice()
 
     // 입력 전용 장치를 따로 연다 (재생 쪽 장치는 건드리지 않는다)
     auto manager = std::make_unique<juce::AudioDeviceManager>();
-    auto error = manager->initialise (2, 0, nullptr, true);
-    if (error.isNotEmpty() || manager->getCurrentAudioDevice() == nullptr)
-        error = manager->initialise (1, 0, nullptr, true);
-    if (error.isNotEmpty() || manager->getCurrentAudioDevice() == nullptr)
+    if (const auto error = openInputOn (*manager, inputDeviceToOpen()); error.isNotEmpty())
     {
-        lastRecordError_ = juce::String::fromUTF8 ("오디오 입력을 열 수 없어요") + (error.isNotEmpty() ? " (" + error + ")" : juce::String());
+        lastRecordError_ = juce::String::fromUTF8 ("오디오 입력을 열 수 없어요") + " (" + error + ")";
         return false;
     }
     recDeviceManager_ = std::move (manager);
     return true;
 }
 
+juce::StringArray Session::audioInputDevices()
+{
+    auto* type = deviceManager().getCurrentDeviceTypeObject();
+    return type != nullptr ? type->getDeviceNames (true) : juce::StringArray();
+}
+
+juce::String Session::inputDeviceToOpen()
+{
+    const auto names = audioInputDevices();
+    if (names.contains (inputDevice_))
+        return inputDevice_;
+   #if JUCE_ANDROID
+    // 꽂은 오디오 인터페이스는 이름으로 열어야 입력이 둘 다 보인다 ("기기가 고르는 대로" 는 한 채널이다)
+    for (const auto& n : names)
+        if (tuning::looksExternal (n))
+            return n;
+   #endif
+    return {};
+}
+
+void Session::setAudioInputDevice (const juce::String& name)
+{
+    if (name == inputDevice_)
+        return;
+    inputDevice_ = name;
+    if (recording_ || recDeviceManager_ == nullptr)
+        return; // 다음에 열 때부터
+    // 듣고 있던 입력이면 새 장치로 바로 옮긴다
+    auto& bus = InputMonitorBus::shared();
+    recDeviceManager_->removeAudioCallback (&bus);
+    recDeviceManager_->closeAudioDevice();
+    recDeviceManager_.reset();
+    if (bus.activeId() != 0 && openInputDevice() && recDeviceManager_ != nullptr)
+        recDeviceManager_->addAudioCallback (&bus);
+    notifySelection();
+}
+
 void Session::closeInputDeviceIfUnused()
 {
     if (recDeviceManager_ == nullptr || recAudio_ || InputMonitorBus::shared().activeId() != 0)
         return;
-    recDeviceManager_->closeAudioDevice();
-    recDeviceManager_.reset();
+    closeLater (std::move (recDeviceManager_));
 }
 
 te::AudioTrack* Session::inputMonitorTrack() const
@@ -693,13 +752,13 @@ te::WaveAudioClip* Session::stopAudioRecording()
     if (recDeviceManager_ != nullptr)
     {
         if (auto* d = recDeviceManager_->getCurrentAudioDevice())
-            inputLatencyMs = 1000.0 * d->getInputLatencyInSamples() / juce::jmax (1.0, d->getCurrentSampleRate());
+            inputLatencyMs = 1000.0 * audiostream::inputDelay (*d);
         recDeviceManager_->removeAudioCallback (recorder_.get());
     }
 
     double outputLatencyMs = 0.0;
     if (auto* d = deviceManager().getCurrentAudioDevice())
-        outputLatencyMs = 1000.0 * (d->getOutputLatencyInSamples() + d->getCurrentBufferSizeSamples()) / juce::jmax (1.0, d->getCurrentSampleRate());
+        outputLatencyMs = 1000.0 * audiostream::outputDelay (*d);
 
     const auto startBeat = recStartBeat_;
     const auto startMs = recStartMs_;
@@ -1030,6 +1089,7 @@ std::vector<Session::RecordedController> Session::recordedControllersSoFar() con
 void Session::previewNoteOn (int pitch, int velocity)
 {
     pitch = juce::jlimit (0, 127, pitch);
+    noteLivePlaying();
     flashbackNote (pitch, juce::jlimit (1, 127, velocity), true);
     recordEventAt (juce::Time::getMillisecondCounterHiRes(), pitch, juce::jlimit (1, 127, velocity), true);
     if (auto* t = selectedTrack())

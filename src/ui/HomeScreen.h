@@ -266,7 +266,7 @@ public:
         addTemplate (Session::ProjectTemplate::demo, ui::u8 ("데모 곡"), ui::u8 ("바로 들어 보는 4트랙 예제"), { c (1), c (0), c (2), c (3) });
         addTemplate (Session::ProjectTemplate::canon, ui::u8 ("VitaRM 데모 · 캐논"), ui::u8 ("파헬벨 캐논을 VitaRM 신스로 편곡한 5트랙 16마디"), { c (4), c (1), c (2), c (3), c (0) });
         {
-            auto* t = tiles_.add (new TemplateTile (ui::u8 ("파일로 시작"), ui::u8 ("MIDI · 오디오 파일을 새 곡으로"), { c (5) }));
+            auto* t = tiles_.add (new TemplateTile (ui::u8 ("파일로 시작"), ui::u8 ("오디오 · 녹음 · 동영상 소리 · MIDI · DAWproject"), { c (5) }));
             t->onClick = [this] { startFromFile(); };
             body_.addAndMakeVisible (t);
         }
@@ -293,6 +293,12 @@ public:
     std::function<void()> onGuides, onFirstSong;
     /** 이름 바꾸기 · 내보내기 같은 안쪽 화면 (MainComponent 가 겹침 화면으로 띄운다). */
     std::function<void (std::unique_ptr<ui::Sheet>)> showSheet;
+    /** 다른 앱에서 공유한 파일로 새 곡을 연다 ('파일로 시작' 과 같은 길). after: 파일을 다 읽은 뒤 */
+    void openFiles (std::vector<FileTransfer::Picked> files, std::function<void()> after)
+    {
+        if (! files.empty())
+            startFromFile (std::move (files), std::move (after));
+    }
     /** 짧은 알림. */
     std::function<void (const juce::String&)> notify;
 
@@ -478,17 +484,10 @@ private:
         enter();
     }
 
-    /** 파일로 시작: 빈 곡을 만들고 MIDI·오디오를 넣는다. 고르기를 취소하면 빈 곡은 지운다. */
-    void startFromFile()
-    {
-        juce::PopupMenu m;
-        m.addItem (ui::u8 ("MIDI 파일 (.mid)…"), [this] { startFrom (true); });
-        m.addItem (ui::u8 ("오디오 파일 (WAV · AIFF · FLAC · OGG · MP3)…"), [this] { startFrom (false); });
-        m.addItem (ui::u8 ("LMMS 프로젝트 (.mmp · .mmpz)…"), [this] { startFrom (false, true); });
-        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (tiles_.getLast()).withStandardItemHeight (theme::size::row));
-    }
-
-    void startFrom (bool midi, bool lmms = false)
+    /** 파일로 시작: 오디오 · 휴대폰 녹음 · 동영상 소리 · MIDI · LMMS 는 새 곡에 넣고, 다른 DAW 의 곡(DAWproject)은 그대로 연다.
+        종류는 파일을 보고 안다. 고르기를 취소하면 아무것도 바뀌지 않는다.
+        given: 이미 정해진 파일 (다른 앱에서 공유). after 는 읽기를 마친 뒤 한 번 (임시 파일 치우기). */
+    void startFromFile (std::vector<FileTransfer::Picked> given = {}, std::function<void()> after = {})
     {
         const auto previous = session_.currentFile();
         auto made = std::make_shared<juce::File>();
@@ -501,12 +500,20 @@ private:
                 session_.deleteTrack (*t);
             session_.undoManager().clearUndoHistory();
         };
-        auto done = [this, previous, made] (bool ok, const juce::String& message)
+        auto done = [this, previous, made, after] (bool ok, const juce::String& message)
         {
+            if (after)
+                after();
             if (ok)
             {
                 session_.save();
+                // 곡 이름은 첫 파일의 이름으로 ("Untitled 7" 이 쌓이지 않게). 같은 이름이 있으면 번호를 붙인다
+                if (const auto name = transfer_.firstName(); name.isNotEmpty() && session_.currentFile() == *made)
+                    for (int i = 1; i < 100; ++i)
+                        if (session_.renameProject (session_.currentFile(), i == 1 ? name : name + " " + juce::String (i)))
+                            break;
                 enter();
+                say (message);
                 return;
             }
             // 못 넣었으면 원래 곡으로 돌아가고 만든 빈 곡을 지운다
@@ -515,12 +522,10 @@ private:
             refresh();
             say (message);
         };
-        if (lmms)
-            transfer_.importLmms (done);
-        else if (midi)
-            transfer_.importMidi (0.0, done);
+        if (given.empty())
+            transfer_.importFiles (0.0, done);
         else
-            transfer_.importAudio (0.0, done);
+            transfer_.importPicked (std::move (given), 0.0, done);
     }
 
     void showCardMenu (const juce::File& f, juce::Component& target)
@@ -621,7 +626,7 @@ private:
         };
         sheet->setAction (ui::u8 ("내보내기"), [this, p, s]
         {
-            const auto o = p->options();
+            const auto o = p->chosen();
             const auto stems = p->stems();
             s->close();
             transfer_.exportAudio (o, stems, [this] (bool, const juce::String& msg) { say (msg); });

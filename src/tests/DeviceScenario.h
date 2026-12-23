@@ -8,6 +8,7 @@ namespace pd::bridge { class RemoteEditorView; }
 
 namespace pd
 {
+class AddTrackPage;
 
 /** 실기기 조작성 시나리오 (Firebase Test Lab "게임 루프" 로 켜진다. PC 는 `--scenario`).
     진짜 창에 터치를 넣어(손가락과 같은 길: 창 → 부품 찾기 → 메뉴 · 시트) 정해진 순서로 써 보고
@@ -48,9 +49,9 @@ private:
     void buildBench(); // 4: 한계 재기 (DeviceScenarioBench.cpp)
     int lateSounds() const;
     juce::int64 soundMemoryMb() const;
-    bool benchStopped_ = false;
-    int benchBest_ = 0, benchLate_ = 0, benchBuffer0_ = 0;
-    double benchCpu_ = 0.0, benchPeakCpu_ = 0.0;
+    bool benchStopped_[3] {}; // 예전 방식 · 고친 것 · 버퍼까지 저절로 (DeviceScenarioBench.cpp 의 modes)
+    int benchBest_[3] {}, benchLate_ = 0, benchBuffer0_ = 0;
+    double benchCpu0_ = 0.0;
     juce::Array<int> benchBuffers_;
     void handleSteps(); // 1 가운데 길이 손잡이 부분 (DeviceScenarioMore.cpp)
     /** 기다리는 동안 화면 스레드가 얼마나 멈췄는지 · 메모리 · 자식 프로세스를 재서 남긴다 */
@@ -81,6 +82,10 @@ private:
     juce::Component* findByTitle (const juce::String& text, bool exact = false) const;
     juce::Component* findByTooltip (const juce::String& prefix) const;
     juce::Component& top() const { return *main_.getTopLevelComponent(); }
+
+    /** + 를 손가락으로 누르고 "트랙 추가" 창이 뜨면 choose 를 한다 (앞 화면이 닫히는 중이라 안 떴으면 다시 누른다). */
+    void openAddTrack (const juce::String& what, std::function<void (AddTrackPage&)> choose);
+    AddTrackPage* addTrackPage() const;
 
     void check (bool ok, const juce::String& what);
     /** 마지막으로 뜬 메뉴(하위 메뉴까지)에서 그 글자로 시작하는 항목을 직접 고른다 (손가락으로 안 될 때 이어 가려고). */

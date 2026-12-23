@@ -223,10 +223,107 @@ void Session::applyLowLatencyDefaults()
     }
 }
 
+//==============================================================================
+audiostream::State Session::audioStream()
+{
+    auto* d = deviceManager().getCurrentAudioDevice();
+    return d != nullptr ? audiostream::read (*d) : audiostream::State();
+}
+
+void Session::noteLivePlaying()
+{
+    liveUntilMs_ = juce::Time::getMillisecondCounterHiRes() + 8000.0;
+}
+
+void Session::setAutoBuffer (bool on)
+{
+    if (autoBuffer_ == on)
+        return;
+    autoBuffer_ = on;
+    if (auto* d = deviceManager().getCurrentAudioDevice(); d != nullptr && ! on)
+        audiostream::set (*d, d->getCurrentBufferSizeSamples(), 0); // 사람이 정한 버퍼로
+}
+
+void Session::tickAudioStream()
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto seconds = streamTickMs_ > 0.0 ? juce::jmin (1.0, (now - streamTickMs_) / 1000.0) : 0.0;
+    streamTickMs_ = now;
+
+    auto* device = deviceManager().getCurrentAudioDevice();
+    if (device == nullptr || ! autoBuffer_)
+        return;
+    const auto s = audiostream::read (*device);
+    if (! s.adjustable)
+        return;
+
+    if (s.asked == 0 || ! bufferRule_.isOpen()) // 막 연 장치
+    {
+        // 버퍼는 CPU 빠르기로만 정한다 (메모리는 상관없다)
+        static const auto klass = [] { const auto d = tuning::deviceInfo(); return tuning::classify (0, d.topFreqKHz, d.bigCores); }();
+        streamName_ = device->getName();
+        savedBuffer_ = audiostream::BufferRule::Memory::fromString (loadBufferMemory != nullptr ? loadBufferMemory (streamName_) : juce::String());
+        bufferRule_.open (s.burst, s.capacity, device->getCurrentSampleRate(), klass, savedBuffer_);
+        perf::Log::get().log ("AUDIO stream " + streamName_ + (s.exclusive ? " exclusive" : " shared") + ", burst " + juce::String (s.burst) + ", capacity "
+                              + juce::String (s.capacity) + ", live buffer " + juce::String (bufferRule_.quick()) + ", playback buffer " + juce::String (bufferRule_.relaxed()));
+    }
+
+    audiostream::BufferRule::Now n;
+    n.seconds = seconds;
+    n.live = now < liveUntilMs_.load() || recording_ || InputMonitorBus::shared().activeId() != 0;
+    n.playing = isPlaying();
+    n.buffer = s.buffer;
+    n.grown = s.grown;
+    n.wallMs = juce::Time::currentTimeMillis();
+    if (const auto wanted = bufferRule_.step (n); wanted > 0 && wanted != s.asked)
+        audiostream::set (*device, wanted, bufferRule_.ceiling());
+
+    if (! (bufferRule_.memory() == savedBuffer_))
+    {
+        savedBuffer_ = bufferRule_.memory();
+        if (saveBufferMemory != nullptr)
+            saveBufferMemory (streamName_, savedBuffer_.toString());
+    }
+}
+
+//==============================================================================
+void Session::enableMidiInputs()
+{
+    for (auto& midiIn : engine_.getDeviceManager().getMidiInDevices())
+    {
+        midiIn->setMonitorMode (te::InputDevice::MonitorMode::on);
+        midiIn->setEnabled (! mutedMidi_.contains (midiIn->getName()));
+    }
+}
+
+void Session::setMutedMidiInputs (const juce::StringArray& names)
+{
+    if (names == mutedMidi_)
+        return;
+    mutedMidi_ = names;
+    enableMidiInputs();
+}
+
+void Session::setMidiInputEnabled (const juce::MidiDeviceInfo& device, bool on)
+{
+    auto names = mutedMidi_;
+    if (on)
+        names.removeString (device.name);
+    else
+        names.addIfNotAlreadyThere (device.name);
+    setMutedMidiInputs (names);
+}
+
 void Session::checkAudioDevices()
 {
-    if (recording_ || isPlaying())
-        return; // 재생·녹음 중에는 장치를 건드리지 않는다 (끊김 방지)
+    if (audioDevicesMayHaveChanged != nullptr)
+    {
+        deviceCheckPending_ = audioDevicesMayHaveChanged() || deviceCheckPending_ || ! outputsKnown_;
+        if (! deviceCheckPending_)
+            return;
+    }
+    else if (recording_ || isPlaying())
+        return; // 목록을 훑는 것만으로도 느린 곳 (PC): 재생·녹음 중에는 보지 않는다
 
     auto& dm = engine_.getDeviceManager().deviceManager;
     auto* type = dm.getCurrentDeviceTypeObject();
@@ -238,13 +335,20 @@ void Session::checkAudioDevices()
     {
         lastOutputs_ = outputs;
         outputsKnown_ = true;
+        deviceCheckPending_ = false;
         return;
     }
     if (outputs == lastOutputs_)
+    {
+        deviceCheckPending_ = false;
         return;
+    }
 
     auto setup = dm.getAudioDeviceSetup();
     const auto change = tuning::onDeviceListChanged (lastOutputs_, outputs, setup.outputDeviceName);
+    if ((recording_ || isPlaying()) && ! change.lostCurrent)
+        return; // 재생 · 녹음 중에는 쓰던 장치가 빠졌을 때만 옮긴다 (끊김 방지). 멈추면 다시 본다
+    deviceCheckPending_ = false;
     lastOutputs_ = outputs;
     if (change.switchTo.isEmpty() || change.switchTo == setup.outputDeviceName)
         return;
@@ -272,8 +376,12 @@ double Session::roundTripLatencyMs() const
     auto* d = engine_.getDeviceManager().deviceManager.getCurrentAudioDevice();
     if (d == nullptr || d->getCurrentSampleRate() <= 0.0)
         return 0.0;
+   #if JUCE_ANDROID
+    return 1000.0 * (audiostream::inputDelay (*d) + audiostream::outputDelay (*d)); // 두 값에 버퍼가 들어 있다
+   #else
     const auto samples = d->getInputLatencyInSamples() + d->getOutputLatencyInSamples() + 2 * d->getCurrentBufferSizeSamples();
     return 1000.0 * samples / d->getCurrentSampleRate();
+   #endif
 }
 
 //==============================================================================
@@ -306,11 +414,7 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
     juce::ignoreUnused (firstRun);
    #endif
 
-    for (auto& midiIn : engine_.getDeviceManager().getMidiInDevices())
-    {
-        midiIn->setMonitorMode (te::InputDevice::MonitorMode::on);
-        midiIn->setEnabled (true);
-    }
+    enableMidiInputs();
     lastMidiDeviceCount_ = engine_.getDeviceManager().getNumMidiInDevices();
     attachMidiTap(); // MIDI 배우기·할당: 컨트롤러의 CC 를 엿듣는다
 
@@ -347,6 +451,7 @@ Session::~Session()
     folder_.getChildFile (".running").deleteFile(); // 깔끔하게 닫힘
 
     stemJob_.reset(); // 나누던 일은 멈춘다
+    exportJob_.reset();
     clearMeters();
     cancelAllFreezeJobs();
     articulationSync_.reset();
@@ -389,8 +494,8 @@ void Session::timerCallback()
     pollInputMonitor();
     repairStackRouting();
 
-    // USB 오디오 인터페이스를 꽂거나 뺐을 때 (2초마다)
-    if (ticks % 2 == 0)
+    // USB 오디오 인터페이스를 꽂거나 뺐을 때 (안드로이드는 시스템이 알려 주므로 1초마다, 다른 곳은 훑어야 해서 2초마다)
+    if (audioDevicesMayHaveChanged != nullptr || ticks % 2 == 0)
         checkAudioDevices();
 
     // USB/블루투스 MIDI 장치를 꽂거나 뺐을 때
@@ -398,11 +503,7 @@ void Session::timerCallback()
     if (count != lastMidiDeviceCount_)
     {
         lastMidiDeviceCount_ = count;
-        for (auto& midiIn : engine_.getDeviceManager().getMidiInDevices())
-        {
-            midiIn->setMonitorMode (te::InputDevice::MonitorMode::on);
-            midiIn->setEnabled (true);
-        }
+        enableMidiInputs();
         callLater (300, [this] { routeMidiInputsToSelectedTrack(); });
         attachMidiTap();
     }
@@ -682,11 +783,7 @@ void Session::routeMidiInputsToSelectedTrack()
 double Session::outputLatencyMs() const
 {
     if (auto* device = engine_.getDeviceManager().deviceManager.getCurrentAudioDevice())
-    {
-        const auto sr = device->getCurrentSampleRate();
-        if (sr > 0.0)
-            return 1000.0 * (device->getCurrentBufferSizeSamples() + device->getOutputLatencyInSamples()) / sr;
-    }
+        return 1000.0 * audiostream::outputDelay (*device);
     return 0.0;
 }
 

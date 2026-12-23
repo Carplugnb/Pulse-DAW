@@ -425,6 +425,78 @@ namespace icons
         g.fillPath (p);
     }
 
+    /** 트랙 종류 그림: 트랙 머리와 "트랙 추가" 창이 같은 그림을 쓴다 (파형 · 패드 · 건반 · 파일 · 음표) */
+    enum class Track { audio, drums, keys, file, band };
+    inline void drawTrack (juce::Graphics& g, juce::Rectangle<float> b, Track kind, juce::Colour colour)
+    {
+        const auto u = b.getWidth() / 18.0f;
+        g.setColour (colour);
+        switch (kind)
+        {
+            case Track::audio:
+            {
+                static constexpr float heights[] = { 0.35f, 0.8f, 0.5f, 1.0f, 0.45f };
+                const auto w = b.getWidth() / 5.0f;
+                for (int i = 0; i < 5; ++i)
+                {
+                    const auto h = b.getHeight() * heights[i];
+                    g.fillRoundedRectangle (b.getX() + w * (float) i + 0.75f * u, b.getCentreY() - h * 0.5f, w - 1.5f * u, h, u);
+                }
+                break;
+            }
+            case Track::drums:
+            {
+                const auto c = (b.getWidth() - 2.0f * u) * 0.5f;
+                for (int i = 0; i < 4; ++i)
+                    g.fillRoundedRectangle (b.getX() + (float) (i % 2) * (c + 2.0f * u), b.getY() + (float) (i / 2) * (c + 2.0f * u), c, c, 2.0f * u);
+                break;
+            }
+            case Track::keys:
+            {
+                g.drawRoundedRectangle (b.reduced (0.75f * u, 2.0f * u), 2.0f * u, 1.5f * u);
+                const auto w = b.getWidth() / 3.0f;
+                for (int i = 1; i < 3; ++i)
+                {
+                    g.fillRect (b.getX() + w * (float) i - 0.5f * u, b.getY() + 2.0f * u, u, b.getHeight() - 4.0f * u);
+                    g.fillRect (b.getX() + w * (float) i - 2.0f * u, b.getY() + 2.0f * u, 4.0f * u, (b.getHeight() - 4.0f * u) * 0.55f);
+                }
+                break;
+            }
+            case Track::file:
+            {
+                // 모서리가 접힌 종이
+                const auto r = b.reduced (3.0f * u, 1.0f * u);
+                const auto fold = 5.0f * u;
+                juce::Path p;
+                p.startNewSubPath (r.getX(), r.getY());
+                p.lineTo (r.getRight() - fold, r.getY());
+                p.lineTo (r.getRight(), r.getY() + fold);
+                p.lineTo (r.getRight(), r.getBottom());
+                p.lineTo (r.getX(), r.getBottom());
+                p.closeSubPath();
+                p.startNewSubPath (r.getRight() - fold, r.getY());
+                p.lineTo (r.getRight() - fold, r.getY() + fold);
+                p.lineTo (r.getRight(), r.getY() + fold);
+                g.strokePath (p, juce::PathStrokeType (1.6f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                break;
+            }
+            case Track::band:
+            {
+                // 이어진 두 음표
+                const auto head = [&] (float x, float y) { g.fillEllipse (juce::Rectangle<float> (6.4f * u, 5.0f * u).withCentre ({ b.getX() + x * u, b.getY() + y * u })); };
+                head (4.4f, 14.6f);
+                head (13.6f, 13.0f);
+                g.fillRect (b.getX() + 6.0f * u, b.getY() + 3.0f * u, 1.7f * u, 11.8f * u);
+                g.fillRect (b.getX() + 15.2f * u, b.getY() + 1.4f * u, 1.7f * u, 11.8f * u);
+                juce::Path beam;
+                beam.addQuadrilateral (b.getX() + 6.0f * u, b.getY() + 3.0f * u, b.getX() + 16.9f * u, b.getY() + 1.2f * u,
+                                       b.getX() + 16.9f * u, b.getY() + 4.8f * u, b.getX() + 6.0f * u, b.getY() + 6.6f * u);
+                g.fillPath (beam);
+                break;
+            }
+        }
+    }
+
     /** 접기 규칙의 꺾쇠: 펼쳐져 있으면 ⌄, 접혀 있으면 › */
     inline void drawFoldChevron (juce::Graphics& g, juce::Rectangle<float> box, bool folded)
     {

@@ -1,5 +1,7 @@
+#include "../engine/AudioBoost.h"
 #include "RegionParamsSheet.h"
 #include "TrackParamsSheet.h"
+#include "AddTrackSheet.h"
 #include "MenuSheet.h"
 #include "TempoSheet.h"
 #include "ChordSheet.h"
@@ -396,6 +398,15 @@ MainComponent::MainComponent (Session& s)
     }
    #endif
     startTimerHz (30);
+    // 버퍼: 출력 장치마다 찾은 값을 기기 설정에 기억한다. 장치를 꽂고 빼는 것은 시스템이 알려 준다
+    session_.loadBufferMemory = [] (const juce::String& device) { return settings::bufferMemory (device); };
+    session_.saveBufferMemory = [] (const juce::String& device, const juce::String& memory) { settings::setBufferMemory (device, memory); };
+    session_.setAutoBuffer (settings::autoBuffer());
+    session_.setAudioInputDevice (settings::audioInput());
+    session_.setMutedMidiInputs (settings::mutedMidi());
+   #if JUCE_ANDROID
+    session_.audioDevicesMayHaveChanged = [last = -1]() mutable { const auto n = pd::systeminfo::audioDeviceChanges(); return std::exchange (last, n) != n; };
+   #endif
     // 메모리: 시스템의 줄이기 요청을 받고, 메모리가 적은 기기(6GB 미만)는 처음부터 오디오 파일 캐시를 작게
     pd::systeminfo::watchMemory();
     const auto totalMemory = pd::systeminfo::totalMemoryMB();
@@ -434,13 +445,23 @@ MainComponent::MainComponent (Session& s)
     thumbBar_.editCounter = [this] { return tracks_.arrange().editCount() + editor_.roll().editCount(); };
     thumbBar_.selectModifierOn = [this] { return tracks_.selectButton().getToggleState() || editor_.selectButton().getToggleState(); };
     thumbBar_.copyModifierOn = [this] { return tracks_.copyButton().getToggleState() || editor_.copyButton().getToggleState(); };
-    tracks_.arrange().onImportAudio = [this]
+    tracks_.arrange().onAddTrack = [this] { showAddTrack(); };
+    tracks_.arrange().onSoundAdded = [this] { addedPreview_.play(); };
+    tracks_.arrange().onImportFiles = [this]
     {
-        transfer_.importAudio (session_.positionBeats(), [this] (bool ok, const juce::String& m) { report (ok, m); });
+        transfer_.importFiles (session_.positionBeats(), [this] (bool ok, const juce::String& m)
+        {
+            report (ok, m);
+            if (ok)
+                snackbar_.show (m);
+        });
     };
-    tracks_.arrange().onImportMidi = [this]
+    FileTransfer::showOver = [this] (std::unique_ptr<juce::Component> c) { showOverlay (std::move (c)); };
+    FileTransfer::tell = [this] (const juce::String& text) { snackbar_.show (text); };
+    transfer_.onWorking = [this] (const juce::String& text)
     {
-        transfer_.importMidi (0.0, [this] (bool ok, const juce::String& m) { report (ok, m); });
+        if (text.isNotEmpty())
+            snackbar_.show (text);
     };
     tracks_.arrange().onShowPlayer = [this] (te::MidiClip& c) { showSessionPlayer (c); };
     tracks_.arrange().onShowRegionParams = [this] (te::Clip& c)
@@ -550,6 +571,8 @@ MainComponent::~MainComponent()
     ui::MenuRoute::closeSheet = nullptr;
     TrackHeader::onShowTrackParams = nullptr;
     TrackHeader::onOpenInstrument = nullptr;
+    FileTransfer::showOver = nullptr;
+    FileTransfer::tell = nullptr;
     bridge::BridgeFormat::onLoaded = nullptr;
     snackbar_.avoidBelow = nullptr;
     paramGestureHook() = nullptr;
@@ -677,6 +700,8 @@ bool MainComponent::backPressed()
     {
         if (auto* sheet = dynamic_cast<ui::Sheet*> (overlay_.get()))
             sheet->back(); // 안쪽 페이지면 한 단계, 아니면 닫기
+        else if (auto* working = dynamic_cast<ProgressCard*> (overlay_.get()))
+            working->cancel(); // 내보내는 중: 멈추고 나서 스스로 닫힌다
         else
             showOverlay (nullptr);
         return true;
@@ -737,6 +762,36 @@ void MainComponent::report (bool ok, const juce::String& message)
     tracks_.repaint();
     if (! ok)
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Pulse", message);
+}
+
+void MainComponent::showAddTrack()
+{
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("트랙 추가"), nullptr);
+    auto* raw = sheet.get();
+    auto& a = tracks_.arrange();
+    AddTrackPage::Actions actions;
+    actions.record = [raw, &a] { raw->close(); a.addAudioSoon(); };
+    actions.drums = [raw, &a] { raw->close(); a.addSoundSoon ("kit:studio", "Drums"); };
+    actions.files = [raw, &a] { raw->close(); if (a.onImportFiles) a.onImportFiles(); };
+    // 다음 창은 이 단추의 일이 끝난 뒤에 연다 (새 창이 뜨면 이 창과 단추는 사라진다)
+    const auto then = [raw, safe = juce::Component::SafePointer<ArrangeView> (&a)] (void (*next) (ArrangeView&))
+    {
+        return [raw, safe, next]
+        {
+            raw->close();
+            juce::MessageManager::callAsync ([safe, next]
+            {
+                const ui::MenuRoute::ScopedTouch asSheet;
+                if (safe != nullptr)
+                    next (*safe);
+            });
+        };
+    };
+    actions.band = then ([] (ArrangeView& v) { v.showBandMenu(); });
+    actions.more = then ([] (ArrangeView& v) { v.showAddTrackMenu (true); });
+    actions.sound = [raw, &a] (const juce::String& id, const juce::String& name) { raw->close(); a.addSoundSoon (id, name); };
+    sheet->setContent (std::make_unique<AddTrackPage> (std::move (actions)));
+    showOverlay (std::move (sheet));
 }
 
 void MainComponent::showTempoTrack()
@@ -848,8 +903,11 @@ void MainComponent::timerCallback()
         PD_PERF ("main.touchMargins");
         ui::TouchMargin::installAll (*this);
     }
+    if (freezeTicks_ % 3 == 0)
+        session_.tickAudioStream(); // 버퍼: 칠 때는 빠르게, 틀기만 할 때는 넉넉하게
     if (++freezeTicks_ % 30 == 0)
     {
+        audioboost::tick();
         if (const auto level = pd::systeminfo::takeMemoryTrimLevel(); level > 0)
             releaseMemory (level);
         watchDropouts();
@@ -908,8 +966,7 @@ void MainComponent::timerCallback()
             hapticLatencyMs_ = 0.0;
             if (auto* d = session_.deviceManager().getCurrentAudioDevice())
             {
-                const auto rate = juce::jmax (1.0, d->getCurrentSampleRate());
-                hapticLatencyMs_ = 1000.0 * (d->getOutputLatencyInSamples() + d->getCurrentBufferSizeSamples()) / rate;
+                hapticLatencyMs_ = 1000.0 * audiostream::outputDelay (*d);
             }
         }
         st.latencyMs = hapticLatencyMs_;
@@ -1002,7 +1059,9 @@ void MainComponent::watchDropouts()
     {
         lastDropoutNotice_ = now;
         dropoutSeconds_ = 0;
-        snackbar_.show (ui::u8 ("소리가 끊기고 있어요 · 화면 미러링 · 녹화 앱을 끄거나 버퍼를 늘려 보세요"), ui::u8 ("오디오"),
+        snackbar_.show (session_.autoBuffer() && session_.audioStream().adjustable
+                            ? ui::u8 ("소리가 끊기고 있어요 · 화면 미러링 · 녹화 앱을 끄거나 무거운 트랙을 얼려 보세요")
+                            : ui::u8 ("소리가 끊기고 있어요 · 화면 미러링 · 녹화 앱을 끄거나 버퍼를 늘려 보세요"), ui::u8 ("오디오"),
                         [safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->showAudioSettings(); });
     }
 }
@@ -1025,50 +1084,87 @@ void MainComponent::openShared (const juce::StringArray& shared)
 
 void MainComponent::importSharedSounds (const juce::StringArray& uris)
 {
-    // 큰 파일일 수 있어 뒤에서 옮긴다. Splice 앱의 '공유'도, 브라우저로 내려받은 파일 가져오기도 이리로 온다
+    // 큰 파일일 수 있어 뒤에서 옮긴다. Splice 앱의 '공유'도, 브라우저로 내려받은 파일 가져오기도 이리로 온다.
+    // 첫 화면에 있으면 (녹음기 · 메신저의 '공유' 로 막 켰다) 그 파일로 새 곡을 연다. 곡을 만드는 중이면 샘플로 받아 두고 '넣기' 를 권한다
     const auto into = browser_.splicePane().folder();
-    juce::Thread::launch ([uris, into, safe = juce::Component::SafePointer<MainComponent> (this)]
+    const auto asSong = homeShown();
+    juce::Thread::launch ([uris, into, asSong, safe = juce::Component::SafePointer<MainComponent> (this)]
     {
-        juce::Array<juce::File> got;
+        juce::Array<juce::File> got, songs;
         int fromPacks = 0;
+        juce::String error;
+        const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pulse-shared", {}, false);
         into.createDirectory();
+        temp.createDirectory();
         for (const auto& u : uris)
         {
             const auto local = u.startsWith ("/");
-            auto f = local ? juce::File (u) : systeminfo::copyContentUri (u, into);
+            auto f = local ? juce::File (u) : systeminfo::copyContentUri (u, temp);
             if (! f.existsAsFile())
                 continue;
             if (f.hasFileExtension ("zip")) // 샘플 묶음: 풀어서
             {
                 fromPacks += samples::importInto (into, f);
-                if (! local)
-                    f.deleteFile();
                 continue;
             }
-            if (! samples::isLibraryFile (f))
-                continue;
-            if (local && ! f.isAChildOf (into)) // 다른 폴더의 파일은 받은 샘플 곁으로 복사
+            const auto kind = FileTransfer::kindOf (f.getFileName(), f);
+            if (asSong || kind == FileTransfer::Kind::dawproject || kind == FileTransfer::Kind::lmms)
             {
-                const auto copy = into.getNonexistentChildFile (f.getFileNameWithoutExtension(), f.getFileExtension(), false);
-                if (! f.copyFileTo (copy))
-                    continue;
-                f = copy;
+                songs.add (f);
+                continue;
             }
-            got.add (f);
+            // 휴대폰 녹음 · 동영상처럼 샘플 목록이 모르는 형식은 WAV 로 풀어서
+            const auto unpacked = samples::isLibraryFile (f) ? f : audiofiles::playable (f, temp, error);
+            if (! unpacked.existsAsFile())
+                continue;
+            if (unpacked.isAChildOf (into))
+            {
+                got.add (unpacked);
+                continue;
+            }
+            const auto copy = into.getNonexistentChildFile (f.getFileNameWithoutExtension(), unpacked.getFileExtension(), false);
+            if (unpacked.copyFileTo (copy))
+                got.add (copy);
         }
-        juce::MessageManager::callAsync ([safe, got, fromPacks]
+        juce::MessageManager::callAsync ([safe, got, songs, fromPacks, error, temp]
         {
+            if (safe == nullptr || songs.isEmpty())
+                temp.deleteRecursively();
             if (safe == nullptr)
+                return;
+            if (! songs.isEmpty())
+                safe->openSongs (songs, [temp] { temp.deleteRecursively(); });
+            const auto count = got.size() + fromPacks;
+            if (count == 0 && ! songs.isEmpty())
                 return;
             auto& pane = safe->browser_.splicePane();
             pane.refreshReceived();
-            const auto count = got.size() + fromPacks;
             if (got.size() == 1 && count == 1 && pane.onDownloaded)
                 pane.onDownloaded (got[0]); // '넣기' 단추가 달린 알림
             else
-                safe->notify (count == 0 ? ui::u8 ("넘어온 소리를 읽지 못했어요")
-                                         : juce::String (count) + ui::u8 ("개 소리를 받았어요: 브라우저 → 샘플 → Splice"));
+                safe->notify (count > 0 ? juce::String (count) + ui::u8 ("개 소리를 받았어요: 브라우저 → 샘플 → Splice")
+                              : error.isNotEmpty() ? error : ui::u8 ("넘어온 소리를 읽지 못했어요"));
         });
+    });
+}
+
+void MainComponent::openSongs (const juce::Array<juce::File>& files, std::function<void()> after)
+{
+    std::vector<FileTransfer::Picked> picked;
+    for (const auto& f : files)
+        picked.push_back ({ juce::URL (f), f.getFileName() });
+    if (homeShown())
+    {
+        home_->openFiles (std::move (picked), std::move (after));
+        return;
+    }
+    transfer_.importPicked (std::move (picked), 0.0, [this, after] (bool ok, const juce::String& m)
+    {
+        if (after)
+            after();
+        report (ok, m);
+        if (ok)
+            snackbar_.show (m);
     });
 }
 
@@ -1150,7 +1246,7 @@ void MainComponent::showExport()
     };
     sheet->setAction (ui::u8 ("내보내기"), [this, p, s]
     {
-        const auto o = p->options();
+        const auto o = p->chosen();
         const auto stems = p->stems();
         s->close();
         transfer_.exportAudio (o, stems, [this] (bool, const juce::String& msg) { if (msg.isNotEmpty()) notify (msg); });
@@ -1209,6 +1305,7 @@ void MainComponent::showProjects()
     auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("프로젝트"), nullptr);
     auto browser = std::make_unique<ProjectBrowser> (session_);
     browser->sheet = sheet.get();
+    browser->shared = &transfer_;
     browser->refresh();
     sheet->setWide (true);
     browser->onClose = [s = sheet.get()] { s->close(); };

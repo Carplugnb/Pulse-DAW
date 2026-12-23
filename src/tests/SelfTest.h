@@ -8,6 +8,8 @@
 
 #include "SpliceTest.h"
 #include "DrumTest.h"
+#include "AudioPathTest.h"
+#include "DawProjectTest.h"
 #include "SoundTest.h"
 #include "TestUtils.h"
 #include "../engine/Tuner.h"
@@ -2593,6 +2595,21 @@ inline int runSelfTest()
     {
         test::selfTestSounds (check);
         return check.finish ("SELFTEST(sounds)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "stream")
+    {
+        test::selfTestStream (check);
+        return check.finish ("SELFTEST(stream)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "daw")
+    {
+        test::selfTestDawProject (check);
+        return check.finish ("SELFTEST(daw)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "files")
+    {
+        test::selfTestFiles (check);
+        return check.finish ("SELFTEST(files)");
     }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "delta")
     {
@@ -7090,6 +7107,9 @@ inline int runSelfTest()
     test::selfTestDrums (check);
     test::selfTestSounds (check);
     test::selfTestApkDelta (check);
+    test::selfTestStream (check);
+    test::selfTestFiles (check);
+    test::selfTestDawProject (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:

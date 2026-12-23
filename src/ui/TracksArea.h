@@ -21,7 +21,7 @@ public:
         addAndMakeVisible (arrange_);
 
         addAndMakeVisible (add_);
-        add_.onClick = [this] { arrange_.showAddTrackMenu(); };
+        add_.onClick = [this] { arrange_.openAddTrack(); };
         add_.setTooltip (juce::String::fromUTF8 ("트랙 추가"));
 
         // Loop Grid 격자 ↔ 트랙 화면

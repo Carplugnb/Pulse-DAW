@@ -5,6 +5,7 @@
 #include "UiTestPluginZoom.h"
 #include "UiTestGuide.h"
 #include "UiTestSounds.h"
+#include "UiTestFlows.h"
 #include "../ui/MainComponent.h"
 #include "../ui/MenuSheet.h"
 #include "../ui/ChordSheet.h"
@@ -115,6 +116,14 @@ inline int runUiTest (const juce::File& outDir)
         main.reset();
         folder.deleteRecursively();
         return check.finish ("UITEST(sounds)");
+    }
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "flows")
+    {
+        uiTestFlows (session, *main, check, snapshot, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(flows)");
     }
 
     /** 창이 화면에 올라가 있지 않아도 (시험) 보이는지: 자기와 조상이 모두 보이면 참. */
@@ -4299,23 +4308,20 @@ inline int runUiTest (const juce::File& outDir)
         };
         const auto menusNow = [&] { return (int) seenMenus.size(); };
 
-        // + 단추: 폴더(묶음)가 아니라 새 트랙 메뉴가 뜨고, 고르면 트랙이 하나 생긴다
+        // + 단추: 트랙 추가 창이 뜨고, 소리를 고르면 폴더(묶음)가 아니라 트랙이 하나 생긴다 (창의 나머지는 UiTestFlows.h)
         {
             const auto before = session.tracks().size();
-            const auto shown = menusNow();
             area.addButton().triggerClick();
-            pump (80);
-            auto entries = entriesOf (lastMenu());
-            juce::StringArray top;
-            const auto addMenu = lastMenu();
-            for (juce::PopupMenu::MenuItemIterator it (addMenu); it.next();)
-                if (! it.getItem().isSectionHeader && ! it.getItem().isSeparator)
-                    top.add (it.getItem().text);
-            check (menusNow() == shown + 1 && top.size() > 5 && top[0].startsWith (ui::u8 ("악기 트랙")) && top[1].startsWith (ui::u8 ("오디오 트랙"))
-                       && top[2].startsWith (ui::u8 ("드럼 트랙")) && top[3].startsWith ("Pulse Band"),
-                   "+ opens the new-track menu: instrument, audio, drums first, then Pulse Band players right there (" + juce::String (top.size()) + ": " + top.joinIntoString (" | ") + ")");
-            check (pickFromMenu (ui::u8 ("악기 트랙")), "(pick instrument track)");
             pump (300);
+            auto* addSheet = dynamic_cast<ui::Sheet*> (main->overlay());
+            auto* addPage = addSheet != nullptr ? dynamic_cast<AddTrackPage*> (addSheet->content()) : nullptr;
+            check (addPage != nullptr && addPage->numRows() > 0, "+ opens the add-track sheet");
+            if (addPage != nullptr)
+            {
+                addPage->showGroup (sounds::PatchBank::get().categories()[0].id); // '최근' 의 맨 위는 앞 시험이 쓴 드럼 킷일 수 있다
+                addPage->chooseRow (0);
+            }
+            pump (500);
             check (session.tracks().size() == before + 1 && ! session.isStack (*session.tracks().getLast()) && session.sound (*session.tracks().getLast()).isNotEmpty(),
                    "and it adds one ordinary track with a stock sound, not a folder");
             main->perform (Action::undo);
@@ -4675,7 +4681,7 @@ inline int runUiTest (const juce::File& outDir)
     }
 
     //==========================================================================
-    // Pulse Band: + → Band Drums 를 고르면 드럼 트랙과 연주한 리전이 생기고 설정 시트가 열린다.
+    // Pulse Band: + → 밴드 → 드러머를 고르면 드럼 트랙과 연주한 리전이 생기고 설정 시트가 열린다.
     // 스타일 · 복잡도 · 필인 · 다르게 연주가 리전을 바로 바꾸고, 리전 메뉴에서 다시 열린다
     {
         main->showPanel (MainComponent::Panel::editor);
@@ -4684,7 +4690,11 @@ inline int runUiTest (const juce::File& outDir)
         const auto tracksBefore = session.tracks().size();
         const auto shown = (int) seenMenus.size();
         area.addButton().triggerClick();
-        pump (80);
+        pump (300);
+        if (auto* addSheet = dynamic_cast<ui::Sheet*> (main->overlay()))
+            if (auto* addPage = dynamic_cast<AddTrackPage*> (addSheet->content()))
+                addPage->tile (3)->onClick();
+        pump (400);
         bool pickedDrummer = false;
         if ((int) seenMenus.size() == shown + 1)
         {
@@ -4697,7 +4707,7 @@ inline int runUiTest (const juce::File& outDir)
                     pickedDrummer = true;
                 }
         }
-        check (pickedDrummer, "the + menu has the Pulse Band drummer right at the top level");
+        check (pickedDrummer, "the band tile offers the Pulse Band drummer");
         pump (700);
         auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay());
         auto* page = sheet != nullptr ? dynamic_cast<SessionPlayerPage*> (sheet->content()) : nullptr;
@@ -5249,6 +5259,7 @@ inline int runUiTest (const juce::File& outDir)
 
     uiTestGuide (session, *main, check, snapshot, pump);
     uiTestSounds (session, *main, check, snapshot, pump);
+    uiTestFlows (session, *main, check, snapshot, pump);
 
     // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)
     {

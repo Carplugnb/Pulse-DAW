@@ -435,7 +435,11 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
     }
     else
     {
-        showAddTrackMenu();
+        // 손가락으로 길게: + 단추와 같은 창, 마우스 오른쪽 단추: 그 자리의 메뉴
+        if (ui::MenuRoute::routesToSheet())
+            openAddTrack();
+        else
+            showAddTrackMenu();
         return;
     }
 
@@ -559,102 +563,154 @@ void ArrangeView::showMarkerMenu (int index, juce::Point<float> at)
                          .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> ((int) at.x, (int) at.y, 2, 2))));
 }
 
-void ArrangeView::showAddTrackMenu()
+void ArrangeView::addSoundSoon (const juce::String& id, const juce::String& name)
+{
+    addTrackSoon (name, [this, id, name]
+    {
+        if (addTrackWithSound (session_, id, name) != nullptr && onSoundAdded)
+            onSoundAdded();
+    });
+}
+
+void ArrangeView::addAudioSoon()
+{
+    addTrackSoon ("Audio", [this] { session_.addAudioTrack(); });
+}
+
+/** Pulse Band 연주자의 트랙 이름과 메뉴 글. 트랙 이름은 짧게 (좁은 트랙 머리에서 "Ban…"으로만 보였다. 리전 이름에 Band 가 남는다) */
+static const std::tuple<Session::PlayerKind, const char*, const char*> bandPlayers[] = {
+    { Session::PlayerKind::drums, "Pulse Band 드러머 - 스타일 · 복잡도 · 필인으로 알아서 연주", "Drums" },
+    { Session::PlayerKind::bass, "Pulse Band 베이스 - 코드 트랙을 따라 연주", "Bass" },
+    { Session::PlayerKind::keys, "Pulse Band 건반 - 컴핑 · 패드 · 아르페지오", "Keys" } };
+
+void ArrangeView::addBandSoon (std::vector<Session::PlayerKind> kinds)
+{
+    if (kinds.empty())
+        return;
+    const auto nameOf = [] (Session::PlayerKind kind)
+    {
+        for (const auto& [k, label, name] : bandPlayers)
+            if (k == kind)
+                return juce::String (name);
+        return juce::String ("Band");
+    };
+    addTrackSoon (kinds.size() > 1 ? juce::String ("Pulse Band") : nameOf (kinds.front()), [this, kinds, nameOf]
+    {
+        te::MidiClip* made = nullptr;
+        session_.batch ("Pulse Band", [&]
+        {
+            // 밴드를 통째로 넣는데 코드가 없으면, 그 조의 흔한 진행을 적어 둔다 (한 화음만 울리지 않게. 코드 트랙에서 바꾼다).
+            // 연주가 들어갈 길이만큼: 루프가 켜져 있으면 그 마디들, 아니면 지금 자리부터 여덟 마디
+            if (kinds.size() > 1 && session_.chordEvents().empty())
+            {
+                const auto looped = session_.loopEnabled() && session_.loopEndBeat() > session_.loopStartBeat() + 0.5;
+                const auto from = session_.floorToBar (looped ? session_.loopStartBeat() : juce::jmax (0.0, session_.positionBeats()));
+                const auto bars = looped ? (size_t) juce::jlimit (1, 64, juce::roundToInt ((session_.loopEndBeat() - from) / session_.beatsPerBarAt (from))) : (size_t) 8;
+                const auto once = chords::chordsOf (chords::progressions (session_.keyIsMinor()).front(), session_.keyRoot());
+                auto list = once;
+                list.clear();
+                for (size_t i = 0; i < bars && ! once.empty(); ++i)
+                    list.push_back (once[i % once.size()]);
+                session_.addChordsPerBar (from, list);
+                session_.setChordTrackShown (true);
+            }
+            for (const auto kind : kinds)
+            {
+                auto* t = kind == Session::PlayerKind::drums ? session_.addBuiltInTrack ("drums")
+                        : session_.addSoundTrack (kind == Session::PlayerKind::bass ? "finger" : "grand");
+                if (t == nullptr)
+                    continue;
+                t->setName (nameOf (kind));
+                Session::PlayerSettings settings;
+                settings.kind = kind;
+                auto* clip = session_.createSessionPlayer (*t, settings);
+                made = made != nullptr ? made : clip;
+            }
+        });
+        if (made == nullptr || ! onShowPlayer || kinds.size() > 1)
+            return; // 밴드를 통째로 넣었으면 바로 재생해 들어 보면 된다 (설정은 리전 메뉴에)
+        const auto id = made->itemID;
+        // 트랙이 들어온 뒤 설정 화면을 연다
+        juce::Timer::callAfterDelay (60, [safe = juce::Component::SafePointer<ArrangeView> (this), id]
+        {
+            if (safe != nullptr && safe->onShowPlayer)
+                if (auto* c = dynamic_cast<te::MidiClip*> (te::findClipForID (safe->session_.edit(), id)))
+                    safe->onShowPlayer (*c);
+        });
+    });
+}
+
+void ArrangeView::showBandMenu()
+{
+    using P = Session::PlayerKind;
+    juce::PopupMenu m;
+    m.addSectionHeader ("Pulse Band");
+    m.addItem (u8 ("모두 한꺼번에 - 드러머 · 베이스 · 건반이 함께 연주"), [this] { addBandSoon ({ P::drums, P::bass, P::keys }); });
+    m.addSeparator();
+    for (const auto& [kind, label, trackName] : bandPlayers)
+        m.addItem (u8 (label), [this, kind = kind] { addBandSoon ({ kind }); });
+    ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
+                         .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (8, 4, 40, 1))));
+}
+
+void ArrangeView::showAddTrackMenu (bool extrasOnly)
 {
     // 먼저 무엇을 만들지 (빈 MIDI 트랙 · 오디오 트랙 · 드럼), 고르는 것들은 그 아래 칸에.
     // 머리글은 하나만 둔다: 손가락으로 열면 아래쪽 세부 창이 되고 그 머리글이 창 제목이 된다
     juce::PopupMenu m;
     m.addSectionHeader (u8 ("트랙 추가"));
-    m.addItem (u8 ("악기 트랙 - 피아노로 시작하고, 브라우저에서 소리를 골라요"), [this]
+    const auto addSynths = [this] (juce::PopupMenu& to)
     {
-        addTrackSoon (u8 ("피아노"), [this]
-        {
-            if (session_.addSoundTrack ("grand") != nullptr && onPickInstrument)
-                onPickInstrument();
-        });
-    });
-    m.addItem (u8 ("오디오 트랙 - 마이크 · 인터페이스 녹음, 오디오 파일"), [this]
-    {
-        addTrackSoon ("Audio", [this] { session_.addAudioTrack(); });
-    });
-    m.addItem (u8 ("드럼 트랙 - Pulse Drums 패드 16개"), [this]
-    {
-        addTrackSoon ("Drums", [this] { session_.addBuiltInTrack ("drums"); });
-    });
-    m.addSeparator();
-
-    // Pulse Band: 사람처럼 연주하는 드러머 · 베이스 · 건반 (코드 트랙을 따른다). 찾기 쉽게 맨 위 단계에 바로 둔다
-    {
-        const std::tuple<Session::PlayerKind, const char*, const char*> players[] = {
-            { Session::PlayerKind::drums, "Pulse Band 드러머 - 스타일 · 복잡도 · 필인으로 알아서 연주", "Drums" },
-            { Session::PlayerKind::bass, "Pulse Band 베이스 - 코드 트랙을 따라 연주", "Bass" },
-            { Session::PlayerKind::keys, "Pulse Band 건반 - 컴핑 · 패드 · 아르페지오", "Keys" } }; // 트랙 이름은 짧게 (좁은 트랙 머리에서 "Ban…"으로만 보였다. 리전 이름에 Band 가 남는다)
-        for (const auto& [kind, label, trackName] : players)
-            m.addItem (u8 (label), [this, kind = kind, trackName = trackName]
-            {
-                addTrackSoon (trackName, [this, kind, trackName]
-                {
-                    te::MidiClip* made = nullptr;
-                    session_.batch ("Pulse Band", [&]
-                    {
-                        auto* t = kind == Session::PlayerKind::drums ? session_.addBuiltInTrack ("drums")
-                                : session_.addSoundTrack (kind == Session::PlayerKind::bass ? "finger" : "grand");
-                        if (t == nullptr)
-                            return;
-                        t->setName (trackName);
-                        Session::PlayerSettings settings;
-                        settings.kind = kind;
-                        made = session_.createSessionPlayer (*t, settings);
-                    });
-                    if (made != nullptr && onShowPlayer)
-                    {
-                        const auto id = made->itemID;
-                        // 트랙이 들어온 뒤 설정 화면을 연다
-                        juce::Timer::callAfterDelay (60, [safe = juce::Component::SafePointer<ArrangeView> (this), id]
-                        {
-                            if (safe != nullptr && safe->onShowPlayer)
-                                if (auto* c = dynamic_cast<te::MidiClip*> (te::findClipForID (safe->session_.edit(), id)))
-                                    safe->onShowPlayer (*c);
-                        });
-                    }
-                });
-            });
-        m.addSeparator();
-    }
-
-    // 악기를 골라서 만들기
-    {
-        juce::PopupMenu instruments;
-        addSoundItems (instruments, {}, [this] (const juce::String& id, const juce::String& name)
-        {
-            addTrackSoon (name, [this, id, name] { addTrackWithSound (session_, id, name); });
-        });
-        instruments.addSeparator();
         for (int i = 0; i < numPresets; ++i)
         {
             const auto p = (InstrumentPreset) i;
-            instruments.addItem (presetName (p) + u8 (" - 내장 신스 (4OSC)"), [this, p]
+            to.addItem (presetName (p) + u8 (" - 내장 신스 (4OSC)"), [this, p]
             {
                 addTrackSoon (presetName (p), [this, p] { session_.addInstrumentTrack (p); });
             });
         }
-        instruments.addSeparator();
+        to.addSeparator();
         for (auto& b : builtInPlugins())
             if (b.isInstrument && b.id != "sounds" && b.id != "drums")
-                instruments.addItem (b.name + " - " + b.description, [this, id = b.id, name = b.name]
+                to.addItem (b.name + " - " + b.description, [this, id = b.id, name = b.name]
                 {
                     addTrackSoon (name, [this, id] { session_.addBuiltInTrack (id); });
                 });
-        m.addSubMenu (u8 ("악기를 골라서 만들기"), instruments);
-    }
+    };
 
-
-    // 파일에서
+    if (extrasOnly)
+        addSynths (m);
+    else
     {
-        juce::PopupMenu files;
-        files.addItem (u8 ("오디오 파일 가져오기…"), [this] { if (onImportAudio) onImportAudio(); });
-        files.addItem (u8 ("MIDI 파일 가져오기…"), [this] { if (onImportMidi) onImportMidi(); });
-        m.addSubMenu (u8 ("파일에서 가져오기"), files);
+        m.addItem (u8 ("악기 트랙 - 피아노로 시작하고, 브라우저에서 소리를 골라요"), [this]
+        {
+            addTrackSoon (u8 ("피아노"), [this]
+            {
+                if (session_.addSoundTrack ("grand") != nullptr && onPickInstrument)
+                    onPickInstrument();
+            });
+        });
+        m.addItem (u8 ("오디오 트랙 - 마이크 · 인터페이스 녹음, 오디오 파일"), [this] { addAudioSoon(); });
+        m.addItem (u8 ("드럼 트랙 - Pulse Drums 패드 16개"), [this]
+        {
+            addTrackSoon ("Drums", [this] { session_.addBuiltInTrack ("drums"); });
+        });
+        m.addSeparator();
+
+        // Pulse Band: 사람처럼 연주하는 드러머 · 베이스 · 건반 (코드 트랙을 따른다). 찾기 쉽게 맨 위 단계에 바로 둔다
+        for (const auto& [kind, label, trackName] : bandPlayers)
+            m.addItem (u8 (label), [this, kind = kind] { addBandSoon ({ kind }); });
+        m.addSeparator();
+
+        // 악기를 골라서 만들기
+        juce::PopupMenu instruments;
+        addSoundItems (instruments, {}, [this] (const juce::String& id, const juce::String& name) { addSoundSoon (id, name); });
+        instruments.addSeparator();
+        addSynths (instruments);
+        m.addSubMenu (u8 ("악기를 골라서 만들기"), instruments);
+
+        // 파일에서: 종류를 고르게 하지 않는다 (파일을 보고 안다)
+        m.addItem (u8 ("파일 가져오기… - 오디오 · 휴대폰 녹음 · 동영상 소리 · MIDI, 여러 개도"), [this] { if (onImportFiles) onImportFiles(); });
     }
     m.addSeparator();
 

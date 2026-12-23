@@ -2,6 +2,7 @@
 // "기획한 기능으로 실제로 작곡이 되느냐"를 본다: 기능마다 결과(트랙 · 노트 · 소리 · 파일)를 확인하고,
 // 그동안 화면 멈춤 · 소리 끊김 · CPU 를 잰다. 손가락으로 하는 곳(+ 메뉴, 화면 건반)은 실제 터치로.
 #include "DeviceScenario.h"
+#include "../ui/AddTrackSheet.h"
 #include "../ui/SessionPlayerSheet.h"
 
 namespace pd
@@ -54,54 +55,21 @@ void DeviceScenario::buildSong()
         startedAt_ = juce::Time::currentTimeMillis();
     });
 
-    // 1. + → 빈 MIDI 트랙 (손가락으로)
-    const auto addFromPlus = [this] (const juce::String& item, const juce::String& what)
+    // 1. + → 소리 하나를 톡 (손가락으로)
+    openAddTrack ("instrument", [this] (AddTrackPage& page)
     {
-        then (600, [this]
-        {
-            tracksBefore_ = session_.tracks().size();
-            menus_ = 0;
-            auto& add = main_.tracksArea().addButton();
-            if (! add.isShowing())
-                log ("+ is not showing: " + add.getScreenBounds().toString() + ", overlay " + juce::String (main_.overlay() != nullptr ? "open" : "none"));
-            tapOn (add);
-            lastPoll_ = juce::Time::getMillisecondCounterHiRes();
-        });
-        // 앞의 화면이 아직 닫히는 중이면 톡이 그쪽으로 간다: 1초 뒤에 다시 (쓰는 사람도 다시 누른다)
-        waitUntil ("+ menu", 3500, [this]
-        {
-            if (menus_ >= 1)
-                return true;
-            if (const auto now = juce::Time::getMillisecondCounterHiRes(); now - lastPoll_ > 1000.0)
-            {
-                lastPoll_ = now;
-                log ("the menu did not open, tapping + again");
-                tapOn (main_.tracksArea().addButton());
-            }
-            return false;
-        });
-        then (800, [this, item, what]
-        {
-            check (menus_ >= 1, "+ opens the new-track menu (" + what + ")");
-            if (auto* c = findByTitle (item))
-                pressOn (*c, 120);
-            else
-            {
-                ui::dismissAllMenus();
-                check (invokeMenuItem (item), "the + menu has '" + item + "'");
-            }
-        });
-        then (1200, [this, what]
-        {
-            check (session_.tracks().size() == tracksBefore_ + 1, what + " adds a track");
-            // 악기 고르기 · Pulse Band 설정 창이 떴으면 닫는다 (기본값으로 간다)
-            if (main_.overlay() != nullptr)
-                main_.backPressed();
-            main_.showSide (MainComponent::Side::none);
-        });
-    };
+        if (auto* row = page.soundList().getComponentForRowNumber (0))
+            pressOn (*row, 80);
+        else
+            page.chooseRow (0);
+    });
+    waitUntil ("instrument track", 4000, [this] { return session_.tracks().size() > tracksBefore_ && main_.overlay() == nullptr; });
+    then (600, [this]
+    {
+        check (session_.tracks().size() == tracksBefore_ + 1, "one tap on a sound adds a track with it");
+        main_.showSide (MainComponent::Side::none);
+    });
 
-    addFromPlus (juce::String::fromUTF8 ("악기 트랙"), "instrument track");
     then (300, [this]
     {
         auto* t = lastTrack (session_);
@@ -232,12 +200,23 @@ void DeviceScenario::buildSong()
         snap ("s2-edited");
     });
 
-    // 4. Pulse Band: 드러머 · 베이스 · 건반 (+ 메뉴 맨 위에서)
-    addFromPlus (juce::String::fromUTF8 ("Pulse Band 드러머"), "Band drummer");
-    addFromPlus (juce::String::fromUTF8 ("Pulse Band 베이스"), "Band bass");
-    addFromPlus (juce::String::fromUTF8 ("Pulse Band 건반"), "Band keys");
-    then (500, [this]
+    // 4. Pulse Band: 드러머 · 베이스 · 건반을 한꺼번에 (+ → 밴드 → 모두)
+    openAddTrack ("band", [this] (AddTrackPage& page) { tapOn (*page.tile (3)); });
+    waitUntil ("band menu", 3000, [this] { return menus_ >= 1; });
+    then (700, [this]
     {
+        if (auto* item = findByTitle (juce::String::fromUTF8 ("모두 한꺼번에")))
+            pressOn (*item, 120);
+        else
+            check (invokeMenuItem (juce::String::fromUTF8 ("모두 한꺼번에")), "the band menu offers the whole band at once");
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+    });
+    waitUntil ("whole band", 8000, [this] { return session_.tracks().size() >= tracksBefore_ + 3 && main_.overlay() == nullptr; });
+    then (800, [this]
+    {
+        check (session_.tracks().size() == tracksBefore_ + 3, "one tap brings the whole band ("
+                                                             + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s)");
+        check (! session_.chordEvents().empty(), "and writes chords for it to follow (" + juce::String ((int) session_.chordEvents().size()) + ")");
         const auto all = session_.tracks();
         int withNotes = 0;
         for (int i = 1; i < all.size(); ++i)

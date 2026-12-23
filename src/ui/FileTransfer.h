@@ -1,7 +1,12 @@
 #pragma once
 
+#include "ExportCards.h"
+#include "SystemInfo.h"
 #include "UrlStream.h"
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "../engine/AudioDecode.h"
+#include "../engine/DawProject.h"
+#include "../engine/SampleLibrary.h"
 #include "../engine/Session.h"
 
 namespace pd
@@ -16,38 +21,100 @@ public:
 
     using Done = std::function<void (bool ok, const juce::String& message)>;
 
-    /** 다음 가져오기에서 파일을 고른 뒤, 읽기 직전에 한 번 부른다 (고르기를 취소하면 부르지 않는다). */
+    ~FileTransfer() { *alive_ = false; }
+
+    /** 다음 가져오기에서 파일을 고르고 읽은 뒤, 곡에 넣기 직전에 한 번 부른다 (고르기를 취소하거나 못 읽으면 부르지 않는다). */
     std::function<void()> beforeUse;
+    /** 파일을 베끼고 푸는 동안 알릴 한 줄 (끝나면 빈 글자) */
+    std::function<void (const juce::String&)> onWorking;
 
-    void importMidi (double atBeat, Done done)
+    enum class Kind { audio, midi, lmms, dawproject };
+    /** 이름으로, 이름에 확장자가 없으면(안드로이드의 어떤 주소들) 내용으로 */
+    static Kind kindOf (const juce::String& name, const juce::File& file)
     {
-        open (u8 ("MIDI 파일 가져오기"), "*.mid;*.midi;*.smf", [this, atBeat, done] (const juce::URL& url, const juce::String& name)
+        const auto ext = name.fromLastOccurrenceOf (".", true, false).toLowerCase();
+        if (ext == ".mid" || ext == ".midi" || ext == ".smf")
+            return Kind::midi;
+        if (ext == ".mmp" || ext == ".mmpz")
+            return Kind::lmms;
+        if (ext == ".dawproject")
+            return Kind::dawproject;
+        char head[4] {};
+        juce::FileInputStream in (file);
+        if (in.openedOk() && in.read (head, 4) == 4)
         {
-            auto in = ui::openUrlStream (url);
-            const auto n = in != nullptr ? session_.importMidi (*in, name, atBeat) : 0;
-            done (n > 0, n > 0 ? u8 ("MIDI 트랙 ") + juce::String (n) + u8 ("개를 가져왔어요.") : u8 ("MIDI 파일을 읽지 못했어요."));
-        });
+            if (std::memcmp (head, "MThd", 4) == 0)
+                return Kind::midi;
+            if (std::memcmp (head, "PK\3\4", 4) == 0)
+                return Kind::dawproject;
+        }
+        return Kind::audio;
     }
 
-    void importLmms (Done done)
+    /** 무엇이든 한 번에, 여러 개도: 오디오 · 휴대폰 녹음 · 동영상의 소리 · MIDI · DAWproject · LMMS. 종류는 파일을 보고 안다.
+        베끼고 푸는 일은 뒤에서 하므로 화면이 멈추지 않는다. 오디오 여러 개(스템)는 저마다 새 트랙에, 같은 자리에서 시작한다. */
+    void importFiles (double atBeat, Done done)
     {
-        open (u8 ("LMMS 프로젝트 가져오기"), "*.mmp;*.mmpz", [this, done] (const juce::URL& url, const juce::String& name)
-        {
-            auto in = ui::openUrlStream (url);
-            juce::String report;
-            const auto n = in != nullptr ? session_.importLmms (*in, name, report) : 0;
-            done (n > 0, n > 0 ? report : (report.isNotEmpty() ? report : u8 ("LMMS 프로젝트를 읽지 못했어요.")));
-        });
+        pick (u8 ("파일 가져오기"), "*", true, [this, atBeat, done] (std::vector<Picked> picked) { importPicked (std::move (picked), atBeat, done); });
     }
 
-    void importAudio (double atBeat, Done done)
+    struct Picked
     {
-        open (u8 ("오디오 파일 가져오기"), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3", [this, atBeat, done] (const juce::URL& url, const juce::String& name)
+        juce::URL url;
+        juce::String name;
+    };
+    /** 마지막으로 가져온 것 가운데 첫 파일의 이름 (확장자 없이). 새 곡의 이름으로 쓴다. */
+    const juce::String& firstName() const { return firstName_; }
+
+    /** 고른 파일들을 넣는다 (시험은 여기로 바로 들어온다). */
+    void importPicked (std::vector<Picked> picked, double atBeat, Done done)
+    {
+        if (onWorking)
+            onWorking (picked.size() > 1 ? u8 ("파일 ") + juce::String ((int) picked.size()) + u8 ("개를 가져오는 중…") : u8 ("가져오는 중…"));
+        auto before = std::move (beforeUse);
+        beforeUse = nullptr;
+        juce::Thread::launch ([this, alive = alive_, picked = std::move (picked), atBeat, done, before]
         {
-            auto in = ui::openUrlStream (url);
-            auto* clip = in != nullptr ? session_.importAudio (*in, name, atBeat) : nullptr;
-            done (clip != nullptr, clip != nullptr ? u8 ("오디오를 가져왔어요.")
-                                                   : (session_.lastImportError().isNotEmpty() ? session_.lastImportError() : u8 ("파일을 열지 못했어요.")));
+            const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pulse-import", {}, false);
+            folder.createDirectory();
+            std::vector<Ready> ready;
+            for (const auto& p : picked)
+            {
+                Ready r;
+                r.name = p.name;
+                r.file = folder.getNonexistentChildFile (samples::legalFileName (juce::File::createLegalFileName (p.name)).upToLastOccurrenceOf (".", false, false),
+                                                         p.name.contains (".") ? p.name.fromLastOccurrenceOf (".", true, false).toLowerCase() : juce::String(), false);
+                auto in = ui::openUrlStream (p.url);
+                juce::FileOutputStream out (r.file);
+                if (in == nullptr || ! out.openedOk() || out.writeFromInputStream (*in, -1) <= 0)
+                    r.error = u8 ("파일을 열지 못했어요.");
+                out.flush();
+                in.reset();
+                if (r.error.isEmpty())
+                {
+                    r.kind = kindOf (r.name, r.file);
+                    if (r.kind == Kind::audio)
+                    {
+                        const auto wav = audiofiles::playable (r.file, folder, r.error);
+                        if (wav != r.file)
+                            r.file.deleteFile();
+                        r.file = wav;
+                    }
+                    else if (r.kind == Kind::dawproject)
+                        r.song = dawproject::unpack (r.file, folder.getChildFile ("song"), r.error);
+                }
+                ready.push_back (std::move (r));
+            }
+            juce::MessageManager::callAsync ([this, alive, ready = std::move (ready), folder, atBeat, done, before]
+            {
+                if (*alive)
+                {
+                    if (onWorking)
+                        onWorking ({});
+                    place (ready, atBeat, done, before);
+                }
+                folder.deleteRecursively();
+            });
         });
     }
 
@@ -55,137 +122,269 @@ public:
     {
         const auto name = onlyClip != nullptr ? onlyClip->getName() : session_.projectName();
         const auto clipId = onlyClip != nullptr ? onlyClip->itemID : te::EditItemID();
-        save (u8 ("MIDI 파일로 내보내기"), name + ".mid", "*.mid", [this, clipId] (juce::OutputStream& out)
+        save (name + ".mid", [this, clipId] (juce::OutputStream& out)
         {
             auto* clip = clipId.isValid() ? dynamic_cast<te::MidiClip*> (te::findClipForID (session_.edit(), clipId)) : nullptr;
             return session_.exportMidi (out, clip);
         }, done, u8 ("MIDI 파일로 내보냈어요."));
     }
 
-    void exportWav (Done done)
-    {
-        save (u8 ("WAV로 내보내기"), session_.projectName() + ".wav", "*.wav", [this] (juce::OutputStream& out)
-        {
-            // 렌더러는 파일에 쓰므로 임시 파일에 만든 뒤 옮긴다
-            const auto temp = juce::File::createTempFile (".wav");
-            bool ok = session_.exportWav (temp);
-            if (ok)
-            {
-                juce::FileInputStream in (temp);
-                ok = in.openedOk() && out.writeFromInputStream (in, -1) > 0;
-            }
-            temp.deleteFile();
-            return ok;
-        }, done, u8 ("WAV로 내보냈어요."));
-    }
-
     /** 다른 DAW용 프로젝트 (DAWproject 또는 Reaper zip). */
     void exportForDaw (bool reaper, Done done)
     {
         const auto name = session_.projectName() + (reaper ? juce::String (" Reaper.zip") : juce::String (".dawproject"));
-        save (reaper ? u8 ("Reaper 프로젝트로 내보내기") : u8 ("DAWproject로 내보내기"), name, reaper ? "*.zip" : "*.dawproject",
-              [this, reaper] (juce::OutputStream& out) { return reaper ? session_.exportReaperProject (out) : session_.exportDawProject (out); },
+        save (name, [this, reaper] (juce::OutputStream& out) { return reaper ? session_.exportReaperProject (out) : session_.exportDawProject (out); },
               done, reaper ? u8 ("Reaper 프로젝트(zip)로 내보냈어요.") : u8 ("DAWproject로 내보냈어요. Bitwig·Studio One·Cubase에서 열 수 있어요."));
     }
 
-    /** 오디오 내보내기 (형식·범위·노멀라이즈). stems면 트랙마다 한 파일을 .zip 하나로 묶어 저장한다. */
+    /** 오디오 내보내기 (형식·범위·노멀라이즈). stems면 트랙마다 한 파일을 .zip 하나로 묶는다.
+        뒤에서 만들고 그동안 진행 카드가 화면을 덮는다 (취소할 수 있다). 다 되면 저장하고 공유를 권한다. */
     void exportAudio (const Session::ExportOptions& o, bool stems, Done done)
     {
         const auto ext = Session::extensionFor (o.format);
-        const auto name = session_.projectName() + (stems ? juce::String (" Stems.zip") : ext);
-        save (stems ? u8 ("스템 내보내기") : u8 ("오디오 내보내기"), name, stems ? juce::String ("*.zip") : "*" + ext, [this, o, stems, ext] (juce::OutputStream& out)
+        const auto name = juce::File::createLegalFileName (session_.projectName() + (stems ? juce::String (" Stems.zip") : ext));
+        const auto folder = freshFolder();
+        const auto card = showProgress (u8 ("내보내는 중…"), [this] { return session_.exportProgress(); }, [this] { session_.cancelExport(); });
+        session_.startExport (stems ? folder.getChildFile ("stems") : folder.getChildFile (name), o, stems,
+                              [this, alive = alive_, folder, name, stems, done, card] (juce::Array<juce::File> files, juce::String error)
         {
-            if (! stems)
+            if (! *alive || files.isEmpty())
             {
-                const auto temp = juce::File::createTempFile (ext);
-                bool ok = session_.exportAudio (temp, o);
-                if (ok)
-                {
-                    juce::FileInputStream in (temp);
-                    ok = in.openedOk() && out.writeFromInputStream (in, -1) > 0;
-                }
-                temp.deleteFile();
-                return ok;
+                folder.deleteRecursively();
+                hide (card);
+                if (*alive && error.isNotEmpty())
+                    done (false, u8 ("내보내지 못했어요. ") + error);
+                return; // 취소했으면 조용히
             }
-
-            const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pocketdaw-stems", {});
-            const auto files = session_.exportStems (folder, o);
-            juce::ZipFile::Builder zip;
-            for (auto& f : files)
-                zip.addFile (f, 0, f.getFileName()); // 오디오는 이미 압축이 잘 안 되므로 저장만
-            const auto ok = ! files.isEmpty() && zip.writeToStream (out, nullptr);
-            folder.deleteRecursively();
-            return ok;
-        }, done, stems ? u8 ("트랙별 파일을 zip으로 내보냈어요.") : u8 ("오디오로 내보냈어요."));
+            if (card != nullptr)
+                card->setTitleText (u8 ("저장하는 중…"));
+            deliver (folder, name, stems ? u8 ("트랙별 파일을 zip으로 내보냈어요.") : u8 ("오디오로 내보냈어요."), done, card, [files, stems, target = folder.getChildFile (name)]
+            {
+                if (! stems)
+                    return target.existsAsFile();
+                juce::ZipFile::Builder zip;
+                for (auto& f : files)
+                    zip.addFile (f, 0, f.getFileName()); // 오디오는 이미 압축이 잘 안 되므로 저장만
+                juce::FileOutputStream out (target);
+                return out.openedOk() && zip.writeToStream (out, nullptr);
+            });
+        });
     }
+
+    /** 화면이 겹침 화면을 띄우는 길 (MainComponent 가 하나 이어 두면 어느 화면의 FileTransfer 든 쓴다) */
+    static inline std::function<void (std::unique_ptr<juce::Component>)> showOver;
+    /** 한 줄 알림 (부른 화면이 이미 닫혔을 때) */
+    static inline std::function<void (const juce::String&)> tell;
 
 private:
     static juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
 
-    void open (const juce::String& title, const juce::String& patterns,
-               std::function<void (const juce::URL&, const juce::String& fileName)> use)
+    struct Ready
+    {
+        juce::File file;
+        juce::String name, error;
+        Kind kind = Kind::audio;
+        std::optional<dawproject::Bundle> song; // DAWproject 이면 풀어 둔 곡
+    };
+
+    /** 풀어 둔 파일을 곡에 넣는다 (메시지 스레드) */
+    void place (const std::vector<Ready>& ready, double atBeat, const Done& done, const std::function<void()>& before)
+    {
+        firstName_ = ready.empty() ? juce::String() : ready.front().name.contains (".") ? ready.front().name.upToLastOccurrenceOf (".", false, false) : ready.front().name;
+        // DAWproject 는 곡 하나라서 새 프로젝트로 연다
+        for (const auto& r : ready)
+            if (r.song.has_value())
+            {
+                juce::String report;
+                const auto ok = session_.importDawProject (*r.song, firstName_, report) > 0;
+                done (ok, report);
+                return;
+            }
+
+        juce::StringArray good, bad;
+        for (const auto& r : ready)
+            if (r.error.isNotEmpty())
+                bad.addIfNotAlreadyThere (ready.size() > 1 ? r.name + ": " + r.error : r.error);
+        if (bad.size() < (int) ready.size() && before)
+            before();
+
+        int audio = 0, midi = 0;
+        juce::String lmms;
+        for (const auto& r : ready)
+        {
+            if (r.error.isNotEmpty())
+                continue;
+            if (r.kind == Kind::audio)
+            {
+                if (session_.importAudioFile (r.file, r.name, atBeat) != nullptr)
+                    ++audio;
+                else
+                    bad.addIfNotAlreadyThere (session_.lastImportError());
+            }
+            else if (r.kind == Kind::midi)
+            {
+                if (const auto n = session_.importMidiFile (r.file, 0.0); n > 0)
+                    midi += n;
+                else
+                    bad.addIfNotAlreadyThere (u8 ("MIDI 파일을 읽지 못했어요."));
+            }
+            else
+            {
+                juce::FileInputStream in (r.file);
+                juce::String text;
+                if (session_.importLmms (in, r.name, text) > 0)
+                    lmms = text;
+                else
+                    bad.addIfNotAlreadyThere (text.isNotEmpty() ? text : u8 ("LMMS 프로젝트를 읽지 못했어요."));
+            }
+        }
+        if (audio > 0)
+            good.add (audio == 1 ? u8 ("오디오") : u8 ("오디오 ") + juce::String (audio) + u8 ("개"));
+        if (midi > 0)
+            good.add (u8 ("MIDI 트랙 ") + juce::String (midi) + u8 ("개"));
+        auto report = lmms;
+        if (! good.isEmpty())
+            report = good.joinIntoString (u8 (" · ")) + u8 ("를 가져왔어요.") + (lmms.isNotEmpty() ? " " + lmms : juce::String());
+        done (report.isNotEmpty(), (report + " " + bad.joinIntoString (" ")).trim());
+    }
+
+    void pick (const juce::String& title, const juce::String& patterns, bool several, std::function<void (std::vector<Picked>)> use)
     {
         chooser_ = std::make_unique<juce::FileChooser> (title, juce::File(), patterns);
-        chooser_->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                               [this, use] (const juce::FileChooser& fc)
+        chooser_->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                   | (several ? juce::FileBrowserComponent::canSelectMultipleItems : 0),
+                               [use] (const juce::FileChooser& fc)
                                {
-                                   const auto url = fc.getURLResult();
-                                   auto before = std::move (beforeUse);
-                                   beforeUse = nullptr;
-                                   if (url.isEmpty())
-                                       return;
-                                   if (before)
-                                       before();
-                                   juce::String name;
-                                   if (url.isLocalFile())
-                                       name = url.getLocalFile().getFileName();
-                                  #if JUCE_ANDROID
-                                   else
-                                       name = juce::AndroidDocument::fromDocument (url).getInfo().getName(); // content:// 주소의 보이는 이름
-                                  #endif
-                                   if (name.isEmpty())
-                                       name = juce::URL::removeEscapeChars (url.getFileName()).fromLastOccurrenceOf ("/", false, false);
-                                   use (url, name);
+                                   std::vector<Picked> picked;
+                                   for (const auto& url : fc.getURLResults())
+                                   {
+                                       if (url.isEmpty())
+                                           continue;
+                                       juce::String name;
+                                       if (url.isLocalFile())
+                                           name = url.getLocalFile().getFileName();
+                                      #if JUCE_ANDROID
+                                       else
+                                           name = juce::AndroidDocument::fromDocument (url).getInfo().getName(); // content:// 주소의 보이는 이름
+                                      #endif
+                                       if (name.isEmpty())
+                                           name = juce::URL::removeEscapeChars (url.getFileName()).fromLastOccurrenceOf ("/", false, false);
+                                       picked.push_back ({ url, name });
+                                   }
+                                   if (! picked.empty())
+                                       use (std::move (picked));
                                });
     }
 
-    void save (const juce::String& title, const juce::String& suggestedName, const juce::String& pattern,
-               std::function<bool (juce::OutputStream&)> write, Done done, const juce::String& okMessage)
+    static juce::File freshFolder()
+    {
+        const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pulse-export", {}, false);
+        folder.createDirectory();
+        return folder;
+    }
+
+    using Card = juce::Component::SafePointer<ProgressCard>;
+    static Card showProgress (const juce::String& title, std::function<float()> progress, std::function<void()> cancel)
+    {
+        if (! showOver)
+            return {};
+        auto card = std::make_unique<ProgressCard> (title, std::move (progress), std::move (cancel));
+        Card weak (card.get());
+        showOver (std::move (card));
+        return weak;
+    }
+    static void hide (const Card& card)
+    {
+        if (card != nullptr && card->onClose)
+            card->onClose();
+    }
+
+    /** folder/name 을 make 로 마저 만들어(뒤의 스레드) 사람에게 준다. 안드로이드 10+ 는 음악 · 다운로드 폴더에 저장하고 공유를 권한다.
+        다른 곳에서는 저장할 곳을 묻는다. 끝나면 folder 를 지운다. */
+    void deliver (const juce::File& folder, const juce::String& name, const juce::String& okMessage, Done done, Card card, std::function<bool()> make)
+    {
+        juce::Thread::launch ([this, alive = alive_, folder, name, okMessage, done, card, make]
+        {
+            const auto file = folder.getChildFile (name);
+            const auto ok = make();
+            const auto mime = systeminfo::mimeOf (name);
+            const auto uri = ok ? systeminfo::saveToShared (file, name, mime) : juce::String();
+            juce::MessageManager::callAsync ([this, alive, folder, file, name, okMessage, done, card, ok, uri, mime]
+            {
+                hide (card);
+                if (! *alive || ! ok)
+                {
+                    folder.deleteRecursively();
+                    if (*alive)
+                        done (false, u8 ("내보내지 못했어요. 저장 공간이 모자라지 않은지 봐 주세요."));
+                    return;
+                }
+                if (uri.isEmpty() || ! showOver)
+                {
+                    askWhere (folder, file, name, done, okMessage);
+                    return;
+                }
+                auto page = std::make_unique<ExportDonePage> (name, mime.startsWith ("audio/") ? u8 ("휴대폰의 음악 폴더(Music/Pulse)에 저장했어요") : u8 ("휴대폰의 다운로드 폴더(Download/Pulse)에 저장했어요"),
+                                                              [uri, mime, name] { systeminfo::shareUri (uri, mime, name); },
+                                                              [this, alive, folder, file, name, okMessage, done] { if (*alive) askWhere (folder, file, name, done, okMessage); });
+                showOver (std::make_unique<ui::Sheet> (u8 ("다 됐어요"), std::move (page)));
+                done (true, {});
+            });
+        });
+    }
+
+    /** 만들어 둔 파일을 고른 자리에 베낀다 */
+    void askWhere (const juce::File& folder, const juce::File& file, const juce::String& name, Done done, const juce::String& okMessage)
     {
        #if JUCE_ANDROID || JUCE_IOS
-        const auto folder = folders::exports();
+        const auto start = folders::exports();
        #else
-        const auto folder = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+        const auto start = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
        #endif
-        const auto suggested = folder.getChildFile (juce::File::createLegalFileName (suggestedName));
-        chooser_ = std::make_unique<juce::FileChooser> (title, suggested, pattern);
+        chooser_ = std::make_unique<juce::FileChooser> (u8 ("저장할 곳"), start.getChildFile (name), "*" + file.getFileExtension());
         chooser_->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                    | juce::FileBrowserComponent::warnAboutOverwriting,
-                               [write, done, okMessage] (const juce::FileChooser& fc)
+                               [folder, file, done, okMessage] (const juce::FileChooser& fc)
                                {
                                    const auto url = fc.getURLResult();
                                    if (url.isEmpty())
-                                       return;
-
+                                       return; // 임시 파일은 다음에 켤 때 정리된다 (다시 고를 수 있게 지금은 둔다)
+                                   juce::FileInputStream in (file);
                                    bool ok = false;
                                    if (url.isLocalFile())
                                    {
                                        auto f = url.getLocalFile();
                                        f.deleteFile();
                                        juce::FileOutputStream out (f);
-                                       ok = out.openedOk() && write (out);
+                                       ok = in.openedOk() && out.openedOk() && out.writeFromInputStream (in, -1) > 0;
                                        out.flush();
                                    }
                                    else if (auto out = url.createOutputStream())
-                                   {
-                                       ok = write (*out);
-                                   }
+                                       ok = in.openedOk() && out->writeFromInputStream (in, -1) > 0;
+                                   if (ok)
+                                       folder.deleteRecursively();
                                    done (ok, ok ? okMessage : juce::String::fromUTF8 ("내보내지 못했어요."));
                                });
     }
 
+    /** 바로 쓸 수 있는 것(MIDI · 다른 DAW 의 곡): 임시 파일에 쓴 다음 deliver 와 같은 길로 */
+    void save (const juce::String& suggestedName, std::function<bool (juce::OutputStream&)> write, Done done, const juce::String& okMessage)
+    {
+        const auto name = juce::File::createLegalFileName (suggestedName);
+        const auto folder = freshFolder();
+        bool ok = false;
+        {
+            juce::FileOutputStream out (folder.getChildFile (name));
+            ok = out.openedOk() && write (out);
+            out.flush();
+        }
+        deliver (folder, name, okMessage, done, {}, [ok] { return ok; });
+    }
+
     Session& session_;
     std::unique_ptr<juce::FileChooser> chooser_;
+    juce::String firstName_;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool> (true);
 };
 
 } // namespace pd

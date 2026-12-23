@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AppSettings.h"
 #include "../engine/Sounds.h"
 #include "../plugins/drums/PulseDrums.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -48,6 +49,7 @@ inline juce::String currentSound (const Session& session, te::AudioTrack& t)
 /** addSoundItems 가 준 id 로 트랙의 악기를 바꾼다 */
 inline void applySound (Session& session, te::AudioTrack& t, const juce::String& id)
 {
+    settings::noteRecentSound (id);
     if (! id.startsWith ("kit:"))
     {
         session.setSound (t, id);
@@ -61,6 +63,7 @@ inline void applySound (Session& session, te::AudioTrack& t, const juce::String&
 /** … 새 트랙으로 */
 inline te::AudioTrack* addTrackWithSound (Session& session, const juce::String& id, const juce::String& name)
 {
+    settings::noteRecentSound (id);
     if (! id.startsWith ("kit:"))
         return session.addSoundTrack (id, name);
     auto* t = session.addBuiltInTrack ("drums", name);

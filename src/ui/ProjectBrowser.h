@@ -4,6 +4,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../engine/Session.h"
+#include "AppSettings.h"
 #include "Components.h"
 #include "Haptics.h"
 #include "FileTransfer.h"
@@ -257,7 +258,9 @@ public:
         addRow (ui::u8 ("범위"), what_, 300);
         addSection (ui::u8 ("파일"));
         format_.onChange = [this] (int) { updateEnabled(); };
-        addRow (ui::u8 ("형식"), format_, 300, ui::u8 ("WAV·AIFF 무손실 · FLAC 무손실 압축 · OGG 작은 파일"));
+        addRow (ui::u8 ("형식"), format_, 340, Session::canExport (Session::ExportOptions::Format::m4a)
+                                                   ? ui::u8 ("M4A 메신저 · 휴대폰용 작은 파일 · WAV·AIFF 무손실 · FLAC 무손실 압축 · OGG")
+                                                   : ui::u8 ("WAV·AIFF 무손실 · FLAC 무손실 압축 · OGG 작은 파일"));
         bits_.setSelected (1);
         addRow (ui::u8 ("비트"), bits_, 220);
         addRow (ui::u8 ("샘플레이트"), rate_, 300);
@@ -278,7 +281,23 @@ public:
             noticeButton_.onClick = [this] { if (onShowNotices) onShowNotices (used_); };
             addRow (ui::u8 ("라이선스"), noticeButton_, 320, names.joinIntoString (juce::String::fromUTF8 (" · ")));
         }
+        // 지난번에 내보낸 대로 시작한다 (같은 형식을 매번 다시 고르지 않게). 범위는 곡마다 다르니 늘 '곡 전체'
+        if (const auto last = settings::lastExport(); last.size() == 4)
+        {
+            if (const auto f = formatNames().indexOf (last[0]); f >= 0)
+                format_.setSelected (f);
+            bits_.setSelected (juce::jlimit (0, 2, last[1].getIntValue()));
+            rate_.setSelected (juce::jlimit (0, 3, last[2].getIntValue()));
+            normalise_.setToggleState (last[3].getIntValue() != 0, juce::dontSendNotification);
+        }
         updateEnabled();
+    }
+
+    /** 이 설정으로 내보낸다: 다음에도 이대로 시작하게 적어 두고 돌려준다 */
+    Session::ExportOptions chosen() const
+    {
+        settings::setLastExport ({ formatNames()[format_.selected()], juce::String (bits_.selected()), juce::String (rate_.selected()), normalise_.getToggleState() ? "1" : "0" });
+        return options();
     }
 
     std::function<void (const std::vector<notices::Item>&)> onShowNotices;
@@ -288,9 +307,7 @@ public:
     Session::ExportOptions options() const
     {
         Session::ExportOptions o;
-        using F = Session::ExportOptions::Format;
-        const F formats[] = { F::wav, F::flac, F::ogg, F::aiff };
-        o.format = formats[format_.selected()];
+        o.format = formatAt (format_.selected());
         o.bitDepth = bits_.selected() == 0 ? 16 : bits_.selected() == 1 ? 24 : 32;
         o.sampleRate = rate_.selected() == 0 ? 0.0 : rate_.selected() == 1 ? 44100.0 : rate_.selected() == 2 ? 48000.0 : 96000.0;
         o.loopOnly = what_.selected() == 1;
@@ -306,14 +323,31 @@ public:
 private:
     void updateEnabled()
     {
-        // OGG는 비트 깊이가 없고, FLAC은 24비트까지
-        bits_.setEnabled (format_.selected() != 2);
-        if (format_.selected() == 1 && bits_.selected() == 2)
+        // OGG · M4A 는 비트 깊이가 없고, FLAC은 24비트까지
+        using F = Session::ExportOptions::Format;
+        const auto f = formatAt (format_.selected());
+        bits_.setEnabled (f != F::ogg && f != F::m4a);
+        if (f == F::flac && bits_.selected() == 2)
             bits_.setSelected (1);
     }
 
+    /** 고를 수 있는 형식. M4A 는 휴대폰의 코덱이 있을 때만 (메신저 · 휴대폰에서 바로 들리는 작은 파일) */
+    static juce::StringArray formatNames()
+    {
+        juce::StringArray names { "WAV", "FLAC", "OGG", "AIFF" };
+        if (Session::canExport (Session::ExportOptions::Format::m4a))
+            names.insert (1, "M4A");
+        return names;
+    }
+    static Session::ExportOptions::Format formatAt (int i)
+    {
+        using F = Session::ExportOptions::Format;
+        const auto name = formatNames()[i];
+        return name == "M4A" ? F::m4a : name == "FLAC" ? F::flac : name == "OGG" ? F::ogg : name == "AIFF" ? F::aiff : F::wav;
+    }
+
     ui::Segmented what_ { juce::StringArray { juce::String::fromUTF8 ("곡 전체"), juce::String::fromUTF8 ("루프 구간"), juce::String::fromUTF8 ("트랙별") } };
-    ui::Segmented format_ { juce::StringArray { "WAV", "FLAC", "OGG", "AIFF" } };
+    ui::Segmented format_ { formatNames() };
     ui::Segmented bits_ { juce::StringArray { "16", "24", "32" } };
     ui::Segmented rate_ { juce::StringArray { juce::String::fromUTF8 ("장치"), "44.1k", "48k", "96k" } };
     ui::Toggle normalise_;
@@ -355,7 +389,7 @@ public:
             addAndMakeVisible (*b);
         }
         save_.onClick = [this] { done (session_.save() ? ui::u8 ("저장했어요.") : ui::u8 ("저장하지 못했어요.")); };
-        import_.onClick = [this] { showImportMenu(); };
+        import_.onClick = [this] { importFiles(); };
         export_.onClick = [this] { showExportMenu(); };
         audio_.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
 
@@ -492,6 +526,20 @@ private:
             onClose();
     }
 
+    /** 파일을 주고받는 일은 이 화면이 닫힌 뒤에 끝날 수 있다 (진행 카드가 이 시트 자리에 뜬다): 그때는 알림으로 */
+    FileTransfer::Done reply()
+    {
+        return [safe = juce::Component::SafePointer<ProjectBrowser> (this)] (bool, const juce::String& message)
+        {
+            if (safe != nullptr)
+                safe->done (message);
+            else if (FileTransfer::tell && message.isNotEmpty())
+                FileTransfer::tell (message);
+        };
+    }
+
+    FileTransfer& transfer() { return shared != nullptr ? *shared : own_; }
+
     void done (const juce::String& message)
     {
         refresh();
@@ -519,7 +567,7 @@ private:
     {
         if (sheet == nullptr)
         {
-            transfer_.exportWav ([this] (bool, const juce::String& msg) { done (msg); });
+            transfer().exportAudio ({}, false, reply());
             return;
         }
         auto page = std::make_unique<ExportPage> (notices::forSession (session_));
@@ -531,14 +579,16 @@ private:
         };
         sheet->push (ui::u8 ("오디오 내보내기"), std::move (page), ui::u8 ("내보내기"), [this, p]
         {
-            const auto o = p->options();
+            const auto o = p->chosen();
             const auto stems = p->stems();
             sheet->back();
-            transfer_.exportAudio (o, stems, [this] (bool, const juce::String& msg) { done (msg); });
+            transfer().exportAudio (o, stems, reply());
         });
     }
 
 public:
+    /** 이 화면보다 오래 사는 것(MainComponent 의 것)을 빌려 쓴다 */
+    FileTransfer* shared = nullptr;
     /** 시험용: 내보내기 페이지를 연다. */
     void openExportPage() { showExportPage(); }
 
@@ -573,15 +623,10 @@ private:
                                       });
     }
 
-    void showImportMenu()
+    /** 오디오 · 휴대폰 녹음 · 동영상 소리 · MIDI · 다른 DAW 의 곡(DAWproject) · LMMS. 종류는 파일을 보고 안다. */
+    void importFiles()
     {
-        juce::PopupMenu m;
-        m.addItem (ui::u8 ("MIDI 파일 (.mid)…"), [this] { transfer_.importMidi (0.0, [this] (bool, const juce::String& msg) { done (msg); }); });
-        m.addItem (ui::u8 ("오디오 파일 (WAV·AIFF·FLAC·OGG·MP3)…"), [this]
-        {
-            transfer_.importAudio (session_.positionBeats(), [this] (bool, const juce::String& msg) { done (msg); });
-        });
-        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&import_).withStandardItemHeight (theme::size::row));
+        transfer().importFiles (session_.positionBeats(), reply());
     }
 
     void showExportMenu()
@@ -595,10 +640,10 @@ private:
                 sheet->push (ui::u8 ("마스터링 도우미"), std::make_unique<ui::Scroller> (std::move (page)));
             });
         m.addItem (ui::u8 ("오디오 (WAV·FLAC·OGG·스템)…"), [this] { showExportPage(); });
-        m.addItem (ui::u8 ("MIDI 파일 (모든 트랙)…"), [this] { transfer_.exportMidi (nullptr, [this] (bool, const juce::String& msg) { done (msg); }); });
+        m.addItem (ui::u8 ("MIDI 파일 (모든 트랙)…"), [this] { transfer().exportMidi (nullptr, reply()); });
         m.addSectionHeader (ui::u8 ("다른 DAW로"));
-        m.addItem (ui::u8 ("DAWproject (Bitwig·Studio One·Cubase)…"), [this] { transfer_.exportForDaw (false, [this] (bool, const juce::String& msg) { done (msg); }); });
-        m.addItem (ui::u8 ("Reaper 프로젝트 (.rpp + 오디오)…"), [this] { transfer_.exportForDaw (true, [this] (bool, const juce::String& msg) { done (msg); }); });
+        m.addItem (ui::u8 ("DAWproject (Bitwig·Studio One·Cubase)…"), [this] { transfer().exportForDaw (false, reply()); });
+        m.addItem (ui::u8 ("Reaper 프로젝트 (.rpp + 오디오)…"), [this] { transfer().exportForDaw (true, reply()); });
         m.addItem (ui::u8 ("트랙별 오디오…"), [this]
         {
             showExportPage();
@@ -618,7 +663,7 @@ private:
                      save_ { juce::String::fromUTF8 ("저장") }, import_ { juce::String::fromUTF8 ("가져오기") },
                      export_ { juce::String::fromUTF8 ("내보내기") }, audio_ { juce::String::fromUTF8 ("오디오") };
     juce::Label status_;
-    FileTransfer transfer_ { session_ };
+    FileTransfer own_ { session_ };
 };
 
 } // namespace pd

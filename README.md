@@ -83,9 +83,16 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
   APK 에셋에 넣는다. Spleeter 와 달리 11kHz 위도 나눠서 넷을 더하면 원래 소리가 된다
 - **MIDI 녹음** (녹음 단추 · R): 선택한 트랙에 화면 건반·외부 MIDI 건반으로 친 것을 녹음. 녹음 중엔 빨간 리전이 자라며
   노트가 보이고, 멈추면 마디 단위 클립이 된다. 루프를 켜면 돌 때마다 같은 구간에 겹쳐 쌓인다(오버더브). 되돌리기 한 번
-- **가져오기·내보내기** (프로젝트 창, 트랙 + 메뉴): MIDI 파일 가져오기(트랙·채널마다 악기 트랙, 빈 프로젝트면 템포도),
-  곡 전체·클립 하나를 MIDI로 내보내기, WAV 내보내기, **오디오 파일 가져오기**(WAV·AIFF·FLAC·OGG·MP3 → 프로젝트의
-  `<이름>_Audio` 폴더, 압축 형식은 WAV로 풀어 둠) — 오디오 트랙에 파형 리전으로, 이동·길이·자르기·복제·게인
+- **가져오기** (트랙 + → 파일, 첫 화면의 '파일로 시작', 프로젝트 창): 무엇이든 한 번에, 여러 개도 고른다. 오디오(WAV·AIFF·FLAC·OGG·MP3),
+  휴대폰 음성 녹음·동영상의 소리(M4A·AAC·MP4·AMR…, 휴대폰의 코덱으로 푼다), MIDI(트랙·채널마다 악기 트랙, 빈 프로젝트면 템포도),
+  다른 DAW의 곡(DAWproject)과 LMMS. 오디오는 프로젝트의 `<이름>_Audio` 폴더에 WAV로 두고 저마다 새 트랙에 파형 리전으로 놓는다
+- **다른 DAW와 주고받기 (DAWproject)**: 트랙 순서·폴더(묶음)·색·볼륨·팬·뮤트, 템포·박자 변화와 마커, 볼륨·팬 오토메이션, 되풀이와 리전 속의 리전,
+  박자에 맞춰 늘인 오디오(맞춤점마다 나눠서)·페이드까지 읽고 쓴다. Vital·Dexed·OB-Xf로 만든 트랙은 앱 안의 같은 신스에 저장된 소리 그대로 옮기고,
+  없는 악기는 비슷한 순정 소리로 바꾼 뒤 무엇을 바꿨는지 알려 준다 (`src/engine/DawProject.*`, `DawProjectImport.cpp`)
+- **내보내기**: 곡 전체·루프 구간·트랙별을 WAV·M4A·FLAC·OGG·AIFF로, 클립 하나나 곡을 MIDI로, 다른 DAW용(DAWproject·Reaper)으로.
+  뒤에서 만들고(진행 카드, 취소), 안드로이드 10+ 는 음악 폴더에 저장한 다음 메신저 등으로 바로 공유한다
+- **트랙 추가** (+): 녹음·드럼·파일·밴드 큰 칸과 갈래별 소리. 최근에 쓴 소리가 먼저 나온다. '밴드 → 모두 한꺼번에' 는 드러머·베이스·건반을 코드와 함께 넣는다
+- **오디오 장치**: 버퍼를 때에 맞게 저절로 고르고, 꽂고 빼는 것을 바로 알아차린다 ([docs/AUDIO.md](docs/AUDIO.md))
 - **편집**: 클립 복사·잘라내기·붙여넣기(Ctrl+C/X/V, 재생 위치에), 클립 이름 바꾸기, 트랙 복제·위아래로 옮기기
 - **인스펙터**: 트랙 이름·색·볼륨·팬, 클립 정보·음 옮기기(±1, ±12)·길이 조절, 오디오 클립은 게인(±1, ±6 dB)
 - **화면 비율**: 폰(20:9·좁은 폰·접는 폰 바깥), 접는 폰 안쪽, 4:3·3:2·16:10 태블릿, 화면 분할, 작은 창, 16:9, 21:9를
@@ -190,7 +197,8 @@ GitHub Actions(`.github/workflows/android.yml`)가 같은 과정으로 APK(arm64
    ```
 2. `tracktion_engine/modules/juce/extras/Projucer`를 빌드하고 `tools/prepare_android.sh <Projucer>`를 돌린다.
    `.jucer`를 다시 만들고 `Builds/Android`를 만든다.
-   이때 `tools/patch_juce_android.py`가 JUCE의 Oboe 코드에 ADPF 힌트 한 줄을 넣는다 (여러 번 돌려도 한 번만).
+   이때 `tools/patch_juce_android.py`가 JUCE의 Oboe 코드를 고친다: 버퍼를 닫지 않고 바꾸기, 꽂은 장치 찾기 등 (여러 번 돌려도 한 번만.
+   까닭은 그 파일 맨 위와 [docs/AUDIO.md](docs/AUDIO.md)). 엔진은 `tools/patch_tracktion.sh`가 고친다.
 3. Android Studio로 `Builds/Android`를 열고 폰에 설치한다. (최소 Android 8.0, Release는 arm64-v8a, 오디오는 Oboe)
 
 GitHub Actions에서 APK(arm64-v8a) 빌드가 된다 (Actions의 `PocketDAW-android` 결과물). 아직 실기기에서 실행해 보지는 않았다.

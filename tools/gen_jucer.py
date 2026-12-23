@@ -29,12 +29,13 @@ manifest_xml = quoteattr('<manifest><application android:label="Pulse" android:i
                          '<intent-filter><action android:name="com.google.intent.action.TEST_LOOP"/>'
                          '<category android:name="android.intent.category.DEFAULT"/>'
                          '<data android:mimeType="application/javascript"/></intent-filter>'
-                         # 다른 앱(브라우저 다운로드 · 파일 앱)에서 플러그인 파일을 'Pulse로 열기' · '공유' (src/ui/SystemInfo.cpp takeSharedFiles)
+                         # 다른 앱(브라우저 다운로드 · 파일 앱 · 메신저 · 음성 녹음)에서 플러그인 · 소리 · MIDI · 곡 파일을 'Pulse로 열기' · '공유' (src/ui/SystemInfo.cpp takeSharedFiles).
+                         # 동영상(소리만 쓴다)은 '공유' 에만: 영상을 열 때마다 목록에 끼면 거슬린다
                          '<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/>'
-                         '<data android:mimeType="application/zip"/><data android:mimeType="application/x-zip-compressed"/><data android:mimeType="application/x-msdownload"/><data android:mimeType="application/x-msi"/><data android:mimeType="application/x-ms-installer"/><data android:mimeType="application/vnd.microsoft.portable-executable"/><data android:mimeType="application/x-dosexec"/><data android:mimeType="application/octet-stream"/><data android:mimeType="audio/*"/></intent-filter>'
+                         '<data android:mimeType="application/zip"/><data android:mimeType="application/x-zip-compressed"/><data android:mimeType="application/x-msdownload"/><data android:mimeType="application/x-msi"/><data android:mimeType="application/x-ms-installer"/><data android:mimeType="application/vnd.microsoft.portable-executable"/><data android:mimeType="application/x-dosexec"/><data android:mimeType="application/octet-stream"/><data android:mimeType="application/x-midi"/><data android:mimeType="application/midi"/><data android:mimeType="audio/*"/></intent-filter>'
                          '<intent-filter><action android:name="android.intent.action.SEND"/><action android:name="android.intent.action.SEND_MULTIPLE"/>'
                          '<category android:name="android.intent.category.DEFAULT"/>'
-                         '<data android:mimeType="application/zip"/><data android:mimeType="application/x-zip-compressed"/><data android:mimeType="application/x-msdownload"/><data android:mimeType="application/x-msi"/><data android:mimeType="application/x-ms-installer"/><data android:mimeType="application/vnd.microsoft.portable-executable"/><data android:mimeType="application/x-dosexec"/><data android:mimeType="application/octet-stream"/><data android:mimeType="audio/*"/></intent-filter>'
+                         '<data android:mimeType="application/zip"/><data android:mimeType="application/x-zip-compressed"/><data android:mimeType="application/x-msdownload"/><data android:mimeType="application/x-msi"/><data android:mimeType="application/x-ms-installer"/><data android:mimeType="application/vnd.microsoft.portable-executable"/><data android:mimeType="application/x-dosexec"/><data android:mimeType="application/octet-stream"/><data android:mimeType="application/x-midi"/><data android:mimeType="application/midi"/><data android:mimeType="audio/*"/><data android:mimeType="video/*"/></intent-filter>'
                          # 브라우저에서 Splice 로그인을 마치고 돌아올 주소 (src/net/SpliceCatalog.h 의 appRedirect)
                          '<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/>'
                          '<category android:name="android.intent.category.BROWSABLE"/><data android:scheme="com.pocketdaw.app"/></intent-filter></activity>'
@@ -44,7 +45,10 @@ juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats",
                 "juce_audio_processors_headless", "juce_audio_utils", "juce_core", "juce_cryptography", "juce_data_structures", "juce_dsp",
                 "juce_events", "juce_graphics", "juce_gui_basics", "juce_gui_extra", "juce_opengl", "juce_osc"]
 tracktion_modules = ["tracktion_core", "tracktion_engine", "tracktion_graph"]
-defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "JUCE_USE_MP3AUDIOFORMAT=1", "TRACKTION_AIR_WINDOWS=1", "TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1", "JUCE_PLUGINHOST_VST3=0",
+defines = ["JUCE_WEB_BROWSER=0", "JUCE_USE_CURL=0", "JUCE_USE_MP3AUDIOFORMAT=1",
+           # JUCE 는 안드로이드에서만 배포판에도 jassert 를 남긴다 (로그로 알리려고). 오디오 안쪽 고리의 검사까지 매번 돌고,
+           # 걸리면 오디오 스레드가 로그를 쓴다. 데스크톱 배포판처럼 뺀다
+           "JUCE_LOG_ASSERTIONS=0", "TRACKTION_AIR_WINDOWS=1", "TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1", "JUCE_PLUGINHOST_VST3=0",
            # OB-Xf가 쓰는 라이브러리 설정 (OB-Xf 자체 설정은 third_party/obxf/pocketdaw/ObxfConfig.h)
            "LIBFV3_FLOAT=1", "NAM_SAMPLE_FLOAT=1", "NAM_ENABLE_A2_FAST=1", "EIGEN_MPL2_ONLY=1", "FMT_HEADER_ONLY=1", "SST_COMMAND_CTRL_SAME_KEY=1", "SST_PLUGININFRA_HAS_VERSION_INFORMATION=1", "LINUX=1"]
 
@@ -196,6 +200,8 @@ x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPO
       '                   androidAdditionalResourceFolders="android/res"\n'
       # Stem Separator 모델 (CI 가 tools/fetch_stem_model.sh 로 만든다. 없으면 빈 폴더)
       '                   androidExtraAssetsFolder="Builds/android-assets"\n'
+      # 휴대폰에 든 코덱으로 m4a · 동영상의 소리를 풀고 m4a 를 만든다 (src/engine/PhoneMedia.cpp)
+      '                   externalLibraries="mediandk"\n'
       f'                   androidVersionCode="{version_code}"\n'
       f'                   androidManifestCustomXmlElements={manifest_xml}>\n'
       '      <CONFIGURATIONS>\n'

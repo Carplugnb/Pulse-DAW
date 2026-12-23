@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "engine/AudioBoost.h"
 #include "engine/Session.h"
 #include "tests/PaintBench.h"
 #include "tests/PerfBench.h"
@@ -183,6 +184,7 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        audioboost::install(); // 엔진이 오디오 스레드를 만들기 전에
        #if JUCE_ANDROID
         // 일부 기기(안드로이드 15 에뮬레이터 등)는 HOME 이 비어 있다. 내장 신스(OB-Xf 등)가 HOME 아래에 공장 패치를 풀다가
         // 예외로 앱이 죽었다 (Firebase Test Lab). 비었거나 쓸 수 없으면 앱 자료 폴더로 둔다.

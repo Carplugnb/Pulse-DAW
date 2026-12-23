@@ -1,7 +1,9 @@
 #include "DeviceScenario.h"
+#include "../engine/AudioBoost.h"
 #include "../engine/Sounds.h"
 #include "../ui/SystemInfo.h"
 #if JUCE_LINUX || JUCE_ANDROID
+ #include <sys/resource.h>
  #include <unistd.h>
 #endif
 
@@ -24,6 +26,21 @@ double sinceProcessStart()
    #endif
     return -1.0;
 }
+
+/** 이 앱이 지금까지 쓴 CPU 시간 (ms, 모든 코어를 더한 것) */
+double cpuTimeMs()
+{
+   #if JUCE_LINUX || JUCE_ANDROID
+    rusage u {};
+    if (getrusage (RUSAGE_SELF, &u) == 0)
+        return (double) (u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000.0 + (double) (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1000.0;
+   #endif
+    return 0.0;
+}
+
+/** 트랙 수마다 세 가지를 잰다: 예전 방식 · 오디오 스레드 고친 것(버퍼 그대로) · 버퍼까지 저절로 */
+struct BenchMode { const char* name; bool boost, autoBuffer; };
+const BenchMode modes[] = { { "old", false, false }, { "new", true, false }, { "auto", true, true } };
 
 /** 흔히 함께 쓰는 악기들 (녹음 여덟 · 합성 넷) */
 const char* const band[] = { "grand", "finger", "strings", "clean", "supersaw", "tine", "brass", "warmpad", "marimba", "acid", "flute", "organ-jazz" };
@@ -49,11 +66,29 @@ void DeviceScenario::buildBench()
         main_.showPanel (MainComponent::Panel::none);
     });
 
+    // 가만히 있을 때 쓰는 CPU (배터리 · 열): 예전 방식과 지금
+    for (const auto boost : { false, true })
+    {
+        then (300, [boost] { audioboost::setEnabled (boost); });
+        then (700, [this]
+        {
+            benchCpu0_ = cpuTimeMs();
+            t0_ = juce::Time::getMillisecondCounterHiRes();
+        });
+        then (3000, [this, boost]
+        {
+            const auto ms = juce::Time::getMillisecondCounterHiRes() - t0_;
+            log ("BENCH idle, " + juce::String (boost ? "new" : "old") + ": " + juce::String ((cpuTimeMs() - benchCpu0_) * 100.0 / ms, 0) + "% of one core");
+            if (boost)
+                log ("BENCH audio threads: " + audioboost::describe());
+        });
+    }
+
     for (const auto wanted : { 8, 16, 24, 32, 48, 64, 80, 96 })
     {
         then (100, [this, wanted]
         {
-            if (benchStopped_)
+            if (benchStopped_[0] && benchStopped_[1] && benchStopped_[2])
                 return;
             const auto t = juce::Time::getMillisecondCounterHiRes();
             const auto had = session_.tracks().size();
@@ -93,57 +128,66 @@ void DeviceScenario::buildBench()
                     return false;
             return true;
         });
-        then (300, [this]
+        for (int mode = 0; mode < (int) std::size (modes); ++mode)
         {
-            if (benchStopped_)
-                return;
-            session_.seek (0.0);
-            if (! session_.isPlaying())
-                session_.togglePlay();
-            worstGapMs_ = lastPoll_ = 0.0;
-            benchCpu_ = benchPeakCpu_ = 0.0;
-            benchLate_ = lateSounds();
-        });
-        // 1.5초 자리를 잡은 뒤부터 센다 (시작하는 순간의 그래프 만들기는 따로 본다)
-        then (1500, [this]
-        {
-            if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
-                xruns0_ = dev->getXRunCount();
-        });
-        for (int i = 0; i < 50; ++i)
-            then (100, [this]
+            then (200, [this, mode]
             {
-                if (benchStopped_)
+                if (benchStopped_[mode])
                     return;
-                watchHealth ("bench");
-                const auto cpu = session_.engine().getDeviceManager().getCpuUsage();
-                benchCpu_ += cpu / 50.0;
-                benchPeakCpu_ = juce::jmax (benchPeakCpu_, (double) cpu);
-                main_.arrange().setScrollBeatsForTest (std::fmod (juce::Time::getMillisecondCounterHiRes() / 400.0, 12.0)); // 화면도 함께 움직인다
+                audioboost::setEnabled (modes[mode].boost);
+                session_.setAutoBuffer (modes[mode].autoBuffer);
+                session_.seek (0.0);
+                if (! session_.isPlaying())
+                    session_.togglePlay();
+                worstGapMs_ = lastPoll_ = 0.0;
+                benchLate_ = lateSounds();
             });
-        then (10, [this, wanted]
-        {
-            if (benchStopped_)
-                return;
-            auto* dev = session_.deviceManager().getCurrentAudioDevice();
-            const auto xruns = dev != nullptr ? dev->getXRunCount() - xruns0_ : 0;
-            const auto late = lateSounds() - benchLate_;
-            log ("BENCH " + juce::String (wanted) + " tracks: " + juce::String (xruns) + " dropouts in 5 s, load " + juce::String (benchCpu_ * 100.0, 0) + "% (peak "
-                 + juce::String (benchPeakCpu_ * 100.0, 0) + "%), late samples " + juce::String (late) + ", worst screen stall " + juce::String (worstGapMs_, 0) + " ms, memory "
-                 + juce::String (peakMemoryKb() / 1024) + " MB, decoded sounds " + juce::String (soundMemoryMb()) + " MB");
-            if (session_.isPlaying())
-                session_.togglePlay();
-            if (xruns <= 1 && late == 0)
-                benchBest_ = wanted;
-            else if (xruns > 12 || late > 40)
-                benchStopped_ = true; // 더 늘려도 끊기기만 한다
-        });
+            // 1.2초 자리를 잡은 뒤부터 센다 (시작하는 순간의 그래프 만들기는 따로 본다)
+            then (1200, [this, mode]
+            {
+                if (benchStopped_[mode])
+                    return;
+                if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+                    xruns0_ = dev->getXRunCount();
+                audioboost::takeLoad();
+            });
+            for (int i = 0; i < 40; ++i)
+                then (100, [this, mode]
+                {
+                    if (benchStopped_[mode])
+                        return;
+                    watchHealth ("bench");
+                    main_.arrange().setScrollBeatsForTest (std::fmod (juce::Time::getMillisecondCounterHiRes() / 400.0, 12.0)); // 화면도 함께 움직인다
+                });
+            then (10, [this, wanted, mode]
+            {
+                if (benchStopped_[mode])
+                    return;
+                auto* dev = session_.deviceManager().getCurrentAudioDevice();
+                const auto xruns = dev != nullptr ? dev->getXRunCount() - xruns0_ : 0;
+                const auto late = lateSounds() - benchLate_;
+                const auto load = audioboost::takeLoad();
+                log ("BENCH " + juce::String (wanted) + " tracks " + modes[mode].name + ": " + juce::String (xruns) + " dropouts in 4 s, load " + juce::String (load.average * 100.0, 0)
+                     + "% (worst block " + juce::String (load.worst * 100.0, 0) + "%, " + juce::String (load.late) + " of " + juce::String (load.blocks) + " late), buffer "
+                     + juce::String (session_.audioStream().buffer) + ", late samples " + juce::String (late) + ", worst screen stall " + juce::String (worstGapMs_, 0) + " ms, memory "
+                     + juce::String (peakMemoryKb() / 1024) + " MB, decoded sounds " + juce::String (soundMemoryMb()) + " MB");
+                if (session_.isPlaying())
+                    session_.togglePlay();
+                if (xruns <= 1 && late == 0)
+                    benchBest_[mode] = wanted;
+                else if (xruns > 12 || late > 40)
+                    benchStopped_[mode] = true; // 더 늘려도 끊기기만 한다
+            });
+        }
     }
 
     then (300, [this]
     {
-        log ("BENCH most tracks without a dropout: " + juce::String (benchBest_));
-        check (benchBest_ >= 16, "at least 16 instrument tracks play without a dropout (" + juce::String (benchBest_) + ")");
+        audioboost::setEnabled (true);
+        session_.setAutoBuffer (true);
+        log ("BENCH most tracks without a dropout: old " + juce::String (benchBest_[0]) + ", new " + juce::String (benchBest_[1]) + ", new with automatic buffer " + juce::String (benchBest_[2]));
+        const auto best = juce::jmax (benchBest_[1], benchBest_[2]);
+        check (best >= 16, "at least 16 instrument tracks play without a dropout (" + juce::String (best) + ")");
         // 큰 프로젝트 저장 · 다시 열기
         auto t = juce::Time::getMillisecondCounterHiRes();
         session_.save();
@@ -178,6 +222,35 @@ void DeviceScenario::buildBench()
     {
         log ("BENCH first sound " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0_, 0) + " ms after pressing play");
         session_.togglePlay();
+    });
+
+    // 저절로 고르는 버퍼: 치면서 20초 (끊기면 스스로 늘어나는지, 어디에 머무는지)
+    then (300, [this]
+    {
+        session_.newProject (Session::ProjectTemplate::empty);
+        const auto s = session_.audioStream();
+        log ("BENCH stream: burst " + juce::String (s.burst) + ", capacity " + juce::String (s.capacity) + (s.exclusive ? ", exclusive" : ", shared") + ", live buffer "
+             + juce::String (session_.bufferRule().quick()) + ", playback buffer " + juce::String (session_.bufferRule().relaxed()));
+        if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+            xruns0_ = dev->getXRunCount();
+    });
+    for (int i = 0; i < 80; ++i)
+        then (250, [this, i]
+        {
+            for (const auto n : { 48, 60, 64, 67, 72 })
+            {
+                session_.previewNoteOff (n + (i % 3));
+                session_.previewNoteOn (n + ((i + 1) % 3), 70 + i % 50);
+            }
+        });
+    then (100, [this]
+    {
+        session_.allPreviewNotesOff();
+        const auto s = session_.audioStream();
+        if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
+            log ("BENCH automatic buffer after 20 s of piano: " + juce::String (s.buffer) + " (grown " + juce::String (s.grown) + " times, remembered " + juce::String (session_.bufferRule().quick())
+                 + "), output latency " + juce::String (session_.outputLatencyMs(), 1) + " ms, " + juce::String (dev->getXRunCount() - xruns0_) + " dropouts");
+        session_.setAutoBuffer (false); // 아래는 정한 버퍼로
     });
 
     // 낮은 버퍼에서도 되는지: 고를 수 있는 가장 작은 버퍼부터, 건반 트랙 하나로
@@ -233,7 +306,7 @@ void DeviceScenario::buildBench()
             if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
                 log ("BENCH buffer " + juce::String (dev->getCurrentBufferSizeSamples()) + ": output latency "
                      + juce::String (dev->getOutputLatencyInSamples() * 1000.0 / dev->getCurrentSampleRate(), 1) + " ms, " + juce::String (dev->getXRunCount() - xruns0_)
-                     + " dropouts playing the piano for 3 s, load " + juce::String (session_.engine().getDeviceManager().getCpuUsage() * 100.0, 0) + "%");
+                     + " dropouts playing the piano for 3 s, load " + juce::String (audioboost::takeLoad().average * 100.0, 0) + "%");
         });
     }
     then (200, [this]
@@ -241,6 +314,7 @@ void DeviceScenario::buildBench()
         auto setup = session_.deviceManager().getAudioDeviceSetup();
         setup.bufferSize = benchBuffer0_;
         session_.deviceManager().setAudioDeviceSetup (setup, true);
+        session_.setAutoBuffer (true);
         snap ("b1-end");
     });
 }

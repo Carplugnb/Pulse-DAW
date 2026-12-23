@@ -19,6 +19,8 @@ juce::int64 availableMemoryMB();
 juce::int64 totalMemoryMB();
 /** 시스템의 메모리 줄이기 요청(onTrimMemory)을 받기 시작한다 (메인 스레드에서 한 번). */
 void watchMemory();
+/** 소리 장치(오디오 인터페이스 · 헤드셋)를 꽂거나 뺐다고 시스템이 알려 준 횟수. 안드로이드가 아니면 -1. */
+int audioDeviceChanges();
 /** 그 뒤 모인 가장 큰 요청 수준 (0 없음 · 5~15 실행 중 모자람 · 20 화면 뒤로 · 40~80 정리 직전). 가져가면 비운다. */
 int takeMemoryTrimLevel();
 
@@ -28,6 +30,13 @@ juce::StringArray takeSharedFiles();
 inline constexpr const char* sharedSoundPrefix = "sound:";
 /** 안드로이드 content:// 주소의 파일을 destDir 안으로 복사한다 (ContentResolver). 실패하거나 안드로이드가 아니면 빈 File. */
 juce::File copyContentUri (const juce::String& uri, const juce::File& destDir);
+/** 파일을 모두가 보는 폴더에 넣는다: 소리는 음악 폴더(Music/Pulse), 나머지는 다운로드(Download/Pulse). 그 content:// 주소.
+    안드로이드 10 미만이거나 실패하면 빈 글자. 큰 파일일 수 있으니 뒤의 스레드에서 부른다. */
+juce::String saveToShared (const juce::File&, const juce::String& name, const juce::String& mime);
+/** saveToShared 가 준 주소를 시스템 공유 창으로 (카카오톡 · 드라이브 · 메일 …). 메시지 스레드. */
+bool shareUri (const juce::String& uri, const juce::String& mime, const juce::String& title);
+/** 이름으로 정한 MIME ("audio/wav" …) */
+juce::String mimeOf (const juce::String& fileName);
 /** 시험용: 다른 앱에서 넘어온 것처럼. */
 void pretendShared (const juce::String& url);
 
