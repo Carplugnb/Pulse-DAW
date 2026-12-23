@@ -37,7 +37,8 @@ if ! grep -q "third_party/winlator/native" "$cmake_app"; then
         "$here/third_party/winlator/native" >> "$cmake_app"
 fi
 
-# 앱 라이브러리에서 밖에 보일 것은 JNI_OnLoad 하나다 (나머지는 JNI_OnLoad 가 직접 등록한다).
+# 앱 라이브러리에서 밖에 보일 것은 둘이다: 자바가 찾는 JNI_OnLoad (나머지는 JNI_OnLoad 가 직접 등록한다) 와, JUCE 가 제 라이브러리에서
+# 이름으로 찾아 앱을 만드는 juce_CreateApplication (juce_Messaging_android.cpp). 뒤의 것을 빠뜨리면 앱 전체가 쓰이지 않는 코드로 보여 빠진다.
 # 그대로 두면 C++ 기호 8만 개가 모두 밖에 보여서, 앱을 켤 때마다 시스템이 14만 8천 곳을 이름으로 찾아 잇는다 (S24 에서 0.23초).
 # 안으로 감추면 그 일이 사라지고, 우리끼리 부르는 함수도 표(PLT)를 거치지 않는다. 라이브러리도 12 MB 쯤 작아진다.
 if ! grep -q "exports.map" "$cmake_app"; then
@@ -46,6 +47,7 @@ if ! grep -q "exports.map" "$cmake_app"; then
     global:
         JNI_On*;
         Java_*;
+        juce_CreateApplication;
     local:
         *;
 };

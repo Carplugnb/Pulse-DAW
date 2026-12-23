@@ -189,6 +189,10 @@ jobs:
           bin="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           "$bin/llvm-nm" -C --defined-only "$so" | grep -E '^[0-9a-f]+ [tTwWuV] ' | cut -c1-240 | sort | gzip -9 > symbols.txt.gz
           ls -la symbols.txt.gz
+          # 이 둘이 없으면 앱이 켜지지 않는다 (tools/prepare_android.sh 의 exports.map)
+          for name in JNI_OnLoad juce_CreateApplication; do
+            "$bin/llvm-nm" -D --defined-only "$so" | grep -qw "$name" || { echo "ERROR: $name 이 밖에 보이지 않는다"; exit 1; }
+          done
           # 밖에 보이는 기호와 켤 때 이름으로 찾아야 하는 곳의 수: 다시 늘어나면 켜는 시간이 는다
           echo "밖에 보이는 기호 $("$bin/llvm-nm" -D --defined-only "$so" | wc -l), 이름으로 잇는 곳 $("$bin/llvm-readelf" -r "$so" | grep -cE 'R_AARCH64_(ABS64|GLOB_DAT|JUMP_SLOT)' || true)"
 
