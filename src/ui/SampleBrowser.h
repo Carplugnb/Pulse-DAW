@@ -279,7 +279,7 @@ private:
     bool attached_ = false;
 };
 
-/** 샘플 브라우저 (Logic의 루프·샘플 브라우저): 찾기 · 종류 · 템포 맞춤 · 미리듣기 · 트랙에 넣기.
+/** 샘플 브라우저: 찾기 · 종류 · 템포 맞춤 · 미리듣기 · 트랙에 넣기.
     줄을 톡 = 미리듣기(다시 톡 = 멈춤), 오른쪽 + = 재생 위치에 넣기 (고른 오디오 트랙, 없으면 새 오디오 트랙). */
 class SampleBrowser : public juce::Component, private juce::ListBoxModel
 {

@@ -184,6 +184,8 @@ public:
             "Pulse Orchestra 엔진 sfizz (BSD-2) + Abseil (Apache-2.0) · pugixml · dr_libs · stb_vorbis 등\n"
             "Airwindows 이펙트 (MIT, Chris Johnson), VST2 헤더 FST (GPLv3)\n"
             "Stem Separator 모델: Spleeter 4stems (MIT, Deezer)\n"
+            "드럼 소리: Naked Drums (CC BY 4.0, Wilkinson Audio, creativecommons.org/licenses/by/4.0 · 마이크를 섞고 다듬어 줄였어요), "
+            "Big Rusty Drums (CC0, Karoryfer Samples), Virtuosity Drums (CC0, Versilian Studios · Karoryfer Samples), body_percussion (CC0)\n"
             "글꼴: Google Sans Flex, Pretendard (SIL OFL 1.1)\n\n"
             "샘플 라이브러리 (앱에 들어 있지 않고 받거나 가져와요): VSCO 2 CE (CC0, Versilian Studios), "
             "Virtual Playing Orchestra (무료, Paul Battersby · 원본 샘플 출처는 Pulse Orchestra 화면의 '고지'). "
@@ -208,6 +210,11 @@ public:
     SettingsPage (Session& s, ui::Sheet& sheet, std::function<void()> restyle)
         : session_ (s), sheet_ (sheet), restyle_ (std::move (restyle))
     {
+        addSection (ui::u8 ("도움말"));
+        ui::style (guides_, ui::Variant::secondary);
+        guides_.onClick = [this] { if (onGuides) onGuides(); };
+        addRow (ui::u8 ("따라 하기"), guides_, 100, ui::u8 ("화면의 단추를 가리키며 한 걸음씩 알려 줘요 (첫 곡 · 비트 · 녹음 · Windows 플러그인 · Splice)"));
+
         addSection (ui::u8 ("오디오"));
         ui::style (audio_, ui::Variant::secondary);
         audio_.onClick = [this] { sheet_.push (ui::u8 ("오디오"), std::make_unique<AudioSettingsPage> (session_)); };
@@ -404,8 +411,10 @@ public:
 
     UpdateButton& updateButton() { return update_; }
 
+    std::function<void()> onGuides;
     std::function<void()> onRendererChanged;
     std::function<void()> onLayoutChanged, onDiagnosticsChanged;
+    juce::Button& guidesButton() { return guides_; }
     ui::Segmented& thumbControl() { return thumb_; }
     ui::Segmented& countInControl() { return countIn_; }
     ui::Stepper& clickVolumeControl() { return clickVolume_; }
@@ -426,7 +435,7 @@ private:
     Session& session_;
     ui::Sheet& sheet_;
     std::function<void()> restyle_;
-    juce::TextButton audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") };
+    juce::TextButton guides_ { ui::u8 ("열기") }, audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") };
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
     ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_, catch_, merge_, immersive_, preview_, runtimeAuto_;

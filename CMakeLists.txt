@@ -94,6 +94,9 @@ target_sources(PocketDAW PRIVATE
     src/engine/Flex.cpp
     src/engine/SessionPlayer.cpp
     src/engine/StemSplitter.cpp
+    src/engine/AppAssets.cpp
+    src/engine/DrumKits.cpp
+    src/plugins/drums/DrumKit.cpp
     src/engine/Stems.cpp
     src/engine/Expression.cpp
     src/engine/Flashback.cpp
@@ -119,8 +122,8 @@ target_sources(PocketDAW PRIVATE
     src/ui/PianoRoll.cpp
     src/ui/Haptics.cpp
     src/ui/Updater.cpp
+    src/ui/Guide.cpp
     src/ui/SystemInfo.cpp
-    src/ui/SpliceWeb.cpp
     src/net/Mcp.cpp
     src/net/SpliceCatalog.cpp
     src/ui/SystemColours.cpp
@@ -140,6 +143,7 @@ juce_add_binary_data(PocketDAWData SOURCES
     resources/fonts/GoogleSansFlex-Display.ttf)
 
 target_compile_definitions(PocketDAW PRIVATE
+    PD_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_USE_MP3AUDIOFORMAT=1

@@ -5,3 +5,4 @@ uitest-output/
 *.user
 .DS_Store
 stem-model/
+__pycache__/

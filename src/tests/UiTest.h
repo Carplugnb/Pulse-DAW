@@ -3,6 +3,7 @@
 #include "TestUtils.h"
 #include "UiTestSplice.h"
 #include "UiTestPluginZoom.h"
+#include "UiTestGuide.h"
 #include "../ui/MainComponent.h"
 #include "../ui/MenuSheet.h"
 #include "../ui/ChordSheet.h"
@@ -42,6 +43,7 @@ inline int runUiTest (const juce::File& outDir)
         settings::setFolded (key, false);
     settings::setFlag ("controllerLane", false); // 컨트롤러 레인도 접힌 상태에서
     settings::setFlag ("liveLoops", false);      // 트랙 화면에서 시작
+    settings::setFlag ("welcomeClosed", true);   // 첫 화면의 첫인사는 따라 하기 시험에서 본다
     outDir.deleteRecursively();
     outDir.createDirectory();
 
@@ -96,6 +98,15 @@ inline int runUiTest (const juce::File& outDir)
         juce::PNGImageFormat().writeImageToStream (image, out);
         check.note ("snapshot " + file.getFileName());
     };
+
+    // `PD_UITEST_ONLY=guide PocketDAW --uitest` 로 따라 하기만 본다
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "guide")
+    {
+        uiTestGuide (session, *main, check, snapshot, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(guide)");
+    }
 
     /** 창이 화면에 올라가 있지 않아도 (시험) 보이는지: 자기와 조상이 모두 보이면 참. */
     const auto visibleIn = [&] (juce::Component& c)
@@ -156,7 +167,7 @@ inline int runUiTest (const juce::File& outDir)
     auto& roll = main->pianoRoll();
     auto tracks = session.tracks();
     check (arrange.numHeaders() == 4, "tracks area shows 4 track headers");
-    check (main->currentPanel() == MainComponent::Panel::editor, "editor is open at start (like Logic)");
+    check (main->currentPanel() == MainComponent::Panel::editor, "editor is open at start");
 
     //==========================================================================
     // Tracks 영역: 마우스
@@ -827,7 +838,7 @@ inline int runUiTest (const juce::File& outDir)
 
         tap (arrange.pointer(), arrange.rulerPointFor (4.2), K::mouse, 2);
         pump (300);
-        check (session.isPlaying(), "double-tapping the ruler starts playback there (Logic gesture)");
+        check (session.isPlaying(), "double-tapping the ruler starts playback there");
         tap (arrange.pointer(), arrange.rulerPointFor (4.2), K::mouse, 2);
         check (! session.isPlaying(), "double-tapping the ruler again stops playback");
 
@@ -862,7 +873,7 @@ inline int runUiTest (const juce::File& outDir)
     }
 
     //==========================================================================
-    // 주법 (Logic의 Articulation): 노트를 고르고 주법 단추·메뉴로 정한다
+    // 주법: 노트를 고르고 주법 단추·메뉴로 정한다
     {
         const auto lib = test::freshFolder ("ui-orchestra");
         test::writeSineWav (lib.getChildFile ("tone.wav"), 0.5, 262.0);
@@ -952,7 +963,7 @@ inline int runUiTest (const juce::File& outDir)
         auto& seq = session.selectedClip()->getSequence();
         const auto before = seq.getNumNotes();
 
-        check (roll.mode() == PianoRoll::Mode::trim, "piano roll starts in Trim mode (like Logic)");
+        check (roll.mode() == PianoRoll::Mode::trim, "piano roll starts in Trim mode");
         tap (roll.pointer(), roll.pointFor (2.3, 66), K::touch);
         check (seq.getNumNotes() == before, "tapping empty space in Trim mode does not add notes");
 
@@ -2214,23 +2225,20 @@ inline int runUiTest (const juce::File& outDir)
         main->resized();
         auto& sp = main->browser().splicePane();
         uiTestSpliceSearch (session, *main, check, snapshot, pump);
-        sp.setWebMode (true);
-        pump (100);
         main->resized();
-        check (main->browser().getWidth() >= 500, "the browser widens for the Splice page (" + juce::String (main->browser().getWidth()) + " px)");
         check (visibleIn (sp) && ! main->browser().sampleBrowser().isVisible() && main->browser().showingSplice()
                    && main->browser().spliceSourceButton().getHeight() >= 30,
                "the samples tab switches to Splice inside the browser");
         check (sp.receivedList().isVisible() && visibleIn (sp.popOutButton()) && sp.popOutButton().getHeight() >= 30,
                "Splice shows its received samples and a pop-out button");
 
-        // 받은 소식 흉내 (안드로이드에서는 SpliceWeb.java가 보낸다): wav 하나, zip 팩 하나
+        // 사이트는 기기의 브라우저로 열고, 거기서 내려받은 파일은 가져온다: wav 하나, zip 팩 하나
         sp.folder().createDirectory();
-        const auto wav = sp.folder().getChildFile ("Splice_Bass_Loop_140_Fm.wav");
+        const auto downloads = test::freshFolder ("ui-splice-downloads");
+        const auto wav = downloads.getChildFile ("Splice_Bass_Loop_140_Fm.wav");
         test::writeSineWav (wav, 1.0, 55.0);
-        splice::injectForTesting ("start:" + wav.getFileName());
-        splice::injectForTesting ("ok:" + wav.getFullPathName());
-        sp.handleEvents();
+        sp.onImport ({ wav.getFullPathName() });
+        test::pumpUntil ([&] { return sp.numReceived() == 1; }, 4000);
         pump (50);
         check (sp.numReceived() == 1 && sp.receivedAt (0).bpm == 140.0 && main->snackbar().isVisible()
                    && main->snackbar().actionLabel() == juce::String::fromUTF8 ("넣기"),
@@ -2245,79 +2253,20 @@ inline int runUiTest (const juce::File& outDir)
 
         const auto packSrc = test::freshFolder ("ui-splice-pack");
         test::writeSineWav (packSrc.getChildFile ("Snare_Tight.wav"), 0.3, 200.0);
-        const auto zip = sp.folder().getChildFile ("Pulse Pack.zip");
+        const auto zip = downloads.getChildFile ("Pulse Pack.zip");
         {
             juce::ZipFile::Builder builder;
             builder.addFile (packSrc.getChildFile ("Snare_Tight.wav"), 0, "Snare_Tight.wav");
             juce::FileOutputStream out (zip);
             builder.writeToStream (out, nullptr);
         }
-        splice::injectForTesting ("ok:" + zip.getFullPathName());
-        sp.handleEvents();
-        pump (50);
-        check (! zip.exists() && sp.numReceived() == 2, "a downloaded Splice pack is unpacked into the Splice folder");
+        sp.onImport ({ zip.getFullPathName() });
+        test::pumpUntil ([&] { return sp.numReceived() == 2; }, 4000);
+        check (zip.existsAsFile() && wav.existsAsFile() && sp.numReceived() == 2, "a downloaded pack is unpacked into the Splice folder, and the downloads themselves stay");
         packSrc.deleteRecursively();
-        splice::injectForTesting ("err:HTTP 403");
-        sp.handleEvents();
-        check (main->snackbar().isVisible(), "a failed Splice download is reported");
+        downloads.deleteRecursively();
         main->snackbar().setVisible (false);
         snapshot ("44-splice-panel");
-
-        // Splice 웹 화면에서 바로 끌어오기 (데스크톱 앱 없이): 끄는 동안 이름표·놓일 곳, 놓으면 받는 대로 그 자리에
-        {
-            auto& av = main->arrange();
-            const auto scale = [&]
-            {
-                if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (sp.web().getScreenBounds()))
-                    return (float) d->scale;
-                return 1.0f;
-            }();
-            const auto toWeb = [&] (juce::Point<int> screen) { return ((screen - sp.web().getScreenPosition()).toFloat() * scale); };
-            const auto at = [&] (double beat, int track) { return av.localPointToGlobal (av.pointFor (beat, track)).roundToInt(); };
-            const auto before = session.tracks().size();
-            const auto send = [&] (const juce::String& e) { splice::injectForTesting (e); sp.handleEvents(); };
-            const auto pos = [] (juce::Point<float> p) { return juce::String (p.x) + "," + juce::String (p.y); };
-
-            // 1) 놓은 뒤에 파일이 도착하는 경우
-            send ("dragstart:Splice Kick 01");
-            send ("move:" + pos (toWeb (at (12.2, 1))));
-            check (main->dragPillForTest().isVisible() && av.dropTarget().track == -1 && std::abs (av.dropTarget().beat - 12.0) < 0.6,
-                   "dragging a Splice row shows the name tag and where it will land");
-            send ("drop:" + pos (toWeb (at (12.2, 1))));
-            check (! main->dragPillForTest().isVisible() && main->pendingSpliceDropForTest().track == -1,
-                   "dropping before the download finishes remembers the spot");
-            const auto kick = sp.folder().getChildFile ("Splice Kick 01.wav");
-            test::writeSineWav (kick, 0.4, 60.0);
-            send ("ok:" + kick.getFullPathName());
-            pump (50);
-            auto* placed = session.tracks().size() == before + 1 ? session.tracks().getLast() : nullptr;
-            check (placed != nullptr && placed->getClips().size() == 1
-                       && std::abs (session.secondsToBeats (placed->getClips()[0]->getPosition().getStart().inSeconds()) - av.dropTarget().beat) >= 0.0
-                       && main->pendingSpliceDropForTest().track == -2,
-                   "when the download arrives it goes exactly where it was dropped");
-
-            // 2) 파일이 먼저 도착하고 그 뒤에 놓는 경우 (같은 오디오 트랙 위)
-            const auto idx = session.tracks().size() - 1;
-            const auto snare = sp.folder().getChildFile ("Splice Snare 02.wav");
-            test::writeSineWav (snare, 0.3, 200.0);
-            send ("dragstart:Splice Snare 02");
-            send ("ok:" + snare.getFullPathName());
-            send ("move:" + pos (toWeb (at (20.0, idx))));
-            check (av.dropTarget().track == idx, "over an audio track the Splice drop goes into it");
-            send ("drop:" + pos (toWeb (at (20.0, idx))));
-            pump (50);
-            check (session.tracks().size() == before + 1 && session.tracks()[idx]->getClips().size() == 2,
-                   "a sample that arrived first is placed the moment it is dropped");
-
-            // 3) 트랙 화면 밖에 놓으면 넣지 않는다
-            send ("dragstart:Nowhere");
-            send ("drop:" + pos (toWeb (main->getScreenBounds().getTopLeft() + juce::Point<int> (5, 5))));
-            check (main->pendingSpliceDropForTest().track == -2 && av.dropTarget().track == -2, "dropping outside the tracks does nothing");
-            while (session.tracks().size() > before)
-                session.deleteTrack (*session.tracks().getLast());
-            av.pointer().wheel (av.getLocalBounds().getCentre().toFloat(), {}, 0.0f, 20.0f); // 맨 위로 되돌리기
-            main->snackbar().setVisible (false);
-        }
 
         // 작게 띄우기: 브라우저에서 빠져나와 위에 뜨는 창으로, 화면 안에, 손가락에 맞는 크기
         sp.popOutButton().triggerClick();
@@ -2518,23 +2467,27 @@ inline int runUiTest (const juce::File& outDir)
         main->setSize (1280, 800);
         pump (50);
         main->firstUseNoticesEnabled_ = true;
-        main->noticesShownThisRun_.clear();
         for (auto& item : notices::forSession (session))
             settings::setFlag ("notice." + item.key, false);
-        check (main->checkFirstUseNotices() && main->overlay() != nullptr, "the first time an instrument is used its licence notice shows");
+        check (main->checkFirstUseNotices() && main->overlay() == nullptr && main->snackbar().isVisible() && main->snackbar().actionLabel() == ui::u8 ("고지 보기"),
+               "the first time an instrument is used one line says so, without covering the work");
+        snapshot ("49-instrument-notice-line");
+        main->snackbar().triggerAction();
+        pump (100);
         if (auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay()))
         {
             auto* page = dynamic_cast<notices::NoticePage*> (sheet->content());
             check (page != nullptr && page->text().contains ("GPLv3"), "the notice names the licence");
             snapshot ("49-instrument-notice");
-            check (sheet->actionButton().isVisible(), "the notice sheet offers '다시 보지 않기'");
-            sheet->actionButton().triggerClick();
+            sheet->close();
             pump (400);
         }
+        else
+            check (false, "its button opens the whole notice");
         bool allSeen = true;
         for (auto& item : notices::forSession (session))
             allSeen = allSeen && notices::seen (item.key);
-        check (allSeen && main->overlay() == nullptr && ! main->checkFirstUseNotices(), "'다시 보지 않기' keeps it from showing again");
+        check (allSeen && main->overlay() == nullptr && ! main->checkFirstUseNotices(), "and it does not come back");
         main->firstUseNoticesEnabled_ = false;
     }
 
@@ -3534,7 +3487,7 @@ inline int runUiTest (const juce::File& outDir)
             ep.stepModeButton().triggerClick();
             pump (100);
             check (ep.stepMode() && visibleIn (grid) && ! ep.roll().isVisible(), "the step button switches to the step sequencer");
-            check (grid.basePitch() == 36 && grid.rowName (0) == "Kick" && grid.rowName (6) == "HH" && grid.totalSteps() == 32,
+            check (grid.basePitch() == 36 && grid.rowName (0) == ui::u8 ("킥") && grid.rowName (6) == ui::u8 ("하이햇") && grid.totalSteps() == 32,
                    "a drum kit shows drum names from the kick up, 16 steps per bar");
 
             // 톡 = 켜기, 다시 톡 = 끄기
@@ -3743,7 +3696,7 @@ inline int runUiTest (const juce::File& outDir)
         pads.onNoteOff = [&] (int n) { off.push_back (n); };
 
         const auto kick = pads.padBounds (0), snare = pads.padBounds (2);
-        check (kick.getY() > pads.padBounds (12).getY() && pads.padName (0) == "Kick" && pads.padName (2) == "Snare",
+        check (kick.getY() > pads.padBounds (12).getY() && pads.padName (0) == juce::String::fromUTF8 ("킥") && pads.padName (2) == juce::String::fromUTF8 ("스네어"),
                "the lowest pad is bottom-left and pads carry GM drum names");
         pads.press (0, { kick.getCentreX(), kick.getBottom() - 3.0f });
         pads.press (1, { snare.getCentreX(), snare.getY() + 3.0f });
@@ -5283,6 +5236,8 @@ inline int runUiTest (const juce::File& outDir)
         main->setBounds (was);
         pump (200);
     }
+
+    uiTestGuide (session, *main, check, snapshot, pump);
 
     // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)
     {

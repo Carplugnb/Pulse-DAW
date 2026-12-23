@@ -112,7 +112,13 @@ void Session::newProject (ProjectTemplate kind)
 
         case ProjectTemplate::band:
         {
-            // Pulse Band 세 연주자 (코드 트랙을 따른다. 코드가 없으면 프로젝트 조의 으뜸 화음)
+            // 여덟 마디의 코드 진행을 깔고 Pulse Band 세 연주자가 그 길이만큼 따라 연주한다 (열자마자 들을 것이 있게. 코드는 눌러서 바꾼다)
+            const char* progression[] = { "C", "G", "Am", "F" };
+            for (int bar = 0; bar < 8; ++bar)
+                if (const auto c = chords::parse (progression[bar % 4]))
+                    setChord (bar * 4.0, *c);
+            setLoopRange (0.0, 32.0);
+            setLoopEnabled (true);
             const std::pair<PlayerKind, const char*> players[] = { { PlayerKind::drums, "Drums" }, { PlayerKind::bass, "Bass" }, { PlayerKind::keys, "Keys" } };
             te::AudioTrack* firstTrack = nullptr;
             te::MidiClip* firstClip = nullptr;

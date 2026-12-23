@@ -134,7 +134,7 @@ MainComponent::MainComponent (Session& s)
             if (maximized_)
                 setMaximized (false);
         }
-        // 플러그인 화면을 열면 아래 영역을 넉넉하게 (Logic처럼 위 트랙은 그대로 보인다)
+        // 플러그인 화면을 열면 아래 영역을 넉넉하게
         if (opened && ! maximized_ && panelFraction_ < 0.56f)
         {
             fractionBeforeDetail_ = panelFraction_;
@@ -191,22 +191,7 @@ MainComponent::MainComponent (Session& s)
             notify (ui::u8 ("트랙을 먼저 골라 주세요"));
     };
     browser_.splicePane().onPopOut = [this] { popOutSplice(); };
-    browser_.splicePane().onWebDrag = [this] (SplicePane::WebDrag phase, juce::Point<int> screen, const juce::String& name)
-    {
-        handleSpliceWebDrag (phase, screen, name);
-    };
-    browser_.splicePane().onDragFileReady = [this] (const juce::File& f)
-    {
-        // 놓은 지 2분 안에 받아진 것만 그 자리에 (받기가 실패했다 나중에 다른 걸 받으면 엉뚱한 데 들어가지 않게)
-        if (pendingSpliceDrop_.track > -2 && juce::Time::getMillisecondCounterHiRes() - pendingSpliceDrop_.atMs < 120000.0)
-        {
-            placeSpliceSample (f, pendingSpliceDrop_);
-            pendingSpliceDrop_ = {};
-        }
-        else
-            spliceDragFile_ = f; // 아직 손가락을 놓지 않았다: 놓을 때 넣는다
-    };
-    addChildComponent (dragPill_);
+    browser_.splicePane().onImport = [this] (const juce::StringArray& files) { importSharedSounds (files); };
     browser_.splicePane().onDock = [this] { dockSplice(); };
     browser_.splicePane().onDownloaded = [this] (const juce::File& f)
     {
@@ -227,7 +212,6 @@ MainComponent::MainComponent (Session& s)
     };
     arrange().describeSample = [this] (const juce::File& f) { return browser_.splicePane().describe (f); };
     browser_.onPcBridge = [this] { showPcBridge(); };
-    browser_.onWideChanged = [this] { resized(); };
     // 프리셋 탭: 열린 플러그인 화면이 있으면 그 플러그인, 없으면 고른 트랙의 악기
     browser_.focusedPlugin = [this]() -> te::Plugin*
     {
@@ -284,6 +268,15 @@ MainComponent::MainComponent (Session& s)
     };
     addChildComponent (snackbar_);
     addChildComponent (stemProgress_); // Stem Separator 로 나누는 동안만
+    addChildComponent (installProgress_); // 플러그인을 설치하는 동안만
+    installProgress_.onOpen = [this] { showPluginImport(); };
+    installProgress_.sheetOpen = [this]
+    {
+        auto* sheet = dynamic_cast<ui::Sheet*> (overlay_.get());
+        return sheet != nullptr && dynamic_cast<PluginImportPage*> (sheet->content()) != nullptr;
+    };
+    installer_.onImported = [this] (const juce::Array<juce::File>& fresh) { browser_.rescanAfterImport (fresh); };
+    browser_.onPluginsReady = [this] (const juce::Array<juce::PluginDescription>& ready) { pluginsReady (ready); };
     stemProgress_.onTick = [this] { tracks_.arrange().repaint(); };
     session_.onStemSplitDone = [safe = juce::Component::SafePointer<MainComponent> (this)] (bool ok, const juce::String& t)
     {
@@ -696,7 +689,7 @@ bool MainComponent::backPressed()
         return true;
     }
 
-    // 작업 화면에서 더 닫을 것이 없으면 첫 화면으로 (Logic for iPad 처럼)
+    // 작업 화면에서 더 닫을 것이 없으면 첫 화면으로
     showHome();
     return true;
 }
@@ -789,6 +782,7 @@ void MainComponent::showSettingsMenu()
     auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("설정"), nullptr);
     auto page = std::make_unique<SettingsPage> (session_, *sheet, onRestyle);
     page->onRendererChanged = [this] { updateRenderer(); };
+    page->onGuides = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->showGuides(); }); };
     page->onLayoutChanged = [this] { resized(); repaint(); };
     page->onDiagnosticsChanged = [this] { updateTouchDiagnostics(); };
     sheet->setContent (std::make_unique<ui::Scroller> (std::move (page)));
@@ -1016,36 +1010,93 @@ void MainComponent::openShared (const juce::StringArray& shared)
 
 void MainComponent::importSharedSounds (const juce::StringArray& uris)
 {
-    // 큰 파일일 수 있어 뒤에서 옮긴다. Splice 앱의 '공유' 도 이리로 온다
+    // 큰 파일일 수 있어 뒤에서 옮긴다. Splice 앱의 '공유'도, 브라우저로 내려받은 파일 가져오기도 이리로 온다
     const auto into = browser_.splicePane().folder();
     juce::Thread::launch ([uris, into, safe = juce::Component::SafePointer<MainComponent> (this)]
     {
         juce::Array<juce::File> got;
+        int fromPacks = 0;
+        into.createDirectory();
         for (const auto& u : uris)
         {
-            const auto f = u.startsWith ("/") ? juce::File (u) : systeminfo::copyContentUri (u, into);
-            if (f.existsAsFile() && samples::isLibraryFile (f))
-                got.add (f);
+            const auto local = u.startsWith ("/");
+            auto f = local ? juce::File (u) : systeminfo::copyContentUri (u, into);
+            if (! f.existsAsFile())
+                continue;
+            if (f.hasFileExtension ("zip")) // 샘플 묶음: 풀어서
+            {
+                fromPacks += samples::importInto (into, f);
+                if (! local)
+                    f.deleteFile();
+                continue;
+            }
+            if (! samples::isLibraryFile (f))
+                continue;
+            if (local && ! f.isAChildOf (into)) // 다른 폴더의 파일은 받은 샘플 곁으로 복사
+            {
+                const auto copy = into.getNonexistentChildFile (f.getFileNameWithoutExtension(), f.getFileExtension(), false);
+                if (! f.copyFileTo (copy))
+                    continue;
+                f = copy;
+            }
+            got.add (f);
         }
-        juce::MessageManager::callAsync ([safe, got, asked = uris.size()]
+        juce::MessageManager::callAsync ([safe, got, fromPacks]
         {
             if (safe == nullptr)
                 return;
             auto& pane = safe->browser_.splicePane();
             pane.refreshReceived();
-            if (got.size() == 1 && pane.onDownloaded)
+            const auto count = got.size() + fromPacks;
+            if (got.size() == 1 && count == 1 && pane.onDownloaded)
                 pane.onDownloaded (got[0]); // '넣기' 단추가 달린 알림
             else
-                safe->notify (got.isEmpty() ? ui::u8 ("넘어온 소리를 읽지 못했어요")
-                                            : juce::String (got.size()) + ui::u8 ("개 소리를 받았어요: 브라우저 → 샘플 → Splice"));
+                safe->notify (count == 0 ? ui::u8 ("넘어온 소리를 읽지 못했어요")
+                                         : juce::String (count) + ui::u8 ("개 소리를 받았어요: 브라우저 → 샘플 → Splice"));
         });
+    });
+}
+
+void MainComponent::pluginsReady (const juce::Array<juce::PluginDescription>& ready)
+{
+    juce::Array<juce::PluginDescription> instruments;
+    for (const auto& d : ready)
+        if (d.isInstrument)
+            instruments.add (d);
+    // 녹음 중이면 건드리지 않고 알리기만 한다
+    if (instruments.size() == 1 && ! session_.isRecording())
+    {
+        const auto d = instruments[0];
+        if (auto* sheet = dynamic_cast<ui::Sheet*> (overlay_.get()); sheet != nullptr && dynamic_cast<PluginImportPage*> (sheet->content()) != nullptr)
+            showOverlay (nullptr); // 넣은 트랙이 보이게
+        if (homeShown())
+            closeHome();
+        if (session_.addPluginTrack (d) != nullptr)
+        {
+            arrange().trackAdded();
+            showPanel (Panel::plugins);
+            notify (d.name + ui::u8 (" 설치가 끝나 새 트랙에 넣었어요 · 화면이 뜰 때까지 잠깐 걸려요"));
+        }
+        else
+            notify (d.name + ui::u8 ("을(를) 열지 못했어요: ") + session_.lastPluginError());
+        return;
+    }
+    snackbar_.show (juce::String (ready.size()) + ui::u8 ("개 플러그인이 준비됐어요"), ui::u8 ("보기"), [safe = juce::Component::SafePointer<MainComponent> (this), any = ! instruments.isEmpty()]
+    {
+        if (safe == nullptr)
+            return;
+        if (safe->homeShown())
+            safe->closeHome();
+        safe->showOverlay (nullptr);
+        safe->showSide (Side::browser);
+        if (any)
+            safe->browser_.showInstruments();
     });
 }
 
 void MainComponent::showPluginImport (const juce::StringArray& sharedFiles)
 {
-    auto page = std::make_unique<PluginImportPage>();
-    page->onImported = [this] { browser_.rescanAfterImport(); };
+    auto page = std::make_unique<PluginImportPage> (&installer_);
     auto* raw = page.get();
     showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("플러그인 추가"), std::move (page)));
     // 다른 앱(다운로드 · 파일 앱)에서 'Pulse로 열기' 로 넘어온 파일은 고르기 없이 바로 받는다
@@ -1070,6 +1121,72 @@ void MainComponent::showMastering()
     auto page = std::make_unique<MasteringPage> (session_);
     page->onMessage = [this] (const juce::String& msg) { snackbar_.show (msg); };
     showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("마스터링 도우미"), std::make_unique<ui::Scroller> (std::move (page))));
+}
+
+void MainComponent::showExport()
+{
+    auto page = std::make_unique<ExportPage> (notices::forSession (session_));
+    auto* p = page.get();
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("오디오 내보내기"), std::move (page));
+    auto* s = sheet.get();
+    p->onShowNotices = [s] (const std::vector<notices::Item>& items)
+    {
+        s->push (ui::u8 ("악기 라이선스 고지"), std::make_unique<notices::NoticePage> (items));
+    };
+    sheet->setAction (ui::u8 ("내보내기"), [this, p, s]
+    {
+        const auto o = p->options();
+        const auto stems = p->stems();
+        s->close();
+        transfer_.exportAudio (o, stems, [this] (bool, const juce::String& msg) { if (msg.isNotEmpty()) notify (msg); });
+    });
+    showOverlay (std::move (sheet));
+}
+
+void MainComponent::showGuides()
+{
+    auto page = std::make_unique<GuideListPage>();
+    page->onStart = [this] (const juce::String& id)
+    {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this), id]
+        {
+            if (safe == nullptr)
+                return;
+            safe->showOverlay (nullptr);
+            safe->startGuide (id);
+        });
+    };
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("따라 하기"), std::move (page)));
+}
+
+void MainComponent::startGuide (const juce::String& id)
+{
+    const auto* lesson = guide::find (id);
+    if (lesson == nullptr)
+        return;
+    endGuide();
+    if (session_.isRecording())
+        return;
+    if (session_.hasUnsavedChanges())
+        session_.save(); // 새 곡으로 하는 것도 있다: 하던 곡은 그대로 남는다
+    guide_ = std::make_unique<GuideOverlay> (*this, *lesson);
+    guide_->onEnd = [this, name = ui::u8 (lesson->title)] (bool completed)
+    {
+        // endGuide() 가 이 함수도 함께 지운다: 쓸 것은 먼저 옮겨 둔다
+        auto* self = this;
+        const auto title = name;
+        self->endGuide();
+        if (completed)
+            self->notify (title + ui::u8 (" 끝! 다른 따라 하기는 첫 화면이나 설정에 있어요"));
+    };
+    addAndMakeVisible (*guide_);
+    guide_->setBounds (getLocalBounds());
+}
+
+void MainComponent::endGuide()
+{
+    guide_.reset();
+    repaint();
 }
 
 void MainComponent::showProjects()
@@ -1100,6 +1217,7 @@ void MainComponent::captureThumbnail()
 
 void MainComponent::showHome()
 {
+    endGuide();
     if (session_.isPlaying())
         session_.togglePlay();
     if (session_.hasUnsavedChanges())
@@ -1112,15 +1230,14 @@ void MainComponent::showHome()
         home_->onEnter = [this] { closeHome(); };
         home_->onSettings = [this] { showSettingsMenu(); };
         home_->onAudioSettings = [this] { showAudioSettings(); };
+        home_->onGuides = [this] { showGuides(); };
+        home_->onFirstSong = [this] { startGuide ("song"); };
         home_->showSheet = [this] (std::unique_ptr<ui::Sheet> sheet) { showOverlay (std::move (sheet)); };
         home_->notify = [this] (const juce::String& text) { notify (text); };
         addChildComponent (*home_);
     }
     if (overlay_ != nullptr)
         showOverlay (nullptr);
-    // 안드로이드 WebView(Splice)는 앱 화면 위에 떠 있으니 가린다
-    if (spliceWebShowing())
-        showSide (Side::none);
     if (spliceWindow_ != nullptr)
         spliceWindow_->setVisible (false);
 
@@ -1181,26 +1298,13 @@ void MainComponent::RenderPriority::renderOpenGL()
    #endif
 }
 
-bool MainComponent::spliceWebShowing()
-{
-    auto& web = browser_.splicePane().web();
-    if (! web.created())
-        return false;
-    for (juce::Component* c = &web; c != nullptr; c = c->getParentComponent())
-        if (! c->isVisible() || c == this)
-            return c == this;
-    return false;
-}
-
 bool MainComponent::wantsGpu()
 {
     if (! gpuUiSupported())
         return false;
 
     const auto pluginGLVisible = panel_ == Panel::plugins && plugins_.hasOpenGLEditor() && ! coveredNow();
-    // Splice 웹 화면(안드로이드 WebView)이 보이는 동안도 GPU 그리기를 내려놓는다: 앱 화면의 OpenGL SurfaceView 가
-    // 나중에 붙으면 WebView 자리에 구멍을 뚫어 Splice 창이 빈 칸으로 보였다 (Y700 실기기)
-    return settings::gpuRendering() && ! pluginGLVisible && ! spliceWebShowing() && ! probeForceSoftware_;
+    return settings::gpuRendering() && ! pluginGLVisible && ! probeForceSoftware_;
 }
 
 void MainComponent::dropGpuIfNeeded()
@@ -1251,7 +1355,7 @@ void MainComponent::showPanel (Panel p)
 void MainComponent::showSide (Side s)
 {
     PD_PERF ("main.showSide");
-    // 플러그인 화면을 보는 중에 브라우저를 열면 그 플러그인의 프리셋부터 (Logic처럼)
+    // 플러그인 화면을 보는 중에 브라우저를 열면 그 플러그인의 프리셋부터
     if (s == Side::browser && side_ != Side::browser && panel_ == Panel::plugins && plugins_.detail() != nullptr)
         browser_.showPresets();
     side_ = s;
@@ -1311,9 +1415,6 @@ int MainComponent::fullSideWidth() const
     // 폰 세로처럼 좁으면 트랙 위를 덮고, 넓으면 옆에 붙인다.
     if (getWidth() < 700)
         return middleArea().getWidth();
-    // Splice 웹 화면은 좁으면 쓰기 어렵다: 화면의 거의 절반까지 넓힌다
-    if (side_ == Side::browser && browser_.wantsWide())
-        return juce::jlimit (320, juce::jmax (320, getWidth() / 2), getWidth() * 9 / 20);
     return juce::jlimit (260, 320, getWidth() / 4);
 }
 
@@ -1412,6 +1513,8 @@ void MainComponent::resized()
     if (auto* detail = plugins_.detail())
         detail->setAlone (solo);
     auto r = getLocalBounds();
+    if (guide_ != nullptr)
+        guide_->setBounds (r);
     controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));
     learnBanner_.setBounds (juce::Rectangle<int> (juce::jmin (640, getWidth() - 24), 56).withCentre ({ getWidth() / 2, controlBar_.getBottom() + 40 }));
     // 엄지 막대는 맨 바깥 가장자리에, 위 막대 아래부터 화면 끝까지
@@ -1542,121 +1645,29 @@ void MainComponent::resized()
     snackbar_.place(); // 아래 영역이 열리고 닫히면 알림 자리도 따라간다
 }
 
-void MainComponent::handleSpliceWebDrag (SplicePane::WebDrag phase, juce::Point<int> screen, const juce::String& name)
-{
-    auto& av = arrange();
-    const auto local = av.getLocalPoint (nullptr, screen).toFloat();
-    // 트랙 화면이 보이는지 (isShowing은 창이 데스크톱에 있어야 해서 여기선 부모들이 보이는지만 본다)
-    const auto arrangeVisible = [&]
-    {
-        for (juce::Component* c = &av; c != nullptr && c != this; c = c->getParentComponent())
-            if (! c->isVisible())
-                return false;
-        return true;
-    }();
-    switch (phase)
-    {
-        case SplicePane::WebDrag::start:
-            spliceDragFile_ = juce::File();
-            pendingSpliceDrop_ = {};
-            dragPill_.image = sampledrag::pill (name);
-            dragPill_.setSize (dragPill_.image.getWidth(), dragPill_.image.getHeight());
-            dragPill_.setVisible (true);
-            dragPill_.toFront (false);
-            [[fallthrough]];
-        case SplicePane::WebDrag::move:
-        {
-            const auto p = getLocalPoint (nullptr, screen);
-            dragPill_.setTopLeftPosition (p.x - dragPill_.getWidth() / 2, p.y - dragPill_.getHeight() - 18);
-            av.setDropPreview (arrangeVisible ? av.dropTargetAt (local, name) : ArrangeView::DropTarget {});
-            break;
-        }
-        case SplicePane::WebDrag::drop:
-        {
-            dragPill_.setVisible (false);
-            const auto target = arrangeVisible ? av.dropTargetAt (local, name) : ArrangeView::DropTarget {};
-            av.setDropPreview ({});
-            if (target.track < -1)
-            {
-                notify (ui::u8 ("트랙 화면 위에 놓으면 그 자리에 들어가요"));
-                break;
-            }
-            const PendingDrop drop { target.track, target.beat, juce::Time::getMillisecondCounterHiRes() };
-            if (spliceDragFile_.existsAsFile())
-            {
-                placeSpliceSample (spliceDragFile_, drop);
-                spliceDragFile_ = juce::File();
-            }
-            else
-            {
-                pendingSpliceDrop_ = drop;
-                notify (ui::u8 ("Splice에서 받는 중… 받는 대로 그 자리에 넣을게요"));
-            }
-            break;
-        }
-        case SplicePane::WebDrag::cancel:
-            dragPill_.setVisible (false);
-            av.setDropPreview ({});
-            break;
-    }
-}
-
-void MainComponent::placeSpliceSample (const juce::File& f, const PendingDrop& drop)
-{
-    if (samples::isMidiFile (f))
-    {
-        if (session_.importMidiFile (f, drop.beat) > 0)
-        {
-            haptics::click();
-            arrange().trackAdded();
-            notify (ui::u8 ("Splice MIDI를 새 트랙에 넣었어요: ") + f.getFileNameWithoutExtension());
-        }
-        return;
-    }
-    const auto info = browser_.splicePane().describe (f);
-    const auto tracks = session_.visibleTracks(); // 트랙 화면의 줄 번호
-    auto* into = juce::isPositiveAndBelow (drop.track, tracks.size()) ? tracks[drop.track] : nullptr;
-    if (into == nullptr)
-        session_.select (nullptr, nullptr); // 새 오디오 트랙으로
-    if (session_.addSample (f, drop.beat, info.bpm, true, into, info.semitones) != nullptr)
-    {
-        haptics::click();
-        if (into == nullptr)
-            arrange().trackAdded(); // 새 트랙이 보이게
-        notify (ui::u8 ("Splice 샘플을 넣었어요: ") + info.name);
-    }
-    else
-        notify (session_.lastImportError());
-}
-
 bool MainComponent::checkFirstUseNotices()
 {
-    if (! firstUseNoticesEnabled_ || overlay_ != nullptr)
-        return false; // 다른 화면을 보고 있으면 기다린다
+    if (! firstUseNoticesEnabled_ || overlay_ != nullptr || guide_ != nullptr || snackbar_.isVisible())
+        return false; // 다른 화면 · 따라 하기 · 다른 알림이 먼저다
     std::vector<notices::Item> fresh;
     for (auto& item : notices::forSession (session_))
-        if (! notices::seen (item.key) && ! noticesShownThisRun_.contains (item.key))
+        if (! notices::seen (item.key))
             fresh.push_back (item);
     if (fresh.empty())
         return false;
 
-    juce::StringArray keys;
+    // 하던 일을 가로막지 않게 아래에 한 줄로 알린다. 글 전체는 누르면 열리고, 내보낼 때와 설정 → 정보에도 있다
     for (auto& i : fresh)
-        keys.add (i.key);
-    noticesShownThisRun_.addArray (keys);
-
-    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("악기 라이선스 고지"),
-                                              std::make_unique<notices::NoticePage> (fresh, ui::u8 ("이 기기에서 처음 쓰는 악기예요. 만든 이가 정한 조건을 알려 드려요.")));
-    juce::Component::SafePointer<MainComponent> safe (this);
-    sheet->setAction (ui::u8 ("다시 보지 않기"), [safe, keys]
+        notices::markSeen (i.key);
+    auto line = ui::u8 ("처음 쓰는 악기예요: ") + fresh.front().title + " (" + fresh.front().licence + ")";
+    if (fresh.size() > 1)
+        line << ui::u8 (" 외 ") << (int) fresh.size() - 1 << ui::u8 ("개");
+    snackbar_.show (line, ui::u8 ("고지 보기"), [safe = juce::Component::SafePointer<MainComponent> (this), fresh]
     {
-        for (auto& k : keys)
-            notices::markSeen (k);
-        if (safe != nullptr && safe->overlay_ != nullptr)
-            if (auto* s = dynamic_cast<ui::Sheet*> (safe->overlay_.get()))
-                s->close();
+        if (safe != nullptr)
+            safe->showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("악기 라이선스 고지"),
+                                                            std::make_unique<notices::NoticePage> (fresh, ui::u8 ("만든 이가 정한 조건이에요. 이 악기로 만든 곡은 내 것이에요."))));
     });
-    showOverlay (std::move (sheet));
     return true;
 }
 
@@ -1793,7 +1804,7 @@ void MainComponent::mouseDrag (const juce::MouseEvent& e)
     const auto available = (float) middleArea().getHeight();
     const auto f = dragStartFraction_ - (float) e.getDistanceFromDragStartY() / available;
 
-    // 끝까지 내리면 닫는다 (Logic과 같음)
+    // 끝까지 내리면 닫는다
     if (f < 0.12f)
     {
         draggingHandle_ = false;
@@ -1810,7 +1821,7 @@ void MainComponent::mouseDrag (const juce::MouseEvent& e)
 
 void MainComponent::mouseUp (const juce::MouseEvent& e)
 {
-    // 손잡이를 톡 = 최대화 ↔ 원래 크기 (Logic과 같음)
+    // 손잡이를 톡 = 최대화 ↔ 원래 크기
     if (e.eventComponent == this && draggingHandle_ && ! e.mouseWasDraggedSinceMouseDown())
         setMaximized (! maximized_);
 

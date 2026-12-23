@@ -24,11 +24,13 @@
 #include "LicenceNotices.h"
 #include "Motion.h"
 #include "MidiLearnUi.h"
+#include "Guide.h"
+#include "PluginImport.h"
 
 namespace pd
 {
 
-/** Logic Pro for iPad와 같은 배치.
+/** 작업 화면의 배치.
 
       ┌ 컨트롤 막대 (프로젝트 · 되돌리기 · 트랜스포트 · LCD · 루프 · 메트로놈 · 설정) ┐
       │ [브라우저/인스펙터] │ Tracks 영역 (메뉴 막대 + 트랙)                         │
@@ -134,15 +136,25 @@ public:
     void showClipTempo (te::AudioClipBase&);
     /** 버스의 이펙트를 플러그인 화면에 연다. */
     void openBus (Session::Bus);
-    /** 플러그인 추가 시트 (파일을 앱 안으로 받기). */
     /** 다른 앱에서 넘어온 것을 갈라 연다: 로그인하고 돌아온 주소 · 소리 · 플러그인 파일. */
     void openShared (const juce::StringArray&);
     void importSharedSounds (const juce::StringArray& uris);
+    /** 플러그인 추가 시트: 설치 파일만 고르면 준비 · 설치 · 트랙에 넣기까지 저절로. */
     void showPluginImport (const juce::StringArray& sharedFiles = {});
+    /** 방금 설치한 플러그인을 새 트랙에 (악기 하나면 바로, 여럿이면 목록을 연다). */
+    void pluginsReady (const juce::Array<juce::PluginDescription>&);
+    PluginInstaller& pluginInstaller() { return installer_; }
     /** PC 브리지 (iLok 등 PC에서 돌리기) */
     void showPcBridge();
     /** 마스터링 도우미 (믹서 마스터의 "마스터링" · 프로젝트 내보내기 메뉴). */
     void showMastering();
+    /** 오디오로 내보내기 시트. */
+    void showExport();
+    /** 따라 하기 목록 · 하나 시작하기 · 그만하기. */
+    void showGuides();
+    void startGuide (const juce::String& id);
+    void endGuide();
+    GuideOverlay* guideOverlay() { return guide_.get(); }
     juce::Component* overlay() { return overlay_.get(); }
     bool isMaximized() const { return maximized_; }
     bool isRenderingWithGpu() const { return gl_.isAttached(); }
@@ -197,7 +209,6 @@ private:
     void updateRenderer() { updateCovering(); }
     bool coveredNow() const;
     bool wantsGpu();
-    bool spliceWebShowing();
     void dropGpuIfNeeded();
     void setMaximized (bool);
 
@@ -252,6 +263,8 @@ private:
     ui::FoldStrip thumbStrip_ { {}, icons::Kind::chevronRight }; // 접힌 엄지 막대 (가장자리 띠)
     ui::Snackbar snackbar_;
     StemProgressBar stemProgress_ { session_ };
+    PluginInstaller installer_;
+    InstallProgressBar installProgress_ { installer_ };
    #if JUCE_ANDROID
     bool touchMargins_ = true;
    #else
@@ -276,25 +289,8 @@ public:
 
     /** 처음 쓰는 악기의 라이선스 고지 (묶음별 한 번, '다시 보지 않기'). 띄웠으면 true. */
     bool checkFirstUseNotices();
-    juce::StringArray noticesShownThisRun_;
     bool firstUseNoticesEnabled_ = true; // 시험에서 끄고 따로 시험한다
 
-    /** Splice 웹에서 끌어온 샘플: 놓은 자리 (받기가 끝나면 거기 넣는다), 먼저 받아진 파일. */
-    struct PendingDrop { int track = -2; double beat = 0.0; double atMs = 0.0; };
-    PendingDrop pendingSpliceDrop_;
-    juce::File spliceDragFile_;
-    void handleSpliceWebDrag (SplicePane::WebDrag, juce::Point<int> screen, const juce::String& name);
-    void placeSpliceSample (const juce::File&, const PendingDrop&);
-    /** 손가락을 따라다니는 이름표. */
-    struct DragPill : juce::Component
-    {
-        juce::Image image;
-        DragPill() { setInterceptsMouseClicks (false, false); setAlwaysOnTop (true); }
-        void paint (juce::Graphics& g) override { g.drawImageAt (image, 0, 0); }
-    };
-    DragPill dragPill_;
-    const PendingDrop& pendingSpliceDropForTest() const { return pendingSpliceDrop_; }
-    DragPill& dragPillForTest() { return dragPill_; }
     /** 샘플을 끄는 동안 작은 Splice 창은 반투명해지고 손이 통과한다 (창 아래 트랙에도 놓을 수 있게). */
     void dragOperationStarted (const juce::DragAndDropTarget::SourceDetails&) override
     {
@@ -302,8 +298,6 @@ public:
         {
             spliceWindow_->setAlpha (0.35f);
             spliceWindow_->setInterceptsMouseClicks (false, false);
-            // 안드로이드 WebView는 JUCE 투명도를 따르지 않으니 끄는 동안 잠깐 숨긴다
-            browser_.splicePane().web().setVisible (false);
         }
     }
     void dragOperationEnded (const juce::DragAndDropTarget::SourceDetails&) override
@@ -312,7 +306,6 @@ public:
         {
             spliceWindow_->setAlpha (1.0f);
             spliceWindow_->setInterceptsMouseClicks (true, true);
-            browser_.splicePane().web().setVisible (true);
         }
     }
     juce::Rectangle<int> floatingSpliceBounds() const;
@@ -324,6 +317,7 @@ private:
     void releaseMemory (int level);
     InspectorPanel inspector_;
     std::unique_ptr<juce::Component> overlay_;
+    std::unique_ptr<GuideOverlay> guide_;
     std::unique_ptr<HomeScreen> home_;
     bool workSeen_ = false;
     std::unique_ptr<ui::FloatingWindow> spliceWindow_;

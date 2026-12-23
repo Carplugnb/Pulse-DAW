@@ -599,7 +599,7 @@ private:
         m.addSectionHeader (ui::u8 ("다른 DAW로"));
         m.addItem (ui::u8 ("DAWproject (Bitwig·Studio One·Cubase)…"), [this] { transfer_.exportForDaw (false, [this] (bool, const juce::String& msg) { done (msg); }); });
         m.addItem (ui::u8 ("Reaper 프로젝트 (.rpp + 오디오)…"), [this] { transfer_.exportForDaw (true, [this] (bool, const juce::String& msg) { done (msg); }); });
-        m.addItem (ui::u8 ("트랙별 오디오 (Logic·FL·Ableton 등 어디서나)…"), [this]
+        m.addItem (ui::u8 ("트랙별 오디오…"), [this]
         {
             showExportPage();
         });

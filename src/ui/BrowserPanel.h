@@ -21,7 +21,7 @@ namespace pd
 {
 
 
-/** 브라우저 (Logic의 Browser): 악기 · 이펙트 · 샘플 목록.
+/** 브라우저: 악기 · 이펙트 · 샘플 목록.
     톡 누르면 선택한 트랙에 넣고, 오른쪽 + 를 누르면 그 악기로 새 트랙을 만든다. */
 class BrowserPanel : public juce::Component, private juce::ListBoxModel
 {
@@ -81,7 +81,6 @@ public:
         (settings::flag ("sampleSourceSplice") ? spliceSource_ : mySamples_).setToggleState (true, juce::dontSendNotification);
         addChildComponent (splice_);
         splice_.onNotice = [this] (const juce::String& t) { if (onNotice) onNotice (t); };
-        splice_.onModeChanged = [this] { showTab(); };
         bringSpliceBack_.setButtonText (juce::String::fromUTF8 ("Splice 창을 여기로 가져오기"));
         ui::style (bringSpliceBack_, ui::Variant::secondary);
         bringSpliceBack_.onClick = [this] { if (splice_.onDock) splice_.onDock(); };
@@ -185,9 +184,21 @@ public:
     std::function<void()> onEffectAdded;
     /** '플러그인 추가…' (MainComponent가 시트를 연다). */
     std::function<void()> onAddPlugins;
-    /** 받아 온 플러그인이 바뀐 뒤: 기본 런타임으로 다시 검사한다. */
-    void rescanAfterImport()
+    /** 방금 설치한 플러그인을 다 찾았을 때 (MainComponent 가 새 트랙에 넣는다). */
+    std::function<void (const juce::Array<juce::PluginDescription>&)> onPluginsReady;
+    /** 받아 온 플러그인이 바뀐 뒤: 기본 런타임으로 다시 검사한다.
+        fresh = 방금 설치한 자리들. 있으면 검사가 끝난 뒤 새로 생긴 플러그인을 onPluginsReady 로 알린다. */
+    void rescanAfterImport (const juce::Array<juce::File>& fresh = {})
     {
+        fresh_.addArray (fresh);
+        if (isScanning())
+        {
+            rescanAgain_ = true; // 지금 검사가 끝나면 한 번 더 (방금 설치한 것이 빠지지 않게)
+            return;
+        }
+        knownBefore_.clear();
+        for (const auto& d : bridge::knownBridgedPlugins (session_.engine()))
+            knownBefore_.add (d.fileOrIdentifier);
         // 쓸 수 있는 런타임 모두 (이 기기용과 Windows용이 다 있으면 둘 다 검사해야 받은 것이 다 보인다)
         std::vector<ScanJob> jobs;
         for (auto& r : bridge::findRuntimes())
@@ -232,6 +243,7 @@ public:
                 {
                     safe->lastScanMessage_ = safe->scanSummary (result);
                     safe->rebuildRows();
+                    juce::MessageManager::callAsync ([safe, result] { if (safe != nullptr) safe->scanFinished (result); });
                 }
             });
         scanThread_->startThread();
@@ -679,10 +691,6 @@ private:
 public:
     /** PC 브리지 설정 열기 */
     std::function<void()> onPcBridge;
-    /** Splice 화면이 보이게 되거나 가려질 때 (옆 칸을 넓히려고). */
-    std::function<void()> onWideChanged;
-    bool wantsWide() const { return showingSplice() && splice_.isWebMode() && splice_.getParentComponent() == this; }
-
     /** PC의 플러그인 목록을 받아 엔진 목록에 넣는다 (뒤에서). */
     void fetchPcPlugins()
     {
@@ -765,6 +773,33 @@ private:
                                });
     }
 
+    /** 검사가 끝난 뒤: 밀린 검사가 있으면 한 번 더, 방금 설치한 플러그인이 있으면 알린다. */
+    void scanFinished (const bridge::ScanResult& result)
+    {
+        if (scanThread_ != nullptr && scanThread_->isThreadRunning())
+            scanThread_->waitForThreadToExit (2000); // 알림을 보내고 막 끝나는 중
+        if (std::exchange (rescanAgain_, false))
+        {
+            rescanAfterImport();
+            return;
+        }
+        const auto fresh = std::exchange (fresh_, {});
+        if (fresh.isEmpty() || onPluginsReady == nullptr)
+            return;
+        juce::Array<juce::PluginDescription> ready;
+        for (const auto& d : result.found)
+        {
+            juce::String runtime;
+            juce::File file;
+            bridge::parseIdentifier (d.fileOrIdentifier, runtime, file);
+            const auto installedNow = std::any_of (fresh.begin(), fresh.end(), [&] (const juce::File& f) { return f == file || file.isAChildOf (f) || f.isAChildOf (file); });
+            if (installedNow || ! knownBefore_.contains (d.fileOrIdentifier))
+                ready.addIfNotAlreadyThere (d);
+        }
+        if (! ready.isEmpty())
+            onPluginsReady (ready);
+    }
+
     juce::String scanSummary (const bridge::ScanResult& result) const
     {
         auto text = juce::String (result.found.size()) + juce::String::fromUTF8 ("개 찾음");
@@ -829,7 +864,9 @@ private:
     bool installing_ = false;
 
     int previewGeneration_ = 0, previewsPlayed_ = 0;
-    bool lastWide_ = false;
+    juce::Array<juce::File> fresh_;      // 방금 설치한 플러그인 자리
+    juce::StringArray knownBefore_;      // 검사하기 전에 알던 플러그인
+    bool rescanAgain_ = false;
     int getNumRows() override { return (int) rows_.size(); }
 
     void paintListBoxItem (int index, juce::Graphics& g, int width, int height, bool) override
@@ -856,7 +893,7 @@ private:
             return;
         }
 
-        // Logic 목록: 평평한 줄 + 아래 구분선, 고른 줄은 밝게
+        // 평평한 줄 + 아래 구분선, 고른 줄은 밝게
         auto area = juce::Rectangle<int> (width, height);
         if (index == hoverRow_ || r.ticked)
         {
@@ -1139,13 +1176,6 @@ private:
         updateChips();
         const auto samples = samplesTab_.getToggleState();
         const auto useSplice = samples && spliceSource_.getToggleState();
-        if (const auto wide = samples && useSplice && splice_.isWebMode(); wide != lastWide_)
-        {
-            lastWide_ = wide;
-            if (onWideChanged)
-                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this)]
-                                                 { if (safe != nullptr && safe->onWideChanged) safe->onWideChanged(); });
-        }
         const auto spliceHere = splice_.getParentComponent() == this;
         mySamples_.setVisible (samples);
         spliceSource_.setVisible (samples);
@@ -1167,7 +1197,7 @@ private:
     }
     juce::ListBox list_;
     std::vector<Row> rows_;
-    // 악기·이펙트 줄을 잡아 트랙에 끌어 놓기 (Logic처럼)
+    // 악기·이펙트 줄을 잡아 트랙에 끌어 놓기
     sampledrag::ListDragStarter rowDrag_ { list_, [this] (int row) -> sampledrag::ListDragStarter::Item
     {
         if (! juce::isPositiveAndBelow (row, (int) rows_.size()) || presetsTab_.getToggleState())

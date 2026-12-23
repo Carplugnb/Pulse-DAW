@@ -56,7 +56,7 @@ public:
         bpm_.onDragStart = [this] { session_.undoManager().beginNewTransaction ("Tempo"); };
         bpm_.onValueChange = [this] { session_.setBpm (bpm_.getValue()); };
 
-        // 박자표: 눌러서 바꾼다 (Logic LCD의 4/4 자리)
+        // 박자표: 눌러서 바꾼다
         addAndMakeVisible (sig_);
         sig_.setColour (juce::TextButton::buttonColourId, theme::lcdField);
         sig_.setColour (juce::TextButton::textColourOffId, theme::lcdText);
@@ -89,7 +89,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // Logic LCD: 검은 판 위에 흰 숫자, 작은 단위 글자
+        // LCD: 검은 판 위에 흰 숫자, 작은 단위 글자
         theme::drawCard (g, getLocalBounds().toFloat(), theme::lcd, theme::corner::card, theme::lcdEdge);
 
         auto text = getLocalBounds().withTrimmedRight (bpm_.getWidth() + (sig_.isVisible() ? sig_.getWidth() + 4 : 0) + 8);
@@ -134,7 +134,7 @@ private:
     juce::String position_, caption_;
 };
 
-/** 상단 컨트롤 막대 (Logic의 Control Bar): 프로젝트 · 되돌리기 | 처음으로 · 정지 · 재생 · LCD · 루프 · 메트로놈 | 설정
+/** 상단 컨트롤 막대: 프로젝트 · 되돌리기 | 처음으로 · 정지 · 재생 · LCD · 루프 · 메트로놈 | 설정
     보기 전환(에디터·믹서 등)은 화면 아래 보기 막대(ViewBar)에 있다. */
 class ControlBar : public juce::Component, private juce::Timer
 {
@@ -185,6 +185,8 @@ public:
 
     std::function<void()> onSettings;
     juce::Component& settingsButton() { return settings_; }
+    juce::Component& playButton() { return play_; }
+    juce::Component& recordButton() { return record_; }
     IconButton& cycleButton() { return cycle_; }
 
     /** 사이클 단추를 길게 누르면: 사이클 · 펀치 녹음. */
@@ -225,7 +227,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         PD_PERF ("bar.paint");
-        // Logic 컨트롤 막대: 짙은 회색 + 아래 경계선
+        // 짙은 회색 + 아래 경계선
         g.fillAll (theme::surface);
         g.setColour (theme::separator);
         g.fillRect (0, getHeight() - 1, getWidth(), 1);
@@ -324,7 +326,9 @@ public:
             g.drawText (name, t, juce::Justification::topLeft, true);
         }
     };
+    /** 프로젝트 이름 (좁은 화면에서는 숨는다: 그때는 맨 왼쪽 단추가 같은 일을 한다) */
     juce::Button& projectTitle() { return title_; }
+    juce::Button& projectsButton() { return title_.isVisible() ? (juce::Button&) title_ : (juce::Button&) menu_; }
     juce::String projectTitleText() const { return title_.name; }
 
     Lcd& lcd() { return lcd_; }
