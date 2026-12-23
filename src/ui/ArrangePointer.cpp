@@ -156,7 +156,7 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
         return;
     }
 
-    // 눈금자 (Logic iPad처럼): 아래쪽 줄·재생헤드 근처 = 재생헤드 잡고 끌기, 위쪽 노란 띠 줄 = 사이클 구간 끌기,
+    // 눈금자: 아래쪽 줄·재생헤드 근처 = 재생헤드 잡고 끌기, 위쪽 노란 띠 줄 = 사이클 구간 끌기,
     //   톡 = 거기로 이동(뗄 때), 두 번 톡 = 거기서 재생 / 정지
     if (ev.pos.y < rulerBand_)
     {
@@ -250,7 +250,7 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
             return;
         }
 
-        // 고른 오디오 리전의 위쪽 모서리 손잡이 = 페이드 (Logic 의 페이드 도구처럼 안쪽으로 끈다)
+        // 고른 오디오 리전의 위쪽 모서리 손잡이 = 페이드
         if (const auto handle = fadeHandleAt (*hit.clip, hit.trackIndex, ev.pos, ev.kind); handle != 0 && mode_ == Mode::trim)
         {
             drag_ = handle == 1 ? Drag::fadeIn : Drag::fadeOut;

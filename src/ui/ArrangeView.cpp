@@ -374,7 +374,7 @@ bool ArrangeView::perform (Action action)
             auto* target = session_.selectedTrack();
             if (! session_.hasClipboard() || target == nullptr)
                 return false;
-            // Logic처럼 재생 위치(스냅)에 붙인다
+            // 재생 위치(스냅)에 붙인다
             const auto at = std::round (session_.positionBeats() / snapGrid()) * snapGrid();
             const auto pasted = session_.pasteClips (*target, at);
             extraSelection_.clear();

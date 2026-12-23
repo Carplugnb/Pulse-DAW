@@ -8,7 +8,7 @@
 namespace pd
 {
 
-/** 악기 '간단히' 화면에 올릴 핵심 파라미터 (Logic의 Smart Controls). 악기마다 쓸 만한 것 8개를 한국어 이름으로. */
+/** 악기 '간단히' 화면에 올릴 핵심 파라미터. 악기마다 쓸 만한 것 8개를 한국어 이름으로. */
 struct SmartParam
 {
     te::AutomatableParameter* param;

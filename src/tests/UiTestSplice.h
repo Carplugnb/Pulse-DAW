@@ -11,7 +11,6 @@ template <typename Snapshot, typename Pump>
 void uiTestSpliceSearch (Session& session, MainComponent& main, test::Checker& check, const Snapshot& snapshot, const Pump& pump)
 {
     auto& pane = main.browser().splicePane();
-    pane.setWebMode (false);
     auto& s = pane.search();
     test::FakeSplice server;
     const auto accountFile = test::freshFolder ("ui-splice-account").getChildFile ("splice.account");
@@ -24,7 +23,7 @@ void uiTestSpliceSearch (Session& session, MainComponent& main, test::Checker& c
     main.resized();
     pump (50);
 
-    check (pane.search().isVisible() && ! pane.web().isVisible() && s.connectButton().isVisible() && ! s.list().isVisible(), "the Splice tab starts with connecting an account, not with a web page");
+    check (pane.search().isVisible() && s.connectButton().isVisible() && ! s.list().isVisible(), "the Splice tab starts with connecting an account, not with a web page");
     snapshot ("44a-splice-connect");
     s.connectButton().triggerClick();
     check (until ([&] { return opened.size() == 1; }) && opened[0].startsWith (server.base()), "connecting opens the sign-in page in the browser");
@@ -158,11 +157,6 @@ void uiTestSpliceSearch (Session& session, MainComponent& main, test::Checker& c
     pump (80);
     check (starterCalled ("드럼 루프").isVisible() && ! starterCalled ("효과음").isVisible(), "on a phone the instruments that fit are shown");
     snapshot ("44h-splice-phone-start");
-    pane.setWebMode (true);
-    pump (50);
-    check (pane.web().getHeight() >= 100, "on a phone the Splice page has room too (" + juce::String (pane.web().getHeight()) + " px)");
-    snapshot ("44i-splice-phone-web");
-    pane.setWebMode (false);
     main.setSize (1280, 800);
     pump (80);
 

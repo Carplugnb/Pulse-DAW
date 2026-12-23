@@ -654,7 +654,7 @@ te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::Stri
                 return;
             track = t.get();
             track->setName (juce::File (base).getFileNameWithoutExtension());
-            track->setColour (juce::Colour (0xff3f9de0)); // Logic의 오디오 리전처럼 파란색
+            track->setColour (juce::Colour (0xff3f9de0)); // 오디오는 파란색
             track->state.setProperty ("pocketdawAudio", true, nullptr);
         }
 

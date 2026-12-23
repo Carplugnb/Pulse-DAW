@@ -184,8 +184,8 @@ public:
 
     bool perform (Action) override;
 
-    /** 편집 모드 (Logic Tracks 영역의 기능 버튼). Trim: 선택·이동·길이, Split: 톡 누른 자리에서 자르기 */
-    /** trim·split 은 리전을 고치고, automation 은 리전 위에 음량·팬 곡선을 그려 점을 찍고 끈다 (Logic 의 오토메이션 보기). */
+    /** 편집 모드. Trim: 선택·이동·길이, Split: 톡 누른 자리에서 자르기 */
+    /** trim·split 은 리전을 고치고, automation 은 리전 위에 음량·팬 곡선을 그려 점을 찍고 끈다. */
     enum class Mode { trim, split, automation };
     Session& session() { return session_; }
     void setAutomationParam (Session::AutoParam p) { autoParam_ = p; repaint(); }
@@ -458,7 +458,7 @@ private:
     float rulerBand_ = 30.0f;
     float rulerHeight = 30.0f;
 
-    // ---- 코드 트랙 줄 (눈금자 바로 아래, Logic 의 Chord Track 처럼) ----
+    // ---- 코드 트랙 줄 (눈금자 바로 아래) ----
     float chordLaneHeightNow() const { return session_.chordTrackShown() ? theme::density::pick (34.0f, 28.0f) : 0.0f; }
     /** 코드 트랙을 보이고 숨긴 것을 배치에 반영한다. */
     void syncChordLane();

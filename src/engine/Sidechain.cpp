@@ -3,7 +3,7 @@
 namespace pd
 {
 
-// 사이드체인 (Logic 의 Side Chain): 다른 트랙의 소리로 이 플러그인(컴프레서 등)을 움직인다.
+// 사이드체인: 다른 트랙의 소리로 이 플러그인(컴프레서 등)을 움직인다.
 // 킥이 칠 때 베이스·패드가 눌리는 "펌핑" 이 대표적. 엔진의 사이드체인 배선을 쓴다.
 
 bool Session::canSidechain (te::Plugin& p) const { return p.canSidechain(); }

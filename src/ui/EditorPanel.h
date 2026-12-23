@@ -92,7 +92,7 @@ public:
         octUp_.setTooltip (juce::String::fromUTF8 ("옥타브 위로: 고른 노트 (없으면 보는 음역) (Shift+↑)"));
         octDown_.setTooltip (juce::String::fromUTF8 ("옥타브 아래로: 고른 노트 (없으면 보는 음역) (Shift+↓)"));
 
-        // 주법 (Logic의 Articulation): 악기가 주법을 내놓을 때만 보인다. 고른 노트에 붙이고, 새 노트·건반 연주의 주법도 된다.
+        // 주법: 악기가 주법을 내놓을 때만 보인다. 고른 노트에 붙이고, 새 노트·건반 연주의 주법도 된다.
         addChildComponent (art_);
         art_.setTooltip (juce::String::fromUTF8 ("주법: 고른 노트의 주법을 바꾸고, 새로 찍는 노트와 건반 연주에도 써요"));
         art_.onClick = [this] { showArticulationMenu(); };

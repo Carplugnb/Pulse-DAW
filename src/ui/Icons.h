@@ -531,7 +531,7 @@ public:
 
     /** 켜졌을 때 바탕 대신 아이콘만 색을 바꿀지 (재생 버튼 등). */
     void setTintOnly (bool tintOnly) { tintOnly_ = tintOnly; }
-    /** 켜졌을 때 바탕·아이콘 색 (사이클은 Logic처럼 노란색). */
+    /** 켜졌을 때 바탕·아이콘 색 (사이클은 노란색). */
     void setOnColours (juce::Colour fill, juce::Colour icon) { onFill_ = fill; onIcon_ = icon; }
     /** 꺼졌을 때 아이콘 색 (녹음 단추는 늘 빨간 원). */
     void setIconColour (juce::Colour c) { offIcon_ = c; }

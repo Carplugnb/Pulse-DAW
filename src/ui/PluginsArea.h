@@ -6,7 +6,7 @@
 namespace pd
 {
 
-/** 플러그인 타일 하나 (Logic의 Plug-in Tile): 이름 · 켜기/끄기 · 노브 몇 개 · 순서 · 빼기 · 전체 편집. */
+/** 플러그인 타일 하나: 이름 · 켜기/끄기 · 노브 몇 개 · 순서 · 빼기 · 전체 편집. */
 class PluginTile : public juce::Component, private juce::Timer
 {
 public:
@@ -98,7 +98,7 @@ public:
         const auto enabled = p != nullptr && p->isEnabled();
         auto card = getLocalBounds().toFloat().reduced (2.0f).withTrimmedRight (5.0f).withTrimmedBottom (5.0f);
 
-        // Logic 플러그인 타일: 짙은 판 + 머리줄, 맨 위에 가는 색 띠 (악기는 트랙 색, 꺼지면 회색)
+        // 타일: 짙은 판 + 머리줄, 맨 위에 가는 색 띠 (악기는 트랙 색, 꺼지면 회색)
         theme::drawCard (g, card, theme::surface, 6.0f, theme::raised);
         {
             juce::Graphics::ScopedSaveState s (g);
@@ -308,7 +308,7 @@ private:
         }
         if (holdFired_)
             return;
-        // 타일 머리(이름)를 톡 누르면 플러그인 화면을 연다 (Logic과 같음)
+        // 타일 머리(이름)를 톡 누르면 플러그인 화면을 연다
         if (e.mouseWasClicked() && e.getPosition().y < (int) headerHeight + 6 && onOpenNativeEditor != nullptr && onOpenEditor != nullptr)
         {
             if (native_.isVisible())
@@ -345,7 +345,7 @@ private:
 };
 
 /** Plug-ins 영역: 선택한 트랙의 악기 + 이펙트 타일을 가로로 늘어놓고, 끝에 '이펙트 추가'.
-    타일에서 플러그인을 열면 이 영역 안에 그 플러그인 화면이 붙어서 뜬다 (Logic for iPad처럼).
+    타일에서 플러그인을 열면 이 영역 안에 그 플러그인 화면이 붙어서 뜬다.
     위의 트랙·재생은 그대로 쓸 수 있고, 크게 보기를 누르면 아래 영역이 커진다. */
 class PluginsArea : public juce::Component, public juce::DragAndDropTarget, private Session::Listener, private juce::Timer
 {
@@ -413,7 +413,7 @@ public:
         if (track == nullptr)
             return;
 
-        // Logic처럼: 분류별 하위 메뉴 + 맨 위에 최근 쓴 것과 '쓰임새로 찾기'
+        // : 분류별 하위 메뉴 + 맨 위에 최근 쓴 것과 '쓰임새로 찾기'
         juce::PopupMenu menu;
         if (replacing.isValid())
             if (auto old = te::findPluginForID (session_.edit(), replacing))

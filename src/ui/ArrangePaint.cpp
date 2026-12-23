@@ -219,7 +219,7 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
     if (muted)
         colour = colour.withMultipliedSaturation (0.12f).withMultipliedBrightness (0.7f).withMultipliedAlpha (0.6f);
 
-    // Logic 리전: 트랙 색 몸통 + 조금 진한 머리띠, 노트는 어두운 선. 선택되면 밝아지고 흰 테두리.
+    // 리전: 트랙 색 몸통 + 조금 진한 머리띠, 노트는 어두운 선. 선택되면 밝아지고 흰 테두리.
     const auto corner = 4.0f;
     const auto body = selected ? colour.brighter (0.15f) : colour.withMultipliedBrightness (0.78f);
     theme::drawCard (g, b, body.withMultipliedSaturation (0.85f), corner);
@@ -243,7 +243,7 @@ void ArrangeView::drawClip (juce::Graphics& g, const te::Clip& c, juce::Rectangl
             g.drawText (c.getName(), title.reduced (7.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, true);
         }
 
-        // 오디오 리전: 파형 (Logic처럼 리전 색 위에 어두운 파형)
+        // 오디오 리전: 파형
         if (auto* wave = dynamic_cast<const te::WaveAudioClip*> (&c))
         {
             const auto file = const_cast<te::WaveAudioClip*> (wave)->getAudioFile().getFile();
@@ -495,7 +495,7 @@ void ArrangeView::paint (juce::Graphics& g)
         }
         paintMotion (g);
 
-        // 녹음 중: 녹음하는 트랙에 빨간 리전과 지금까지 친 노트 (Logic처럼)
+        // 녹음 중: 녹음하는 트랙에 빨간 리전과 지금까지 친 노트
         if (session_.isRecording())
             if (auto* rt = session_.recordingTrack())
             {
@@ -584,8 +584,8 @@ void ArrangeView::paint (juce::Graphics& g)
             loopB = beatToX (juce::jmax (bars.barStart (bars.barAt (start) + 1), bars.ceilToBar (juce::jmax (a, b))));
         }
 
-        // 사이클 구간: Logic처럼 눈금자 위쪽의 노란 띠 (꺼져 있으면 회색)
-        // 펀치 녹음을 켜 두면 아래쪽 절반이 빨간 띠 (Logic 의 오토펀치 구간처럼): 녹음은 이 구간에서만 된다
+        // 사이클 구간: 눈금자 위쪽의 노란 띠 (꺼져 있으면 회색)
+        // 펀치 녹음을 켜 두면 아래쪽 절반이 빨간 띠: 녹음은 이 구간에서만 된다
         const auto loopRect = juce::Rectangle<float> (loopA, 2.0f, loopB - loopA, 10.0f);
         g.setColour (session_.loopEnabled() || drag_ == Drag::ruler ? theme::yellow : theme::raisedHi);
         g.fillRoundedRectangle (loopRect, 2.5f);

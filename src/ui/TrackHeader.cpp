@@ -229,7 +229,7 @@ void TrackHeader::paint (juce::Graphics& g)
     if (tr == nullptr)
         return;
 
-    // Logic: 왼쪽 가장자리에 트랙 색 띠. 묶음에 든 트랙은 묶음 색 띠가 이어져 내려오고, 제 색 띠는 한 칸 안쪽에 있다
+    // 왼쪽 가장자리에 트랙 색 띠. 묶음에 든 트랙은 묶음 색 띠가 이어져 내려오고, 제 색 띠는 한 칸 안쪽에 있다
     if (auto* owner = session_.stackOf (*tr))
     {
         g.setColour (owner->getColour());
@@ -445,7 +445,7 @@ void TrackHeader::pointerDrag (const PointerEvent& ev)
     }
 
 
-    // 손가락으로 헤더를 위아래로 밀면 트랙 목록을 스크롤한다 (Logic for iPad와 같음)
+    // 손가락으로 헤더를 위아래로 밀면 트랙 목록을 스크롤한다
     if (! scrolled_ && std::abs (ev.pos.y - downPos_.y) > 8.0f)
         scrolled_ = true;
 

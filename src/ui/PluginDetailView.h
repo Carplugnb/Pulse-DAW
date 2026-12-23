@@ -7,7 +7,7 @@
 namespace pd
 {
 
-/** 플러그인 영역 안에 붙여 띄운 플러그인 화면 (Logic for iPad의 Plug-in 보기).
+/** 플러그인 영역 안에 붙여 띄운 플러그인 화면.
     머리줄: 뒤로 · 이름 · 프리셋(◀ 이름 ▶) · 켜기/끄기 · 자체 화면/파라미터 · 크게 보기 */
 class PluginDetailView : public juce::Component, private juce::Timer
 {
