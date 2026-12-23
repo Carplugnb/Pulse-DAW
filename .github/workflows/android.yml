@@ -111,30 +111,10 @@ jobs:
           ls -la PocketDAW/Builds/android-assets/stems
 
       # 녹음한 악기 묶음(.psnd, 약 210 MB): 만드는 법이 바뀐 것만 다시 만든다 (docs/SOUNDS.md). 처음에는 원래 녹음을 받아 다듬느라 30분쯤 걸린다
-      - name: 악기 소리 캐시
-        id: packs
-        uses: actions/cache/restore@v4
+      - name: 악기 소리
+        uses: ./PocketDAW/.github/actions/sound-packs
         with:
-          path: sound-packs
-          key: sound-packs-${{ hashFiles('PocketDAW/tools/sounds/build_instruments.py', 'PocketDAW/tools/sounds/melodic.py', 'PocketDAW/tools/sounds/dsp.py', 'PocketDAW/tools/sounds/sfzread.py') }}
-          restore-keys: sound-packs-
-
-      - name: 악기 소리 만들기
-        if: steps.packs.outputs.cache-hit != 'true'
-        run: |
-          exec > >(tee -a "$LOG") 2>&1
-          python3 -m venv "$RUNNER_TEMP/py" && . "$RUNNER_TEMP/py/bin/activate"
-          pip install --quiet numpy scipy soundfile
-          python3 PocketDAW/tools/sounds/build_instruments.py --src "$RUNNER_TEMP/sfz" --out sound-packs --clone --jobs 4
-          rm -rf "$RUNNER_TEMP/sfz"
-          ls -la sound-packs
-
-      - name: 악기 소리 캐시에 넣기
-        if: steps.packs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: sound-packs
-          key: sound-packs-${{ hashFiles('PocketDAW/tools/sounds/build_instruments.py', 'PocketDAW/tools/sounds/melodic.py', 'PocketDAW/tools/sounds/dsp.py', 'PocketDAW/tools/sounds/sfzread.py') }}
+          root: PocketDAW
 
       - name: 소리를 APK 에셋으로
         run: |
