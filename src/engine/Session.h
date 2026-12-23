@@ -52,7 +52,7 @@ enum class InstrumentPreset
 juce::String presetName (InstrumentPreset);
 constexpr int numPresets = 5;
 
-/** 새 트랙에 차례대로 주는 색 (Logic의 리전 색 팔레트와 비슷하게, MIDI 기본색 초록부터). */
+/** 새 트랙에 차례대로 주는 색. */
 inline juce::Colour trackPaletteColour (int index)
 {
     static const juce::uint32 palette[] = { 0xff4fc15a, 0xff3f9de0, 0xffe6b631, 0xff2fc2c0,
@@ -173,7 +173,7 @@ public:
     /** 노래 전체(또는 루프 구간)를 WAV로 렌더링한다. 메시지 스레드에서 끝날 때까지 기다린다. */
     bool exportWav (const juce::File&, bool loopRangeOnly = false);
 
-    /** 오디오 내보내기 설정 (Logic의 Share > Song 처럼). */
+    /** 오디오 내보내기 설정. */
     struct ExportOptions
     {
         enum class Format { wav, flac, ogg, aiff };
@@ -225,7 +225,7 @@ public:
     float volumeDb (te::AudioTrack&) const;
     float pan (te::AudioTrack&) const;
 
-    // ---- 트랙 스택 (묶음): 여러 트랙의 소리를 묶음 트랙 하나로 모아 볼륨·팬·이펙트·센드를 한꺼번에 건다 (Logic 의 서밍 스택).
+    // ---- 트랙 스택 (묶음): 여러 트랙의 소리를 묶음 트랙 하나로 모아 볼륨·팬·이펙트·센드를 한꺼번에 건다.
     //      화면에서는 묶음을 접어 구성원을 숨길 수 있다. 묶음 안에 묶음은 넣지 않는다 ----
     bool isStack (const te::AudioTrack&) const;
     /** 그 트랙이 든 묶음 트랙 (묶음에 들지 않았으면 nullptr). */
@@ -330,7 +330,7 @@ public:
     /** 속도: 0.5 = 반 속도 (리전이 두 배 길어진다), 2 = 두 배 속도. 음높이는 그대로 (타임 스트레치). */
     void setClipSpeed (te::AudioClipBase&, double ratio);
 
-    // ---- Flex (Logic 의 Flex Time): 오디오 리전 안의 박(트랜지언트)을 옮겨, 그 사이를 늘이고 줄인다 (음높이는 그대로) ----
+    // ---- Flex: 오디오 리전 안의 박(트랜지언트)을 옮겨, 그 사이를 늘이고 줄인다 (음높이는 그대로) ----
     // 마커는 리전 안의 소리 시각(초, 파일 기준)과 들리는 시각(초)의 짝. 처음과 끝 마커는 늘 있다.
     struct FlexMarker { double sourceSeconds = 0.0, warpSeconds = 0.0; };
     bool clipFlexOn (const te::AudioClipBase&) const;
@@ -463,7 +463,7 @@ public:
     /** 오디오 리전만. 둘을 더해 리전 길이를 넘지 않게 맞춘다. 음수는 그대로 둔다는 뜻. */
     void setClipFades (te::Clip&, double fadeInBeats, double fadeOutBeats, bool startTransaction);
 
-    // ---- 센드: 트랙 소리를 리버브 버스로 나눠 보낸다 (Logic 의 Send → Bus, 리버브 하나를 여러 트랙이 같이 쓴다) ----
+    // ---- 센드: 트랙 소리를 리버브 버스로 나눠 보낸다 ----
     // 버스 번호: 0 리버브 · 1 딜레이 (처음 보낼 때 저절로 생긴다), 2 부터는 사람이 만든 자유 버스 (이펙트는 직접 넣는다)
     enum class Bus : int { reverb = 0, delay = 1 };
     static constexpr int numBuses = 2;      // 저절로 생기는 버스
@@ -588,6 +588,16 @@ public:
     int currentProgram (te::Plugin&) const;
     void setProgram (te::Plugin&, int index);
 
+    /** 드럼 트랙(Pulse Drums)이 쓰는 킷 이름 ("studio", "trap" …). 드럼 트랙이 아니면 빈 글자. */
+    juce::String drumKit (te::AudioTrack&) const;
+    bool setDrumKit (te::AudioTrack&, const juce::String& kit);
+    /** 드러머 스타일 번호에 어울리는 킷 */
+    static juce::String drumKitForStyle (int style);
+    /** 재생하기 전에, 드럼 트랙의 노트가 쓰는 타악기를 미리 읽어 둔다 (첫 타격부터 나게). */
+    void prepareDrumKits();
+    /** 패드가 보여 줄 음 16개의 소리를 미리 읽어 둔다. */
+    void prepareDrumPads (te::AudioTrack&, int lowestNote);
+
     //==============================================================================
     // 선택
     te::AudioTrack* selectedTrack() const;
@@ -661,7 +671,7 @@ public:
     /** 리전 색. 투명이면 트랙 색을 따른다. */
     void setClipColour (te::Clip&, juce::Colour);
     juce::Colour clipColour (const te::Clip&) const;
-    /** 리전을 바로 뒤에 times 번 이어 붙인다 (Logic의 "반복"). 마지막 복사본을 돌려준다. */
+    /** 리전을 바로 뒤에 times 번 이어 붙인다. 마지막 복사본을 돌려준다. */
     te::Clip* repeatClip (te::Clip&, int times);
     /** 테이크: 루프를 켜고 오디오를 녹음하면 바퀴마다 한 테이크가 된다. 리전은 그중 하나를 들려준다.
         리전을 잘라 조각마다 다른 테이크를 고르면 컴핑이 된다. */
@@ -804,7 +814,7 @@ public:
     void syncMetronomeForTest() { syncMetronome(); }
 
     //==============================================================================
-    // MIDI 배우기 (Logic 의 Learn · 컨트롤러 할당): 하드웨어 컨트롤러의 손잡이·페이더(CC)를 화면의 조절기에 잇는다.
+    // MIDI 배우기: 하드웨어 컨트롤러의 손잡이·페이더(CC)를 화면의 조절기에 잇는다.
     // 프로젝트에 저장되고, 잇고 지우는 것은 되돌릴 수 있다. 같은 CC 는 한 조절기에만 이어진다.
     struct MidiMapping { int channel = 1, controller = 0; te::EditItemID plugin; juce::String param, name; };
     std::vector<MidiMapping> midiMappings() const;
@@ -823,7 +833,7 @@ public:
     juce::String parameterDisplayName (te::AutomatableParameter&) const;
 
     //==============================================================================
-    // 코드 트랙 (Logic 의 Chord Track 처럼): 곡 위에 놓는 코드 진행. 코드는 다음 코드까지 (마지막은 그 마디 끝까지) 이어진다.
+    // 코드 트랙: 곡 위에 놓는 코드 진행. 코드는 다음 코드까지 (마지막은 그 마디 끝까지) 이어진다.
     // 프로젝트 안에 박 자리로 적어 둔다 (템포를 바꿔도 마디를 따라간다). 고치는 것은 모두 되돌릴 수 있다.
     struct ChordEvent { double beat = 0.0; chords::Chord chord; };
     /** 박 순서의 코드 목록. */

@@ -301,6 +301,7 @@ bool Session::launchCell (te::AudioTrack& track, int scene)
         stopOtherCells (track, clip, std::nullopt);
         handle->play (std::nullopt);
         notePerformance (track, clip, std::nullopt);
+        prepareDrumKits();
         transport.play (false);
     }
     else
@@ -354,7 +355,7 @@ void Session::launchScene (int scene)
     else
         at = nextLaunchBeat();
 
-    // 장면의 칸을 모두 같은 박에서 튼다. 그 장면에서 빈 칸인 트랙은 멈춘다 (Logic 처럼)
+    // 장면의 칸을 모두 같은 박에서 튼다. 그 장면에서 빈 칸인 트랙은 멈춘다
     for (auto* t : list)
     {
         auto* clip = cellClip (*t, scene);
@@ -368,6 +369,7 @@ void Session::launchScene (int scene)
             }
     }
     if (! wasPlaying)
+        prepareDrumKits();
         transport.play (false);
     notifySelection();
 }

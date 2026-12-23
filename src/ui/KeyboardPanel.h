@@ -10,12 +10,13 @@
 #include <array>
 #include <optional>
 #include "../plugins/BuiltIns.h"
+#include "../plugins/drums/DrumNames.h"
 #include "Theme.h"
 
 namespace pd
 {
 
-/** 드럼 패드 4×4 (Logic 의 Drum Pads 처럼): 왼쪽 아래가 가장 낮은 음(기본 C1 = 킥)이고 오른쪽·위로 올라간다.
+/** 드럼 패드 4×4: 왼쪽 아래가 가장 낮은 음(기본 C1 = 킥)이고 오른쪽·위로 올라간다.
     여러 손가락으로 동시에 칠 수 있고, 패드의 위쪽을 칠수록 세게 난다. */
 class DrumPads : public juce::Component
 {
@@ -51,12 +52,11 @@ public:
         return -1;
     }
 
-    /** GM 드럼 이름 (C1부터 16개). 그 밖의 음역은 음 이름. */
+    /** 드럼 이름 (B0 … C6). 그 밖의 음역은 음 이름. */
     juce::String padName (int index) const
     {
-        static const char* gm[] = { "Kick", "Rim", "Snare", "Clap", "Snare 2", "Tom L", "HH", "Tom L2",
-                                    "HH Pedal", "Tom M", "HH Open", "Tom M2", "Tom H", "Crash", "Tom H2", "Ride" };
-        return base_ == 36 ? juce::String (gm[index]) : juce::MidiMessage::getMidiNoteName (base_ + index, true, true, 3);
+        const auto name = drums::noteName (base_ + index);
+        return name.isNotEmpty() ? name : juce::MidiMessage::getMidiNoteName (base_ + index, true, true, 3);
     }
 
     void paint (juce::Graphics& g) override
@@ -137,7 +137,7 @@ private:
     int base_ = 36;           // C1 (GM 킥)
 };
 
-/** 코드 스트립 (Logic 의 Chord Strips 처럼): 고른 조의 일곱 화음이 세로 띠로 놓인다.
+/** 코드 스트립: 고른 조의 일곱 화음이 세로 띠로 놓인다.
     띠의 위쪽 세 칸은 화음(아래에서 위로 기본형 · 첫째 자리바꿈 · 둘째 자리바꿈, 위로 갈수록 높다),
     맨 아래 칸은 베이스 음 하나. 코드를 몰라도 조에 맞는 화음만 나온다. */
 class ChordStrips : public juce::Component
@@ -621,6 +621,12 @@ public:
         for (juce::Component* c : { (juce::Component*) &bend_, (juce::Component*) &mod_, (juce::Component*) &sustain_,
                                     (juce::Component*) &repeat_, (juce::Component*) &velocity_, (juce::Component*) &capture_ })
             c->setVisible (showSide);
+        if (! showSide && side.getHeight() >= 34) // 좁은 화면(휴대폰 세로)에서도 방금 친 것은 담을 수 있게 왼쪽 줄에
+        {
+            capture_.setVisible (true);
+            side.removeFromTop (4);
+            capture_.setBounds (side.removeFromTop (juce::jmin (bh, side.getHeight())));
+        }
         if (showSide)
         {
             auto buttons = r.removeFromLeft (64);
@@ -808,6 +814,8 @@ private:
         {
             // 패드는 16개씩 넘긴다 (한 판)
             pads_.setBaseNote (juce::jlimit (4, 100, pads_.baseNote() + (semitones > 0 ? 16 : -16)));
+            if (auto* track = session_.selectedTrack())
+                session_.prepareDrumPads (*track, pads_.baseNote());
             repaint();
             return;
         }

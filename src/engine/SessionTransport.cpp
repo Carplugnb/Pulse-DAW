@@ -135,6 +135,7 @@ void Session::togglePlay()
     }
     else
     {
+        prepareDrumKits();
         transport.play (false);
     }
 }

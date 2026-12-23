@@ -1,314 +1,302 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
-#include <array>
-#include <cmath>
+#include "KitPlayer.h"
+#include "SynthKit.h"
 
 namespace pd::drums
 {
 
-/** Pulse Drums: 샘플 없이 소리를 합성하는 드럼 킷 (808 계열).
-    C1(36)부터 16음이 드럼 패드 16개와 맞는다 (GM 드럼 자리):
-      36 Kick · 37 Rim · 38 Snare · 39 Clap · 40 Snare 2 · 41 Tom L · 42 HH · 43 Tom L2
-      44 HH Pedal · 45 Tom M · 46 HH Open · 47 Tom M2 · 48 Tom H · 49 Crash · 50 Tom H2 · 51 Ride
-    샘플을 쓰지 않으므로 앱 용량도, 라이선스 걱정도 없다. 닫힌 하이햇은 열린 하이햇을 끊는다. */
-class PulseDrumsProcessor final : public juce::AudioProcessor
+/** Pulse Drums: 드럼 킷. 진짜로 녹음한 킷과 전자 킷(resources/sounds/drums), 그리고 옛 합성 킷.
+    C1(36)부터 16음이 드럼 패드 16개와 맞고 (GM 드럼 자리), 52 위로는 심벌과 타악기가 이어진다. */
+class PulseDrumsProcessor final : public juce::AudioProcessor,
+                                  private juce::AsyncUpdater
 {
 public:
-    static constexpr int firstNote = 36, numDrums = 16;
+    /** 프로그램 하나 = 킷 하나 + 어울리는 손잡이 값 */
+    struct Preset
+    {
+        const char* id;     // 킷 폴더 이름. "synth0" … "synth4" = 합성 킷
+        const char* name;
+        float level, tune, decay, drive, tone, room;
+    };
+    static const std::vector<Preset>& presets()
+    {
+        static const std::vector<Preset> p {
+            { "studio",  "스튜디오",      0.95f, 0.0f, 1.0f, 0.30f, 0.6f, 0.50f },
+            { "vintage", "빈티지",        0.95f, 0.0f, 1.0f, 0.40f, 0.6f, 0.52f },
+            { "jazz",    "재즈",          1.00f, 0.0f, 1.0f, 0.06f, 0.6f, 0.50f },
+            { "tr808",   "808",           0.80f, 0.0f, 1.0f, 0.10f, 0.6f, 0.30f },
+            { "trap",    "트랩",          0.80f, 0.0f, 1.0f, 0.15f, 0.6f, 0.30f },
+            { "house",   "하우스",        0.85f, 0.0f, 1.0f, 0.15f, 0.6f, 0.38f },
+            { "lofi",    "로파이",        0.95f, 0.0f, 1.0f, 0.35f, 0.6f, 0.44f },
+            { "synth0",  "합성 808",      0.90f, 0.0f, 1.0f, 0.15f, 0.6f, 0.0f },
+            { "synth1",  "합성 타이트",   0.90f, 2.0f, 0.6f, 0.25f, 0.75f, 0.0f },
+            { "synth2",  "합성 붐",       0.90f, -3.0f, 1.8f, 0.30f, 0.45f, 0.0f },
+            { "synth3",  "합성 로파이",   0.90f, -1.0f, 0.8f, 0.70f, 0.25f, 0.0f },
+            { "synth4",  "합성 브라이트", 0.90f, 4.0f, 0.9f, 0.10f, 1.0f, 0.0f },
+        };
+        return p;
+    }
+    static int presetIndex (const juce::String& id)
+    {
+        for (size_t i = 0; i < presets().size(); ++i)
+            if (id == presets()[i].id)
+                return (int) i;
+        return -1;
+    }
 
     PulseDrumsProcessor()
         : juce::AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
     {
-        addParameter (level_ = new juce::AudioParameterFloat ({ "level", 1 }, "Level", 0.0f, 1.5f, 0.9f));
-        addParameter (tune_ = new juce::AudioParameterFloat ({ "tune", 1 }, "Tune", -12.0f, 12.0f, 0.0f));
-        addParameter (decay_ = new juce::AudioParameterFloat ({ "decay", 1 }, "Decay", 0.4f, 2.5f, 1.0f));
-        addParameter (drive_ = new juce::AudioParameterFloat ({ "drive", 1 }, "Drive", 0.0f, 1.0f, 0.15f));
-        addParameter (tone_ = new juce::AudioParameterFloat ({ "tone", 1 }, "Tone", 0.0f, 1.0f, 0.6f));
+        const auto u8 = [] (const char* t) { return juce::String::fromUTF8 (t); };
+        const auto percent = juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; });
+        const auto semitones = juce::AudioParameterFloatAttributes().withStringFromValueFunction ([u8] (float v, int) { return (v > 0.0f ? "+" : "") + juce::String (v, 1) + u8 (" 반음"); });
+        // 차례와 id 는 바꾸지 않는다 (저장된 오토메이션이 가리킨다). 새 것은 끝에
+        addParameter (level_ = new juce::AudioParameterFloat ({ "level", 1 }, u8 ("크기"), { 0.0f, 1.5f }, 0.95f, percent));
+        addParameter (tune_ = new juce::AudioParameterFloat ({ "tune", 1 }, u8 ("음높이"), { -12.0f, 12.0f }, 0.0f, semitones));
+        addParameter (decay_ = new juce::AudioParameterFloat ({ "decay", 1 }, u8 ("길이"), { 0.4f, 2.5f }, 1.0f, percent));
+        addParameter (drive_ = new juce::AudioParameterFloat ({ "drive", 1 }, u8 ("뭉치기"), { 0.0f, 1.0f }, 0.3f, percent));
+        addParameter (tone_ = new juce::AudioParameterFloat ({ "tone", 1 }, u8 ("밝기"), { 0.0f, 1.0f }, 0.6f, percent));
+        addParameter (room_ = new juce::AudioParameterFloat ({ "room", 2 }, u8 ("방 울림"), { 0.0f, 1.0f }, 0.5f, percent));
     }
+    ~PulseDrumsProcessor() override { cancelPendingUpdate(); }
 
     const juce::String getName() const override { return "Pulse Drums"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
-    double getTailLengthSeconds() const override { return 2.5; }
+    double getTailLengthSeconds() const override { return 4.0; }
     bool hasEditor() const override { return false; }
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }
     bool isBusesLayoutSupported (const BusesLayout& l) const override { return l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo(); }
 
-    // 프로그램 = 킷 성격 (값만 바꾼다)
-    int getNumPrograms() override { return (int) kits().size(); }
+    int getNumPrograms() override { return (int) presets().size(); }
     int getCurrentProgram() override { return program_; }
-    const juce::String getProgramName (int i) override { return juce::isPositiveAndBelow (i, getNumPrograms()) ? kits()[(size_t) i].name : juce::String(); }
+    const juce::String getProgramName (int i) override
+    {
+        return juce::isPositiveAndBelow (i, getNumPrograms()) ? juce::String::fromUTF8 (presets()[(size_t) i].name) : juce::String();
+    }
     void changeProgramName (int, const juce::String&) override {}
     void setCurrentProgram (int i) override
     {
         if (! juce::isPositiveAndBelow (i, getNumPrograms()))
             return;
-        program_ = i;
-        const auto& k = kits()[(size_t) i];
-        *tune_ = k.tune;
-        *decay_ = k.decay;
-        *drive_ = k.drive;
-        *tone_ = k.tone;
+        const auto& p = presets()[(size_t) i];
+        *level_ = p.level;
+        *tune_ = p.tune;
+        *decay_ = p.decay;
+        *drive_ = p.drive;
+        *tone_ = p.tone;
+        *room_ = p.room;
+        chooseKit (i);
     }
+    juce::String kitId() const { return presets()[(size_t) program_].id; }
 
-    void prepareToPlay (double sampleRate, int) override
+    /** 이 음들을 곧 연주한다: 고른 킷에 없는 타악기가 있으면 미리 읽어 둔다 (재생을 누를 때 부른다). */
+    void expectNote (int note)
     {
-        sr_ = sampleRate > 0.0 ? sampleRate : 44100.0;
-        for (auto& v : voices_)
-            v = {};
+        if (kit_ != nullptr && percussion_ == nullptr && juce::isPositiveAndBelow (note, 128) && note > 51 && kit_->padOf[(size_t) note] < 0)
+            loadPercussion();
+    }
+    /** 다 읽을 때까지 기다린다 (시험 · 파일로 뽑기) */
+    bool waitUntilLoaded (int timeoutMs) const
+    {
+        return (kit_ == nullptr || kit_->waitUntilComplete (timeoutMs)) && (percussion_ == nullptr || percussion_->waitUntilComplete (timeoutMs));
+    }
+    bool playsRecordedKit() const { return kit_ != nullptr; }
+
+    void prepareToPlay (double sampleRate, int blockSize) override
+    {
+        {
+            const juce::SpinLock::ScopedLockType sl (lock_);
+            synth_.prepare (sampleRate);
+            player_.prepare (sampleRate);
+            toneLow_ = {};
+            toneCoefficient_ = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 3200.0 / juce::jmax (8000.0, sampleRate)));
+        }
+        scratch_.setSize (2, juce::jmax (blockSize, 64));
+        prepared_ = true;
+        chooseKit (program_); // 소리는 실제로 쓰일 때 읽는다 (목록에 보이려고 만들어진 것은 읽지 않는다)
     }
     void releaseResources() override {}
 
     void getStateInformation (juce::MemoryBlock& dest) override
     {
         juce::XmlElement xml ("PulseDrums");
-        xml.setAttribute ("program", program_);
-        for (auto* p : { level_, tune_, decay_, drive_, tone_ })
+        xml.setAttribute ("kit", kitId());
+        xml.setAttribute ("program", juce::jmax (0, program_ - firstSynth())); // 옛 버전이 읽는 자리 (합성 킷 번호)
+        xml.setAttribute ("percussion", percussionWanted_.load() ? 1 : 0);
+        for (auto* p : parameters())
             xml.setAttribute (p->getParameterID(), (double) p->get());
         copyXmlToBinary (xml, dest);
     }
 
     void setStateInformation (const void* data, int size) override
     {
-        if (auto xml = getXmlFromBinary (data, size); xml != nullptr && xml->hasTagName ("PulseDrums"))
-        {
-            program_ = juce::jlimit (0, getNumPrograms() - 1, xml->getIntAttribute ("program", 0));
-            for (auto* p : { level_, tune_, decay_, drive_, tone_ })
+        auto xml = getXmlFromBinary (data, size);
+        if (xml == nullptr || ! xml->hasTagName ("PulseDrums"))
+            return;
+        // 킷 이름이 없으면 녹음 킷이 생기기 전의 프로젝트: 그때의 합성 킷 그대로
+        auto index = xml->hasAttribute ("kit") ? presetIndex (xml->getStringAttribute ("kit"))
+                                               : firstSynth() + juce::jlimit (0, 4, xml->getIntAttribute ("program", 0));
+        if (index < 0)
+            index = 0;
+        *room_ = presets()[(size_t) index].room;
+        for (auto* p : parameters())
+            if (xml->hasAttribute (p->getParameterID()))
                 *p = (float) xml->getDoubleAttribute (p->getParameterID(), (double) p->get());
-        }
+        percussionWanted_ = xml->getBoolAttribute ("percussion", false);
+        chooseKit (index);
     }
 
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
     {
         juce::ScopedNoDenormals noDenormals;
         buffer.clear();
-        const auto n = buffer.getNumSamples();
-        auto* left = buffer.getWritePointer (0);
-        auto* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr;
+        const auto total = buffer.getNumSamples();
+        if (isNonRealtime()) // 파일로 뽑을 때는 소리를 다 읽고 나서
+        {
+            for (const auto m : midi)
+                if (m.getMessage().isNoteOn())
+                    expectNote (m.getMessage().getNoteNumber());
+            waitUntilLoaded (30000);
+        }
 
-        const auto tune = std::pow (2.0f, tune_->get() / 12.0f);
-        const auto decay = decay_->get();
+        const juce::SpinLock::ScopedTryLockType tl (lock_);
+        if (! tl.isLocked())
+        {
+            midi.clear();
+            return;
+        }
+
+        KitPlayer::Settings s;
+        s.tune = std::pow (2.0f, tune_->get() / 12.0f);
+        s.decay = decay_->get();
+        s.room = 2.8f * std::pow (room_->get(), 2.5f); // 가운데는 녹음한 그대로의 절반, 끝까지 올리면 방이 드럼만큼 크다
         const auto tone = tone_->get();
-        const auto drive = 1.0f + drive_->get() * 5.0f;
-        const auto driveNorm = 1.0f / std::tanh (drive);
-        const auto level = level_->get();
 
         auto event = midi.cbegin();
-        for (int i = 0; i < n; ++i)
+        const auto limit = scratch_.getNumSamples();
+        for (int done = 0; done < total;)
         {
-            for (; event != midi.cend() && (*event).samplePosition <= i; ++event)
-            {
-                const auto m = (*event).getMessage();
-                if (m.isNoteOn())
-                    trigger (m.getNoteNumber(), m.getFloatVelocity());
-                else if (m.isAllNotesOff() || m.isAllSoundOff())
-                    for (auto& v : voices_)
-                        v.active = false;
-            }
+            for (; event != midi.cend() && (*event).samplePosition <= done; ++event)
+                handle ((*event).getMessage());
+            auto n = juce::jmin (total - done, limit);
+            if (event != midi.cend())
+                n = juce::jmin (n, juce::jmax (1, (*event).samplePosition - done));
 
-            float l = 0.0f, r = 0.0f;
-            for (int d = 0; d < numDrums; ++d)
-            {
-                auto& v = voices_[(size_t) d];
-                if (! v.active)
-                    continue;
-                const auto s = render (d, v, tune, decay, tone) * v.gain;
-                l += s * (1.0f - juce::jmax (0.0f, pan (d)));
-                r += s * (1.0f + juce::jmin (0.0f, pan (d)));
-            }
-
-            // 부드럽게 눌러 준다 (킥과 스네어가 겹쳐도 깨지지 않게)
-            l = std::tanh (l * drive) * driveNorm * level;
-            r = std::tanh (r * drive) * driveNorm * level;
-            left[i] = l;
-            if (right != nullptr)
-                right[i] = r;
+            scratch_.clear (0, n);
+            auto* l = scratch_.getWritePointer (0);
+            auto* r = scratch_.getWritePointer (1);
+            player_.render (l, r, n, s);
+            if (! synth_.silent())
+                synth_.render (l, r, n, s.tune, s.decay, tone);
+            finish (l, r, n, tone);
+            for (int c = 0; c < juce::jmin (2, buffer.getNumChannels()); ++c)
+                buffer.copyFrom (c, done, scratch_, c, 0, n);
+            done += n;
         }
         midi.clear();
     }
 
 private:
-    struct Kit { const char* name; float tune, decay, drive, tone; };
-    static const std::array<Kit, 5>& kits()
+    static int firstSynth()
     {
-        static const std::array<Kit, 5> k { { { "808 Classic", 0.0f, 1.0f, 0.15f, 0.6f },
-                                               { "Tight", 2.0f, 0.6f, 0.25f, 0.75f },
-                                               { "Boom", -3.0f, 1.8f, 0.3f, 0.45f },
-                                               { "Lo-Fi", -1.0f, 0.8f, 0.7f, 0.25f },
-                                               { "Bright", 4.0f, 0.9f, 0.1f, 1.0f } } };
-        return k;
+        static const int i = presetIndex ("synth0");
+        return i;
     }
+    std::array<juce::AudioParameterFloat*, 6> parameters() const { return { level_, tune_, decay_, drive_, tone_, room_ }; }
 
-    struct Voice
+    void chooseKit (int index)
     {
-        bool active = false, choked = false;
-        double t = 0.0;         // 시작한 뒤 흐른 시간 (초)
-        double phase = 0.0, phase2 = 0.0;
-        std::array<double, 6> metal {};
-        float gain = 0.0f, chokeGain = 1.0f;
-        float lp1 = 0.0f, lp2 = 0.0f;
-        juce::uint32 seed = 0x1234567u;
-    };
-
-    /** -1 왼쪽 … +1 오른쪽 (드러머가 보는 자리와 비슷하게 살짝만 벌린다) */
-    static float pan (int d)
-    {
-        static const float p[numDrums] = { 0.0f, -0.15f, 0.0f, 0.1f, 0.05f, -0.35f, 0.25f, -0.25f,
-                                           0.25f, -0.1f, 0.25f, 0.1f, 0.3f, -0.3f, 0.4f, 0.35f };
-        return p[d];
-    }
-
-    void trigger (int note, float velocity)
-    {
-        auto d = note - firstNote;
-        if (note == 35)
-            d = 0; // GM 의 두 번째 킥
-        if (! juce::isPositiveAndBelow (d, numDrums))
+        program_ = index;
+        if (! prepared_)
             return;
-
-        auto& v = voices_[(size_t) d];
-        const auto seed = v.seed * 1664525u + 1013904223u;
-        v = {};
-        v.seed = seed;
-        v.active = true;
-        v.gain = std::pow (juce::jlimit (0.0f, 1.0f, velocity), 1.5f);
-
-        // 닫힌·페달 하이햇은 열린 하이햇을 끊는다
-        if (d == 6 || d == 8)
-            voices_[10].choked = true;
-    }
-
-    static float noise (Voice& v)
-    {
-        v.seed = v.seed * 1664525u + 1013904223u;
-        return (float) ((v.seed >> 8) & 0xffffu) / 32768.0f - 1.0f;
-    }
-
-    /** 808 식 금속성 소리: 서로 어긋난 사각파 여섯 개 */
-    float metallic (Voice& v, float tune) const
-    {
-        static const double f[6] = { 205.3, 304.4, 369.6, 522.7, 540.0, 800.0 };
-        float s = 0.0f;
-        for (size_t i = 0; i < 6; ++i)
+        const juce::String id (presets()[(size_t) index].id);
+        if (kit_ != nullptr && kit_->id == id)
         {
-            v.metal[i] += f[i] * 1.6 * tune / sr_;
-            v.metal[i] -= std::floor (v.metal[i]);
-            s += v.metal[i] < 0.5 ? 1.0f : -1.0f;
+            if (percussionWanted_)
+                loadPercussion();
+            return;
         }
-        return s / 6.0f;
-    }
-
-    /** 한 극 하이패스 (cutoff 위만 남긴다) */
-    float highpass (float x, float& state, double cutoff) const
-    {
-        const auto a = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / sr_));
-        state += a * (x - state);
-        return x - state;
-    }
-    float lowpass (float x, float& state, double cutoff) const
-    {
-        const auto a = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / sr_));
-        state += a * (x - state);
-        return state;
-    }
-
-    float sine (double& phase, double freq) const
-    {
-        phase += freq / sr_;
-        phase -= std::floor (phase);
-        return (float) std::sin (juce::MathConstants<double>::twoPi * phase);
-    }
-
-    float render (int d, Voice& v, float tune, float decay, float tone)
-    {
-        const auto t = v.t;
-        v.t += 1.0 / sr_;
-        float out = 0.0f;
-        double length = 1.0;
-        const auto env = [t] (double seconds) { return (float) std::exp (-t / seconds); };
-        const auto bright = 0.5 + tone; // 0.5 … 1.5
-
-        switch (d)
+        auto kit = id.startsWith ("synth") ? nullptr : DrumKit::get (id);
         {
-            case 0: // Kick: 떨어지는 사인 + 짧은 클릭
-            {
-                const auto f = (45.0 + 130.0 * std::exp (-t * 30.0)) * tune;
-                out = sine (v.phase, f) * env (0.3 * decay) + noise (v) * env (0.003) * 0.35f * (float) bright;
-                length = 2.2 * decay;
-                break;
-            }
-            case 1: // Rim
-                out = sine (v.phase, 1700.0 * tune) * env (0.012) * 0.7f + sine (v.phase2, 480.0 * tune) * env (0.02) * 0.5f;
-                length = 0.2;
-                break;
-            case 2: // Snare
-            case 4: // Snare 2 (더 짧고 밝게)
-            {
-                const auto tight = d == 4;
-                const auto body = sine (v.phase, (tight ? 220.0 : 180.0) * tune) * 0.55f + sine (v.phase2, (tight ? 400.0 : 330.0) * tune) * 0.3f;
-                const auto hiss = highpass (noise (v), v.lp1, (tight ? 2600.0 : 1600.0) * bright);
-                out = body * env (tight ? 0.06 : 0.09) + hiss * env ((tight ? 0.1 : 0.17) * decay) * 0.75f;
-                length = 0.9 * decay;
-                break;
-            }
-            case 3: // Clap: 짧은 소음 세 번 + 꼬리
-            {
-                const auto band = lowpass (highpass (noise (v), v.lp1, 900.0), v.lp2, 3200.0 * bright);
-                float e = 0.0f;
-                for (auto start : { 0.0, 0.011, 0.023 })
-                    if (t >= start)
-                        e = juce::jmax (e, (float) std::exp (-(t - start) * 220.0));
-                if (t >= 0.03)
-                    e = juce::jmax (e, 0.8f * (float) std::exp (-(t - 0.03) / (0.11 * decay)));
-                out = band * e * 1.6f;
-                length = 0.9 * decay;
-                break;
-            }
-            case 5: case 7: case 9: case 11: case 12: case 14: // Toms
-            {
-                static const double base[numDrums] = { 0, 0, 0, 0, 0, 90, 0, 110, 0, 140, 0, 170, 200, 0, 240, 0 };
-                const auto f = base[d] * tune * (1.0 + 0.7 * std::exp (-t * 20.0));
-                out = sine (v.phase, f) * env (0.24 * decay) * 0.9f;
-                length = 1.6 * decay;
-                break;
-            }
-            case 6: case 8: case 10: // Hi-hats: 닫힘 · 페달 · 열림
-            {
-                const auto seconds = d == 6 ? 0.045 : d == 8 ? 0.028 : 0.33 * decay;
-                out = highpass (metallic (v, tune), v.lp1, 6500.0 * bright) * env (seconds) * 2.2f;
-                length = d == 10 ? 2.0 * decay : 0.4;
-                break;
-            }
-            case 13: // Crash
-                out = (highpass (metallic (v, tune), v.lp1, 4200.0 * bright) * 0.6f + highpass (noise (v), v.lp2, 5200.0) * 0.45f) * env (0.85 * decay) * 1.5f;
-                length = 4.5 * decay;
-                break;
-            case 15: // Ride
-                out = highpass (metallic (v, tune * 1.25f), v.lp1, 5200.0 * bright) * env (0.6 * decay) * 1.1f
-                      + sine (v.phase, 5400.0 * tune) * env (0.08) * 0.12f;
-                length = 3.2 * decay;
-                break;
-            default:
-                break;
+            const juce::SpinLock::ScopedLockType sl (lock_);
+            player_.setKit (0, kit.get());
+            synth_.stopAll();
+            std::swap (kit_, kit);
         }
-
-        if (v.choked)
-        {
-            v.chokeGain *= (float) std::exp (-1.0 / (0.012 * sr_));
-            out *= v.chokeGain;
-            if (v.chokeGain < 1.0e-3f)
-                v.active = false;
-        }
-        if (t > length)
-            v.active = false;
-        return out;
+        // 옛 킷(kit)은 여기서 놓는다: 아무도 안 쓰면 메모리가 비워진다
+        if (kit_ != nullptr && percussionWanted_)
+            loadPercussion();
     }
 
-    std::array<Voice, numDrums> voices_ {};
-    double sr_ = 44100.0;
+    void loadPercussion()
+    {
+        percussionWanted_ = true;
+        if (percussion_ != nullptr)
+            return;
+        auto kit = DrumKit::get ("perc");
+        const juce::SpinLock::ScopedLockType sl (lock_);
+        player_.setKit (1, kit.get());
+        percussion_ = std::move (kit);
+    }
+    void handleAsyncUpdate() override { loadPercussion(); }
+
+    void handle (const juce::MidiMessage& m)
+    {
+        if (m.isNoteOn())
+        {
+            auto note = m.getNoteNumber();
+            if (kit_ == nullptr)
+            {
+                synth_.trigger (note, m.getFloatVelocity());
+                return;
+            }
+            if (note == 35 && kit_->padOf[35] < 0)
+                note = 36; // GM 의 두 번째 킥
+            if (! player_.noteOn (note, m.getFloatVelocity()) && percussion_ == nullptr && note > 51 && ! percussionWanted_.exchange (true))
+                triggerAsyncUpdate(); // 타악기를 처음 만났다: 뒤에서 읽어 다음부터 난다
+        }
+        else if (m.isAllNotesOff() || m.isAllSoundOff())
+        {
+            player_.release();
+            synth_.stopAll();
+        }
+    }
+
+    /** 다 섞은 뒤: 밝기 → 뭉치기(부드럽게 눌러 킥과 스네어가 겹쳐도 깨지지 않게) → 크기 */
+    void finish (float* l, float* r, int n, float tone)
+    {
+        const auto tilt = kit_ == nullptr ? 0.0f : tone > 0.6f ? (tone - 0.6f) / 0.4f * 8.0f : (tone - 0.6f) / 0.6f * 14.0f;
+        const auto high = juce::Decibels::decibelsToGain (tilt);
+        const auto drive = 1.0f + drive_->get() * 5.0f;
+        const auto level = level_->get() / std::tanh (drive);
+        float* out[2] = { l, r };
+        for (size_t c = 0; c < 2; ++c)
+        {
+            auto low = toneLow_[c];
+            for (int i = 0; i < n; ++i)
+            {
+                const auto x = out[c][i];
+                low += toneCoefficient_ * (x - low);
+                out[c][i] = std::tanh ((low + (x - low) * high) * drive) * level;
+            }
+            toneLow_[c] = low;
+        }
+    }
+
+    juce::SpinLock lock_; // 킷을 바꾸는 순간만 잡는다 (오디오 쪽은 기다리지 않고 한 토막 쉰다)
+    KitPlayer player_;
+    SynthKit synth_;
+    std::shared_ptr<const DrumKit> kit_, percussion_;
+    std::atomic<bool> percussionWanted_ { false };
+    bool prepared_ = false;
     int program_ = 0;
-    juce::AudioParameterFloat *level_ = nullptr, *tune_ = nullptr, *decay_ = nullptr, *drive_ = nullptr, *tone_ = nullptr;
+    juce::AudioBuffer<float> scratch_ { 2, 512 };
+    std::array<float, 2> toneLow_ {};
+    float toneCoefficient_ = 0.3f;
+    juce::AudioParameterFloat *level_ = nullptr, *tune_ = nullptr, *decay_ = nullptr, *drive_ = nullptr, *tone_ = nullptr, *room_ = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PulseDrumsProcessor)
 };

@@ -103,6 +103,7 @@ bool Session::startRecording()
             d->keyboardState.addListener (&midiRecordListener_);
 
     if (! isPlaying())
+        prepareDrumKits();
         edit_->getTransport().play (false);
 
     notifySelection(); // 화면이 녹음 표시를 하도록
@@ -510,6 +511,7 @@ bool Session::startAudioRecording (te::AudioTrack& track)
     }
 
     if (! isPlaying())
+        prepareDrumKits();
         edit_->getTransport().play (false);
     notify();
     return true;

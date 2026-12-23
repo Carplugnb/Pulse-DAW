@@ -7,6 +7,7 @@
 #include "../bridge/GpuInfo.h"
 
 #include "SpliceTest.h"
+#include "DrumTest.h"
 #include "TestUtils.h"
 #include "../engine/Tuner.h"
 #include "../engine/InputMonitor.h"
@@ -2582,6 +2583,11 @@ inline int runSelfTest()
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
 
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "drums")
+    {
+        test::selfTestDrums (check);
+        return check.finish ("SELFTEST(drums)");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "stems")
     {
         selfTestStemsLowLevel (check);
@@ -6637,6 +6643,14 @@ inline int runSelfTest()
         session.newProject (Session::ProjectTemplate::band);
         check (counter.replaced == 1 && counter.selections == 1 && session.tracks().size() == 3 && session.selectedClip() != nullptr,
                "making a project with several tracks notifies the screen once (" + juce::String (counter.selections) + ")");
+        {
+            double shortest = 1.0e9;
+            for (auto* t : session.tracks())
+                for (auto* c : t->getClips())
+                    shortest = juce::jmin (shortest, session.clipStartBeat (*c) + session.clipLengthBeats (*c));
+            check (session.chordEvents().size() == 8 && shortest > 31.9 && session.loopEnabled() && std::abs (session.loopEndBeat() - 32.0) < 0.01,
+                   "the band starts with eight full bars to hear (" + juce::String (shortest, 1) + " beats)");
+        }
         session.removeListener (&counter);
     }
 
@@ -7053,6 +7067,7 @@ inline int runSelfTest()
     //==========================================================================
     // Splice 공식 연결 (흉내 서버)
     test::selfTestSplice (check);
+    test::selfTestDrums (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:

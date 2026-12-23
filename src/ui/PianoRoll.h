@@ -11,7 +11,7 @@
 namespace pd
 {
 
-/** 피아노롤 (Logic Pro for iPad의 Piano Roll Editor를 따라 만든 것).
+/** 피아노롤.
 
     편집 모드 (위 메뉴 막대의 기능 버튼)
       Trim     기본. 노트 선택·이동·길이 조절. 노트를 꾹 누르면 소리를 들어 본다.
@@ -66,6 +66,8 @@ public:
     int commonArticulation (const std::set<te::MidiNote*>&) const;
     /** 지금 클립 트랙의 악기가 주법을 내놓으면 그것 (Pulse Orchestra 등). */
     ArticulationSource* articulationSource() const;
+    /** 지금 열린 리전이 드럼 트랙의 것인가 (건반 자리에 드럼 이름을 보인다) */
+    bool isDrumTrack() const;
 
     /** 이 음역이 세로로 꽉 차게 보이도록 확대·이동한다. */
     void showPitchRange (int lowPitch, int highPitch)
@@ -230,7 +232,7 @@ private:
     double lastPlayhead_ = -1.0;
 };
 
-/** Logic처럼 세기를 색으로: 약하면 보라·파랑, 중간 초록·노랑, 세면 주황·빨강 (피아노 롤 노트와 세기 레인이 같이 쓴다). */
+/** 세기를 색으로: 약하면 보라·파랑, 중간 초록·노랑, 세면 주황·빨강 (피아노 롤 노트와 세기 레인이 같이 쓴다). */
 juce::Colour velocityColour (int velocity);
 
 } // namespace pd

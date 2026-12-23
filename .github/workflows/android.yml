@@ -110,6 +110,14 @@ jobs:
           [ -s PocketDAW/Builds/android-assets/stems/spleeter4.bin ] || PocketDAW/tools/fetch_stem_model.sh PocketDAW/Builds/android-assets/stems/spleeter4.bin
           ls -la PocketDAW/Builds/android-assets/stems
 
+      - name: 드럼 소리
+        run: |
+          exec > >(tee -a "$LOG") 2>&1
+          # 저장소에 든 소리(resources/sounds)를 APK 에셋으로. 캐시에 남은 옛것은 지우고 새로 넣는다
+          rm -rf PocketDAW/Builds/android-assets/sounds
+          cp -r PocketDAW/resources/sounds PocketDAW/Builds/android-assets/sounds
+          du -sh PocketDAW/Builds/android-assets/sounds
+
       - name: Builds/Android
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
