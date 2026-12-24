@@ -22,9 +22,9 @@ double sinceProcessStart()
    #if JUCE_LINUX || JUCE_ANDROID
     const auto stat = juce::File ("/proc/self/stat").loadFileAsString().fromLastOccurrenceOf (")", false, false);
     const auto fields = juce::StringArray::fromTokens (stat, " ", {}); // [0] 은 빈 칸, 그 뒤 3번째 항목부터
-    const auto uptime = juce::File ("/proc/uptime").loadFileAsString().upToFirstOccurrenceOf (" ", false, false).getDoubleValue();
-    if (fields.size() > 20 && uptime > 0.0)
-        return (uptime - fields[20].getDoubleValue() / (double) sysconf (_SC_CLK_TCK)) * 1000.0;
+    timespec now {}; // 기기가 켜진 뒤로 (안드로이드에서는 앱이 /proc/uptime 을 읽을 수 없다)
+    if (fields.size() > 20 && clock_gettime (CLOCK_BOOTTIME, &now) == 0)
+        return (double) now.tv_sec * 1000.0 + (double) now.tv_nsec / 1.0e6 - fields[20].getDoubleValue() * 1000.0 / (double) sysconf (_SC_CLK_TCK);
    #endif
     return -1.0;
 }

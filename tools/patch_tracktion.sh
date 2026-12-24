@@ -756,3 +756,237 @@ PY
 grep -q "pulseNoSoundTouch" "$T/tracktion_engine/timestretch/tracktion_TempoDetect.h"
 grep -q "pulseNoSoundTouch" "$T/tracktion_engine/tracktion_engine_timestretch.cpp"
 echo "SoundTouch 빼기 완료"
+
+# 13) 소리를 만드는 스레드들이 서로를 굶기지 않게, 그리고 가벼울 때는 일꾼을 깨우지 않게 한다 (src/engine/AudioBoost.h 에 까닭).
+#     - 오디오 스레드는 일꾼이 맡은 노드를 기다릴 때 계속 돌며 기다렸다. 안드로이드에서 오디오 스레드는 실시간이고 일꾼은 아니라서,
+#       오디오 스레드가 일꾼을 밀어낸 바로 그 코어에서 돌며 기다리면 일꾼은 영영 끝내지 못한다. 커널이 1초쯤 뒤에 끼어들 때까지
+#       소리가 멈췄다 (갤럭시 S24 · 탭 S10+ 에서 16트랙이 넘는 곡을 틀 때 4초에 한 번꼴). → 잠깐만 돌고, 그 뒤로는 잔다.
+#       노드를 끝낸 쪽이 깨운다. 표시: pulseNoStarve
+#     - 블록마다 (1초에 500번) 일꾼을 다섯씩 깨웠다. 가벼운 곡에서는 깨우는 값이 나눠 준 일보다 훨씬 커서, 멈춰 있어도 코어
+#       하나의 절반을 썼다. → 트는 동안에는 요즘 블록에 든 일의 양만큼만 깨운다. 가벼우면 하나도 깨우지 않고, 예상보다 오래
+#       걸리면 그 블록 안에서 모두 깨운다. 렌더(내보내기)는 전처럼 처음부터 모두 쓴다. 표시: pulseLazyWorkers
+python3 - "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp" "$T/tracktion_engine/playback/graph/tracktion_TracktionNodePlayer.h" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp" <<'PY'
+import sys
+def edit(p, marker, pairs):
+    s = open(p).read()
+    if marker in s:
+        return
+    for a, b in pairs:
+        assert s.count(a) == 1, (p, s.count(a), a)
+        s = s.replace(a, b)
+    open(p, 'w').write(s)
+
+header, source, engine, context = sys.argv[1:5]
+
+edit(header, 'pulseLazyWorkers', [
+("""    /// Enables or disables latency compensation - it is enabled by default.
+    void setLatencyCompensationEnabled (bool);
+
+private:
+""", """    /// Enables or disables latency compensation - it is enabled by default.
+    void setLatencyCompensationEnabled (bool);
+
+    /** pulseLazyWorkers: for a player that is driven by an audio device. Only as many worker threads are woken as the
+        blocks of the last moment needed, none at all for light ones; all of them when a block takes longer than expected.
+    */
+    void pulseSetLive (bool isLive)     { pulseLive = isLive; }
+
+private:
+"""),
+("""    std::atomic<size_t> numNodesQueued { 0 };
+
+""", """    std::atomic<size_t> numNodesQueued { 0 };
+
+    // pulseLazyWorkers: how much work the last blocks were (time spent in all Nodes / block length, falling slowly)
+    std::atomic<bool> pulseLive { false };
+    std::atomic<int64_t> pulseNodeTime { 0 };
+    double pulseShare = 0.0;
+
+    // pulseNoStarve: 1 while the thread that calls process() sleeps until a worker finishes something
+    std::atomic<int> pulseCallerSleeps { 0 };
+    void pulseWaitForWorkers (PreparedNode&);
+    void pulseWakeCaller();
+
+"""),
+("""    void resetProcessQueue (PreparedNode&);
+""", """    void resetProcessQueue (PreparedNode&, int maxThreadsToSignal);
+"""),
+])
+
+edit(source, 'pulseLazyWorkers', [
+("""#define RETURN_MID_NODES_OPTIMISATION 1
+
+namespace tracktion::inline graph {
+""", """#if JUCE_ANDROID || JUCE_LINUX
+ #include <linux/futex.h>
+ #include <sys/syscall.h>
+ #include <unistd.h>
+#endif
+
+#define RETURN_MID_NODES_OPTIMISATION 1
+
+namespace tracktion::inline graph {
+
+//==============================================================================
+namespace
+{
+    inline int64_t pulseNanoseconds() noexcept
+    {
+        return std::chrono::duration_cast<std::chrono::nanoseconds> (std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    // pulseLazyWorkers: a thread should not need more than this much of the block length
+    constexpr double pulseShareOfOneThread = 0.35;
+    // pulseNoStarve: how long the calling thread spins before it sleeps
+    constexpr int64_t pulseSpinNanoseconds = 40'000;
+}
+
+/*  pulseNoStarve: the thread that calls process() must not spin for long while a worker finishes the last Nodes. On Android
+    it is a real-time thread and the workers are not: when it had pushed a worker off the core on which it then waited, that
+    worker could not run at all, and both stood still until the kernel limited the real-time thread (about a second of
+    silence). Now it spins for a moment and then sleeps; whoever finishes a Node or queues one wakes it.
+*/
+void LockFreeMultiThreadedNodePlayer::pulseWaitForWorkers ([[maybe_unused]] PreparedNode& preparedNode)
+{
+   #if JUCE_ANDROID || JUCE_LINUX
+    static_assert (sizeof (std::atomic<int>) == sizeof (int) && std::atomic<int>::is_always_lock_free);
+    pulseCallerSleeps.store (1);
+    std::atomic_thread_fence (std::memory_order_seq_cst);
+
+    if (! preparedNode.graph->rootNode->hasProcessed() && numNodesQueued.load() == 0)
+    {
+        const timespec limit { 0, 500'000 }; // only a safety net
+        syscall (SYS_futex, reinterpret_cast<int*> (&pulseCallerSleeps), FUTEX_WAIT_PRIVATE, 1, &limit, nullptr, 0);
+    }
+
+    pulseCallerSleeps.store (0);
+   #endif
+}
+
+void LockFreeMultiThreadedNodePlayer::pulseWakeCaller()
+{
+   #if JUCE_ANDROID || JUCE_LINUX
+    std::atomic_thread_fence (std::memory_order_seq_cst);
+
+    if (pulseCallerSleeps.load (std::memory_order_relaxed) != 0 && pulseCallerSleeps.exchange (0) != 0)
+        syscall (SYS_futex, reinterpret_cast<int*> (&pulseCallerSleeps), FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
+   #endif
+}
+"""),
+("""        resetProcessQueue (*preparedNode);
+
+        // Try to process Nodes until the root is ready
+        for (;;)
+        {
+            if (preparedNode->graph->rootNode->hasProcessed())
+                break;
+
+            if (! processNextFreeNode (*preparedNode))
+                threadPool->waitForFinalNode();
+        }
+    }
+""", """
+        // pulseLazyWorkers: wake as many workers as the last blocks needed (all of them when this isn't live playback)
+        const auto live = pulseLive.load (std::memory_order_relaxed);
+        const auto started = pulseNanoseconds();
+        const auto blockLength = std::max (1.0, 1.0e9 * (double) numSamplesToProcess / std::max (1.0, getSampleRate()));
+        const auto workersWanted = live ? (int) std::ceil (pulseShare / pulseShareOfOneThread) - 1 : std::numeric_limits<int>::max();
+        auto allWorkersCalled = ! live;
+        pulseNodeTime.store (0, std::memory_order_relaxed);
+        resetProcessQueue (*preparedNode, workersWanted);
+
+        // Try to process Nodes until the root is ready
+        for (int64_t idleSince = 0;;)
+        {
+            if (preparedNode->graph->rootNode->hasProcessed())
+                break;
+
+            if (processNextFreeNode (*preparedNode))
+            {
+                idleSince = 0;
+
+                if (! allWorkersCalled && (double) (pulseNanoseconds() - started) > pulseShareOfOneThread * blockLength)
+                    if (const auto numQueued = (int) numNodesQueued.load(); numQueued > 0)
+                    {
+                        // This block takes longer than expected
+                        allWorkersCalled = true;
+                        threadPool->signal (numQueued);
+                    }
+
+                continue;
+            }
+
+            threadPool->waitForFinalNode();
+
+            if (const auto now = pulseNanoseconds(); idleSince == 0)
+                idleSince = now;
+            else if (now - idleSince > pulseSpinNanoseconds)
+                pulseWaitForWorkers (*preparedNode);
+        }
+
+        if (live)
+            pulseShare = std::max ((double) pulseNodeTime.load (std::memory_order_relaxed) / blockLength,
+                                   pulseShare * std::exp2 (blockLength / -100.0e6)); // halves in 0.1 s
+    }
+"""),
+("""void LockFreeMultiThreadedNodePlayer::resetProcessQueue (PreparedNode& preparedNode)
+{
+""", """void LockFreeMultiThreadedNodePlayer::resetProcessQueue (PreparedNode& preparedNode, int maxThreadsToSignal)
+{
+"""),
+("""    if (int numThreadsToSignal = (int) numNodesQueued.load(); numThreadsToSignal > 1)
+        threadPool->signal (numThreadsToSignal);
+""", """    if (int numThreadsToSignal = std::min ((int) numNodesQueued.load(), maxThreadsToSignal); numThreadsToSignal > 0 && numNodesQueued.load() > 1)
+        threadPool->signal (numThreadsToSignal);
+"""),
+("""                preparedNode.nodesReadyToBeProcessed->try_enqueue (&outputPlaybackNode->node);
+                numNodesQueued.fetch_add (1, std::memory_order_acq_rel);
+""", """                preparedNode.nodesReadyToBeProcessed->try_enqueue (&outputPlaybackNode->node);
+                numNodesQueued.fetch_add (1, std::memory_order_acq_rel);
+                pulseWakeCaller();
+"""),
+("""    auto* nodeToProcess = &node;
+
+""", """    auto* nodeToProcess = &node;
+    const auto pulseStarted = pulseLive.load (std::memory_order_relaxed) ? pulseNanoseconds() : 0;
+
+"""),
+("""        if (! nodeToProcess)
+            break;
+    }
+}
+""", """        if (! nodeToProcess)
+            break;
+    }
+
+    if (pulseStarted != 0)
+        pulseNodeTime.fetch_add (pulseNanoseconds() - pulseStarted, std::memory_order_relaxed);
+
+    pulseWakeCaller();
+}
+"""),
+])
+
+edit(engine, 'pulseSetLive', [
+("""    void enableNodeMemorySharing (bool enableNodeMemorySharing)
+""", """    void pulseSetLive (bool isLive)
+    {
+        nodePlayer.pulseSetLive (isLive);
+    }
+
+    void enableNodeMemorySharing (bool enableNodeMemorySharing)
+"""),
+])
+
+edit(context, 'pulseSetLive', [
+("""        setNumThreads (numThreads);
+        player.enablePooledMemoryAllocations (EditPlaybackContextInternal::getPooledMemoryFlag());
+""", """        player.pulseSetLive (true); // pulseLazyWorkers
+        setNumThreads (numThreads);
+        player.enablePooledMemoryAllocations (EditPlaybackContextInternal::getPooledMemoryFlag());
+"""),
+])
+PY
+grep -q "pulseWaitForWorkers (\*preparedNode)" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp"
+grep -q "pulseSetLive (true)" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp"
+echo "Tracktion 일꾼 깨우기 패치 완료"
