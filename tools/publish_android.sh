@@ -48,7 +48,16 @@ jq -n --arg v "$version" --argjson c "$code" --arg b "$url" --argjson s "$(stat 
    + (if $d[0].delta then {delta: ($d[0].delta + {url: ($b + "/" + $f + ".delta")})} else {} end)' > "$work/latest.json"
 echo "== $tag"
 jq 'del(.delta.parts)' "$work/latest.json"
-{ cat "$work/notes.md"; printf '\n커밋 %s 에서 자동으로 빌드한 arm64 APK예요. 앱에서는 설정 → 정보 → 업데이트 확인으로 받을 수 있어요.\n' "${SHA:0:7}"; } > "$work/body.md"
+# 나누는 조건과 이 APK 의 소스가 있는 곳 (docs/EDITIONS.md). 본판은 상용 등급에 가입해 소스를 닫은 뒤에는 적지 않는다
+case "$tag" in
+  pulse-latest) terms=$(jq -r 'if ((.agreements | keys) - .signed) == [] then "" else "AGPL-3.0" end' tools/parts.json) ;;
+  *) terms="GPL-3.0-or-later" ;;
+esac
+{
+  cat "$work/notes.md"
+  printf '\n커밋 %s 에서 자동으로 빌드한 arm64 APK예요. 앱에서는 설정 → 정보 → 업데이트 확인으로 받을 수 있어요.\n' "${SHA:0:7}"
+  [ -z "$terms" ] || printf '\n%s 으로 나누는 자유 소프트웨어예요. 이 APK 의 소스: https://github.com/%s/tree/%s\n' "$terms" "$REPO" "$SHA"
+} > "$work/body.md"
 
 if [ -n "${DRY_RUN:-}" ]; then
   mkdir -p "$DRY_RUN/$tag" && cp "$work/$file.apk" "$work/latest.json" "$work/body.md" "$DRY_RUN/$tag/" && { [ ! -f "$work/$file.delta" ] || cp "$work/$file.delta" "$DRY_RUN/$tag/"; }
