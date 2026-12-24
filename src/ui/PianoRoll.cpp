@@ -97,12 +97,19 @@ void PianoRoll::selectionChanged()
         drag_ = Drag::none;
         originals_.clear();
         dragNote_ = nullptr;
-        scrollBeats_ = clipFrom();
-        fitClipWidth();
-        scrollToNotes();
+        placeClip();
     }
 
     repaint();
+}
+
+/** 클립을 처음 보일 자리: 길이는 너비에, 음역은 높이에 맞춘다. 사람이 옮기거나 확대하기 전까지는 화면 크기가 바뀔 때마다 다시 맞춘다 */
+void PianoRoll::placeClip()
+{
+    scrollBeats_ = clipFrom();
+    fitClipWidth();
+    scrollToNotes();
+    placed_ = view();
 }
 
 /** 클립을 열면 클립 길이가 화면 너비에 맞게 자동 확대된다. */
@@ -114,27 +121,48 @@ void PianoRoll::fitClipWidth()
     pixelsPerBeat_ = juce::jlimit (16.0, 160.0, (getWidth() - keyWidth - 12.0) / juce::jmax (1.0, clipLength()));
 }
 
-/** 클립을 열 때 노트가 있는 음역이 화면 가운데 오게 한다. */
+/** 노트가 있는 음역이 화면 가운데 오게 한다. 낮은 화면에 다 들어가지 않으면 줄을 조금 낮추고, 그래도 넘치면 노트가 가장 많이 보이는 자리로. */
 void PianoRoll::scrollToNotes()
 {
     const auto& notes = noteArray();
-    const auto visibleRows = (getHeight() - rulerHeight) / rowHeight_;
+    const auto height = (double) getHeight() - rulerHeight;
+    rowHeight_ = wantedRowHeight_;
 
-    if (notes.isEmpty() || getHeight() <= 0)
+    if (notes.isEmpty() || height <= 0.0)
     {
-        topPitch_ = 72.0 + visibleRows * 0.5;
+        topPitch_ = 72.0 + height / rowHeight_ * 0.5;
         clampView();
         return;
     }
 
     int lo = 127, hi = 0;
+    std::array<int, 128> count {};
     for (auto* n : notes)
     {
-        lo = juce::jmin (lo, n->getNoteNumber());
-        hi = juce::jmax (hi, n->getNoteNumber());
+        const auto pitch = juce::jlimit (0, 127, n->getNoteNumber());
+        ++count[(size_t) pitch];
+        lo = juce::jmin (lo, pitch);
+        hi = juce::jmax (hi, pitch);
     }
 
-    topPitch_ = (lo + hi) * 0.5 + visibleRows * 0.5;
+    rowHeight_ = juce::jlimit (juce::jmin (14.0, wantedRowHeight_), wantedRowHeight_, height / (hi - lo + 1));
+    const auto rows = height / rowHeight_;
+    topPitch_ = (lo + hi) * 0.5 - 0.5 + rows * 0.5;
+    if (const auto whole = juce::jmax (1, (int) rows); hi - lo + 1 > whole)
+    {
+        auto best = -1;
+        for (int top = hi; top - whole + 1 >= lo; --top)
+        {
+            auto seen = 0;
+            for (int p = top; p > top - whole; --p)
+                seen += count[(size_t) p];
+            if (seen > best)
+            {
+                best = seen;
+                topPitch_ = top;
+            }
+        }
+    }
     clampView();
 }
 
@@ -290,12 +318,8 @@ void PianoRoll::clampView()
 void PianoRoll::resized()
 {
     rulerHeight = theme::density::pick (36.0f, 28.0f);
-    if (! sizedOnce_ && getHeight() > 0 && getWidth() > 0)
-    {
-        sizedOnce_ = true;
-        fitClipWidth();
-        scrollToNotes();
-    }
+    if (getHeight() > 0 && getWidth() > 0 && placed_ == view())
+        placeClip();
 
     clampView();
 }
@@ -1310,7 +1334,7 @@ void PianoRoll::panZoom (juce::Point<float> centre, juce::Point<float> deltaPx, 
     if (! juce::approximatelyEqual (scaleY, 1.0f))
     {
         const auto anchor = topPitch_ - (centre.y - rulerHeight) / rowHeight_;
-        rowHeight_ = juce::jlimit (8.0, 48.0, rowHeight_ * scaleY);
+        rowHeight_ = wantedRowHeight_ = juce::jlimit (8.0, 48.0, rowHeight_ * scaleY);
         topPitch_ = anchor + (centre.y - rulerHeight) / rowHeight_;
     }
 

@@ -198,7 +198,8 @@ inline void selfTestScoreFiles (test::Checker& check)
         juce::MemoryOutputStream out;
         scorefile::write (korean, ".ust", "Song", out);
         const auto text = juce::String::fromUTF8 (static_cast<const char*> (out.getData()), (int) out.getDataSize());
-        check (juce::String (juce::CharPointer_ASCII (static_cast<const char*> (ust.getData())), ust.getSize()).contains ("Lyric=\x82\xb3") && text.contains ("Charset=UTF-8") && text.contains (u8 ("Lyric=사")),
+        const std::string bytes (static_cast<const char*> (ust.getData()), ust.getSize());
+        check (bytes.find ("Lyric=\x82\xb3") != std::string::npos && text.contains ("Charset=UTF-8") && text.contains (u8 ("Lyric=사")),
                "UTAU gets Japanese in its own encoding, and Korean in UTF-8");
         const auto vsqx = folder.getChildFile ("written.vsqx").loadFileAsString();
         check (vsqx.contains ("<p><![CDATA[s a]]></p>") && vsqx.contains ("<p><![CDATA[k M]]></p>") && vsqx.contains ("<p><![CDATA[N\\]]></p>"), "Vocaloid gets the sounds of each syllable, not only its letters");
