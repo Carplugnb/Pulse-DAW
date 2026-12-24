@@ -225,12 +225,25 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         from_ = getValue();
+        slip_ = 0.0f;
         juce::Slider::mouseDown (e);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        // 손가락은 톡 할 때도 조금 미끄러진다: 8dp 를 넘어야 끈 것이고, 거기서부터 센다
+        const auto moved = e.position.x - e.mouseDownPosition.x;
+        if (juce::approximatelyEqual (slip_, 0.0f))
+        {
+            if (std::abs (moved) < 8.0f)
+                return;
+            slip_ = moved > 0.0f ? 8.0f : -8.0f;
+        }
+        juce::Slider::mouseDrag (e.withNewPosition (e.position.translated (-slip_, 0.0f)));
     }
     void mouseUp (const juce::MouseEvent& e) override
     {
         juce::Slider::mouseUp (e);
-        if (isEnabled() && e.mouseWasClicked() && onTap != nullptr)
+        if (isEnabled() && juce::approximatelyEqual (slip_, 0.0f) && getLocalBounds().expanded (12).contains (e.getPosition()) && onTap != nullptr)
             onTap();
     }
     double snapValue (double v, DragMode mode) override
@@ -242,6 +255,7 @@ public:
 
 private:
     double from_ = 120.0;
+    float slip_ = 0.0f; // 끌기로 치기 시작한 만큼 (0 = 아직 톡)
 };
 
 } // namespace pd

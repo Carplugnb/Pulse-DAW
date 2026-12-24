@@ -329,8 +329,8 @@ void uiTestFlows (Session& session, MainComponent& main, test::Checker& check, c
         };
         field.mouseDown (at (0.0f, true, false));
         const auto touched = session.bpm();
-        field.mouseDrag (at (17.0f, true, true));
-        field.mouseUp (at (17.0f, false, true));
+        field.mouseDrag (at (25.0f, true, true)); // 8dp 는 미끄러진 것으로 치고 거기서부터 2dp 에 1 BPM
+        field.mouseUp (at (25.0f, false, true));
         check (juce::approximatelyEqual (touched, 91.5) && juce::approximatelyEqual (session.bpm(), 100.0), "dragging the tempo moves it from where it is (91.5 to " + tempoNumber (session.bpm()) + ")");
         check (main.overlay() == nullptr, "and opens nothing");
         session.undo();
@@ -342,8 +342,10 @@ void uiTestFlows (Session& session, MainComponent& main, test::Checker& check, c
         session.seek (0.0);
 
         field.mouseDown (at (0.0f, true, false));
-        field.mouseUp (at (0.0f, false, false));
+        field.mouseDrag (at (6.0f, true, true)); // 톡 하면서 조금 미끄러졌다
+        field.mouseUp (at (6.0f, false, true));
         pump (250);
+        check (juce::approximatelyEqual (session.bpm(), 91.5), "a finger that slips while tapping changes nothing");
         auto* sheet = dynamic_cast<ui::Sheet*> (main.overlay());
         auto* pad = sheet != nullptr ? dynamic_cast<TempoPad*> (sheet->content()) : nullptr;
         if (check (pad != nullptr, "a tap on it opens the tempo window"))
