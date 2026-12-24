@@ -157,6 +157,32 @@ PY
 grep -q "pulseNoColours" "$J/juce_gui_basics/components/juce_Component.cpp"
 echo "JUCE 부품 색 패치 완료"
 
+# Thread::launch 로 띄운 스레드는 일이 끝나면 저를 지운다. 일이 금방 끝나면 띄운 쪽이 아직 startThread() 의 잠금을 놓는 중이라, 지워진
+# 잠금을 만질 수 있었다 (스레드 검사기가 찾았다). 잠금을 한 번 잡아 보고 지운다.
+python3 - "$J/juce_core/threads/juce_Thread.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseThreadEnd' not in s:
+    a = """    if (shouldDeleteThis)
+        delete this;
+"""
+    assert s.count(a) == 1, 'threadEntryPoint'
+    s = s.replace(a, """    if (shouldDeleteThis)
+    {
+        // [Pulse] pulseThreadEnd: the thread that called startThread() may still be letting go of this lock
+        {
+            const ScopedLock sl (startStopLock);
+        }
+
+        delete this;
+    }
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseThreadEnd" "$J/juce_core/threads/juce_Thread.cpp"
+echo "JUCE 스레드 끝내기 패치 완료"
+
 # JUCE 가 tracktion_engine/modules/juce 안에 있으면 (안드로이드 빌드·TRACKTION_DIR) 엔진 패치도 같이
 if [ -d "$J/../../tracktion_engine/playback" ]; then
     bash "$(dirname "$0")/patch_tracktion.sh" "$J/../.."

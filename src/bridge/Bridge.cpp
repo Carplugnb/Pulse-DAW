@@ -2098,7 +2098,7 @@ public:
 
     bool isRemote() const { return remote_; }
 
-    /** PC 브리지 오디오 연결: 붙고 토큰을 보낸다. 응답 프레임은 onAudio로 (연결 스레드에서). */
+    /** PC 브리지 오디오 연결: 붙고 토큰을 보낸다. 응답 프레임은 listenToAudio 가 준 곳으로 (연결 스레드에서). */
     bool connectAudio (const juce::String& host, int port, const juce::String& token)
     {
         audio_ = std::make_unique<AudioLink> (*this);
@@ -2112,7 +2112,18 @@ public:
 
     bool sendAudio (const juce::MemoryBlock& frame) { return audio_ != nullptr && audio_->isConnected() && audio_->sendMessage (frame); }
 
-    std::function<void (const juce::MemoryBlock&)> onAudio;
+    /** 플러그인 쪽에서 온 알림과 오디오를 받을 곳. 연결 스레드에서 불린다. 비우면(nullptr) 부르던 것이 끝나기를 기다린다:
+        돌아온 다음에는 받던 것을 지워도 된다 */
+    void listen (std::function<void (const juce::ValueTree&)> f)
+    {
+        const juce::ScopedLock sl (notificationLock_);
+        onNotification_ = std::move (f);
+    }
+    void listenToAudio (std::function<void (const juce::MemoryBlock&)> f)
+    {
+        const juce::ScopedLock sl (audioLock_);
+        onAudio_ = std::move (f);
+    }
 
     pdbridge::SharedBlock* shared() const
     {
@@ -2232,10 +2243,12 @@ public:
         return n;
     }
 
-    std::function<void (const juce::ValueTree&)> onNotification;
-
 private:
     Process() = default;
+
+    juce::CriticalSection notificationLock_, audioLock_;
+    std::function<void (const juce::ValueTree&)> onNotification_;
+    std::function<void (const juce::MemoryBlock&)> onAudio_;
 
     struct Pool
     {
@@ -2332,8 +2345,9 @@ private:
         void connectionLost() override {}
         void messageReceived (const juce::MemoryBlock& m) override
         {
-            if (owner.onAudio)
-                owner.onAudio (m);
+            const juce::ScopedLock sl (owner.audioLock_);
+            if (owner.onAudio_)
+                owner.onAudio_ (m);
         }
         Process& owner;
     };
@@ -2420,8 +2434,9 @@ private:
             return;
         }
 
-        if (onNotification)
-            onNotification (v);
+        const juce::ScopedLock sl (notificationLock_);
+        if (onNotification_)
+            onNotification_ (v);
     }
 
     void lost()
@@ -2810,7 +2825,7 @@ std::unique_ptr<BridgedInstance> BridgedInstance::create (const Runtime& r, cons
         inst->remote_->delaySamples = juce::roundToInt (r.remoteLatencyMs * (sampleRate > 0 ? sampleRate : 44100.0) / 1000.0);
         inst->setLatencySamples (inst->remote_->pluginLatency + inst->remote_->delaySamples);
         auto* remote = inst->remote_.get();
-        inst->process_->onAudio = [remote] (const juce::MemoryBlock& m) { remote->received (m); };
+        inst->process_->listenToAudio ([remote] (const juce::MemoryBlock& m) { remote->received (m); });
         return inst;
     }
 
@@ -2875,15 +2890,15 @@ BridgedInstance::BridgedInstance (std::unique_ptr<Process> p, const juce::Plugin
             addHostedParameter (std::make_unique<Param> (*this, index++, child));
     }
 
-    process_->onNotification = [this] (const juce::ValueTree& v) { handleNotification (v); };
+    process_->listen ([this] (const juce::ValueTree& v) { handleNotification (v); });
 }
 
 BridgedInstance::~BridgedInstance()
 {
     if (process_ != nullptr)
     {
-        process_->onNotification = nullptr;
-        process_->onAudio = nullptr;
+        process_->listen (nullptr);
+        process_->listenToAudio (nullptr);
     }
     process_.reset();
     remote_.reset();
