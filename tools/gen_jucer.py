@@ -110,7 +110,7 @@ paths += ["third_party/sfizz/" + d for d in [
     "pocketdaw", "src", "src/sfizz", "src/sfizz/utility/spin_mutex", "src/sfizz/utility/bit_array",
     "external/st_audiofile/src", "external/st_audiofile/thirdparty/stb_vorbis", "libs/dr_libs", "libs/libaiff",
     "libs/pugixml", "libs/abseil", "external/spline", "external/kiss_fft", "external/cpuid/src", "external/cpuid/platform/src",
-    "external/atomic_queue/include", "external/hiir", "external/jsl/include", "external/threadpool"]]
+    "external/atomic_queue/include", "external/hiir", "external/jsl/include"]]
 if gpl_parts:
     paths += ["third_party/vital/source/" + d for d in [
         "common", "common/wavetable", "interface/editor_components", "interface/editor_sections",

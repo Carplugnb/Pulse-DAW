@@ -1,4 +1,5 @@
 #include "PulseVoice.h"
+#include "../BlockLock.h"
 
 namespace pd::voice
 {
@@ -284,8 +285,8 @@ void PulseVoiceProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     if (isNonRealtime())
         waitUntilReady (120000); // 내보내기: 준비가 덜 된 채 조용히 지나가지 않게
     {
-        const juce::SpinLock::ScopedTryLockType sl (planLock_);
-        if (sl.isLocked() && fresh_)
+        const BlockLock lock (planLock_, isNonRealtime());
+        if (lock.held() && fresh_)
         {
             std::swap (playing_, ready_);
             // 옛 계획은 일하는 스레드가 다음 것을 넣을 때 지운다 (여기서 지우면 소리 스레드가 메모리를 푼다)

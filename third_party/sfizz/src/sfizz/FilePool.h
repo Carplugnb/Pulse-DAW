@@ -43,9 +43,8 @@
 #include <atomic_queue/atomic_queue.h>
 #include <chrono>
 #include <thread>
-#include <future>
 #include <memory>
-class ThreadPool;
+#include <mutex>
 
 namespace sfz {
 using FileAudioBuffer = AudioBuffer<float, 2, config::defaultAlignment,
@@ -74,6 +73,9 @@ struct FileData
     {
 
     }
+    // PocketDAW: true while the rest of the file is still to be read (a voice that gets there waits for it)
+    bool isIncomplete() const noexcept { return !fullyLoaded && status != Status::Done; }
+
     AudioSpan<const float> getData()
     {
         ASSERT(readerCount > 0);
@@ -371,19 +373,23 @@ private:
     using FileQueue = atomic_queue::AtomicQueue2<QueuedFileData, config::maxVoices>;
     aligned_unique_ptr<FileQueue> filesToLoad;
 
+    // PocketDAW: the files of every pool are read by the same threads, a part at a time, and the note
+    // that would run dry first goes first (upstream: whole files, in the order in which they were asked for)
+    struct Load;
+    class Loader;
+    std::shared_ptr<Loader> loader;
+    std::mutex startingMutex;
+    void startQueuedLoads() noexcept;
+    bool loadPart(Load& load) noexcept;
+
     void dispatchingJob() noexcept;
     void garbageJob() noexcept;
-    void loadingJob(const QueuedFileData& data) noexcept;
-    std::mutex loadingJobsMutex;
-    std::vector<std::future<void>> loadingJobs;
     std::thread dispatchThread { &FilePool::dispatchingJob, this };
     std::thread garbageThread { &FilePool::garbageJob, this };
 
     SpinMutex garbageAndLastUsedMutex;
     std::vector<FileId> lastUsedFiles;
     std::vector<FileAudioBuffer> garbageToCollect;
-
-    std::shared_ptr<ThreadPool> threadPool;
 
     // Preloaded data
     absl::flat_hash_map<FileId, FileData> preloadedFiles;

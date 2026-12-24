@@ -1,4 +1,5 @@
 #include "BuiltIns.h"
+#include "BlockLock.h"
 #include "../Edition.h"
 #include "orchestra/OrchestraProcessor.h"
 #include "drums/PulseDrums.h"
@@ -514,16 +515,8 @@ void WrappedProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     // 플러그인은 프리셋을 바꾸거나 제 엔진을 따로 돌리는 동안 소리를 멈춰 달라고 한다 (getCallbackLock · suspendProcessing).
     // 지키는 것은 부르는 쪽의 일인데 빠져 있어서, 재생 중에 VitaRM 프리셋을 바꾸면 소리 스레드가 반쯤 바뀐 엔진을 돌릴 수 있었다.
     // 재생 중에는 기다리지 않고 그 블록만 조용히 지나간다. 렌더할 때는 기다린다.
-    const auto& lock = inner_->getCallbackLock();
-    if (isNonRealtime())
-        lock.enter();
-    else if (! lock.tryEnter())
-    {
-        buffer.clear();
-        return;
-    }
-    const juce::ScopeGuard unlock { [&lock] { lock.exit(); } };
-    if (inner_->isSuspended())
+    const BlockLock lock (inner_->getCallbackLock(), isNonRealtime());
+    if (! lock.held() || inner_->isSuspended())
     {
         buffer.clear();
         return;

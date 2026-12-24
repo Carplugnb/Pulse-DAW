@@ -3,6 +3,7 @@
 #include "../ui/MainComponent.h"
 #include <atomic>
 #include <deque>
+#include <future>
 #include <map>
 #include <thread>
 
@@ -52,6 +53,7 @@ private:
     void buildSong();  // 3: 곡 하나를 처음부터 끝까지 (DeviceScenarioSong.cpp)
     void buildBench(); // 4: 한계 재기 (DeviceScenarioBench.cpp)
     void buildStudio(); // 5: 노래하는 트랙 · 직접 만든 신스와 이펙트 (DeviceScenarioStudio.cpp)
+    std::future<std::pair<int, juce::String>> chord_; // 뒤에서 치는 첫 화음: 끊긴 음의 수와 자세한 것
     int lateSounds() const;
     juce::int64 soundMemoryMb() const;
     bool benchStopped_[6] {}; // 견주는 방식마다 (DeviceScenarioBench.cpp 의 modes)

@@ -55,7 +55,6 @@
     {"id": "spline", "name": "gin spline", "by": "Roland Rabien · Devin Lane", "licence": "BSD-3-Clause", "files": ["third_party/sfizz/external/spline/"], "text": ["third_party/sfizz/external/spline/LICENSE"]},
     {"id": "st_audiofile", "name": "st_audiofile", "by": "sfizz 만든이들", "licence": "BSD-2-Clause", "files": ["third_party/sfizz/external/st_audiofile/"], "text": ["third_party/sfizz/external/st_audiofile/LICENSE.md"]},
     {"id": "stb_vorbis", "name": "stb_vorbis", "by": "Sean Barrett", "licence": "MIT OR LicenseRef-Public-Domain", "files": ["third_party/sfizz/external/st_audiofile/thirdparty/stb_vorbis/"], "text": ["third_party/sfizz/external/st_audiofile/thirdparty/stb_vorbis/LICENSE"]},
-    {"id": "threadpool", "name": "ThreadPool", "by": "Jakob Progsch · Václav Zeman", "licence": "Zlib", "files": ["third_party/sfizz/external/threadpool/"], "text": ["docs/licences/threadpool.txt"]},
     {"id": "abseil", "name": "Abseil", "by": "Google", "licence": "Apache-2.0", "files": ["third_party/sfizz/libs/abseil/"], "text": ["third_party/sfizz/libs/abseil/LICENSE"]},
     {"id": "dr_libs", "name": "dr_libs", "by": "David Reid", "licence": "MIT-0 OR LicenseRef-Public-Domain", "files": ["third_party/sfizz/libs/dr_libs/"], "text": ["third_party/sfizz/libs/dr_libs/LICENSE"]},
     {"id": "libaiff", "name": "LibAiff", "by": "Marco Trillo", "licence": "MIT", "files": ["third_party/sfizz/libs/libaiff/"], "text": ["third_party/sfizz/libs/libaiff/LICENSE"]},

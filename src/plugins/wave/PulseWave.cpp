@@ -1,4 +1,5 @@
 #include "PulseWave.h"
+#include "../BlockLock.h"
 #include "../../engine/AppAssets.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -268,8 +269,8 @@ void PulseWaveProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     }
     {
         // 새 묶음이 있으면 바꿔 끼운다 (옛것은 메시지 스레드가 지운다). 화면이 만지는 중이면 다음 블록에
-        const juce::SpinLock::ScopedTryLockType sl (lock_);
-        if (sl.isLocked() && pending_)
+        const BlockLock lock (lock_, isNonRealtime());
+        if (lock.held() && pending_)
         {
             std::swap (live_, next_);
             pending_ = false;

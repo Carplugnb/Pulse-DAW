@@ -1,4 +1,5 @@
 #include "DeviceScenario.h"
+#include "OrchestraTest.h"
 #include "../engine/AudioBoost.h"
 #include "../engine/TrackSets.h"
 #include "../engine/VoiceScore.h"
@@ -212,6 +213,29 @@ void DeviceScenario::buildStudio()
         main_.showPanel (MainComponent::Panel::mixer);
     });
     then (600, [this] { snap ("s4c-mixer"); });
+
+    // ---- 오케스트라: 처음 치는 큰 화음. 10초짜리 FLAC 스물넷을 한꺼번에 읽기 시작해도 끊기는 음이 없는지 ----
+    then (100, [this]
+    {
+        chord_ = std::async (std::launch::async, []
+        {
+            const auto at = juce::Time::getMillisecondCounterHiRes();
+            const FirstChord chord (24, 10.0);
+            const auto made = juce::Time::getMillisecondCounterHiRes() - at;
+            juce::String levels;
+            const auto stopped = chord.play (levels);
+            return std::pair { stopped, juce::String (made, 0) + " ms to write it; " + levels };
+        });
+    });
+    waitUntil ("the orchestra's first chord is played", 90000, [this] { return chord_.wait_for (std::chrono::seconds (0)) == std::future_status::ready; });
+    then (10, [this]
+    {
+        if (! chord_.valid() || chord_.wait_for (std::chrono::seconds (0)) != std::future_status::ready)
+            return; // 위에서 이미 실패로 적었다
+        const auto [stopped, detail] = chord_.get();
+        log ("BENCH orchestra's first chord, 24 notes of 10 s FLAC: " + juce::String (stopped) + " stopped (" + detail + ")");
+        check (stopped == 0, "every note of a first chord keeps sounding (" + juce::String (stopped) + " stopped)");
+    });
 }
 
 } // namespace pd

@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "KitPlayer.h"
 #include "SynthKit.h"
+#include "../BlockLock.h"
 
 namespace pd::drums
 {
@@ -164,8 +165,8 @@ public:
             waitUntilLoaded (30000);
         }
 
-        const juce::SpinLock::ScopedTryLockType tl (lock_);
-        if (! tl.isLocked())
+        const BlockLock lock (lock_, isNonRealtime());
+        if (! lock.held())
         {
             midi.clear();
             return;

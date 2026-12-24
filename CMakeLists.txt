@@ -124,6 +124,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/LinkSync.cpp
     src/tests/LinkPeer.cpp
     src/tests/StandInsTest.cpp
+    src/tests/OrchestraTest.cpp
     src/engine/Export.cpp
     src/engine/PhoneMedia.cpp
     src/engine/DrumKits.cpp
@@ -406,7 +407,7 @@ set(SFIZZ_INCLUDES
     ${SFIZZ_DIR}/external/st_audiofile/thirdparty/stb_vorbis ${SFIZZ_DIR}/libs/dr_libs ${SFIZZ_DIR}/libs/libaiff
     ${SFIZZ_DIR}/libs/pugixml ${SFIZZ_DIR}/libs/abseil ${SFIZZ_DIR}/external/spline ${SFIZZ_DIR}/external/kiss_fft
     ${SFIZZ_DIR}/external/cpuid/src ${SFIZZ_DIR}/external/cpuid/platform/src ${SFIZZ_DIR}/external/atomic_queue/include ${SFIZZ_DIR}/external/hiir
-    ${SFIZZ_DIR}/external/jsl/include ${SFIZZ_DIR}/external/threadpool
+    ${SFIZZ_DIR}/external/jsl/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/simde ${CMAKE_CURRENT_SOURCE_DIR}/third_party/tuning-library/include)
 set_source_files_properties(${SFIZZ_SOURCE_LIST} PROPERTIES
     COMPILE_OPTIONS "-w"
