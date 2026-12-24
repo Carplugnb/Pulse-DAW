@@ -88,6 +88,12 @@ public:
         return juce::jmin (60.0, (double) juce::jmax (s.left, s.right) * (1.0 + 3.0 / juce::jmax (0.02, -std::log10 (juce::jmax (0.01, (double) s.feedback)))));
     }
 
+    double sleepsAfter() const override // 메아리 사이의 틈보다 넉넉히 길게 (거꾸로는 두 배까지 늦게 나온다)
+    {
+        const auto s = settings (bpm_.load (std::memory_order_relaxed));
+        return 0.5 + 3.0 * (double) juce::jmax (s.left, s.right);
+    }
+
     Delay::Settings settings (double bpm) const
     {
         Delay::Settings s;

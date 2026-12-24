@@ -77,6 +77,7 @@ public:
 
     void prepareToPlay (double rate, int) override { engine_.prepare (rate); }
     void reset() override { engine_.clear(); }
+    double sleepsAfter() const override { return 2.0; } // 처음 틈(박자에 맞추면 1초가 넘기도 한다)보다 길게
     double getTailLengthSeconds() const override { return get (freeze) > 0.5f ? 60.0 : juce::jmin (30.0, (double) get (decay) * 1.2 + 0.6); }
 
     Settings settings (double bpm) const

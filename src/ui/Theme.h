@@ -255,6 +255,14 @@ inline bool& animationsEnabled()
     return on;
 }
 
+/** 화면에 떠 있는지: 안 보이는 그림은 셈하지 않는다. 자동 시험은 창을 띄우지 않아서 늘 떠 있는 것으로 친다. */
+inline bool& everythingOnScreen()
+{
+    static bool on = false;
+    return on;
+}
+inline bool onScreen (const juce::Component& c) { return everythingOnScreen() || c.isShowing(); }
+
 /** 부품 안의 작은 움직임 (스위치 손잡이, 버튼 바탕, 고른 칸): 0..1 값을 감속 곡선으로 옮기며 주인을 다시 그린다.
     움직임이 꺼져 있으면 바로 그 값이 된다. */
 class Glide : private juce::Timer

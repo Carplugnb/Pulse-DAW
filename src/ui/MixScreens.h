@@ -227,6 +227,18 @@ private:
 
 //==============================================================================
 /** Pulse EQ 의 화면. 점을 끌면 자리와 크기, 두 손가락을 벌리면 폭, 빈 곳을 두 번 톡 하면 새 점. 뒤에는 지금 나는 소리가 그려진다. */
+/** 그림 귀퉁이의 작은 안내 글. 곡선이 지나가도 읽히게 바탕을 깐다 */
+inline void hint (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> r, juce::Justification where)
+{
+    g.setFont (theme::small (10.5f));
+    const auto w = juce::jmin (r.getWidth(), juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text) + 12.0f);
+    const auto box = where.appliedToRectangle (juce::Rectangle<float> (w, 18.0f), r);
+    g.setColour (theme::surfaceLowest.withAlpha (0.78f));
+    g.fillRoundedRectangle (box, 5.0f);
+    g.setColour (theme::textDim);
+    g.drawFittedText (text, box.toNearestInt(), juce::Justification::centred, 1, 0.7f);
+}
+
 class EqScreen : public GraphScreen, private juce::Timer
 {
 public:
@@ -261,6 +273,8 @@ public:
     static constexpr int bands = mix::PulseEqProcessor::bands;
     using P = mix::PulseEqProcessor;
     int chosen() const { return chosen_; }
+    /** 그려 둔 곡선의 이 주파수에서의 높이 (dB) */
+    float curveAt (float hz) const { return curve_[(size_t) juce::jlimit (0, Spectrum::places - 1, juce::roundToInt (Spectrum::xOf (hz) * (float) (Spectrum::places - 1)))]; }
     /** 이 대역의 손잡이를 아래에 놓는다 */
     void choose (int band)
     {
@@ -463,7 +477,7 @@ public:
             {
                 g.setColour (theme::textDim);
                 g.setFont (theme::small (10.5f));
-                g.drawFittedText (ui::u8 ("점 끌기 = 자리 · 크기, 두 손가락 = 폭, 두 번 톡 = 새 점 · 처음으로"), r.toNearestInt().reduced (10, 6), juce::Justification::topLeft, 1, 0.7f);
+                hint (g, ui::u8 ("점 끌기 = 자리 · 크기, 두 손가락 = 폭, 두 번 톡 = 새 점 · 처음으로"), r.reduced (8, 6), juce::Justification::topLeft);
             }
         }
 
@@ -753,7 +767,7 @@ private:
     void timerCallback() override
     {
         refresh();
-        if (! isShowing())
+        if (! ui::onScreen (*this))
             return;
         const auto a = heard_.update (eq_.before(), eq_.rate()), b = made_.update (eq_.after(), eq_.rate());
         const auto c = solve();
@@ -955,7 +969,7 @@ private:
         refreshCells();
         if ((int) comp_.get (P::style) != style_)
             rebuild();
-        if (! isShowing())
+        if (! ui::onScreen (*this))
             return;
         const auto now = comp_.drawn();
         if (now != lastDrawn_)
@@ -1097,15 +1111,15 @@ private:
                 }
             }
         g.setColour (theme::textDim);
-        g.drawText (ui::u8 ("왼쪽 ") + own::text (own::Knob::Unit::seconds, s.left) + ui::u8 (" · 오른쪽 ") + own::text (own::Knob::Unit::seconds, s.right), r, juce::Justification::topRight);
-        g.drawText (ui::u8 ("끌어서: 가로 간격 · 세로 되풀이"), r, juce::Justification::bottomRight);
+        hint (g, ui::u8 ("왼쪽 ") + own::text (own::Knob::Unit::seconds, s.left) + ui::u8 (" · 오른쪽 ") + own::text (own::Knob::Unit::seconds, s.right), r, juce::Justification::topRight);
+        hint (g, ui::u8 ("끌어서: 가로 간격 · 세로 되풀이"), r, juce::Justification::bottomRight);
     }
     void timerCallback() override
     {
         refreshCells();
         if ((delay_.get (P::sync) > 0.5f) != synced_)
             rebuild();
-        if (isShowing())
+        if (ui::onScreen (*this))
             graph().repaint();
     }
 
@@ -1266,7 +1280,7 @@ private:
         }
         g.setColour (theme::textDim);
         g.setFont (theme::small (10.5f));
-        g.drawText (ui::u8 ("톡 = 점 놓기 · 선을 끌면 휘어요 · 두 번 톡 = 지우기"), r, juce::Justification::topRight);
+        hint (g, ui::u8 ("톡 = 점 놓기 · 선을 끌면 휘어요 · 두 번 톡 = 지우기"), r, juce::Justification::topRight);
     }
     void timerCallback() override
     {
@@ -1276,7 +1290,7 @@ private:
         dim (P::shift, keyed);
         dim (P::ring, ! filters);
         dim (P::highpass, ! filters);
-        if (! isShowing())
+        if (! ui::onScreen (*this))
             return;
         const auto at = shape_.position();
         if (at >= 0.0f || lastPosition_ >= 0.0f || shape_.getCurrentProgram() != program_)
@@ -1345,7 +1359,7 @@ private:
         g.setFont (theme::small (10.5f));
         g.drawText (juce::String (speed, speed < 1.0f ? 2 : 1) + " Hz", r, juce::Justification::topRight);
         if (! turning && ! group)
-            g.drawText (ui::u8 ("끌어서: 가로 빠르기 · 세로 깊이"), r, juce::Justification::bottomRight);
+            hint (g, ui::u8 ("끌어서: 가로 빠르기 · 세로 깊이"), r, juce::Justification::bottomRight);
     }
     void timerCallback() override
     {
@@ -1357,7 +1371,7 @@ private:
         dim (P::depth, turning || group);
         dim (P::feedback, kind != P::flanger && kind != P::phaser);
         dim (P::fast, ! turning);
-        if (! isShowing())
+        if (! ui::onScreen (*this))
             return;
         const auto speed = turning ? (motion_.get (P::fast) > 0.5f ? 6.7f : 0.8f) : group ? 0.62f : motion_.shownSpeed();
         phase_ += juce::jmin (0.2f, speed / 30.0f);
@@ -1443,13 +1457,13 @@ private:
         g.strokePath (path ([this] (int i) { return wave_[(size_t) i]; }, peak), juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.setColour (theme::textDim);
         g.setFont (theme::small (10.5f));
-        g.drawText (ui::u8 ("회색 = 들어간 소리 · 파랑 = 나온 소리"), r, juce::Justification::topRight);
-        g.drawText (ui::u8 ("끌어서: 세로 세기 · 가로 밝기"), r, juce::Justification::bottomRight);
+        hint (g, ui::u8 ("가는 선 = 들어간 소리 · 굵은 선 = 나온 소리"), r, juce::Justification::topRight);
+        hint (g, ui::u8 ("끌어서: 세로 세기 · 가로 밝기"), r, juce::Justification::bottomRight);
     }
     void timerCallback() override
     {
         refreshCells();
-        if (isShowing())
+        if (ui::onScreen (*this))
             solve();
     }
 

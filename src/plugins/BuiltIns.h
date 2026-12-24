@@ -2,6 +2,8 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+namespace pd::own { class Processor; }
+
 namespace pd
 {
 
@@ -80,6 +82,8 @@ public:
 
     juce::AudioProcessor& inner() { return *inner_; }
     const BuiltInPlugin* info() const { return info_; }
+    /** 조용해서 셈을 쉬는 중인지 (시험용) */
+    bool sleeping() const;
 
     /** 플러그인 자체 화면. 호출한 쪽이 소유하고, 지우면 플러그인에도 알려진다. 한 번에 하나만. */
     EditorPtr createInnerEditor();
@@ -119,6 +123,9 @@ private:
     struct Parameter;
     static BusesProperties busesOf (juce::AudioProcessor&);
     std::unique_ptr<juce::AudioProcessor> inner_;
+    own::Processor* own_ = nullptr;  // 우리가 만든 것이면 그것
+    int quietFor_ = 0;               // 들어오고 나가는 것이 모두 조용한 지 (표본)
+    double rate_ = 48000.0;
     juce::PluginDescription desc_;
     const BuiltInPlugin* info_ = nullptr;
     juce::StringArray programNames_; // info_->programNames가 있을 때 한 번 읽어 둔다

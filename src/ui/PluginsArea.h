@@ -150,10 +150,11 @@ public:
             program_.setBounds (footer.removeFromRight (juce::jmin (96, footer.getWidth())));
         }
 
-        // 낮은 칸에서는 노브가 점처럼 줄어들었다: 한 칸이 64px 아래로 줄면 옆으로 칸을 늘리고, 그래도 모자라면 앞쪽 노브만
+        // 낮은 칸에서는 노브가 점처럼 줄어들었다: 한 칸이 64px 아래로 줄면 옆으로 칸을 늘리고, 그래도 모자라면 앞쪽 노브만.
+        // 한 줄도 못 들어가면 노브를 숨긴다 (누를 것은 '화면' · '편집' 에 있다)
         constexpr int minCell = 64;
-        const auto maxRows = juce::jmax (1, body.getHeight() / minCell);
-        const auto columns = juce::jlimit (2, 3, (knobs_.size() + maxRows - 1) / maxRows);
+        const auto maxRows = body.getHeight() < 54 ? 0 : juce::jmax (1, body.getHeight() / minCell);
+        const auto columns = juce::jlimit (2, 3, (knobs_.size() + maxRows - 1) / juce::jmax (1, maxRows));
         const auto shown = juce::jmin (knobs_.size(), maxRows * columns);
         for (int i = 0; i < knobs_.size(); ++i)
             knobs_[i]->setVisible (i < shown);

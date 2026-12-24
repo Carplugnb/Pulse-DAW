@@ -236,6 +236,61 @@ inline void selfTestMixEffects (test::Checker& check)
         check (at (0.375) > 0.4f && at (0.75) > 0.15f && at (0.55) < 0.01f && at (0.02) < 0.01f, "echoes land on the beat (" + String (at (0.375), 2) + " at 0.375 s, " + String (at (0.75), 2) + " at 0.75 s)");
     }
 
+    // ---- 조용하면 쉰다: 여운을 자르지 않고, 소리가 오면 바로 깬다 ----
+    {
+        const auto block = [] (WrappedProcessor& p, float first) // 한 블록의 가장 큰 값
+        {
+            juce::AudioBuffer<float> b (p.getTotalNumInputChannels(), 480);
+            b.clear();
+            b.setSample (0, 0, first);
+            b.setSample (1, 0, first);
+            juce::MidiBuffer none;
+            p.processBlock (b, none);
+            return b.getMagnitude (0, 0, 480);
+        };
+        juce::StringArray never, deaf;
+        for (const auto& info : builtInPlugins())
+        {
+            if (info.isInstrument || ! info.ours())
+                continue;
+            WrappedProcessor p (info.create(), describe (info), &info);
+            if (dynamic_cast<own::Processor*> (&p.inner()) == nullptr)
+                continue;
+            p.prepareToPlay (rate, 480);
+            block (p, 0.5f);
+            auto seconds = 0.0;
+            for (; seconds < 40.0 && ! p.sleeping(); seconds += 0.01)
+                block (p, 0.0f);
+            if (seconds >= 40.0)
+                never.add (info.id);
+            const auto resting = block (p, 0.0f);
+            auto woken = 0.0f;
+            for (int i = 0; i < 100; ++i)
+                woken = juce::jmax (woken, block (p, i == 0 ? 0.5f : 0.0f));
+            if (resting != 0.0f || woken < 1.0e-4f)
+                deaf.add (info.id);
+        }
+        check (never.isEmpty() && deaf.isEmpty(), "our effects rest while it is quiet and wake with the first sound" + (never.isEmpty() ? String() : " (never rest: " + never.joinIntoString (", ") + ")")
+                   + (deaf.isEmpty() ? String() : " (do not wake: " + deaf.joinIntoString (", ") + ")"));
+
+        const auto* info = findBuiltIn ("pulse-delay");
+        WrappedProcessor p (info->create(), describe (*info), info);
+        p.prepareToPlay (rate, 480);
+        for (const auto& [id, value] : std::initializer_list<std::pair<const char*, float>> { { "sync", 0 }, { "time", 1.9f }, { "feedback", 0.5f } })
+            dynamic_cast<own::Processor&> (p.inner()).set (id, value);
+        for (int i = 0; i < 1000; ++i) // 잠들 때까지
+            block (p, 0.0f);
+        const auto slept = p.sleeping();
+        block (p, 0.5f);
+        auto first = 0.0f, second = 0.0f;
+        for (int i = 1; i < 420; ++i)
+        {
+            const auto m = block (p, 0.0f);
+            (i < 250 ? first : second) = juce::jmax (i < 250 ? first : second, m);
+        }
+        check (slept && first > 0.05f && second > 0.02f, "a long echo is not cut off by the silence before it (" + String (first, 2) + " at 1.9 s, " + String (second, 2) + " at 3.8 s)");
+    }
+
     // ---- 모든 프리셋: 소리가 나고, 터지지 않고, 크기가 너무 달라지지 않는다. 저장한 것이 그대로 돌아온다 ----
     for (const auto* id : { "pulse-eq", "pulse-comp", "pulse-delay", "pulse-shape", "pulse-motion", "pulse-drive" })
     {

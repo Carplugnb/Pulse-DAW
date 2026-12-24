@@ -487,7 +487,12 @@ void ChannelStrip::resized()
         auto top = r.removeFromTop (44);
         eq_.setVisible (! master_ && getWidth() >= 80);
         if (eq_.isVisible())
-            eq_.setBounds (top.removeFromRight (top.getWidth() / 2 + 2).withSizeKeepingCentre (juce::jmin (44, top.getWidth() / 2 + 2), 36));
+        {
+            top = top.expanded (3, 0);
+            const auto half = (top.getWidth() - 2) / 2;
+            eq_.setBounds (top.removeFromRight (half).withSizeKeepingCentre (juce::jmin (48, half), 38));
+            top.removeFromRight (2);
+        }
         const auto size = juce::jmin (44, top.getWidth());
         pan_.setBounds (top.withSizeKeepingCentre (size, size));
     }

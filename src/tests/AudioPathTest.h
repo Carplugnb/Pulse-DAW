@@ -174,7 +174,7 @@ inline void selfTestStream (Checker& check)
             r.step (n);
         check (r.quick() == 384, "it does not go back to the size that dropped out");
         n.wallMs += (juce::int64) 25 * 3600 * 1000;
-        for (int i = 0; i < 125; ++i)
+        for (int i = 0; i < 5; ++i)
             r.step (n);
         check (r.quick() == 288, "a day later it may try again (" + juce::String (r.quick()) + ")");
 

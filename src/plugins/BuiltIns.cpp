@@ -421,6 +421,7 @@ juce::AudioProcessor::BusesProperties WrappedProcessor::busesOf (juce::AudioProc
 WrappedProcessor::WrappedProcessor (std::unique_ptr<juce::AudioProcessor> p, juce::PluginDescription d, const BuiltInPlugin* info)
     : juce::AudioPluginInstance (busesOf (*p)), inner_ (std::move (p)), desc_ (std::move (d)), info_ (info)
 {
+    own_ = dynamic_cast<own::Processor*> (inner_.get());
     if (info_ != nullptr && info_->programNames != nullptr)
         programNames_ = info_->programNames (*inner_);
 
@@ -475,6 +476,8 @@ void WrappedProcessor::prepareToPlay (double sampleRate, int blockSize)
     inner_->setBusesLayout (getBusesLayout());
     inner_->setRateAndBufferSizeDetails (sampleRate, blockSize);
     inner_->prepareToPlay (sampleRate, blockSize);
+    rate_ = sampleRate;
+    quietFor_ = 0;
     setLatencySamples (inner_->getLatencySamples());
 }
 
@@ -487,6 +490,11 @@ static inline void clearMmxState() noexcept
    #endif
 }
 
+bool WrappedProcessor::sleeping() const
+{
+    const auto after = own_ != nullptr ? own_->sleepsAfter() : 0.0;
+    return after > 0.0 && quietFor_ > after * rate_;
+}
 void WrappedProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     const juce::ScopedNoDenormals noDenormals;
@@ -507,10 +515,25 @@ void WrappedProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         buffer.clear();
         return;
     }
+    // 들어오는 것도 나가는 것도 한참 조용한 이펙트는 다음 소리가 올 때까지 쉰다 (멈춰 있을 때, 노래에서 그 악기가 쉴 때)
+    const auto quiet = [&buffer] (int channels)
+    {
+        for (int c = 0; c < juce::jmin (channels, buffer.getNumChannels()); ++c)
+            if (buffer.getMagnitude (c, 0, buffer.getNumSamples()) > 1.0e-6f)
+                return false;
+        return true;
+    };
+    const auto mayRest = own_ != nullptr && own_->sleepsAfter() > 0.0 && quiet (getTotalNumInputChannels());
+    if (mayRest && sleeping())
+    {
+        buffer.clear();
+        return;
+    }
     inner_->setPlayHead (getPlayHead());
     inner_->setNonRealtime (isNonRealtime());
     inner_->processBlock (buffer, midi);
     clearMmxState();
+    quietFor_ = mayRest && quiet (getTotalNumOutputChannels()) ? quietFor_ + buffer.getNumSamples() : 0;
 }
 
 void WrappedProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)

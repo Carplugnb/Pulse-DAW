@@ -363,7 +363,7 @@ private:
         line (false, theme::textDim, 1.6f);
         line (true, theme::primary, 2.4f);
         const auto note = tune_.shown().note.load();
-        const auto text = note < 0 ? ui::u8 ("노래를 틀면 음이 그려져요 (회색 = 들은 음, 파랑 = 고친 음)")
+        const auto text = note < 0 ? ui::u8 ("노래를 틀면 음이 그려져요 (가는 선 = 들은 음, 굵은 선 = 고친 음)")
                                    : juce::MidiMessage::getMidiNoteName (note, true, true, 3) + "  " + own::text (own::Knob::Unit::cents, tune_.shown().cents.load());
         // 줄 위에 겹쳐 적히지 않게 바탕을 깔고
         const auto box = r.withLeft (r.getRight() - juce::jmin (r.getWidth(), juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text) + 10.0f)).withHeight (16.0f);

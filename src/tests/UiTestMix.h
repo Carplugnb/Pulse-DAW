@@ -15,6 +15,9 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
     const auto oldBounds = main.getBounds();
     if (main.homeShown())
         main.closeHome();
+    // 창이 없어도 그림을 셈하게
+    ui::everythingOnScreen() = true;
+    const juce::ScopeGuard hidden { [] { ui::everythingOnScreen() = false; } };
     main.setSize (1280, 800);
     pump (100);
     auto* track = session.addBuiltInTrack ("pulse-wave", "Mix");
@@ -37,12 +40,48 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
         pump (250);
         return main.pluginsArea().detail() != nullptr ? main.pluginsArea().detail()->graphScreen() : nullptr;
     };
+    // 시험 기계에는 소리 장치가 없다: 이펙트에 소리를 직접 흘려 보내며 화면을 돌린다 (낮은음 + 화음 + 박자마다 치는 소리)
+    juce::int64 fed = 0;
+    const auto hear = [&] (te::Plugin& p, double seconds)
+    {
+        auto* wrapped = dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin&> (p).getAudioPluginInstance());
+        if (wrapped == nullptr)
+            return;
+        constexpr double rate = 48000.0;
+        if (wrapped->getSampleRate() <= 0.0 || wrapped->getBlockSize() < 480)
+        {
+            wrapped->setRateAndBufferSizeDetails (rate, 480);
+            wrapped->prepareToPlay (rate, 480);
+        }
+        juce::AudioBuffer<float> b (juce::jmax (2, wrapped->getTotalNumInputChannels()), 480);
+        juce::MidiBuffer none;
+        juce::Random dice (3);
+        for (int n = 0; n < juce::roundToInt (seconds * 100.0); ++n)
+        {
+            b.clear();
+            for (int i = 0; i < 480; ++i, ++fed)
+            {
+                const auto t = (double) fed / rate, beat = std::fmod (t, 0.5);
+                auto x = 0.30 * std::sin (6.2832 * 55.0 * t) * std::exp (-beat * 6.0) + 0.05 * (dice.nextDouble() * 2.0 - 1.0) * std::exp (-std::fmod (t, 0.25) * 30.0);
+                for (const auto hz : { 220.0, 277.2, 329.6, 659.3, 1318.5, 2637.0 })
+                    x += 0.05 * std::sin (6.2832 * hz * t) * std::sqrt (220.0 / hz);
+                b.setSample (0, i, (float) x);
+                b.setSample (1, i, (float) (x * 0.9));
+            }
+            wrapped->processBlock (b, none);
+            if (n % 5 == 4)
+                pump (15);
+        }
+        pump (80);
+    };
+    te::Plugin* current = nullptr;
     const auto everySize = [&] (GraphScreen& screen, const String& name)
     {
         for (const auto& [size, w, h] : { std::tuple<const char*, int, int> { "tablet", 1280, 800 }, { "phone", 880, 400 }, { "upright", 412, 880 } })
         {
             main.setSize (w, h);
             pump (250);
+            hear (*current, 0.4);
             auto smallest = 1000;
             auto inside = true;
             for (int i = 0; i < screen.numCells(); ++i)
@@ -69,6 +108,7 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
         if (! check (fx != nullptr && own != nullptr, String (id) + " goes on the track"))
             continue;
         session.setProgram (*fx, String (id) == "pulse-eq" ? 1 : 0);
+        current = fx;
         auto* screen = open (*fx);
         if (! check (screen != nullptr, String (id) + " opens its own screen"))
             continue;
@@ -89,8 +129,10 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
             const auto to = from + juce::Point<float> (120.0f, -60.0f);
             const auto hz = own->get (P::index (4, P::freq)), db = own->get (P::index (4, P::gain));
             canvas.mouseDrag (event (to, from, 1));
-            pump (60);
+            hear (*fx, 0.4);
             snapshot ("mix-eq-dragging");
+            check (std::abs (eq->curveAt (own->get (P::index (4, P::freq))) - own->get (P::index (4, P::gain))) < 2.5f,
+                   "the drawn curve goes through the point (" + String (eq->curveAt (own->get (P::index (4, P::freq))), 1) + " vs " + String (own->get (P::index (4, P::gain)), 1) + " dB)");
             canvas.mouseUp (event (to, from, 1));
             check (own->get (P::index (4, P::freq)) > hz * 1.3f && own->get (P::index (4, P::gain)) > db + 2.0f,
                    "dragging it moves the band (" + String (hz, 0) + " Hz " + String (db, 1) + " dB -> " + String (own->get (P::index (4, P::freq)), 0) + " Hz " + String (own->get (P::index (4, P::gain)), 1) + " dB)");
@@ -110,7 +152,7 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
         if (auto* comp = dynamic_cast<CompScreen*> (screen))
         {
             using P = mix::PulseCompProcessor;
-            pump (1500);
+            hear (*fx, 3.0);
             snapshot ("mix-comp-playing");
             const auto before = own->get (P::threshold);
             own->set ("threshold", -2);
@@ -122,7 +164,7 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
             dynamic_cast<TouchGraph&> (comp->graph()).onUp();
             check (std::abs (own->get (P::threshold) + 30.0f) < 0.6f, "the line follows the finger (" + String (own->get (P::threshold), 1) + " dB)");
             own->set ("style", 5);
-            pump (200);
+            hear (*fx, 1.5);
             check (comp->cellNamed (juce::String::fromUTF8 ("열어 두기")) != nullptr && comp->cellNamed (juce::String::fromUTF8 ("되키우기")) == nullptr, "the gate shows its own knobs");
             snapshot ("mix-comp-gate");
         }
@@ -145,7 +187,7 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
             g.onDrag ({ 0.35f, y + 0.2f });
             g.onUp();
             check (shape->nodes().size() == many && shape->nodes()[1].bend > bent + 0.2f, "dragging the line bends it (" + String (bent, 2) + " -> " + String (shape->nodes()[1].bend, 2) + ")");
-            pump (400);
+            hear (*fx, 1.0);
             snapshot ("mix-shape-playing");
         }
         if (dynamic_cast<DelayScreen*> (screen) != nullptr)

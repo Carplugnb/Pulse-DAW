@@ -9,7 +9,7 @@ namespace pd::own
 /** 손잡이 하나. 고르기(choices)가 있으면 목록, step 이 1 이고 0~1 이면 켜고 끄기. */
 struct Knob
 {
-    enum class Unit { plain, whole, percent, seconds, millis, hertz, db, semitones, cents, times };
+    enum class Unit { plain, whole, percent, seconds, millis, hertz, db, decibels, semitones, cents, times }; // db 는 부호를 붙이고 decibels 는 붙이지 않는다
     const char* id;
     const char* name;
     float low = 0.0f, high = 1.0f, start = 0.0f;
@@ -45,6 +45,7 @@ inline juce::String text (Knob::Unit unit, float v)
         case U::millis:    return juce::String (v, v < 10.0f ? 1 : 0) + " ms";
         case U::hertz:     return v < 1000.0f ? juce::String (v, v < 20.0f ? 2 : 0) + " Hz" : juce::String (v / 1000.0f, v < 10000.0f ? 1 : 0) + " kHz";
         case U::db:        return (v > 0.05f ? "+" : "") + juce::String (v, 1) + " dB";
+        case U::decibels:  return juce::String (v, v < 9.95f ? 1 : 0) + " dB";
         case U::semitones: return (v > 0.005f ? "+" : "") + juce::String (v, std::abs (v - std::round (v)) < 0.005f ? 0 : 2) + juce::String::fromUTF8 (" 반음");
         case U::cents:     return (v > 0.05f ? "+" : "") + juce::String (v, std::abs (v) < 10.0f ? 1 : 0) + juce::String::fromUTF8 (" 센트");
         case U::times:     return juce::String (v, 2) + juce::String::fromUTF8 (" 배");
@@ -128,6 +129,9 @@ public:
     bool acceptsMidi() const override { return instrument_; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
+    /** 들어오는 것도 나가는 것도 이만큼(초) 조용하면 다음 소리가 올 때까지 셈을 쉰다 (WrappedProcessor). 안에 든 것이 다시 나오기까지의
+        가장 긴 틈보다 길어야 한다. 0 = 쉬지 않는다: 악기는 들어오는 소리가 없어도 스스로 소리를 낸다 */
+    virtual double sleepsAfter() const { return instrument_ ? 0.0 : 1.0; }
     bool hasEditor() const override { return false; }
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }
     int getNumPrograms() override { return juce::jmax (1, (int) presets_.size()); }
