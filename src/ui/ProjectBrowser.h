@@ -651,6 +651,9 @@ private:
             });
         m.addItem (ui::u8 ("오디오 (WAV·FLAC·OGG·스템)…"), [this] { showExportPage(); });
         m.addItem (ui::u8 ("MIDI 파일 (모든 트랙)…"), [this] { transfer().exportMidi (nullptr, reply()); });
+        juce::PopupMenu song;
+        transfer().addScoreItems (song, {}, reply());
+        m.addSubMenu (ui::u8 ("노래 파일 (음과 가사)"), song);
         m.addSectionHeader (ui::u8 ("다른 DAW로"));
         m.addItem (ui::u8 ("DAWproject (Bitwig·Studio One·Cubase)…"), [this] { transfer().exportForDaw (false, reply()); });
         m.addItem (ui::u8 ("Reaper 프로젝트 (.rpp + 오디오)…"), [this] { transfer().exportForDaw (true, reply()); });

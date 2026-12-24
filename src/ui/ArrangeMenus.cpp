@@ -3,6 +3,7 @@
 #include "../engine/PerfLog.h"
 #include "ArrangeView.h"
 #include "../engine/VideoTrack.h"
+#include "../engine/VoiceScore.h"
 #include "Haptics.h"
 #include "AppSettings.h"
 #include "../plugins/BuiltIns.h"
@@ -415,6 +416,12 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
             });
         if (isMidi)
             m.addItem (u8 ("MIDI 파일로 내보내기…"), [this] { if (onExportClipMidi) onExportClipMidi(); });
+        if (isMidi && onScoreItems && voicescore::voiceOf (session_, *hit.track) != nullptr)
+        {
+            juce::PopupMenu song;
+            onScoreItems (song, hit.track->itemID);
+            m.addSubMenu (u8 ("이 트랙을 노래 파일로 (음과 가사)"), song);
+        }
     }
     else if (hit.track != nullptr)
     {

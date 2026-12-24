@@ -52,6 +52,36 @@ int noteNumber (const juce::String& name) // "C4" "F#3" → 미디 번호 (C4 = 
 }
 }
 
+bool writeShiftJis (const juce::String& text, juce::MemoryBlock& out)
+{
+    static const auto codes = []
+    {
+        std::unordered_map<juce::juce_wchar, juce::uint16> m;
+        for (int lead = 0x81; lead <= 0xfc; ++lead)
+            for (int trail = 0x40; trail <= 0xfc; ++trail)
+                if (const auto c = shiftJis ((juce::uint8) lead, (juce::uint8) trail); c != 0)
+                    m.emplace (c, (juce::uint16) (lead << 8 | trail)); // 같은 글자가 둘이면 앞의 것
+        return m;
+    }();
+    for (auto t = text.getCharPointer(); ! t.isEmpty();)
+    {
+        const auto c = t.getAndAdvance();
+        if (c < 0x80 || (c >= 0xff61 && c <= 0xff9f))
+        {
+            const auto b = (juce::uint8) (c < 0x80 ? c : c - 0xff61 + 0xa1);
+            out.append (&b, 1);
+        }
+        else if (const auto it = codes.find (c); it != codes.end())
+        {
+            const juce::uint8 two[] = { (juce::uint8) (it->second >> 8), (juce::uint8) it->second };
+            out.append (two, 2);
+        }
+        else
+            return false;
+    }
+    return true;
+}
+
 juce::String readText (const void* data, size_t size)
 {
     const auto* d = static_cast<const juce::uint8*> (data);

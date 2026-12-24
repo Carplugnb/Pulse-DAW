@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../engine/ScoreFiles.h"
+#include "../engine/ScoreWrite.h"
 #include "../engine/VideoTrack.h"
 #include "ExportCards.h"
 #include "SystemInfo.h"
@@ -139,6 +140,33 @@ public:
             auto* clip = clipId.isValid() ? dynamic_cast<te::MidiClip*> (te::findClipForID (session_.edit(), clipId)) : nullptr;
             return session_.exportMidi (out, clip);
         }, done, u8 ("MIDI 파일로 내보냈어요."));
+    }
+
+    /** 노래 파일: 노래하는 트랙들의 음과 가사를 다른 노래 프로그램이 여는 꼴로. only 를 주면 그 트랙만 */
+    void exportScore (const juce::String& extension, te::AudioTrack* only, Done done)
+    {
+        auto song = scorefile::scoreOf (session_, only);
+        if (song.tracks.empty())
+        {
+            done (false, only != nullptr ? u8 ("이 트랙에는 음이 없어요.") : u8 ("노래하는 트랙이 없어요. + → 노래하는 목소리로 만들어요."));
+            return;
+        }
+        auto one = false;
+        for (const auto& f : scorefile::writable())
+            one = one || (extension == f.extension && f.oneTrack);
+        const auto left = one ? (int) song.tracks.size() - 1 : 0;
+        const auto name = (only != nullptr || one ? session_.projectName() + " - " + song.tracks.front().name : session_.projectName()) + extension;
+        save (name, [song = std::move (song), extension, title = session_.projectName()] (juce::OutputStream& out) { return scorefile::write (song, extension, title, out); },
+              done, u8 ("노래 파일로 내보냈어요.") + (left > 0 ? u8 (" 이 형식은 트랙 하나만 담아서 첫 트랙만 넣었어요.") : juce::String()));
+    }
+    /** 어느 프로그램으로 보낼지 고르는 항목들 */
+    void addScoreItems (juce::PopupMenu& m, te::EditItemID only, Done done)
+    {
+        for (const auto& f : scorefile::writable())
+            m.addItem (u8 (f.programs) + " (" + f.extension + ")", [this, extension = juce::String (f.extension), only, done]
+            {
+                exportScore (extension, only.isValid() ? dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), only)) : nullptr, done);
+            });
     }
 
     /** 다른 DAW용 프로젝트 (DAWproject 또는 Reaper zip). */
