@@ -371,10 +371,14 @@ void LinkSync::timerCallback()
     i.updateLatency (nudge_);
     if (! i.waiting)
         i.quantum = session_.barMap().perBarAt (session_.positionBeats());
+    if (changed && onChange != nullptr)
+    {
+        onChange(); // 빠르기보다 먼저: "빠르기를 바꿨어요 · 되돌리기" 알림이 "연결됐어요" 에 덮이지 않게
+        if (impl_ == nullptr)
+            return; // 그 안에서 껐다
+    }
     i.matchTempo (onTempoFollowed);
     i.matchPlaying();
-    if (changed && onChange != nullptr)
-        onChange();
 }
 
 } // namespace pd
