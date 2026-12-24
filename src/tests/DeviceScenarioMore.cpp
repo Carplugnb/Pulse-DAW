@@ -163,9 +163,9 @@ void DeviceScenario::watchHealth (const juce::String& phase)
     juce::String audio;
     if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
         audio = ", xruns " + juce::String (dev->getXRunCount() - xruns0_);
-    log (phase + ": screen stalled up to " + juce::String (worstGapMs_, 0) + " ms, app peak " + juce::String (peakMemoryKb() / 1024) + " MB, "
+    log (phase + ": screen stalled up to " + juce::String (juce::roundToInt (worstGapMs_)) + " ms, app peak " + juce::String (peakMemoryKb() / 1024) + " MB, "
          + juce::String (count) + " Wine/Box64 processes " + juce::String (rss) + " MB [" + names.joinIntoString (" ") + "]" + audio
-         + ", CPU " + juce::String (session_.engine().getDeviceManager().getCpuUsage() * 100.0, 0) + "%");
+         + ", CPU " + juce::String (juce::roundToInt (session_.engine().getDeviceManager().getCpuUsage() * 100.0)) + "%");
 }
 
 void DeviceScenario::buildWine()
@@ -177,7 +177,7 @@ void DeviceScenario::buildWine()
         if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
         {
             xruns0_ = dev->getXRunCount();
-            log ("audio " + juce::String (dev->getCurrentSampleRate(), 0) + " Hz, buffer " + juce::String (dev->getCurrentBufferSizeSamples()));
+            log ("audio " + juce::String (juce::roundToInt (dev->getCurrentSampleRate())) + " Hz, buffer " + juce::String (dev->getCurrentBufferSizeSamples()));
         }
         log ("GPU " + bridge::gpuInfo().describe());
         wineEnvFile().replaceWithText (dxvkLogSettings);
@@ -320,8 +320,8 @@ void DeviceScenario::buildWine()
             if (line.trim().isNotEmpty())
                 log ("  " + line.substring (0, 300));
         const auto r = wineRuntime();
-        check (r && bridge::isPrefixReady (*r), "Windows is prepared once (wineboot, " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 0) + " s)");
-        check (worstGapMs_ < 700.0, "the screen keeps moving while Windows is prepared (worst stall " + juce::String (worstGapMs_, 0) + " ms)");
+        check (r && bridge::isPrefixReady (*r), "Windows is prepared once (wineboot, " + juce::String (juce::roundToInt ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0)) + " s)");
+        check (worstGapMs_ < 700.0, "the screen keeps moving while Windows is prepared (worst stall " + juce::String (juce::roundToInt (worstGapMs_)) + " ms)");
     });
 
     // 3. 시험 신스(PDTestSynth.vst3, Windows x64)를 플러그인 폴더에 넣고 브라우저처럼 검사
@@ -355,7 +355,7 @@ void DeviceScenario::buildWine()
         log ("scan took " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s: " + main_.browser().lastScanMessage() + " [" + names.joinIntoString (", ") + "]");
         check (names.contains ("PDTestSynth"), "the Windows synth is found through Wine + Box64");
         keepWineLogs (out_);
-        check (worstGapMs_ < 700.0, "the screen keeps moving while scanning (worst stall " + juce::String (worstGapMs_, 0) + " ms)");
+        check (worstGapMs_ < 700.0, "the screen keeps moving while scanning (worst stall " + juce::String (juce::roundToInt (worstGapMs_)) + " ms)");
         snap ("w2-scanned");
     });
 
@@ -375,7 +375,7 @@ void DeviceScenario::buildWine()
         auto* t = session_.addPluginTrack (*synth);
         const auto took = juce::Time::getMillisecondCounterHiRes() - t0_;
         check (t != nullptr, "the Windows synth goes on a new track (" + session_.lastPluginError() + ")");
-        check (took < 700.0, "adding it does not freeze the screen (" + juce::String (took, 0) + " ms)");
+        check (took < 700.0, "adding it does not freeze the screen (" + juce::String (juce::roundToInt (took)) + " ms)");
         if (t != nullptr)
             joinTrack_ = t->itemID;
     });
@@ -394,7 +394,7 @@ void DeviceScenario::buildWine()
         log ("plug-in start took " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s"
              + (ext != nullptr && ext->getLoadError().isNotEmpty() ? ", error: " + ext->getLoadError() : juce::String()));
         check (inst != nullptr && inst->isAlive(), "the Windows synth runs in Wine + Box64");
-        check (worstGapMs_ < 700.0, "the screen keeps moving while it starts (worst stall " + juce::String (worstGapMs_, 0) + " ms)");
+        check (worstGapMs_ < 700.0, "the screen keeps moving while it starts (worst stall " + juce::String (juce::roundToInt (worstGapMs_)) + " ms)");
         if (t == nullptr || inst == nullptr)
             return;
         // 4마디 음표를 넣고 그 트랙만 들어 본다
@@ -800,7 +800,7 @@ void DeviceScenario::pluginSteps()
             const auto expected = [scale] (float f, int seen, int content) { return juce::jlimit (0.0f, (float) content - 1.0f, (float) content * 0.5f + (f - 0.5f) * (float) seen / scale); };
             const auto x = expected (at.x, r[2], r[4]), y = expected (at.y, r[3], r[5]);
             log ("  tap at " + juce::String (at.x, 2) + ", " + juce::String (at.y, 2) + " of " + juce::String (r[2]) + "x" + juce::String (r[3]) + " -> "
-                 + juce::String (r[0]) + ", " + juce::String (r[1]) + " in " + juce::String (r[4]) + "x" + juce::String (r[5]) + ", expected " + juce::String (x, 0) + ", " + juce::String (y, 0));
+                 + juce::String (r[0]) + ", " + juce::String (r[1]) + " in " + juce::String (r[4]) + "x" + juce::String (r[5]) + ", expected " + juce::String (juce::roundToInt (x)) + ", " + juce::String (juce::roundToInt (y)));
             return std::abs ((float) r[0] - x) <= 2.5f && std::abs ((float) r[1] - y) <= 2.5f;
         };
         check (lands ({ 0.5f, 0.5f }) && lands ({ 0.62f, 0.4f }), "a tap on the enlarged screen lands on what is drawn there");

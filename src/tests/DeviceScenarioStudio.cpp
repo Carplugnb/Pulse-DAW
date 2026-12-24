@@ -50,8 +50,8 @@ void DeviceScenario::buildStudio()
             auto* dev = session_.deviceManager().getCurrentAudioDevice();
             const auto xruns = dev != nullptr ? dev->getXRunCount() - xruns0_ : 0;
             const auto load = audioboost::takeLoad();
-            log ("BENCH " + what + ": load " + juce::String (load.average * 100.0, 0) + "% (worst block " + juce::String (load.worst * 100.0, 0) + "%), " + juce::String (xruns) + " dropouts in 4 s, peak "
-                 + juce::String (peak_, 1) + " dB, buffer " + juce::String (session_.audioStream().buffer) + ", worst screen stall " + juce::String (worstGapMs_, 0) + " ms");
+            log ("BENCH " + what + ": load " + juce::String (juce::roundToInt (load.average * 100.0)) + "% (worst block " + juce::String (juce::roundToInt (load.worst * 100.0)) + "%), " + juce::String (xruns) + " dropouts in 4 s, peak "
+                 + juce::String (peak_, 1) + " dB, buffer " + juce::String (session_.audioStream().buffer) + ", worst screen stall " + juce::String (juce::roundToInt (worstGapMs_)) + " ms");
             check (peak_ > -40.0f && peak_ < 0.5f, what + " is heard (peak " + juce::String (peak_, 1) + " dB)");
             if (mustBeClean)
                 check (xruns <= 2, what + " plays without dropouts (" + juce::String (xruns) + ")");
@@ -82,7 +82,7 @@ void DeviceScenario::buildStudio()
         session_.voiceFeeder().flush();
         auto* singer = voicescore::voiceOf (session_, *t);
         check (singer != nullptr && singer->waitUntilReady (10000) && singer->missing() == 0, "the words are ready to sing");
-        log ("BENCH sixteen notes ready to sing in " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0_, 0) + " ms");
+        log ("BENCH sixteen notes ready to sing in " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0_)) + " ms");
     });
     then (800, [this] { snap ("s1-lyrics"); });
     measure ("one singer", true);
@@ -116,7 +116,7 @@ void DeviceScenario::buildStudio()
         t0_ = juce::Time::getMillisecondCounterHiRes();
         const auto file = out_.getChildFile ("song.wav");
         const auto ok = session_.exportWav (file, true);
-        log ("BENCH eight seconds of four singers exported in " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0_, 0) + " ms");
+        log ("BENCH eight seconds of four singers exported in " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0_)) + " ms");
         check (ok && file.getSize() > 100000, "the song is exported");
         file.deleteFile();
     });
@@ -163,7 +163,7 @@ void DeviceScenario::buildStudio()
                 t0_ = juce::Time::getMillisecondCounterHiRes();
                 main_.showPanel (MainComponent::Panel::plugins);
                 main_.pluginsArea().openEditor (t->itemID, inst->itemID, true);
-                log ("BENCH Pulse Wave's screen opened in " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0_, 0) + " ms");
+                log ("BENCH Pulse Wave's screen opened in " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0_)) + " ms");
             }
     });
     then (900, [this] { snap ("s3-wave-screen"); });
@@ -224,7 +224,7 @@ void DeviceScenario::buildStudio()
             const auto made = juce::Time::getMillisecondCounterHiRes() - at;
             juce::String levels;
             const auto stopped = chord.play (levels);
-            return std::pair { stopped, juce::String (made, 0) + " ms to write it; " + levels };
+            return std::pair { stopped, juce::String (juce::roundToInt (made)) + " ms to write it; " + levels };
         });
     });
     waitUntil ("the orchestra's first chord is played", 90000, [this] { return chord_.wait_for (std::chrono::seconds (0)) == std::future_status::ready; });

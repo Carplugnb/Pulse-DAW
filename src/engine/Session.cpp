@@ -201,7 +201,7 @@ void Session::ensureOutputOnlyDevice()
               << (d->isPlaying() ? " playing" : " NOT PLAYING") << " xruns " << d->getXRunCount();
         else
             t << "NO DEVICE";
-        t << " | tracks " << tracks().size() << " | cpu " << juce::String (engine_.getDeviceManager().getCpuUsage() * 100.0f, 0) << "%"
+        t << " | tracks " << tracks().size() << " | cpu " << juce::String (juce::roundToInt (engine_.getDeviceManager().getCpuUsage() * 100.0f)) << "%"
           << " | mic " << (juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio) ? "granted" : "not granted");
         if (lastRecordError().isNotEmpty())
             t << " | record error: " << lastRecordError();

@@ -188,7 +188,7 @@ void Installer::download (const juce::String& packId)
                 if (done - lastReport > (1 << 20))
                 {
                     lastReport = done;
-                    const auto mb = juce::String ((double) done / (1024.0 * 1024.0), 0) + " MB";
+                    const auto mb = juce::String (juce::roundToInt ((double) done / (1024.0 * 1024.0))) + " MB";
                     set ({ true, packId, u8 ("받는 중 ") + (total > 0 ? juce::String (juce::roundToInt (100.0 * (double) done / (double) total)) + "% · " : juce::String()) + mb,
                            total > 0 ? (float) ((double) done / (double) total) : -1.0f, false });
                 }

@@ -119,16 +119,16 @@ void DeviceScenario::buildBench()
 {
     then (300, [this]
     {
-        log ("BENCH home screen " + juce::String (stalltrace::sinceProcessStart() - 300.0, 0) + " ms after the process started");
+        log ("BENCH home screen " + juce::String (juce::roundToInt (stalltrace::sinceProcessStart() - 300.0)) + " ms after the process started");
         log ("device " + juce::SystemStats::getDeviceManufacturer() + " " + juce::SystemStats::getDeviceDescription() + ", cores " + juce::String (juce::SystemStats::getNumCpus())
              + ", RAM " + juce::String (juce::SystemStats::getMemorySizeInMegabytes()) + " MB");
         if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
-            log ("BENCH audio buffer " + juce::String (dev->getCurrentBufferSizeSamples()) + " of " + juce::String (dev->getCurrentSampleRate(), 0) + " Hz, output latency "
+            log ("BENCH audio buffer " + juce::String (dev->getCurrentBufferSizeSamples()) + " of " + juce::String (juce::roundToInt (dev->getCurrentSampleRate())) + " Hz, output latency "
                  + juce::String (dev->getOutputLatencyInSamples() * 1000.0 / dev->getCurrentSampleRate(), 1) + " ms, buffers offered "
                  + [dev] { juce::StringArray s; for (auto b : dev->getAvailableBufferSizes()) s.add (juce::String (b)); return s.joinIntoString (" "); }());
         const auto t = juce::Time::getMillisecondCounterHiRes();
         session_.newProject (Session::ProjectTemplate::empty);
-        log ("BENCH new project " + juce::String (juce::Time::getMillisecondCounterHiRes() - t, 0) + " ms");
+        log ("BENCH new project " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t)) + " ms");
         session_.setBpm (120.0);
         session_.setLoopRange (0.0, 16.0);
         session_.setLoopEnabled (true);
@@ -148,7 +148,7 @@ void DeviceScenario::buildBench()
         then (3000, [this, boost]
         {
             const auto ms = juce::Time::getMillisecondCounterHiRes() - t0_;
-            log ("BENCH idle, " + juce::String (boost ? "new" : "old") + ": " + juce::String ((cpuTimeMs() - benchCpu0_) * 100.0 / ms, 0) + "% of one core");
+            log ("BENCH idle, " + juce::String (boost ? "new" : "old") + ": " + juce::String (juce::roundToInt ((cpuTimeMs() - benchCpu0_) * 100.0 / ms)) + "% of one core");
             log ("BENCH idle threads (% of one core): " + busiestThreads (benchThreads0_, ms));
             if (boost)
                 log ("BENCH audio threads: " + audioboost::describe());
@@ -190,7 +190,7 @@ void DeviceScenario::buildBench()
                         session_.addEffect (*track, "reverb");
                 }
             });
-            log ("BENCH " + juce::String (session_.tracks().size() - had) + " tracks added in " + juce::String (juce::Time::getMillisecondCounterHiRes() - t, 0) + " ms");
+            log ("BENCH " + juce::String (session_.tracks().size() - had) + " tracks added in " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t)) + " ms");
         });
         waitUntil ("sounds ready", 60000, [this]
         {
@@ -245,9 +245,9 @@ void DeviceScenario::buildBench()
                 const auto xruns = dev != nullptr ? dev->getXRunCount() - xruns0_ : 0;
                 const auto late = lateSounds() - benchLate_;
                 const auto load = audioboost::takeLoad();
-                log ("BENCH " + juce::String (wanted) + " tracks " + modes[mode].name + ": " + juce::String (xruns) + " dropouts in 4 s, load " + juce::String (load.average * 100.0, 0)
-                     + "% (worst block " + juce::String (load.worst * 100.0, 0) + "%, " + juce::String (load.late) + " of " + juce::String (load.blocks) + " late), buffer "
-                     + juce::String (session_.audioStream().buffer) + ", late samples " + juce::String (late) + ", worst screen stall " + juce::String (worstGapMs_, 0) + " ms, memory "
+                log ("BENCH " + juce::String (wanted) + " tracks " + modes[mode].name + ": " + juce::String (xruns) + " dropouts in 4 s, load " + juce::String (juce::roundToInt (load.average * 100.0))
+                     + "% (worst block " + juce::String (juce::roundToInt (load.worst * 100.0)) + "%, " + juce::String (load.late) + " of " + juce::String (load.blocks) + " late), buffer "
+                     + juce::String (session_.audioStream().buffer) + ", late samples " + juce::String (late) + ", worst screen stall " + juce::String (juce::roundToInt (worstGapMs_)) + " ms, memory "
                      + juce::String (peakMemoryKb() / 1024) + " MB, decoded sounds " + juce::String (soundMemoryMb()) + " MB");
                 log ("BENCH shares, " + juce::String (wanted) + " " + modes[mode].name + ": " + audioboost::watched() + " | clocks " + clocks.describe());
                 audioboost::watch (false);
@@ -272,7 +272,7 @@ void DeviceScenario::buildBench()
             then (3000, [this]
             {
                 const auto ms = juce::Time::getMillisecondCounterHiRes() - t0_;
-                log ("BENCH idle with " + juce::String (session_.tracks().size()) + " tracks open: " + juce::String ((cpuTimeMs() - benchCpu0_) * 100.0 / ms, 0) + "% of one core ("
+                log ("BENCH idle with " + juce::String (session_.tracks().size()) + " tracks open: " + juce::String (juce::roundToInt ((cpuTimeMs() - benchCpu0_) * 100.0 / ms)) + "% of one core ("
                      + busiestThreads (benchThreads0_, ms) + ")");
             });
         }
@@ -299,7 +299,7 @@ void DeviceScenario::buildBench()
         const auto count = session_.tracks().size();
         t = juce::Time::getMillisecondCounterHiRes();
         const auto ok = session_.open (file);
-        log ("BENCH " + juce::String (count) + " tracks saved in " + juce::String (saved, 0) + " ms, opened in " + juce::String (juce::Time::getMillisecondCounterHiRes() - t, 0) + " ms");
+        log ("BENCH " + juce::String (count) + " tracks saved in " + juce::String (juce::roundToInt (saved)) + " ms, opened in " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t)) + " ms");
         check (ok && session_.tracks().size() == count, "the big project opens again");
         t0_ = juce::Time::getMillisecondCounterHiRes();
     });
@@ -312,18 +312,18 @@ void DeviceScenario::buildBench()
     });
     then (10, [this]
     {
-        log ("BENCH all its sounds ready " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0_, 0) + " ms after opening");
+        log ("BENCH all its sounds ready " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0_)) + " ms after opening");
         // 재생을 누른 뒤 첫 소리까지
         session_.seek (0.0);
         t0_ = juce::Time::getMillisecondCounterHiRes();
         session_.togglePlay();
-        log ("BENCH play button returned in " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0_, 0) + " ms");
+        log ("BENCH play button returned in " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0_)) + " ms");
         session_.takePeakDb (nullptr);
     });
     waitUntil ("first sound", 5000, [this] { return session_.takePeakDb (nullptr) > -60.0f; }, 3);
     then (10, [this]
     {
-        log ("BENCH first sound " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0_, 0) + " ms after pressing play");
+        log ("BENCH first sound " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0_)) + " ms after pressing play");
         session_.togglePlay();
     });
 
@@ -409,7 +409,7 @@ void DeviceScenario::buildBench()
             if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
                 log ("BENCH buffer " + juce::String (dev->getCurrentBufferSizeSamples()) + ": output latency "
                      + juce::String (dev->getOutputLatencyInSamples() * 1000.0 / dev->getCurrentSampleRate(), 1) + " ms, " + juce::String (dev->getXRunCount() - xruns0_)
-                     + " dropouts playing the piano for 3 s, load " + juce::String (audioboost::takeLoad().average * 100.0, 0) + "%");
+                     + " dropouts playing the piano for 3 s, load " + juce::String (juce::roundToInt (audioboost::takeLoad().average * 100.0)) + "%");
         });
     }
     then (200, [this]

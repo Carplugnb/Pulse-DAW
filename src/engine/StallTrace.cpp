@@ -143,22 +143,24 @@ private:
             }
             if (! lines.isEmpty())
             {
-                write ("STALL " + juce::String (offset_ + from, 0) + " " + juce::String (beat - from, 0) + "ms\n" + lines.joinIntoString ("\n"));
+                write ("STALL " + whole (offset_ + from) + " " + whole (beat - from) + "ms\n" + lines.joinIntoString ("\n"));
                 lines.clearQuick();
                 shots = 0;
             }
         }
     }
 
+    static juce::String whole (double ms) { return juce::String (juce::roundToInt (ms)); }
+
     /** 화면 스레드의 지금 자리 한 줄: "시각 라이브러리+자리 라이브러리+자리 …" */
     juce::String sample (double at)
     {
         shot.done = false;
         if (pthread_kill (main_, SIGPROF) != 0)
-            return "S " + juce::String (at, 0);
+            return "S " + whole (at);
         for (int i = 0; i < 40 && ! shot.done; ++i)
             juce::Thread::sleep (1);
-        juce::String line ("S " + juce::String (at, 0));
+        auto line = "S " + whole (at);
         if (! shot.done)
             return line + " (no answer)";
         for (int i = 0; i < shot.count; ++i)

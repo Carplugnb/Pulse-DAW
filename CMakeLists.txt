@@ -125,6 +125,7 @@ target_sources(PocketDAW PRIVATE
     src/tests/LinkPeer.cpp
     src/tests/StandInsTest.cpp
     src/tests/OrchestraTest.cpp
+    src/tests/ExportTest.cpp
     src/engine/Export.cpp
     src/engine/PhoneMedia.cpp
     src/engine/DrumKits.cpp

@@ -380,8 +380,8 @@ void DeviceScenario::buildSong()
         check (peak_ > -30.0f, "the whole song is heard (peak " + juce::String (peak_, 1) + " dB)");
         if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
             check (dev->getXRunCount() - xruns0_ <= 3, "no dropouts playing 4 instruments with effects (" + juce::String (dev->getXRunCount() - xruns0_) + " xruns, CPU "
-                                                         + juce::String (session_.engine().getDeviceManager().getCpuUsage() * 100.0, 0) + "%)");
-        check (worstGapMs_ < 400.0, "the screen keeps moving while the song plays (worst stall " + juce::String (worstGapMs_, 0) + " ms)");
+                                                         + juce::String (juce::roundToInt (session_.engine().getDeviceManager().getCpuUsage() * 100.0)) + "%)");
+        check (worstGapMs_ < 400.0, "the screen keeps moving while the song plays (worst stall " + juce::String (juce::roundToInt (worstGapMs_)) + " ms)");
         if (session_.isPlaying())
             session_.togglePlay();
         snap ("s5-played");

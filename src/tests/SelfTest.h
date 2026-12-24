@@ -17,6 +17,7 @@
 #include "OwnSoundsTest.h"
 #include "StandInsTest.h"
 #include "OrchestraTest.h"
+#include "ExportTest.h"
 #include "VoiceTest.h"
 #include "ScoreTest.h"
 #include "../Edition.h"
@@ -2699,6 +2700,12 @@ inline int runSelfTest()
         selfTestOrchestraChord (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST(orchestra)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "export")
+    {
+        selfTestColdExport (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(export)");
     }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "standins")
     {
@@ -7162,6 +7169,7 @@ inline int runSelfTest()
     selfTestStandIns (check);
     selfTestOrchestraRepeat (check);
     selfTestOrchestraChord (check);
+    selfTestColdExport (check);
     test::selfTestFiles (check);
     test::selfTestDawProject (check);
     test::selfTestSynthVoices (check);

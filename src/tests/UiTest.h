@@ -27,6 +27,7 @@
 #include "../ui/SystemInfo.h"
 #include "../engine/Articulations.h"
 #include "../plugins/orchestra/OrchestraProcessor.h"
+#include <regex>
 
 namespace pd
 {
@@ -95,9 +96,28 @@ inline int runUiTest (const juce::File& outDir)
                 }
         return false;
     };
+    // 화면에 뜬 숫자가 42.6667 처럼 늘어지지 않는지: 찍는 화면마다 글자를 훑어 끝에서 본다
+    juce::StringArray longNumbers;
+    const auto noteLongNumber = [&longNumbers] (const juce::String& where, const juce::String& text)
+    {
+        static const std::regex tail ("[0-9]\\.[0-9]{3,}|[0-9]e[+-][0-9]");
+        if (std::regex_search (text.toStdString(), tail))
+            longNumbers.addIfNotAlreadyThere (where + ": " + text.substring (0, 60));
+    };
+    const std::function<void (const juce::String&, juce::Component&)> scanNumbers = [&] (const juce::String& where, juce::Component& c)
+    {
+        if (auto* l = dynamic_cast<juce::Label*> (&c))
+            noteLongNumber (where, l->getText());
+        else if (auto* b = dynamic_cast<juce::Button*> (&c))
+            noteLongNumber (where, b->getButtonText());
+        for (auto* child : c.getChildren())
+            if (child->isVisible())
+                scanNumbers (where, *child);
+    };
     const auto snapshot = [&] (const juce::String& name)
     {
         pump (80);
+        scanNumbers (name, *main);
         const auto image = main->createComponentSnapshot (main->getLocalBounds(), true, 1.0f);
         const auto file = outDir.getChildFile (name + ".png");
         file.deleteFile();
@@ -5307,12 +5327,16 @@ inline int runUiTest (const juce::File& outDir)
         juce::StringArray dead;
         for (auto& seen : seenMenus)
             for (auto& e : entriesOf (seen.menu))
+            {
                 if (! e.custom && ((e.enabled && e.action == nullptr && ! e.hasSub) || e.text.trim().isEmpty()))
                     dead.addIfNotAlreadyThere (e.text.isEmpty() ? juce::String ("(no text)") : e.text);
+                noteLongNumber ("menu", e.text);
+            }
         check (dead.isEmpty(), "every item in the " + juce::String ((int) seenMenus.size()) + " menus shown does something ("
                                    + dead.joinIntoString (" | ") + ")");
         ui::MenuSpy::onShow = nullptr;
     }
+    check (longNumbers.isEmpty(), "no number on the screens trails off into decimals (" + longNumbers.joinIntoString (" | ") + ")");
 
     main.reset();
     folder.deleteRecursively();

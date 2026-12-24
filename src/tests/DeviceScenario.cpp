@@ -738,12 +738,12 @@ void DeviceScenario::build()
         log ("device " + juce::SystemStats::getDeviceManufacturer() + " " + juce::SystemStats::getDeviceDescription() + ", " + juce::SystemStats::getOperatingSystemName()
              + ", cores " + juce::String (juce::SystemStats::getNumCpus()) + ", RAM " + juce::String (juce::SystemStats::getMemorySizeInMegabytes()) + " MB");
         if (d != nullptr)
-            log ("screen " + d->logicalBounds.toString() + " logical, scale " + juce::String (d->scale, 2) + ", dpi " + juce::String (d->dpi, 0) + ", window "
-                 + top().getBounds().toString() + " = " + juce::String (top().getWidth() * mmPerPixel(), 0) + "x"
-                 + juce::String (top().getHeight() * mmPerPixel(), 0) + " mm");
+            log ("screen " + d->logicalBounds.toString() + " logical, scale " + juce::String (d->scale, 2) + ", dpi " + juce::String (juce::roundToInt (d->dpi)) + ", window "
+                 + top().getBounds().toString() + " = " + juce::String (juce::roundToInt (top().getWidth() * mmPerPixel())) + "x"
+                 + juce::String (juce::roundToInt (top().getHeight() * mmPerPixel())) + " mm");
         if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
         {
-            log ("audio " + dev->getTypeName() + " / " + dev->getName() + ", " + juce::String (dev->getCurrentSampleRate(), 0) + " Hz, buffer "
+            log ("audio " + dev->getTypeName() + " / " + dev->getName() + ", " + juce::String (juce::roundToInt (dev->getCurrentSampleRate())) + " Hz, buffer "
                  + juce::String (dev->getCurrentBufferSizeSamples()) + ", output latency " + juce::String (session_.outputLatencyMs(), 1) + " ms");
             xruns0_ = dev->getXRunCount();
         }
