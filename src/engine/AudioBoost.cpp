@@ -350,6 +350,11 @@ void setApart ([[maybe_unused]] bool on)
    #endif
 }
 
+void setAwake (bool on)
+{
+    tracktion::graph::pulseCores.awakeFor = on ? 1'000'000 : 0;
+}
+
 void watch (bool on)
 {
     auto& w = tracktion::graph::pulseWatch;
@@ -365,14 +370,14 @@ juce::String watched()
     const auto ms = [n] (juce::int64 ns) { return juce::String ((double) ns * 1.0e-6 / n, 2); };
     juce::String t;
     t << "block " << ms (w.length.load()) << " ms, called " << juce::String ((double) w.fastCalled.load() / n, 1) << " big + " << juce::String ((double) w.slowCalled.load() / n, 1)
-      << " small, all later in " << juce::roundToInt (100.0 * (double) w.calledLater.load() / n) << "%, last " << ms (w.tail.load()) << " ms nothing free";
+      << " small, all later in " << juce::roundToInt (100.0 * (double) w.calledLater.load() / n) << "%, " << ms (w.tail.load()) << " ms after the last track was taken";
     for (size_t i = 0; i < w.threads.size(); ++i)
     {
         const auto& one = w.threads[i];
         if (one.blocks.load() == 0)
             continue;
         t << " | " << (i == 0 ? juce::String ("callback") : ((int) i <= tracktion::graph::pulseCores.fastWorkers ? "big " : "small ") + juce::String (i)) << ": "
-          << ms (one.busy.load()) << " ms, " << juce::String ((double) one.pieces.load() / n, 1) << " pieces, in " << juce::roundToInt (100.0 * one.blocks.load() / n) << "% of blocks, +"
+          << ms (one.busy.load()) << " ms (" << ms (one.onCore.load()) << " with a core), " << juce::String ((double) one.pieces.load() / n, 1) << " pieces, in " << juce::roundToInt (100.0 * one.blocks.load() / n) << "% of blocks, +"
           << juce::String ((double) one.late.load() * 1.0e-6 / one.blocks.load(), 2) << " ms, cpu";
         for (size_t c = 0; c < one.cpu.size(); ++c)
             if (const auto k = one.cpu[c].load(); k * 50 > one.blocks.load())

@@ -61,9 +61,55 @@ juce::String busiestThreads (const std::map<std::string, double>& before, double
     return s.joinIntoString (", ");
 }
 
-/** 트랙 수마다 네 가지를 잰다: 예전 방식 · 코어를 알고 나누는 것(지금 방식) · 거기에 큰 일꾼이 콜백을 비켜 앉는 것 · 지금 방식에 버퍼까지 저절로 */
-struct BenchMode { const char* name; bool boost, apart, autoBuffer; };
-const BenchMode modes[] = { { "old", false, false, false }, { "new", true, false, false }, { "apart", true, true, false }, { "auto", true, false, true } };
+/** 재는 동안 코어들의 클럭 (가장 높은 클럭의 %). 클럭이 같은 이웃끼리 묶는다: "0-5 81%, 6-7 100%". 읽을 수 없는 기기에서는 비어 있다 */
+struct Clocks
+{
+    void clear() { sums.assign (sums.size(), 0.0); times = 0; }
+    void sample()
+    {
+       #if JUCE_LINUX || JUCE_ANDROID
+        if (tops.empty())
+            for (int i = 0; i < juce::SystemStats::getNumCpus(); ++i)
+                tops.push_back (read (i, "cpuinfo_max_freq"));
+        sums.resize (tops.size());
+        for (int i = 0; i < (int) tops.size(); ++i)
+            sums[(size_t) i] += read (i, "scaling_cur_freq");
+        ++times;
+       #endif
+    }
+    juce::String describe() const
+    {
+        juce::StringArray s;
+        for (size_t i = 0, j = 0; i < tops.size() && times > 0; i = j)
+        {
+            auto sum = 0.0;
+            for (j = i; j < tops.size() && juce::exactlyEqual (tops[j], tops[i]); ++j)
+                sum += sums[j];
+            if (tops[i] > 0.0 && sum > 0.0)
+                s.add (juce::String (i) + (j - i > 1 ? "-" + juce::String (j - 1) : juce::String()) + " " + juce::String (juce::roundToInt (sum * 100.0 / (tops[i] * times * (double) (j - i)))) + "%");
+        }
+        return s.isEmpty() ? juce::String ("not readable") : s.joinIntoString (", ");
+    }
+
+private:
+    static double read (int core, const char* name)
+    {
+        double v = 0.0;
+       #if JUCE_LINUX || JUCE_ANDROID
+        std::ifstream ("/sys/devices/system/cpu/cpu" + std::to_string (core) + "/cpufreq/" + name) >> v;
+       #endif
+        return v;
+    }
+    std::vector<double> tops, sums;
+    int times = 0;
+};
+Clocks clocks;
+
+/** 트랙 수마다 여섯 가지를 잰다: 예전 방식 · 코어를 알고 나누는 것(지금 방식) · 거기에 큰 일꾼이 콜백을 비켜 앉는 것 · 깨어 기다리는 것 · 둘 다 ·
+    지금 방식에 버퍼까지 저절로 */
+struct BenchMode { const char* name; bool boost, apart, awake, autoBuffer; };
+const BenchMode modes[] = { { "old", false, false, false, false }, { "new", true, false, false, false }, { "apart", true, true, false, false },
+                            { "awake", true, false, true, false }, { "both", true, true, true, false }, { "auto", true, false, false, true } };
 
 /** 흔히 함께 쓰는 악기들 (녹음 여덟 · 합성 넷) */
 const char* const band[] = { "grand", "finger", "strings", "clean", "supersaw", "tine", "brass", "warmpad", "marimba", "acid", "flute", "organ-jazz" };
@@ -161,6 +207,7 @@ void DeviceScenario::buildBench()
                     return;
                 audioboost::setEnabled (modes[mode].boost);
                 audioboost::setApart (modes[mode].apart);
+                audioboost::setAwake (modes[mode].awake);
                 session_.setAutoBuffer (modes[mode].autoBuffer);
                 session_.seek (0.0);
                 if (! session_.isPlaying())
@@ -177,6 +224,7 @@ void DeviceScenario::buildBench()
                     xruns0_ = dev->getXRunCount();
                 audioboost::takeLoad();
                 audioboost::watch (true);
+                clocks.clear();
                 benchThreads0_ = threadTimes();
                 t0_ = juce::Time::getMillisecondCounterHiRes();
             });
@@ -186,6 +234,7 @@ void DeviceScenario::buildBench()
                     if (benchStopped_[mode])
                         return;
                     watchHealth ("bench");
+                    clocks.sample();
                     main_.arrange().setScrollBeatsForTest (std::fmod (juce::Time::getMillisecondCounterHiRes() / 400.0, 12.0)); // 화면도 함께 움직인다
                 });
             then (10, [this, wanted, mode]
@@ -200,7 +249,7 @@ void DeviceScenario::buildBench()
                      + "% (worst block " + juce::String (load.worst * 100.0, 0) + "%, " + juce::String (load.late) + " of " + juce::String (load.blocks) + " late), buffer "
                      + juce::String (session_.audioStream().buffer) + ", late samples " + juce::String (late) + ", worst screen stall " + juce::String (worstGapMs_, 0) + " ms, memory "
                      + juce::String (peakMemoryKb() / 1024) + " MB, decoded sounds " + juce::String (soundMemoryMb()) + " MB");
-                log ("BENCH shares, " + juce::String (wanted) + " " + modes[mode].name + ": " + audioboost::watched());
+                log ("BENCH shares, " + juce::String (wanted) + " " + modes[mode].name + ": " + audioboost::watched() + " | clocks " + clocks.describe());
                 audioboost::watch (false);
                 if (modes[mode].autoBuffer)
                     log ("BENCH threads (% of one core): " + busiestThreads (benchThreads0_, juce::Time::getMillisecondCounterHiRes() - t0_));
@@ -233,12 +282,14 @@ void DeviceScenario::buildBench()
     {
         audioboost::setEnabled (true);
         audioboost::setApart (false);
+        audioboost::setAwake (false);
         session_.setAutoBuffer (true);
         juce::StringArray reached;
+        static_assert (std::size (modes) == std::size (decltype (benchBest_) {}) && std::size (modes) == std::size (decltype (benchStopped_) {}));
         for (size_t i = 0; i < std::size (modes); ++i)
             reached.add (juce::String (modes[i].name) + " " + juce::String (benchBest_[i]));
         log ("BENCH most tracks without a dropout: " + reached.joinIntoString (", "));
-        const auto best = juce::jmax (benchBest_[1], benchBest_[2]);
+        const auto best = juce::jmax (benchBest_[1], benchBest_[2], benchBest_[3], benchBest_[4]);
         check (best >= 16, "at least 16 instrument tracks play without a dropout (" + juce::String (best) + ")");
         // 큰 프로젝트 저장 · 다시 열기
         auto t = juce::Time::getMillisecondCounterHiRes();

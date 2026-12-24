@@ -56,7 +56,10 @@ void expectLoad();
 /** 누가 언제 얼마나 일했는지 센다 (기기를 재는 시나리오 4). watched(): 센 것을 한 줄로 */
 void watch (bool);
 juce::String watched();
-/** 큰 일꾼이 콜백의 코어를 비켜 앉는지 (아직 견주어 보는 중: 처음에는 꺼져 있다) */
+/** 기기에서 견주어 보는 두 가지 (처음에는 꺼져 있다. 시나리오 4 의 apart · awake · both):
+    - apart: 큰 일꾼이 콜백의 코어를 비켜 앉는다
+    - awake: 할 일이 많을 때 큰 일꾼은 다음 블록까지 1ms 까지 깨어 기다린다. 잠든 코어는 깨어나 제 클럭이 되는 데 시간이 걸린다 */
 void setApart (bool);
+void setAwake (bool);
 
 } // namespace pd::audioboost
