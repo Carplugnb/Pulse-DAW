@@ -187,7 +187,7 @@ jobs:
             sleep $((i * 45))
           done
           [ "$EDITION" = play ] && task=bundleRelease_Release || task=assembleRelease_Release
-          ./gradlew --no-daemon "$task"
+          ./gradlew --no-daemon --stacktrace "$task"
 
       # 구글 플레이판: 실제로 컴파일된 파일이 모두 닫힌 판에 넣어도 되는 부품인지, 꾸러미가 플레이의 규칙에 맞는지
       - name: 구글 플레이판 확인
