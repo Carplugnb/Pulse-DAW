@@ -2901,6 +2901,7 @@ inline int runSelfTest()
     {
         selfTestSavedSong (check);
         selfTestFrozenPlayback (check);
+        selfTestHearWhatYouExport (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST(roundtrip)");
     }
@@ -7299,6 +7300,7 @@ inline int runSelfTest()
     selfTestParamLifetime (check);
     selfTestSavedSong (check);
     selfTestFrozenPlayback (check);
+    selfTestHearWhatYouExport (check);
     selfTestUndoExact (check);
     test::selfTestFiles (check);
     test::selfTestDawProject (check);

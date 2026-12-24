@@ -532,6 +532,93 @@ void selfTestSavedSong (test::Checker& check)
         folder.deleteRecursively();
 }
 
+#if JUCE_MODAL_LOOPS_PERMITTED
+namespace
+{
+    constexpr double cellSeconds = 0.2; // 소리의 크기를 이만큼씩 잰다
+    using Curve = std::vector<float>;   // 칸마다의 크기, dB
+
+    /** 처음부터 틀어서 듣는다 (소리 장치를 흉내 내어) */
+    Curve listen (Session& session, double seconds)
+    {
+        constexpr double rate = 44100.0;
+        te::test_utilities::EnginePlayer player (session.engine(), { .sampleRate = rate, .blockSize = 512, .inputChannels = 0, .outputChannels = 2, .inputNames = {}, .outputNames = {} });
+        const auto run = [&] (double length)
+        {
+            for (double done = 0.0; done < length - 1.0e-9; done += 0.05)
+            {
+                player.process ((int) std::round (rate * 0.05));
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (2);
+            }
+        };
+        run (1.0);
+        session.seek (0.0);
+        session.togglePlay();
+        run (seconds);
+        session.togglePlay();
+        const auto out = player.getOutput();
+        Curve curve;
+        for (int cell = 0; cell < (int) (seconds / cellSeconds); ++cell)
+        {
+            double sum = 0.0;
+            const auto from = (choc::buffer::FrameCount) (rate * (1.0 + cell * cellSeconds)), length = (choc::buffer::FrameCount) (rate * cellSeconds);
+            for (choc::buffer::FrameCount i = from; i < from + length && i < out.getNumFrames(); ++i)
+                for (int c = 0; c < 2; ++c)
+                    sum += out.getSample ((choc::buffer::ChannelCount) c, i) * out.getSample ((choc::buffer::ChannelCount) c, i);
+            curve.push_back (juce::Decibels::gainToDecibels ((float) std::sqrt (sum / (2.0 * length)), -100.0f));
+        }
+        return curve;
+    }
+
+    /** 파일로 뽑아서 같은 자리들을 잰다 */
+    Curve exported (Session& session, double seconds, bool loopOnly)
+    {
+        double rate = 44100.0;
+        const auto file = test::renderToBuffer (session, rate, loopOnly);
+        Curve curve;
+        for (int cell = 0; cell < (int) (seconds / cellSeconds); ++cell)
+        {
+            const auto from = juce::jmin (file.getNumSamples(), (int) (rate * cell * cellSeconds)), length = juce::jmin ((int) (rate * cellSeconds), file.getNumSamples() - from);
+            const auto l = length > 0 ? file.getRMSLevel (0, from, length) : 0.0f, r = length > 0 ? file.getRMSLevel (1, from, length) : 0.0f;
+            curve.push_back (juce::Decibels::gainToDecibels (std::sqrt ((l * l + r * r) * 0.5f), -100.0f));
+        }
+        return curve;
+    }
+
+    /** 신스와 물결치는 이펙트는 틀 때마다 다른 자리에서 시작해서 칸마다의 크기는 조금씩 다르다: 한 칸이 크게 어긋나거나(음이 빠졌다),
+        전체의 크기가 다르면 다른 소리다 */
+    struct Apart
+    {
+        Apart (const Curve& a, const Curve& b)
+        {
+            int cells = 0;
+            for (size_t i = 0; i < juce::jmin (a.size(), b.size()); ++i)
+                if (juce::jmax (a[i], b[i]) > -50.0f)
+                {
+                    most = juce::jmax (most, std::abs (a[i] - b[i]));
+                    mean += b[i] - a[i];
+                    ++cells;
+                }
+            mean /= (float) juce::jmax (1, cells);
+            if (cells < (int) a.size() / 5)
+                most = 100.0f; // 소리가 거의 없다
+        }
+        bool same() const { return most < 7.0f && std::abs (mean) < 1.0f; }
+        juce::String text() const { return juce::String (mean, 1) + "/" + juce::String (most, 1); }
+        float most = 0.0f, mean = 0.0f;
+    };
+
+    juce::String text (const char* name, const Curve& curve)
+    {
+        juce::String s ("\n      ");
+        s << name;
+        for (const auto v : curve)
+            s << " " << juce::roundToInt (v);
+        return s;
+    }
+} // namespace
+#endif
+
 void selfTestFrozenPlayback (test::Checker& check)
 {
    #if JUCE_MODAL_LOOPS_PERMITTED
@@ -541,76 +628,11 @@ void selfTestFrozenPlayback (test::Checker& check)
         const test::BusySong song (session);
         session.setLoopEnabled (false);
         session.setMetronomeEnabled (false);
-        const auto seconds = 4.0, rate = 44100.0;
-        const auto listen = [&]
+        const auto seconds = 4.0;
         {
-            te::test_utilities::EnginePlayer player (session.engine(), { .sampleRate = rate, .blockSize = 512, .inputChannels = 0, .outputChannels = 2, .inputNames = {}, .outputNames = {} });
-            const auto run = [&] (double length)
-            {
-                for (double done = 0.0; done < length - 1.0e-9; done += 0.05)
-                {
-                    player.process ((int) std::round (rate * 0.05));
-                    juce::MessageManager::getInstance()->runDispatchLoopUntil (2);
-                }
-            };
-            run (1.0);
-            session.seek (0.0);
-            session.togglePlay();
-            run (seconds);
-            session.togglePlay();
-            const auto out = player.getOutput();
-            std::vector<float> shape;
-            for (int cell = 0; cell < (int) (seconds * 5.0); ++cell) // 0.2초마다의 크기
-            {
-                double sum = 0.0;
-                const auto from = (choc::buffer::FrameCount) (rate * (1.0 + cell * 0.2)), length = (choc::buffer::FrameCount) (rate * 0.2);
-                for (choc::buffer::FrameCount i = from; i < from + length && i < out.getNumFrames(); ++i)
-                    for (int c = 0; c < 2; ++c)
-                        sum += out.getSample ((choc::buffer::ChannelCount) c, i) * out.getSample ((choc::buffer::ChannelCount) c, i);
-                shape.push_back (juce::Decibels::gainToDecibels ((float) std::sqrt (sum / (2.0 * length)), -100.0f));
-            }
-            return shape;
-        };
-        // 신스와 물결치는 이펙트는 틀 때마다 다른 자리에서 시작해서 칸마다의 크기는 조금씩 다르다: 한 칸이 크게 어긋나거나(음이 빠졌다),
-        // 전체의 크기가 다르면 다른 소리다
-        struct Apart { float most = 0.0f, mean = 0.0f; bool same() const { return most < 7.0f && std::abs (mean) < 1.0f; } };
-        const auto compare = [] (const std::vector<float>& a, const std::vector<float>& b)
-        {
-            Apart apart;
-            int cells = 0;
-            for (size_t i = 0; i < juce::jmin (a.size(), b.size()); ++i)
-                if (juce::jmax (a[i], b[i]) > -50.0f)
-                {
-                    apart.most = juce::jmax (apart.most, std::abs (a[i] - b[i]));
-                    apart.mean += b[i] - a[i];
-                    ++cells;
-                }
-            apart.mean /= (float) juce::jmax (1, cells);
-            if (cells < (int) a.size() / 3)
-                apart.most = 100.0f; // 소리가 거의 없다
-            return apart;
-        };
-        const auto text = [] (const std::vector<float>& a)
-        {
-            juce::String s;
-            for (const auto v : a)
-                s << juce::roundToInt (v) << " ";
-            return s;
-        };
-        {
-            // 틀 때와 내보낸 파일이 같은 소리인지 (크기의 흐름으로: 신스는 그때마다 다른 자리에서 시작한다)
-            const auto live = listen();
-            double fileRate = rate;
-            const auto file = test::renderToBuffer (session, fileRate, true);
-            std::vector<float> shape;
-            for (int cell = 0; cell < (int) live.size(); ++cell)
-            {
-                const auto from = (int) (fileRate * cell * 0.2), length = (int) (fileRate * 0.2);
-                const auto l = file.getRMSLevel (0, from, juce::jmin (length, file.getNumSamples() - from)), r = file.getRMSLevel (1, from, juce::jmin (length, file.getNumSamples() - from));
-                shape.push_back (juce::Decibels::gainToDecibels (std::sqrt ((l * l + r * r) * 0.5f), -100.0f));
-            }
-            const auto off = compare (live, shape);
-            check (off.same(), "playing the song sounds like the file made from it (" + juce::String (off.mean, 2) + " dB, at most " + juce::String (off.most, 1) + " dB apart)" + (off.same() ? juce::String() : "\n      live " + text (live) + "\n      file " + text (shape)));
+            const auto live = listen (session, seconds), file = exported (session, seconds, true);
+            const Apart off (live, file);
+            check (off.same(), "playing the song sounds like the file made from it (" + off.text() + " dB apart)" + (off.same() ? juce::String() : text ("live", live) + text ("file", file)));
         }
 
         juce::StringArray wrong, apart;
@@ -618,7 +640,7 @@ void selfTestFrozenPlayback (test::Checker& check)
         for (auto* t : { song.keys, song.wave, song.voice, song.drums })
         {
             t->setSolo (true);
-            const auto live = listen();
+            const auto live = listen (session, seconds);
             const auto r = session.startFreeze (*t);
             for (int i = 0; i < 600 && session.isFreezing (*t); ++i)
             {
@@ -626,16 +648,83 @@ void selfTestFrozenPlayback (test::Checker& check)
                 session.pollFreezeJobs();
             }
             const auto frozen = session.isTrackFrozen (*t);
-            const auto now = listen();
-            const auto off = compare (live, now);
+            const auto now = listen (session, seconds);
+            const Apart off (live, now);
             ++tried;
-            apart.add (juce::String (off.mean, 1) + "/" + juce::String (off.most, 1));
+            apart.add (off.text());
             if (r.failed() || ! frozen || ! off.same())
-                wrong.add (t->getName() + (frozen ? juce::String() : " not frozen " + r.getErrorMessage()) + "\n      live   " + text (live) + "\n      frozen " + text (now));
+                wrong.add (t->getName() + (frozen ? juce::String() : " not frozen " + r.getErrorMessage()) + text ("live  ", live) + text ("frozen", now));
             session.setTrackFrozen (*t, false);
             t->setSolo (false);
         }
         check (wrong.isEmpty(), "a frozen track plays as it did before it was frozen, " + juce::String (tried) + " tracks (" + apart.joinIntoString (", ") + " dB)" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (", ")));
+    }
+    folder.deleteRecursively();
+   #else
+    juce::ignoreUnused (check);
+   #endif
+}
+
+void selfTestHearWhatYouExport (test::Checker& check)
+{
+   #if JUCE_MODAL_LOOPS_PERMITTED
+    const auto folder = test::freshFolder ("hear-export");
+    {
+        Session session (folder, false);
+        { const test::BusySong song (session); }
+        dress (session, folder);
+        // 들려줄 때만 바뀌는 것들: 서서히 느려지는 빠르기, 리전과 트랙의 조옮김 · 세기 · 늦추기, 늘이고 줄이고 거꾸로 한 녹음, 오토메이션
+        session.addTempoPoint (6.0, 90.0);
+        session.setTempoRamp (0, true);
+        {
+            auto p = session.clipPlayParams (midi (session, 0));
+            p.transpose = 5;
+            p.velocity = 15;
+            p.delayMs = 40.0;
+            session.setClipPlayParams (midi (session, 0), p);
+            auto t = session.trackPlayParams (track (session, 1));
+            t.transpose = -12;
+            session.setTrackPlayParams (track (session, 1), t);
+        }
+        session.setClipPitch (tape (session, 0), 3.0f);
+        session.setClipFades (tape (session, 0), 1.0, 1.0, false);
+        session.moveFlexMarker (tape (session, 1), 1, 1.0);
+        {
+            juce::FileInputStream in (folder.getChildFile ("tone.wav"));
+            if (auto* third = session.importAudio (in, "Third.wav", 10.0, &track (session, 8)))
+            {
+                session.setClipSpeed (*third, 1.5);
+                session.setClipReversed (*third, true);
+                session.setClipFades (*third, 0.0, 0.8, false);
+            }
+        }
+        for (const auto& [beat, value] : { std::pair { 0.0, 0.1f }, { 4.0, 0.9f }, { 8.0, 0.3f } })
+        {
+            session.addAutomationPoint (track (session, 3), Session::AutoParam::pan, beat, value);
+            session.addAutomationPointFor (effect (session, 3).getAutomatableParameter (3).get(), beat, value);
+            session.addAutomationPointFor (session.busSendParam (track (session, 0), Session::Bus::reverb), beat, value);
+            session.addAutomationPoint (track (session, 4), Session::AutoParam::volume, beat, 0.4f + 0.4f * value);
+        }
+        session.setLoopEnabled (false);
+        session.setMetronomeEnabled (false);
+        test::pumpMessages (3000); // 늘인 녹음의 사본이 만들어질 때까지
+        const auto seconds = 8.0;
+        juce::StringArray wrong, apart;
+        for (int i = 0; i < session.tracks().size(); ++i)
+        {
+            auto& t = track (session, i);
+            if (t.isMuted (true) || session.stackOf (t) != nullptr)
+                continue; // 묶음은 통째로
+            t.setSolo (true);
+            test::pumpMessages (50);
+            const auto live = listen (session, seconds), file = exported (session, seconds, false);
+            t.setSolo (false);
+            const Apart off (live, file);
+            apart.add (t.getName() + " " + off.text());
+            if (! off.same())
+                wrong.add (t.getName() + text ("live", live) + text ("file", file));
+        }
+        check (wrong.isEmpty() && apart.size() == 6, "every track plays as it is exported, with tempo changes, automation and stretched recordings (" + apart.joinIntoString (", ") + " dB)" + (wrong.isEmpty() ? juce::String() : "\n    " + wrong.joinIntoString ("\n    ")));
     }
     folder.deleteRecursively();
    #else
