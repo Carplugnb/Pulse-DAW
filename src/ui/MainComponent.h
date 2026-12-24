@@ -129,6 +129,9 @@ public:
     void showAddTrack();
     /** 템포 변화 목록과 프로젝트 조 (글로벌 트랙). */
     void showTempoTrack();
+    void showWhatsNew(); // 새로워진 점
+    /** 새 판으로 바꾼 뒤 처음 켰으면 '새로워진 점' 을 권한다 (한 번) */
+    void offerWhatsNew();
     void showSync(); // 다른 기기와 맞추기 (Ableton Link)
     void showTempoPad(); // 빠르기: 적기 · 하나씩 · 탭해서 재기
     /** 코드 트랙의 코드 고르기 시트 (index -1 = 그 박에 새 코드). */

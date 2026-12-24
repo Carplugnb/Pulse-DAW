@@ -172,6 +172,7 @@ for line in (sfizz / "pocketdaw" / "sources.txt").read_text(encoding="utf-8").sp
 x += '    </GROUP>\n'
 
 x += '    <GROUP id="{6B0E7C1A-0001-4000-8000-0000000000F0}" name="resources">\n'
+x += f'      <FILE id="{fid()}" name="RELEASE_NOTES.md" compile="0" resource="1" file="docs/RELEASE_NOTES.md"/>\n'  # 앱의 '새로워진 점'
 for f in sorted((root / "resources" / "fonts").glob("*.ttf")):
     x += f'      <FILE id="{fid()}" name="{f.name}" compile="0" resource="1" file="resources/fonts/{f.name}"/>\n'
 obxf_assets = [f for f in sorted((obxf / "assets" / "binary").iterdir()) if f.is_file()]

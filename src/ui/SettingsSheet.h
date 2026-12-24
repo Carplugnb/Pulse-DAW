@@ -13,6 +13,7 @@
 #include "Version.h"
 #include "SystemInfo.h"
 #include "SyncSheet.h"
+#include "WhatsNew.h"
 #include "../engine/DeviceTuning.h"
 #include "../bridge/RuntimeSetup.h"
 
@@ -405,6 +406,9 @@ public:
         updateMessage_.setJustificationType (juce::Justification::centredRight);
         addRow (ui::u8 ("업데이트"), update_, 150);
         addWide (updateMessage_);
+        ui::style (news_, ui::Variant::secondary);
+        news_.onClick = [this] { sheet_.push (ui::u8 ("새로워진 점"), std::make_unique<WhatsNewPage>()); };
+        addRow (ui::u8 ("새로워진 점"), news_, 120, ui::u8 ("판마다 바뀐 것"));
         addRow (ui::u8 ("오픈소스 라이선스"), licenses_, 120);
         perf_.setButtonText (ui::u8 ("보기"));
         ui::style (perf_, ui::Variant::secondary);
@@ -448,7 +452,7 @@ private:
     Session& session_;
     ui::Sheet& sheet_;
     std::function<void()> restyle_;
-    juce::TextButton guides_ { ui::u8 ("열기") }, audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") }, sync_ { ui::u8 ("열기") };
+    juce::TextButton guides_ { ui::u8 ("열기") }, audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") }, sync_ { ui::u8 ("열기") }, news_ { ui::u8 ("보기") };
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
     ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_, catch_, merge_, immersive_, preview_, runtimeAuto_;

@@ -21,6 +21,12 @@ inline juce::PropertiesFile& file()
     return props;
 }
 
+/** 이번에 켜기 전에도 이 기기에서 쓴 적이 있는지 (처음 깐 것과 새 판으로 바꾼 것을 가른다). 무엇이든 적기 전에, 앱을 켤 때 처음으로 부른다. */
+inline bool usedBefore() { static const bool before = file().getFile().existsAsFile(); return before; }
+/** 마지막으로 켰던 판 (0.19 부터 적는다) */
+inline juce::String lastVersion() { return file().getValue ("lastVersion", {}); }
+inline void setLastVersion (const juce::String& v) { file().setValue ("lastVersion", v); file().saveIfNeeded(); }
+
 /** 안드로이드에서 화면을 GPU(OpenGL)로 그릴지. 켜면 훨씬 빠르다. */
 inline bool gpuRendering() { return file().getBoolValue ("gpuRendering", true); }
 inline void setGpuRendering (bool on) { file().setValue ("gpuRendering", on); file().saveIfNeeded(); }

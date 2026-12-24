@@ -8,6 +8,7 @@
 #include "../ui/MainComponent.h"
 #include "../ui/SyncSheet.h"
 #include "../ui/TempoPad.h"
+#include "../ui/WhatsNew.h"
 
 namespace pd
 {
@@ -386,6 +387,45 @@ void uiTestFlows (Session& session, MainComponent& main, test::Checker& check, c
         main.showOverlay (nullptr);
         session.setBpm (before);
         pump (100);
+    }
+
+    //==============================================================================
+    // 7. 새로워진 점: 새 판으로 바꾸고 처음 켜면 한 번 권하고, 릴리스 노트를 그대로 보여 준다
+    {
+        const auto& notes = releasenotes::all();
+        bool tidy = notes.size() >= 4;
+        for (const auto& v : notes)
+        {
+            tidy = tidy && v.headline.isNotEmpty() && ! v.items.empty();
+            for (const auto& item : v.items)
+                tidy = tidy && item.text.length() > 5 && ! (item.lead + item.text).contains ("**");
+        }
+        check (tidy && notes.front().number == appVersion, "the release notes in the app are whole and start with this version (" + (notes.empty() ? juce::String() : notes.front().number) + ")");
+        const auto last = settings::lastVersion();
+        settings::setLastVersion ("0.15.2");
+        main.snackbar().setVisible (false);
+        main.offerWhatsNew();
+        pump (1500);
+        check (main.snackbar().isVisible() && main.snackbar().actionLabel() == u8 ("새로워진 점"), "after an update the app offers to show what's new: " + main.snackbar().text());
+        main.snackbar().triggerAction();
+        pump (300);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main.overlay());
+        auto* news = sheet != nullptr ? dynamic_cast<WhatsNewPage*> (sheet->content()) : nullptr;
+        if (check (news != nullptr, "and shows it"))
+        {
+            snapshot ("99g-whats-new");
+            main.setSize (400, 780);
+            pump (200);
+            check (news->viewport().getViewedComponent()->getHeight() > news->getHeight(), "on a phone it scrolls");
+            snapshot ("99h-whats-new-phone");
+            main.setSize (1280, 800);
+            pump (150);
+        }
+        main.showOverlay (nullptr);
+        main.offerWhatsNew();
+        pump (1500);
+        check (! main.snackbar().isVisible() && settings::lastVersion() == appVersion, "only once");
+        settings::setLastVersion (last);
     }
     juce::ignoreUnused (arrange);
 }

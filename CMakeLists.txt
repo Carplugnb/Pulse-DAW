@@ -152,6 +152,7 @@ target_sources(PocketDAW PRIVATE
 
 # 한글 UI 글꼴 (Pretendard, SIL OFL 1.1)
 juce_add_binary_data(PocketDAWData SOURCES
+    docs/RELEASE_NOTES.md # 앱의 '새로워진 점' (src/ui/WhatsNew.h)
     resources/fonts/Pretendard-Regular.ttf
     resources/fonts/Pretendard-SemiBold.ttf
     resources/fonts/GoogleSansFlex-Regular.ttf

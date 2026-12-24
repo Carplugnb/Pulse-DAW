@@ -822,6 +822,27 @@ void MainComponent::showTempoTrack()
     showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("템포 · 박자 · 조"), std::make_unique<TempoPage> (session_)));
 }
 
+void MainComponent::showWhatsNew()
+{
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("새로워진 점"), std::make_unique<WhatsNewPage>()));
+}
+
+void MainComponent::offerWhatsNew()
+{
+    const auto last = settings::lastVersion();
+    if (last == appVersion)
+        return;
+    settings::setLastVersion (appVersion);
+    if (last.isEmpty() && ! settings::usedBefore())
+        return; // 처음 깔았다: 바뀐 것이 없다
+    juce::Timer::callAfterDelay (1200, [safe = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        if (safe != nullptr)
+            safe->snackbar_.show (juce::String ("Pulse ") + appVersion + ui::u8 (" 으로 바뀌었어요"), ui::u8 ("새로워진 점"),
+                                  [safe] { if (safe != nullptr) safe->showWhatsNew(); });
+    });
+}
+
 void MainComponent::showTempoPad()
 {
     auto pad = std::make_unique<TempoPad> (session_);

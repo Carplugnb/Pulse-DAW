@@ -257,6 +257,7 @@ public:
             return;
         }
 
+        settings::usedBefore(); // 설정을 적기 전에 봐 둔다
         theme::setUseDynamicColour (settings::dynamicColour());
         settings::applyDensity();
         theme::apply();
@@ -276,6 +277,7 @@ public:
         if (! scenario)
         {
             window_->main().showHome(); // 켜면 프로젝트 목록부터
+            window_->main().offerWhatsNew();
             // Windows 플러그인용 런타임을 뒤에서 미리 받아 깔아 둔다 (안드로이드, Wi-Fi 에서). 켜는 일을 방해하지 않게 조금 뒤에
             juce::Timer::callAfterDelay (8000, [] { bridge::setup::startAtLaunch(); });
         }
