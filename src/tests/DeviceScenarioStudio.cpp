@@ -1,6 +1,7 @@
 #include "DeviceScenario.h"
 #include "../engine/AudioBoost.h"
 #include "../engine/PhoneMedia.h"
+#include "../engine/TrackSets.h"
 #include "../engine/VideoTrack.h"
 #include "../engine/VoiceScore.h"
 #include "../plugins/BuiltIns.h"
@@ -179,6 +180,40 @@ void DeviceScenario::buildStudio()
     });
     measure ("four Pulse Wave tracks with a Pulse Reverb each", false);
     then (200, [this] { snap ("s4-end"); });
+
+    // ---- 믹스: 트랙마다 세트 하나 (EQ · 컴프 · …), 그리고 소리를 그리는 EQ 화면을 연 채로 ----
+    then (100, [this]
+    {
+        static const char* const names[] = { "보컬 · 팝", "드럼 전체 · 단단하게", "베이스 · 단단하게", "일렉기타 · 솔로" };
+        auto i = 0;
+        for (auto* t : session_.tracks())
+            for (const auto& s : sets::all())
+                if (juce::String::fromUTF8 (s.name) == juce::String::fromUTF8 (names[i % 4]))
+                {
+                    check (sets::apply (session_, *t, s), "a set goes on (" + juce::String::fromUTF8 (s.name) + ")");
+                    ++i;
+                    break;
+                }
+        if (auto* t = session_.tracks().getFirst())
+        {
+            session_.select (t, nullptr);
+            main_.showPanel (MainComponent::Panel::plugins);
+            for (auto* p : session_.effectsOf (*t))
+                if (builtInIdOf (*p) == "pulse-eq")
+                {
+                    main_.pluginsArea().openEditor (t->itemID, p->itemID, true);
+                    break;
+                }
+        }
+    });
+    measure ("four tracks with a set of effects each, the EQ screen drawing", true);
+    then (100, [this]
+    {
+        snap ("s4b-eq-screen");
+        main_.backPressed();
+        main_.showPanel (MainComponent::Panel::mixer);
+    });
+    then (600, [this] { snap ("s4c-mixer"); });
 
     // ---- 영상: 기기의 코덱으로 시험 영상을 만들어 붙이고, 앞뒤로 찾아가고, 보며 재생하고, 곡을 입혀 내보낸 것을 다시 읽는다 ----
     if (! phonevideo::available())

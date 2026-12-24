@@ -12,6 +12,7 @@
 #include "DawProjectTest.h"
 #include "SoundTest.h"
 #include "SynthVoicesTest.h"
+#include "MixTest.h"
 #include "OwnSoundsTest.h"
 #include "VoiceTest.h"
 #include "ScoreTest.h"
@@ -778,6 +779,7 @@ inline void selfTestSidechain (test::Checker& check)
     check (session.sidechainSource (*comp) == kick && comp->useSidechainTrigger.get(), "the kick drives the pad's compressor");
     kick->setMute (true); // 킥은 들리지 않아도 사이드체인으로는 보낸다
 
+    auto justHit = 0.0; // 킥이 친 바로 뒤
     const auto measure = [&] (double& onLevel, double& offLevel)
     {
         te::test_utilities::EnginePlayer player (session.engine(), { .sampleRate = rate, .blockSize = 512, .inputChannels = 0, .outputChannels = 2,
@@ -804,6 +806,7 @@ inline void selfTestSidechain (test::Checker& check)
                 sum += out.getSample (0, (choc::buffer::FrameCount) i) * out.getSample (0, (choc::buffer::FrameCount) i);
             return std::sqrt (sum / (double) juce::jmax ((juce::int64) 1, b - a));
         };
+        justHit = rms (2.04, 2.16);
         onLevel = rms (2.2, 2.9);  // 킥이 울리는 동안
         offLevel = rms (3.2, 3.9); // 킥이 쉬는 동안
     };
@@ -817,6 +820,31 @@ inline void selfTestSidechain (test::Checker& check)
     double on2 = 0, off2 = 0;
     measure (on2, off2);
     check (std::abs (on2 - off2) < off2 * 0.15, "without it the compressor only hears the pad (" + juce::String (on2, 3) + " vs " + juce::String (off2, 3) + ")");
+    session.removePlugin (*comp);
+
+    // 우리 컴프와 Shape 도 같은 배선으로 듣는다
+    for (const auto* id : { "pulse-comp", "pulse-shape" })
+    {
+        auto* fx = session.addEffectPlugin (*pad, describe (*findBuiltIn (id)));
+        if (! check (fx != nullptr && session.canSidechain (*fx), juce::String (id) + " can take a sidechain"))
+            continue;
+        const auto names = session.programNames (*fx);
+        for (int i = 0; i < names.size(); ++i)
+            if (names[i].contains (juce::String::fromUTF8 (juce::String (id) == "pulse-comp" ? "킥에 맞춰" : "킥 트랙이")))
+                session.setProgram (*fx, i);
+        session.setSidechainSource (*fx, kick);
+        auto* own = innerOf<own::Processor> (fx);
+        const auto key = own != nullptr ? own->indexOf ("key") : -1;
+        check (key >= 0 && own->get (key) > 0.5f, "choosing a track turns on listening to it");
+        double a = 0, b = 0;
+        measure (a, b);
+        if (juce::String (id) == "pulse-shape")
+            a = justHit; // 칠 때마다 한 번 비켰다 돌아온다
+        check (b > 0.05 && a < b * 0.5, juce::String (id) + " ducks the pad under the kick (" + juce::String (a, 3) + " vs " + juce::String (b, 3) + ")");
+        session.setSidechainSource (*fx, nullptr);
+        check (key >= 0 && own->get (key) < 0.5f, "and taking it away turns that off");
+        session.removePlugin (*fx);
+    }
     folder.deleteRecursively();
    #else
     juce::ignoreUnused (check);
@@ -2647,6 +2675,14 @@ inline int runSelfTest()
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "expression")
     {
         selfTestExpression (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "mix")
+    {
+        selfTestMixEffects (check);
+        selfTestMixInSession (check);
+        selfTestSidechain (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -7042,6 +7078,8 @@ inline int runSelfTest()
     // 리전 합치기 · 표현 덧입히기
     selfTestJoin (check);
     selfTestEdits (check);
+    selfTestMixEffects (check);
+    selfTestMixInSession (check);
     selfTestOwnSounds (check);
     selfTestLoudness (check);
     selfTestVoice (check);

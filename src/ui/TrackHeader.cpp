@@ -6,6 +6,7 @@
 #include "AppSettings.h"
 #include "../plugins/BuiltIns.h"
 #include "SampleDrag.h"
+#include "SetMenu.h"
 #include "SoundMenu.h"
 #include "../engine/SampleLibrary.h"
 #include "ArrangeInternal.h"
@@ -637,6 +638,20 @@ void TrackHeader::showMenu (juce::Component* target)
         });
     if (! isStack)
     {
+        // 세트: 쓰임새를 고르면 이펙트 몇 개와 울림이 한 번에
+        {
+            juce::PopupMenu picks;
+            fillSetMenu (picks, [&session = session_, id = id_] (const sets::Set& s)
+            {
+                if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session.edit(), id)))
+                {
+                    sets::apply (session, *t, s);
+                    if (session.onRemoved)
+                        session.onRemoved (u8 ("‘") + u8 (s.name) + u8 ("’ 세트를 넣었어요"));
+                }
+            });
+            m.addSubMenu (u8 ("세트 넣기 (이펙트 한 번에)"), picks);
+        }
         // 채널 스트립: 악기와 이펙트 체인을 설정 그대로 다른 트랙으로
         m.addItem (u8 ("채널 스트립 복사"), [&session = session_, id = id_]
         {

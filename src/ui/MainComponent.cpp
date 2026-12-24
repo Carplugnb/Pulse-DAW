@@ -66,6 +66,40 @@ MainComponent::MainComponent (Session& s)
     tracks_.arrange().onEditChord = [this] (double beat, int index) { showChordSheet (beat, index); };
     inspector_.onShowSends = [this] { if (auto* t = session_.selectedTrack()) showBusSends (*t); };
     mixer_.onMastering = [this] { showMastering(); };
+    // 채널의 작은 EQ 곡선을 톡: 그 화면. 길게: 이 채널의 이펙트들
+    mixer_.onOpenEffect = [this] (te::AudioTrack& t, const juce::String& id) { openEffect (t, id); };
+    mixer_.onEffectMenu = [this] (te::AudioTrack& t, juce::Component& target)
+    {
+        juce::PopupMenu m;
+        const auto trackId = t.itemID;
+        const auto onTrack = [this, trackId] (std::function<void (te::AudioTrack&)> go)
+        {
+            return [this, trackId, go = std::move (go)] { if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId))) go (*track); };
+        };
+        for (auto* p : session_.effectsOf (t))
+            m.addItem (p->getName() + (p->isEnabled() ? juce::String() : ui::u8 (" (꺼짐)")), onTrack ([this, id = p->itemID] (te::AudioTrack& track)
+            {
+                session_.select (&track, nullptr);
+                showPanel (Panel::plugins);
+                if (auto plugin = te::findPluginForID (session_.edit(), id))
+                    plugins_.openEditor (track.itemID, id, hasPulseScreen (*plugin) || hasNativeEditor (*plugin));
+            }));
+        m.addSeparator();
+        for (const auto* id : { "pulse-eq", "pulse-comp" })
+            m.addItem (ui::u8 ("+ ") + findBuiltIn (id)->name, onTrack ([this, id = juce::String (id)] (te::AudioTrack& track) { openEffect (track, id); }));
+        juce::PopupMenu picks;
+        fillSetMenu (picks, [this, trackId] (const sets::Set& s)
+        {
+            if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId)))
+            {
+                sets::apply (session_, *track, s);
+                if (session_.onRemoved)
+                    session_.onRemoved (ui::u8 ("‘") + ui::u8 (s.name) + ui::u8 ("’ 세트를 넣었어요"));
+            }
+        });
+        m.addSubMenu (ui::u8 ("세트 넣기 (이펙트 한 번에)"), picks);
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&target).withStandardItemHeight (44));
+    };
     // 믹서 스트립을 길게: 트랙 화면 헤더와 같은 트랙 메뉴를 그 스트립 자리에
     mixer_.onTrackMenu = [this] (te::AudioTrack& t, juce::Component& target)
     {
@@ -915,6 +949,27 @@ void MainComponent::openBus (Session::Bus which)
         session_.select (t, nullptr);
         showPanel (Panel::plugins);
     }
+}
+
+/** 이 트랙의 이펙트 하나를 연다. 없으면 넣고 연다 (EQ 는 맨 앞에, 나머지는 끝에) */
+void MainComponent::openEffect (te::AudioTrack& t, const juce::String& id)
+{
+    te::Plugin* found = nullptr;
+    for (auto* p : session_.effectsOf (t))
+        if (found == nullptr && builtInIdOf (*p) == id)
+            found = p;
+    if (found == nullptr)
+        session_.batch ("Add effect", [&]
+        {
+            found = session_.addEffectPlugin (t, describe (*findBuiltIn (id)));
+            if (found != nullptr && id == "pulse-eq")
+                for (auto i = session_.effectsOf (t).indexOf (found); i > 0; --i)
+                    session_.movePlugin (*found, -1);
+        });
+    session_.select (&t, nullptr);
+    showPanel (Panel::plugins);
+    if (found != nullptr)
+        plugins_.openEditor (t.itemID, found->itemID, true);
 }
 
 void MainComponent::showSettingsMenu()

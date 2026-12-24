@@ -142,6 +142,7 @@ public:
     ReverbScreen* reverbScreen() { return dynamic_cast<ReverbScreen*> (body_.get()); }
     TuneScreen* tuneScreen() { return dynamic_cast<TuneScreen*> (body_.get()); }
     VoiceScreen* voiceScreen() { return dynamic_cast<VoiceScreen*> (body_.get()); }
+    GraphScreen* graphScreen() { return dynamic_cast<GraphScreen*> (body_.get()); }
     bool pluginStillExists() const { return plugin_->getOwnerTrack() != nullptr; }
 
     EmbeddedEditorHolder* nativeHolder() { return native_ ? static_cast<EmbeddedEditorHolder*> (body_.get()) : nullptr; }

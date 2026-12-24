@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MixScreens.h"
 #include "OwnScreens.h"
 #include "VoiceScreen.h"
 #include "WaveScreen.h"
@@ -13,7 +14,8 @@ inline bool hasPulseScreen (te::Plugin& p)
     if (dynamic_cast<te::FourOscPlugin*> (&p) != nullptr)
         return true;
     const auto id = builtInIdOf (p);
-    return id == "pulse-wave" || id == "pulse-voice" || id == "pulse-reverb" || id == "pulse-tune";
+    static const juce::StringArray all { "pulse-wave", "pulse-voice", "pulse-reverb", "pulse-tune", "pulse-eq", "pulse-comp", "pulse-delay", "pulse-shape", "pulse-motion", "pulse-drive" };
+    return all.contains (id);
 }
 inline std::unique_ptr<juce::Component> makePulseScreen (Session& s, te::Plugin& p)
 {
@@ -27,6 +29,18 @@ inline std::unique_ptr<juce::Component> makePulseScreen (Session& s, te::Plugin&
         return std::make_unique<ReverbScreen> (p, *r);
     if (auto* t = innerOf<tune::PulseTuneProcessor> (&p))
         return std::make_unique<TuneScreen> (s, p, *t);
+    if (auto* e = innerOf<mix::PulseEqProcessor> (&p))
+        return std::make_unique<EqScreen> (p, *e);
+    if (auto* c = innerOf<mix::PulseCompProcessor> (&p))
+        return std::make_unique<CompScreen> (p, *c);
+    if (auto* d = innerOf<mix::PulseDelayProcessor> (&p))
+        return std::make_unique<DelayScreen> (p, *d);
+    if (auto* c = innerOf<mix::PulseShapeProcessor> (&p))
+        return std::make_unique<ShapeScreen> (s, p, *c);
+    if (auto* m = innerOf<mix::PulseMotionProcessor> (&p))
+        return std::make_unique<MotionScreen> (p, *m);
+    if (auto* d = innerOf<mix::PulseDriveProcessor> (&p))
+        return std::make_unique<DriveScreen> (p, *d);
     return {};
 }
 

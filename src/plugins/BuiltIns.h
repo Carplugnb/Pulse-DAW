@@ -42,6 +42,8 @@ struct BuiltInPlugin
 };
 
 const std::vector<BuiltInPlugin>& builtInPlugins();
+/** 우리가 만든 이펙트, 자주 쓰는 차례로 (목록과 메뉴의 맨 위) */
+std::vector<const BuiltInPlugin*> ourEffects();
 const BuiltInPlugin* findBuiltIn (const juce::String& id);
 
 constexpr const char* builtInFormatName = "PocketDAW";

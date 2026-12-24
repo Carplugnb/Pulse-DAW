@@ -1,0 +1,224 @@
+#pragma once
+
+#include "TestUtils.h"
+#include "../ui/MainComponent.h"
+#include "../ui/PulseScreens.h"
+
+namespace pd
+{
+
+/** 믹스 이펙트의 화면: 어느 크기에서나 그림이 보이고 손잡이가 손가락에 맞는지, 그림을 만지면 값이 바뀌는지. PD_UITEST_ONLY=mix */
+template <typename Snapshot, typename Pump>
+void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& check, const Snapshot& snapshot, const Pump& pump)
+{
+    using juce::String;
+    const auto oldBounds = main.getBounds();
+    if (main.homeShown())
+        main.closeHome();
+    main.setSize (1280, 800);
+    pump (100);
+    auto* track = session.addBuiltInTrack ("pulse-wave", "Mix");
+    if (! check (track != nullptr, "a track for the mixing screens"))
+        return;
+    session.setProgram (*session.instrumentOf (*track), wave::presetNamed ("슈퍼소우 리드"));
+    if (auto* c = session.createClip (*track, 0.0, 8.0))
+        for (int i = 0; i < 8; ++i)
+            for (const auto n : { 45, 57, 60, 64 })
+                c->getSequence().addNote (n + (i % 4) * 2, te::BeatPosition::fromBeats (i), te::BeatDuration::fromBeats (0.7), 100, 0, nullptr);
+    session.setLoopRange (0.0, 8.0);
+    session.setLoopEnabled (true);
+
+    const auto open = [&] (te::Plugin& p)
+    {
+        session.select (track, nullptr);
+        main.showPanel (MainComponent::Panel::plugins);
+        pump (150);
+        main.pluginsArea().openEditor (track->itemID, p.itemID, true);
+        pump (250);
+        return main.pluginsArea().detail() != nullptr ? main.pluginsArea().detail()->graphScreen() : nullptr;
+    };
+    const auto everySize = [&] (GraphScreen& screen, const String& name)
+    {
+        for (const auto& [size, w, h] : { std::tuple<const char*, int, int> { "tablet", 1280, 800 }, { "phone", 880, 400 }, { "upright", 412, 880 } })
+        {
+            main.setSize (w, h);
+            pump (250);
+            auto smallest = 1000;
+            auto inside = true;
+            for (int i = 0; i < screen.numCells(); ++i)
+            {
+                const auto b = screen.cell (i).getBounds();
+                smallest = juce::jmin (smallest, juce::jmin (b.getWidth(), b.getHeight()));
+                inside = inside && screen.cell (i).getParentComponent()->getLocalBounds().contains (b);
+            }
+            const auto g = screen.graph().getBounds();
+            check (inside && smallest >= 60 && g.getHeight() >= 90 && g.getWidth() >= 300 && screen.getLocalBounds().contains (g),
+                   name + " on a " + size + ": the picture is " + String (g.getWidth()) + "x" + String (g.getHeight()) + ", the smallest cell " + String (smallest));
+            snapshot ("mix-" + name + "-" + size);
+        }
+        main.setSize (1280, 800);
+        pump (200);
+    };
+
+    session.seek (0.0);
+    session.togglePlay();
+    for (const auto* id : { "pulse-eq", "pulse-comp", "pulse-delay", "pulse-shape", "pulse-motion", "pulse-drive" })
+    {
+        auto* fx = session.addEffectPlugin (*track, describe (*findBuiltIn (id)));
+        auto* own = innerOf<own::Processor> (fx);
+        if (! check (fx != nullptr && own != nullptr, String (id) + " goes on the track"))
+            continue;
+        session.setProgram (*fx, String (id) == "pulse-eq" ? 1 : 0);
+        auto* screen = open (*fx);
+        if (! check (screen != nullptr, String (id) + " opens its own screen"))
+            continue;
+        everySize (*screen, String (id).fromFirstOccurrenceOf ("-", false, false));
+
+        if (auto* eq = dynamic_cast<EqScreen*> (screen))
+        {
+            using P = mix::PulseEqProcessor;
+            auto& canvas = eq->canvas();
+            const auto source = juce::Desktop::getInstance().getMainMouseSource();
+            const auto event = [&] (juce::Point<float> at, juce::Point<float> from, int clicks)
+            {
+                return juce::MouseEvent (source, at, juce::ModifierKeys::leftButtonModifier, 0.5f, 0, 0, 0, 0, &canvas, &canvas, juce::Time(), from, juce::Time(), clicks, at != from);
+            };
+            const auto from = canvas.pointOf (4);
+            canvas.mouseDown (event (from, from, 1));
+            check (eq->chosen() == 4, "touching a point picks its band");
+            const auto to = from + juce::Point<float> (120.0f, -60.0f);
+            const auto hz = own->get (P::index (4, P::freq)), db = own->get (P::index (4, P::gain));
+            canvas.mouseDrag (event (to, from, 1));
+            pump (60);
+            snapshot ("mix-eq-dragging");
+            canvas.mouseUp (event (to, from, 1));
+            check (own->get (P::index (4, P::freq)) > hz * 1.3f && own->get (P::index (4, P::gain)) > db + 2.0f,
+                   "dragging it moves the band (" + String (hz, 0) + " Hz " + String (db, 1) + " dB -> " + String (own->get (P::index (4, P::freq)), 0) + " Hz " + String (own->get (P::index (4, P::gain)), 1) + " dB)");
+            check (canvas.pointOf (4).getDistanceFrom (to) < 8.0f, "and it stays under the finger (" + String (canvas.pointOf (4).getDistanceFrom (to), 1) + " px)");
+            const auto empty = juce::Point<float> (canvas.plot().getX() + canvas.plot().getWidth() * Spectrum::xOf (620.0f), canvas.yOf (-8.0f));
+            canvas.mouseDoubleClick (event (empty, empty, 2));
+            pump (60);
+            const auto made = eq->chosen();
+            check (std::abs (own->get (P::index (made, P::freq)) - 620.0f) < 30.0f && std::abs (own->get (P::index (made, P::gain)) + 8.0f) < 0.6f, "a double tap on an empty spot puts a new point there (band " + String (made + 1) + ")");
+            canvas.mouseDoubleClick (event (canvas.pointOf (made), canvas.pointOf (made), 2));
+            check (std::abs (own->get (P::index (made, P::gain))) < 0.01f, "and on a point sets it back to nothing");
+            check (eq->cellNamed (juce::String::fromUTF8 ("가파름")) == nullptr, "a bell has no slope to choose");
+            eq->choose (0);
+            pump (60);
+            check (eq->cellNamed (juce::String::fromUTF8 ("가파름")) != nullptr && eq->cellNamed (juce::String::fromUTF8 ("크기")) == nullptr, "a cut has a slope, and no gain");
+        }
+        if (auto* comp = dynamic_cast<CompScreen*> (screen))
+        {
+            using P = mix::PulseCompProcessor;
+            pump (1500);
+            snapshot ("mix-comp-playing");
+            const auto before = own->get (P::threshold);
+            own->set ("threshold", -2);
+            pump (80);
+            comp->fit();
+            pump (80);
+            check (own->get (P::threshold) < -4.0f, "'fit to the sound' moves the threshold (" + String (before, 1) + " -> " + String (own->get (P::threshold), 1) + " dB)");
+            dynamic_cast<TouchGraph&> (comp->graph()).onDown ({ 0.5f, 0.5f });
+            dynamic_cast<TouchGraph&> (comp->graph()).onUp();
+            check (std::abs (own->get (P::threshold) + 30.0f) < 0.6f, "the line follows the finger (" + String (own->get (P::threshold), 1) + " dB)");
+            own->set ("style", 5);
+            pump (200);
+            check (comp->cellNamed (juce::String::fromUTF8 ("열어 두기")) != nullptr && comp->cellNamed (juce::String::fromUTF8 ("되키우기")) == nullptr, "the gate shows its own knobs");
+            snapshot ("mix-comp-gate");
+        }
+        if (dynamic_cast<ShapeScreen*> (screen) != nullptr)
+        {
+            auto* shape = dynamic_cast<mix::PulseShapeProcessor*> (own);
+            auto& g = dynamic_cast<TouchGraph&> (screen->graph());
+            const auto many = shape->nodes().size();
+            g.onDown ({ 0.80f, 0.45f });
+            g.onDrag ({ 0.80f, 0.50f });
+            g.onUp();
+            check (shape->nodes().size() == many + 1 && std::abs (mix::PulseShapeProcessor::curve (shape->nodes(), 0.80f) - 0.5f) < 0.06f, "a tap on the curve's picture puts a point there");
+            g.onDown ({ 0.80f, 0.50f });
+            g.onUp();
+            g.onDoubleTap();
+            check (shape->nodes().size() == many, "a double tap takes it out");
+            const auto bent = shape->nodes()[1].bend;
+            const auto y = 1.0f - mix::PulseShapeProcessor::curve (shape->nodes(), 0.35f);
+            g.onDown ({ 0.35f, y });
+            g.onDrag ({ 0.35f, y + 0.2f });
+            g.onUp();
+            check (shape->nodes().size() == many && shape->nodes()[1].bend > bent + 0.2f, "dragging the line bends it (" + String (bent, 2) + " -> " + String (shape->nodes()[1].bend, 2) + ")");
+            pump (400);
+            snapshot ("mix-shape-playing");
+        }
+        if (dynamic_cast<DelayScreen*> (screen) != nullptr)
+        {
+            auto& g = dynamic_cast<TouchGraph&> (screen->graph());
+            const auto f = own->get (mix::PulseDelayProcessor::feedback);
+            g.onDown ({ 0.5f, 0.6f });
+            g.onDrag ({ 0.5f, 0.4f });
+            g.onUp();
+            check (own->get (mix::PulseDelayProcessor::feedback) > f + 0.15f, "dragging up repeats longer");
+            own->set ("sync", 0);
+            pump (250);
+            check (screen->cellNamed (juce::String::fromUTF8 ("왼쪽 시간")) != nullptr && screen->cellNamed (juce::String::fromUTF8 ("왼쪽 박자")) == nullptr, "free time shows seconds instead of beats");
+        }
+        main.backPressed();
+        pump (60);
+        session.removePlugin (*fx);
+        pump (60);
+    }
+    // 세트: 단추 하나로 이펙트가 줄지어 들어간다
+    session.select (track, nullptr);
+    main.showPanel (MainComponent::Panel::plugins);
+    pump (150);
+    check (main.pluginsArea().setsButton().isVisible() && main.pluginsArea().setsButton().getHeight() >= 40, "the sets button is there to tap");
+    main.pluginsArea().applySet (sets::all().front());
+    pump (300);
+    check (main.pluginsArea().numTiles() == 4, "a set fills the row: the instrument and three effects (" + String (main.pluginsArea().numTiles()) + ")");
+    snapshot ("mix-set-tiles");
+    main.setSize (880, 400);
+    pump (250);
+    snapshot ("mix-set-tiles-phone");
+    main.setSize (1280, 800);
+    pump (150);
+
+    // 믹서: 채널마다 작은 EQ 곡선, 톡 하면 그 화면
+    main.showPanel (MainComponent::Panel::mixer);
+    pump (400);
+    ChannelStrip* strip = nullptr;
+    for (int i = 0; i < main.mixer().numStrips(); ++i)
+        if (main.mixer().strip (i)->track() == track)
+            strip = main.mixer().strip (i);
+    if (check (strip != nullptr, "the track has a mixer channel"))
+    {
+        check (strip->eqTile().isVisible() && strip->eqTile().getWidth() >= 32 && strip->eqTile().hasCurve() && ! strip->eqTile().getBounds().intersects (strip->panKnob().getBounds()),
+               "its EQ curve shows beside the pan (" + strip->eqTile().getBounds().toString() + ")");
+        snapshot ("mix-mixer");
+        strip->eqTile().onTap();
+        pump (300);
+        auto* d = main.pluginsArea().detail();
+        check (d != nullptr && dynamic_cast<EqScreen*> (d->graphScreen()) != nullptr && session.effectsOf (*track).size() == 3, "a tap opens the EQ that is already there");
+        main.backPressed();
+        for (auto* p : session.effectsOf (*track))
+            session.removePlugin (*p);
+        main.showPanel (MainComponent::Panel::mixer);
+        pump (500);
+        check (! strip->eqTile().hasCurve(), "without an EQ it is empty");
+        strip->eqTile().onTap();
+        pump (300);
+        check (session.effectsOf (*track).size() == 1 && builtInIdOf (*session.effectsOf (*track)[0]) == "pulse-eq", "and a tap puts one in and opens it");
+        main.backPressed();
+    }
+    main.setSize (412, 880);
+    main.showPanel (MainComponent::Panel::mixer);
+    pump (400);
+    snapshot ("mix-mixer-upright");
+    main.setSize (1280, 800);
+    pump (150);
+
+    session.togglePlay();
+    session.setLoopEnabled (false);
+    session.deleteTrack (*track);
+    main.setBounds (oldBounds);
+    pump (100);
+}
+
+} // namespace pd

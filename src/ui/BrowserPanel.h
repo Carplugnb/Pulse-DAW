@@ -15,6 +15,7 @@
 #include "../engine/Presets.h"
 #include "../engine/PresetCatalog.h"
 #include "../engine/Session.h"
+#include "../engine/TrackSets.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/AddOn.h"
 #include "../bridge/Bridge.h"
@@ -359,6 +360,33 @@ public:
     }
 
 private:
+    /** 세트: 쓰임새를 고르면 이펙트를 한 번에 */
+    void addSetRows()
+    {
+        juce::String last;
+        for (const auto& set : sets::all())
+        {
+            const auto group = juce::String::fromUTF8 ("세트 · ") + juce::String::fromUTF8 (set.group);
+            if (group != last)
+                rows_.push_back ({ true, last = group, {}, {}, {} });
+            rows_.push_back ({ false, juce::String::fromUTF8 (set.name), juce::String::fromUTF8 (set.what),
+                               [this, &set]
+                               {
+                                   auto* t = session_.selectedTrack();
+                                   if (t == nullptr)
+                                       return;
+                                   sets::apply (session_, *t, set);
+                                   if (onEffectAdded)
+                                       onEffectAdded();
+                                   if (session_.onRemoved) // '되돌리기' 가 붙은 알림
+                                       session_.onRemoved (juce::String::fromUTF8 ("‘") + juce::String::fromUTF8 (set.name) + juce::String::fromUTF8 ("’ 세트를 넣었어요"));
+                               },
+                               {} });
+            rows_.back().tags = juce::StringArray { juce::String::fromUTF8 ("세트"), juce::String::fromUTF8 (set.group) };
+            rows_.back().key = "set:" + juce::String::fromUTF8 (set.name);
+        }
+    }
+
     void rebuildRows()
     {
     PD_PERF ("browser.rebuildRows");
@@ -414,8 +442,9 @@ private:
         }
         else
         {
-            // 분류별로: 엔진 이펙트(Tracktion·Airwindows) 다음에 같은 분류의 내장 오픈소스 이펙트(mda 등)
-            juce::StringArray categories;
+            // 우리 것을 먼저, 그 다음은 분류별로: 엔진 이펙트(Tracktion·Airwindows)와 같은 분류의 내장 오픈소스 이펙트(mda 등)
+            const auto pulse = juce::String::fromUTF8 ("Pulse 이펙트");
+            juce::StringArray categories { pulse };
             std::map<juce::String, std::vector<Row>> byCategory;
             for (const auto& e : builtInEffects())
             {
@@ -436,11 +465,14 @@ private:
                 byCategory[cat].back().tags = tags::tagsFor (e.type);
                 byCategory[cat].back().key = "type:" + juce::String (e.type);
             }
+            auto all = ourEffects();
             for (const auto& b : builtInPlugins())
+                if (! b.isInstrument && std::find (all.begin(), all.end(), &b) == all.end())
+                    all.push_back (&b);
+            for (const auto* p : all)
             {
-                if (b.isInstrument)
-                    continue;
-                const auto cat = b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
+                const auto& b = *p;
+                const auto cat = b.ours() ? pulse : b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
                 categories.addIfNotAlreadyThere (cat);
                 byCategory[cat].push_back ({ false, b.name, b.line(),
                                              [this, desc = describe (b), id = b.id]
@@ -466,6 +498,8 @@ private:
                 rows_.push_back ({ true, cat, {}, {}, {} });
                 for (auto& r : byCategory[cat])
                     rows_.push_back (r);
+                if (cat == pulse)
+                    addSetRows();
             }
 
             addBridgeRows (false);

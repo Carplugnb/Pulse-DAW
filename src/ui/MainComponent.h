@@ -144,6 +144,7 @@ public:
     /** 오디오 리전의 빠르기를 찾아 맞추기 (프로젝트 템포 · 리전 따라가기). */
     void showClipTempo (te::AudioClipBase&);
     /** 버스의 이펙트를 플러그인 화면에 연다. */
+    void openEffect (te::AudioTrack&, const juce::String& id);
     void openBus (Session::Bus);
     /** 다른 앱에서 넘어온 것을 갈라 연다: 로그인하고 돌아온 주소 · 소리 · 플러그인 파일. */
     void openShared (const juce::StringArray&);

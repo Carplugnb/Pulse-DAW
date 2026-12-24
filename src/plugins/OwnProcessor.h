@@ -57,9 +57,11 @@ inline juce::String text (Knob::Unit unit, float v)
 class Processor : public juce::AudioProcessor
 {
 public:
-    Processor (const char* id, const char* name, bool instrument, std::vector<Knob> knobs, std::vector<Preset> presets)
+    /** hearsOthers: 다른 트랙의 소리를 셋째 · 넷째 채널로 받는다 (사이드체인) */
+    Processor (const char* id, const char* name, bool instrument, std::vector<Knob> knobs, std::vector<Preset> presets, bool hearsOthers = false)
         : juce::AudioProcessor (instrument ? BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)
-                                           : BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true).withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+                                : hearsOthers ? BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true).withInput ("Sidechain", juce::AudioChannelSet::stereo(), true).withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                                              : BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true).withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
           id_ (id), name_ (juce::String::fromUTF8 (name)), instrument_ (instrument), knobs_ (std::move (knobs)), presets_ (std::move (presets))
     {
         for (const auto& k : knobs_)
@@ -114,6 +116,13 @@ public:
     }
     const std::vector<Knob>& knobs() const { return knobs_; }
     const std::vector<Preset>& presetList() const { return presets_; }
+    int indexOfPreset (const juce::String& name) const
+    {
+        for (int i = 0; i < (int) presets_.size(); ++i)
+            if (presets_[(size_t) i].name == name)
+                return i;
+        return -1;
+    }
 
     const juce::String getName() const override { return name_; }
     bool acceptsMidi() const override { return instrument_; }
@@ -148,6 +157,8 @@ public:
     bool isBusesLayoutSupported (const BusesLayout& l) const override
     {
         if (l.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
+            return false;
+        if (l.inputBuses.size() > 1 && ! l.inputBuses.getReference (1).isDisabled() && l.inputBuses.getReference (1) != juce::AudioChannelSet::stereo())
             return false;
         return instrument_ || l.getMainInputChannelSet() == juce::AudioChannelSet::stereo();
     }

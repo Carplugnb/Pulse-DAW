@@ -9,6 +9,12 @@
 #include "tune/PulseTune.h"
 #include "loudness/PulseLoudness.h"
 #include "master/PulseMaster.h"
+#include "mix/PulseComp.h"
+#include "mix/PulseDelay.h"
+#include "mix/PulseDrive.h"
+#include "mix/PulseEq.h"
+#include "mix/PulseMotion.h"
+#include "mix/PulseShape.h"
 
 // 헤더를 섞지 않으려고 생성·연결 함수만 선언해서 쓴다.
 #if PULSE_GPL_PARTS
@@ -201,6 +207,33 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
             r.category = juce::String::fromUTF8 ("공간");
             l.push_back (r);
         }
+        // 믹스에 쓰는 것들 (mix/)
+        const auto ours = [&l] (const char* id, const char* name, const char* category, const juce::String& description, std::function<std::unique_ptr<juce::AudioProcessor>()> create)
+        {
+            BuiltInPlugin p;
+            p.id = id;
+            p.name = name;
+            p.description = description;
+            p.manufacturer = "Semanti Labs";
+            p.licence = ourLicence;
+            p.isInstrument = false;
+            p.create = std::move (create);
+            p.category = juce::String::fromUTF8 (category);
+            l.push_back (p);
+        };
+        const auto u8 = [] (const char* t) { return juce::String::fromUTF8 (t); };
+        ours ("pulse-eq", "Pulse EQ", "EQ·필터", u8 ("이퀄라이저 · 대역 8개 · 소리가 커질 때만 움직이기 · 가운데/양옆 · 프리셋 ") + juce::String (mix::PulseEqProcessor::presets().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseEqProcessor>(); });
+        ours ("pulse-comp", "Pulse Comp", "다이내믹", u8 ("컴프레서 네 가지 · 치찰음 누르기 · 소리 없는 틈 지우기 · 다른 트랙에 맞춰 비키기 · 프리셋 ") + juce::String (mix::PulseCompProcessor::presets().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseCompProcessor>(); });
+        ours ("pulse-shape", "Pulse Shape", "다이내믹", u8 ("박자마다 되풀이되는 곡선 · 펌핑 · 끊기 · 필터 · 좌우 · 프리셋 ") + juce::String (mix::PulseShapeProcessor::shapes().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseShapeProcessor>(); });
+        ours ("pulse-delay", "Pulse Delay", "공간", u8 ("딜레이 · 박자 · 좌우로 튀기 · 테이프 · 거꾸로 · 번지기 · 비키기 · 프리셋 ") + juce::String (mix::PulseDelayProcessor::presets().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseDelayProcessor>(); });
+        ours ("pulse-motion", "Pulse Motion", "모듈레이션", u8 ("코러스 · 합주기 · 플랜저 · 페이저 · 도는 스피커 · 비브라토 · 프리셋 ") + juce::String (mix::PulseMotionProcessor::presets().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseMotionProcessor>(); });
+        ours ("pulse-drive", "Pulse Drive", "드라이브", u8 ("따뜻한 포화 · 진공관 · 퍼즈 · 기타 앰프 셋 · 베이스 앰프 · 테이프 · 프리셋 ") + juce::String (mix::PulseDriveProcessor::presets().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseDriveProcessor>(); });
         {
             // 음정 보정 (tune/Retune.h): 목소리의 굵기는 그대로 두고 음만 옮긴다
             BuiltInPlugin tune;
@@ -241,6 +274,15 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         return l;
     }();
     return list;
+}
+
+std::vector<const BuiltInPlugin*> ourEffects()
+{
+    std::vector<const BuiltInPlugin*> out;
+    for (const auto* id : { "pulse-eq", "pulse-comp", "pulse-reverb", "pulse-delay", "pulse-shape", "pulse-drive", "pulse-motion", "pulse-tune", "pulse-master", "pulse-loudness" })
+        if (const auto* p = findBuiltIn (id))
+            out.push_back (p);
+    return out;
 }
 
 const BuiltInPlugin* findBuiltIn (const juce::String& id)

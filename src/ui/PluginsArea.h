@@ -1,7 +1,9 @@
 #pragma once
 
 #include "../engine/PerfLog.h"
+#include "../engine/TrackSets.h"
 #include "PluginDetailView.h"
+#include "SetMenu.h"
 
 namespace pd
 {
@@ -399,6 +401,10 @@ public:
         viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
         content_.addAndMakeVisible (add_);
         add_.onClick = [this] { showAddMenu(); };
+        content_.addAndMakeVisible (sets_);
+        ui::style (sets_, ui::Variant::secondary);
+        sets_.setTooltip (juce::String::fromUTF8 ("쓰임새를 고르면 이펙트 몇 개와 울림이 한 번에 맞춰져요 (보컬 · 킥 · 통기타 …)"));
+        sets_.onClick = [this] { showSets(); };
         session_.addListener (this);
         rebuild();
         startTimerHz (4);
@@ -500,6 +506,10 @@ public:
         }
 
         std::map<juce::String, juce::PopupMenu> byCategory;
+        menu.addSectionHeader (juce::String::fromUTF8 ("Pulse 이펙트"));
+        for (const auto* b : ourEffects())
+            menu.addItem (b->name + juce::String::fromUTF8 (" · ") + b->description.upToFirstOccurrenceOf (juce::String::fromUTF8 (" · "), false, false), [addBuiltIn, id = b->id] { addBuiltIn (id); });
+        menu.addSectionHeader (juce::String::fromUTF8 ("더 많은 이펙트"));
         juce::StringArray order;
         for (const auto& e : builtInEffects())
         {
@@ -509,7 +519,7 @@ public:
         }
         for (const auto& b : builtInPlugins())
         {
-            if (b.isInstrument)
+            if (b.isInstrument || b.ours())
                 continue;
             const auto cat = b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
             order.addIfNotAlreadyThere (cat);
@@ -520,6 +530,27 @@ public:
 
         ui::showMenu (menu, juce::PopupMenu::Options().withTargetComponent (&add_).withStandardItemHeight (40));
     }
+
+    /** 세트: 쓰임새를 고르면 이펙트를 한 번에 바꾼다 */
+    void showSets()
+    {
+        juce::PopupMenu menu;
+        fillSetMenu (menu, [this] (const sets::Set& s) { applySet (s); });
+        ui::showMenu (menu, juce::PopupMenu::Options().withTargetComponent (&sets_).withStandardItemHeight (44));
+    }
+    void applySet (const sets::Set& s)
+    {
+        auto* t = session_.selectedTrack();
+        if (t == nullptr)
+            return;
+        closeDetail();
+        const auto had = ! session_.effectsOf (*t).isEmpty();
+        sets::apply (session_, *t, s);
+        rebuild();
+        if (session_.onRemoved) // '되돌리기' 가 붙은 알림
+            session_.onRemoved (juce::String::fromUTF8 ("‘") + juce::String::fromUTF8 (s.name) + juce::String::fromUTF8 (had ? "’ 세트로 바꿨어요" : "’ 세트를 넣었어요"));
+    }
+    juce::TextButton& setsButton() { return sets_; }
 
     int numTiles() const { return tiles_.size(); }
     PluginTile* tile (int i) { return tiles_[i]; }
@@ -717,7 +748,10 @@ private:
         }
         // 알약 단추 (예전 큰 동그라미는 자리만 차지했다)
         add_.setBounds (x + 4, 8, 112, theme::density::pick (48, 40));
-        content_.setSize (juce::jmax (viewport_.getWidth(), x + 124), h);
+        sets_.setBounds (add_.getBounds().translated (0, add_.getHeight() + 8));
+        if (sets_.getBottom() > h) // 낮은 화면: 옆에
+            sets_.setBounds (add_.getBounds().translated (add_.getWidth() + 8, 0));
+        content_.setSize (juce::jmax (viewport_.getWidth(), sets_.getRight() + 8), h);
     }
 
     static int tileWidth (int height) { return juce::jlimit (190, 250, height); }
@@ -816,6 +850,7 @@ private:
         }
 
         add_.setVisible (session_.selectedTrack() != nullptr);
+        sets_.setVisible (add_.isVisible());
         layoutTiles();
         repaint();
     }
@@ -824,7 +859,7 @@ private:
     juce::Viewport viewport_;
     juce::Component content_;
     juce::OwnedArray<PluginTile> tiles_;
-    juce::TextButton add_ { juce::String::fromUTF8 ("+ 이펙트") };
+    juce::TextButton add_ { juce::String::fromUTF8 ("+ 이펙트") }, sets_ { juce::String::fromUTF8 ("세트") };
     juce::Array<te::EditItemID> shownIds_;
     std::unique_ptr<PluginDetailView> detail_;
     std::map<te::EditItemID, EmbeddedEditorHolder::View> lastViews_; // 플러그인마다 마지막으로 키워 보던 자리

@@ -46,13 +46,21 @@ inline juce::Array<te::AutomatableParameter*> mainParameters (te::Plugin& p, int
     }
 
     // 내장 신스는 타일에 먼저 보일 파라미터를 고른다 (목록 앞쪽이 늘 쓸 만한 것은 아니므로)
-    if (const auto id = builtInIdOf (p); id == "vial" || id == "pulse-wave" || id == "pulse-voice" || id == "pulse-reverb")
+    static const std::map<juce::String, std::vector<const char*>> first {
+        { "vial", { "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Filter 1 Cutoff", "Volume" } },
+        { "pulse-wave", { "매크로 1", "매크로 2", "매크로 3", "매크로 4", "필터 1 밝기", "전체 음량" } },
+        { "pulse-voice", { "굵게 ↔ 어리게", "숨", "꺾기", "떨림", "겹쳐 부르기", "음량" } },
+        { "pulse-reverb", { "길이", "섞기", "크기", "처음 틈", "고음 길이", "비키기" } },
+        { "pulse-eq", { "2번 크기", "3번 크기", "4번 크기", "5번 크기", "6번 크기", "7번 크기" } },
+        { "pulse-comp", { "기준", "세기", "누르는 빠르기", "놓는 빠르기", "따뜻함", "섞기" } },
+        { "pulse-delay", { "왼쪽 박자", "되풀이", "섞기", "비키기", "고음 자르기", "좌우로 튀기" } },
+        { "pulse-shape", { "한 바퀴", "음량", "필터", "좌우", "부드럽게", "섞기" } },
+        { "pulse-motion", { "빠르기", "깊이", "울림", "섞기", "종류", "좌우 벌리기" } },
+        { "pulse-drive", { "거칠게", "밝기", "저음", "고음", "섞기", "내보내는 크기" } },
+    };
+    if (const auto names = first.find (builtInIdOf (p)); names != first.end())
     {
-        static const char* const vial[] = { "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Filter 1 Cutoff", "Volume" };
-        static const char* const wave[] = { "매크로 1", "매크로 2", "매크로 3", "매크로 4", "필터 1 밝기", "전체 음량" };
-        static const char* const singer[] = { "굵게 ↔ 어리게", "숨", "꺾기", "떨림", "겹쳐 부르기", "음량" };
-        static const char* const reverb[] = { "길이", "섞기", "크기", "처음 틈", "고음 길이", "비키기" };
-        for (auto* name : id == "vial" ? vial : id == "pulse-wave" ? wave : id == "pulse-voice" ? singer : reverb)
+        for (auto* name : names->second)
             for (auto* param : p.getAutomatableParameters())
                 if (param->getParameterName() == juce::String::fromUTF8 (name) && result.size() < maxCount)
                     result.add (param);

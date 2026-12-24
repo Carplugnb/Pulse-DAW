@@ -62,6 +62,30 @@ private:
     bool horizontal_ = false;
 };
 
+/** 채널의 EQ 곡선을 작게 보여 준다 (Pulse EQ 가 있으면). 톡 = 그 화면 (없으면 넣고 연다), 길게 = 이 채널의 이펙트들 */
+class EqTile : public juce::Component, private juce::Timer
+{
+public:
+    EqTile() { setTitle ("EQ"); }
+    std::function<void()> onTap, onHold;
+    /** 트랙의 EQ 를 읽는다. 달라졌을 때만 다시 그린다 */
+    void refresh (te::AudioTrack*);
+    bool hasCurve() const { return has_; }
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override;
+    static constexpr int points = 28;
+    std::array<float, points> curve_ {};
+    std::vector<float> seen_;
+    bool has_ = false, on_ = false, held_ = false;
+    int others_ = 0;
+};
+
 /** 채널 스트립 하나. track이 없으면 마스터. */
 class ChannelStrip : public juce::Component, private juce::Timer
 {
@@ -73,6 +97,13 @@ public:
     /** 마스터 스트립의 "마스터링" 단추 (마스터링 도우미). */
     std::function<void()> onMastering;
     juce::TextButton& masteringButton() { return mastering_; }
+    /** 이 채널의 이펙트 하나를 연다 (없으면 넣고). id = 내장 이펙트의 id */
+    std::function<void (te::AudioTrack&, const juce::String& id)> onOpenEffect;
+    /** 이 채널의 이펙트 목록을 이 자리에 띄운다 */
+    std::function<void (te::AudioTrack&, juce::Component& target)> onEffectMenu;
+    EqTile& eqTile() { return eq_; }
+    /** 컴프가 지금 줄이는 양 (dB, 0 이하) */
+    float reductionDb() const { return reduced_; }
 
     te::AudioTrack* track() const;
     juce::TextButton& muteButton() { return mute_; }
@@ -116,6 +147,9 @@ private:
     bool hasSends_ = false;
     juce::TextButton mute_ { "M" }, solo_ { "S" };
     LevelMeter meter_;
+    EqTile eq_;
+    float reduced_ = 0.0f;
+    juce::Rectangle<int> reductionArea_;
     bool horizontal_ = false;
     juce::Rectangle<int> nameArea_;
     std::shared_ptr<bool> faderFirst_ = std::make_shared<bool> (true);
@@ -139,6 +173,8 @@ public:
     std::function<void (te::AudioTrack&, juce::Component& target)> onTrackMenu;
     /** 마스터 스트립의 "마스터링" 단추. */
     std::function<void()> onMastering;
+    std::function<void (te::AudioTrack&, const juce::String& id)> onOpenEffect;
+    std::function<void (te::AudioTrack&, juce::Component& target)> onEffectMenu;
     /** 리버브 버스 스트립 (센드를 한 번이라도 쓰면 마스터 옆에 생긴다). 없으면 nullptr. */
     ChannelStrip* busStrip() { return buses_.getFirst(); }
     int numBusStrips() const { return buses_.size(); }

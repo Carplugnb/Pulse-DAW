@@ -5,6 +5,7 @@
 #include "UiTestPluginZoom.h"
 #include "UiTestGuide.h"
 #include "UiTestSounds.h"
+#include "UiTestMix.h"
 #include "UiTestOwn.h"
 #include "UiTestVideo.h"
 #include "../Edition.h"
@@ -127,6 +128,14 @@ inline int runUiTest (const juce::File& outDir)
         main.reset();
         folder.deleteRecursively();
         return check.finish ("UITEST(own)");
+    }
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "mix")
+    {
+        uiTestMixScreens (session, *main, check, snapshot, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(mix)");
     }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "video")
@@ -5289,6 +5298,7 @@ inline int runUiTest (const juce::File& outDir)
     uiTestGuide (session, *main, check, snapshot, pump);
     uiTestSounds (session, *main, check, snapshot, pump);
     uiTestOwnScreens (session, *main, check, snapshot, pump);
+    uiTestMixScreens (session, *main, check, snapshot, pump);
     uiTestVideo (session, *main, check, snapshot, pump);
     uiTestFlows (session, *main, check, snapshot, pump);
 
