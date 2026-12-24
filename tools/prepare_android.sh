@@ -71,6 +71,18 @@ fi
 # Projucer는 네이티브 하위 프로젝트를 모르니 만들어진 CMakeLists.txt 끝에 붙인다. gradle은 만든 .so를 모두 담는다.
 # (Windows 플러그인을 이 앱에서 돌리지 않는 판에는 자바 쪽도 없으므로 붙이지 않는다)
 cmake_app="$here/Builds/Android/app/CMakeLists.txt"
+
+# 한꺼번에 컴파일할 파일 수: ninja 는 코어 수 + 2 개를 함께 돌리는데, 큰 파일은 하나에 3 GB 까지 쓴다.
+# 메모리가 모자라면 CI 의 기계가 통째로 꺼졌다("The runner has received a shutdown signal"). 메모리 3.5 GB 에 하나, 코어 수까지만 돌린다.
+if ! grep -q "JOB_POOLS" "$cmake_app"; then
+    memory_kb="$(awk '/^MemTotal/ { print $2 }' /proc/meminfo 2> /dev/null || echo 16000000)"
+    jobs=$((memory_kb / 3500000))
+    cores="$(nproc 2> /dev/null || echo 4)"
+    [ "$jobs" -gt "$cores" ] && jobs="$cores"
+    [ "$jobs" -lt 1 ] && jobs=1
+    sed -i "s/^project(juce_jni_project)/project(juce_jni_project)\nset_property(GLOBAL PROPERTY JOB_POOLS pulse_compile=$jobs)\nset(CMAKE_JOB_POOL_COMPILE pulse_compile)/" "$cmake_app"
+    grep -n "JOB_POOL" "$cmake_app"
+fi
 if grep -q "third_party/winlator/java" "$here/PocketDAW.jucer" && ! grep -q "third_party/winlator/native" "$cmake_app"; then
     printf '\n# Pulse: Wine 플러그인 화면 (X 서버·Vortek)\nadd_subdirectory("%s" winlator-native)\n' \
         "$here/third_party/winlator/native" >> "$cmake_app"

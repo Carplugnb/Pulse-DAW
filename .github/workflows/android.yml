@@ -171,6 +171,16 @@ jobs:
           key: gradle-${{ hashFiles('PocketDAW/tools/gen_jucer.py') }}
           restore-keys: gradle-
 
+      # 큰 파일 여럿을 함께 컴파일하다 메모리가 모자라면 실행기가 통째로 꺼진다 (exit 143): 넘칠 자리를 만들어 둔다
+      - name: 스왑 넓히기
+        run: |
+          for at in /mnt /; do
+            [ "$(df --output=avail -BG "$at" | tail -1 | tr -dc 0-9)" -ge 24 ] || continue
+            sudo fallocate -l 10G "$at/pulse.swap" && sudo chmod 600 "$at/pulse.swap" && sudo mkswap "$at/pulse.swap" > /dev/null && sudo swapon "$at/pulse.swap" && break
+          done
+          free -h
+          df -h / /mnt || true
+
       - name: APK (Release, arm64-v8a)
         run: |
           exec > >(tee -a "$LOG") 2>&1

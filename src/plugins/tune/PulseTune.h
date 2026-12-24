@@ -19,7 +19,8 @@ public:
     static juce::StringArray scaleNames()
     {
         juce::StringArray names;
-        for (const auto* n : table()[scale].choices)
+        const auto all = table(); // 줄 안에서 바로 쓰면 도는 동안 이미 지워져 있다
+        for (const auto* n : all[scale].choices)
             names.add (juce::String::fromUTF8 (n));
         return names;
     }
