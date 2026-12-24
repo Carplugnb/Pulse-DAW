@@ -104,6 +104,7 @@ CallbackSeat callbackSeat;
 std::atomic<bool> apart { false };
 int callbackCpu = -1; // 콜백 스레드에서만
 std::atomic<bool> seatAgain { false };
+std::atomic<int> hops { 0 }; // 콜백이 코어를 옮긴 횟수 (옮길 때마다 비켜 앉히는 데 값이 든다)
 
 void blockStarts()
 {
@@ -111,6 +112,8 @@ void blockStarts()
     if (cpu == callbackCpu && ! seatAgain.load (std::memory_order_relaxed))
         return;
     seatAgain = false;
+    if (cpu != callbackCpu)
+        hops.fetch_add (1, std::memory_order_relaxed);
     callbackCpu = cpu;
     auto others = fastCores;
     if (apart.load (std::memory_order_relaxed) && cpu >= 0 && cpu < CPU_SETSIZE && CPU_ISSET (cpu, &others) && CPU_COUNT (&others) > 1)
@@ -360,6 +363,9 @@ void watch (bool on)
     auto& w = tracktion::graph::pulseWatch;
     w.on = false;
     w.clear();
+   #if JUCE_ANDROID
+    hops = 0;
+   #endif
     w.on = on;
 }
 
@@ -371,6 +377,9 @@ juce::String watched()
     juce::String t;
     t << "block " << ms (w.length.load()) << " ms, called " << juce::String ((double) w.fastCalled.load() / n, 1) << " big + " << juce::String ((double) w.slowCalled.load() / n, 1)
       << " small, all later in " << juce::roundToInt (100.0 * (double) w.calledLater.load() / n) << "%, " << ms (w.tail.load()) << " ms after the last track was taken";
+   #if JUCE_ANDROID
+    t << ", callback changed cores " << hops.load() << " times in " << (int) n << " blocks";
+   #endif
     for (size_t i = 0; i < w.threads.size(); ++i)
     {
         const auto& one = w.threads[i];
