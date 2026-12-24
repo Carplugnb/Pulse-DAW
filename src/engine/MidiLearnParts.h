@@ -28,6 +28,7 @@ struct Session::MidiTap : public te::PhysicalMidiInputDevice::Listener, private 
 
     void handleIncomingMidiMessage (const juce::MidiMessage& m) override
     {
+        session.noteLivePlaying(); // 치는 동안은 빠른 버퍼로
         // CC 는 MIDI 배우기·할당으로, 노트·CC·피치벤드는 '방금 연주 넣기' 기록으로 (메시지 스레드에서)
         Item item;
         item.channel = m.getChannel();

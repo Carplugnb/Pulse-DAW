@@ -5,6 +5,7 @@
 #include "../bridge/Installer.h"
 #include "../bridge/RuntimeSetup.h"
 #include "Components.h"
+#include "Icons.h"
 #include "UrlStream.h"
 #include "SystemInfo.h"
 
@@ -213,113 +214,43 @@ namespace plugin_import
     }
 } // namespace plugin_import
 
-/** 플러그인 추가 페이지 (시트 안): 파일 고르기 → 앱 안으로 복사 → 바로 검사. 받아 둔 것 목록과 지우기. */
-class PluginImportPage : public juce::Component, public ui::SheetContent, private juce::Timer
+/** 플러그인 설치를 맡는 일꾼. 파일만 고르면 나머지는 저절로:
+    앱 안으로 받기 → (처음이면) Windows 준비 → 창 없이 설치 → 새 플러그인 찾기.
+    MainComponent 가 들고 있어서, 시트를 닫고 다른 일을 해도 이어진다. */
+class PluginInstaller : private juce::Timer
 {
 public:
-    PluginImportPage()
+    enum class Stage { idle, preparing, installing, done };
+
+    ~PluginInstaller() override
     {
-        info_.setText (juce::String::fromUTF8 (
-                           "1. 설치 파일(.exe · .msi)이나 .vst3 · .zip 을 고르세요. 브라우저 다운로드나 파일 앱에서 그 파일을 눌러 'Pulse' 로 열어도 돼요.\n"
-                           "2. Pulse 가 창 없이 설치하고 플러그인을 찾아요. Windows 런타임이 없으면 먼저 받아요.\n"
-                           "3. 브라우저 '악기' 에서 골라 트랙에 넣으면 끝. 라이선스 파일도 같은 방법으로 넣으면 플러그인이 찾을 수 있어요 (Downloads)."),
-                       juce::dontSendNotification);
-        info_.setFont (theme::font (theme::type::label));
-        info_.setColour (juce::Label::textColourId, theme::textDim);
-        info_.setJustificationType (juce::Justification::topLeft);
-        addAndMakeVisible (info_);
-
-        ui::style (pick_, ui::Variant::primary);
-        pick_.onClick = [this] { pickFiles(); };
-        addAndMakeVisible (pick_);
-       #if ! JUCE_ANDROID
-        ui::style (pickFolder_, ui::Variant::secondary);
-        pickFolder_.onClick = [this] { pickFolder(); };
-        addAndMakeVisible (pickFolder_);
-       #endif
-
-        status_.setFont (theme::font (theme::type::label));
-        status_.setColour (juce::Label::textColourId, theme::text);
-        addAndMakeVisible (status_);
-
-        model_.owner = this; // 목록이 줄 수를 묻기 전에
-        list_.setModel (&model_);
-        list_.setRowHeight (theme::size::row);
-        list_.setColour (juce::ListBox::backgroundColourId, theme::surface);
-        list_.setOutlineThickness (0);
-        addAndMakeVisible (list_);
-        model_.owner = this;
-        refresh();
+        if (thread_ != nullptr)
+            thread_->stopThread (5000);
     }
 
-    /** 받은 뒤 (브라우저가 다시 검사하게). */
-    std::function<void()> onImported;
-
-    int preferredHeight (int) override { return 520; }
-
-    void refresh()
-    {
-        files_ = plugin_import::installed();
-        list_.updateContent();
-        list_.repaint();
-    }
-
-    int numInstalled() const { return files_.size(); }
-    juce::String status() const { return status_.getText(); }
-
-    ~PluginImportPage() override
-    {
-        if (installThread_ != nullptr)
-            installThread_->stopThread (5000);
-    }
-
-    /** 설치 프로그램을 돌리는 중인지 */
-    bool isInstalling() const { return installThread_ != nullptr && installThread_->isThreadRunning(); }
-
-    /** 설치 프로그램들을 뒤에서 차례로 처리한다. 끝나면 목록을 고치고 브라우저가 다시 검사하게 한다. */
-    void runInstallers (juce::Array<juce::File> files, juce::StringArray messagesSoFar = {})
-    {
-        if (files.isEmpty() || isInstalling())
-            return;
-       #if JUCE_ANDROID
-        // Windows 런타임이 아직 없으면 먼저 받아 깔고 이어서 설치한다 (따로 '런타임 받기' 를 찾아 누르지 않게)
-        if (! bridge::windowsProgramRunner().has_value() && bridge::setup::status().stage != bridge::setup::Stage::failed)
-        {
-            waitingFiles_ = std::move (files);
-            waitingMessages_ = std::move (messagesSoFar);
-            bridge::setup::start (true);
-            startTimer (500);
-            timerCallback();
-            return;
-        }
-       #endif
-        installingMessages_ = messagesSoFar;
-        installStartMs_ = juce::Time::getMillisecondCounterHiRes();
-        messagesSoFar.add (juce::String::fromUTF8 ("설치하는 중… (창 없이, 몇 분 걸릴 수 있어요)"));
-        status_.setText (messagesSoFar.joinIntoString ("\n"), juce::dontSendNotification);
-        messagesSoFar.removeRange (messagesSoFar.size() - 1, 1);
-        startTimer (1000); // 지난 시간을 보여 준다 (멈춘 것처럼 보이지 않게)
-        installThread_ = std::make_unique<InstallThread> (std::move (files),
-            [safe = juce::Component::SafePointer<PluginImportPage> (this), messagesSoFar] (juce::StringArray results) mutable
-            {
-                if (safe == nullptr)
-                    return;
-                messagesSoFar.addArray (results);
-                safe->status_.setText (messagesSoFar.joinIntoString ("\n"), juce::dontSendNotification);
-                safe->refresh();
-                if (safe->onImported)
-                    safe->onImported();
-                if (safe->onInstallersDone)
-                    safe->onInstallersDone();
-            });
-        installThread_->startThread();
-    }
-
-    /** 런타임을 기다리는 중인지 */
-    bool isWaitingForRuntime() const { return ! waitingFiles_.isEmpty(); }
-
-    /** 설치 프로그램 처리가 끝났을 때 (테스트용) */
+    /** 상태가 바뀔 때마다 (화면이 다시 그린다). */
+    std::function<void()> onChange;
+    /** 받아 둔 것이 바뀌었다: 브라우저가 다시 검사하게. fresh = 방금 설치한 플러그인 자리. */
+    std::function<void (const juce::Array<juce::File>& fresh)> onImported;
+    /** 설치 프로그램 처리가 끝났을 때 (시험용). */
     std::function<void()> onInstallersDone;
+
+    Stage stage() const { return stage_; }
+    bool isInstalling() const { return thread_ != nullptr && thread_->isThreadRunning(); }
+    bool isWaitingForRuntime() const { return ! waitingFiles_.isEmpty(); }
+    bool isBusy() const { return isInstalling() || isWaitingForRuntime(); }
+    /** 지금까지의 일 (여러 줄). */
+    juce::String status() const { return status_; }
+    void setStatus (const juce::String& t) { status_ = t; changed(); }
+    /** 막대에 보일 짧은 한 줄. */
+    juce::String headline() const
+    {
+        if (isWaitingForRuntime())
+            return ui::u8 ("Windows 플러그인을 쓸 준비를 하고 있어요 · ") + bridge::setup::describe (bridge::setup::status());
+        if (isInstalling())
+            return names_ + ui::u8 (" 설치하는 중 · ") + elapsed();
+        return {};
+    }
 
     /** 고른 파일들을 받는다 (안드로이드는 content:// 주소라 먼저 임시 파일로 복사). */
     void importUrls (const juce::Array<juce::URL>& urls)
@@ -344,7 +275,7 @@ public:
             {
                 auto name = displayName (url);
                 if (name.isEmpty())
-                    name = juce::String::fromUTF8 ("받은 파일");
+                    name = ui::u8 ("받은 파일");
                 local = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (name);
                 if (auto in = ui::openUrlStream (url))
                 {
@@ -356,7 +287,7 @@ public:
                 if (! local.existsAsFile() || local.getSize() == 0)
                 {
                     local.deleteFile();
-                    messages.add (name + juce::String::fromUTF8 (": 파일을 읽지 못했어요 · 파일 앱에서 그 파일을 'Pulse' 로 다시 열거나 '파일 고르기' 로 골라 주세요"));
+                    messages.add (name + ui::u8 (": 파일을 읽지 못했어요 · 파일 앱에서 그 파일을 'Pulse' 로 다시 열거나 '파일 고르기' 로 골라 주세요"));
                     continue;
                 }
             }
@@ -378,39 +309,106 @@ public:
             if (copied)
                 local.deleteFile();
         }
-        status_.setText (messages.joinIntoString ("\n"), juce::dontSendNotification);
-        refresh();
+        status_ = messages.joinIntoString ("\n");
+        if (installers.isEmpty())
+            stage_ = Stage::done;
+        changed();
         if (onImported)
-            onImported();
-        runInstallers (installers, messages);
+            onImported ({});
+        run (installers, messages);
     }
 
-    void paint (juce::Graphics& g) override
+    /** 설치 프로그램들을 뒤에서 차례로 처리한다. */
+    void run (juce::Array<juce::File> files, juce::StringArray messagesSoFar = {})
     {
-        g.setColour (theme::textDim);
-        g.setFont (theme::font (theme::type::label, true));
-        g.drawText (juce::String::fromUTF8 ("받아 둔 플러그인"), listTitle_, juce::Justification::bottomLeft);
-    }
-
-    void resized() override
-    {
-        auto r = getLocalBounds().reduced (theme::space::l, theme::space::m);
-        info_.setBounds (r.removeFromTop (78));
-        r.removeFromTop (theme::space::s);
-        auto buttons = r.removeFromTop (theme::size::control);
-        if (pickFolder_.isVisible())
+        if (files.isEmpty() || isInstalling())
+            return;
+        juce::StringArray names;
+        for (const auto& f : files)
+            names.add (f.getFileNameWithoutExtension());
+        names_ = names.size() == 1 ? names[0] : juce::String (names.size()) + ui::u8 ("개");
+       #if JUCE_ANDROID
+        // Windows 런타임이 아직 없으면 먼저 받아 깔고 이어서 설치한다 (따로 '런타임 받기' 를 찾아 누르지 않게)
+        if (! bridge::windowsProgramRunner().has_value() && bridge::setup::status().stage != bridge::setup::Stage::failed)
         {
-            pickFolder_.setBounds (buttons.removeFromRight (buttons.getWidth() / 2 - theme::space::xs));
-            buttons.removeFromRight (theme::space::s);
+            waitingFiles_ = std::move (files);
+            messages_ = std::move (messagesSoFar);
+            stage_ = Stage::preparing;
+            bridge::setup::start (true);
+            startTimer (500);
+            timerCallback();
+            return;
         }
-        pick_.setBounds (buttons);
-        r.removeFromTop (theme::space::s);
-        status_.setBounds (r.removeFromTop (44));
-        listTitle_ = r.removeFromTop (theme::space::xl);
-        list_.setBounds (r);
+       #endif
+        messages_ = messagesSoFar;
+        startMs_ = juce::Time::getMillisecondCounterHiRes();
+        stage_ = Stage::installing;
+        startTimer (1000); // 지난 시간을 보여 준다 (멈춘 것처럼 보이지 않게)
+        thread_ = std::make_unique<InstallThread> (std::move (files),
+            [weak = juce::WeakReference<PluginInstaller> (this)] (juce::StringArray results, juce::Array<juce::File> found)
+            {
+                if (auto* self = weak.get())
+                    self->finished (results, found);
+            });
+        thread_->startThread();
+        timerCallback();
     }
 
 private:
+    void changed() { if (onChange) onChange(); }
+
+    void finished (const juce::StringArray& results, const juce::Array<juce::File>& found)
+    {
+        stopTimer();
+        messages_.addArray (results);
+        status_ = messages_.joinIntoString ("\n");
+        stage_ = Stage::done;
+        if (thread_ != nullptr)
+            thread_->stopThread (2000); // 알림을 보내고 막 끝나는 중
+        changed();
+        if (onImported)
+            onImported (found);
+        if (onInstallersDone)
+            onInstallersDone();
+    }
+
+    juce::String elapsed() const
+    {
+        const auto secs = (int) ((juce::Time::getMillisecondCounterHiRes() - startMs_) / 1000.0);
+        return juce::String (secs / 60) + ":" + juce::String (secs % 60).paddedLeft ('0', 2);
+    }
+
+    void timerCallback() override
+    {
+        auto lines = messages_;
+        if (waitingFiles_.isEmpty())
+        {
+            if (! isInstalling())
+            {
+                stopTimer();
+                return;
+            }
+            lines.add (ui::u8 ("설치하는 중… (창 없이, 몇 분 걸릴 수 있어요) · ") + elapsed() + ui::u8 (" 지남"));
+            status_ = lines.joinIntoString ("\n");
+            changed();
+            return;
+        }
+        const auto st = bridge::setup::status();
+        if (bridge::windowsProgramRunner().has_value() || st.stage == bridge::setup::Stage::ready || st.stage == bridge::setup::Stage::failed)
+        {
+            stopTimer();
+            auto files = std::move (waitingFiles_);
+            waitingFiles_.clear();
+            if (st.stage == bridge::setup::Stage::failed)
+                lines.add (ui::u8 ("Windows 런타임을 받지 못했어요: ") + st.message + ui::u8 (" · 풀 수 있는 것만 풀어 볼게요"));
+            run (std::move (files), std::move (lines));
+            return;
+        }
+        lines.add (ui::u8 ("Windows 플러그인을 돌릴 런타임을 먼저 받는 중 · 끝나면 이어서 설치해요 — ") + bridge::setup::describe (st));
+        status_ = lines.joinIntoString ("\n");
+        changed();
+    }
+
     static juce::String displayName (const juce::URL& url)
     {
        #if JUCE_ANDROID
@@ -420,9 +418,208 @@ private:
         return url.getFileName();
     }
 
+    struct InstallThread : public juce::Thread
+    {
+        InstallThread (juce::Array<juce::File> f, std::function<void (juce::StringArray, juce::Array<juce::File>)> done)
+            : juce::Thread ("PocketDAW installer"), files (std::move (f)), onDone (std::move (done)) {}
+
+        void run() override
+        {
+            juce::StringArray results;
+            juce::Array<juce::File> found;
+            for (const auto& f : files)
+            {
+                if (threadShouldExit())
+                    break;
+                const auto r = plugin_import::runInstaller (f, [this] { return threadShouldExit(); });
+                results.add (r.message);
+                found.addArray (r.plugins);
+               #if JUCE_ANDROID
+                // 시험 · 문의용 기록 (앱의 바깥 파일 폴더: adb 로 가져갈 수 있다)
+                if (const juce::File ext ("/storage/emulated/0/Android/data/com.pocketdaw.app/files"); ext.isDirectory())
+                    ext.getChildFile ("installer-" + juce::Time::getCurrentTime().formatted ("%H%M%S") + ".txt")
+                        .replaceWithText (r.message + "\n" + r.log.joinIntoString ("\n"));
+               #endif
+                if (! r.ok)
+                    for (const auto& line : r.log)
+                        DBG (line);
+                if (f.isAChildOf (folders::cache().getChildFile ("setup")))
+                    f.deleteFile();
+            }
+            juce::MessageManager::callAsync ([done = onDone, results, found] { done (results, found); });
+        }
+
+        juce::Array<juce::File> files;
+        std::function<void (juce::StringArray, juce::Array<juce::File>)> onDone;
+    };
+
+    std::unique_ptr<InstallThread> thread_;
+    Stage stage_ = Stage::idle;
+    juce::Array<juce::File> waitingFiles_;
+    juce::StringArray messages_;
+    juce::String status_, names_;
+    double startMs_ = 0.0;
+
+    JUCE_DECLARE_WEAK_REFERENCEABLE (PluginInstaller)
+};
+
+/** 플러그인 추가 페이지 (시트 안): 파일 하나만 고르면 끝. 세 걸음이 어디까지 갔는지 보여 주고, 받아 둔 것 목록과 지우기가 있다.
+    일은 PluginInstaller 가 한다 (시트를 닫아도 이어진다). */
+class PluginImportPage : public juce::Component, public ui::SheetContent
+{
+public:
+    explicit PluginImportPage (PluginInstaller* shared = nullptr)
+        : own_ (shared == nullptr ? std::make_unique<PluginInstaller>() : nullptr), installer_ (shared == nullptr ? *own_ : *shared)
+    {
+        info_.setText (ui::u8 ("설치 파일 하나만 고르면 나머지는 앱이 해요. 플러그인 회사 사이트에서 Windows용을 받으면 돼요 (.exe · .msi · .zip · .vst3).\n"
+                               "라이선스 파일도 여기로 넣으면 플러그인이 다운로드 폴더에서 찾아요."),
+                       juce::dontSendNotification);
+        info_.setFont (theme::font (theme::type::label));
+        info_.setColour (juce::Label::textColourId, theme::textDim);
+        info_.setJustificationType (juce::Justification::topLeft);
+        info_.setMinimumHorizontalScale (1.0f);
+        addAndMakeVisible (info_);
+
+        ui::style (pick_, ui::Variant::primary);
+        pick_.onClick = [this] { pickFiles(); };
+        addAndMakeVisible (pick_);
+       #if ! JUCE_ANDROID
+        ui::style (pickFolder_, ui::Variant::secondary);
+        pickFolder_.onClick = [this] { pickFolder(); };
+        addAndMakeVisible (pickFolder_);
+       #endif
+
+        status_.setFont (theme::font (theme::type::label));
+        status_.setColour (juce::Label::textColourId, theme::text);
+        status_.setJustificationType (juce::Justification::topLeft);
+        status_.setMinimumHorizontalScale (1.0f);
+        addAndMakeVisible (status_);
+
+        model_.owner = this; // 목록이 줄 수를 묻기 전에
+        list_.setModel (&model_);
+        list_.setRowHeight (theme::size::row);
+        list_.setColour (juce::ListBox::backgroundColourId, theme::surface);
+        list_.setOutlineThickness (0);
+        addAndMakeVisible (list_);
+        installer_.onChange = [safe = juce::Component::SafePointer<PluginImportPage> (this)]
+        {
+            if (safe != nullptr)
+                safe->showStatus();
+        };
+        showStatus();
+        refresh();
+    }
+
+    int preferredHeight (int) override { return 560; }
+
+    void refresh()
+    {
+        files_ = plugin_import::installed();
+        list_.updateContent();
+        list_.repaint();
+    }
+
+    PluginInstaller& installer() { return installer_; }
+    juce::Button& pickButton() { return pick_; }
+    int numInstalled() const { return files_.size(); }
+    juce::String status() const { return installer_.status(); }
+    bool isInstalling() const { return installer_.isInstalling(); }
+    void importUrls (const juce::Array<juce::URL>& urls) { installer_.importUrls (urls); }
+
+    /** 세 걸음: Windows 준비 · 설치 · 트랙에 넣기 (0 = 아직, 1 = 하는 중, 2 = 끝) */
+    std::array<int, 3> steps() const
+    {
+        const auto stage = installer_.stage();
+        const auto ready = bridge::windowsProgramRunner().has_value();
+        const auto installing = stage == PluginInstaller::Stage::installing, done = stage == PluginInstaller::Stage::done;
+        return { ready || installing || done ? 2 : stage == PluginInstaller::Stage::preparing ? 1 : 0, installing ? 1 : done ? 2 : 0, done ? 2 : 0 };
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        // 세 걸음: 끝난 것은 체크, 하는 중인 것은 채운 점
+        static const char* names[] = { "Windows 플러그인 준비 (처음 한 번)", "설치", "새 트랙에 넣기" };
+        const auto state = steps();
+        auto r = stepArea_;
+        const auto h = r.getHeight() / 3;
+        for (size_t i = 0; i < 3; ++i)
+        {
+            auto line = r.removeFromTop (h);
+            auto dot = line.removeFromLeft (h).toFloat().withSizeKeepingCentre (20.0f, 20.0f);
+            if (state[i] == 2)
+            {
+                g.setColour (theme::primary);
+                g.fillEllipse (dot);
+                juce::Path tick;
+                tick.startNewSubPath (dot.getX() + 5.5f, dot.getCentreY() + 0.5f);
+                tick.lineTo (dot.getX() + 8.8f, dot.getBottom() - 6.0f);
+                tick.lineTo (dot.getRight() - 5.0f, dot.getY() + 6.5f);
+                g.setColour (theme::onPrimary);
+                g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+            else
+            {
+                g.setColour (state[i] == 1 ? theme::primary : theme::outline);
+                g.drawEllipse (dot.reduced (1.0f), 2.0f);
+                if (state[i] == 1)
+                    g.fillEllipse (dot.reduced (6.0f));
+                g.setColour (state[i] == 1 ? theme::text : theme::textDim);
+                g.setFont (theme::small (theme::type::caption, true));
+                if (state[i] == 0)
+                    g.drawText (juce::String ((int) i + 1), dot, juce::Justification::centred);
+            }
+            g.setColour (state[i] == 0 ? theme::textDim : theme::text);
+            g.setFont (theme::font (theme::type::body, state[i] == 1));
+            g.drawText (ui::u8 (names[i]), line.withTrimmedLeft (theme::space::s), juce::Justification::centredLeft, true);
+        }
+        g.setColour (theme::textDim);
+        g.setFont (theme::font (theme::type::label, true));
+        g.drawText (ui::u8 ("받아 둔 플러그인"), listTitle_, juce::Justification::bottomLeft);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (theme::space::l, theme::space::m);
+        const auto low = getHeight() < 330; // 폰 가로: 설명을 줄이고 단추와 걸음이 먼저 보이게
+        info_.setVisible (! low);
+        if (! low)
+        {
+            info_.setBounds (r.removeFromTop (getWidth() < 460 ? 76 : 58));
+            r.removeFromTop (theme::space::s);
+        }
+        auto buttons = r.removeFromTop (theme::size::control);
+        if (pickFolder_.isVisible())
+        {
+            pickFolder_.setBounds (buttons.removeFromRight (buttons.getWidth() / 2 - theme::space::xs));
+            buttons.removeFromRight (theme::space::s);
+        }
+        pick_.setBounds (buttons);
+        r.removeFromTop (theme::space::m);
+        stepArea_ = r.removeFromTop (28 * 3);
+        r.removeFromTop (theme::space::s);
+        status_.setBounds (r.removeFromTop (status_.getText().isEmpty() ? 0 : 44));
+        listTitle_ = r.removeFromTop (theme::space::xl);
+        list_.setBounds (r);
+    }
+
+private:
+    void showStatus()
+    {
+        // 긴 기록은 뒤쪽 두 줄만 (앞은 지난 일)
+        auto lines = juce::StringArray::fromLines (installer_.status());
+        lines.removeEmptyStrings();
+        if (lines.size() > 2)
+            lines.removeRange (0, lines.size() - 2);
+        status_.setText (lines.joinIntoString ("\n"), juce::dontSendNotification);
+        pick_.setEnabled (! installer_.isBusy());
+        refresh();
+        resized();
+        repaint();
+    }
+
     void pickFiles()
     {
-        chooser_ = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("플러그인 파일"), juce::File(), "*");
+        chooser_ = std::make_unique<juce::FileChooser> (ui::u8 ("플러그인 파일"), juce::File(), "*");
         chooser_->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                    | juce::FileBrowserComponent::canSelectMultipleItems,
                                [safe = juce::Component::SafePointer<PluginImportPage> (this)] (const juce::FileChooser& fc)
@@ -434,7 +631,7 @@ private:
 
     void pickFolder()
     {
-        chooser_ = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("VST3 묶음 폴더"));
+        chooser_ = std::make_unique<juce::FileChooser> (ui::u8 ("VST3 묶음 폴더"));
         chooser_->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                                [safe = juce::Component::SafePointer<PluginImportPage> (this)] (const juce::FileChooser& fc)
                                {
@@ -475,96 +672,85 @@ private:
             if (plugin_import::isAppCopy (f))
             {
                 f.isDirectory() ? f.deleteRecursively() : f.deleteFile();
-                owner->status_.setText (f.getFileName() + juce::String::fromUTF8 (" 을(를) 지웠어요"), juce::dontSendNotification);
+                owner->installer_.setStatus (f.getFileName() + ui::u8 (" 을(를) 지웠어요"));
             }
             else
             {
                 bridge::forgetPluginLocation (f);
-                owner->status_.setText (f.getFileName() + juce::String::fromUTF8 (" 을(를) 목록에서 뺐어요 (설치된 파일은 그대로)"), juce::dontSendNotification);
+                owner->installer_.setStatus (f.getFileName() + ui::u8 (" 을(를) 목록에서 뺐어요 (설치된 파일은 그대로)"));
             }
             owner->refresh();
-            if (owner->onImported)
-                owner->onImported();
+            if (owner->installer_.onImported)
+                owner->installer_.onImported ({});
         }
     };
 
-    struct InstallThread : public juce::Thread
-    {
-        InstallThread (juce::Array<juce::File> f, std::function<void (juce::StringArray)> done)
-            : juce::Thread ("PocketDAW installer"), files (std::move (f)), onDone (std::move (done)) {}
-
-        void run() override
-        {
-            juce::StringArray results;
-            for (const auto& f : files)
-            {
-                if (threadShouldExit())
-                    break;
-                const auto r = plugin_import::runInstaller (f, [this] { return threadShouldExit(); });
-                results.add (r.message);
-               #if JUCE_ANDROID
-                // 시험 · 문의용 기록 (앱의 바깥 파일 폴더: adb 로 가져갈 수 있다)
-                if (const juce::File ext ("/storage/emulated/0/Android/data/com.pocketdaw.app/files"); ext.isDirectory())
-                    ext.getChildFile ("installer-" + juce::Time::getCurrentTime().formatted ("%H%M%S") + ".txt")
-                        .replaceWithText (r.message + "\n" + r.log.joinIntoString ("\n"));
-               #endif
-                if (! r.ok)
-                    for (const auto& line : r.log)
-                        DBG (line);
-                if (f.isAChildOf (folders::cache().getChildFile ("setup")))
-                    f.deleteFile();
-            }
-            juce::MessageManager::callAsync ([done = onDone, results] { done (results); });
-        }
-
-        juce::Array<juce::File> files;
-        std::function<void (juce::StringArray)> onDone;
-    };
-
-    void timerCallback() override
-    {
-        if (waitingFiles_.isEmpty())
-        {
-            if (! isInstalling())
-            {
-                stopTimer();
-                return;
-            }
-            const auto secs = (int) ((juce::Time::getMillisecondCounterHiRes() - installStartMs_) / 1000.0);
-            auto lines = installingMessages_;
-            lines.add (juce::String::fromUTF8 ("설치하는 중… (창 없이, 몇 분 걸릴 수 있어요) · ") + juce::String (secs / 60) + ":"
-                       + juce::String (secs % 60).paddedLeft ('0', 2) + juce::String::fromUTF8 (" 지남"));
-            status_.setText (lines.joinIntoString ("\n"), juce::dontSendNotification);
-            return;
-        }
-        const auto st = bridge::setup::status();
-        if (bridge::windowsProgramRunner().has_value() || st.stage == bridge::setup::Stage::ready || st.stage == bridge::setup::Stage::failed)
-        {
-            stopTimer();
-            auto files = std::move (waitingFiles_);
-            auto messages = std::move (waitingMessages_);
-            waitingFiles_.clear();
-            if (st.stage == bridge::setup::Stage::failed)
-                messages.add (juce::String::fromUTF8 ("Windows 런타임을 받지 못했어요: ") + st.message + juce::String::fromUTF8 (" · 풀 수 있는 것만 풀어 볼게요"));
-            runInstallers (std::move (files), std::move (messages));
-            return;
-        }
-        auto lines = waitingMessages_;
-        lines.add (juce::String::fromUTF8 ("Windows 플러그인을 돌릴 런타임을 먼저 받는 중 · 끝나면 이어서 설치해요 — ") + bridge::setup::describe (st));
-        status_.setText (lines.joinIntoString ("\n"), juce::dontSendNotification);
-    }
-
-    juce::Array<juce::File> waitingFiles_;
-    juce::StringArray waitingMessages_, installingMessages_;
-    double installStartMs_ = 0.0;
+    std::unique_ptr<PluginInstaller> own_;
+    PluginInstaller& installer_;
     juce::Label info_, status_;
-    std::unique_ptr<InstallThread> installThread_;
-    juce::TextButton pick_ { juce::String::fromUTF8 ("파일 고르기 (.vst3 · .dll · .zip · .exe · .msi)") }, pickFolder_ { juce::String::fromUTF8 ("VST3 폴더 고르기") };
+    juce::TextButton pick_ { ui::u8 ("설치 파일 고르기") }, pickFolder_ { ui::u8 ("VST3 폴더 고르기") };
     juce::ListBox list_;
-    juce::Rectangle<int> listTitle_;
+    juce::Rectangle<int> stepArea_, listTitle_;
     juce::Array<juce::File> files_;
     Model model_;
     std::unique_ptr<juce::FileChooser> chooser_;
+};
+
+/** 설치하는 동안 화면 아래에 뜨는 막대 (시트를 닫고 다른 일을 해도 어디까지 됐는지 보인다). 톡 = 설치 화면 다시 열기. */
+class InstallProgressBar : public juce::Component, private juce::Timer
+{
+public:
+    explicit InstallProgressBar (PluginInstaller& i) : installer_ (i) { startTimerHz (2); }
+
+    std::function<void()> onOpen;
+    /** 설치 시트가 열려 있으면 막대는 필요 없다 */
+    std::function<bool()> sheetOpen;
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (e.mouseWasClicked() && onOpen)
+            onOpen();
+    }
+    void parentSizeChanged() override { place(); }
+    void visibilityChanged() override { place(); }
+    void place()
+    {
+        if (auto* p = getParentComponent())
+            setBounds (p->getLocalBounds().withSizeKeepingCentre (juce::jmin (520, p->getWidth() - 32), 44).withY (p->getHeight() - 44 - 88 - 56));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds();
+        g.setColour (theme::surfaceHigh);
+        g.fillRoundedRectangle (r.toFloat(), 14.0f);
+        // 끝이 언제인지 모르는 일: 점 셋이 차례로 밝아진다
+        auto dots = r.removeFromLeft (52).toFloat();
+        for (int i = 0; i < 3; ++i)
+        {
+            g.setColour (theme::primary.withAlpha (i == phase_ % 3 ? 1.0f : 0.35f));
+            g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ dots.getX() + 18.0f + (float) i * 11.0f, dots.getCentreY() }));
+        }
+        g.setColour (theme::text);
+        g.setFont (theme::font (theme::type::label, true));
+        g.drawText (installer_.headline(), r.withTrimmedRight (theme::space::m), juce::Justification::centredLeft, true);
+    }
+
+private:
+    void timerCallback() override
+    {
+        const auto on = installer_.isBusy() && ! (sheetOpen != nullptr && sheetOpen());
+        if (on != isVisible())
+            setVisible (on);
+        if (on)
+        {
+            ++phase_;
+            repaint();
+        }
+    }
+
+    PluginInstaller& installer_;
+    int phase_ = 0;
 };
 
 } // namespace pd

@@ -4,6 +4,7 @@
 #include "AppSettings.h"
 #include "Theme.h"
 #include "../engine/Articulations.h"
+#include "../plugins/drums/DrumNames.h"
 
 namespace pd
 {
@@ -103,7 +104,7 @@ void PianoRoll::selectionChanged()
     repaint();
 }
 
-/** Logic처럼 클립을 열면 클립 길이가 화면 너비에 맞게 자동 확대된다. */
+/** 클립을 열면 클립 길이가 화면 너비에 맞게 자동 확대된다. */
 void PianoRoll::fitClipWidth()
 {
     if (getWidth() <= (int) keyWidth + 40 || session_.selectedClip() == nullptr)
@@ -348,7 +349,7 @@ te::MidiNote* PianoRoll::addNote (int pitch, double start, double length, int ve
     beginEdit ("Add note");
     auto* note = l->addNote (juce::jlimit (0, 127, pitch), beatPos (juce::jmax (0.0, start)),
                              beatLen (juce::jmax (minLength(), length)), velocity, 0, &session_.undoManager());
-    // 주법을 고를 수 있는 악기면 지금 고른 주법을 새 노트에 붙인다 (Logic처럼 노트마다 주법 번호)
+    // 주법을 고를 수 있는 악기면 지금 고른 주법을 새 노트에 붙인다
     if (note != nullptr)
         if (auto* source = articulationSource(); source != nullptr && ! source->articulationNames().isEmpty())
             articulations::set (*note, source->currentArticulation() + 1, &session_.undoManager());
@@ -1172,7 +1173,7 @@ void PianoRoll::contextRequested (const PointerEvent& ev)
 
     if (ev.kind == PointerKind::touch && hit != nullptr && (mode_ == Mode::pencil || mode_ == Mode::brush))
     {
-        deleteNotes ({ hit }); // Pencil·Brush: 길게 누르면 삭제 (Logic과 같음)
+        deleteNotes ({ hit }); // Pencil·Brush: 길게 누르면 삭제
         return;
     }
 
@@ -1529,7 +1530,7 @@ void PianoRoll::paint (juce::Graphics& g)
         trimhandle::drawReadout (g, clipEndHandle(), trimhandle::lengthText (ghostClipEnd_ - clipFrom(), session_.beatsPerBarAt (contentStart() + clipFrom())),
                                  { keyWidth, rulerHeight + 2.0f, w - keyWidth, h - rulerHeight - 4.0f });
 
-    // 왼쪽 건반 (Logic처럼 실제 건반 모양)
+    // 왼쪽 건반
     if (dirty.getX() < keyWidth)
     {
         g.setColour (juce::Colour (0xffdcdce0));
@@ -1537,6 +1538,7 @@ void PianoRoll::paint (juce::Graphics& g)
         juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (juce::Rectangle<float> (0.0f, rulerHeight, keyWidth, h - rulerHeight).toNearestInt());
         g.setFont (theme::small (juce::jmin (10.5f, rowH - 2.0f), true));
+        const auto drumTrack = isDrumTrack();
 
         for (int p = lowPitch; p <= highPitch; ++p)
         {
@@ -1546,6 +1548,19 @@ void PianoRoll::paint (juce::Graphics& g)
             {
                 g.setColour (theme::blue);
                 g.fillRect (0.0f, y, keyWidth, rowH);
+            }
+
+            // 드럼 트랙: 건반 대신 드럼 이름
+            if (const auto name = drumTrack ? drums::noteName (p) : juce::String(); name.isNotEmpty())
+            {
+                g.setColour (juce::Colour (0xff8a8a90).withAlpha (0.45f));
+                g.fillRect (0.0f, y + rowH - 1.0f, keyWidth, 1.0f);
+                if (rowH >= 9.0f)
+                {
+                    g.setColour (p == previewPitch_ ? juce::Colours::white : juce::Colour (0xff3a3a3e));
+                    g.drawText (name, juce::Rectangle<float> (3.0f, y, keyWidth - 5.0f, rowH), juce::Justification::centredLeft, true);
+                }
+                continue;
             }
 
             if (isBlackKey (p))
@@ -1591,6 +1606,13 @@ void PianoRoll::paint (juce::Graphics& g)
 
 namespace pd
 {
+
+bool PianoRoll::isDrumTrack() const
+{
+    auto* clip = session_.selectedClip();
+    auto* track = clip != nullptr ? dynamic_cast<te::AudioTrack*> (clip->getTrack()) : session_.selectedTrack();
+    return track != nullptr && session_.drumKit (*track).isNotEmpty();
+}
 
 ArticulationSource* PianoRoll::articulationSource() const
 {

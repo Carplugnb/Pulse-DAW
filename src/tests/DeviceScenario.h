@@ -1,4 +1,5 @@
 #pragma once
+#include "LinkPeer.h"
 #include "../ui/MainComponent.h"
 #include <atomic>
 #include <deque>
@@ -8,6 +9,7 @@ namespace pd::bridge { class RemoteEditorView; }
 
 namespace pd
 {
+class AddTrackPage;
 
 /** 실기기 조작성 시나리오 (Firebase Test Lab "게임 루프" 로 켜진다. PC 는 `--scenario`).
     진짜 창에 터치를 넣어(손가락과 같은 길: 창 → 부품 찾기 → 메뉴 · 시트) 정해진 순서로 써 보고
@@ -25,6 +27,8 @@ public:
     static int scenarioNumber();
     /** 결과 폴더: 안드로이드는 /sdcard/Android/data/<패키지>/files/scenario (Test Lab 이 가져간다). */
     static juce::File defaultOutputFolder();
+    /** 켜지는 동안과 화면이 굳는 동안의 스택 기록 (StallTrace.h, 시나리오마다 하나) */
+    static juce::File stallFile();
     /** 안드로이드: 액티비티를 닫는다 (게임 루프가 끝났다고 알린다). */
     static void finishActivity();
 
@@ -45,6 +49,17 @@ private:
     void build();
     void buildWine();  // 2: Wine + Box64 런타임 설치 · 접두 · 검사 · 플러그인 띄우기 · 소리 · 화면 멈춤
     void buildSong();  // 3: 곡 하나를 처음부터 끝까지 (DeviceScenarioSong.cpp)
+    void buildBench(); // 4: 한계 재기 (DeviceScenarioBench.cpp)
+    int lateSounds() const;
+    juce::int64 soundMemoryMb() const;
+    bool benchStopped_[3] {}; // 예전 방식 · 고친 것 · 버퍼까지 저절로 (DeviceScenarioBench.cpp 의 modes)
+    int benchBest_[3] {}, benchLate_ = 0, benchBuffer0_ = 0;
+    double benchCpu0_ = 0.0;
+    juce::Array<int> benchBuffers_;
+    void handleSteps(); // 1 가운데 길이 손잡이 부분 (DeviceScenarioMore.cpp)
+    void buildTempo();  // 1 의 끝: 빠르기 창 · Link (DeviceScenarioTempo.cpp)
+    std::vector<double> tapTimes_;
+    std::unique_ptr<test::LinkPeer> linkPeer_;
     /** 기다리는 동안 화면 스레드가 얼마나 멈췄는지 · 메모리 · 자식 프로세스를 재서 남긴다 */
     void watchHealth (const juce::String& phase);
     int number_ = 1;
@@ -73,6 +88,10 @@ private:
     juce::Component* findByTitle (const juce::String& text, bool exact = false) const;
     juce::Component* findByTooltip (const juce::String& prefix) const;
     juce::Component& top() const { return *main_.getTopLevelComponent(); }
+
+    /** + 를 손가락으로 누르고 "트랙 추가" 창이 뜨면 choose 를 한다 (앞 화면이 닫히는 중이라 안 떴으면 다시 누른다). */
+    void openAddTrack (const juce::String& what, std::function<void (AddTrackPage&)> choose);
+    AddTrackPage* addTrackPage() const;
 
     void check (bool ok, const juce::String& what);
     /** 마지막으로 뜬 메뉴(하위 메뉴까지)에서 그 글자로 시작하는 항목을 직접 고른다 (손가락으로 안 될 때 이어 가려고). */
@@ -117,6 +136,10 @@ private:
     int tracksBefore_ = 0;
     bool covered_ = false;
     te::EditItemID songClip_, joinTrack_;
+    te::EditItemID handleClip_; // 길이 손잡이를 볼 리전
+    int handleRow_ = 0;
+    double handleLength_ = 0.0;
+    juce::Point<float> handleAt_;
     std::unique_ptr<juce::ChildProcess> linkOpener_; // Wine 안에서 인터넷 주소를 여는 프로그램
     juce::StringArray links_;
     juce::String menuText_;

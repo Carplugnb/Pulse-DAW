@@ -8,7 +8,7 @@
 namespace pd
 {
 
-/** 기기 부하 표시 (Logic의 CPU 미터처럼, 위 막대). 오디오 CPU 막대 + 발열 점.
+/** 기기 부하 표시. 오디오 CPU 막대 + 발열 점.
     누르면 자세히: CPU · 남은 메모리 · 발열 · 무거운 트랙, 그리고 '가장 무거운 트랙 얼리기'.
     한계에 가까워지면(CPU 85% 넘게 몇 초, 발열 '심함' 이상) 미리 알린다. */
 class LoadMeter : public juce::Component, public juce::SettableTooltipClient, private juce::Timer

@@ -6,12 +6,15 @@
 #include "DeviceTuning.h"
 #include "Articulations.h"
 #include "InputMonitor.h"
+#include "LinkSync.h"
 #include "Metronome.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 
 namespace pd
 {
+
+static constexpr const char* nativeBufferKey = "nativeBuffer"; // 기기가 한 번에 주고받는 묶음 (audiostream::nativeBuffer)
 
 //==============================================================================
 /** 렌더링 같은 긴 작업을 그 자리에서 끝까지 돌린다.
@@ -35,6 +38,9 @@ std::unique_ptr<te::UIBehaviour> Session::makeUIBehaviour()
 struct PocketEngineBehaviour : public te::EngineBehaviour
 {
     int getNumberOfCPUsToUseForAudio() override { return tuning::audioThreadCount(); }
+
+    /** 소리 장치는 Session 이 연다 (출력만). 엔진이 먼저 열게 두면 처음 켤 때 마이크까지 열었다가 닫고 다시 연다. */
+    bool autoInitialiseDeviceManager() override { return false; }
 
     /** 리전 파라미터 (원래 노트는 그대로, 재생할 때만): 세기 더하기 · 조옮김 · 딜레이(ms). Session::setClipPlayParams 참고. */
     juce::MidiMessageSequence createPlaybackMidiSequence (const te::MidiList& source, te::MidiClip& clip, te::MidiList::TimeBase tb, bool mpe) override
@@ -202,6 +208,37 @@ void Session::ensureOutputOnlyDevice()
     };
 }
 
+/** 처음 켤 때 열 소리 장치를 열기 전에 정한다: 출력만, 기기의 원래 샘플레이트, 이 기기에 맞는 버퍼.
+    그냥 열면 기본값(버퍼 40ms)으로 열었다가 버퍼를 맞추려고 닫고 다시 연다. 안드로이드에서는 여닫을 때마다 0.3~0.5초가 든다. */
+void Session::prepareFirstAudioSetup()
+{
+    auto& dm = engine_.getDeviceManager().deviceManager;
+    for (auto* type : dm.getAvailableDeviceTypes())
+    {
+        const auto outputs = type->getDeviceNames (false);
+        if (outputs.isEmpty())
+            continue;
+        const auto name = outputs[juce::jlimit (0, outputs.size() - 1, type->getDefaultDeviceIndex (false))];
+        const std::unique_ptr<juce::AudioIODevice> device (type->createDevice (name, {})); // 만들기만 하고 열지는 않는다
+        if (device == nullptr)
+            continue;
+        const auto rate = tuning::pickSampleRate (device->getAvailableSampleRates(), device->getCurrentSampleRate());
+        const auto buffer = tuning::pickBufferSize (device->getAvailableBufferSizes(), rate, tuning::bufferTargetMs (tuning::deviceInfo().klass));
+        if (rate <= 0.0 || buffer <= 0)
+            continue;
+
+        juce::XmlElement setup ("DEVICESETUP"); // juce::AudioDeviceManager 가 저장하는 모양 그대로
+        setup.setAttribute ("deviceType", type->getTypeName());
+        setup.setAttribute ("audioOutputDeviceName", name);
+        setup.setAttribute ("audioInputDeviceName", "");
+        setup.setAttribute ("audioDeviceRate", rate);
+        setup.setAttribute ("audioDeviceBufferSize", buffer);
+        setup.setAttribute ("audioDeviceInChans", "0");
+        engine_.getPropertyStorage().setXmlProperty (te::SettingID::audio_device_setup, setup);
+        return;
+    }
+}
+
 void Session::applyLowLatencyDefaults()
 {
     auto& dm = engine_.getDeviceManager().deviceManager;
@@ -223,10 +260,112 @@ void Session::applyLowLatencyDefaults()
     }
 }
 
+//==============================================================================
+audiostream::State Session::audioStream()
+{
+    auto* d = deviceManager().getCurrentAudioDevice();
+    return d != nullptr ? audiostream::read (*d) : audiostream::State();
+}
+
+void Session::noteLivePlaying()
+{
+    liveUntilMs_ = juce::Time::getMillisecondCounterHiRes() + 8000.0;
+}
+
+void Session::setAutoBuffer (bool on)
+{
+    if (autoBuffer_ == on)
+        return;
+    autoBuffer_ = on;
+    if (auto* d = deviceManager().getCurrentAudioDevice(); d != nullptr && ! on)
+        audiostream::set (*d, d->getCurrentBufferSizeSamples(), 0); // 사람이 정한 버퍼로
+}
+
+void Session::tickAudioStream()
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto seconds = streamTickMs_ > 0.0 ? juce::jmin (1.0, (now - streamTickMs_) / 1000.0) : 0.0;
+    streamTickMs_ = now;
+
+    auto* device = deviceManager().getCurrentAudioDevice();
+    if (device == nullptr || ! autoBuffer_)
+        return;
+    const auto s = audiostream::read (*device);
+    if (! s.adjustable)
+        return;
+
+    if (s.asked == 0 || ! bufferRule_.isOpen()) // 막 연 장치
+    {
+        // 버퍼는 CPU 빠르기로만 정한다 (메모리는 상관없다)
+        static const auto klass = [] { const auto d = tuning::deviceInfo(); return tuning::classify (0, d.topFreqKHz, d.bigCores); }();
+        streamName_ = device->getName();
+        if (s.burst > 0 && s.burst != audiostream::nativeBuffer()) // 지난번과 다른 장치로 소리가 나간다: 켤 때 넣어 줄 값을 고친다
+        {
+            audiostream::setNativeBuffer (s.burst);
+            engine_.getPropertyStorage().setPropertyItem (te::SettingID::audio_device_setup, nativeBufferKey, s.burst);
+        }
+        savedBuffer_ = audiostream::BufferRule::Memory::fromString (loadBufferMemory != nullptr ? loadBufferMemory (streamName_) : juce::String());
+        bufferRule_.open (s.burst, s.capacity, device->getCurrentSampleRate(), klass, savedBuffer_);
+        perf::Log::get().log ("AUDIO stream " + streamName_ + (s.exclusive ? " exclusive" : " shared") + ", burst " + juce::String (s.burst) + ", capacity "
+                              + juce::String (s.capacity) + ", live buffer " + juce::String (bufferRule_.quick()) + ", playback buffer " + juce::String (bufferRule_.relaxed()));
+    }
+
+    audiostream::BufferRule::Now n;
+    n.seconds = seconds;
+    n.live = now < liveUntilMs_.load() || recording_ || InputMonitorBus::shared().activeId() != 0;
+    n.playing = isPlaying() || link_->isFollowing(); // 다른 기기와 맞출 때는 틀고 멈출 때 지연이 달라지지 않게
+    n.buffer = s.buffer;
+    n.grown = s.grown;
+    n.wallMs = juce::Time::currentTimeMillis();
+    if (const auto wanted = bufferRule_.step (n); wanted > 0 && wanted != s.asked)
+        audiostream::set (*device, wanted, bufferRule_.ceiling());
+
+    if (! (bufferRule_.memory() == savedBuffer_))
+    {
+        savedBuffer_ = bufferRule_.memory();
+        if (saveBufferMemory != nullptr)
+            saveBufferMemory (streamName_, savedBuffer_.toString());
+    }
+}
+
+//==============================================================================
+void Session::enableMidiInputs()
+{
+    for (auto& midiIn : engine_.getDeviceManager().getMidiInDevices())
+    {
+        midiIn->setMonitorMode (te::InputDevice::MonitorMode::on);
+        midiIn->setEnabled (! mutedMidi_.contains (midiIn->getName()));
+    }
+}
+
+void Session::setMutedMidiInputs (const juce::StringArray& names)
+{
+    if (names == mutedMidi_)
+        return;
+    mutedMidi_ = names;
+    enableMidiInputs();
+}
+
+void Session::setMidiInputEnabled (const juce::MidiDeviceInfo& device, bool on)
+{
+    auto names = mutedMidi_;
+    if (on)
+        names.removeString (device.name);
+    else
+        names.addIfNotAlreadyThere (device.name);
+    setMutedMidiInputs (names);
+}
+
 void Session::checkAudioDevices()
 {
-    if (recording_ || isPlaying())
-        return; // 재생·녹음 중에는 장치를 건드리지 않는다 (끊김 방지)
+    if (audioDevicesMayHaveChanged != nullptr)
+    {
+        deviceCheckPending_ = audioDevicesMayHaveChanged() || deviceCheckPending_ || ! outputsKnown_;
+        if (! deviceCheckPending_)
+            return;
+    }
+    else if (recording_ || isPlaying())
+        return; // 목록을 훑는 것만으로도 느린 곳 (PC): 재생·녹음 중에는 보지 않는다
 
     auto& dm = engine_.getDeviceManager().deviceManager;
     auto* type = dm.getCurrentDeviceTypeObject();
@@ -238,13 +377,20 @@ void Session::checkAudioDevices()
     {
         lastOutputs_ = outputs;
         outputsKnown_ = true;
+        deviceCheckPending_ = false;
         return;
     }
     if (outputs == lastOutputs_)
+    {
+        deviceCheckPending_ = false;
         return;
+    }
 
     auto setup = dm.getAudioDeviceSetup();
     const auto change = tuning::onDeviceListChanged (lastOutputs_, outputs, setup.outputDeviceName);
+    if ((recording_ || isPlaying()) && ! change.lostCurrent)
+        return; // 재생 · 녹음 중에는 쓰던 장치가 빠졌을 때만 옮긴다 (끊김 방지). 멈추면 다시 본다
+    deviceCheckPending_ = false;
     lastOutputs_ = outputs;
     if (change.switchTo.isEmpty() || change.switchTo == setup.outputDeviceName)
         return;
@@ -272,14 +418,19 @@ double Session::roundTripLatencyMs() const
     auto* d = engine_.getDeviceManager().deviceManager.getCurrentAudioDevice();
     if (d == nullptr || d->getCurrentSampleRate() <= 0.0)
         return 0.0;
+   #if JUCE_ANDROID
+    return 1000.0 * (audiostream::inputDelay (*d) + audiostream::outputDelay (*d)); // 두 값에 버퍼가 들어 있다
+   #else
     const auto samples = d->getInputLatencyInSamples() + d->getOutputLatencyInSamples() + 2 * d->getCurrentBufferSizeSamples();
     return 1000.0 * samples / d->getCurrentSampleRate();
+   #endif
 }
 
 //==============================================================================
 Session::Session (const juce::File& projectsFolder, bool openLastProject) : folder_ (projectsFolder)
 {
     folder_.createDirectory();
+    link_ = std::make_unique<LinkSync> (*this);
     liveLoopTimer_.tick = [this] { pollLiveLoops(); };
 
    #if TRACKTION_AIR_WINDOWS
@@ -296,21 +447,25 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
 
     // 출력 2채널. 녹음을 붙일 때 입력 채널과 RECORD_AUDIO 권한을 추가한다.
     // 저장된 장치 설정이 없으면(처음 켤 때) 모바일 저지연 값으로 연다. 사용자가 바꾼 값은 엔진이 저장해 둔다.
-    const auto firstRun = engine_.getPropertyStorage().getXmlProperty (te::SettingID::audio_device_setup) == nullptr;
+    auto& storage = engine_.getPropertyStorage();
+    const auto firstRun = storage.getXmlProperty (te::SettingID::audio_device_setup) == nullptr;
+    audiostream::setNativeBuffer ((int) storage.getPropertyItem (te::SettingID::audio_device_setup, nativeBufferKey, 0));
+   #if JUCE_ANDROID
+    if (firstRun)
+        prepareFirstAudioSetup();
+   #endif
     engine_.getDeviceManager().initialise (0, 2);
     ensureOutputOnlyDevice();
    #if JUCE_ANDROID
     if (firstRun)
         applyLowLatencyDefaults();
+    if (const auto known = audiostream::nativeBuffer(); known > 0)
+        storage.setPropertyItem (te::SettingID::audio_device_setup, nativeBufferKey, known);
    #else
     juce::ignoreUnused (firstRun);
    #endif
 
-    for (auto& midiIn : engine_.getDeviceManager().getMidiInDevices())
-    {
-        midiIn->setMonitorMode (te::InputDevice::MonitorMode::on);
-        midiIn->setEnabled (true);
-    }
+    enableMidiInputs();
     lastMidiDeviceCount_ = engine_.getDeviceManager().getNumMidiInDevices();
     attachMidiTap(); // MIDI 배우기·할당: 컨트롤러의 CC 를 엿듣는다
 
@@ -336,6 +491,7 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
 Session::~Session()
 {
     *alive_ = false; // 뒤에서 마이크를 열던 일이 돌아와도 손대지 않게
+    link_->setEnabled (false); // 다른 기기에서 먼저 빠진다 (아래에서 멈추는 것이 상대까지 멈추지 않게)
     perf::Log::get().liveInfo = nullptr;
     stopTimer();
     if (recording_)
@@ -347,6 +503,7 @@ Session::~Session()
     folder_.getChildFile (".running").deleteFile(); // 깔끔하게 닫힘
 
     stemJob_.reset(); // 나누던 일은 멈춘다
+    exportJob_.reset();
     clearMeters();
     cancelAllFreezeJobs();
     articulationSync_.reset();
@@ -389,8 +546,8 @@ void Session::timerCallback()
     pollInputMonitor();
     repairStackRouting();
 
-    // USB 오디오 인터페이스를 꽂거나 뺐을 때 (2초마다)
-    if (ticks % 2 == 0)
+    // USB 오디오 인터페이스를 꽂거나 뺐을 때 (안드로이드는 시스템이 알려 주므로 1초마다, 다른 곳은 훑어야 해서 2초마다)
+    if (audioDevicesMayHaveChanged != nullptr || ticks % 2 == 0)
         checkAudioDevices();
 
     // USB/블루투스 MIDI 장치를 꽂거나 뺐을 때
@@ -398,11 +555,7 @@ void Session::timerCallback()
     if (count != lastMidiDeviceCount_)
     {
         lastMidiDeviceCount_ = count;
-        for (auto& midiIn : engine_.getDeviceManager().getMidiInDevices())
-        {
-            midiIn->setMonitorMode (te::InputDevice::MonitorMode::on);
-            midiIn->setEnabled (true);
-        }
+        enableMidiInputs();
         callLater (300, [this] { routeMidiInputsToSelectedTrack(); });
         attachMidiTap();
     }
@@ -601,13 +754,42 @@ static void syncParametersFromState (te::Edit& edit)
         um.undoCurrentTransactionOnly();
 }
 
+/** 되돌리기는 빠르기만 되돌린다. 루프 구간과 (멈춰 있을 때의) 재생 위치는 초로 적혀 있어서 그대로 두면 마디에서 밀린다: 박 자리를 지키게 다시 놓는다. */
+struct Session::BeatKeeper
+{
+    explicit BeatKeeper (Session& s) : session (s) {}
+    ~BeatKeeper()
+    {
+        if (tempo() == before)
+            return;
+        session.edit_->getTransport().setLoopRange ({ te::TimePosition::fromSeconds (session.beatsToSeconds (loopStart)),
+                                                      te::TimePosition::fromSeconds (session.beatsToSeconds (loopEnd)) });
+        if (! session.isPlaying())
+            session.seek (position);
+    }
+    size_t tempo() const
+    {
+        juce::ignoreUnused (session.beatsToSeconds (1.0)); // 엔진은 빠르기를 바꾼 뒤 처음 셈할 때에야 표를 새로 만든다
+        return session.edit_->tempoSequence.getInternalSequence().hash();
+    }
+
+    Session& session;
+    const size_t before = tempo();
+    const double loopStart = session.loopStartBeat(), loopEnd = session.loopEndBeat(), position = session.positionBeats();
+};
+
 bool Session::undo()
 {
+    const BeatKeeper keep (*this);
     // 리전 파라미터는 재생 그래프를 다시 만들어야 들린다
     const auto rebuild = undoManager().getUndoDescription() == regionParamsTransaction || undoManager().getUndoDescription() == trackParamsTransaction;
+    const auto sounds = soundMarks();
     const auto ok = undoManager().undo();
     if (ok)
+    {
         syncParametersFromState (*edit_);
+        restoreSounds (sounds);
+    }
     if (ok && rebuild)
         edit_->restartPlayback();
     return ok;
@@ -615,10 +797,15 @@ bool Session::undo()
 
 bool Session::redo()
 {
+    const BeatKeeper keep (*this);
     const auto rebuild = undoManager().getRedoDescription() == regionParamsTransaction || undoManager().getRedoDescription() == trackParamsTransaction;
+    const auto sounds = soundMarks();
     const auto ok = undoManager().redo();
     if (ok)
+    {
         syncParametersFromState (*edit_);
+        restoreSounds (sounds);
+    }
     if (ok && rebuild)
         edit_->restartPlayback();
     return ok;
@@ -674,11 +861,7 @@ void Session::routeMidiInputsToSelectedTrack()
 double Session::outputLatencyMs() const
 {
     if (auto* device = engine_.getDeviceManager().deviceManager.getCurrentAudioDevice())
-    {
-        const auto sr = device->getCurrentSampleRate();
-        if (sr > 0.0)
-            return 1000.0 * (device->getCurrentBufferSizeSamples() + device->getOutputLatencyInSamples()) / sr;
-    }
+        return 1000.0 * audiostream::outputDelay (*device);
     return 0.0;
 }
 

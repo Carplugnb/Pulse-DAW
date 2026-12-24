@@ -62,6 +62,11 @@ jobs:
           # 실행 파일 위 폴더의 stem-model/spleeter4.bin 을 앱이 찾는다 (없으면 그 시험만 건너뛴다)
           [ -s stem-model/spleeter4.bin ] || ./tools/fetch_stem_model.sh stem-model/spleeter4.bin || echo "::warning::Stem Separator 모델을 받지 못했어요"
 
+      - name: 악기 소리
+        uses: ./.github/actions/sound-packs
+      - name: 악기 소리를 앱이 찾는 자리에
+        run: ln -sfn "$PWD/sound-packs" resources/sounds/packs
+
       - name: --selftest
         run: |
           export XDG_RUNTIME_DIR=/tmp/xdg && mkdir -p $XDG_RUNTIME_DIR

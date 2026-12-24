@@ -128,6 +128,8 @@ const String SynthPlugin::getProgramName(int index) {
 
 void SynthPlugin::prepareToPlay(double sample_rate, int buffer_size) {
   engine_->setSampleRate(sample_rate);
+  voices_wanted_ = true;
+  engine_->reserveVoices();
   engine_->updateAllModulationSwitches();
   midi_manager_->setSampleRate(sample_rate);
 }
@@ -213,6 +215,7 @@ void SynthPlugin::setStateInformation(const void* data, int size_in_bytes) {
     AlertWindow::showNativeDialogBox("Error opening preset", error, false);
   }
   pauseProcessing(false);
+  reserveVoices();
 
   SynthGuiInterface* editor = getGuiInterface();
   if (editor)

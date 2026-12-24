@@ -20,6 +20,16 @@ juce::String chipFamily (const juce::String& chip)
     return {};
 }
 
+juce::String mimeOf (const juce::String& fileName)
+{
+    static const std::pair<const char*, const char*> kinds[] = { { ".wav", "audio/x-wav" }, { ".aiff", "audio/x-aiff" }, { ".aif", "audio/x-aiff" }, { ".flac", "audio/flac" },
+                                                                 { ".ogg", "audio/ogg" }, { ".m4a", "audio/mp4" }, { ".mid", "audio/midi" }, { ".zip", "application/zip" } };
+    for (const auto& [ext, mime] : kinds)
+        if (fileName.endsWithIgnoreCase (ext))
+            return mime;
+    return "application/octet-stream";
+}
+
 #if JUCE_ANDROID
 namespace
 {
@@ -97,7 +107,18 @@ juce::StringArray takeSharedFiles()
     }, juce::StringArray());
 }
 
-void pretendShared (const juce::String&) {}
+void pretendShared (const juce::String& address)
+{
+    call ([&] (JNIEnv* env, jclass cls) -> bool
+    {
+        auto m = env->GetStaticMethodID (cls, "pretendShared", "(Landroid/app/Activity;Ljava/lang/String;)V");
+        if (m == nullptr)
+            return false;
+        const juce::LocalRef<jstring> a { juce::javaString (address) };
+        env->CallStaticVoidMethod (cls, m, juce::getMainActivity().get(), a.get());
+        return true;
+    }, false);
+}
 
 bool coverForTest (bool cover)
 {
@@ -171,6 +192,39 @@ void watchMemory()
     }, 0);
 }
 
+juce::String saveToShared (const juce::File& file, const juce::String& name, const juce::String& mime)
+{
+    return call ([&] (JNIEnv* env, jclass cls) -> juce::String
+    {
+        const auto m = env->GetStaticMethodID (cls, "saveToShared", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        if (m == nullptr)
+            return {};
+        const juce::LocalRef<jstring> uri ((jstring) env->CallStaticObjectMethod (cls, m, juce::getAppContext().get(), juce::javaString (file.getFullPathName()).get(),
+                                                                                  juce::javaString (name).get(), juce::javaString (mime).get()));
+        return uri != nullptr ? juce::juceString (uri.get()) : juce::String();
+    }, juce::String());
+}
+
+bool shareUri (const juce::String& uri, const juce::String& mime, const juce::String& title)
+{
+    return call ([&] (JNIEnv* env, jclass cls) -> bool
+    {
+        const auto m = env->GetStaticMethodID (cls, "share", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z");
+        const auto activity = juce::getMainActivity();
+        return m != nullptr && activity != nullptr
+               && env->CallStaticBooleanMethod (cls, m, activity.get(), juce::javaString (uri).get(), juce::javaString (mime).get(), juce::javaString (title).get());
+    }, false);
+}
+
+int audioDeviceChanges()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> int
+    {
+        static const auto m = env->GetStaticMethodID (cls, "audioDeviceChanges", "(Landroid/content/Context;)I");
+        return m != nullptr ? (int) env->CallStaticIntMethod (cls, m, juce::getAppContext().get()) : 0;
+    }, 0);
+}
+
 int takeMemoryTrimLevel()
 {
     return call ([] (JNIEnv* env, jclass cls) -> int
@@ -178,6 +232,29 @@ int takeMemoryTrimLevel()
         auto m = env->GetStaticMethodID (cls, "takeTrimLevel", "()I");
         return m != nullptr ? (int) env->CallStaticIntMethod (cls, m) : 0;
     }, 0);
+}
+
+void holdMulticast (bool hold)
+{
+    call ([hold] (JNIEnv* env, jclass cls) -> bool
+    {
+        static const auto m = env->GetStaticMethodID (cls, "holdMulticast", "(Landroid/content/Context;Z)V");
+        if (m != nullptr)
+            env->CallStaticVoidMethod (cls, m, juce::getAppContext().get(), (jboolean) hold);
+        return true;
+    }, false);
+}
+
+juce::String mainThreadJavaStack()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> juce::String
+    {
+        static const auto m = env->GetStaticMethodID (cls, "mainStack", "()Ljava/lang/String;");
+        if (m == nullptr)
+            return {};
+        const juce::LocalRef<jstring> text ((jstring) env->CallStaticObjectMethod (cls, m));
+        return text != nullptr ? juce::juceString (text.get()) : juce::String();
+    }, juce::String());
 }
 
 juce::StringArray deviceAndChip()
@@ -197,6 +274,8 @@ juce::StringArray deviceAndChip()
 
 #else
 
+juce::String mainThreadJavaStack() { return {}; }
+void holdMulticast (bool) {}
 bool batteryUnrestricted() { return true; }
 void requestBatteryUnrestricted() {}
 void openAppSettings() {}
@@ -204,6 +283,9 @@ int thermalStatus() { return -1; }
 juce::int64 availableMemoryMB() { return 0; }
 juce::int64 totalMemoryMB() { return (juce::int64) juce::SystemStats::getMemorySizeInMegabytes(); }
 void watchMemory() {}
+int audioDeviceChanges() { return -1; }
+juce::String saveToShared (const juce::File&, const juce::String&, const juce::String&) { return {}; }
+bool shareUri (const juce::String&, const juce::String&, const juce::String&) { return false; }
 int takeMemoryTrimLevel() { return 0; }
 static juce::StringArray& sharedForTest() { static juce::StringArray a; return a; }
 juce::StringArray takeSharedFiles() { auto out = sharedForTest(); sharedForTest().clear(); return out; }

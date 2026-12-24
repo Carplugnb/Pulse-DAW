@@ -1,6 +1,5 @@
-#define JUCE_CORE_INCLUDE_JNI_HELPERS 1
-#include <juce_core/juce_core.h>
 #include "StemSplitter.h"
+#include "AppAssets.h"
 #include "Session.h"
 #include <juce_dsp/juce_dsp.h>
 #include <cmath>
@@ -137,34 +136,12 @@ std::shared_ptr<const Model> loadModel (const juce::File& file, juce::String& er
 
 //==============================================================================
 #if JUCE_ANDROID
-} // namespace pd::stems
-namespace juce
-{
-std::unique_ptr<InputStream> makeAndroidInputStreamWrapper (LocalRef<jobject> stream);
-}
-namespace pd::stems
-{
 namespace
 {
 /** APK 에셋을 파일로 꺼낸다 (.part 에 쓰고 다 쓰면 이름을 바꾼다: 중간에 꺼져도 깨진 모델이 남지 않게). */
 bool extractAsset (const juce::String& asset, const juce::File& to)
 {
-    auto* env = juce::getEnv();
-    const juce::LocalRef<jobject> manager { env->CallObjectMethod (juce::getAppContext().get(), juce::AndroidContext.getAssets) };
-    if (manager == nullptr)
-        return false;
-    const juce::LocalRef<jclass> managerClass { env->GetObjectClass (manager) };
-    const auto open = env->GetMethodID (managerClass, "open", "(Ljava/lang/String;)Ljava/io/InputStream;");
-    if (open == nullptr)
-    {
-        juce::jniCheckHasExceptionOccurredAndClear();
-        return false;
-    }
-    const juce::LocalRef<jobject> stream { env->CallObjectMethod (manager, open, juce::javaString (asset).get()) };
-    juce::jniCheckHasExceptionOccurredAndClear();
-    if (stream == nullptr)
-        return false;
-    auto in = juce::makeAndroidInputStreamWrapper (stream);
+    auto in = assets::open (asset);
     if (in == nullptr)
         return false;
     if (to.getFullPathName().isEmpty())

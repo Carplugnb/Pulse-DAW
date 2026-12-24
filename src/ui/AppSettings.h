@@ -21,6 +21,12 @@ inline juce::PropertiesFile& file()
     return props;
 }
 
+/** 이번에 켜기 전에도 이 기기에서 쓴 적이 있는지 (처음 깐 것과 새 판으로 바꾼 것을 가른다). 무엇이든 적기 전에, 앱을 켤 때 처음으로 부른다. */
+inline bool usedBefore() { static const bool before = file().getFile().existsAsFile(); return before; }
+/** 마지막으로 켰던 판 (0.19 부터 적는다) */
+inline juce::String lastVersion() { return file().getValue ("lastVersion", {}); }
+inline void setLastVersion (const juce::String& v) { file().setValue ("lastVersion", v); file().saveIfNeeded(); }
+
 /** 안드로이드에서 화면을 GPU(OpenGL)로 그릴지. 켜면 훨씬 빠르다. */
 inline bool gpuRendering() { return file().getBoolValue ("gpuRendering", true); }
 inline void setGpuRendering (bool on) { file().setValue ("gpuRendering", on); file().saveIfNeeded(); }
@@ -50,6 +56,25 @@ inline void noteRecentEffect (const juce::String& key)
     while (list.size() > 6)
         list.remove (list.size() - 1);
     file().setValue ("recentEffects", list.joinIntoString ("\n"));
+    file().saveIfNeeded();
+}
+
+/** 마지막으로 내보낸 설정 ("M4A,24,0,1": 형식 · 비트 칸 · 샘플레이트 칸 · 노멀라이즈). 다음에 그대로 시작한다. */
+inline juce::StringArray lastExport() { return juce::StringArray::fromTokens (file().getValue ("lastExport", {}), ",", {}); }
+inline void setLastExport (const juce::StringArray& s) { file().setValue ("lastExport", s.joinIntoString (",")); file().saveIfNeeded(); }
+
+/** 최근에 트랙에 쓴 순정 소리 (소리 id 또는 "kit:<킷>"), 최근 것이 앞. "트랙 추가" 창이 먼저 보여 준다. */
+inline juce::StringArray recentSounds() { return juce::StringArray::fromTokens (file().getValue ("recentSounds", {}), "\n", {}); }
+inline void noteRecentSound (const juce::String& id)
+{
+    auto list = recentSounds();
+    if (id.isEmpty() || (! list.isEmpty() && list[0] == id))
+        return;
+    list.removeString (id);
+    list.insert (0, id);
+    while (list.size() > 10)
+        list.remove (list.size() - 1);
+    file().setValue ("recentSounds", list.joinIntoString ("\n"));
     file().saveIfNeeded();
 }
 
@@ -89,6 +114,22 @@ inline void setMidiMerge (bool on) { file().setValue ("midiMerge", on); file().s
 // 재생 위치 따라가기 (Catch Playhead): 재생 중 재생 위치가 화면 밖으로 나가면 트랙 · 피아노 롤 · 오디오 편집기가 한 쪽 넘긴다
 inline bool catchPlayhead() { return file().getBoolValue ("catchPlayhead", true); }
 /** 브라우저에서 악기 · 프리셋을 고르면 짧게 들려주기 */
+/** 녹음에 쓸 입력 장치 (빈 문자열 = 저절로) · 쓰지 않기로 한 MIDI 건반 */
+inline juce::String audioInput() { return file().getValue ("audioInput"); }
+inline void setAudioInput (const juce::String& name) { file().setValue ("audioInput", name); file().saveIfNeeded(); }
+inline juce::StringArray mutedMidi() { auto a = juce::StringArray::fromLines (file().getValue ("mutedMidi")); a.removeEmptyStrings(); return a; }
+inline void setMutedMidi (const juce::StringArray& names) { file().setValue ("mutedMidi", names.joinIntoString ("\n")); file().saveIfNeeded(); }
+
+/** 버퍼를 저절로 고를지, 그리고 출력 장치마다 찾은 값 (안드로이드. engine/AudioStream.h) */
+inline bool autoBuffer() { return file().getBoolValue ("autoBuffer", true); }
+inline void setAutoBuffer (bool on) { file().setValue ("autoBuffer", on); file().saveIfNeeded(); }
+inline juce::String bufferMemory (const juce::String& device) { return file().getValue ("buffer." + device.replaceCharacters (" =", "__")); }
+inline void setBufferMemory (const juce::String& device, const juce::String& memory)
+{
+    file().setValue ("buffer." + device.replaceCharacters (" =", "__"), memory);
+    file().saveIfNeeded();
+}
+
 inline bool browserPreview() { return file().getBoolValue ("browserPreview", true); }
 inline void setBrowserPreview (bool on) { file().setValue ("browserPreview", on); file().saveIfNeeded(); }
 /** 전체 화면: 상태 막대 · 내비게이션(작업 표시줄) 막대를 숨기고 그 자리까지 앱을 그린다 (가장자리에서 쓸면 잠깐 나온다). */

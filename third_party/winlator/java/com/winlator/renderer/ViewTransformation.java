@@ -11,8 +11,8 @@ public class ViewTransformation {
     public float sceneOffsetX;
     public float sceneOffsetY;
 
-    public void update(int outerWidth, int outerHeight, int innerWidth, int innerHeight) {
-        aspect = Math.min((float)outerWidth / innerWidth, (float)outerHeight / innerHeight);
+    public void update(int outerWidth, int outerHeight, float innerWidth, float innerHeight) {
+        aspect = Math.min(outerWidth / innerWidth, outerHeight / innerHeight);
         viewWidth = (int)Math.ceil(innerWidth * aspect);
         viewHeight = (int)Math.ceil(innerHeight * aspect);
         viewOffsetX = (int)((outerWidth - innerWidth * aspect) * 0.5f);

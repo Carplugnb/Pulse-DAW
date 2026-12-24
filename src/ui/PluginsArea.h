@@ -6,7 +6,7 @@
 namespace pd
 {
 
-/** 플러그인 타일 하나 (Logic의 Plug-in Tile): 이름 · 켜기/끄기 · 노브 몇 개 · 순서 · 빼기 · 전체 편집. */
+/** 플러그인 타일 하나: 이름 · 켜기/끄기 · 노브 몇 개 · 순서 · 빼기 · 전체 편집. */
 class PluginTile : public juce::Component, private juce::Timer
 {
 public:
@@ -35,16 +35,7 @@ public:
         if (hasNativeEditor (p) || hasPulseScreen (p))
             addAndMakeVisible (native_);
 
-        // 간단히 보기와 같은 한국어 이름을 쓴다 (밝기 · 울림 …)
-        const auto smart = smartParameters (p, 32);
-        for (auto* param : mainParameters (p, instrument_ ? 6 : 4))
-        {
-            auto* knob = knobs_.add (new ParamKnob (*param, false));
-            for (auto& sp : smart)
-                if (sp.param == param && sp.label != param->getParameterName())
-                    knob->setDisplayName (sp.label);
-            addAndMakeVisible (knob);
-        }
+        makeKnobs (p);
 
         addAndMakeVisible (power_);
         power_.setClickingTogglesState (true);
@@ -98,7 +89,7 @@ public:
         const auto enabled = p != nullptr && p->isEnabled();
         auto card = getLocalBounds().toFloat().reduced (2.0f).withTrimmedRight (5.0f).withTrimmedBottom (5.0f);
 
-        // Logic 플러그인 타일: 짙은 판 + 머리줄, 맨 위에 가는 색 띠 (악기는 트랙 색, 꺼지면 회색)
+        // 타일: 짙은 판 + 머리줄, 맨 위에 가는 색 띠 (악기는 트랙 색, 꺼지면 회색)
         theme::drawCard (g, card, theme::surface, 6.0f, theme::raised);
         {
             juce::Graphics::ScopedSaveState s (g);
@@ -187,9 +178,32 @@ private:
         }
     }
 
+    void makeKnobs (te::Plugin& p)
+    {
+        knobs_.clear();
+        if (auto* s = soundsOf (&p))
+            patch_ = s->patch();
+        // 간단히 보기와 같은 한국어 이름을 쓴다 (밝기 · 울림 …)
+        const auto smart = smartParameters (p, 32);
+        for (auto* param : mainParameters (p, instrument_ ? 6 : 4))
+        {
+            auto* knob = knobs_.add (new ParamKnob (*param, false));
+            for (auto& sp : smart)
+                if (sp.param == param && sp.label != parameterName (*param))
+                    knob->setDisplayName (sp.label);
+            addAndMakeVisible (knob);
+        }
+    }
+
     void timerCallback() override
     {
         updateProgramText();
+        // 순정 소리를 바꾸면 손잡이도 그 소리의 것으로
+        if (auto* p = plugin(); soundsOf (p) != nullptr && soundsOf (p)->patch() != patch_)
+        {
+            makeKnobs (*p);
+            resized();
+        }
         // Wine 너머 플러그인(Serum 등)은 앱을 켜고 몇 초 뒤에야 떠서, 타일을 만들 때는 자체 화면이 있는지 모른다:
         // 뜨고 나면 '화면' 단추를 붙인다 (전에는 다시 고를 때까지 안 보여 타일을 눌러도 파라미터만 나왔다)
         if (! native_.isVisible())
@@ -308,7 +322,7 @@ private:
         }
         if (holdFired_)
             return;
-        // 타일 머리(이름)를 톡 누르면 플러그인 화면을 연다 (Logic과 같음)
+        // 타일 머리(이름)를 톡 누르면 플러그인 화면을 연다
         if (e.mouseWasClicked() && e.getPosition().y < (int) headerHeight + 6 && onOpenNativeEditor != nullptr && onOpenEditor != nullptr)
         {
             if (native_.isVisible())
@@ -334,6 +348,7 @@ public:
     void fireHoldForTesting() { hold_.stopTimer(); if (hold_.onFire) hold_.onFire(); }
 private:
     juce::OwnedArray<ParamKnob> knobs_;
+    const sounds::Patch* patch_ = nullptr;
     IconButton power_ { "Bypass", icons::Kind::power, true };
     IconButton more_ { "More", icons::Kind::more };
     IconButton left_ { "Move left", icons::Kind::left }, right_ { "Move right", icons::Kind::right },
@@ -345,7 +360,7 @@ private:
 };
 
 /** Plug-ins 영역: 선택한 트랙의 악기 + 이펙트 타일을 가로로 늘어놓고, 끝에 '이펙트 추가'.
-    타일에서 플러그인을 열면 이 영역 안에 그 플러그인 화면이 붙어서 뜬다 (Logic for iPad처럼).
+    타일에서 플러그인을 열면 이 영역 안에 그 플러그인 화면이 붙어서 뜬다.
     위의 트랙·재생은 그대로 쓸 수 있고, 크게 보기를 누르면 아래 영역이 커진다. */
 class PluginsArea : public juce::Component, public juce::DragAndDropTarget, private Session::Listener, private juce::Timer
 {
@@ -413,7 +428,7 @@ public:
         if (track == nullptr)
             return;
 
-        // Logic처럼: 분류별 하위 메뉴 + 맨 위에 최근 쓴 것과 '쓰임새로 찾기'
+        // : 분류별 하위 메뉴 + 맨 위에 최근 쓴 것과 '쓰임새로 찾기'
         juce::PopupMenu menu;
         if (replacing.isValid())
             if (auto old = te::findPluginForID (session_.edit(), replacing))
@@ -564,6 +579,19 @@ public:
         openView (trackId, pluginId, native ? PluginDetailView::View::native : PluginDetailView::View::params);
     }
 
+    /** 이 트랙의 악기 화면을 연다. 이미 열려 있으면 false (부르는 쪽이 닫는다) */
+    bool openInstrument (te::AudioTrack& t)
+    {
+        auto* inst = session_.instrumentOf (t);
+        if (inst == nullptr || (detail_ != nullptr && detail_->pluginId() == inst->itemID))
+            return false;
+        openDefault (t.itemID, inst->itemID);
+        return true;
+    }
+
+    /** 시험용: 타일의 이름 · 편집 단추를 누른 것과 같다 */
+    void openDefaultForTest (te::EditItemID trackId, te::EditItemID pluginId) { openDefault (trackId, pluginId); }
+
     /** 악기면 '간단히', 이펙트면 파라미터로 연다 (타일 이름·편집 단추). */
     void openDefault (te::EditItemID trackId, te::EditItemID pluginId)
     {
@@ -642,6 +670,9 @@ public:
                                              { if (safe) safe->openView (trackId, pluginId, v); });
         };
         detail_->setMaximized (maximized_);
+        if (auto* holder = detail_->nativeHolder())
+            if (const auto last = lastViews_.find (pluginId); last != lastViews_.end())
+                holder->restore (last->second);
         addAndMakeVisible (*detail_);
         detail_->setBounds (getLocalBounds());
         detail_->setBodyHidden (covered_);
@@ -656,6 +687,8 @@ public:
         if (detail_ == nullptr)
             return;
 
+        if (auto* holder = detail_->nativeHolder())
+            lastViews_[detail_->pluginId()] = holder->view();
         detail_.reset();
         viewport_.setVisible (true);
         rebuildIfNeeded();
@@ -693,6 +726,7 @@ private:
     void editReplaced() override
     {
         closeDetail();
+        lastViews_.clear();
         dropTiles(); // 옛 프로젝트의 플러그인을 가리키는 손잡이를 남기지 않는다
         rebuildIfNeeded();
     }
@@ -793,6 +827,7 @@ private:
     juce::TextButton add_ { juce::String::fromUTF8 ("+ 이펙트") };
     juce::Array<te::EditItemID> shownIds_;
     std::unique_ptr<PluginDetailView> detail_;
+    std::map<te::EditItemID, EmbeddedEditorHolder::View> lastViews_; // 플러그인마다 마지막으로 키워 보던 자리
     bool maximized_ = false, covered_ = false;
 };
 

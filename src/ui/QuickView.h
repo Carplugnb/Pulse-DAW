@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../engine/Session.h"
+#include "../engine/Sounds.h"
 #include "../plugins/BuiltIns.h"
 #include "Components.h"
 #include "Theme.h"
@@ -8,7 +9,15 @@
 namespace pd
 {
 
-/** 악기 '간단히' 화면에 올릴 핵심 파라미터 (Logic의 Smart Controls). 악기마다 쓸 만한 것 8개를 한국어 이름으로. */
+/** 노브를 잡았다(true)·놓았다(false)를 알리는 곳. 화면 맨 위(MainComponent)가 채워 두고 Session 의
+    오토메이션 쓰기로 넘긴다 (노브는 Session 을 모르므로). */
+inline std::function<void (te::AutomatableParameter&, bool)>& paramGestureHook()
+{
+    static std::function<void (te::AutomatableParameter&, bool)> hook;
+    return hook;
+}
+
+/** 악기 '간단히' 화면에 올릴 핵심 파라미터. 악기마다 쓸 만한 것 8개를 한국어 이름으로. */
 struct SmartParam
 {
     te::AutomatableParameter* param;
@@ -58,8 +67,8 @@ inline juce::Array<SmartParam> smartParameters (te::Plugin& p, int maxCount = 8)
         {
             if (ext != nullptr && (param == ext->dryGain.get() || param == ext->wetGain.get()))
                 continue;
-            if (result.size() < maxCount)
-                result.add ({ param, param->getParameterName() });
+            if (result.size() < maxCount && ! isUnusedParameter (*param))
+                result.add ({ param, parameterName (*param) });
         }
     }
     return result;
@@ -82,6 +91,9 @@ public:
         slider_.setValue (p.getCurrentNormalisedValue(), juce::dontSendNotification);
         slider_.setDoubleClickReturnValue (true, p.valueRange.convertTo0to1 (p.getDefaultValue().value_or (p.getCurrentValue())));
         slider_.onValueChange = [this] { if (param_ != nullptr) param_->setNormalisedParameter ((float) slider_.getValue(), juce::sendNotificationSync); repaint(); };
+        slider_.onDragStart = [this] { if (param_ != nullptr && paramGestureHook()) paramGestureHook() (*param_, true); };
+        slider_.onDragEnd = [this] { if (param_ != nullptr && paramGestureHook()) paramGestureHook() (*param_, false); };
+        slider_.setTitle (label);
         startTimerHz (12);
     }
 

@@ -97,14 +97,14 @@ inline juce::StringArray tagsFor (const juce::String& key)
 
 /** 필터 칩 (자주 찾는 쓰임새 순서). */
 inline juce::StringArray effectChips()     { return split ("보컬,드럼,베이스,기타,마스터링,공간감,따뜻하게,선명하게,넓게,로파이"); }
-inline juce::StringArray instrumentChips() { return split ("피아노,신스,베이스,패드,리드,FM,아날로그,가벼움"); }
+inline juce::StringArray instrumentChips() { return split ("피아노,베이스,기타,드럼,현악,금관,목관,말렛,오르간,리드,패드,플럭,세계 악기,신스,FM,아날로그,가벼움"); }
 
 /** 한국어·영어 어느 쪽으로 찾아도 맞게 (리버브 ↔ reverb). */
 inline juce::StringArray synonyms (const juce::String& word)
 {
     static const std::vector<juce::StringArray> groups {
         split ("리버브,reverb,울림,잔향,verb"), split ("딜레이,delay,에코,echo"), split ("컴프,컴프레서,compressor,comp"),
-        split ("EQ,이퀄라이저,equalizer,이큐"), split ("피아노,piano,건반,keys"), split ("베이스,bass"), split ("드럼,drum,drums,킥,스네어"),
+        split ("EQ,이퀄라이저,equalizer,이큐"), split ("피아노,piano,건반,keys"), split ("베이스,bass"), split ("드럼,drum,drums,킥,스네어"), split ("기타,guitar,gtr"), split ("현악,strings,string,스트링"), split ("금관,brass,브라스"), split ("목관,woodwind,wind"), split ("오르간,organ"), split ("벨,bell"), split ("플럭,pluck"), split ("색소폰,sax,saxophone"), split ("바이올린,violin"),
         split ("보컬,vocal,목소리,노래"), split ("공간감,space,ambience,앰비언스"), split ("따뜻하게,warm,웜"), split ("넓게,wide,wider,스테레오,stereo"),
         split ("드라이브,drive,overdrive,디스토션,distortion"), split ("필터,filter"), split ("리미터,limiter"), split ("코러스,chorus"),
         split ("신스,synth,신시사이저"), split ("패드,pad"), split ("리드,lead"), split ("로파이,lofi,lo-fi"), split ("테이프,tape"),

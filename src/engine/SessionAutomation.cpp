@@ -1,6 +1,7 @@
 // 오토메이션: 점 고치기와 재생 중 실시간 쓰기
 #include "PerfLog.h"
 #include "Session.h"
+#include "Sounds.h"
 #include "SessionInternal.h"
 #include "MidiLearnParts.h"
 #include "DeviceTuning.h"
@@ -519,9 +520,9 @@ std::vector<Session::AutoTarget> Session::automationTargets (te::AudioTrack& t) 
         int count = 0;
         for (auto* param : plugin->getAutomatableParameters())
         {
-            if (param == nullptr || param->getParameterName().isEmpty())
+            if (param == nullptr || param->getParameterName().isEmpty() || isUnusedParameter (*param))
                 continue;
-            out.push_back ({ param->getParameterName(), plugin->getName(), param });
+            out.push_back ({ parameterName (*param), plugin->getName(), param });
             if (++count >= 64) // 파라미터가 수백 개인 신스도 있다: 메뉴가 감당할 만큼만
                 break;
         }

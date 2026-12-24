@@ -1,0 +1,37 @@
+name: 악기 소리 묶음
+description: 순정 악기의 녹음 묶음(sound-packs/*.psnd). 캐시에 있으면 꺼내고, 없으면 원본 녹음에서 만들어(20분쯤) 캐시에 넣는다.
+
+inputs:
+  root:
+    description: 이 저장소를 받아 둔 폴더
+    default: .
+
+runs:
+  using: composite
+  steps:
+    - name: 캐시에서 꺼내기
+      id: packs
+      uses: actions/cache/restore@v4
+      with:
+        path: sound-packs
+        key: sound-packs-${{ hashFiles(format('{0}/tools/sounds/build_instruments.py', inputs.root), format('{0}/tools/sounds/melodic.py', inputs.root), format('{0}/tools/sounds/dsp.py', inputs.root), format('{0}/tools/sounds/sfzread.py', inputs.root)) }}
+        restore-keys: sound-packs-
+
+    - name: 만들기
+      if: steps.packs.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        [ -z "${LOG:-}" ] || exec > >(tee -a "$LOG") 2>&1
+        python3 -m venv "$RUNNER_TEMP/py" && . "$RUNNER_TEMP/py/bin/activate"
+        pip install --quiet numpy scipy soundfile
+        python3 "${{ inputs.root }}/tools/sounds/build_instruments.py" --src "$RUNNER_TEMP/sfz" --out sound-packs --clone --jobs 4
+        rm -rf "$RUNNER_TEMP/sfz"
+        ls -la sound-packs
+
+    - name: 캐시에 넣기
+      # 뒤의 단계가 실패해도 소리는 남게 만들자마자 넣는다
+      if: steps.packs.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: sound-packs
+        key: ${{ steps.packs.outputs.cache-primary-key }}

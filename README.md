@@ -66,6 +66,12 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
     안드로이드에서는 VitaRM 화면 안의 파일 열기·저장 창은 아직 쓸 수 없다 (모달 창이 없어서)
   - **mda** (Paul Kellett, JUCE 이식 M.I. Hollemans, MIT) — EPiano(로즈), Piano, JX10(아날로그 폴리), DX10(FM).
     가볍고 프리셋이 들어 있다 (8·8·52·32개)
+- **Pulse Sounds** (내장 악기): 피아노 · 일렉 피아노 · 오르간 · 베이스 · 기타 · 현악 · 금관 · 목관 · 말렛 · 세계 악기 · 신스 98가지. 녹음한 악기 묶음 27개와
+  직접 만든 톤휠 오르간 · 신스 엔진. 소리마다 필요한 손잡이만, 주법(스타카토 · 피치카토 …)은 노트마다 고를 수 있다. 출처와 다시 만드는 법은 [docs/SOUNDS.md](docs/SOUNDS.md)
+- **Pulse Drums** (내장 악기): 녹음한 드럼 킷 셋(스튜디오 · 빈티지 · 재즈)과 전자 킷 넷(808 · 트랩 · 하우스 · 로파이), 모든 킷이 함께 쓰는
+  타악기 27가지. 세기 층 · 번갈아 치기 · 하이햇 끊기 · 방 마이크('방 울림'). 소리는 CC0 · CC BY 녹음을 다듬은 것과 직접 합성한 것이고
+  (`docs/SOUNDS.md`, `tools/sounds/`), 앱에 들어 있다(약 18MB). 드럼 트랙에서는 피아노 롤 · 스텝 · 패드에 드럼 이름이 보인다
+- **따라 하기** (`src/ui/Guide.cpp`): 첫 화면이나 설정에서 고르면 화면의 진짜 단추를 가리키며 한 걸음씩. 사용자가 하면 저절로 넘어가고 '대신 해 줘' 도 있다
 - **Pulse Orchestra** (내장 악기, sfizz BSD-2): VSCO 2 CE(CC0)·Virtual Playing Orchestra 같은 SFZ 오케스트라 라이브러리로
   현악·목관·금관을 연주한다. 라이브러리는 앱에 넣지 않고 악기 화면에서 받거나(VSCO, GitHub) zip을 가져온다(VPO·기타 SFZ).
   주법별 SFZ 파일을 한 악기로 묶어 **노트마다 주법**을 고른다: 피아노롤에서 노트를 고르고
@@ -77,9 +83,21 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
   APK 에셋에 넣는다. Spleeter 와 달리 11kHz 위도 나눠서 넷을 더하면 원래 소리가 된다
 - **MIDI 녹음** (녹음 단추 · R): 선택한 트랙에 화면 건반·외부 MIDI 건반으로 친 것을 녹음. 녹음 중엔 빨간 리전이 자라며
   노트가 보이고, 멈추면 마디 단위 클립이 된다. 루프를 켜면 돌 때마다 같은 구간에 겹쳐 쌓인다(오버더브). 되돌리기 한 번
-- **가져오기·내보내기** (프로젝트 창, 트랙 + 메뉴): MIDI 파일 가져오기(트랙·채널마다 악기 트랙, 빈 프로젝트면 템포도),
-  곡 전체·클립 하나를 MIDI로 내보내기, WAV 내보내기, **오디오 파일 가져오기**(WAV·AIFF·FLAC·OGG·MP3 → 프로젝트의
-  `<이름>_Audio` 폴더, 압축 형식은 WAV로 풀어 둠) — 오디오 트랙에 파형 리전으로, 이동·길이·자르기·복제·게인
+- **가져오기** (트랙 + → 파일, 첫 화면의 '파일로 시작', 프로젝트 창): 무엇이든 한 번에, 여러 개도 고른다. 오디오(WAV·AIFF·FLAC·OGG·MP3),
+  휴대폰 음성 녹음·동영상의 소리(M4A·AAC·MP4·AMR…, 휴대폰의 코덱으로 푼다), MIDI(트랙·채널마다 악기 트랙, 빈 프로젝트면 템포도),
+  다른 DAW의 곡(DAWproject)과 LMMS. 오디오는 프로젝트의 `<이름>_Audio` 폴더에 WAV로 두고 저마다 새 트랙에 파형 리전으로 놓는다
+- **다른 DAW와 주고받기 (DAWproject)**: 트랙 순서·폴더(묶음)·색·볼륨·팬·뮤트, 템포·박자 변화와 마커, 볼륨·팬 오토메이션, 되풀이와 리전 속의 리전,
+  박자에 맞춰 늘인 오디오(맞춤점마다 나눠서)·페이드까지 읽고 쓴다. Vital·Dexed·OB-Xf로 만든 트랙은 앱 안의 같은 신스에 저장된 소리 그대로 옮기고,
+  없는 악기는 비슷한 순정 소리로 바꾼 뒤 무엇을 바꿨는지 알려 준다 (`src/engine/DawProject.*`, `DawProjectImport.cpp`)
+- **내보내기**: 곡 전체·루프 구간·트랙별을 WAV·M4A·FLAC·OGG·AIFF로, 클립 하나나 곡을 MIDI로, 다른 DAW용(DAWproject·Reaper)으로.
+  뒤에서 만들고(진행 카드, 취소), 안드로이드 10+ 는 음악 폴더에 저장한 다음 메신저 등으로 바로 공유한다
+- **트랙 추가** (+): 녹음·드럼·파일·밴드 큰 칸과 갈래별 소리. 최근에 쓴 소리가 먼저 나온다. '밴드 → 모두 한꺼번에' 는 드러머·베이스·건반을 코드와 함께 넣는다
+- **오디오 장치**: 버퍼를 때에 맞게 저절로 고르고, 꽂고 빼는 것을 바로 알아차린다 ([docs/AUDIO.md](docs/AUDIO.md))
+- **새로워진 점**: 새 판으로 바꾸고 처음 켜면 한 번 권하고, 설정 → 정보에서 언제든 본다. `docs/RELEASE_NOTES.md` 를 그대로 보여 준다
+- **빠르기**: LCD 의 빠르기를 좌우로 끌거나, 톡 해서 적고(소수도), 하나씩 올리고 내리고, 절반·두 배로, 박자에 맞춰 두드려 잰다 (`src/ui/TempoPad.h`).
+  곡 중간에 빠르기가 바뀌는 곡에서는 재생 위치에 걸린 것이 바뀐다
+- **다른 기기와 맞추기**: Ableton Link 로 같은 Wi-Fi 의 로직·라이브·다른 앱과 빠르기·박자·재생을 맞춘다 (박자표 메뉴나 설정 → 재생).
+  시작은 다음 마디의 그 오디오 블록에서 놓고, 재생 중에는 실제로 들리는 때를 견주어 0.4% 안에서 붙어 간다 (`src/engine/LinkSync.h`)
 - **편집**: 클립 복사·잘라내기·붙여넣기(Ctrl+C/X/V, 재생 위치에), 클립 이름 바꾸기, 트랙 복제·위아래로 옮기기
 - **인스펙터**: 트랙 이름·색·볼륨·팬, 클립 정보·음 옮기기(±1, ±12)·길이 조절, 오디오 클립은 게인(±1, ±6 dB)
 - **화면 비율**: 폰(20:9·좁은 폰·접는 폰 바깥), 접는 폰 안쪽, 4:3·3:2·16:10 태블릿, 화면 분할, 작은 창, 16:9, 21:9를
@@ -98,8 +116,11 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
 - 화면 방향: 안드로이드는 가로 전용(양쪽 가로, `userLandscape`). 한 손으로 기기를 잡고(엄지 막대) 다른 손으로 작업하는 것을 기본으로 한다.
   폴더블 안쪽 화면(약 20:18)과 바깥 화면(약 21:9 가로)도 시험 화면에 넣었다.
 - 위 막대에 프로젝트 이름 (누르면 프로젝트 화면). 자리가 없으면 LCD 아래 글자로 보인다.
-- 샘플 브라우저의 Splice: 샘플 탭에서 '내 샘플 | Splice'로 바꾸면 Splice 웹이 그대로 열린다 (로그인·결제는 Splice 화면에서 직접).
-  웹에서 받은 샘플·팩은 Samples/Splice로 들어와 '받은 샘플' 줄과 알림의 '넣기'로 바로 쓴다. '작게 띄우기'로 타임라인 위 작은 창에서 고를 수 있다.
+- 샘플 브라우저의 Splice: 샘플 탭에서 '내 샘플 | Splice'로 바꾸고 Splice 계정을 연결하면 (로그인은 브라우저에서) 악기 이름을 누르거나 한국어로 적어 찾는다.
+  곡의 템포와 키에 맞춰 거르고, 고른 소리나 곡 전체에 어울리는 소리를 이어서 찾고, 눌러서 받아 바로 넣는다 (Splice 의 공식 연결, 새 소리는 크레딧을 하나 쓴다).
+  Splice 사이트는 앱 안에 띄우지 않는다: '⋯' 에서 기기의 브라우저로 열고, 거기서 내려받은 샘플·팩은 같은 메뉴의 '가져오기'로 들인다. 모두 Samples/Splice 로 모여
+  '받은 샘플' 줄과 알림의 '넣기'로 바로 쓴다. '작게 띄우기'로 타임라인 위 작은 창에서 고를 수 있다.
+  Splice 앱이나 파일 앱에서 Pulse 로 공유한 소리도 여기로 들어온다.
 - **프리셋**: 어느 플러그인이든 지금 소리를 프리셋으로 저장·불러오기, 파일에서 가져오기(.vital·.syx·.fxp·.fxb·.vstpreset),
   내보내기. 앱 전용 폴더 `Presets/<플러그인>`에 모인다
 - **프로젝트**: 자동 저장(15초마다·앱이 백그라운드로 갈 때·종료할 때), 목록·열기·새 이름 저장·삭제, WAV 내보내기
@@ -181,7 +202,8 @@ GitHub Actions(`.github/workflows/android.yml`)가 같은 과정으로 APK(arm64
    ```
 2. `tracktion_engine/modules/juce/extras/Projucer`를 빌드하고 `tools/prepare_android.sh <Projucer>`를 돌린다.
    `.jucer`를 다시 만들고 `Builds/Android`를 만든다.
-   이때 `tools/patch_juce_android.py`가 JUCE의 Oboe 코드에 ADPF 힌트 한 줄을 넣는다 (여러 번 돌려도 한 번만).
+   이때 `tools/patch_juce_android.py`가 JUCE의 Oboe 코드를 고친다: 버퍼를 닫지 않고 바꾸기, 꽂은 장치 찾기 등 (여러 번 돌려도 한 번만.
+   까닭은 그 파일 맨 위와 [docs/AUDIO.md](docs/AUDIO.md)). 엔진은 `tools/patch_tracktion.sh`가 고친다.
 3. Android Studio로 `Builds/Android`를 열고 폰에 설치한다. (최소 Android 8.0, Release는 arm64-v8a, 오디오는 Oboe)
 
 GitHub Actions에서 APK(arm64-v8a) 빌드가 된다 (Actions의 `PocketDAW-android` 결과물). 아직 실기기에서 실행해 보지는 않았다.
@@ -226,6 +248,7 @@ third_party/mda/            mda 악기·이펙트 (MIT, 원본 그대로 + pocke
 third_party/dragonfly/      Dragonfly 리버브 DSP와 freeverb3 일부 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/fat1/           x42 Fat1 의 Retuner·Resampler (GPLv2+, 바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/nam/            Neural Amp Modeler Core (MIT) + Eigen 3.4 헤더 (MPL2) + nlohmann json (MIT)
+third_party/link/           Ableton Link (GPLv2+) + asio (Boost) 헤더
 bridge/                     브리지 규약(Protocol.h)과 호스트 프로그램 PocketDAWBridge
 tests/plugin/               브리지 검사용 VST3 신스 PDTestSynth
 tools/gen_jucer.py          안드로이드용 PocketDAW.jucer 생성기
@@ -332,6 +355,7 @@ VitaRM은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들
 배포하지 않고, vital.audio 서비스에 접속하지 않는다. VitaRM이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),
 kissfft(BSD), Lato·Montserrat·Droid Sans Mono 글꼴(OFL/Apache)은 각 라이선스를 따른다.
 타임 스트레치는 Tracktion Engine에 들어 있는 Signalsmith Stretch(MIT)를 쓴다.
+다른 기기와 맞추기는 Ableton Link(GPL-2.0-or-later, `third_party/link/LICENSE.md`)와 asio(Boost Software License 1.0)를 쓴다.
 Stem Separator 모델은 Deezer의 Spleeter 4stems다 (MIT, https://github.com/deezer/spleeter). 저장소에는 변환 도구만 있고 모델은 빌드할 때 받는다.
 Pulse Orchestra의 SFZ 엔진은 sfizz(BSD-2, `third_party/sfizz`)이고, 같이 들어 있는 Abseil(Apache-2.0), pugixml(MIT),
 dr_libs·stb_vorbis(퍼블릭 도메인/MIT) 등은 각 폴더의 라이선스를 따른다. 오케스트라 샘플 라이브러리는 앱에 들어 있지 않다

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 구글 백업에 넣지 않는 것: Splice 로그인 (src/net/Mcp.cpp 의 토큰) -->
+<full-backup-content>
+    <exclude domain="root" path="PocketDAW/splice.account" />
+</full-backup-content>

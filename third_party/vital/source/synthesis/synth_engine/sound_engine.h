@@ -96,6 +96,9 @@ namespace vital {
       force_inline int getOversamplingAmount() const { return last_oversampling_amount_; }
 
       void checkOversampling();
+      int getNumReadyVoices(); // PocketDAW: how many voices have their own copy of the voice modules
+      bool needsVoices();    // PocketDAW: fewer voices are ready than the "polyphony" control asks for
+      void reserveVoices();  // PocketDAW: gets them ready (allocates; see VoiceHandler::reserveVoices)
 
     private:
       void setOversamplingAmount(int oversampling_amount, int sample_rate);
@@ -107,6 +110,7 @@ namespace vital {
       int last_oversampling_amount_;
       int last_sample_rate_;
       Value* oversampling_;
+      Value* polyphony_;
       Value* bps_;
       Value* legato_;
       Decimator* decimator_;

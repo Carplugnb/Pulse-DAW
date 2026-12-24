@@ -135,4 +135,574 @@ void Edit::flushState()
 PY
 grep -q "pulseFlushNoUndo" "$T/tracktion_engine/plugins/tracktion_Plugin.cpp"
 grep -q "pulseFlushNoUndoAll" "$T/tracktion_engine/model/edit/tracktion_Edit.cpp"
-echo "Tracktion 패치 완료"
+echo "Tracktion 되돌리기 · Loop Grid 패치 완료"
+
+# 4) 안드로이드에서 소리를 만드는 스레드 (src/engine/AudioBoost.h 에 까닭과 함께 적어 두었다). 표시: pulseAudioThreads
+#    - 일꾼 스레드가 시작할 때 앱을 부른다: 앱이 우선순위를 올린다 (엔진의 pthread_setschedparam 은 안드로이드 앱에게 거절된다).
+#    - 블록마다 걸린 시간을 앱에 알린다. 엔진이 블록 시간의 80% 를 빈 일로 채우던 것(ScopedSteadyLoad)은 끈다.
+python3 - "$T/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp" <<'PY'
+import sys
+pools, devices = sys.argv[1], sys.argv[2]
+s = open(pools).read()
+if 'pulseAudioThreads' not in s:
+    a = """namespace tracktion::inline graph {
+"""
+    assert s.count(a) == 1, 'NodePlayerThreadPools: namespace'
+    s = s.replace(a, a + """
+// pulseAudioThreads: called on every worker thread as it starts, so that the host app can raise its priority
+// (Android refuses SCHED_RR to apps, so the workers ran at normal priority while the audio thread waited for them).
+std::atomic<void (*)()> pulseWorkerStarted { nullptr };
+""")
+    a = """        juce::WorkgroupToken token;
+        workgroup.join (token);
+"""
+    assert s.count(a) == 5, 'NodePlayerThreadPools: runThread ' + str(s.count(a))
+    s = s.replace(a, a + """
+        if (auto* pulseStarted = pulseWorkerStarted.load())
+            pulseStarted();
+""")
+    open(pools, 'w').write(s)
+
+s = open(devices).read()
+if 'pulseAudioThreads' not in s:
+    a = """namespace tracktion::inline engine {
+"""
+    assert s.count(a) == 1, 'DeviceManager: namespace'
+    s = s.replace(a, a + """
+// pulseAudioThreads: tells the host app how long every block took (start and end in high-resolution ticks, samples,
+// sample rate), on the audio thread. pulseSteadyLoad brings back the idle spinning that filled 80% of every block on Android.
+std::atomic<void (*) (juce::int64, juce::int64, int, double)> pulseBlockDone { nullptr };
+std::atomic<bool> pulseSteadyLoad { false };
+
+struct PulseBlockTimer
+{
+    PulseBlockTimer (int n, double r) noexcept : samples (n), rate (r) {}
+    ~PulseBlockTimer()
+    {
+        if (auto* done = pulseBlockDone.load (std::memory_order_relaxed))
+            done (start, juce::Time::getHighResolutionTicks(), samples, rate);
+    }
+    const juce::int64 start = juce::Time::getHighResolutionTicks();
+    const int samples;
+    const double rate;
+};
+""")
+    a = """   #if JUCE_ANDROID
+    const ScopedSteadyLoad load (steadyLoadContext, numSamples);
+   #endif
+"""
+    assert s.count(a) == 1, 'DeviceManager: ScopedSteadyLoad'
+    s = s.replace(a, """   #if JUCE_ANDROID
+    std::optional<ScopedSteadyLoad> load;
+    if (pulseSteadyLoad.load (std::memory_order_relaxed))
+        load.emplace (steadyLoadContext, numSamples);
+   #endif
+    const PulseBlockTimer pulseTimer (numSamples, currentSampleRate);
+""")
+    open(devices, 'w').write(s)
+PY
+grep -q "pulseStarted();" "$T/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp"
+grep -q "pulseTimer (numSamples" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"
+echo "Tracktion 오디오 스레드 패치 완료"
+
+# 5) 재생 그래프를 만드는 데 걸린 시간을 앱의 기록(PerfLog)에 남긴다: 새 트랙 · 새 곡에서 화면이 굳는 까닭을 실기기에서 알아보려고.
+#    표시: pulseGraphTime
+python3 - "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseGraphTime' not in s:
+    a = """void EditPlaybackContext::createNode()
+{
+    CRASH_TRACER
+"""
+    assert s.count(a) == 1, 'EditPlaybackContext::createNode'
+    s = s.replace(a, """// pulseGraphTime: tells the host app how long building the playback graph took (message thread, milliseconds)
+std::atomic<void (*) (double)> pulseGraphBuilt { nullptr };
+
+void EditPlaybackContext::createNode()
+{
+    CRASH_TRACER
+    const juce::ScopeGuard pulseTimer { [start = juce::Time::getMillisecondCounterHiRes()]
+    {
+        if (auto* done = pulseGraphBuilt.load())
+            done (juce::Time::getMillisecondCounterHiRes() - start);
+    } };
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseGraphTime" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp"
+echo "Tracktion 그래프 시간 패치 완료"
+
+# 6) 늘인(템포를 따라가는 · 음높이를 바꾼) 오디오는 렌더해 둔 사본으로 튼다. 사본은 타이머와 뒤의 작업이 만들고, 렌더는 그것을
+#    기다린다. 그래서 화면 스레드에서 하는 렌더(여기서 오디오로 만들기 · 마스터링 듣기)는, 사본이 아직 없으면 영영 끝나지 않았다
+#    (다른 DAW 의 곡을 막 연 뒤, 또는 안드로이드가 캐시를 비운 뒤). 그 자리에서 만드는 함수를 둔다. 표시: pulseProxyNow
+python3 - "$T/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseProxyNow' not in s:
+    a = """void AudioClipBase::cancelCurrentRender()
+{"""
+    assert s.count(a) == 1, 'AudioClipBase::cancelCurrentRender'
+    s = s.replace(a, """// pulseProxyNow: makes the stretched copy of a clip on the calling (message) thread, if it isn't there yet. A render that
+// runs on the message thread waits for that copy, but the timer that starts making it needs the same thread.
+bool pulseMakeProxyNow (AudioClipBase& clip)
+{
+    if (! clip.canUseProxy())
+        return true;
+
+    const AudioFile original (clip.getAudioFile()), proxy (clip.getPlaybackFile());
+
+    if (proxy.isNull() || proxy == original || ! original.isValid() || ! clip.isGeneratingPlaybackFile())
+        return true;
+
+    auto& manager = clip.edit.engine.getAudioFileManager();
+
+    if (! proxy.getFile().existsAsFile() || manager.proxyGenerator.isProxyBeingGenerated (proxy))
+    {
+        // A background job for the same file is stopped, not waited for: it may be queued behind one that waits for this thread
+        manager.proxyGenerator.deleteProxy (proxy);
+        ProxyGeneratorJob job (original, proxy, clip, clip.usesTimeStretchedProxy());
+        job.runJob();
+    }
+
+    manager.checkFileForChanges (proxy);
+    return proxy.isValid();
+}
+
+""" + a)
+    open(p, 'w').write(s)
+PY
+grep -q "pulseProxyNow" "$T/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp"
+echo "Tracktion 늘인 오디오 패치 완료"
+
+# 7) 새 재생 준비(EditPlaybackContext)는 오디오가 한 블록 지나가기를 화면 스레드에서 기다린다 (1 ms 씩 200번까지). 그런데 장치를
+#    막 열었을 때는 화면 스레드가 준비를 마쳐야 오디오가 흐르므로, 기다려도 절대 지나가지 않는다: 앱을 켤 때마다, 백그라운드에서
+#    돌아와 곡을 열 때마다 0.2~0.27초를 그냥 쉬었다. 소리가 멈춰 있으면 기다리지 않는다. 표시: pulseNoIdleWait
+python3 - "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseNoIdleWait' not in s:
+    a = """    for (int i = 200; --i >= 0;)
+    {
+        juce::Thread::sleep (1);
+        if (lastStreamTime != streamTime)
+            break;
+    }
+"""
+    assert s.count(a) == 1, 'DeviceManager::addContext'
+    s = s.replace(a, """    // pulseNoIdleWait: while the callbacks are suspended (no device, or prepareToStart() is still to come, on this very
+    // thread) the stream time can't move, so there is nothing to wait for
+    if (isSuspended)
+        return;
+
+""" + a)
+    open(p, 'w').write(s)
+PY
+grep -q "pulseNoIdleWait" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"
+echo "Tracktion 재생 준비 패치 완료"
+
+# 8) 렌더(파일로 내보내기 · 스템 하나하나 · 여기서 오디오로 · 얼리기)는 시작 전에 0.5초를 실제 시간으로 흘려보낸다: 플러그인이 뒤에서
+#    샘플을 읽을 틈을 주려는 것이다. Pulse 의 악기 · 효과는 렌더할 때 소리를 다 읽고 나서 연주하므로 필요 없다 (스템 16개면 8초였다).
+#    밖의 플러그인(Windows · PC · VST3)이 하나라도 있으면 전처럼 기다린다. 표시: pulseWarmUp
+python3 - "$T/tracktion_engine/playback/graph/tracktion_NodeRenderContext.cpp" "$T/tracktion_engine/playback/graph/tracktion_NodeRenderContext.h" <<'PY'
+import sys
+p, h = sys.argv[1:3]
+s = open(p).read()
+if 'pulseWarmUp' not in s:
+    a = """//==============================================================================
+NodeRenderContext::NodeRenderContext (Renderer::RenderTask& owner_, Renderer::Parameters& p,"""
+    assert s.count(a) == 1, 'NodeRenderContext::NodeRenderContext'
+    s = s.replace(a, """// pulseWarmUp: the blocks before a render are run in real time so that plug-ins can load things in the background. The host app
+// knows which hosted plug-ins don't need that (its own ones load everything before they render), and says so here
+std::atomic<bool (*) (const juce::PluginDescription&)> pulseReadyToRender { nullptr };
+
+static bool pulseNeedsWarmUp (const Plugin::Array& plugins)
+{
+    auto* ready = pulseReadyToRender.load();
+
+    for (auto plugin : plugins)
+        if (auto external = dynamic_cast<ExternalPlugin*> (plugin))
+            if (ready == nullptr || ! ready (external->desc))
+                return true;
+
+    return false;
+}
+
+""" + a)
+    a = """    // Set the realtime property before preparing to play
+    Renderer::RenderTask::setAllPluginsRealtime (plugins, r.realTimeRender);
+"""
+    assert s.count(a) == 1, 'setAllPluginsRealtime'
+    s = s.replace(a, "    pulseWarmUpInRealTime = pulseNeedsWarmUp (plugins); // pulseWarmUp\n\n" + a)
+    a = """        // for the pre-count blocks, sleep to give things a chance to get going
+        juce::Thread::sleep ((int) (blockLength.inSeconds() * 1000));
+"""
+    assert s.count(a) == 1, 'pre-count sleep'
+    s = s.replace(a, """        // for the pre-count blocks, sleep to give things a chance to get going
+        if (pulseWarmUpInRealTime)
+            juce::Thread::sleep ((int) (blockLength.inSeconds() * 1000));
+""")
+    open(p, 'w').write(s)
+s = open(h).read()
+if 'pulseWarmUp' not in s:
+    a = "    int numPreRenderBlocks = 0;\n"
+    assert s.count(a) == 1, 'numPreRenderBlocks'
+    s = s.replace(a, a + "    bool pulseWarmUpInRealTime = true;\n")
+    open(h, 'w').write(s)
+PY
+grep -q "pulseWarmUpInRealTime" "$T/tracktion_engine/playback/graph/tracktion_NodeRenderContext.cpp"
+grep -q "pulseWarmUpInRealTime" "$T/tracktion_engine/playback/graph/tracktion_NodeRenderContext.h"
+echo "Tracktion 렌더 준비 패치 완료"
+
+# 9) 기본 신스(4OSC)의 파형 표를 만드는 데 0.3초가 들었다: 표 42장마다 배음을 처음부터 sin() 으로 더해서, 4OSC 트랙을 처음 만들 때
+#    화면이 그만큼 굳었다. 배음이 가장 적은 표부터 하나씩 더해 가며 만들고, sin 은 한 바퀴를 재어 둔 값을 읽는다 (0.01초).
+#    소리는 그대로다 (예전 표와의 차이는 -80 dB 아래). 표시: pulseWaveTables
+python3 - "$T/tracktion_engine/utilities/tracktion_Oscillators.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseWaveTables' not in s:
+    a = s[s.index("    for (float note = float (tablePerNumNotes) + 0.5f; note < 127; note += float (tablePerNumNotes))\n"):s.index("    auto elapsed = (juce::Time::getCurrentTime() - start);")]
+    assert a.count('new juce::dsp::LookupTableTransform<float>') == 3, 'BandlimitedWaveLookupTables'
+    s = s.replace(a, """    // pulseWaveTables: every table is the one above it plus some harmonics, so they are made from the highest note down, adding
+    // each harmonic once. sin (k * x) is read from one cycle of a sine: the points of a table are at i / (tableSize - 1).
+    std::vector<float> notes;
+
+    for (float note = float (tablePerNumNotes) + 0.5f; note < 127; note += float (tablePerNumNotes))
+        notes.push_back (note);
+
+    const int cycle = tableSize - 1;
+    std::vector<double> sineCycle ((size_t) cycle), sawSum ((size_t) tableSize), triangleSum ((size_t) tableSize);
+
+    for (int i = 0; i < cycle; ++i)
+        sineCycle[(size_t) i] = std::sin (juce::MathConstants<double>::twoPi * i / cycle);
+
+    auto makeTable = [tableSize] (const std::vector<double>& sum, double gain)
+    {
+        return std::make_unique<juce::dsp::LookupTableTransform<float>> ([&sum, gain, tableSize] (float value)
+               {
+                   return float (gain * sum[(size_t) juce::jlimit (0, tableSize - 1, juce::roundToInt (value * float (tableSize - 1)))]);
+               }, 0.0f, 1.0f, (size_t) tableSize);
+    };
+
+    constexpr double pi = juce::MathConstants<double>::pi;
+    int k = 1;
+
+    for (size_t n = notes.size(); n-- > 0;)
+    {
+        for (const float freq = getMidiNoteInHertz (notes[n]); freq * float (k) < sr / 2; ++k)
+        {
+            const double sawGain = double (oddEven (k)) / k;
+            const double triangleGain = k % 2 == 0 ? 0.0 : (k % 4 == 1 ? 1.0 : -1.0) / (double (k) * k);
+            const int step = k % cycle;
+
+            for (int i = 0, at = 0; i < tableSize; ++i)
+            {
+                const double value = sineCycle[(size_t) at];
+                sawSum[(size_t) i] += sawGain * value;
+                triangleSum[(size_t) i] += triangleGain * value;
+
+                if ((at += step) >= cycle)
+                    at -= cycle;
+            }
+        }
+
+        triangleFunctions.insert (0, makeTable (triangleSum, 8.0 / (pi * pi)).release());
+        sawUpFunctions.insert (0, makeTable (sawSum, -2.0 / pi).release());
+        sawDownFunctions.insert (0, makeTable (sawSum, 2.0 / pi).release());
+    }
+
+""")
+    for f in ('triangle', 'sawUp', 'sawDown'): # 이제 표를 만드는 데 쓰지 않는다
+        assert s.count('static float %s (float phase, float freq, double sampleRate)' % f) == 1, f
+        s = s.replace('static float %s (float phase, float freq, double sampleRate)' % f,
+                      '[[maybe_unused]] static float %s (float phase, float freq, double sampleRate)' % f)
+    open(p, 'w').write(s)
+PY
+grep -q "pulseWaveTables" "$T/tracktion_engine/utilities/tracktion_Oscillators.cpp"
+echo "Tracktion 파형 표 패치 완료"
+
+# 10) 다른 기기와 함께 시작하고 함께 가기 (Ableton Link, src/engine/LinkSync.cpp). 엔진에도 Link 를 쓰는 코드가 있지만, 시작할 때 자리를
+#     초와 박을 섞어 계산해서 어긋나고, 그 어긋남을 재생 빠르기를 50% 까지 바꿔 가며 따라잡는다 (오디오의 음이 흔들린다). 그래서 그 코드는
+#     꺼 두고 문만 낸다. 표시: pulseSync
+#     - 시작을 붙잡아 두기: 자리와 루프를 정해 놓고 (cue), 앱이 "지금" 이라고 할 때 그 블록에서 정확히 그 자리부터 튼다
+#     - 블록마다 그 블록이 시작하는 자리를 앱에 알린다: 앱이 아주 조금씩 (setTempoAdjustment) 맞춘다
+python3 - "$T/tracktion_graph/tracktion_graph/tracktion_PlayHead.h" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.h" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp" "$T/tracktion_engine/playback/tracktion_TransportControl.cpp" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp" <<'PY'
+import sys
+head, ctxh, ctx, transport, devices = sys.argv[1:6]
+
+def edit(p, pairs):
+    s = open(p).read()
+    if 'pulseSync' in s:
+        return
+    for a, b in pairs:
+        assert s.count(a) == 1, (p, s.count(a), a)
+        s = s.replace(a, b)
+    open(p, 'w').write(s)
+
+edit(head, [("""    /** Starts playback from the last position. */
+    void play();
+""", """    /** Starts playback from the last position. */
+    void play();
+
+    /** pulseSync: the same as play (range, looped), but waits at the start of the range until play() is called. */
+    void pulseCue (juce::Range<int64_t> rangeToPlay, bool looped);
+"""), ("""inline void PlayHead::play()
+{
+""", """inline void PlayHead::pulseCue (juce::Range<int64_t> rangeToPlay, bool looped)
+{
+    speed = 0;
+    timelinePlayRange.store (rangeToPlay);
+    looping = looped && (rangeToPlay.getLength() > 50);
+    setPosition (rangeToPlay.getStart());
+}
+
+inline void PlayHead::play()
+{
+""")])
+
+edit(ctxh, [("""    bool isPlayPending() const;
+""", """    bool isPlayPending() const;
+
+    void pulseCancelPlay();     // pulseSync: forgets a postPlay() that hasn't been dispatched yet
+""")])
+
+edit(ctx, [("""namespace tracktion::inline engine {
+""", """namespace tracktion::inline engine {
+
+// pulseSync: called on the audio thread at the start of every block of an edit that is playing, or whose start has been posted,
+// with the time in the edit at which the block starts. A posted start is held until this returns true. (The host app keeps the
+// edit in step with other devices here.)
+std::atomic<bool (*) (EditPlaybackContext&, double blockStartsAt, bool startIsPosted)> pulseBlockStarting { nullptr };
+"""), ("""        // Dispatch pending play
+        if (playPending.exchange (false, std::memory_order_acquire))
+            playHead.play();
+""", """        // pulseSync
+        if (auto* starting = pulseBlockStarting.load (std::memory_order_relaxed))
+        {
+            const bool posted = playPending.load (std::memory_order_acquire);
+
+            if (posted || playHead.isPlaying())
+            {
+                auto startsAt = tracktion::graph::sampleToTime (playHead.referenceSamplePositionToTimelinePosition (playHead.getReferenceSampleRange().getEnd()),
+                                                                getSampleRate());
+
+                if (positionUpdatePending.load (std::memory_order_acquire) && ! pendingPositionJumpTimeValid.load (std::memory_order_relaxed))
+                    startsAt = pendingPosition.load (std::memory_order_acquire);
+
+                if (! starting (editPlaybackContext, startsAt, posted) && posted)
+                    return;
+            }
+        }
+
+        // Dispatch pending play
+        if (playPending.exchange (false, std::memory_order_acquire))
+            playHead.play();
+"""), ("""    bool isPlayPending() const
+    {
+        return playPending.load (std::memory_order_acquire);
+    }
+""", """    bool isPlayPending() const
+    {
+        return playPending.load (std::memory_order_acquire);
+    }
+
+    void pulseCancelPlay()
+    {
+        playPending.store (false, std::memory_order_release);
+    }
+"""), ("""bool EditPlaybackContext::isPlayPending() const
+{
+""", """void EditPlaybackContext::pulseCancelPlay()
+{
+    if (nodePlaybackContext)
+        nodePlaybackContext->pulseCancelPlay();
+}
+
+bool EditPlaybackContext::isPlayPending() const
+{
+""")])
+
+edit(transport, [("""struct TransportControl::PlayHeadWrapper
+{
+""", """// pulseSync: asked on the message thread when an edit is about to play from a position (seconds). If it returns true, the start is
+// posted, and pulseBlockStarting (tracktion_EditPlaybackContext.cpp) decides when it happens.
+std::atomic<bool (*) (Edit&, double startsAt)> pulseHoldStart { nullptr };
+
+struct TransportControl::PlayHeadWrapper
+{
+    void pulseCue (TimeRange timeRange, bool looped)
+    {
+        if (auto ph = getNodePlayHead())
+            ph->pulseCue (tracktion::toSamples (timeRange, getSampleRate()), looped);
+    }
+
+"""), ("""    void stop()
+    {
+        if (auto ph = getNodePlayHead())
+            ph->stop();
+    }
+""", """    void stop()
+    {
+        if (transport.playbackContext)
+            transport.playbackContext->pulseCancelPlay(); // pulseSync
+
+        if (auto ph = getNodePlayHead())
+            ph->stop();
+    }
+"""), ("""            playHeadWrapper->play ({ transportState->startTime, transportState->endTime }, looping);
+
+            // Post the position change to be dispatched otherwise what we're effectively doing is setting
+            // the position for "this" block and it will get incremented the next block, actually starting
+            // playback 1 block from the start
+            playHeadWrapper->setPosition (position);
+""", """            // pulseSync
+            auto* hold = pulseHoldStart.load();
+            const bool held = hold != nullptr && hold (edit, position.get().inSeconds());
+
+            if (held)
+                playHeadWrapper->pulseCue ({ transportState->startTime, transportState->endTime }, looping);
+            else
+                playHeadWrapper->play ({ transportState->startTime, transportState->endTime }, looping);
+
+            // Post the position change to be dispatched otherwise what we're effectively doing is setting
+            // the position for "this" block and it will get incremented the next block, actually starting
+            // playback 1 block from the start
+            playHeadWrapper->setPosition (position);
+
+            if (held)
+                playHeadWrapper->postPlay();
+""")])
+
+edit(devices, [("""struct PulseBlockTimer
+{
+    PulseBlockTimer (int n, double r) noexcept : samples (n), rate (r) {}
+""", """// pulseSync: called at the start of every block of the audio device, before any edit is played
+std::atomic<void (*) (int numSamples, double sampleRate)> pulseBlockBegins { nullptr };
+
+struct PulseBlockTimer
+{
+    PulseBlockTimer (int n, double r) noexcept : samples (n), rate (r)
+    {
+        if (auto* begins = pulseBlockBegins.load (std::memory_order_relaxed))
+            begins (n, r);
+    }
+
+""")])
+PY
+for f in tracktion_graph/tracktion_graph/tracktion_PlayHead.h tracktion_engine/playback/tracktion_EditPlaybackContext.h tracktion_engine/playback/tracktion_EditPlaybackContext.cpp \
+         tracktion_engine/playback/tracktion_TransportControl.cpp tracktion_engine/playback/tracktion_DeviceManager.cpp; do
+    grep -q "pulseSync" "$T/$f"
+done
+echo "Tracktion 함께 시작 패치 완료"
+
+# 11) MIDI 장치 목록. (1) 켠 뒤 첫 목록을 5ms 뒤에 만들려고 했다가, 곧바로 4초짜리 확인 타이머가 덮어썼다: 꽂아 둔 건반이 4초 동안 안 됐고,
+#     그 4초가 되면 목록이 "바뀌어서" 재생 중이던 곡이 멈췄다 (앱을 켜자마자 재생을 누르면 2~4초 만에 꺼졌다). 곡을 열기 전에, 켜는 자리에서
+#     바로 만든다 (나중에 만들면 그때 재생 그래프를 한 번 더 만들게 된다). (2) 재생 중에 건반을 꽂거나
+#     빼도 (블루투스 건반이 저절로 꺼져도) 곡이 멈췄다. 그래프를 새로 만드는 사이만 소리가 비고 그대로 간다. (3) 녹음 중에는 목록을 건드리지
+#     않는다 (끝나면 본다). 표시: pulseMidiList
+python3 - "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseMidiList' not in s:
+    for a, b in [("""void DeviceManager::initialise (int defaultNumInputs, int defaultNumOutputs)
+{
+""", """// pulseMidiList: while this is above 0 (the host app is recording), changes of the MIDI devices are left for later
+std::atomic<int> pulseKeepMidiDevices { 0 };
+
+void DeviceManager::initialise (int defaultNumInputs, int defaultNumOutputs)
+{
+"""), ("""    finishedInitialising = true;
+    rescanMidiDeviceList();
+    rescanWaveDeviceList();
+""", """    finishedInitialising = true;
+    rescanWaveDeviceList();
+"""), ("""    midiRescanIntervalSeconds = engine.getPropertyStorage().getProperty (SettingID::midiScanIntervalSeconds, 4);
+    restartMidiCheckTimer();
+}
+""", """    midiRescanIntervalSeconds = engine.getPropertyStorage().getProperty (SettingID::midiScanIntervalSeconds, 4);
+    // pulseMidiList: the first list is made here, before any edit is opened. rescanMidiDeviceList() put it on a timer, which was
+    // then restarted for the regular checks: the keyboards were found 4 seconds later, and that stopped what was playing by then.
+    onlyRescanMidiOnHardwareChange = false;
+    applyNewMidiDeviceList();
+}
+"""), ("""         && ! newList->hasHardwareChanged (*lastMIDIDeviceList))
+        return;
+
+    onlyRescanMidiOnHardwareChange = true;
+""", """         && ! newList->hasHardwareChanged (*lastMIDIDeviceList))
+        return;
+
+    if (pulseKeepMidiDevices.load() > 0) // pulseMidiList: the next check will find the change again
+        return;
+
+    onlyRescanMidiOnHardwareChange = true;
+"""), ("""    clearAllContextDevices();
+
+    {
+        const std::unique_lock sl (midiInputsMutex);
+
+        std::swap (newMidiIns, midiInputs);
+        std::swap (newMidiOuts, midiOutputs);
+    }
+
+    reloadAllContextDevices();
+""", """    // pulseMidiList: rebuilding the device lists stops the playheads; those that were playing go on from where they were
+    std::vector<EditPlaybackContext*> pulsePlaying;
+
+    {
+        const std::shared_lock sl (contextLock);
+
+        for (auto c : activeContexts)
+            if (c->isPlaying())
+                pulsePlaying.push_back (c);
+    }
+
+    clearAllContextDevices();
+
+    {
+        const std::unique_lock sl (midiInputsMutex);
+
+        std::swap (newMidiIns, midiInputs);
+        std::swap (newMidiOuts, midiOutputs);
+    }
+
+    reloadAllContextDevices();
+
+    for (auto c : pulsePlaying)
+        c->postPlay();
+""")]:
+        assert s.count(a) == 1, (s.count(a), a)
+        s = s.replace(a, b)
+    open(p, 'w').write(s)
+PY
+grep -q "pulsePlaying.push_back" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"
+echo "Tracktion MIDI 장치 목록 패치 완료"
+
+#     (4) 목록을 한 번 훑는 데 0.2초가 넘으면 엔진이 자동 확인을 끄고 그것을 설정에 적었다: 그 뒤로는 건반을 꽂아도 영영 모른다. 켜는 중에는
+#     무엇이든 느리므로 (이제 첫 목록을 켤 때 만든다) 끄지 않는다. 예전에 꺼진 채로 적힌 기기도 다시 켠다. 표시: pulseMidiScanOn
+python3 - "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseMidiScanOn' not in s:
+    for way in ("input", "output"):
+        a = """                TRACKTION_LOG ("MIDI %s scan took " + juce::String (scanTime) + " seconds. Disabling auto-scanning");
+                e.getDeviceManager().setMidiDeviceScanIntervalSeconds (0);
+""" % way
+        assert s.count(a) == 1, way
+        s = s.replace(a, """                TRACKTION_LOG ("MIDI %s scan took " + juce::String (scanTime) + " seconds"); // pulseMidiScanOn: goes on scanning
+""" % way)
+    a = """    midiRescanIntervalSeconds = engine.getPropertyStorage().getProperty (SettingID::midiScanIntervalSeconds, 4);
+"""
+    assert s.count(a) == 1, 'interval'
+    s = s.replace(a, """    // pulseMidiScanOn: a slow scan in an earlier version may have stored 0 here
+    midiRescanIntervalSeconds = std::max (4, static_cast<int> (engine.getPropertyStorage().getProperty (SettingID::midiScanIntervalSeconds, 4)));
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseMidiScanOn" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"

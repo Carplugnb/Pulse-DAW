@@ -6,6 +6,7 @@
 #include "DeviceTuning.h"
 #include "Articulations.h"
 #include "InputMonitor.h"
+#include "LinkSync.h"
 #include "Metronome.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
@@ -135,6 +136,7 @@ void Session::togglePlay()
     }
     else
     {
+        prepareDrumKits();
         transport.play (false);
     }
 }
@@ -160,6 +162,8 @@ bool Session::isPlaying() const
 
 void Session::seek (double beat)
 {
+    if (isPlaying())
+        beat = link_->aligned (beat); // 다른 기기와 함께 가는 중이면 마디가 어긋나지 않는 자리로
     edit_->getTransport().setPosition (te::TimePosition::fromSeconds (beatsToSeconds (juce::jmax (0.0, beat))));
 }
 
@@ -181,6 +185,15 @@ void Session::setBpm (double newBpm)
                                           te::TimePosition::fromSeconds (beatsToSeconds (loopEnd)) });
     if (! isPlaying())
         seek (pos);
+}
+
+void Session::followTempo (double bpm, bool newStep)
+{
+    auto& um = undoManager();
+    const auto name = juce::String::fromUTF8 ("Link 빠르기");
+    if (newStep || um.getCurrentTransactionName() != name)
+        um.beginNewTransaction (name);
+    setBpm (bpm);
 }
 
 double Session::bpm() const
@@ -217,6 +230,23 @@ static void changeTempoMap (Session& s, te::Edit& edit, Fn&& fn)
                                         te::TimePosition::fromSeconds (s.beatsToSeconds (loopEnd)) });
     if (! s.isPlaying())
         s.seek (pos);
+}
+
+void Session::setBpmHere (double newBpm)
+{
+    auto& ts = edit_->tempoSequence;
+    const auto here = positionBeats() + 1.0e-6;
+    int index = 0;
+    for (int i = 1; i < ts.getNumTempos(); ++i)
+        if (ts.getTempo (i)->getStartBeat().inBeats() <= here)
+            index = i;
+    if (index == 0)
+        return setBpm (newBpm);
+    changeTempoMap (*this, *edit_, [&]
+    {
+        auto* t = ts.getTempo (index);
+        t->set (t->getStartBeat(), juce::jlimit (20.0, 400.0, newBpm), t->getCurve(), false);
+    });
 }
 
 int Session::addTempoPoint (double beat, double newBpm)

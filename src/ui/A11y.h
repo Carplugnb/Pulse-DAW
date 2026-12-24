@@ -15,7 +15,7 @@ inline juce::String titleFor (const juce::String& name)
         { "Fold audition", "미리 듣기 접기" }, { "Fold stack", "묶음 접기" }, { "Fold thumb bar", "엄지 레일 접기" }, { "Fold tools", "도구 접기" },
         { "Forward", "앞으로" }, { "Go to start", "처음으로" }, { "Inspector", "인스펙터" }, { "Loop Grid", "Loop Grid" },
         { "Loop play", "반복 재생" }, { "Maximize", "크게 보기" }, { "Metronome", "메트로놈" }, { "Mixer", "믹서" },
-        { "More", "더 보기" }, { "Move left", "왼쪽으로 옮기기" }, { "Move right", "오른쪽으로 옮기기" }, { "Narrow channels", "채널 좁게" },
+        { "More", "더 보기" }, { "More knobs", "다음 손잡이" }, { "Move left", "왼쪽으로 옮기기" }, { "Move right", "오른쪽으로 옮기기" }, { "Narrow channels", "채널 좁게" },
         { "Next preset", "다음 프리셋" }, { "Play Panel", "Play Panel" }, { "Play", "재생" }, { "Plug-ins", "플러그인" },
         { "Previous preset", "이전 프리셋" }, { "Projects", "프로젝트" }, { "Record", "녹음" }, { "Redo", "다시 실행" },
         { "Remove", "빼기" }, { "Select", "여러 개 고르기 (누른 채로)" }, { "Settings", "설정" }, { "Snap", "박에 맞추기" },

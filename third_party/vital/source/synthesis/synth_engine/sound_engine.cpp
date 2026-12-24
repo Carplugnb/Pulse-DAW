@@ -57,6 +57,7 @@ namespace vital {
     addProcessor(beats_per_second_clamped);
 
     Output* polyphony = createMonoModControl("polyphony");
+    polyphony_ = data_->controls["polyphony"];
     Value* voice_priority = createBaseControl("voice_priority");
     Value* voice_override = createBaseControl("voice_override");
 
@@ -213,6 +214,19 @@ namespace vital {
 
   void SoundEngine::setTuning(const Tuning* tuning) {
     voice_handler_->setTuning(tuning);
+  }
+
+  int SoundEngine::getNumReadyVoices() {
+    return voice_handler_->getNumReadyVoices();
+  }
+
+  bool SoundEngine::needsVoices() {
+    int polyphony = static_cast<int>(std::roundf(polyphony_->value()));
+    return voice_handler_->getNumReadyVoices() < std::min(2 * polyphony + 1, kMaxPolyphony);
+  }
+
+  void SoundEngine::reserveVoices() {
+    voice_handler_->reserveVoices(static_cast<int>(std::roundf(polyphony_->value())));
   }
 
   void SoundEngine::checkOversampling() {

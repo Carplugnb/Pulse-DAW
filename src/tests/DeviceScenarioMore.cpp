@@ -646,6 +646,72 @@ void DeviceScenario::buildWine()
             if (auto out = out_.getChildFile ("x4-screen-raw.png").createOutputStream())
                 png.writeImageToStream (after, *out);
         }
+    });
+
+    // 6b. 화면 옆의 도구: 크게 → 누른 자리가 그림과 맞고, 옮기기 → 플러그인은 그대로 두고 화면만, 작게 → 한눈에
+    then (300, [this]
+    {
+        auto* view = remoteView();
+        auto* detail = main_.pluginsArea().detail();
+        if (extraName_.isEmpty() || view == nullptr || ! view->usesScreen() || detail == nullptr)
+            return;
+        auto* tools = detail->screenTools();
+        check (tools != nullptr && tools->closerButton().isShowing() && view->screen()->zoom() < 1.01f, "a Windows plug-in's screen has the tools beside it");
+        if (tools != nullptr)
+            tapOn (tools->closerButton());
+    });
+    then (1200, [this]
+    {
+        auto* view = remoteView();
+        auto* detail = main_.pluginsArea().detail();
+        if (extraName_.isEmpty() || view == nullptr || ! view->usesScreen() || detail == nullptr || detail->screenTools() == nullptr)
+            return;
+        const auto z = view->screen()->zoom();
+        check (z >= 1.55f, "one tap enlarges it (x" + juce::String (z, 2) + ")");
+        const auto image = screenImage (true);
+        check (colourCount (image) > 20, "the enlarged screen is drawn (" + juce::String (colourCount (image)) + " colours)");
+        juce::PNGImageFormat png;
+        if (auto out = out_.getChildFile ("x4z-zoomed-raw.png").createOutputStream())
+            png.writeImageToStream (image, *out);
+        const auto lands = [&] (juce::Point<float> at)
+        {
+            const auto r = view->touchForTest (at);
+            if (r.size() < 7)
+                return false;
+            const auto scale = juce::jmin ((float) r[2] / (float) r[4], (float) r[3] / (float) r[5]) * (float) r[6] / 1000.0f;
+            // 키운 뒤에도 가운데는 가운데: 거기서 떨어진 만큼을 배율로 나눈다
+            const auto expected = [scale] (float f, int seen, int content) { return juce::jlimit (0.0f, (float) content - 1.0f, (float) content * 0.5f + (f - 0.5f) * (float) seen / scale); };
+            const auto x = expected (at.x, r[2], r[4]), y = expected (at.y, r[3], r[5]);
+            log ("  tap at " + juce::String (at.x, 2) + ", " + juce::String (at.y, 2) + " of " + juce::String (r[2]) + "x" + juce::String (r[3]) + " -> "
+                 + juce::String (r[0]) + ", " + juce::String (r[1]) + " in " + juce::String (r[4]) + "x" + juce::String (r[5]) + ", expected " + juce::String (x, 0) + ", " + juce::String (y, 0));
+            return std::abs ((float) r[0] - x) <= 2.5f && std::abs ((float) r[1] - y) <= 2.5f;
+        };
+        check (lands ({ 0.5f, 0.5f }) && lands ({ 0.62f, 0.4f }), "a tap on the enlarged screen lands on what is drawn there");
+        snap ("x4z-zoomed");
+        tapOn (detail->screenTools()->moveButton());
+    });
+    then (600, [this]
+    {
+        auto* view = remoteView();
+        auto* detail = main_.pluginsArea().detail();
+        if (extraName_.isEmpty() || view == nullptr || ! view->usesScreen() || detail == nullptr || detail->screenTools() == nullptr)
+            return;
+        // 옮기기: 톡 해도 플러그인의 마우스는 그대로, 두 손가락으로 벌리면 커진다
+        const auto z = view->screen()->zoom();
+        const auto before = view->touchForTest ({ 0.3f, 0.7f }), after = view->touchForTest ({ 0.7f, 0.3f });
+        check (before.size() == 7 && after.size() == 7 && before[0] == after[0] && before[1] == after[1], "with the move tool a finger does not touch the plug-in");
+        view->touchForTest ({ 0.6f, 0.5f }, 1.4f);
+        check (view->screen()->zoom() > z * 1.3f, "spreading two fingers enlarges it further (x" + juce::String (view->screen()->zoom(), 2) + ")");
+        snap ("x4z-moved");
+        tapOn (detail->screenTools()->operateButton());
+        for (int i = 0; i < 6; ++i)
+            detail->screenTools()->furtherButton().triggerClick();
+    });
+    then (1200, [this]
+    {
+        auto* view = remoteView();
+        if (extraName_.isNotEmpty() && view != nullptr && view->usesScreen())
+            check (view->screen()->zoom() < 1.01f, "zooming out shows the whole plug-in again");
         main_.pluginsArea().closeDetail();
     });
     then (3000, [this] { if (extraName_.isNotEmpty()) logMemory ("plug-in screen closed"); });
@@ -904,6 +970,150 @@ bridge::RemoteEditorView* DeviceScenario::remoteView()
         if (auto* h = d->nativeHolder())
             return dynamic_cast<bridge::RemoteEditorView*> (&h->editor());
     return nullptr;
+}
+
+//==============================================================================
+/** 길이 손잡이 (진짜 손가락 길): 리전을 톡 → 양 끝에 손잡이 → 당기면 길어진다 → 빈 곳이나 다른 트랙을 톡 → 사라진다. 노트도 같다. */
+void DeviceScenario::handleSteps()
+{
+    using E = trimhandle::End;
+    const auto clip = [this] { return dynamic_cast<te::MidiClip*> (te::findClipForID (session_.edit(), handleClip_)); };
+    const auto endHandle = [this, clip] { auto* c = clip(); return c != nullptr ? main_.arrange().trimHandleBounds (*c, handleRow_, E::end) : juce::Rectangle<float>(); };
+
+    then (500, [this]
+    {
+        handleClip_ = {};
+        const auto rows = session_.visibleTracks();
+        for (int i = 0; i < rows.size() && ! handleClip_.isValid(); ++i)
+            for (auto* c : rows[i]->getClips())
+                if (auto* m = dynamic_cast<te::MidiClip*> (c); m != nullptr && session_.clipLengthBeats (*m) >= 2.0)
+                {
+                    handleClip_ = m->itemID;
+                    handleRow_ = i;
+                    break;
+                }
+        auto* c = te::findClipForID (session_.edit(), handleClip_);
+        if (c == nullptr)
+            return check (false, "a MIDI region to pull");
+        // 리전의 끝이 칸의 왼쪽 3분의 1에 오게: 당길 자리와 그 뒤의 빈 곳까지 보이게
+        auto& arrange = main_.arrange();
+        const auto end = session_.clipStartBeat (*c) + session_.clipLengthBeats (*c);
+        const auto lane = (arrange.getWidth() - arrange.pointFor (arrange.scrollBeats(), handleRow_).x) / arrange.pixelsPerBeat();
+        arrange.setScrollBeatsForTest (juce::jmax (0.0, end - juce::jmax (1.5, lane * 0.33)));
+        arrange.scrollToTrackForTest (handleRow_);
+        arrange.finishMotionForTest();
+        handleLength_ = session_.clipLengthBeats (*c);
+        tapAt (toPeer (arrange, arrange.pointFor (end - 1.0, handleRow_)));
+    });
+    then (500, [this, clip, endHandle]
+    {
+        auto* c = clip();
+        if (c == nullptr)
+            return;
+        const auto h = endHandle();
+        check (session_.selectedAnyClip() == c && ! h.isEmpty(),
+               "tapping a region shows its handles (" + juce::String (h.getWidth() * mmPerPixel(), 1) + " x " + juce::String (h.getHeight() * mmPerPixel(), 1) + " mm)");
+        snap ("06b-region-handles");
+        handleAt_ = h.getCentre();
+        auto& arrange = main_.arrange();
+        dragAt (toPeer (arrange, handleAt_), toPeer (arrange, handleAt_.translated ((float) arrange.pixelsPerBeat() * 2.0f, 0.0f)), 400);
+    });
+    then (600, [this, clip]
+    {
+        auto* c = clip();
+        if (c == nullptr)
+            return;
+        const auto now = session_.clipLengthBeats (*c);
+        check (std::abs (now - handleLength_ - 2.0) < 0.6, "pulling the handle with a finger makes the region longer (" + juce::String (handleLength_, 2) + " -> " + juce::String (now, 2) + " beats)");
+        snap ("06c-region-pulled");
+        // 리전 바로 뒤의 빈 곳
+        auto& arrange = main_.arrange();
+        tapAt (toPeer (arrange, arrange.pointFor (session_.clipStartBeat (*c) + now + 1.5, handleRow_)));
+    });
+    then (500, [this, clip, endHandle]
+    {
+        auto* c = clip();
+        if (c == nullptr)
+            return;
+        check (session_.selectedAnyClip() == nullptr && endHandle().isEmpty(), "tapping an empty spot puts the region down and its handles go away");
+        snap ("06d-region-handles-gone");
+        auto& arrange = main_.arrange();
+        tapAt (toPeer (arrange, arrange.pointFor (session_.clipStartBeat (*c) + session_.clipLengthBeats (*c) - 1.0, handleRow_)));
+    });
+    then (500, [this, clip, endHandle]
+    {
+        if (clip() == nullptr)
+            return;
+        check (! endHandle().isEmpty(), "tapping the region brings the handles back");
+        // 다른 트랙 (화면에 보이는 옆 줄), 없으면 트랙들 아래 빈 곳
+        auto& arrange = main_.arrange();
+        const auto rows = session_.visibleTracks().size();
+        const auto other = handleRow_ + 1 < rows ? handleRow_ + 1 : handleRow_ > 0 ? handleRow_ - 1 : handleRow_ + 1;
+        const auto x = endHandle().getRight() + (float) arrange.pixelsPerBeat();
+        // 작은 폰의 가로 화면에는 트랙이 한 줄만 보인다: 옆 줄이 화면 밖이면 그 줄로 밀고 나서 (안 그러면 아래 피아노 롤 단추를 누른다)
+        if (const auto y = arrange.pointFor (0.0, other).y; y < 40.0f || y > (float) arrange.getHeight() - 12.0f)
+        {
+            arrange.scrollToTrackForTest (other);
+            arrange.finishMotionForTest();
+        }
+        tapAt (toPeer (arrange, { x, arrange.pointFor (0.0, other).y }));
+    });
+    then (500, [this, clip, endHandle]
+    {
+        if (clip() == nullptr)
+            return;
+        check (endHandle().isEmpty(), "tapping another track takes the handles away");
+        // 노트로: 피아노 롤을 열고 첫 노트를 톡
+        session_.select (session_.visibleTracks()[handleRow_], clip());
+        main_.showPanel (MainComponent::Panel::editor);
+    });
+    const auto note = [clip]() -> te::MidiNote*
+    {
+        auto* c = clip();
+        return c != nullptr ? c->getSequence().getNote (0) : nullptr;
+    };
+    then (700, [this, note]
+    {
+        auto* n = note();
+        if (n == nullptr)
+            return check (false, "a note to pull");
+        auto& roll = main_.pianoRoll();
+        roll.showPitchRange (n->getNoteNumber() - 6, n->getNoteNumber() + 6);
+        handleLength_ = n->getLengthBeats().inBeats();
+        tapAt (toPeer (roll, roll.pointFor (n->getStartBeat().inBeats() + handleLength_ * 0.5, n->getNoteNumber())));
+    });
+    then (500, [this, note]
+    {
+        auto* n = note();
+        if (n == nullptr)
+            return;
+        auto& roll = main_.pianoRoll();
+        const auto h = roll.noteHandle (*n, E::end);
+        check (roll.selectedNotes().size() == 1 && ! h.isEmpty(),
+               "tapping a note shows its handles (" + juce::String (h.getWidth() * mmPerPixel(), 1) + " x " + juce::String (h.getHeight() * mmPerPixel(), 1) + " mm)");
+        snap ("06e-note-handles");
+        dragAt (toPeer (roll, h.getCentre()), toPeer (roll, h.getCentre().translated ((float) roll.pixelsPerBeat(), 0.0f)), 400);
+    });
+    then (600, [this, note]
+    {
+        auto* n = note();
+        if (n == nullptr)
+            return;
+        auto& roll = main_.pianoRoll();
+        const auto now = n->getLengthBeats().inBeats();
+        check (now > handleLength_ + 0.5, "pulling a note's handle with a finger makes it longer (" + juce::String (handleLength_, 2) + " -> " + juce::String (now, 2) + " beats)");
+        snap ("06f-note-pulled");
+        tapAt (toPeer (roll, roll.pointFor (n->getStartBeat().inBeats() + 0.5, n->getNoteNumber() + 4))); // 위쪽 빈 곳
+    });
+    then (500, [this, note]
+    {
+        auto* n = note();
+        if (n == nullptr)
+            return;
+        check (main_.pianoRoll().selectedNotes().empty(), "tapping an empty spot takes a note's handles away");
+        session_.undo(); // 노트
+        session_.undo(); // 리전
+    });
 }
 
 } // namespace pd

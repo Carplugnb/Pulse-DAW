@@ -7,7 +7,7 @@
 namespace pd
 {
 
-/** 버스 센드 (Logic 의 Sends → Bus): 고른 트랙의 소리를 어느 버스로 얼마나 보낼지.
+/** 버스 센드: 고른 트랙의 소리를 어느 버스로 얼마나 보낼지.
     리버브·딜레이는 늘 있고(처음 보낼 때 생긴다), 자유 버스는 "+ 새 버스" 로 만든다. 줄마다 그 버스의 이펙트를 열 수 있다. */
 class BusSendsPage : public juce::Component, public ui::SheetContent, private juce::Timer
 {

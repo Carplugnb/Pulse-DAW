@@ -12,7 +12,7 @@
 namespace pd
 {
 
-/** 인스펙터 (Logic의 Inspector): 선택한 트랙과 클립의 설정. */
+/** 인스펙터: 선택한 트랙과 클립의 설정. */
 class InspectorPanel : public juce::Component, private Session::Listener, private juce::Timer
 {
 public:
@@ -100,7 +100,7 @@ public:
             addAndMakeVisible (*b);
             b->setWantsKeyboardFocus (false);
         }
-        // 리전별 편집 (Logic의 리전 인스펙터): MIDI = 퀀타이즈·스윙·세기, 오디오 = 피치·뒤집기
+        // 리전별 편집: MIDI = 퀀타이즈·스윙·세기, 오디오 = 피치·뒤집기
         extraA_.onClick = [this] { if (isAudioClip()) pitchAudio (-1); else quantizeClip(); };
         extraB_.onClick = [this] { if (isAudioClip()) pitchAudio (1); else cycleSwing(); };
         extraC_.onClick = [this] { if (isAudioClip()) reverseAudio(); else velocityClip (-10); };

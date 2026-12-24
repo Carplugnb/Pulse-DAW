@@ -95,8 +95,12 @@ public:
 
     /** 앱 안 X 서버 화면으로 보이는 중인가. */
     bool usesScreen() const { return x11_.load(); }
+    /** 앱 안 X 서버 화면 (usesScreen 일 때). 키워 보기와 옮기기는 이 화면이 스스로 한다. */
+    winscreen::View* screen() const { return screen_.get(); }
     /** X 화면 그림 (시험용). 그림을 담아 보내는 길이면 snapshot() 과 같다. */
     juce::Image screenSnapshot() { return screen_ != nullptr && screen_->attached() ? screen_->capture (3000) : snapshot(); }
+    /** 화면에 손가락을 댄 것처럼 (시험용, winscreen::View::touchForTest). */
+    std::vector<int> touchForTest (juce::Point<float> at, float spread = 1.0f) { return screen_ != nullptr ? screen_->touchForTest (at, spread) : std::vector<int>(); }
     /** 화면 상태를 글로 (시험 · 문제 찾기용). */
     juce::String describeScreen() { return screen_ != nullptr ? screen_->describe() : juce::String ("no screen"); }
 

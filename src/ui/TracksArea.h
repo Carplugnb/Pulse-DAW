@@ -21,10 +21,10 @@ public:
         addAndMakeVisible (arrange_);
 
         addAndMakeVisible (add_);
-        add_.onClick = [this] { arrange_.showAddTrackMenu(); };
+        add_.onClick = [this] { arrange_.openAddTrack(); };
         add_.setTooltip (juce::String::fromUTF8 ("트랙 추가"));
 
-        // Loop Grid 격자 ↔ 트랙 화면 (Logic for iPad 의 왼쪽 위 단추처럼)
+        // Loop Grid 격자 ↔ 트랙 화면
         addChildComponent (liveLoops_);
         addAndMakeVisible (gridToggle_);
         gridToggle_.setTooltip (juce::String::fromUTF8 ("Loop Grid: 장면마다 루프를 틀고 멈추는 격자 ↔ 트랙 화면"));

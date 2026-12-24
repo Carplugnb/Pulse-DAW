@@ -38,23 +38,19 @@
 옮겨 올 수 있다. 다만 프로세스 사이 호출에 잠금이 끼어 있고 다른 앱 상황에 따라 잡음·지연이 생길 수 있다고
 스스로 밝히고 있고, 쓸 만한 플러그인 수가 아직 적다. 호스트 쪽 지원은 비용이 크지 않으니 M6 이후에 붙여 둘 가치가 있다.
 
-## A. 내장 악기 — Logic for iPad 기본 악기와 짝 맞추기
+## A. 내장 악기
 
-Logic의 기본 악기는 "열면 바로 쓸 수 있는 큰 화면 + 몇 개의 핵심 노브(Smart Controls)"가 강점이다.
-PocketDAW는 **모든 악기에 같은 틀의 '간단히' 화면**(프리셋 + 핵심 노브 8개 + 건반/패드)을 두고,
-깊게 만질 때만 원래 화면(Vial·Dexed 등)으로 들어가게 한다. 서드파티(브리지) 악기도 같은 틀을 쓴다.
+**모든 악기에 같은 틀의 '간단히' 화면**(프리셋 + 핵심 노브 8개 + 건반/패드)을 두고,
+깊게 만질 때만 원래 화면(VitaRM·Dexed 등)으로 들어가게 한다. 서드파티(브리지) 악기도 같은 틀을 쓴다.
 
-| Logic 기본 악기 | PocketDAW 짝 (라이선스) | 상태 |
+| 쓰임새 | 내장 악기 (라이선스) | 상태 |
 |---|---|---|
-| Alchemy / ES2 / Retro Synth | Vial (GPLv3), Surge XT (GPLv3), OB-Xf (GPLv3) | Vial·OB-Xf 있음, Surge XT 다음 |
-| EFM1 / DX 계열 | Dexed (GPLv3) | 있음 |
-| Studio Piano / Steinway | 샘플 피아노: Sfizz(BSD-2) + Salamander Grand(CC BY 3.0) | 예정 |
-| Vintage Electric Piano | mda ePiano (MIT 또는 GPLv2+), mda Piano | 예정 |
-| Vintage B3 Organ | setBfree (GPLv2+) | 예정 |
-| Sampler / Quick Sampler | 자체 샘플러 (#31), SFZ는 Sfizz | 예정 |
-| Drum Machine Designer / Drum Kit Designer | 자체 드럼 머신 (#32) + CC0 킷 | 예정 |
-| Studio Strings / Horns / Bass | **Pulse Orchestra**: Sfizz(BSD-2) + VSCO 2 CE(CC0, 앱이 GitHub에서 받음) · VPO(가져오기). 노트마다 주법(피아노롤 '주법' 단추) | 있음 |
-| Drum Synth | 자체 드럼 신스 (단순 합성) | 예정 |
+| 웨이브테이블 · 아날로그 신스 | VitaRM (GPLv3), OB-Xf (GPLv3) | 있음 |
+| FM 신스 | Dexed (GPLv3) | 있음 |
+| 드럼 | **Pulse Drums**: 녹음 킷 3 + 전자 킷 4 + 타악기 27 (CC0 · CC BY 4.0, `docs/SOUNDS.md`) | 있음 |
+| 피아노 · 일렉 피아노 | mda Piano · EPiano (MIT). 녹음한 그랜드 · 업라이트로 바꾼다 | 바꾸는 중 |
+| 오르간 · 베이스 · 기타 · 말렛 | CC0 · CC BY 녹음 + 자체 오르간 | 예정 |
+| 현악 · 관악 | **Pulse Orchestra**: sfizz(BSD-2) + VSCO 2 CE(CC0, 앱이 GitHub에서 받음) · VPO(가져오기). 노트마다 주법(피아노롤 '주법' 단추) | 있음 |
 
 샘플 라이브러리는 라이선스가 깨끗한 것(CC0·CC BY)만 넣고, 앱과 별도로 내려받게 해 APK 크기를 지킨다.
 

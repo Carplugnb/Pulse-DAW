@@ -46,8 +46,18 @@ public:
     bool attach();
     bool attached() const;
     void setContentSize (int w, int h);
+    /** 키워 보기: 배율(1 = 칸에 맞춤)과 칸의 가운데에 오는 자리 (창 전체를 1 로).
+        두 손가락으로도 바뀌므로 지금 값은 늘 물어본다. */
+    void setView (float zoom, juce::Point<float> centre);
+    float zoom() const;
+    juce::Point<float> centre() const;
+    /** 옮기기 도구: 손가락이 플러그인을 만지지 않고 화면만 움직인다. */
+    void setMoveTool (bool);
     /** 지금 기기 화면에 떠 있는 그림을 읽는다 (새로 그리게 하지 않는다: 보이는 그대로). 실패하면 빈 그림. */
     juce::Image capture (int timeoutMs = 2000);
+    /** 시험용: 손가락처럼 보기 칸의 자리(0–1)를 톡 하거나 두 손가락을 벌린다 (spread 배).
+        [포인터 x, y, 보기 칸 너비, 높이, 창 너비, 높이, 배율 × 1000], 화면이 없으면 비어 있다. */
+    std::vector<int> touchForTest (juce::Point<float> at, float spread = 1.0f);
     /** X 창 · 그리는 목록 · 화면 상태 (시험 · 문제 찾기용). */
     juce::String describe();
     /** 지금 화면이 비어 있나. 읽지 못했으면 false (모르면 비었다고 하지 않는다). */

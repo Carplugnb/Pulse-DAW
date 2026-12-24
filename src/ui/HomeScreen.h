@@ -2,6 +2,7 @@
 
 #include "ProjectBrowser.h"
 #include "Icons.h"
+#include "Guide.h"
 
 namespace pd
 {
@@ -167,7 +168,49 @@ private:
     IconButton more_ { "More", icons::Kind::more };
 };
 
-/** 첫 화면: 앱을 켜면 여기서 시작한다 (Logic for iPad 의 프로젝트 브라우저처럼).
+/** 처음 켠 사람에게: 5분 만에 첫 곡을 만들어 보는 따라 하기로 이끈다. 한 번 해 보거나 닫으면 다시 나오지 않는다. */
+class WelcomeCard : public juce::Component
+{
+public:
+    WelcomeCard()
+    {
+        ui::style (start_, ui::Variant::primary);
+        addAndMakeVisible (start_);
+        addAndMakeVisible (close_);
+        start_.onClick = [this] { if (onStart) onStart(); };
+        close_.onClick = [this] { settings::setFlag ("welcomeClosed", true); if (onClose) onClose(); };
+    }
+
+    std::function<void()> onStart, onClose;
+    juce::Button& startButton() { return start_; }
+    juce::Button& closeButton() { return close_; }
+    static bool wanted() { return ! settings::flag ("welcomeClosed") && ! guide::finished ("song"); }
+
+    void paint (juce::Graphics& g) override
+    {
+        theme::drawCard (g, getLocalBounds().toFloat(), theme::primaryContainer, theme::corner::card);
+        auto r = getLocalBounds().reduced (theme::space::l, theme::space::m).withTrimmedRight (start_.getWidth() + close_.getWidth() + theme::space::m);
+        g.setColour (theme::onPrimaryContainer);
+        g.setFont (theme::font (theme::type::title, true));
+        r = r.withSizeKeepingCentre (r.getWidth(), 46);
+        g.drawText (ui::u8 ("처음이세요?"), r.removeFromTop (24), juce::Justification::centredLeft, true);
+        g.setFont (theme::font (theme::type::label));
+        g.drawText (ui::u8 ("단추를 하나씩 따라 누르면 5분 만에 첫 곡이 나와요"), r, juce::Justification::centredLeft, true);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (theme::space::s, 0);
+        close_.setBounds (r.removeFromRight (theme::size::touch).withSizeKeepingCentre (theme::size::touch, theme::size::touch));
+        start_.setBounds (r.removeFromRight (getWidth() < 420 ? 84 : 104).withSizeKeepingCentre (getWidth() < 420 ? 84 : 104, theme::size::control));
+    }
+
+private:
+    juce::TextButton start_ { ui::u8 ("시작하기") };
+    IconButton close_ { ui::u8 ("닫기"), icons::Kind::close };
+};
+
+/** 첫 화면: 앱을 켜면 여기서 시작한다.
     위에서부터 이어서 작업 · 새로 만들기 (틀) · 모든 프로젝트 (찾기 · 정렬 · 카드). 프로젝트를 고르면 작업 화면으로 간다.
     작업 화면의 홈 단추(≡ 자리)나 뒤로 가기로 돌아온다 (돌아올 때 저장한다). */
 class HomeScreen : public juce::Component
@@ -182,6 +225,13 @@ public:
         title_.setColour (juce::Label::textColourId, theme::text);
         addAndMakeVisible (title_);
 
+        ui::style (guides_, ui::Variant::ghost);
+        guides_.onClick = [this] { if (onGuides) onGuides(); };
+        guides_.setTooltip (ui::u8 ("화면의 단추를 가리키며 한 걸음씩 알려 줘요"));
+        addAndMakeVisible (guides_);
+        welcome_.onStart = [this] { if (onFirstSong) onFirstSong(); };
+        welcome_.onClose = [this] { layoutBody(); };
+        body_.addChildComponent (welcome_);
         ui::style (audio_, ui::Variant::ghost);
         audio_.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
         settings_.onClick = [this] { if (onSettings) onSettings(); };
@@ -216,7 +266,7 @@ public:
         addTemplate (Session::ProjectTemplate::demo, ui::u8 ("데모 곡"), ui::u8 ("바로 들어 보는 4트랙 예제"), { c (1), c (0), c (2), c (3) });
         addTemplate (Session::ProjectTemplate::canon, ui::u8 ("VitaRM 데모 · 캐논"), ui::u8 ("파헬벨 캐논을 VitaRM 신스로 편곡한 5트랙 16마디"), { c (4), c (1), c (2), c (3), c (0) });
         {
-            auto* t = tiles_.add (new TemplateTile (ui::u8 ("파일로 시작"), ui::u8 ("MIDI · 오디오 파일을 새 곡으로"), { c (5) }));
+            auto* t = tiles_.add (new TemplateTile (ui::u8 ("파일로 시작"), ui::u8 ("오디오 · 녹음 · 동영상 소리 · MIDI · DAWproject"), { c (5) }));
             t->onClick = [this] { startFromFile(); };
             body_.addAndMakeVisible (t);
         }
@@ -239,8 +289,16 @@ public:
     /** 작업 화면으로 (프로젝트를 열었거나 만들었을 때). */
     std::function<void()> onEnter;
     std::function<void()> onSettings, onAudioSettings;
+    /** 따라 하기 목록 · 첫 곡 따라 하기 시작 */
+    std::function<void()> onGuides, onFirstSong;
     /** 이름 바꾸기 · 내보내기 같은 안쪽 화면 (MainComponent 가 겹침 화면으로 띄운다). */
     std::function<void (std::unique_ptr<ui::Sheet>)> showSheet;
+    /** 다른 앱에서 공유한 파일로 새 곡을 연다 ('파일로 시작' 과 같은 길). after: 파일을 다 읽은 뒤 */
+    void openFiles (std::vector<FileTransfer::Picked> files, std::function<void()> after)
+    {
+        if (! files.empty())
+            startFromFile (std::move (files), std::move (after));
+    }
     /** 짧은 알림. */
     std::function<void (const juce::String&)> notify;
 
@@ -262,6 +320,8 @@ public:
     int numTemplates() const { return tiles_.size(); }
     TemplateTile* templateTile (int i) const { return tiles_[i]; }
     ContinueCard& continueCard() { return continue_; }
+    WelcomeCard& welcomeCard() { return welcome_; }
+    juce::Button& guidesButton() { return guides_; }
     juce::TextEditor& searchBox() { return search_; }
     ui::Segmented& sortControl() { return sort_; }
     juce::Viewport& viewport() { return view_; }
@@ -277,6 +337,7 @@ public:
         settings_.setBounds (top.removeFromRight (size::touch).withSizeKeepingCentre (size::touch, size::touch));
         top.removeFromRight (space::xs);
         audio_.setBounds (top.removeFromRight (80).withSizeKeepingCentre (80, size::control));
+        guides_.setBounds (top.removeFromRight (104).withSizeKeepingCentre (104, size::control));
         title_.setBounds (top);
         view_.setBounds (r);
         layoutBody();
@@ -299,6 +360,13 @@ private:
         const auto width = juce::jmax (1, view_.getWidth() - view_.getScrollBarThickness());
         const auto inner = width - pad * 2;
         int y = space::s;
+
+        welcome_.setVisible (WelcomeCard::wanted());
+        if (welcome_.isVisible())
+        {
+            welcome_.setBounds (pad, y, inner, 72);
+            y += 72 + space::m;
+        }
 
         const auto continueH = narrow() ? 168 : 120;
         continue_.setBounds (pad, y, inner, continueH);
@@ -416,17 +484,10 @@ private:
         enter();
     }
 
-    /** 파일로 시작: 빈 곡을 만들고 MIDI·오디오를 넣는다. 고르기를 취소하면 빈 곡은 지운다. */
-    void startFromFile()
-    {
-        juce::PopupMenu m;
-        m.addItem (ui::u8 ("MIDI 파일 (.mid)…"), [this] { startFrom (true); });
-        m.addItem (ui::u8 ("오디오 파일 (WAV · AIFF · FLAC · OGG · MP3)…"), [this] { startFrom (false); });
-        m.addItem (ui::u8 ("LMMS 프로젝트 (.mmp · .mmpz)…"), [this] { startFrom (false, true); });
-        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (tiles_.getLast()).withStandardItemHeight (theme::size::row));
-    }
-
-    void startFrom (bool midi, bool lmms = false)
+    /** 파일로 시작: 오디오 · 휴대폰 녹음 · 동영상 소리 · MIDI · LMMS 는 새 곡에 넣고, 다른 DAW 의 곡(DAWproject)은 그대로 연다.
+        종류는 파일을 보고 안다. 고르기를 취소하면 아무것도 바뀌지 않는다.
+        given: 이미 정해진 파일 (다른 앱에서 공유). after 는 읽기를 마친 뒤 한 번 (임시 파일 치우기). */
+    void startFromFile (std::vector<FileTransfer::Picked> given = {}, std::function<void()> after = {})
     {
         const auto previous = session_.currentFile();
         auto made = std::make_shared<juce::File>();
@@ -439,12 +500,20 @@ private:
                 session_.deleteTrack (*t);
             session_.undoManager().clearUndoHistory();
         };
-        auto done = [this, previous, made] (bool ok, const juce::String& message)
+        auto done = [this, previous, made, after] (bool ok, const juce::String& message)
         {
+            if (after)
+                after();
             if (ok)
             {
                 session_.save();
+                // 곡 이름은 첫 파일의 이름으로 ("Untitled 7" 이 쌓이지 않게). 같은 이름이 있으면 번호를 붙인다
+                if (const auto name = transfer_.firstName(); name.isNotEmpty() && session_.currentFile() == *made)
+                    for (int i = 1; i < 100; ++i)
+                        if (session_.renameProject (session_.currentFile(), i == 1 ? name : name + " " + juce::String (i)))
+                            break;
                 enter();
+                say (message);
                 return;
             }
             // 못 넣었으면 원래 곡으로 돌아가고 만든 빈 곡을 지운다
@@ -453,12 +522,10 @@ private:
             refresh();
             say (message);
         };
-        if (lmms)
-            transfer_.importLmms (done);
-        else if (midi)
-            transfer_.importMidi (0.0, done);
+        if (given.empty())
+            transfer_.importFiles (0.0, done);
         else
-            transfer_.importAudio (0.0, done);
+            transfer_.importPicked (std::move (given), 0.0, done);
     }
 
     void showCardMenu (const juce::File& f, juce::Component& target)
@@ -559,7 +626,7 @@ private:
         };
         sheet->setAction (ui::u8 ("내보내기"), [this, p, s]
         {
-            const auto o = p->options();
+            const auto o = p->chosen();
             const auto stems = p->stems();
             s->close();
             transfer_.exportAudio (o, stems, [this] (bool, const juce::String& msg) { say (msg); });
@@ -576,7 +643,8 @@ private:
 
     Session& session_;
     juce::Label title_;
-    juce::TextButton audio_ { ui::u8 ("오디오") };
+    juce::TextButton audio_ { ui::u8 ("오디오") }, guides_ { ui::u8 ("따라 하기") };
+    WelcomeCard welcome_;
     IconButton settings_ { "Settings", icons::Kind::settings };
     juce::Viewport view_;
     juce::Component body_;

@@ -21,14 +21,16 @@
 #include "synth_plugin.h"
 #include "full_interface.h"
 #include "synth_gui_interface.h"
+#include "../../pocketdaw/ContentArea.h"
 
-class SynthEditor : public AudioProcessorEditor, public SynthGuiInterface {
+class SynthEditor : public AudioProcessorEditor, public SynthGuiInterface, public ContentAreaEditor {
   public:
     SynthEditor(SynthPlugin&);
 
     void paint(Graphics&) override { }
     void resized() override;
     void setScaleFactor(float newScale) override;
+    void setContentArea(Rectangle<float> area, bool settled) override { gui_->setContentArea(area, settled); }
 
     void updateFullGui() override;
 

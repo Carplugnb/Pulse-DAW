@@ -98,8 +98,8 @@ void Session::newProject (ProjectTemplate kind)
             auto* drums = addBuiltInTrack ("drums");
             if (drums != nullptr)
                 drums->setName ("Drums");
-            auto* bass = addInstrumentTrack (InstrumentPreset::bass, "Bass");
-            auto* keys = addInstrumentTrack (InstrumentPreset::keys, "Keys");
+            auto* bass = addSoundTrack ("finger", "Bass");
+            auto* keys = addSoundTrack ("tine", "Keys");
             te::MidiClip* first = nullptr;
             for (auto* t : { drums, bass, keys })
                 if (t != nullptr)
@@ -112,14 +112,20 @@ void Session::newProject (ProjectTemplate kind)
 
         case ProjectTemplate::band:
         {
-            // Pulse Band 세 연주자 (코드 트랙을 따른다. 코드가 없으면 프로젝트 조의 으뜸 화음)
+            // 여덟 마디의 코드 진행을 깔고 Pulse Band 세 연주자가 그 길이만큼 따라 연주한다 (열자마자 들을 것이 있게. 코드는 눌러서 바꾼다)
+            const char* progression[] = { "C", "G", "Am", "F" };
+            for (int bar = 0; bar < 8; ++bar)
+                if (const auto c = chords::parse (progression[bar % 4]))
+                    setChord (bar * 4.0, *c);
+            setLoopRange (0.0, 32.0);
+            setLoopEnabled (true);
             const std::pair<PlayerKind, const char*> players[] = { { PlayerKind::drums, "Drums" }, { PlayerKind::bass, "Bass" }, { PlayerKind::keys, "Keys" } };
             te::AudioTrack* firstTrack = nullptr;
             te::MidiClip* firstClip = nullptr;
             for (const auto& [kindOf, name] : players)
             {
                 auto* t = kindOf == PlayerKind::drums ? addBuiltInTrack ("drums")
-                                                      : addInstrumentTrack (kindOf == PlayerKind::bass ? InstrumentPreset::bass : InstrumentPreset::keys);
+                                                      : addSoundTrack (kindOf == PlayerKind::bass ? "finger" : "grand");
                 if (t == nullptr)
                     continue;
                 t->setName (name);
@@ -137,7 +143,7 @@ void Session::newProject (ProjectTemplate kind)
         case ProjectTemplate::recording:
         {
             // 목소리·악기를 받을 오디오 트랙 하나 + 반주를 칠 건반 (오디오 트랙을 고른 채로: 녹음 단추가 바로 그 트랙에)
-            auto* keys = addInstrumentTrack (InstrumentPreset::keys, "Keys");
+            auto* keys = addSoundTrack ("grand", "Piano");
             if (keys != nullptr)
                 createClip (*keys, 0.0, 16.0);
             if (auto* voice = addAudioTrack ("Vocal"))
@@ -147,7 +153,7 @@ void Session::newProject (ProjectTemplate kind)
 
         case ProjectTemplate::empty:
         {
-            auto* t = addInstrumentTrack (InstrumentPreset::keys);
+            auto* t = addSoundTrack ("grand");
             if (auto* clip = createClip (*t, 0.0, 16.0))
                 select (t, clip);
             break;
@@ -436,130 +442,6 @@ juce::Array<juce::File> Session::listProjects() const
         return a.getLastModificationTime() > b.getLastModificationTime();
     });
     return files;
-}
-
-bool Session::exportWav (const juce::File& file, bool loopRangeOnly)
-{
-    ExportOptions o;
-    o.loopOnly = loopRangeOnly;
-    o.tailSeconds = loopRangeOnly ? 0.0 : beatsToSeconds (4.0) - beatsToSeconds (0.0); // 리버브 꼬리 4박
-    return exportAudio (file, o);
-}
-
-juce::String Session::extensionFor (ExportOptions::Format f)
-{
-    switch (f)
-    {
-        case ExportOptions::Format::flac: return ".flac";
-        case ExportOptions::Format::ogg:  return ".ogg";
-        case ExportOptions::Format::aiff: return ".aiff";
-        case ExportOptions::Format::wav:  break;
-    }
-    return ".wav";
-}
-
-namespace
-{
-    /** 내보내기 공통: 범위·형식을 채운 렌더러 설정. */
-    te::Renderer::Parameters exportParameters (Session& s, te::Engine& engine, const juce::File& file, const Session::ExportOptions& o)
-    {
-        const auto start = o.loopOnly ? s.loopStartBeat() : 0.0;
-        const auto end = o.loopOnly ? s.loopEndBeat() : s.songLengthBeats();
-        const auto tail = o.tailSeconds >= 0.0 ? o.tailSeconds : (o.loopOnly ? 0.0 : s.beatsToSeconds (s.beatsPerBarAt (0.0)) - s.beatsToSeconds (0.0));
-        const te::TimeRange range (te::TimePosition::fromSeconds (s.beatsToSeconds (start)),
-                                   te::TimePosition::fromSeconds (s.beatsToSeconds (end) + juce::jmax (0.0, tail)));
-
-        auto& formats = engine.getAudioFileFormatManager();
-        te::Renderer::Parameters r (s.edit());
-        r.destFile = file;
-        using F = Session::ExportOptions::Format;
-        r.audioFormat = o.format == F::flac ? formats.getFlacFormat()
-                      : o.format == F::ogg  ? formats.getOggFormat()
-                      : o.format == F::aiff ? formats.getAiffFormat()
-                                            : formats.getWavFormat();
-        r.bitDepth = o.format == F::flac ? juce::jmin (24, o.bitDepth) : (o.format == F::ogg ? 16 : o.bitDepth);
-        if (o.format == F::ogg)
-            r.quality = juce::jlimit (0, juce::jmax (0, r.audioFormat->getQualityOptions().size() - 1), 8); // 약 256 kbps
-        const auto deviceRate = engine.getDeviceManager().getSampleRate();
-        r.sampleRateForAudio = o.sampleRate > 7000.0 ? o.sampleRate : (deviceRate > 7000.0 ? deviceRate : 44100.0);
-        if (o.format == F::ogg)
-            r.sampleRateForAudio = juce::jmin (48000.0, r.sampleRateForAudio);
-        r.blockSizeForAudio = 512;
-        r.time = range;
-        r.usePlugins = true;
-        r.useMasterPlugins = true;
-        r.checkNodesForAudio = false; // 전부 뮤트여도 무음 파일을 만든다
-        r.shouldNormalise = o.normalise;
-        r.normaliseToLevelDb = -0.3f;
-        return r;
-    }
-}
-
-bool Session::exportAudio (const juce::File& file, const ExportOptions& o)
-{
-    if (isPlaying())
-        togglePlay();
-
-    // 트랙을 지정하는 renderToFile 은 고른 트랙의 뮤트를 풀어 버리므로(스템용),
-    // 뮤트·솔로를 그대로 지키는 Parameters 방식으로 믹스를 렌더링한다.
-    auto r = exportParameters (*this, engine_, file, o);
-    r.tracksToDo.setRange (0, te::getAllTracks (*edit_).size(), true);
-    file.deleteFile();
-    ScopedArrangementOnly arrangementOnly (*edit_); // 내보내기는 편곡을 렌더한다
-    return te::Renderer::renderToFile ("Export", r).existsAsFile();
-}
-
-juce::Array<juce::File> Session::exportStems (const juce::File& folder, const ExportOptions& o)
-{
-    if (isPlaying())
-        togglePlay();
-    folder.createDirectory();
-
-    // 솔로는 잠시 풀고(되돌리기 기록 없이) 트랙 하나씩 렌더링한 뒤 원래대로
-    const auto all = te::getAllTracks (*edit_);
-    std::vector<std::pair<te::Track*, bool>> soloed;
-    for (auto* t : all)
-        if (t->state.getProperty (te::IDs::solo, false))
-        {
-            soloed.push_back ({ t, true });
-            t->state.setProperty (te::IDs::solo, false, nullptr);
-        }
-
-    juce::Array<juce::File> made;
-    juce::StringArray taken;
-    int number = 0;
-    ScopedArrangementOnly arrangementOnly (*edit_);
-    for (auto* track : tracks())
-    {
-        ++number;
-        if (track->isMuted (true)) // 제 묶음이 뮤트돼 있어도 건너뛴다
-            continue;
-        auto name = juce::File::createLegalFileName (juce::String (number).paddedLeft ('0', 2) + " " + track->getName());
-        while (taken.contains (name))
-            name << "_";
-        taken.add (name);
-
-        const auto file = folder.getChildFile (name + extensionFor (o.format));
-        auto r = exportParameters (*this, engine_, file, o);
-        r.tracksToDo.setBit (all.indexOf (track));
-        // 묶음에 든 트랙은 묶음 트랙을 거쳐 나가고, 묶음 트랙의 스템은 구성원을 모두 모은 소리다
-        if (auto* stack = stackOf (*track))
-            r.tracksToDo.setBit (all.indexOf (stack));
-        if (isStack (*track))
-            for (auto* m : stackMembers (*track))
-                r.tracksToDo.setBit (all.indexOf (m));
-        // 폴더 트랙 안이면 부모도
-        for (auto* p = track->getParentFolderTrack(); p != nullptr; p = p->getParentFolderTrack())
-            r.tracksToDo.setBit (all.indexOf (p));
-        r.useMasterPlugins = false; // 스템은 마스터 효과 없이
-        file.deleteFile();
-        if (te::Renderer::renderToFile ("Stem", r).existsAsFile())
-            made.add (file);
-    }
-
-    for (auto& [t, on] : soloed)
-        t->state.setProperty (te::IDs::solo, on, nullptr);
-    return made;
 }
 
 } // namespace pd

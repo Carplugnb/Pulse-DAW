@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "../engine/SampleLibrary.h"
 #include "../engine/Session.h"
 #include "../input/Actions.h"
 #include "../input/PointerInput.h"
@@ -68,6 +69,9 @@ public:
     TrackHeader (Session&, te::AudioTrack&);
     /** 트랙 메뉴의 '트랙 설정 - 조옮김 · 세기 · 건반 범위' (MainComponent 가 시트를 띄운다) */
     static inline std::function<void (te::AudioTrack&)> onShowTrackParams;
+    /** 고른 트랙의 종류 아이콘을 톡: 그 트랙의 악기 화면을 연다 (열려 있으면 닫는다. MainComponent) */
+    static inline std::function<void (te::AudioTrack&)> onOpenInstrument;
+    juce::Rectangle<int> typeIconBounds() const { return typeIcon_; }
 
     /** 트랙이 지워졌으면 nullptr. (포인터를 들고 있지 않고 ID로 찾는다) */
     te::AudioTrack* track() const;
@@ -183,8 +187,8 @@ public:
 
     bool perform (Action) override;
 
-    /** 편집 모드 (Logic Tracks 영역의 기능 버튼). Trim: 선택·이동·길이, Split: 톡 누른 자리에서 자르기 */
-    /** trim·split 은 리전을 고치고, automation 은 리전 위에 음량·팬 곡선을 그려 점을 찍고 끈다 (Logic 의 오토메이션 보기). */
+    /** 편집 모드. Trim: 선택·이동·길이, Split: 톡 누른 자리에서 자르기 */
+    /** trim·split 은 리전을 고치고, automation 은 리전 위에 음량·팬 곡선을 그려 점을 찍고 끈다. */
     enum class Mode { trim, split, automation };
     Session& session() { return session_; }
     void setAutomationParam (Session::AutoParam p) { autoParam_ = p; repaint(); }
@@ -221,7 +225,9 @@ public:
     /** 트랙 메뉴의 "튜너"를 누르면. */
     std::function<void()> onShowTuner;
     /** 클립 메뉴의 'MIDI 파일로 내보내기'. */
-    std::function<void()> onExportClipMidi, onImportAudio, onImportMidi;
+    std::function<void()> onExportClipMidi;
+    /** 파일 가져오기: 오디오 · MIDI · 휴대폰 녹음 · 동영상 소리 · 다른 DAW 의 곡 (여러 개도) */
+    std::function<void()> onImportFiles;
     /** Pulse Band 리전의 설정 화면을 열 때 (만든 직후 · 리전 메뉴). */
     std::function<void (te::MidiClip&)> onShowPlayer;
     /** 리전 설정 시트 (세기 · 조옮김 · 딜레이 · 퀀타이즈 / 미세 조정). */
@@ -259,6 +265,8 @@ public:
     DropTarget dropTarget() const { return drop_; }
     /** 브라우저의 악기·이펙트 줄을 트랙에 놓았을 때 (trackIndex -1 = 빈 곳: 새 트랙). MainComponent가 브라우저에 넘긴다. */
     std::function<void (const juce::var& description, int trackIndex)> onRowDropped;
+    /** 놓은 샘플의 템포와 옮길 음 (브라우저가 이름보다 잘 알고 있을 때 바꿔 넣는다). */
+    std::function<samples::SampleInfo (const juce::File&)> describeSample = [] (const juce::File& f) { return samples::describe (f, f.getParentDirectory()); };
     /** 이 화면 안 한 점에 놓으면 어디로 가는지 (Splice 웹에서 끌어올 때처럼 JUCE 끌기가 아닌 경우). */
     DropTarget dropTargetAt (juce::Point<float> local, const juce::String& name) const;
     /** 놓일 곳 미리 보기 (track == -2면 지운다). */
@@ -301,7 +309,19 @@ public:
     int numHeaders() const { return headers_.size(); }
     TrackHeader* header (int i) { return headers_[i]; }
     float trackTopForTest (int index) const { return trackTop (index); }
-    void showAddTrackMenu();
+    /** + 단추 · 빈 곳 길게 누르기: "트랙 추가" 창을 연다 (MainComponent 가 띄운다). 창이 없으면 메뉴. */
+    void openAddTrack() { if (onAddTrack) onAddTrack(); else showAddTrackMenu(); }
+    std::function<void()> onAddTrack;
+    /** 트랙 추가 메뉴. extrasOnly: "트랙 추가" 창의 '더 보기' (창에 이미 있는 것은 뺀다). */
+    void showAddTrackMenu (bool extrasOnly = false);
+    /** 순정 소리(또는 "kit:<킷>")로 새 트랙 */
+    void addSoundSoon (const juce::String& id, const juce::String& name);
+    void addAudioSoon();
+    /** Pulse Band 연주자들을 넣는다. 여럿이면 코드가 없을 때 기본 코드 진행도 함께 (한 번에 되돌릴 수 있다). */
+    void addBandSoon (std::vector<Session::PlayerKind>);
+    void showBandMenu();
+    /** 새 악기 트랙이 들어온 뒤 (짧게 들려주기) */
+    std::function<void()> onSoundAdded;
     /** + 메뉴의 "MIDI 트랙" 뒤: 브라우저의 악기 목록을 연다 (MainComponent) */
     std::function<void()> onPickInstrument;
     void trackAdded();
@@ -455,7 +475,7 @@ private:
     float rulerBand_ = 30.0f;
     float rulerHeight = 30.0f;
 
-    // ---- 코드 트랙 줄 (눈금자 바로 아래, Logic 의 Chord Track 처럼) ----
+    // ---- 코드 트랙 줄 (눈금자 바로 아래) ----
     float chordLaneHeightNow() const { return session_.chordTrackShown() ? theme::density::pick (34.0f, 28.0f) : 0.0f; }
     /** 코드 트랙을 보이고 숨긴 것을 배치에 반영한다. */
     void syncChordLane();

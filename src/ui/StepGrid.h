@@ -2,6 +2,7 @@
 
 #include "../engine/Session.h"
 #include "../plugins/BuiltIns.h"
+#include "../plugins/drums/DrumNames.h"
 #include "Theme.h"
 #include "Haptics.h"
 #include "Components.h"
@@ -259,10 +260,9 @@ public:
 
     juce::String rowName (int row) const
     {
-        static const char* gm[] = { "Kick", "Rim", "Snare", "Clap", "Snare 2", "Tom L", "HH", "Tom L2",
-                                    "HH Pedal", "Tom M", "HH Open", "Tom M2", "Tom H", "Crash", "Tom H2", "Ride" };
-        if (const auto pitch = base_ + row; isDrums() && pitch >= 36 && pitch < 52)
-            return gm[pitch - 36];
+        if (isDrums())
+            if (const auto name = drums::noteName (base_ + row); name.isNotEmpty())
+                return name;
         return juce::MidiMessage::getMidiNoteName (base_ + row, true, true, 3);
     }
 

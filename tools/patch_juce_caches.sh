@@ -119,6 +119,42 @@ PY
 grep -q "pulseInWindowMenu" "$J/juce_gui_basics/menus/juce_PopupMenu.cpp"
 echo "JUCE 화면 안 메뉴 패치 완료"
 
+# 부품에 따로 정한 색이 없으면 (거의 모든 부품) 색 이름을 만들지 않는다. 원래 코드는 색을 묻거나 지울 때마다 "jcclr_..." 이름을
+# 만들어 앱 전체의 이름 목록에서 (잠그고) 찾는다: 그림을 그릴 때마다 하는 일이고, VitaRM 화면은 열 때 4만 번쯤 해서 여는 시간의
+# 1/5 이 거기 들었다.
+python3 - "$J/juce_gui_basics/components/juce_Component.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseNoColours' not in s:
+    for a, b in [
+        ("""    if (auto* v = properties.getVarPointer (detail::ComponentHelpers::getColourPropertyID (colourID)))
+        return Colour ((uint32) static_cast<int> (*v));
+
+    if (inheritFromParent""",
+         """    // [Pulse] pulseNoColours: a component without properties has no colours of its own, so there is no name to look up
+    if (! properties.isEmpty())
+        if (auto* v = properties.getVarPointer (detail::ComponentHelpers::getColourPropertyID (colourID)))
+            return Colour ((uint32) static_cast<int> (*v));
+
+    if (inheritFromParent"""),
+        ("""    return properties.contains (detail::ComponentHelpers::getColourPropertyID (colourID));
+""",
+         """    return ! properties.isEmpty() && properties.contains (detail::ComponentHelpers::getColourPropertyID (colourID));
+"""),
+        ("""    if (properties.remove (detail::ComponentHelpers::getColourPropertyID (colourID)))
+        colourChanged();
+""",
+         """    if (! properties.isEmpty() && properties.remove (detail::ComponentHelpers::getColourPropertyID (colourID)))
+        colourChanged();
+""")]:
+        assert s.count(a) == 1, a
+        s = s.replace(a, b)
+    open(p, 'w').write(s)
+PY
+grep -q "pulseNoColours" "$J/juce_gui_basics/components/juce_Component.cpp"
+echo "JUCE 부품 색 패치 완료"
+
 # JUCE 가 tracktion_engine/modules/juce 안에 있으면 (안드로이드 빌드·TRACKTION_DIR) 엔진 패치도 같이
 if [ -d "$J/../../tracktion_engine/playback" ]; then
     bash "$(dirname "$0")/patch_tracktion.sh" "$J/../.."

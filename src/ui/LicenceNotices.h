@@ -1,6 +1,8 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/Session.h"
+#include "../engine/Sounds.h"
+#include "../plugins/drums/PulseDrums.h"
 #include "../plugins/BuiltIns.h"
 #include "../plugins/orchestra/OrchestraProcessor.h"
 #include "../plugins/orchestra/OrchestraLibrary.h"
@@ -20,6 +22,7 @@ struct Item
     juce::String licence;  // "CC0 1.0"
     juce::String text;     // 고지문
     bool sampleLibrary = false;
+    bool quiet = false;    // 앱에 든 소리: 곡에 붙는 조건이 없으니 처음 쓸 때 알리지 않는다 (내보내기 화면과 정보에는 있다)
 };
 
 inline juce::String gplText (const BuiltInPlugin& b)
@@ -45,6 +48,30 @@ inline std::vector<Item> forPlugin (te::Plugin& p)
         if (auto* pack = orchestra::findPack (packId))
             out.push_back ({ "pack:" + pack->id, juce::String::fromUTF8 ("Pulse Orchestra · ") + pack->shortName, pack->licence, pack->notice, true });
         out.push_back ({ "engine:sfizz", juce::String::fromUTF8 ("Pulse Orchestra 엔진 (sfizz)"), "BSD-2", orchestra::engineNotice(), false });
+        return out;
+    }
+
+    // 앱에 든 녹음 (docs/SOUNDS.md)
+    if (auto* s = soundsOf (&p))
+    {
+        const auto pack = s->pack();
+        const auto recorded = pack != nullptr && pack->credit.isNotEmpty();
+        out.push_back ({ "sounds:" + (recorded ? pack->id : juce::String ("synth")),
+                         juce::String::fromUTF8 ("Pulse Sounds · ") + (recorded ? pack->name : juce::String::fromUTF8 ("신스 · 오르간")),
+                         recorded ? pack->licence : b.licence,
+                         (recorded ? juce::String::fromUTF8 ("녹음: ") + pack->credit + "\n" + pack->url + "\n" + juce::String::fromUTF8 ("골라서 다듬고 이어지게 만들어 줄였어요. ")
+                                   : juce::String::fromUTF8 ("앱이 그 자리에서 만들어 내는 소리예요. "))
+                             + juce::String::fromUTF8 ("이 소리로 만든 곡은 어떤 조건도 없이 내 것이에요."),
+                         false, true });
+        return out;
+    }
+    if (const auto* drums = dynamic_cast<drums::PulseDrumsProcessor*> (&wrapped->inner()))
+    {
+        juce::ignoreUnused (drums);
+        out.push_back ({ "sounds:drums", b.name, "CC0 1.0 · CC BY 4.0",
+                         juce::String::fromUTF8 ("녹음: Naked Drums (CC BY 4.0, Wilkinson Audio) · Big Rusty Drums (CC0, Karoryfer Samples) · Virtuosity Drums (CC0, Versilian Studios · Karoryfer Samples) · "
+                                                 "body_percussion (CC0). 여러 마이크를 섞고 다듬어 줄였어요. 이 소리로 만든 곡은 어떤 조건도 없이 내 것이에요."),
+                         false, true });
         return out;
     }
 

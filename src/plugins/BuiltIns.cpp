@@ -1,6 +1,7 @@
 #include "BuiltIns.h"
 #include "orchestra/OrchestraProcessor.h"
 #include "drums/PulseDrums.h"
+#include "sounds/PulseSounds.h"
 #include "tune/PulseTune.h"
 #include "loudness/PulseLoudness.h"
 #include "master/PulseMaster.h"
@@ -95,6 +96,10 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
     static const std::vector<BuiltInPlugin> list = []
     {
         std::vector<BuiltInPlugin> l {
+        // 순정 소리: 녹음한 악기 · 합성기 · 톤휠 오르간 (목록은 resources/sounds/patches.json)
+        { "sounds", "Pulse Sounds", juce::String::fromUTF8 ("피아노 · 기타 · 베이스 · 현악 · 관악 · 신스 ") + juce::String (sounds::PatchBank::get().patches().size()) + juce::String::fromUTF8 ("가지"),
+          "Semanti Labs", "GPLv3", true, 2,
+          [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<sounds::PulseSoundsProcessor>()); }, {}, {}, {} },
         { "dexed", "Dexed", juce::String::fromUTF8 ("DX7 FM 신스 · 프리셋 32개"), "Digital Suburban", "GPLv3", true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (pocketdaw_createDexed()); }, {}, {}, {},
           { "syx" }, pocketdaw_dexed::loadPresetFile },
@@ -111,8 +116,8 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         { "orchestra", "Pulse Orchestra", juce::String::fromUTF8 ("현악·관악 오케스트라 (VSCO 2 CE · VPO) · 노트마다 주법"), "Semanti Labs",
           "GPLv3 (sfizz BSD-2)", true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<orchestra::OrchestraProcessor>()); }, {}, {}, {} },
-        // 샘플 없이 합성하는 드럼 킷. C1부터 16음이 드럼 패드 16개와 맞는다.
-        { "drums", "Pulse Drums", juce::String::fromUTF8 ("신스 드럼 킷 (808 계열) · 패드 16개 · 킷 5가지"), "Semanti Labs", "GPLv3", true, 2,
+        // 녹음한 드럼 킷 · 전자 킷. C1부터 16음이 드럼 패드 16개와 맞는다.
+        { "drums", "Pulse Drums", juce::String::fromUTF8 ("진짜 드럼 킷 3가지 · 전자 킷 4가지 · 타악기 27가지 · 방 울림"), "Semanti Labs", "GPLv3", true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<drums::PulseDrumsProcessor>()); }, {}, {}, {} },
         };
         l.push_back (mda ("mda-epiano", "mda EPiano", "로즈 계열 일렉트릭 피아노 · 프리셋 8개", true, pocketdaw_mda_create_EPiano));
@@ -407,6 +412,23 @@ static inline void clearMmxState() noexcept
 void WrappedProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     const juce::ScopedNoDenormals noDenormals;
+    // 플러그인은 프리셋을 바꾸거나 제 엔진을 따로 돌리는 동안 소리를 멈춰 달라고 한다 (getCallbackLock · suspendProcessing).
+    // 지키는 것은 부르는 쪽의 일인데 빠져 있어서, 재생 중에 VitaRM 프리셋을 바꾸면 소리 스레드가 반쯤 바뀐 엔진을 돌릴 수 있었다.
+    // 재생 중에는 기다리지 않고 그 블록만 조용히 지나간다. 렌더할 때는 기다린다.
+    const auto& lock = inner_->getCallbackLock();
+    if (isNonRealtime())
+        lock.enter();
+    else if (! lock.tryEnter())
+    {
+        buffer.clear();
+        return;
+    }
+    const juce::ScopeGuard unlock { [&lock] { lock.exit(); } };
+    if (inner_->isSuspended())
+    {
+        buffer.clear();
+        return;
+    }
     inner_->setPlayHead (getPlayHead());
     inner_->setNonRealtime (isNonRealtime());
     inner_->processBlock (buffer, midi);

@@ -22,6 +22,7 @@
 #include <cmath>
 
 #include "poly_utils.h"
+#include "zeroed_memory.h"
 
 namespace vital {
 
@@ -34,21 +35,14 @@ namespace vital {
       MemoryTemplate(int size) : offset_(0) {
         size_ = utils::nextPowerOfTwo(size);
         bitmask_ = size_ - 1;
-        for (int i = 0; i < kChannels; ++i) {
-          memories_[i] = std::make_unique<mono_float[]>(2 * size_);
-          buffers_[i] = memories_[i].get();
-        }
+        allocate();
       }
 
       MemoryTemplate(const MemoryTemplate& other) {
-        for (int i = 0; i < poly_float::kSize; ++i) {
-          memories_[i] = std::make_unique<mono_float[]>(2 * other.size_);
-          buffers_[i] = memories_[i].get();
-        }
-
         size_ = other.size_;
         bitmask_ = other.bitmask_;
         offset_ = other.offset_;
+        allocate();
       }
 
       virtual ~MemoryTemplate() { }
@@ -82,8 +76,7 @@ namespace vital {
       }
 
       void clearAll() {
-        for (int c = 0; c < kChannels; ++c)
-          memset(buffers_[c], 0, 2 * size_ * sizeof(mono_float));
+        memory_.clear();
       }
 
       void readSamples(mono_float* output, int num_samples, int offset, int channel) const {
@@ -107,7 +100,14 @@ namespace vital {
       }
 
     protected:
-      std::unique_ptr<mono_float[]> memories_[poly_float::kSize];
+      // PocketDAW: one block for all channels, used only where samples have been written (zeroed_memory.h)
+      void allocate() {
+        memory_.allocate(kChannels * 2 * static_cast<size_t>(size_));
+        for (int i = 0; i < poly_float::kSize; ++i)
+          buffers_[i] = i < static_cast<int>(kChannels) ? memory_.get() + i * 2 * static_cast<size_t>(size_) : nullptr;
+      }
+
+      ZeroedMemory<mono_float> memory_;
       mono_float* buffers_[poly_float::kSize];
       unsigned int size_;
       unsigned int bitmask_;

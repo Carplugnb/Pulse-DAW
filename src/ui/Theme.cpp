@@ -176,6 +176,7 @@ void apply()
 
 void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, float cornerRadius, juce::Colour outline)
 {
+    cornerRadius = juce::jmin (cornerRadius, r.getHeight() * 0.5f, r.getWidth() * 0.5f); // 높이보다 큰 모서리는 알약 모양으로 (타원으로 찌그러지지 않게)
     g.setColour (fill);
     g.fillRoundedRectangle (r, cornerRadius);
     if (! outline.isTransparent())

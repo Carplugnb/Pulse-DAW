@@ -120,6 +120,8 @@ class SynthBase : public MidiManager::Listener {
     vital::ModulationConnectionBank& getModulationBank();
     void notifyOversamplingChanged();
     void checkOversampling();
+    // PocketDAW: gets the voices ready that the "polyphony" control asks for (message thread; see VoiceHandler::reserveVoices)
+    void reserveVoices();
     virtual const CriticalSection& getCriticalSection() = 0;
     virtual void pauseProcessing(bool pause) = 0;
     Tuning* getTuning() { return &tuning_; }
@@ -179,6 +181,7 @@ class SynthBase : public MidiManager::Listener {
     vital::mono_float memory_input_offset_;
     int memory_index_;
     bool expired_;
+    bool voices_wanted_; // PocketDAW: false until prepareToPlay(): a synth that is only being loaded needs no voices yet
 
     std::map<std::string, String> save_info_;
     vital::control_map controls_;

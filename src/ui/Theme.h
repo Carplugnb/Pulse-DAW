@@ -6,15 +6,15 @@
 namespace pd::theme
 {
 
-// 기본은 Logic Pro for iPad 원판에 맞춘 어두운 화면.
+// 기본은 어두운 화면.
 // 색은 전부 여기서만 정의하고, 화면 코드에서는 역할 이름으로만 쓴다.
-// 아래 값은 Logic 스타일이고, apply()가 고른 스타일에 맞게 바꿔 넣는다.
+// 아래 값은 처음 값이고, apply()가 고른 스타일에 맞게 바꿔 넣는다.
 inline juce::Colour background { 0xff1c1c1e }; // 작업 영역 (트랙 레인, 피아노롤)
 inline juce::Colour laneSelected { 0xff252528 }; // 선택된 트랙의 레인
 inline juce::Colour surface    { 0xff2c2c2e }; // 막대·패널·트랙 헤더
 inline juce::Colour raised     { 0xff3a3a3c }; // 버튼·카드
 inline juce::Colour raisedHi   { 0xff4a4a4d }; // 눌림·마우스 올림
-inline juce::Colour selected   { 0xffe5e5ea }; // 켜진 버튼 바탕 (Logic의 밝은 회색)
+inline juce::Colour selected   { 0xffe5e5ea }; // 켜진 버튼 바탕
 inline juce::Colour onSelected { 0xff1c1c1e }; // 켜진 버튼의 글자·아이콘
 inline juce::Colour separator  { 0xff0c0c0e }; // 영역 사이 경계선
 inline juce::Colour line       { 0xff27272a }; // 옅은 격자

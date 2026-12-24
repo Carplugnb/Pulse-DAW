@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 자기 자신을 계측하는 시험 앱: Pulse 와 서명이 달라도 되고, 셸(UiAutomation)로 Pulse 를 켜고 주소를 연다 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pocketdaw.returntest" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+    <application android:label="Pulse return test" android:hasCode="true"/>
+    <instrumentation android:name="com.pocketdaw.returntest.ReturnTest" android:targetPackage="com.pocketdaw.returntest" android:label="Pulse return test"/>
+</manifest>

@@ -1,7 +1,11 @@
 #pragma once
 
 #include "TestUtils.h"
+#include "ClockedAudioDevice.h"
 #include "../ui/MainComponent.h"
+#if JUCE_LINUX
+ #include <malloc.h>
+#endif
 #if ! JUCE_WINDOWS
  #include <csignal>
  #include <time.h>
@@ -64,6 +68,7 @@ inline int runPerfBench()
 
     const auto folder = test::freshFolder ("perfbench");
     Session session (folder, true);
+    const auto clocked = test::useClockedAudio (session); // PD_CLOCKED_AUDIO=512 이면 재생 그래프까지 실기기처럼
     auto main = std::make_unique<MainComponent> (session);
     main->setSize (1105, 692); // 태블릿 (Lenovo TB322FC) 의 논리 크기
     main->addToDesktop (0);
@@ -242,6 +247,113 @@ inline int runPerfBench()
     const auto file = session.currentFile();
     print ("open project", median (3, [&] { session.open (file); pump (1); }, "open"));
     print ("new project (canon)", median (3, [&] { session.newProject (Session::ProjectTemplate::canon); pump (1); }, "canon"));
+    if (clocked)
+    {
+        // 트랙을 하나 넣을 때 화면이 굳는 까닭: 재생 그래프를 새로 만든다 (트랙 수에 따라)
+        session.newProject (Session::ProjectTemplate::empty);
+        pump (300);
+        const char* const band[] = { "grand", "finger", "strings", "clean", "supersaw", "tine", "brass", "warmpad" };
+        for (const auto upTo : { 1, 8, 24, 48 })
+        {
+            while (session.tracks().size() < upTo)
+                session.addSoundTrack (band[(size_t) session.tracks().size() % std::size (band)]);
+            pump (1500); // 소리를 읽을 시간
+            const auto n = juce::String (session.tracks().size()) + " tracks";
+            // 이 스레드가 일한 시간과, 화면이 멈춰 있던 시간 (오디오 스레드를 기다리면 뒤의 것만 길다)
+            const auto timed = [&] (const juce::String& name, int runs, const std::function<void()>& fn, const juce::String& tag)
+            {
+                std::vector<double> waited;
+                const auto cpu = median (runs, [&]
+                {
+                    const auto t = juce::Time::getMillisecondCounterHiRes();
+                    fn();
+                    waited.push_back (juce::Time::getMillisecondCounterHiRes() - t);
+                }, tag);
+                std::sort (waited.begin(), waited.end());
+                print (name, cpu, n + ", screen held for " + juce::String (waited[waited.size() / 2], 1) + " ms (worst " + juce::String (waited.back(), 1) + ")");
+            };
+            timed ("build the playback graph", 9, [&] { session.edit().getTransport().ensureContextAllocated (true); pump (1); }, "graph" + juce::String (session.tracks().size()));
+            timed ("add a stock sound track", 5, [&] { session.addSoundTrack ("grand"); pump (1); }, "addsound" + juce::String (upTo));
+        }
+    }
+    if (clocked)
+    {
+        // 악기 하나의 값: 넣을 때 화면이 멈춰 있던 시간 (재생 그래프까지) 과 메모리
+        const auto allocatedMb = [] // 비워 둔 자리를 다시 쓰면 상주 메모리는 그대로라, 할당한 양을 본다
+        {
+           #if JUCE_LINUX && defined (__GLIBC__)
+            const auto m = mallinfo2();
+            return ((double) m.uordblks + (double) m.hblkhd) / 1048576.0;
+           #else
+            return 0.0;
+           #endif
+        };
+        const auto residentMb = [] // 실제로 쓰는 메모리 (잡아 두기만 하고 건드리지 않은 것은 빼고)
+        {
+            for (const auto& line : juce::StringArray::fromLines (juce::File ("/proc/self/status").loadFileAsString()))
+                if (line.startsWith ("RssAnon:"))
+                    return line.fromFirstOccurrenceOf (":", false, false).trim().getDoubleValue() / 1024.0;
+            return 0.0;
+        };
+        // 내장 플러그인 하나하나: 만들고 준비하는 시간과 메모리 (큰 것만)
+        session.newProject (Session::ProjectTemplate::empty);
+        pump (400);
+        for (const auto& info : builtInPlugins())
+        {
+            std::vector<std::unique_ptr<WrappedProcessor>> made;
+           #if JUCE_LINUX && defined (__GLIBC__)
+            malloc_trim (0);
+           #endif
+            const auto before = residentMb();
+            const auto t = juce::Time::getMillisecondCounterHiRes();
+            constexpr int copies = 4;
+            for (int i = 0; i < copies; ++i)
+            {
+                made.push_back (std::make_unique<WrappedProcessor> (info.create(), describe (info), &info));
+                made.back()->setPlayConfigDetails (info.isInstrument ? 0 : 2, 2, 48000.0, 512);
+                made.back()->prepareToPlay (48000.0, 512);
+            }
+            const auto ms = (juce::Time::getMillisecondCounterHiRes() - t) / copies;
+            juce::AudioBuffer<float> buffer (2, 512);
+            for (auto& m : made)
+                for (int b = 0; b < 20; ++b)
+                {
+                    juce::MidiBuffer midi;
+                    if (b == 0 && info.isInstrument)
+                        midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+                    buffer.clear();
+                    buffer.setSample (0, 0, 0.5f);
+                    m->processBlock (buffer, midi);
+                }
+            const auto mb = (residentMb() - before) / copies;
+            if (ms > 8.0 || mb > 3.0)
+                print ("make " + info.id, ms, juce::String (mb, 1) + " MB in use each");
+        }
+        for (const auto* id : { "vial", "obxf", "dexed" })
+        {
+            session.newProject (Session::ProjectTemplate::empty);
+            pump (400);
+           #if JUCE_LINUX && defined (__GLIBC__)
+            malloc_trim (0);
+           #endif
+            const auto before = allocatedMb();
+            const auto residentBefore = residentMb();
+            std::vector<double> held;
+            constexpr int count = 6;
+            for (int i = 0; i < count; ++i)
+            {
+                const auto t = juce::Time::getMillisecondCounterHiRes();
+                session.addBuiltInTrack (id);
+                session.edit().getTransport().ensureContextAllocated (true);
+                held.push_back (juce::Time::getMillisecondCounterHiRes() - t);
+                pump (60);
+            }
+            std::sort (held.begin(), held.end());
+            print (juce::String ("add ") + id + " and its playback graph", held[held.size() / 2],
+                   "screen held (worst " + juce::String (held.back(), 1) + "), " + juce::String ((allocatedMb() - before) / count, 1) + " MB each, "
+                       + juce::String ((residentMb() - residentBefore) / count, 1) + " MB in use");
+        }
+    }
     print ("resize (rotate/fold)", median (5, [&]
     {
         main->setSize (840, 692);

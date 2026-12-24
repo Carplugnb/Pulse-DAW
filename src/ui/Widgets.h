@@ -8,7 +8,7 @@
 namespace pd
 {
 
-/** 편집 모드 버튼 (Logic의 function button). 켜지면 밝은 회색. */
+/** 편집 모드 버튼. 켜지면 밝은 회색. */
 /** 꾹 누르면 단추 이름과 설명을 말풍선으로 보여 준다 (기호만 있는 단추용). 단추의 동작은 그대로. */
 class HoldHint : private juce::MouseListener, private juce::Timer
 {
@@ -123,7 +123,7 @@ private:
     HoldHint hint_ { *this };
 };
 
-/** 한 무리의 도구 단추(ModeButton) 뒤에서 고른 단추를 따라 미끄러지는 바탕 (Logic for iPad 의 도구 고르기처럼).
+/** 한 무리의 도구 단추(ModeButton) 뒤에서 고른 단추를 따라 미끄러지는 바탕.
     부모는 paint 에서 draw 를 부르고, 단추 자리가 바뀌면(resized) update (false) 를 부른다. */
 class ToolPill : private juce::Timer
 {
@@ -237,7 +237,7 @@ private:
     double startMs_ = 0.0;
 };
 
-/** Select · Copy 같은 보조 버튼 (Logic의 modifier button).
+/** Select · Copy 같은 보조 버튼.
     - 톡 누르면 켜고 끈다.
     - 누른 채로 다른 손가락으로 편집하면 그동안만 켜지고, 손을 떼면 원래대로 돌아간다.
     - 누른 채로 아무것도 안 하고 떼면 켜진 상태로 남는다. */
@@ -249,7 +249,7 @@ public:
     {
         setTooltip (tip);
         setWantsKeyboardFocus (false);
-        // Logic처럼 보조 버튼은 켜지면 파란색
+        // 보조 버튼은 켜지면 파란색
         setColour (juce::TextButton::buttonOnColourId, theme::blue);
         setColour (juce::TextButton::textColourOnId, theme::onBlue);
     }

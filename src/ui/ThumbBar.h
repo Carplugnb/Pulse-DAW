@@ -14,7 +14,7 @@ namespace pd
 /** 엄지 막대: 왼손으로 기기를 쥔 채 엄지로 누르는 퀵 버튼 줄. 오른손은 화면을 자유롭게 편집한다.
     - 재생·녹음 (스페이스바 대신, 누르는 순간 반응)
     - ◀ ▶ 재생 위치를 한 마디씩 (누르고 있으면 계속), 자석 = 박에 맞추기 켜고 끄기
-    - Select·Copy 보조 버튼: 톡 = 켜고 끄기, 누른 채 오른손으로 편집 = 그동안만 (Logic의 modifier)
+    - Select·Copy 보조 버튼: 톡 = 켜고 끄기, 누른 채 오른손으로 편집 = 그동안만
     버튼 무리는 쥔 손 엄지가 닿는 높이(가운데보다 조금 아래)에 모은다. */
 class ThumbBar : public juce::Component, private juce::Timer
 {
@@ -66,7 +66,7 @@ public:
         record_.setIconColour (theme::red);
         record_.setOnColours (theme::red, theme::onRed);
         for (auto* m : { &select_, &copy_ })
-            m->setOnColours (theme::blue, theme::onBlue); // Logic: 보조 버튼은 켜지면 파랑
+            m->setOnColours (theme::blue, theme::onBlue); // 보조 버튼은 켜지면 파랑
         select_.onState = [this] (bool on) { haptics::tick(); if (onSelectModifier) onSelectModifier (on); };
         copy_.onState = [this] (bool on) { haptics::tick(); if (onCopyModifier) onCopyModifier (on); };
 

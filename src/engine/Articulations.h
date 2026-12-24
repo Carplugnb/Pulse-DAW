@@ -6,7 +6,7 @@
 namespace pd::articulations
 {
 
-/** 노트마다 붙이는 주법 번호 (Logic의 Articulation ID).
+/** 노트마다 붙이는 주법 번호.
 
     번호는 노트의 ValueTree에 "pdArt" 속성으로 저장한다 (1부터, 없으면 '정하지 않음').
     Tracktion이 노트를 복사·나누기·퀀타이즈할 때 상태를 그대로 복사하므로 번호도 따라간다.

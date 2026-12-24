@@ -1,6 +1,10 @@
 // 파일 주고받기: MIDI 파일 가져오기·내보내기, 오디오 파일 가져오기 (오디오 트랙)
 #include "Session.h"
+#include "SessionInternal.h"
+#include "AudioDecode.h"
 #include "PerfLog.h"
+#include "Sounds.h"
+#include "SampleLibrary.h"
 
 namespace pd
 {
@@ -18,29 +22,6 @@ namespace
         return {};
     }
 
-    /** 가져오기 전에 이름에 따라 고를 4OSC 프리셋. */
-    InstrumentPreset presetForName (const juce::String& name, int lowestNote)
-    {
-        const auto n = name.toLowerCase();
-        if (n.contains ("bass") || n.contains (juce::String::fromUTF8 ("베이스")) || lowestNote < 40)
-            return InstrumentPreset::bass;
-        if (n.contains ("pad") || n.contains ("string") || n.contains ("choir"))
-            return InstrumentPreset::pad;
-        if (n.contains ("lead") || n.contains ("melody") || n.contains ("vocal") || n.contains ("synth"))
-            return InstrumentPreset::lead;
-        if (n.contains ("pluck") || n.contains ("guitar") || n.contains ("arp"))
-            return InstrumentPreset::pluck;
-        return InstrumentPreset::keys;
-    }
-
-    juce::String uniqueName (const juce::String& base, const juce::StringArray& taken)
-    {
-        if (! taken.contains (base))
-            return base;
-        for (int i = 2;; ++i)
-            if (! taken.contains (base + " " + juce::String (i)))
-                return base + " " + juce::String (i);
-    }
 }
 
 //==============================================================================
@@ -132,13 +113,19 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
         }
 
         // 타입 0 파일은 채널별로 나눠 트랙을 만든다
-        struct Part { juce::String label; juce::MidiMessageSequence notes, controllers; };
+        struct Part
+        {
+            juce::String label;
+            juce::MidiMessageSequence notes, controllers;
+            int channel = 1, program = -1; // program: 파일이 정한 악기 (표준 MIDI 악기 번호, 없으면 -1)
+        };
         std::vector<Part> parts;
         for (int t = 0; t < file.getNumTracks(); ++t)
         {
             const auto& seq = *file.getTrack (t);
             const auto name = trackNameOf (seq);
             std::map<int, juce::MidiMessageSequence> byChannel, controllersByChannel;
+            std::map<int, int> programs;
             for (auto* e : seq)
             {
                 if (e->message.isNoteOnOrOff())
@@ -146,6 +133,8 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                 // 컨트롤러·피치 벤드·채널 압력도 같이 가져온다 (같은 채널의 노트 클립에 붙는다)
                 else if (e->message.isController() || e->message.isPitchWheel() || e->message.isChannelPressure())
                     controllersByChannel[e->message.getChannel()].addEvent (e->message);
+                else if (e->message.isProgramChange())
+                    programs.try_emplace (e->message.getChannel(), e->message.getProgramChangeNumber()); // 처음 것
             }
 
             for (auto& [channel, notes] : byChannel)
@@ -155,7 +144,8 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                     label = (channel == 10 ? juce::String ("Drums")
                                            : (name.isNotEmpty() ? name : fileName.upToLastOccurrenceOf (".", false, false)))
                             + (byChannel.size() > 1 && channel != 10 ? " " + juce::String (channel) : juce::String());
-                parts.push_back ({ label, notes, controllersByChannel[channel] });
+                const auto program = programs.find (channel);
+                parts.push_back ({ label, notes, controllersByChannel[channel], channel, program != programs.end() ? program->second : -1 });
             }
         }
 
@@ -186,9 +176,29 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
 
             const auto name = uniqueName (label.isNotEmpty() ? label : juce::String ("MIDI"), taken);
             taken.add (name);
-            auto* track = addInstrumentTrack (presetForName (label, lowest), name);
+            // 드럼 채널(10)은 드럼 킷, 나머지는 파일이 정한 악기, 그것도 없으면 이름과 음역으로 고른다
+            te::AudioTrack* track = nullptr;
+            if (part.channel == 10)
+            {
+                track = addBuiltInTrack ("drums", name);
+                if (track != nullptr)
+                    setDrumKit (*track, drumKitForProgram (juce::jmax (0, part.program)));
+            }
+            else
+                track = addSoundTrack (part.program >= 0 ? soundForProgram (part.program) : soundForName (label, lowest), name);
             if (track == nullptr)
                 continue;
+            // 채널 음량(CC 7) · 팬(CC 10)의 처음 값은 트랙의 음량 · 팬으로
+            for (const auto cc : { 7, 10 })
+                for (int i = 0; i < part.controllers.getNumEvents(); ++i)
+                    if (const auto& m = part.controllers.getEventPointer (i)->message; m.isController() && m.getControllerNumber() == cc)
+                    {
+                        if (cc == 7)
+                            setVolumeDb (*track, juce::jlimit (-60.0f, 6.0f, 40.0f * std::log10 (juce::jmax (1.0f, (float) m.getControllerValue()) / 100.0f)), false);
+                        else
+                            setPan (*track, juce::jlimit (-1.0f, 1.0f, (float) (m.getControllerValue() - 64) / 63.0f), false);
+                        break;
+                    }
 
             const auto from = atBeat + floorToBar (firstBeat);
             const auto to = atBeat + ceilToBar (juce::jmax (lastBeat, firstBeat + 0.25));
@@ -520,7 +530,7 @@ bool Session::isAudioTrack (te::AudioTrack& track) const
     return track.state.getProperty ("pocketdawAudio", false);
 }
 
-te::WaveAudioClip* Session::addSample (const juce::File& sample, double atBeat, double sampleBpm, bool matchTempo, te::AudioTrack* into)
+te::WaveAudioClip* Session::addSample (const juce::File& sample, double atBeat, double sampleBpm, bool matchTempo, te::AudioTrack* into, int semitones)
 {
     if (into == nullptr)
         if (auto* t = selectedTrack(); t != nullptr && isAudioTrack (*t))
@@ -539,6 +549,8 @@ te::WaveAudioClip* Session::addSample (const juce::File& sample, double atBeat, 
         clip = importAudio (in, sample.getFileName(), atBeat, into);
         if (clip == nullptr)
             return;
+        if (semitones != 0)
+            setClipPitch (*clip, (float) semitones);
 
         const auto info = clip->getAudioFile().getInfo();
         if (info.sampleRate <= 0 || info.lengthInSamples <= 0)
@@ -574,7 +586,7 @@ te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::Stri
     auto folder = audioFolder();
     folder.createDirectory();
 
-    const auto base = juce::File::createLegalFileName (fileName.isNotEmpty() ? fileName : juce::String ("audio.wav"));
+    const auto base = samples::legalFileName (fileName.isNotEmpty() ? fileName : juce::String ("audio.wav"));
     auto target = folder.getNonexistentChildFile (juce::File (base).getFileNameWithoutExtension(), juce::File (base).getFileExtension().toLowerCase(), false);
 
     // 일단 그대로 복사
@@ -588,49 +600,33 @@ te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::Stri
         }
     }
 
-    // WAV·AIFF가 아니면(MP3·OGG·FLAC, 확장자 없는 것) WAV로 풀어 둔다.
-    // 압축 파일은 엔진이 따로 풀어 두는 과정(프록시)을 거쳐야 해서 재생·내보내기가 늦거나 멈출 수 있고,
-    // 폰에서는 매번 푸는 것보다 메모리 매핑되는 WAV가 가볍다.
-    const auto ext = target.getFileExtension().toLowerCase();
-    te::AudioFile af (engine_, target);
-    if (! af.isValid() || ! (ext == ".wav" || ext == ".aif" || ext == ".aiff"))
-    {
-        juce::AudioFormatManager formats;
-        formats.registerBasicFormats();
-        // 이름에 확장자가 없을 수도 있어서(안드로이드 content://) 내용을 보고 형식을 찾는다
-        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (std::make_unique<juce::FileInputStream> (target)));
-        if (reader == nullptr || reader->lengthInSamples <= 0)
-        {
-            target.deleteFile();
-            lastImportError_ = juce::String::fromUTF8 ("읽을 수 없는 오디오 형식이에요 (WAV·AIFF·FLAC·OGG·MP3를 쓸 수 있어요).");
-            return nullptr;
-        }
-
-        auto wavOut = folder.getNonexistentChildFile (target.getFileNameWithoutExtension(), ".wav", false);
-        {
-            juce::WavAudioFormat fmt;
-            auto file = std::make_unique<juce::FileOutputStream> (wavOut);
-            const auto opened = file->openedOk();
-            std::unique_ptr<juce::OutputStream> stream = std::move (file);
-            const auto channels = (int) juce::jmin (2u, reader->numChannels);
-            // 성공하면 쓰는 쪽이 스트림을 가져간다
-            auto writer = opened ? fmt.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (reader->sampleRate)
-                                                                    .withNumChannels (channels).withBitsPerSample (24))
-                                 : nullptr;
-            if (writer == nullptr)
-            {
-                wavOut.deleteFile();
-                target.deleteFile();
-                lastImportError_ = juce::String::fromUTF8 ("오디오를 변환하지 못했어요.");
-                return nullptr;
-            }
-            writer->writeFromAudioReader (*reader, 0, reader->lengthInSamples);
-        }
-        reader.reset();
+    // WAV·AIFF가 아니면 WAV로 풀어 둔다 (까닭은 AudioDecode.h)
+    const auto ready = audiofiles::playable (target, folder, lastImportError_);
+    if (ready != target)
         target.deleteFile();
-        target = wavOut;
-    }
+    if (ready == juce::File())
+        return nullptr;
+    return placeAudioFile (ready, juce::File (base).getFileNameWithoutExtension(), atBeat, into);
+}
 
+te::WaveAudioClip* Session::importAudioFile (const juce::File& ready, const juce::String& name, double atBeat, te::AudioTrack* into)
+{
+    lastImportError_.clear();
+    newTransaction ("Import audio");
+    const auto folder = audioFolder();
+    folder.createDirectory();
+    const auto target = folder.getNonexistentChildFile (juce::File (samples::legalFileName (name)).getFileNameWithoutExtension(), ready.getFileExtension().toLowerCase(), false);
+    if (! ready.moveFileTo (target))
+    {
+        lastImportError_ = juce::String::fromUTF8 ("파일을 옮기지 못했어요.");
+        return nullptr;
+    }
+    return placeAudioFile (target, juce::File (name).getFileNameWithoutExtension(), atBeat, into);
+}
+
+/** 오디오 폴더에 있는 WAV · AIFF 를 트랙(없으면 새 오디오 트랙)에 놓는다 */
+te::WaveAudioClip* Session::placeAudioFile (const juce::File& target, const juce::String& name, double atBeat, te::AudioTrack* into)
+{
     te::AudioFile file (engine_, target);
     if (! file.isValid())
     {
@@ -650,14 +646,14 @@ te::WaveAudioClip* Session::importAudio (juce::InputStream& in, const juce::Stri
             if (t == nullptr)
                 return;
             track = t.get();
-            track->setName (juce::File (base).getFileNameWithoutExtension());
-            track->setColour (juce::Colour (0xff3f9de0)); // Logic의 오디오 리전처럼 파란색
+            track->setName (name);
+            track->setColour (juce::Colour (0xff3f9de0)); // 오디오는 파란색
             track->state.setProperty ("pocketdawAudio", true, nullptr);
         }
 
         const auto start = te::TimePosition::fromSeconds (beatsToSeconds (juce::jmax (0.0, atBeat)));
         const auto length = te::TimeDuration::fromSeconds (file.getLength());
-        auto clip = track->insertWaveClip (juce::File (base).getFileNameWithoutExtension(), target,
+        auto clip = track->insertWaveClip (name, target,
                                            te::ClipPosition { te::TimeRange (start, length), te::TimeDuration() }, false);
         result = clip.get();
         if (result != nullptr)
@@ -745,28 +741,37 @@ bool Session::exportDawProject (juce::OutputStream& out)
     const auto masterChannelId = "master";
 
     // 마스터 먼저 (다른 채널의 destination이 가리킨다)
-    std::vector<std::pair<te::AudioTrack*, juce::String>> trackIds;
+    struct Written { te::AudioTrack* track; juce::String id, volume, pan; }; // volume · pan: 손잡이의 id (오토메이션이 가리킨다)
+    std::vector<Written> written;
     const auto addParam = [&] (juce::XmlElement& parent, const char* tag, const char* unit, double value, double lo, double hi)
     {
         auto* p = parent.createNewChildElement (tag);
-        p->setAttribute ("id", id());
+        const auto own = id();
+        p->setAttribute ("id", own);
         p->setAttribute ("name", tag);
         p->setAttribute ("unit", unit);
         p->setAttribute ("value", num (value));
         p->setAttribute ("min", num (lo));
         p->setAttribute ("max", num (hi));
+        return own;
     };
 
+    std::map<te::AudioTrack*, juce::XmlElement*> folders; // 묶음은 폴더 트랙으로, 구성원은 그 안에
     for (auto* t : tracks())
     {
-        auto* track = structure->createNewChildElement ("Track");
+        auto* owner = stackOf (*t);
+        const auto folder = folders.find (owner);
+        auto* track = (owner != nullptr && folder != folders.end() ? folder->second : structure)->createNewChildElement ("Track");
         const auto tid = id();
         track->setAttribute ("id", tid);
         track->setAttribute ("name", t->getName());
         track->setAttribute ("color", hexColour (t->getColour()));
-        track->setAttribute ("contentType", isAudioTrack (*t) ? "audio" : "notes");
+        track->setAttribute ("contentType", isStack (*t) ? "tracks" : isAudioTrack (*t) ? "audio" : "notes");
         track->setAttribute ("loaded", "true");
-        track->setAttribute ("comment", isAudioTrack (*t) ? juce::String ("Audio") : "PocketDAW instrument: " + instrumentLabel (*t));
+        if (isStack (*t))
+            folders[t] = track;
+        else
+            track->setAttribute ("comment", isAudioTrack (*t) ? juce::String ("Audio") : "PocketDAW instrument: " + instrumentLabel (*t));
         auto* ch = track->createNewChildElement ("Channel");
         ch->setAttribute ("id", id());
         ch->setAttribute ("role", "regular");
@@ -777,9 +782,9 @@ bool Session::exportDawProject (juce::OutputStream& out)
         mute->setAttribute ("id", id());
         mute->setAttribute ("name", "Mute");
         mute->setAttribute ("value", t->isMuted (false) ? "true" : "false");
-        addParam (*ch, "Pan", "normalized", 0.5 + 0.5 * pan (*t), 0.0, 1.0);
-        addParam (*ch, "Volume", "linear", juce::Decibels::decibelsToGain (volumeDb (*t)), 0.0, 2.0);
-        trackIds.push_back ({ t, tid });
+        const auto panId = addParam (*ch, "Pan", "normalized", 0.5 + 0.5 * pan (*t), 0.0, 1.0);
+        const auto volumeId = addParam (*ch, "Volume", "linear", juce::Decibels::decibelsToGain (volumeDb (*t)), 0.0, 2.0);
+        written.push_back ({ t, tid, volumeId, panId });
     }
 
     {
@@ -802,7 +807,7 @@ bool Session::exportDawProject (juce::OutputStream& out)
     lanes->setAttribute ("id", id());
     lanes->setAttribute ("timeUnit", "beats");
 
-    for (auto& [t, tid] : trackIds)
+    for (const auto& [t, tid, volumeId, panId] : written)
     {
         auto* lane = lanes->createNewChildElement ("Lanes");
         lane->setAttribute ("id", id());
@@ -818,6 +823,10 @@ bool Session::exportDawProject (juce::OutputStream& out)
             clip->setAttribute ("time", num (start));
             clip->setAttribute ("duration", num (length));
             clip->setAttribute ("playStart", "0");
+            if (isClipMuted (*c))
+                clip->setAttribute ("enable", "false");
+            if (const auto own = clipColour (*c); ! own.isTransparent())
+                clip->setAttribute ("color", hexColour (own));
 
             if (auto* midi = dynamic_cast<te::MidiClip*> (c))
             {
@@ -846,12 +855,20 @@ bool Session::exportDawProject (juce::OutputStream& out)
                 const auto info = af.getInfo();
                 const auto rate = info.sampleRate > 0 ? info.sampleRate : 44100.0;
                 const auto fileSeconds = info.lengthInSamples > 0 ? (double) info.lengthInSamples / rate : 0.0;
-                const auto offsetSeconds = audio->getPosition().getOffset().inSeconds();
+                // 리전의 한 박이 파일의 몇 초인지: 템포를 따라가면 파일의 빠르기로, 아니면 리전의 속도로
                 const auto lengthSeconds = beatsToSeconds (start + length) - beatsToSeconds (start);
-                clip->setAttribute ("playStart", num (offsetSeconds));
-                clip->setAttribute ("contentTimeUnit", "seconds");
+                const auto fileBpm = audio->getAutoTempo() ? audio->getLoopInfo().getBpm (info) : 0.0;
+                const auto filePerBeat = fileBpm > 0.0 ? 60.0 / fileBpm : lengthSeconds * audio->getSpeedRatio() / juce::jmax (1.0e-6, length);
+                const auto offsetSeconds = audio->getPosition().getOffset().inSeconds() * (fileBpm > 0.0 ? bpmAt (start) / fileBpm : audio->getSpeedRatio());
+                clip->setAttribute ("contentTimeUnit", "beats");
+                if (const auto in = clipFadeInBeats (*audio), out = clipFadeOutBeats (*audio); in > 0.0 || out > 0.0)
+                {
+                    clip->setAttribute ("fadeTimeUnit", "beats");
+                    clip->setAttribute ("fadeInTime", num (in));
+                    clip->setAttribute ("fadeOutTime", num (out));
+                }
 
-                // 템포를 따라 늘이지 않는 원본 그대로: 박(바깥) ↔ 초(안) 두 점으로 잇는다
+                // 박(리전) ↔ 초(파일) 두 점으로 잇는다
                 auto* warps = clip->createNewChildElement ("Warps");
                 warps->setAttribute ("id", id());
                 warps->setAttribute ("timeUnit", "beats");
@@ -862,17 +879,80 @@ bool Session::exportDawProject (juce::OutputStream& out)
                 a->setAttribute ("duration", num (fileSeconds));
                 a->setAttribute ("channels", juce::jmax (1, info.numChannels));
                 a->setAttribute ("sampleRate", (int) rate);
-                a->setAttribute ("algorithm", "raw");
+                a->setAttribute ("algorithm", std::abs (filePerBeat * length - lengthSeconds) < 0.001 ? "raw" : "stretch");
                 a->createNewChildElement ("File")->setAttribute ("path", mediaPath (media, f));
                 auto* w0 = warps->createNewChildElement ("Warp");
                 w0->setAttribute ("time", "0");
                 w0->setAttribute ("contentTime", num (offsetSeconds));
                 auto* w1 = warps->createNewChildElement ("Warp");
                 w1->setAttribute ("time", num (length));
-                w1->setAttribute ("contentTime", num (offsetSeconds + lengthSeconds));
+                w1->setAttribute ("contentTime", num (offsetSeconds + length * filePerBeat));
                 if (std::abs (audio->getGainDB()) > 0.01f)
                     clip->setAttribute ("comment", "gain " + juce::String (audio->getGainDB(), 1) + " dB");
             }
+        }
+
+        // 음량 · 팬 오토메이션
+        for (const auto which : { AutoParam::volume, AutoParam::pan })
+        {
+            const auto points = automation (*t, which);
+            if (points.empty())
+                continue;
+            const auto volume = which == AutoParam::volume;
+            auto* line = lane->createNewChildElement ("Points");
+            line->setAttribute ("id", id());
+            line->setAttribute ("timeUnit", "beats");
+            line->setAttribute ("unit", volume ? "linear" : "normalized");
+            line->createNewChildElement ("Target")->setAttribute ("parameter", volume ? volumeId : panId);
+            for (const auto& point : points)
+            {
+                auto* p = line->createNewChildElement ("RealPoint");
+                p->setAttribute ("time", num (point.beat));
+                p->setAttribute ("value", num (volume ? juce::Decibels::decibelsToGain (te::volumeFaderPositionToDB (point.value)) : point.value));
+                p->setAttribute ("interpolation", "linear");
+            }
+        }
+    }
+
+    // 마커와 템포 · 박자의 변화
+    if (const auto all = markers(); ! all.empty())
+    {
+        auto* list = arrangement->createNewChildElement ("Markers");
+        list->setAttribute ("id", id());
+        for (const auto& m : all)
+        {
+            auto* marker = list->createNewChildElement ("Marker");
+            marker->setAttribute ("time", num (m.beat));
+            marker->setAttribute ("name", m.name);
+        }
+    }
+    if (const auto points = tempoPoints(); points.size() > 1)
+    {
+        auto* line = arrangement->createNewChildElement ("TempoAutomation");
+        line->setAttribute ("id", id());
+        line->setAttribute ("timeUnit", "beats");
+        line->setAttribute ("unit", "bpm");
+        line->createNewChildElement ("Target")->setAttribute ("parameter", tempo->getStringAttribute ("id"));
+        for (const auto& point : points)
+        {
+            auto* p = line->createNewChildElement ("RealPoint");
+            p->setAttribute ("time", num (point.beat));
+            p->setAttribute ("value", num (point.bpm));
+            p->setAttribute ("interpolation", point.curve >= 0.999f ? "hold" : "linear");
+        }
+    }
+    if (const auto changes = timeSignatures(); changes.size() > 1)
+    {
+        auto* line = arrangement->createNewChildElement ("TimeSignatureAutomation");
+        line->setAttribute ("id", id());
+        line->setAttribute ("timeUnit", "beats");
+        line->createNewChildElement ("Target")->setAttribute ("parameter", sig->getStringAttribute ("id"));
+        for (const auto& change : changes)
+        {
+            auto* p = line->createNewChildElement ("TimeSignaturePoint");
+            p->setAttribute ("time", num (change.beat));
+            p->setAttribute ("numerator", change.numerator);
+            p->setAttribute ("denominator", change.denominator);
         }
     }
 

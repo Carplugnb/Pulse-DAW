@@ -70,7 +70,7 @@ public:
         return {};
     }
 
-    /** Logic Pro와 비슷한 기본 단축키. (macOS에서는 Ctrl 대신 Cmd) */
+    /** 기본 단축키. (macOS에서는 Ctrl 대신 Cmd) */
     static KeyMap defaults()
     {
         using K = juce::KeyPress;
@@ -99,16 +99,16 @@ public:
         m.bind (K (K::downKey), Action::nudgeDown);
         m.bind (K (K::upKey, M::shiftModifier, 0), Action::octaveUp);
         m.bind (K (K::downKey, M::shiftModifier, 0), Action::octaveDown);
-        m.bind (K ('r', 0, 0), Action::toggleRecord);     // Logic: Record
+        m.bind (K ('r', 0, 0), Action::toggleRecord);
         m.bind (K ('R', M::shiftModifier, 0), Action::captureFlashback); // 방금 연주 넣기
-        m.bind (K ('c', 0, 0), Action::toggleLoop);       // Logic: Cycle
-        m.bind (K ('k', 0, 0), Action::toggleMetronome);  // Logic: Metronome
-        m.bind (K ('e', 0, 0), Action::toggleEditor);     // Logic: Editor
-        m.bind (K ('x', 0, 0), Action::toggleMixer);      // Logic: Mixer
+        m.bind (K ('c', 0, 0), Action::toggleLoop);
+        m.bind (K ('k', 0, 0), Action::toggleMetronome);
+        m.bind (K ('e', 0, 0), Action::toggleEditor);
+        m.bind (K ('x', 0, 0), Action::toggleMixer);
         m.bind (K ('p', 0, 0), Action::toggleKeyboard);     // Play Panel
-        m.bind (K ('q', 0, 0), Action::quantize);           // Logic: Quantize
-        m.bind (K ('y', 0, 0), Action::toggleBrowser);      // Logic: Browser
-        m.bind (K ('i', 0, 0), Action::toggleInspector);    // Logic: Inspector
+        m.bind (K ('q', 0, 0), Action::quantize);
+        m.bind (K ('y', 0, 0), Action::toggleBrowser);
+        m.bind (K ('i', 0, 0), Action::toggleInspector);
         m.bind (K ('b', 0, 0), Action::togglePlugins);      // Plug-ins 영역
         m.bind (K ('s', cmd, 0), Action::save);
         m.bind (K ('o', cmd, 0), Action::showProjects);

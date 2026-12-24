@@ -20,10 +20,10 @@ void Session::seedDemo()
     const int roots[] = { 45, 45, 41, 43 };
     const int chords[4][3] = { { 57, 60, 64 }, { 57, 60, 64 }, { 53, 57, 60 }, { 55, 59, 62 } };
 
-    auto* bass = addInstrumentTrack (InstrumentPreset::bass);
-    auto* keys = addInstrumentTrack (InstrumentPreset::keys);
-    auto* pad = addInstrumentTrack (InstrumentPreset::pad);
-    auto* lead = addInstrumentTrack (InstrumentPreset::lead);
+    auto* bass = addSoundTrack ("finger", "Bass");
+    auto* keys = addSoundTrack ("accordion", "Keys");
+    auto* pad = addSoundTrack ("stringmachine", "Pad");
+    auto* lead = addSoundTrack ("sax-soprano", "Lead");
     setVolumeDb (*pad, -4.0f, false);
 
     auto* bassClip = createClip (*bass, 0.0, 16.0);

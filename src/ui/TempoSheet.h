@@ -1,6 +1,7 @@
 #pragma once
 #include "../engine/Session.h"
 #include "Components.h"
+#include "TempoPad.h"
 #include "Theme.h"
 
 namespace pd
@@ -96,7 +97,11 @@ private:
     {
         Row() : bar (1, 9999, [] (int v) { return juce::String (v) + juce::String::fromUTF8 (" 마디부터"); }) {}
         ui::Stepper bar;
-        std::unique_ptr<ui::Stepper> bpm = std::make_unique<ui::Stepper> (20, 400, [] (int v) { return juce::String (v) + " BPM"; });
+        double exact = 0.0; // 91.5 처럼 딱 떨어지지 않는 빠르기는 고치기 전까지 그대로 보여 준다
+        std::unique_ptr<ui::Stepper> bpm = std::make_unique<ui::Stepper> (20, 400, [this] (int v)
+        {
+            return tempoNumber (juce::roundToInt (exact) == v ? exact : (double) v) + " BPM";
+        });
         juce::TextButton remove { juce::String::fromUTF8 ("지우기") };
         juce::TextButton ramp { juce::String::fromUTF8 ("서서히") };
         juce::Label first;
@@ -161,7 +166,8 @@ private:
             auto row = std::make_unique<Row>();
             auto* r = row.get();
             r->bar.setValue (bars.barAt (points[(size_t) i].beat + 1.0e-6) + 1);
-            r->bpm->setValue (juce::roundToInt (points[(size_t) i].bpm));
+            r->exact = points[(size_t) i].bpm;
+            r->bpm->setValue (juce::roundToInt (r->exact));
             r->bpm->onChange = [this, i] (int v)
             {
                 const auto now = session_.tempoPoints();

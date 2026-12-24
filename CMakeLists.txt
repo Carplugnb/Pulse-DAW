@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PocketDAW VERSION 0.15.2 LANGUAGES C CXX)
+project(PocketDAW VERSION 0.19.0 LANGUAGES C CXX)
 
 # 데스크톱(Windows / macOS / Linux) 개발용 빌드.
 # JUCE의 CMake는 안드로이드를 지원하지 않으므로 안드로이드는 PocketDAW.jucer(Projucer)로 내보낸다.
@@ -80,6 +80,8 @@ target_sources(PocketDAW PRIVATE
     src/engine/SessionDemos.cpp
     src/engine/LmmsImport.cpp
     src/engine/Interchange.cpp
+    src/engine/DawProject.cpp
+    src/engine/DawProjectImport.cpp
     src/engine/Stacks.cpp
     src/engine/AudioEdit.cpp
     src/engine/TempoDetect.cpp
@@ -94,12 +96,29 @@ target_sources(PocketDAW PRIVATE
     src/engine/Flex.cpp
     src/engine/SessionPlayer.cpp
     src/engine/StemSplitter.cpp
+    src/engine/AppAssets.cpp
+    src/engine/AudioBoost.cpp
+    src/engine/AudioDecode.cpp
+    src/engine/AudioStream.cpp
+    src/engine/StallTrace.cpp
+    src/engine/LinkSync.cpp
+    src/tests/LinkPeer.cpp
+    src/engine/Export.cpp
+    src/engine/PhoneMedia.cpp
+    src/engine/DrumKits.cpp
+    src/plugins/drums/DrumKit.cpp
+    src/engine/Sounds.cpp
+    src/plugins/sounds/Patch.cpp
+    src/plugins/sounds/SoundPack.cpp
+    src/plugins/sounds/PulseSounds.cpp
     src/engine/Stems.cpp
     src/engine/Expression.cpp
     src/engine/Flashback.cpp
     src/tests/DeviceScenario.cpp
     src/tests/DeviceScenarioMore.cpp
     src/tests/DeviceScenarioSong.cpp
+    src/tests/DeviceScenarioTempo.cpp
+    src/tests/DeviceScenarioBench.cpp
     src/plugins/BuiltIns.cpp
     third_party/fat1/retuner.cc
     third_party/fat1/resampler.cc
@@ -119,8 +138,11 @@ target_sources(PocketDAW PRIVATE
     src/ui/PianoRoll.cpp
     src/ui/Haptics.cpp
     src/ui/Updater.cpp
+    src/ui/Guide.cpp
     src/ui/SystemInfo.cpp
-    src/ui/SpliceWeb.cpp
+    src/net/Mcp.cpp
+    src/net/ApkDelta.cpp
+    src/net/SpliceCatalog.cpp
     src/ui/SystemColours.cpp
     src/ui/Theme.cpp
     src/engine/Articulations.cpp
@@ -131,6 +153,7 @@ target_sources(PocketDAW PRIVATE
 
 # 한글 UI 글꼴 (Pretendard, SIL OFL 1.1)
 juce_add_binary_data(PocketDAWData SOURCES
+    docs/RELEASE_NOTES.md # 앱의 '새로워진 점' (src/ui/WhatsNew.h)
     resources/fonts/Pretendard-Regular.ttf
     resources/fonts/Pretendard-SemiBold.ttf
     resources/fonts/GoogleSansFlex-Regular.ttf
@@ -138,6 +161,7 @@ juce_add_binary_data(PocketDAWData SOURCES
     resources/fonts/GoogleSansFlex-Display.ttf)
 
 target_compile_definitions(PocketDAW PRIVATE
+    PD_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_USE_MP3AUDIOFORMAT=1
@@ -318,6 +342,10 @@ set_source_files_properties(${NAM_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-w"
     INCLUDE_DIRECTORIES "${NAM_DIR};${NAM_DIR}/NAM;${NAM_DIR}/Dependencies/nlohmann;${NAM_DIR}/eigen"
     COMPILE_DEFINITIONS "NAM_SAMPLE_FLOAT=1;NAM_ENABLE_A2_FAST=1;EIGEN_MPL2_ONLY=1")
+
+# ---- 다른 기기와 맞추기: Ableton Link (GPL-2.0-or-later) + asio (Boost), 헤더만 ----
+set_source_files_properties(src/engine/LinkSync.cpp src/tests/LinkPeer.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/link/include;${CMAKE_CURRENT_SOURCE_DIR}/third_party/link/asio")
 
 # ---- 내장 악기: Pulse Orchestra의 샘플 엔진 sfizz (SFZ 플레이어, BSD-2) ----
 # 실제로 컴파일하는 파일은 third_party/sfizz/pocketdaw/sources.txt 하나에 적는다 (안드로이드 gen_jucer.py도 같은 목록).

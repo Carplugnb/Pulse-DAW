@@ -380,6 +380,12 @@ namespace vital {
 
       void setPolyphony(int polyphony);
 
+      // PocketDAW: gets enough voices ready to play "polyphony" notes, with as many again that may still be fading out.
+      // It allocates, so it is never called on the audio thread while that is running. The voices after those stay empty:
+      // each pair of ready voices has its own copy of every voice module, and most patches play 8 notes, not 32.
+      void reserveVoices(int polyphony);
+      int getNumReadyVoices() const;
+
       force_inline void setVoiceKiller(const Output* killer) {
         voice_killer_ = killer;
       }
@@ -481,6 +487,7 @@ namespace vital {
       CircularQueue<Voice*> active_voices_;
       CircularQueue<std::unique_ptr<AggregateVoice>> all_aggregate_voices_;
       CircularQueue<AggregateVoice*> active_aggregate_voices_;
+      int num_ready_aggregate_voices_;
 
       ProcessorRouter voice_router_;
       ProcessorRouter global_router_;

@@ -5,6 +5,7 @@
 #include <juce_opengl/juce_opengl.h>
 #include "../engine/PluginCatalog.h"
 #include "../engine/Session.h"
+#include "../engine/Sounds.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 #include "../bridge/WinScreen.h"
@@ -62,19 +63,11 @@ inline juce::Array<te::AutomatableParameter*> mainParameters (te::Plugin& p, int
         if (ext != nullptr && (param == ext->dryGain.get() || param == ext->wetGain.get()))
             continue;
 
-        if (result.size() < maxCount)
+        if (result.size() < maxCount && ! isUnusedParameter (*param))
             result.add (param);
     }
 
     return result;
-}
-
-/** 노브를 잡았다(true)·놓았다(false)를 알리는 곳. 화면 맨 위(MainComponent)가 채워 두고 Session 의
-    오토메이션 쓰기로 넘긴다 (노브는 Session 을 모르므로). */
-inline std::function<void (te::AutomatableParameter&, bool)>& paramGestureHook()
-{
-    static std::function<void (te::AutomatableParameter&, bool)> hook;
-    return hook;
 }
 
 /** 파라미터 하나에 붙는 노브. 값은 정규화(0~1)로 주고받는다. */
@@ -104,7 +97,7 @@ public:
         slider_.onDragStart = [this] { if (param_ != nullptr && paramGestureHook()) paramGestureHook() (*param_, true); };
         slider_.onDragEnd = [this] { if (param_ != nullptr && paramGestureHook()) paramGestureHook() (*param_, false); };
 
-        name_ = param.getParameterName();
+        name_ = parameterName (param);
         horizontal_ = horizontal;
         if (ownTimer)
             startTimerHz (10);
@@ -473,120 +466,11 @@ inline bool usesOwnOpenGL (juce::Component& c)
     return false;
 }
 
-/** 플러그인 자체 화면을 주어진 칸에 맞춰 넣는다.
-    - 크기를 바꿀 수 있는 화면(Vial·OB-Xf 등)은 그 크기로 다시 그리게 하고 (선명하다),
-    - 못 바꾸는 화면(Dexed 등)은 비율을 지켜 늘이거나 줄인다.
-    칸 크기가 바뀌는 동안(손잡이를 끄는 중)은 잠깐 기다렸다가 한 번만 맞춘다. */
-class EmbeddedEditorHolder : public juce::Component, private juce::Timer, private juce::ComponentListener
-{
-public:
-    explicit EmbeddedEditorHolder (EditorPtr editor) : editor_ (std::move (editor))
-    {
-        naturalW_ = juce::jmax (1, editor_->getWidth());
-        naturalH_ = juce::jmax (1, editor_->getHeight());
-        addAndMakeVisible (*editor_);
-        editor_->addComponentListener (this);
-        setOpaque (true);
-        touchLog_ = std::make_unique<touchdiag::Logger> (*this, *editor_); // 안드로이드: adb logcat -s PocketDAW_Touch
-    }
-
-    ~EmbeddedEditorHolder() override
-    {
-        touchLog_.reset();
-        editor_->removeComponentListener (this);
-        editor_.reset(); // 플러그인보다 먼저 지운다
-    }
-
-    juce::AudioProcessorEditor& editor() { return *editor_; }
-    /** 원래 크기에 견준 보이는 배율. */
-    float scale() const { return shownScale_; }
-
-    void paint (juce::Graphics& g) override { g.fillAll (theme::editorBack); }
-
-    void resized() override
-    {
-        if (! fittedOnce_)
-            fitNow();
-        else
-            startTimer (140);
-    }
-
-    void fitNow()
-    {
-        stopTimer();
-        if (getWidth() < 20 || getHeight() < 20)
-            return;
-
-        const juce::ScopedValueSetter<bool> guard (fitting_, true);
-        fittedOnce_ = true;
-        const auto availW = (float) getWidth(), availH = (float) getHeight();
-        const auto fit = juce::jlimit (0.1f, 2.5f, juce::jmin (availW / (float) naturalW_, availH / (float) naturalH_));
-
-        float transformScale = fit;
-        if (editor_->isResizable())
-        {
-            editor_->setTransform ({});
-            editor_->setBoundsConstrained ({ 0, 0, juce::roundToInt ((float) naturalW_ * fit), juce::roundToInt ((float) naturalH_ * fit) });
-            // 최소 크기 때문에 아직 크면 남은 만큼만 줄인다
-            transformScale = juce::jmin (1.0f, availW / (float) juce::jmax (1, editor_->getWidth()),
-                                         availH / (float) juce::jmax (1, editor_->getHeight()));
-        }
-
-        const auto shownW = (float) editor_->getWidth() * transformScale, shownH = (float) editor_->getHeight() * transformScale;
-        const auto x = (availW - shownW) * 0.5f, y = (availH - shownH) * 0.5f;
-        editor_->setTopLeftPosition (0, 0);
-        const auto newTransform = juce::AffineTransform::scale (transformScale).translated (std::round (x), std::round (y));
-        // 배율뿐 아니라 가운데 맞춤 자리(옮김)만 바뀌어도 다시 놓는다: 안 그러면 OpenGL 화면이 옛 자리에 그려진다
-        // (옆 브라우저를 열면 Vial 이 오른쪽으로 밀려 잘리고, 크게 하면 왼쪽에 붙던 문제)
-        const auto scaleChanged = std::abs (transformScale - lastTransformScale_) > 1.0e-4f
-                                  || editor_->getTransform() != newTransform;
-        lastTransformScale_ = transformScale;
-        editor_->setTransform (newTransform);
-        // JUCE 는 변환이 바뀔 때 '옮겨짐'을 알리지 않아 OpenGL 화면(안드로이드 Surface)이 옛 자리에 남는다.
-        // 한 화소 밀었다 되돌려 OpenGL 붙임이 새 자리를 다시 재게 한다.
-        if (scaleChanged)
-        {
-            editor_->setTopLeftPosition (1, 0);
-            editor_->setTopLeftPosition (0, 0);
-        }
-
-        // 자체 OpenGL 화면(Vial 등)은 보이는 배율로 하위 부품을 화소 단위로 다시 놓는다. 변환만 바뀌면 크기 변화
-        // 알림이 가지 않아 다음 프레임까지 옛 배율로 남으므로 (누른 자리와 그려진 자리가 어긋남) 바로 다시 놓게 한다.
-        if (scaleChanged)
-            if (auto* gl = touchdiag::glComponentIn (*editor_))
-                gl->resized();
-        shownScale_ = shownW / (float) naturalW_;
-        if (touchLog_ != nullptr)
-            touchLog_->noteLayout();
-    }
-
-private:
-    void timerCallback() override { fitNow(); }
-
-    void componentMovedOrResized (juce::Component&, bool, bool wasResized) override
-    {
-        // 플러그인이 스스로 크기를 바꾸면 (탭 전환 등) 그 크기를 새 기준으로 삼는다
-        if (wasResized && ! fitting_ && ! editor_->isResizable())
-        {
-            naturalW_ = juce::jmax (1, editor_->getWidth());
-            naturalH_ = juce::jmax (1, editor_->getHeight());
-            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<EmbeddedEditorHolder> (this)]
-                                             { if (safe) safe->fitNow(); });
-        }
-    }
-
-    EditorPtr editor_;
-    std::unique_ptr<touchdiag::Logger> touchLog_;
-    int naturalW_ = 1, naturalH_ = 1;
-    float shownScale_ = 1.0f, lastTransformScale_ = 1.0f;
-    bool fitting_ = false, fittedOnce_ = false;
-};
-
 /** 모든 파라미터를 줄로 늘어놓는 범용 화면 (어떤 플러그인이든 동작). 넓으면 두 줄로 나눈다. */
 class GenericParameterView : public juce::Component, private juce::Timer
 {
 public:
-    explicit GenericParameterView (te::Plugin& plugin)
+    explicit GenericParameterView (te::Plugin& plugin) : plugin_ (&plugin)
     {
         addAndMakeVisible (viewport_);
         viewport_.setViewedComponent (&content_, false);
@@ -594,8 +478,7 @@ public:
         viewport_.setScrollBarThickness (10);
         viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
 
-        for (auto* p : plugin.getAutomatableParameters())
-            content_.addAndMakeVisible (rows_.add (new ParamKnob (*p, true, false)));
+        build();
         startTimerHz (10);
     }
 
@@ -603,6 +486,12 @@ public:
 
     void timerCallback() override
     {
+        // 순정 소리는 고른 소리에 따라 손잡이의 이름과 개수가 바뀐다
+        if (auto* s = soundsOf (plugin_.get()); s != nullptr && s->patch() != patch_)
+        {
+            build();
+            resized();
+        }
         // 화면에 보이는 줄만 값을 따라간다 (Vial처럼 파라미터가 수백 개여도 가볍게)
         const auto visible = viewport_.getViewArea();
         for (auto* row : rows_)
@@ -624,6 +513,18 @@ public:
     }
 
 private:
+    void build()
+    {
+        rows_.clear();
+        if (auto* s = soundsOf (plugin_.get()))
+            patch_ = s->patch();
+        for (auto* p : plugin_->getAutomatableParameters())
+            if (! isUnusedParameter (*p))
+                content_.addAndMakeVisible (rows_.add (new ParamKnob (*p, true, false)));
+    }
+
+    te::Plugin::Ptr plugin_;
+    const sounds::Patch* patch_ = nullptr;
     juce::Viewport viewport_;
     juce::Component content_;
     juce::OwnedArray<ParamKnob> rows_;

@@ -104,6 +104,10 @@ void ArrangeView::rebuildHeaders (bool animate)
         headerIds_.add (t->itemID);
     }
 
+    // 트랙이 한꺼번에 줄면 (되돌리기 · 지우기) 빈 곳을 보고 있지 않게
+    if (headerIds_.size() < before.size() && getHeight() > rulerHeight)
+        scrollY_ = juce::jlimit (0.0, juce::jmax (0.0, headers_.size() * trackHeight_ + 70.0 - (getHeight() - rulerHeight)), scrollY_);
+
     // 남은 줄들은 옛 자리에서 새 자리로 미끄러진다
     rowFrom_.assign ((size_t) headerIds_.size(), 0.0f);
     rowRemain_ = 0.0f;
@@ -374,7 +378,7 @@ bool ArrangeView::perform (Action action)
             auto* target = session_.selectedTrack();
             if (! session_.hasClipboard() || target == nullptr)
                 return false;
-            // Logic처럼 재생 위치(스냅)에 붙인다
+            // 재생 위치(스냅)에 붙인다
             const auto at = std::round (session_.positionBeats() / snapGrid()) * snapGrid();
             const auto pasted = session_.pasteClips (*target, at);
             extraSelection_.clear();

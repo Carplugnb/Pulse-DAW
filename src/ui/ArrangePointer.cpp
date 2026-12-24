@@ -156,7 +156,7 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
         return;
     }
 
-    // 눈금자 (Logic iPad처럼): 아래쪽 줄·재생헤드 근처 = 재생헤드 잡고 끌기, 위쪽 노란 띠 줄 = 사이클 구간 끌기,
+    // 눈금자: 아래쪽 줄·재생헤드 근처 = 재생헤드 잡고 끌기, 위쪽 노란 띠 줄 = 사이클 구간 끌기,
     //   톡 = 거기로 이동(뗄 때), 두 번 톡 = 거기서 재생 / 정지
     if (ev.pos.y < rulerBand_)
     {
@@ -250,7 +250,7 @@ void ArrangeView::pointerDown (const PointerEvent& ev)
             return;
         }
 
-        // 고른 오디오 리전의 위쪽 모서리 손잡이 = 페이드 (Logic 의 페이드 도구처럼 안쪽으로 끈다)
+        // 고른 오디오 리전의 위쪽 모서리 손잡이 = 페이드
         if (const auto handle = fadeHandleAt (*hit.clip, hit.trackIndex, ev.pos, ev.kind); handle != 0 && mode_ == Mode::trim)
         {
             drag_ = handle == 1 ? Drag::fadeIn : Drag::fadeOut;
@@ -998,13 +998,13 @@ void ArrangeView::itemDropped (const SourceDetails& d)
         }
         return;
     }
-    const auto info = samples::describe (file, file.getParentDirectory());
+    const auto info = describeSample (file);
     const auto tracks = rows();
     auto* into = t.track >= 0 ? tracks[t.track] : nullptr;
     // 새 트랙으로 갈 때는 고른 트랙에 들어가지 않게 고른 것을 비운다
     if (into == nullptr)
         session_.select (nullptr, nullptr);
-    if (session_.addSample (file, t.beat, info.bpm, true, into) != nullptr)
+    if (session_.addSample (file, t.beat, info.bpm, true, into, info.semitones) != nullptr)
     {
         haptics::click();
         if (into == nullptr)

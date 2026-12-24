@@ -1,14 +1,19 @@
 #include <cstdlib>
 #include <iostream>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "engine/AudioBoost.h"
+#include "engine/LinkSync.h"
+#include "engine/StallTrace.h"
 #include "engine/Session.h"
 #include "tests/PaintBench.h"
+#include "tests/ClockedAudioDevice.h"
 #include "tests/PerfBench.h"
 #include "tests/SelfTest.h"
 #include "tests/UiTest.h"
 #include "tests/DeviceScenario.h"
 #include "ui/AppSettings.h"
 #include "ui/MainComponent.h"
+#include "ui/SystemInfo.h"
 #include "bridge/RuntimeSetup.h"
 #include "bridge/WinScreen.h"
 #include "ui/Theme.h"
@@ -20,10 +25,12 @@ class MainWindow : public juce::DocumentWindow, private juce::Timer
 {
 public:
     MainWindow (const juce::String& name, Session& session)
-        : DocumentWindow (name, theme::surface, DocumentWindow::allButtons), session_ (session)
+        : DocumentWindow (name, theme::surface, DocumentWindow::allButtons, false), session_ (session)
     {
+        // 화면에 올리는 것은 다 갖춘 뒤에 한 번만: 먼저 올려 두면 모양을 바꿀 때마다 창을 새로 만든다 (안드로이드에서 켤 때 창을 세 번 만들었다)
         setUsingNativeTitleBar (true);
         setContentOwned (makeContent(), true);
+        addToDesktop();
 
        #if JUCE_ANDROID || JUCE_IOS
         setFullScreen (true);
@@ -183,6 +190,17 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        // 실기기 조작성 시나리오: Test Lab 게임 루프(안드로이드) 또는 --scenario (PC)
+        const auto scenario = commandLine.contains ("--scenario") || DeviceScenario::launchedAsTestLoop();
+        if (scenario)
+        {
+            // 켜지는 동안, 그리고 화면이 굳을 때마다 어느 함수에 있는지 적는다
+            systeminfo::mainThreadJavaStack(); // 자바 클래스는 화면 스레드에서 한 번 찾아 둔다
+            stalltrace::javaStack = systeminfo::mainThreadJavaStack;
+            stalltrace::start (DeviceScenario::stallFile());
+        }
+        audioboost::install(); // 엔진이 오디오 스레드를 만들기 전에
+        LinkSync::holdNetwork = systeminfo::holdMulticast;
        #if JUCE_ANDROID
         // 일부 기기(안드로이드 15 에뮬레이터 등)는 HOME 이 비어 있다. 내장 신스(OB-Xf 등)가 HOME 아래에 공장 패치를 풀다가
         // 예외로 앱이 죽었다 (Firebase Test Lab). 비었거나 쓸 수 없으면 앱 자료 폴더로 둔다.
@@ -239,6 +257,7 @@ public:
             return;
         }
 
+        settings::usedBefore(); // 설정을 적기 전에 봐 둔다
         theme::setUseDynamicColour (settings::dynamicColour());
         settings::applyDensity();
         theme::apply();
@@ -251,16 +270,21 @@ public:
         bridge::setup::finishPending(); // 받아 둔 새 Windows 런타임이 있으면 프로젝트를 열기 전에 갈아 끼운다
 
         session_ = std::make_unique<Session> (Session::defaultProjectsFolder(), true);
+        stalltrace::mark ("session ready");
         window_ = std::make_unique<MainWindow> ("Pulse", *session_); // 보이는 이름 (내부 이름·데이터 폴더는 PocketDAW 그대로)
+        stalltrace::mark ("window ready");
 
-        // 실기기 조작성 시나리오: Test Lab 게임 루프(안드로이드) 또는 --scenario (PC)
-        const auto scenario = commandLine.contains ("--scenario") || DeviceScenario::launchedAsTestLoop();
         if (! scenario)
         {
             window_->main().showHome(); // 켜면 프로젝트 목록부터
+            window_->main().offerWhatsNew();
             // Windows 플러그인용 런타임을 뒤에서 미리 받아 깔아 둔다 (안드로이드, Wi-Fi 에서). 켜는 일을 방해하지 않게 조금 뒤에
             juce::Timer::callAfterDelay (8000, [] { bridge::setup::startAtLaunch(); });
         }
+       #if ! JUCE_ANDROID
+        if (scenario)
+            test::useClockedAudio (*session_); // 스피커가 없는 기계에서도 재생이 도는 것처럼 (PD_CLOCKED_AUDIO)
+       #endif
         if (scenario)
             scenario_ = std::make_unique<DeviceScenario> (*session_, window_->main(), DeviceScenario::defaultOutputFolder(), [this]
             {
@@ -277,6 +301,7 @@ public:
 
     void shutdown() override
     {
+        stalltrace::stop();
         runtimeCheck_.reset();
         bridge::setup::stop();
         scenario_.reset();
@@ -292,12 +317,24 @@ public:
             window_->main().captureThumbnail();
         if (session_ != nullptr)
         {
+            // 다른 기기와 맞추는 중이었으면 먼저 빠진다 (우리가 멈춘다고 상대까지 멈추지 않게). 돌아오면 다시 켠다
+            if (session_->link().isEnabled())
+            {
+                linkPaused_ = true;
+                session_->link().setEnabled (false);
+            }
             if (session_->isPlaying())
                 session_->togglePlay();
             // 답이 늦은 Windows 플러그인을 오래 기다리면 안드로이드가 '응답 없음' 으로 앱을 닫는다
             const bridge::StatePatience patience (2500);
             session_->save();
         }
+    }
+
+    void resumed() override
+    {
+        if (session_ != nullptr && std::exchange (linkPaused_, false))
+            session_->link().setEnabled (true);
     }
 
     bool backButtonPressed() override
@@ -311,6 +348,7 @@ private:
     theme::LookAndFeel lookAndFeel_;
     std::unique_ptr<Session> session_;
     std::unique_ptr<DeviceScenario> scenario_;
+    bool linkPaused_ = false; // 앱이 뒤로 가 있는 동안 Link 를 꺼 두었다
     std::unique_ptr<MainWindow> window_;
     std::unique_ptr<RuntimeCheck> runtimeCheck_;
 };

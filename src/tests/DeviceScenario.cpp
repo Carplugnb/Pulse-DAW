@@ -2,6 +2,7 @@
 #include <juce_core/juce_core.h>
 #include "DeviceScenario.h"
 #include "../engine/PerfLog.h"
+#include "../ui/AddTrackSheet.h"
 #include "../ui/SessionPlayerSheet.h"
 #include "../ui/StemSplitSheet.h"
 #include "../ui/TouchDiagnostics.h"
@@ -137,6 +138,11 @@ int DeviceScenario::scenarioNumber()
 #endif
 }
 
+juce::File DeviceScenario::stallFile()
+{
+    return defaultOutputFolder().getChildFile ("stalls-" + juce::String (scenarioNumber()) + ".txt");
+}
+
 juce::File DeviceScenario::defaultOutputFolder()
 {
 #if JUCE_ANDROID
@@ -187,7 +193,7 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         out_ = out_.getChildFile ("scenario-" + juce::String (number_));
     // 1번의 폴더 안에는 다른 시나리오의 결과 폴더가 있다: 그것은 남긴다
     for (const auto& old : out_.findChildFiles (juce::File::findFilesAndDirectories, false))
-        if (! old.isDirectory() || ! old.getFileName().startsWith ("scenario-"))
+        if (! old.getFileName().startsWith (old.isDirectory() ? "scenario-" : "stalls-")) // 막 적기 시작한 멈춤 기록도 (StallTrace.h)
             old.deleteRecursively();
     out_.createDirectory(); // 상위 폴더까지 만든다
     startedAt_ = juce::Time::currentTimeMillis();
@@ -201,6 +207,8 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         buildWine();
     else if (number_ == 3)
         buildSong();
+    else if (number_ == 4)
+        buildBench();
     else
         build();
     log ("start scenario " + juce::String (number_) + ", output " + out_.getFullPathName());
@@ -427,6 +435,46 @@ void DeviceScenario::dragAt (juce::Point<float> from, juce::Point<float> to, int
     seq.push_back ({ 0, [this, to] { touch (to, false); }, {}, 0, "touch" });
     for (auto it = seq.rbegin(); it != seq.rend(); ++it)
         steps_.push_front (*it);
+}
+
+AddTrackPage* DeviceScenario::addTrackPage() const
+{
+    auto* sheet = dynamic_cast<ui::Sheet*> (main_.overlay());
+    return sheet != nullptr ? dynamic_cast<AddTrackPage*> (sheet->content()) : nullptr;
+}
+
+void DeviceScenario::openAddTrack (const juce::String& what, std::function<void (AddTrackPage&)> choose)
+{
+    then (600, [this]
+    {
+        tracksBefore_ = session_.tracks().size();
+        menus_ = 0;
+        auto& add = main_.tracksArea().addButton();
+        if (! add.isShowing())
+            log ("+ is not showing: " + add.getScreenBounds().toString() + ", overlay " + juce::String (main_.overlay() != nullptr ? "open" : "none"));
+        tapOn (add);
+        lastPoll_ = juce::Time::getMillisecondCounterHiRes();
+    });
+    // 앞의 화면이 아직 닫히는 중이면 톡이 그쪽으로 간다: 1초 뒤에 다시 (쓰는 사람도 다시 누른다)
+    waitUntil ("add-track sheet", 3500, [this]
+    {
+        if (addTrackPage() != nullptr)
+            return true;
+        if (const auto now = juce::Time::getMillisecondCounterHiRes(); now - lastPoll_ > 1000.0)
+        {
+            lastPoll_ = now;
+            log ("the sheet did not open, tapping + again");
+            tapOn (main_.tracksArea().addButton());
+        }
+        return false;
+    });
+    then (600, [this, what, choose = std::move (choose)]
+    {
+        auto* page = addTrackPage();
+        check (page != nullptr, "+ opens the new-track sheet (" + what + ")");
+        if (page != nullptr)
+            choose (*page);
+    });
 }
 
 juce::Component* DeviceScenario::findByTitle (const juce::String& text, bool exact) const
@@ -742,30 +790,25 @@ void DeviceScenario::build()
         main_.perform (Action::togglePlay);
     });
 
-    // 2. + 단추 → 메뉴 → Pulse Band → Band Drums (진짜 메뉴를 손가락으로)
-    then (600, [this]
+    // 2. + 단추 → "트랙 추가" 창 → 밴드 → Pulse Band 드러머 (손가락으로)
+    openAddTrack ("usability", [this] (AddTrackPage& page)
     {
-        tracksBefore_ = session_.tracks().size();
-        menus_ = 0;
-        tapOn (main_.tracksArea().addButton());
+        snap ("03-add-menu");
+        auditTouchTargets ("add track");
+        check (page.numRows() >= 6, "the sheet starts with sounds to pick (" + juce::String (page.numRows()) + ")");
+        tapOn (*page.tile (3));
     });
+    waitUntil ("band menu", 3000, [this] { return menus_ >= 1; });
     then (700, [this]
     {
-        check (menus_ == 1, "+ opens the new-track menu");
-        check (dynamic_cast<ui::Sheet*> (main_.overlay()) != nullptr, "a finger tap opens it as the big bottom sheet");
-        snap ("03-add-menu");
-    });
-    then (500, [this]
-    {
-        // Pulse Band 드러머는 하위 메뉴 없이 맨 위 단계에 있다
         if (auto* item = findByTitle (juce::String::fromUTF8 ("Pulse Band 드러머")))
         {
-            check (true, "the Pulse Band drummer is right in the + menu");
+            check (true, "the band tile lists the drummer");
             pressOn (*item, 120);
         }
         else
         {
-            check (false, "the Pulse Band drummer is right in the + menu (going on through the menu itself)");
+            check (false, "the band tile lists the drummer (going on through the menu itself)");
             ui::dismissAllMenus();
             invokeMenuItem (juce::String::fromUTF8 ("Pulse Band 드러머"));
         }
@@ -863,6 +906,8 @@ void DeviceScenario::build()
             if (auto* header = main_.arrange().header (marginRow_))
                 tapOn (header->muteButton()); // 되돌린다
     });
+
+    handleSteps();
 
     // 4. 두 손가락 벌려 확대
     then (500, [this]
@@ -1138,7 +1183,8 @@ void DeviceScenario::build()
     {
         auto* d = main_.pluginsArea().detail();
         check (d != nullptr && d->nativeHolder() != nullptr, "VitaRM's own screen opens");
-        check (main_.isMaximized() && main_.arrange().getHeight() < 40, "a plug-in's own screen opens full size over the tracks");
+        // 작은 화면에서는 위 막대까지 덮고 혼자 쓴다 (soloPlugin)
+        check (main_.pluginHasWholeWindow() || (main_.isMaximized() && main_.arrange().getHeight() < 40), "a plug-in's own screen opens full size over the tracks");
         if (d != nullptr && d->nativeHolder() != nullptr)
             log ("vitarm holder " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describe (&d->nativeHolder()->editor()) + " "
                  + touchdiag::describeGL (d->nativeHolder()->editor()));
@@ -1209,34 +1255,31 @@ void DeviceScenario::build()
             d->maximizeButton().onClick();
     });
 
-    // 10. Splice 웹 화면: 플러그인 OpenGL 화면을 닫은 뒤 열어도 빈 칸이 아니게 (GPU 그리기를 내려놓는다)
+    // 10. Splice 에서 찾기. 브라우저에서 로그인을 마치면 이 주소로 앱이 불린다 (시작한 적 없는 로그인이므로 거절해야 맞다).
+    //     게임 루프의 앱은 시험 도구의 작업 안에서 돌아서 시스템이 부르면 앱이 한 벌 더 뜬다. 그래서 주소만 넣어 본다. 시스템이 부르는 길은 adb 로:
+    //     am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'com.pocketdaw.app:/splice?code=test&state=none'
     then (800, [this]
     {
         main_.pluginsArea().closeDetail();
         main_.showPanel (MainComponent::Panel::none);
-        log ("VIDEO-MARK splice-open");
         main_.showSide (MainComponent::Side::browser);
         main_.browser().showSplice();
     });
-    then (5000, [this]
-    {
-        auto& web = main_.browser().splicePane().web();
-       #if JUCE_ANDROID
-        check (web.created() && ! main_.isRenderingWithGpu(), "the Splice page shows with GPU drawing put down (web "
-                                                                  + juce::String ((int) web.created()) + ", gpu " + juce::String ((int) main_.isRenderingWithGpu()) + ")");
-       #else
-        juce::ignoreUnused (web);
-       #endif
-        snap ("15-splice");
-        log ("VIDEO-MARK splice-end");
-        main_.showSide (MainComponent::Side::none);
-    });
     then (1500, [this]
     {
-       #if JUCE_ANDROID
-        check (main_.isRenderingWithGpu() || ! settings::gpuRendering(), "closing the Splice page brings GPU drawing back");
-       #endif
+        check (main_.browser().splicePane().search().isShowing() && main_.isRenderingWithGpu() == settings::gpuRendering(), "Splice opens with the search in the app, not a web page");
+        snap ("15-splice-search");
+        systeminfo::pretendShared (juce::String (splice::Catalog::appRedirect) + "?code=test&state=none");
     });
+    then (2500, [this]
+    {
+        check (main_.snackbar().isVisible() && main_.snackbar().text().contains (juce::String::fromUTF8 ("이 앱에서 시작한 연결이 아니에요")) && main_.overlay() == nullptr,
+               "the address a browser returns to after signing in is understood (" + main_.snackbar().text() + ")");
+        snap ("15-splice-return");
+    });
+
+    then (300, [this] { main_.showSide (MainComponent::Side::none); });
+    buildTempo();
 }
 
 } // namespace pd

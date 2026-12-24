@@ -6,6 +6,7 @@
 #include "AppSettings.h"
 #include "../plugins/BuiltIns.h"
 #include "SampleDrag.h"
+#include "SoundMenu.h"
 #include "../engine/SampleLibrary.h"
 #include "ArrangeInternal.h"
 
@@ -229,7 +230,7 @@ void TrackHeader::paint (juce::Graphics& g)
     if (tr == nullptr)
         return;
 
-    // Logic: 왼쪽 가장자리에 트랙 색 띠. 묶음에 든 트랙은 묶음 색 띠가 이어져 내려오고, 제 색 띠는 한 칸 안쪽에 있다
+    // 왼쪽 가장자리에 트랙 색 띠. 묶음에 든 트랙은 묶음 색 띠가 이어져 내려오고, 제 색 띠는 한 칸 안쪽에 있다
     if (auto* owner = session_.stackOf (*tr))
     {
         g.setColour (owner->getColour());
@@ -252,33 +253,8 @@ void TrackHeader::paint (juce::Graphics& g)
         const auto b = typeIcon_.toFloat();
         const auto audio = session_.isAudioTrack (*tr);
         // 입력을 듣고 있는 트랙은 파형 아이콘이 주황색 ("입력" 단추가 안 보이는 좁은 헤더에서도 알 수 있게)
-        g.setColour ((audio ? (session_.isInputMonitoring (*tr) ? theme::orange : theme::accent) : tr->getColour()).withAlpha (0.95f));
-        if (audio)
-        {
-            static constexpr float heights[] = { 0.35f, 0.8f, 0.5f, 1.0f, 0.45f };
-            const auto w = b.getWidth() / 5.0f;
-            for (int i = 0; i < 5; ++i)
-            {
-                const auto h = b.getHeight() * heights[i];
-                g.fillRoundedRectangle (b.getX() + w * (float) i + 0.75f, b.getCentreY() - h * 0.5f, w - 1.5f, h, 1.0f);
-            }
-        }
-        else if (session_.instrumentLabel (*tr).containsIgnoreCase ("drum"))
-        {
-            const auto c = (b.getWidth() - 2.0f) * 0.5f;
-            for (int i = 0; i < 4; ++i)
-                g.fillRoundedRectangle (b.getX() + (float) (i % 2) * (c + 2.0f), b.getY() + (float) (i / 2) * (c + 2.0f), c, c, 2.0f);
-        }
-        else
-        {
-            g.drawRoundedRectangle (b.reduced (0.75f, 2.0f), 2.0f, 1.5f);
-            const auto w = b.getWidth() / 3.0f;
-            for (int i = 1; i < 3; ++i)
-            {
-                g.fillRect (b.getX() + w * (float) i - 0.5f, b.getY() + 2.0f, 1.0f, b.getHeight() - 4.0f);
-                g.fillRect (b.getX() + w * (float) i - 2.0f, b.getY() + 2.0f, 4.0f, (b.getHeight() - 4.0f) * 0.55f);
-            }
-        }
+        icons::drawTrack (g, b, audio ? icons::Track::audio : session_.instrumentLabel (*tr).containsIgnoreCase ("drum") ? icons::Track::drums : icons::Track::keys,
+                          (audio ? (session_.isInputMonitoring (*tr) ? theme::orange : theme::accent) : tr->getColour()).withAlpha (0.95f));
     }
 
     // 녹음 대기: 종류 아이콘 오른쪽 위 빨간 점
@@ -445,7 +421,7 @@ void TrackHeader::pointerDrag (const PointerEvent& ev)
     }
 
 
-    // 손가락으로 헤더를 위아래로 밀면 트랙 목록을 스크롤한다 (Logic for iPad와 같음)
+    // 손가락으로 헤더를 위아래로 밀면 트랙 목록을 스크롤한다
     if (! scrolled_ && std::abs (ev.pos.y - downPos_.y) > 8.0f)
         scrolled_ = true;
 
@@ -468,8 +444,20 @@ void TrackHeader::pointerUp (const PointerEvent& ev)
     if (tr == nullptr || scrolled_)
         return;
 
+    // 이미 고른 트랙의 아이콘을 톡 = 그 악기 화면 (첫 톡은 고르기만 한다)
+    const auto wasSelected = session_.selectedTrack() == tr;
     auto* clip = session_.selectedAnyClip();
     session_.select (tr, clip != nullptr && clip->getTrack() == tr ? clip : nullptr);
+    const auto reach = ev.kind == PointerKind::touch ? 13.0f : 3.0f;
+    if (onOpenInstrument != nullptr && ! typeIcon_.isEmpty() && typeIcon_.toFloat().expanded (reach).contains (ev.pos) && ! name_.getBounds().toFloat().contains (ev.pos))
+    {
+        if (wasSelected || ev.clicks >= 2)
+        {
+            haptics::tick();
+            onOpenInstrument (*tr);
+        }
+        return;
+    }
 
     if (ev.clicks >= 2)
         name_.showEditor();
@@ -482,6 +470,15 @@ void TrackHeader::showMenu (juce::Component* target)
         return;
 
     juce::PopupMenu presets;
+    addSoundItems (presets, currentSound (session_, *tr), [this] (const juce::String& id, const juce::String&)
+    {
+        if (auto* t = track())
+        {
+            applySound (session_, *t, id);
+            refresh();
+        }
+    });
+    presets.addSeparator();
     const auto current = session_.presetOf (*tr);
     for (int i = 0; i < numPresets; ++i)
     {
@@ -502,7 +499,7 @@ void TrackHeader::showMenu (juce::Component* target)
     presets.addSeparator();
     for (auto& b : builtInPlugins())
     {
-        if (! b.isInstrument)
+        if (! b.isInstrument || b.id == "sounds" || b.id == "drums")
             continue;
 
         presets.addItem (b.name + " - " + b.description, true, currentBuiltIn == b.id, [this, id = b.id]

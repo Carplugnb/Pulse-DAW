@@ -5,3 +5,5 @@ uitest-output/
 *.user
 .DS_Store
 stem-model/
+__pycache__/
+resources/sounds/packs

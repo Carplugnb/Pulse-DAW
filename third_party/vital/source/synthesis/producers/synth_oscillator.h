@@ -21,6 +21,7 @@
 #include "utils.h"
 #include "wave_frame.h"
 #include "wavetable.h"
+#include "zeroed_memory.h"
 
 namespace vital {
 
@@ -309,8 +310,18 @@ namespace vital {
       Output* second_mod_oscillator_;
       Output* sample_;
     
-      poly_float fourier_frames1_[kNumBuffers + 1][kSpectralBufferSize];
-      poly_float fourier_frames2_[kNumBuffers + 1][kSpectralBufferSize];
+      // PocketDAW: half a megabyte each, for 16 unison voices of 2 notes. Memory is used only for the voices that play
+      // (zeroed_memory.h). A copy starts out empty: only oscillators that never play themselves are copied.
+      struct FourierFrames {
+        FourierFrames() : memory((kNumBuffers + 1) * kSpectralBufferSize) { }
+        FourierFrames(const FourierFrames&) : FourierFrames() { }
+        FourierFrames& operator=(const FourierFrames&) = delete;
+        poly_float* operator[](int index) const { return memory.get() + index * kSpectralBufferSize; }
+
+        ZeroedMemory<poly_float> memory;
+      };
+      FourierFrames fourier_frames1_;
+      FourierFrames fourier_frames2_;
       std::shared_ptr<FourierTransform> fourier_transform_;
       std::shared_ptr<Output> phase_inc_buffer_;
       std::shared_ptr<PhaseBuffer> phase_buffer_;

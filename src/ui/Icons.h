@@ -14,7 +14,7 @@ namespace icons
     enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod,
                       trimTool, pencilTool, brushTool, velocityTool, splitTool, automationTool,
                       chevronUp, chevronDown, chevronLeft, chevronRight,
-                      home, refresh, popOut, dock, liveLoops, tracksView, more };
+                      home, refresh, popOut, dock, liveLoops, tracksView, more, download, zoomIn, zoomOut, hand, pointer };
 
     inline juce::Path make (Kind kind)
     {
@@ -312,6 +312,41 @@ namespace icons
                 juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
                 break;
             }
+            case Kind::hand: // 편 손 (화면 옮기기)
+            {
+                const float tops[] = { 0.25f, 0.16f, 0.18f, 0.27f };
+                for (int i = 0; i < 4; ++i)
+                    p.addRoundedRectangle (0.33f + (float) i * 0.125f, tops[i], 0.092f, 0.62f - tops[i], 0.046f);
+                p.addRoundedRectangle (0.33f, 0.5f, 0.467f, 0.36f, 0.14f);
+                juce::Path thumb;
+                thumb.addRoundedRectangle (-0.05f, 0.0f, 0.1f, 0.34f, 0.05f);
+                p.addPath (thumb, juce::AffineTransform::rotation (-0.72f).translated (0.17f, 0.46f));
+                break;
+            }
+            case Kind::pointer: // 화살표 (조작)
+                p.startNewSubPath (0.28f, 0.14f);
+                p.lineTo (0.28f, 0.78f);
+                p.lineTo (0.43f, 0.64f);
+                p.lineTo (0.53f, 0.86f);
+                p.lineTo (0.64f, 0.81f);
+                p.lineTo (0.545f, 0.6f);
+                p.lineTo (0.75f, 0.58f);
+                p.closeSubPath();
+                break;
+            case Kind::zoomIn:  // 돋보기 (+ / −)
+            case Kind::zoomOut:
+            {
+                juce::Path s;
+                s.addEllipse (0.18f, 0.18f, 0.46f, 0.46f);
+                s.startNewSubPath (0.58f, 0.58f); s.lineTo (0.82f, 0.82f);
+                s.startNewSubPath (0.31f, 0.41f); s.lineTo (0.51f, 0.41f);
+                if (kind == Kind::zoomIn)
+                {
+                    s.startNewSubPath (0.41f, 0.31f); s.lineTo (0.41f, 0.51f);
+                }
+                juce::PathStrokeType (0.08f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                break;
+            }
             case Kind::chevronUp:
             case Kind::chevronDown:
             case Kind::chevronLeft:
@@ -361,6 +396,15 @@ namespace icons
                 juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
                 break;
             }
+            case Kind::download: // 아래로 받기: 화살표 + 받침
+            {
+                juce::Path s;
+                s.startNewSubPath (0.5f, 0.18f); s.lineTo (0.5f, 0.6f);
+                s.startNewSubPath (0.31f, 0.43f); s.lineTo (0.5f, 0.62f); s.lineTo (0.69f, 0.43f);
+                s.startNewSubPath (0.22f, 0.8f); s.lineTo (0.78f, 0.8f);
+                juce::PathStrokeType (0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, s);
+                break;
+            }
             case Kind::back: // < 꺾쇠
             {
                 juce::Path s;
@@ -379,6 +423,78 @@ namespace icons
         p.applyTransform (juce::AffineTransform::scale (box.getWidth(), box.getHeight()).translated (box.getX(), box.getY()));
         g.setColour (colour);
         g.fillPath (p);
+    }
+
+    /** 트랙 종류 그림: 트랙 머리와 "트랙 추가" 창이 같은 그림을 쓴다 (파형 · 패드 · 건반 · 파일 · 음표) */
+    enum class Track { audio, drums, keys, file, band };
+    inline void drawTrack (juce::Graphics& g, juce::Rectangle<float> b, Track kind, juce::Colour colour)
+    {
+        const auto u = b.getWidth() / 18.0f;
+        g.setColour (colour);
+        switch (kind)
+        {
+            case Track::audio:
+            {
+                static constexpr float heights[] = { 0.35f, 0.8f, 0.5f, 1.0f, 0.45f };
+                const auto w = b.getWidth() / 5.0f;
+                for (int i = 0; i < 5; ++i)
+                {
+                    const auto h = b.getHeight() * heights[i];
+                    g.fillRoundedRectangle (b.getX() + w * (float) i + 0.75f * u, b.getCentreY() - h * 0.5f, w - 1.5f * u, h, u);
+                }
+                break;
+            }
+            case Track::drums:
+            {
+                const auto c = (b.getWidth() - 2.0f * u) * 0.5f;
+                for (int i = 0; i < 4; ++i)
+                    g.fillRoundedRectangle (b.getX() + (float) (i % 2) * (c + 2.0f * u), b.getY() + (float) (i / 2) * (c + 2.0f * u), c, c, 2.0f * u);
+                break;
+            }
+            case Track::keys:
+            {
+                g.drawRoundedRectangle (b.reduced (0.75f * u, 2.0f * u), 2.0f * u, 1.5f * u);
+                const auto w = b.getWidth() / 3.0f;
+                for (int i = 1; i < 3; ++i)
+                {
+                    g.fillRect (b.getX() + w * (float) i - 0.5f * u, b.getY() + 2.0f * u, u, b.getHeight() - 4.0f * u);
+                    g.fillRect (b.getX() + w * (float) i - 2.0f * u, b.getY() + 2.0f * u, 4.0f * u, (b.getHeight() - 4.0f * u) * 0.55f);
+                }
+                break;
+            }
+            case Track::file:
+            {
+                // 모서리가 접힌 종이
+                const auto r = b.reduced (3.0f * u, 1.0f * u);
+                const auto fold = 5.0f * u;
+                juce::Path p;
+                p.startNewSubPath (r.getX(), r.getY());
+                p.lineTo (r.getRight() - fold, r.getY());
+                p.lineTo (r.getRight(), r.getY() + fold);
+                p.lineTo (r.getRight(), r.getBottom());
+                p.lineTo (r.getX(), r.getBottom());
+                p.closeSubPath();
+                p.startNewSubPath (r.getRight() - fold, r.getY());
+                p.lineTo (r.getRight() - fold, r.getY() + fold);
+                p.lineTo (r.getRight(), r.getY() + fold);
+                g.strokePath (p, juce::PathStrokeType (1.6f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                break;
+            }
+            case Track::band:
+            {
+                // 이어진 두 음표
+                const auto head = [&] (float x, float y) { g.fillEllipse (juce::Rectangle<float> (6.4f * u, 5.0f * u).withCentre ({ b.getX() + x * u, b.getY() + y * u })); };
+                head (4.4f, 14.6f);
+                head (13.6f, 13.0f);
+                g.fillRect (b.getX() + 6.0f * u, b.getY() + 3.0f * u, 1.7f * u, 11.8f * u);
+                g.fillRect (b.getX() + 15.2f * u, b.getY() + 1.4f * u, 1.7f * u, 11.8f * u);
+                juce::Path beam;
+                beam.addQuadrilateral (b.getX() + 6.0f * u, b.getY() + 3.0f * u, b.getX() + 16.9f * u, b.getY() + 1.2f * u,
+                                       b.getX() + 16.9f * u, b.getY() + 4.8f * u, b.getX() + 6.0f * u, b.getY() + 6.6f * u);
+                g.fillPath (beam);
+                break;
+            }
+        }
     }
 
     /** 접기 규칙의 꺾쇠: 펼쳐져 있으면 ⌄, 접혀 있으면 › */
@@ -487,7 +603,7 @@ public:
 
     /** 켜졌을 때 바탕 대신 아이콘만 색을 바꿀지 (재생 버튼 등). */
     void setTintOnly (bool tintOnly) { tintOnly_ = tintOnly; }
-    /** 켜졌을 때 바탕·아이콘 색 (사이클은 Logic처럼 노란색). */
+    /** 켜졌을 때 바탕·아이콘 색 (사이클은 노란색). */
     void setOnColours (juce::Colour fill, juce::Colour icon) { onFill_ = fill; onIcon_ = icon; }
     /** 꺼졌을 때 아이콘 색 (녹음 단추는 늘 빨간 원). */
     void setIconColour (juce::Colour c) { offIcon_ = c; }

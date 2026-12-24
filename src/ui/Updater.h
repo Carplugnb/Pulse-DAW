@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 #include <optional>
 #include "../engine/AppFolders.h"
+#include "../net/ApkDelta.h"
 
 namespace pd
 {
@@ -13,7 +14,10 @@ namespace pd
 
         android/latest.json
         { "version": "0.14.0", "versionCode": 1400, "apk": "https://…/android/PocketDAW-0.14.0-arm64.apk",
-          "size": 53099146, "notes": "…" }
+          "size": 53099146, "notes": "…", "sha256": "…",
+          "delta": { "url": "https://…/Pulse-android-arm64.delta", "size": 26000000, "parts": [[자리, 크기, crc32], …] } }
+
+    delta 가 있고 그 조각들이 지금 설치된 APK 에 모두 있으면 바뀐 부분만 받는다 (src/net/ApkDelta).
 
     앱은 켤 때 하루 한 번(또는 설정 → 정보 → 업데이트 확인) 이 파일을 읽고, 새 버전이면 APK를 받아
     안드로이드 PackageInstaller로 설치한다 (안드로이드가 확인 창을 한 번 띄운다). 데스크톱은 릴리스 페이지를 연다.
@@ -32,9 +36,12 @@ namespace updater
 
     struct Info
     {
-        juce::String version, apkUrl, notes;
+        juce::String version, apkUrl, notes, sha256;
         int versionCode = 0;
         juce::int64 size = 0;
+        Delta delta;
+        std::vector<juce::int64> where; // delta 의 조각이 설치된 APK 의 어디에 있는지 (비어 있으면 통째로 받는다)
+        juce::int64 toReceive() const { return where.empty() ? size : delta.size; }
     };
 
     /** "0.13.0" 꼴을 비교한다 (a가 크면 양수). 숫자가 아닌 꼬리(-beta 등)는 무시. */
@@ -67,6 +74,13 @@ namespace updater
         i.notes = v["notes"].toString();
         i.versionCode = (int) v["versionCode"];
         i.size = (juce::int64) v["size"];
+        i.sha256 = v["sha256"].toString().trim().toLowerCase();
+        const auto d = v["delta"];
+        i.delta.url = d["url"].toString().trim();
+        i.delta.size = (juce::int64) d["size"];
+        if (const auto* parts = d["parts"].getArray())
+            for (const auto& p : *parts)
+                i.delta.parts.push_back ({ (juce::int64) p[0], (juce::int64) p[1], (juce::uint32) (juce::int64) p[2] });
         if (i.version.isEmpty() || ! i.apkUrl.startsWith ("https://"))
         {
             error = juce::String::fromUTF8 ("업데이트 정보를 읽지 못했어요");
@@ -74,6 +88,9 @@ namespace updater
         }
         return i;
     }
+
+    /** 바뀐 부분만 받을 수 있는지 본다 (Info::where 를 채운다) */
+    void plan (Info&);
 
     /** latest.json을 받는다 (기다린다: 메시지 스레드가 아닌 곳에서). */
     inline std::optional<Info> fetch (juce::String& error, int timeoutMs = 15000)
@@ -93,6 +110,7 @@ namespace updater
             if (auto info = parse (in->readEntireStreamAsString(), error))
             {
                 error.clear();
+                plan (*info);
                 return info;
             }
         }
@@ -155,6 +173,12 @@ namespace updater
             dest.deleteFile();
             return false;
         }
+        if (info.sha256.length() == 64 && sha256Of (dest) != info.sha256)
+        {
+            error = juce::String::fromUTF8 ("받은 파일이 달라졌어요. 잠시 뒤에 다시 받아 주세요");
+            dest.deleteFile();
+            return false;
+        }
         // APK는 zip이다
         juce::FileInputStream check (dest);
         char head[2] = {};
@@ -166,6 +190,10 @@ namespace updater
         }
         return true;
     }
+
+    /** 새 APK 를 만든다: 바뀐 부분만 받아 이어 붙이고, 안 되면 통째로 받는다. */
+    bool receive (const Info& info, const juce::File& dest, const std::function<void (float)>& progress,
+                  const std::function<bool()>& shouldStop, juce::String& error);
 
     /** 이 기기에서 설치까지 할 수 있는지 (안드로이드). 데스크톱은 false: 릴리스 페이지를 연다. */
     bool canInstallHere();

@@ -6,6 +6,14 @@
 #include "../bridge/WinScreen.h"
 #include "../bridge/GpuInfo.h"
 
+#include "SpliceTest.h"
+#include "DrumTest.h"
+#include "AudioPathTest.h"
+#include "DawProjectTest.h"
+#include "SoundTest.h"
+#include "SynthVoicesTest.h"
+#include "LinkTest.h"
+#include "MidiDevicesTest.h"
 #include "TestUtils.h"
 #include "../engine/Tuner.h"
 #include "../engine/InputMonitor.h"
@@ -2581,6 +2589,51 @@ inline int runSelfTest()
     test::Checker check;
     const auto folder = test::freshFolder ("selftest");
 
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "drums")
+    {
+        test::selfTestDrums (check);
+        return check.finish ("SELFTEST(drums)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "sounds")
+    {
+        test::selfTestSounds (check);
+        return check.finish ("SELFTEST(sounds)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "stream")
+    {
+        test::selfTestStream (check);
+        return check.finish ("SELFTEST(stream)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "link")
+    {
+        test::selfTestLink (check);
+        return check.finish ("SELFTEST(link)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "midi")
+    {
+        test::selfTestMidiDevices (check);
+        return check.finish ("SELFTEST(midi)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "voices")
+    {
+        test::selfTestSynthVoices (check);
+        return check.finish ("SELFTEST(voices)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "daw")
+    {
+        test::selfTestDawProject (check);
+        return check.finish ("SELFTEST(daw)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "files")
+    {
+        test::selfTestFiles (check);
+        return check.finish ("SELFTEST(files)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "delta")
+    {
+        test::selfTestApkDelta (check);
+        return check.finish ("SELFTEST(delta)");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "stems")
     {
         selfTestStemsLowLevel (check);
@@ -3103,7 +3156,7 @@ inline int runSelfTest()
             auto* clip = dynamic_cast<te::MidiClip*> (tracks[i]->getClips().getFirst());
             check (clip != nullptr && clip->getSequence().getNumNotes() == expectedNotes[i],
                    tracks[i]->getName() + " clip has " + juce::String (expectedNotes[i]) + " notes");
-            check (session.synthOf (*tracks[i]) != nullptr, tracks[i]->getName() + " has a 4OSC synth");
+            check (session.sound (*tracks[i]).isNotEmpty(), tracks[i]->getName() + " plays a stock sound (" + session.sound (*tracks[i]) + ")");
         }
 
         check (session.currentFile().existsAsFile(), "new project is saved immediately");
@@ -6438,6 +6491,11 @@ inline int runSelfTest()
         session.addEffect (*session.tracks()[2], "airwindows_tapedelay");
         session.setVolumeDb (*session.tracks()[2], -9.0f, true);
         session.setPan (*session.tracks()[3], -0.5f, true);
+        // 순정 소리와 그 노브, 4OSC 프리셋이 저장되고 다시 열리는지 (패드 트랙 · 리드 트랙)
+        const auto padSound = session.sound (*session.tracks()[2]);
+        if (auto* pad = soundsOf (session.instrumentOf (*session.tracks()[2])))
+            pad->getParameters()[0]->setValueNotifyingHost (0.31f);
+        session.applyPreset (*session.tracks()[3], InstrumentPreset::pad);
         session.setTrackName (*session.tracks()[0], juce::String::fromUTF8 ("뽕짝 베이스"));
         session.setBpm (128.0);
         session.setMetronomeEnabled (true);
@@ -6482,11 +6540,15 @@ inline int runSelfTest()
             check (reopened[0]->getName() == juce::String::fromUTF8 ("뽕짝 베이스"), "Korean track name survives save/load");
             check (std::abs (session.volumeDb (*reopened[2]) + 9.0f) < 0.1f, "track volume survives save/load");
             check (std::abs (session.pan (*reopened[3]) + 0.5f) < 0.01f, "track pan survives save/load");
-            check (session.presetOf (*reopened[2]) == InstrumentPreset::pad, "instrument preset survives save/load");
+            auto* padSounds = soundsOf (session.instrumentOf (*reopened[2]));
+            check (padSounds != nullptr && padSound.isNotEmpty() && session.sound (*reopened[2]) == padSound
+                       && std::abs (padSounds->getParameters()[0]->getValue() - 0.31f) < 0.005f,
+                   "a stock sound and its knobs survive save/load (" + session.sound (*reopened[2]) + ")");
+            check (session.presetOf (*reopened[3]) == InstrumentPreset::pad, "instrument preset survives save/load");
             check (session.effectsOf (*reopened[2]).size() == 1
                        && session.effectsOf (*reopened[2])[0]->getPluginType() == "airwindows_tapedelay",
                    "effects survive save/load");
-            auto* padSynth = session.synthOf (*reopened[2]);
+            auto* padSynth = session.synthOf (*reopened[3]);
             check (padSynth != nullptr && std::abs (padSynth->masterLevelValue.get() + 16.0f) < 0.01f
                        && std::abs (padSynth->masterLevel->getCurrentValue() + 16.0f) < 0.01f
                        && padSynth->reverbOnValue.get(),
@@ -6636,6 +6698,14 @@ inline int runSelfTest()
         session.newProject (Session::ProjectTemplate::band);
         check (counter.replaced == 1 && counter.selections == 1 && session.tracks().size() == 3 && session.selectedClip() != nullptr,
                "making a project with several tracks notifies the screen once (" + juce::String (counter.selections) + ")");
+        {
+            double shortest = 1.0e9;
+            for (auto* t : session.tracks())
+                for (auto* c : t->getClips())
+                    shortest = juce::jmin (shortest, session.clipStartBeat (*c) + session.clipLengthBeats (*c));
+            check (session.chordEvents().size() == 8 && shortest > 31.9 && session.loopEnabled() && std::abs (session.loopEndBeat() - 32.0) < 0.01,
+                   "the band starts with eight full bars to hear (" + juce::String (shortest, 1) + " beats)");
+        }
         session.removeListener (&counter);
     }
 
@@ -7048,6 +7118,19 @@ inline int runSelfTest()
     // Stem Separator (모델이 있을 때만)
     selfTestStemsLowLevel (check);
     selfTestStemsSession (check);
+
+    //==========================================================================
+    // Splice 공식 연결 (흉내 서버)
+    test::selfTestSplice (check);
+    test::selfTestDrums (check);
+    test::selfTestSounds (check);
+    test::selfTestApkDelta (check);
+    test::selfTestStream (check);
+    test::selfTestFiles (check);
+    test::selfTestDawProject (check);
+    test::selfTestSynthVoices (check);
+    test::selfTestLink (check);
+    test::selfTestMidiDevices (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:

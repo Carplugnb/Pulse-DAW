@@ -1,12 +1,14 @@
 #pragma once
 
 #include "PluginControls.h"
+#include "ScreenTools.h"
 #include "FourOscScreen.h"
+#include "SoundsView.h"
 
 namespace pd
 {
 
-/** 플러그인 영역 안에 붙여 띄운 플러그인 화면 (Logic for iPad의 Plug-in 보기).
+/** 플러그인 영역 안에 붙여 띄운 플러그인 화면.
     머리줄: 뒤로 · 이름 · 프리셋(◀ 이름 ▶) · 켜기/끄기 · 자체 화면/파라미터 · 크게 보기 */
 class PluginDetailView : public juce::Component, private juce::Timer
 {
@@ -32,6 +34,8 @@ public:
             body_ = std::make_unique<EmbeddedEditorHolder> (std::move (nativeEditor));
         else if (pulseScreen_)
             body_ = std::make_unique<FourOscScreen> (s, *dynamic_cast<te::FourOscPlugin*> (&plugin));
+        else if (view_ == View::quick && soundsOf (&plugin) != nullptr)
+            body_ = std::make_unique<SoundsView> (s, plugin);
         else if (view_ == View::quick)
             body_ = std::make_unique<QuickView> (s, plugin);
         else
@@ -100,6 +104,12 @@ public:
             refreshSidechain();
         }
 
+        if (auto* holder = nativeHolder())
+        {
+            tools_ = std::make_unique<ScreenTools> (*holder, session_);
+            addAndMakeVisible (*tools_);
+        }
+
         addAndMakeVisible (maximize_);
         maximize_.setTooltip (juce::String::fromUTF8 ("크게 보기"));
         maximize_.onClick = [this] { if (onToggleMaximize) onToggleMaximize(); };
@@ -109,6 +119,7 @@ public:
 
     ~PluginDetailView() override
     {
+        tools_.reset();
         body_.reset(); // 자체 화면을 플러그인보다 먼저 지운다
         session_.unwatchPluginGestures (*plugin_);
     }
@@ -117,7 +128,8 @@ public:
     std::function<void (View)> onSwitchView;
     View view() const { return view_; }
     ui::Segmented* viewControl() { return mode_.get(); }
-    QuickView* quickView() { return view_ == View::quick ? static_cast<QuickView*> (body_.get()) : nullptr; }
+    QuickView* quickView() { return dynamic_cast<QuickView*> (body_.get()); }
+    SoundsView* soundsView() { return dynamic_cast<SoundsView*> (body_.get()); }
 
     te::EditItemID pluginId() const { return plugin_->itemID; }
     te::EditItemID trackId() const { return trackId_; }
@@ -148,12 +160,21 @@ public:
     GenericParameterView* parameterView() { return view_ == View::params ? static_cast<GenericParameterView*> (body_.get()) : nullptr; }
     juce::Button& programButton() { return program_; }
     juce::Button& maximizeButton() { return maximize_; }
+    /** 자체 화면 옆의 도구 줄 (조작 · 옮기기 · 크게 · 작게). 키워 볼 수 없는 화면이면 nullptr. */
+    ScreenTools* screenTools() { return tools_ != nullptr && tools_->isVisible() ? tools_.get() : nullptr; }
     juce::Button& backButton() { return back_; }
 
     void setMaximized (bool m)
     {
         maximize_.setIcon (m ? icons::Kind::collapse : icons::Kind::expand);
         maximize_.setTooltip (m ? juce::String::fromUTF8 ("원래 크기") : juce::String::fromUTF8 ("크게 보기"));
+    }
+
+    /** 창 전체를 혼자 쓰는 중인지 (MainComponent::soloPlugin). */
+    void setAlone (bool alone)
+    {
+        if (std::exchange (alone_, alone) != alone && tools_ != nullptr)
+            tools_->setPlayShown (alone);
     }
 
     /** 다른 창이 위를 덮을 때 자체 화면을 숨긴다 (OpenGL 화면은 위에 그린 것을 뚫고 보이므로). */
@@ -190,7 +211,7 @@ public:
         header.removeFromRight (6);
         if (mode_ != nullptr)
         {
-            mode_->setBounds (header.removeFromRight ((getWidth() < 620 ? 62 : 80) * views_.size()).reduced (0, 2));
+            mode_->setBounds (header.removeFromRight ((getWidth() < 760 ? 62 : 80) * views_.size()).reduced (0, 2));
             header.removeFromRight (8);
         }
         if (sidechain_.isVisible())
@@ -221,6 +242,8 @@ public:
             audition_->setForcedFold (getHeight() < 400);
             audition_->setBounds (r.removeFromBottom (audition_->preferredHeight()));
         }
+        if (screenTools() != nullptr)
+            tools_->setBounds (r.removeFromRight (ScreenTools::width));
         body_->setBounds (r);
     }
 
@@ -287,8 +310,23 @@ private:
             program_.setButtonText (text);
     }
 
+    void refreshTools()
+    {
+        auto* holder = nativeHolder();
+        if (holder == nullptr)
+            return;
+        holder->refresh();
+        if (holder->canZoom() != tools_->isVisible())
+        {
+            tools_->setVisible (holder->canZoom());
+            resized();
+        }
+        tools_->refresh();
+    }
+
     void timerCallback() override
     {
+        refreshTools();
         // 열 때는 플러그인이 아직 뜨는 중이라 '화면' 칸이 없었다: 생기면 다시 만든다 (원하면 바로 그 화면으로)
         if (! canShowNative_ && onSwitchView != nullptr && hasNativeEditor (*plugin_))
         {
@@ -324,6 +362,8 @@ private:
                prev_ { "Previous preset", icons::Kind::left }, next_ { "Next preset", icons::Kind::right },
                maximize_ { "Maximize", icons::Kind::expand };
     juce::TextButton program_, sidechain_;
+    std::unique_ptr<ScreenTools> tools_;
+    bool alone_ = false;
 };
 
 } // namespace pd

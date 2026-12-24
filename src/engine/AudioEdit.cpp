@@ -1,5 +1,6 @@
 #include "Session.h"
 #include "PerfLog.h"
+#include "StretchNow.h"
 
 namespace pd
 {
@@ -174,6 +175,8 @@ juce::File Session::renderClipsToTempFile (const std::vector<te::Clip*>& clips, 
         r.useMasterPlugins = false;
         r.checkNodesForAudio = false;
         temp.deleteFile();
+        for (auto* c : clips)
+            makeStretchedCopy (*c);
         ScopedArrangementOnly arrangementOnly (*edit_);
         te::Renderer::renderToFile ("Render", r);
     }

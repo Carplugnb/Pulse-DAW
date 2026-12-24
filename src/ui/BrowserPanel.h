@@ -4,6 +4,8 @@
 #include "../bridge/RuntimeSetup.h"
 #include "SampleBrowser.h"
 #include "SplicePane.h"
+#include "SoundMenu.h"
+#include "SoundPreview.h"
 #include "Haptics.h"
 #include "AppSettings.h"
 
@@ -21,7 +23,7 @@ namespace pd
 {
 
 
-/** 브라우저 (Logic의 Browser): 악기 · 이펙트 · 샘플 목록.
+/** 브라우저: 악기 · 이펙트 · 샘플 목록.
     톡 누르면 선택한 트랙에 넣고, 오른쪽 + 를 누르면 그 악기로 새 트랙을 만든다. */
 class BrowserPanel : public juce::Component, private juce::ListBoxModel
 {
@@ -150,7 +152,8 @@ public:
         if (! juce::isPositiveAndBelow (i, (int) rows_.size()) || rows_[(size_t) i].header || rows_[(size_t) i].apply == nullptr)
             return;
         const auto preview = rows_[(size_t) i].preview;
-        rows_[(size_t) i].apply();
+        const auto apply = rows_[(size_t) i].apply; // 하는 일이 목록을 다시 만들어도 괜찮게 베껴 두고 부른다
+        apply();
         if (preview)
             previewSound();
     }
@@ -184,9 +187,21 @@ public:
     std::function<void()> onEffectAdded;
     /** '플러그인 추가…' (MainComponent가 시트를 연다). */
     std::function<void()> onAddPlugins;
-    /** 받아 온 플러그인이 바뀐 뒤: 기본 런타임으로 다시 검사한다. */
-    void rescanAfterImport()
+    /** 방금 설치한 플러그인을 다 찾았을 때 (MainComponent 가 새 트랙에 넣는다). */
+    std::function<void (const juce::Array<juce::PluginDescription>&)> onPluginsReady;
+    /** 받아 온 플러그인이 바뀐 뒤: 기본 런타임으로 다시 검사한다.
+        fresh = 방금 설치한 자리들. 있으면 검사가 끝난 뒤 새로 생긴 플러그인을 onPluginsReady 로 알린다. */
+    void rescanAfterImport (const juce::Array<juce::File>& fresh = {})
     {
+        fresh_.addArray (fresh);
+        if (isScanning())
+        {
+            rescanAgain_ = true; // 지금 검사가 끝나면 한 번 더 (방금 설치한 것이 빠지지 않게)
+            return;
+        }
+        knownBefore_.clear();
+        for (const auto& d : bridge::knownBridgedPlugins (session_.engine()))
+            knownBefore_.add (d.fileOrIdentifier);
         // 쓸 수 있는 런타임 모두 (이 기기용과 Windows용이 다 있으면 둘 다 검사해야 받은 것이 다 보인다)
         std::vector<ScanJob> jobs;
         for (auto& r : bridge::findRuntimes())
@@ -231,6 +246,7 @@ public:
                 {
                     safe->lastScanMessage_ = safe->scanSummary (result);
                     safe->rebuildRows();
+                    juce::MessageManager::callAsync ([safe, result] { if (safe != nullptr) safe->scanFinished (result); });
                 }
             });
         scanThread_->startThread();
@@ -260,31 +276,9 @@ public:
         rebuildRows();
     }
 
-    /** 악기 · 프리셋을 고르면 그 소리로 짧게 (도-미-솔-도 펼침화음) 들려준다. 재생 중이거나 설정에서 끄면 조용히. */
-    void previewSound()
-    {
-        if (! settings::browserPreview() || session_.isPlaying() || session_.isRecording())
-            return;
-        ++previewGeneration_;
-        const auto generation = previewGeneration_;
-        static const int notes[] = { 60, 64, 67, 72 };
-        // 악기가 막 바뀌었으면 소리를 만들 준비가 될 때까지 잠깐 기다린다
-        for (int i = 0; i < 4; ++i)
-        {
-            juce::Timer::callAfterDelay (180 + i * 140, [safe = juce::Component::SafePointer<BrowserPanel> (this), generation, n = notes[i]]
-            {
-                if (safe != nullptr && safe->previewGeneration_ == generation)
-                    safe->session_.previewNoteOn (n, 92);
-            });
-            juce::Timer::callAfterDelay (180 + i * 140 + (i == 3 ? 700 : 520), [safe = juce::Component::SafePointer<BrowserPanel> (this), n = notes[i]]
-            {
-                if (safe != nullptr)
-                    safe->session_.previewNoteOff (n);
-            });
-        }
-        ++previewsPlayed_;
-    }
-    int previewsPlayed() const { return previewsPlayed_; }
+    /** 악기 · 프리셋을 고르면 그 소리로 짧게 들려준다. */
+    void previewSound() { preview_.play(); }
+    int previewsPlayed() const { return preview_.played(); }
 
     /** 즐겨찾기 넣기 · 빼기 (별 단추) */
     void toggleFavorite (const juce::String& key)
@@ -370,6 +364,7 @@ private:
 
         if (instruments_.getToggleState())
         {
+            addSoundRows();
             rows_.push_back ({ true, juce::String::fromUTF8 ("내장 신스 · 4OSC"), {}, {}, {} });
             for (int i = 0; i < numPresets; ++i)
             {
@@ -543,6 +538,73 @@ private:
         list_.repaint();
     }
 
+    /** 순정 소리: 갈래마다 한 섹션. 드럼은 녹음한 킷 · 전자 킷 */
+    void addSoundRows()
+    {
+        const auto& bank = sounds::PatchBank::get();
+        const auto* track = session_.selectedTrack();
+        const auto now = track != nullptr ? session_.sound (*session_.selectedTrack()) : juce::String();
+        for (const auto& c : bank.categories())
+        {
+            rows_.push_back ({ true, c.name, {}, {}, {} });
+            for (const auto& p : bank.patches())
+            {
+                if (p.category != c.id)
+                    continue;
+                rows_.push_back ({ false, p.name, p.about,
+                                   [this, id = p.id]
+                                   {
+                                       if (auto* t = session_.selectedTrack())
+                                       {
+                                           session_.setSound (*t, id);
+                                           soundChosen();
+                                       }
+                                   },
+                                   [this, id = p.id] { session_.addSoundTrack (id); } });
+                auto& row = rows_.back();
+                row.tags = p.tags;
+                row.tags.add (c.name);
+                row.key = "sound:" + p.id;
+                row.ticked = p.id == now;
+                row.preview = true;
+            }
+        }
+        rows_.push_back ({ true, juce::String::fromUTF8 ("드럼 킷"), {}, {}, {} });
+        const auto kitNow = track != nullptr ? session_.drumKit (*session_.selectedTrack()) : juce::String();
+        for (const auto& k : drums::PulseDrumsProcessor::presets())
+        {
+            const auto id = juce::String::fromUTF8 (k.id);
+            if (id.startsWith ("synth"))
+                continue; // 예전 합성 킷은 프리셋 목록에만
+            rows_.push_back ({ false, juce::String::fromUTF8 (k.name) + juce::String::fromUTF8 (" 킷"),
+                               drums::PulseDrumsProcessor::isRecorded (id) ? juce::String::fromUTF8 ("녹음한 진짜 드럼") : juce::String::fromUTF8 ("전자 드럼"),
+                               [this, id]
+                               {
+                                   if (auto* t = session_.selectedTrack())
+                                   {
+                                       applySound (session_, *t, "kit:" + id);
+                                       soundChosen();
+                                   }
+                               },
+                               [this, id, name = juce::String::fromUTF8 (k.name)] { addTrackWithSound (session_, "kit:" + id, name + juce::String::fromUTF8 (" 킷")); } });
+            auto& row = rows_.back();
+            row.tags = tags::split ("드럼,drum,kit,킷");
+            row.key = "kit:" + id;
+            row.ticked = id == kitNow;
+            row.preview = true;
+        }
+    }
+
+    /** 고른 줄의 표시를 옮긴다 (목록을 만든 줄의 일이 끝난 뒤에) */
+    void soundChosen()
+    {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this)]
+        {
+            if (safe != nullptr && safe->instruments_.getToggleState())
+                safe->rebuildRows();
+        });
+    }
+
     /** 브리지 (다른 OS용 플러그인) 항목: 런타임 상태, 검사 버튼, 찾은 플러그인들. */
     /** 브리지 플러그인은 뒤에서 뜬다: 기다리는 동안 무엇을 하는지 알린다 */
     void noticeLoading (const juce::PluginDescription& d)
@@ -678,10 +740,6 @@ private:
 public:
     /** PC 브리지 설정 열기 */
     std::function<void()> onPcBridge;
-    /** Splice 화면이 보이게 되거나 가려질 때 (옆 칸을 넓히려고). */
-    std::function<void()> onWideChanged;
-    bool wantsWide() const { return showingSplice() && splice_.getParentComponent() == this; }
-
     /** PC의 플러그인 목록을 받아 엔진 목록에 넣는다 (뒤에서). */
     void fetchPcPlugins()
     {
@@ -764,6 +822,33 @@ private:
                                });
     }
 
+    /** 검사가 끝난 뒤: 밀린 검사가 있으면 한 번 더, 방금 설치한 플러그인이 있으면 알린다. */
+    void scanFinished (const bridge::ScanResult& result)
+    {
+        if (scanThread_ != nullptr && scanThread_->isThreadRunning())
+            scanThread_->waitForThreadToExit (2000); // 알림을 보내고 막 끝나는 중
+        if (std::exchange (rescanAgain_, false))
+        {
+            rescanAfterImport();
+            return;
+        }
+        const auto fresh = std::exchange (fresh_, {});
+        if (fresh.isEmpty() || onPluginsReady == nullptr)
+            return;
+        juce::Array<juce::PluginDescription> ready;
+        for (const auto& d : result.found)
+        {
+            juce::String runtime;
+            juce::File file;
+            bridge::parseIdentifier (d.fileOrIdentifier, runtime, file);
+            const auto installedNow = std::any_of (fresh.begin(), fresh.end(), [&] (const juce::File& f) { return f == file || file.isAChildOf (f) || f.isAChildOf (file); });
+            if (installedNow || ! knownBefore_.contains (d.fileOrIdentifier))
+                ready.addIfNotAlreadyThere (d);
+        }
+        if (! ready.isEmpty())
+            onPluginsReady (ready);
+    }
+
     juce::String scanSummary (const bridge::ScanResult& result) const
     {
         auto text = juce::String (result.found.size()) + juce::String::fromUTF8 ("개 찾음");
@@ -827,8 +912,9 @@ private:
     juce::String lastScanMessage_, installMessage_;
     bool installing_ = false;
 
-    int previewGeneration_ = 0, previewsPlayed_ = 0;
-    bool lastWide_ = false;
+    juce::Array<juce::File> fresh_;      // 방금 설치한 플러그인 자리
+    juce::StringArray knownBefore_;      // 검사하기 전에 알던 플러그인
+    bool rescanAgain_ = false;
     int getNumRows() override { return (int) rows_.size(); }
 
     void paintListBoxItem (int index, juce::Graphics& g, int width, int height, bool) override
@@ -855,7 +941,7 @@ private:
             return;
         }
 
-        // Logic 목록: 평평한 줄 + 아래 구분선, 고른 줄은 밝게
+        // 평평한 줄 + 아래 구분선, 고른 줄은 밝게
         auto area = juce::Rectangle<int> (width, height);
         if (index == hoverRow_ || r.ticked)
         {
@@ -926,13 +1012,12 @@ private:
             toggleFavorite (r.key);
             return;
         }
-        if (onPlus)
-            r.addTrack();
-        else if (r.apply != nullptr)
+        const auto preview = r.preview;
+        const auto run = onPlus ? r.addTrack : r.apply; // 하는 일이 목록을 다시 만들어도 괜찮게 베껴 두고 부른다
+        if (run != nullptr)
         {
-            const auto preview = r.preview;
-            r.apply();
-            if (preview)
+            run();
+            if (preview && ! onPlus)
                 previewSound();
         }
 
@@ -941,6 +1026,7 @@ private:
     }
 
     Session& session_;
+    SoundPreview preview_ { session_ }; // session_ 다음에 (먼저 만들면 아직 이어지지 않은 참조를 들고 있게 된다)
     juce::TextButton instruments_ { juce::String::fromUTF8 ("악기") }, effects_ { juce::String::fromUTF8 ("이펙트") },
                      presetsTab_ { juce::String::fromUTF8 ("프리셋") }, samplesTab_ { juce::String::fromUTF8 ("샘플") };
     juce::TextEditor search_;
@@ -1138,13 +1224,6 @@ private:
         updateChips();
         const auto samples = samplesTab_.getToggleState();
         const auto useSplice = samples && spliceSource_.getToggleState();
-        if (const auto wide = samples && useSplice; wide != lastWide_)
-        {
-            lastWide_ = wide;
-            if (onWideChanged)
-                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<BrowserPanel> (this)]
-                                                 { if (safe != nullptr && safe->onWideChanged) safe->onWideChanged(); });
-        }
         const auto spliceHere = splice_.getParentComponent() == this;
         mySamples_.setVisible (samples);
         spliceSource_.setVisible (samples);
@@ -1166,7 +1245,7 @@ private:
     }
     juce::ListBox list_;
     std::vector<Row> rows_;
-    // 악기·이펙트 줄을 잡아 트랙에 끌어 놓기 (Logic처럼)
+    // 악기·이펙트 줄을 잡아 트랙에 끌어 놓기
     sampledrag::ListDragStarter rowDrag_ { list_, [this] (int row) -> sampledrag::ListDragStarter::Item
     {
         if (! juce::isPositiveAndBelow (row, (int) rows_.size()) || presetsTab_.getToggleState())

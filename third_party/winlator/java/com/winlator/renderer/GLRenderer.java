@@ -54,7 +54,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private boolean forceWindowsFullscreen;
     private boolean fullscreen = false;
     private boolean toggleFullscreen = false;
-    protected boolean viewportNeedsUpdate = true;
+    protected volatile boolean viewportNeedsUpdate = true; // Pulse: UI 스레드도 바꾼다 (키워 보기)
     private boolean cursorVisible = true;
     private float cursorScale = 1.0f;
     private int cursorBackColor = 0xffffff;
@@ -162,11 +162,75 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         return out;
     }
 
+    // Pulse: 키워 보기. 배율(1 = 칸에 맞춤)과, 보기 칸의 가운데에 오는 자리 (플러그인 창 전체를 1 로). UI 스레드가 바꾼다
+    private volatile float zoom = 1.0f, focusX = 0.5f, focusY = 0.5f;
+    private static final float MAX_ZOOM = 5.0f;
+    // 지금 그리는 자리 [x, y, 너비, 높이] (X 화면 좌표)
+    private volatile float[] region = {0, 0, 1, 1};
+
+    public float getZoom() { return zoom; }
+    public float[] getView() { return new float[]{zoom, focusX, focusY}; }
+
+    public void setView(float newZoom, float x, float y) {
+        zoom = Mathf.clamp(newZoom, 1.0f, MAX_ZOOM);
+        focusX = x;
+        focusY = y;
+        if (surfaceWidth > 0 && surfaceHeight > 0) {
+            updateViewTransformation(); // 다음 손가락 움직임이 바로 이 자리를 기준으로 삼게
+            viewportNeedsUpdate = true;
+        }
+        xServerView.requestRender();
+    }
+
+    /** 배율을 바꾼다. 보기 칸의 (vx, vy) 아래에 있던 것은 그 자리에 남는다. */
+    public void zoomAt(float newZoom, float vx, float vy) {
+        if (surfaceWidth <= 0 || surfaceHeight <= 0) return;
+        final float[] p = contentAt(vx, vy);
+        final float z = Mathf.clamp(newZoom, 1.0f, MAX_ZOOM), scale = fitScale() * z;
+        setView(z, (p[0] + (surfaceWidth * 0.5f - vx) / scale) / getContentWidth(), (p[1] + (surfaceHeight * 0.5f - vy) / scale) / getContentHeight());
+    }
+
+    /** 키운 화면을 손가락을 따라 옮긴다 (보기 칸 화소). */
+    public void panBy(float dx, float dy) {
+        if (surfaceWidth <= 0 || surfaceHeight <= 0) return;
+        final float[] r = region;
+        final float scale = fitScale() * zoom;
+        setView(zoom, (r[0] + r[2] * 0.5f - dx / scale) / getContentWidth(), (r[1] + r[3] * 0.5f - dy / scale) / getContentHeight());
+    }
+
+    private float[] contentAt(float vx, float vy) {
+        final float[] r = region;
+        final ViewTransformation t = viewTransformation;
+        final float fx = t.viewWidth > 0 ? (vx - t.viewOffsetX) / t.viewWidth : 0, fy = t.viewHeight > 0 ? (vy - t.viewOffsetY) / t.viewHeight : 0;
+        return new float[]{r[0] + fx * r[2], r[1] + fy * r[3]};
+    }
+
+    /** 보기 칸의 자리가 X 화면의 어디인가. 키운 채 노브를 끌다 칸 밖으로 나가도 이어지게, 보이는 자리가 아니라 창 전체로 막는다. */
+    public float[] toScreen(float vx, float vy) {
+        final float[] p = contentAt(vx, vy);
+        return new float[]{Mathf.clamp(p[0], 0, getContentWidth() - 1), Mathf.clamp(p[1], 0, getContentHeight() - 1)};
+    }
+
+    private float fitScale() {
+        return Math.min((float)surfaceWidth / getContentWidth(), (float)surfaceHeight / getContentHeight());
+    }
+
+    /** 한 방향에서, 보이는 길이의 가운데가 있을 수 있는 범위로 막는다. */
+    private static float keepInside(float centre, float shown, float whole) {
+        return Math.max(shown * 0.5f, Math.min(whole - shown * 0.5f, centre));
+    }
+
     public int getContentWidth() { return shownWidth > 0 ? shownWidth : xServer.screenInfo.width; }
     public int getContentHeight() { return shownHeight > 0 ? shownHeight : xServer.screenInfo.height; }
 
     private void updateViewTransformation() {
-        viewTransformation.update(surfaceWidth, surfaceHeight, getContentWidth(), getContentHeight());
+        final float scale = fitScale() * zoom, whole = getContentWidth(), tall = getContentHeight();
+        final float w = Math.min(whole, surfaceWidth / scale), h = Math.min(tall, surfaceHeight / scale);
+        final float x = keepInside(focusX * whole, w, whole), y = keepInside(focusY * tall, h, tall);
+        focusX = x / whole;
+        focusY = y / tall;
+        region = new float[]{x - w * 0.5f, y - h * 0.5f, w, h};
+        viewTransformation.update(surfaceWidth, surfaceHeight, w, h);
     }
 
     @Override
@@ -217,9 +281,11 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         }
 
         XForm.makeTransform(tmpXForm2, -pointerX, -pointerY, magnifierZoom, magnifierZoom, 0);
-        if (shownWidth > 0 && shownHeight > 0) {
-            // 화면 좌표 (0..cw, 0..ch) 가 보기 칸 전체가 되게 늘린다
-            XForm.makeTransform(tmpXForm2, 0, 0, (float)xServer.screenInfo.width / shownWidth, (float)xServer.screenInfo.height / shownHeight, 0);
+        if ((shownWidth > 0 && shownHeight > 0) || zoom > 1.0f) {
+            // 지금 보이는 자리 (키웠으면 그 일부) 가 보기 칸 전체가 되게 늘린다
+            final float[] r = region;
+            final float sx = xServer.screenInfo.width / r[2], sy = xServer.screenInfo.height / r[3];
+            XForm.makeTransform(tmpXForm2, -r[0] * sx, -r[1] * sy, sx, sy, 0);
         }
 
         renderWindows();
@@ -382,7 +448,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             if (w.transparent) sb.append(" transparent");
             sb.append(']');
         }
-        return sb.append(", showing ").append(getContentWidth()).append('x').append(getContentHeight()).append(", surface ").append(surfaceWidth).append('x').append(surfaceHeight).append(", context ").append(GLContextEpoch.current()).toString();
+        return sb.append(", showing ").append(getContentWidth()).append('x').append(getContentHeight()).append(" x").append(zoom).append(", surface ").append(surfaceWidth).append('x').append(surfaceHeight).append(", context ").append(GLContextEpoch.current()).toString();
     }
 
     private void updateScene() {

@@ -111,4 +111,8 @@ struct OpenGlWrapper {
   OpenGLContext& context;
   Shaders* shaders;
   float display_scale;
+  // PocketDAW: 키워 보기. 배치한 화소에 곱하고 빼면 그리는 면의 화소 (위에서 아래로)
+  float view_scale = 1.0f;
+  float view_x = 0.0f;
+  float view_y = 0.0f;
 };

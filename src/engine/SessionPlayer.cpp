@@ -468,6 +468,9 @@ te::MidiClip* Session::createSessionPlayer (te::AudioTrack& track, const PlayerS
         clip->setName (juce::String (kindNames[(int) settings.kind]) + " · " + playerStyles (settings.kind)[settings.style]);
         writePlayer (*clip, settings, &undoManager());
         regeneratePlayer (*clip);
+        // 막 만든 드럼 트랙이면 스타일에 어울리는 킷으로 (사용자가 고른 킷은 건드리지 않는다)
+        if (settings.kind == PlayerKind::drums && track.getClips().size() == 1 && drumKit (track) == "studio")
+            setDrumKit (track, drumKitForStyle (settings.style));
     });
     if (clip != nullptr)
         select (&track, clip);
@@ -476,10 +479,16 @@ te::MidiClip* Session::createSessionPlayer (te::AudioTrack& track, const PlayerS
 
 void Session::setPlayerSettings (te::MidiClip& clip, const PlayerSettings& settings)
 {
-    if (auto now = playerSettings (clip); now && *now == settings)
+    const auto now = playerSettings (clip);
+    if (now && *now == settings)
         return;
     batch ("Pulse Band", [&]
     {
+        // 스타일을 바꾸면 킷도 따라간다: 지금 킷이 앞 스타일에 맞춰 고른 그대로일 때만
+        if (auto* track = dynamic_cast<te::AudioTrack*> (clip.getTrack());
+            track != nullptr && now && settings.kind == PlayerKind::drums && now->style != settings.style
+            && drumKit (*track) == drumKitForStyle (now->style))
+            setDrumKit (*track, drumKitForStyle (settings.style));
         writePlayer (clip, settings, &undoManager());
         clip.setName (juce::String (settings.kind == PlayerKind::drums ? "Band Drums" : settings.kind == PlayerKind::bass ? "Band Bass" : "Band Keys")
                       + " · " + playerStyles (settings.kind)[juce::jlimit (0, playerStyles (settings.kind).size() - 1, settings.style)]);

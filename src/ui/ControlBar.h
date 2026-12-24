@@ -3,23 +3,27 @@
 #include "LoadMeter.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "../engine/LinkSync.h"
 #include "../engine/Session.h"
 #include "../input/Actions.h"
 #include "Icons.h"
+#include "TempoPad.h"
 #include "Haptics.h"
 
 namespace pd
 {
 
 /** 박자표 고르기 메뉴 (LCD·설정에서). */
-inline void showTimeSignatureMenu (Session& session, juce::Component& target, std::function<void()> after = {}, std::function<void()> openTempoTrack = {})
+inline void showTimeSignatureMenu (Session& session, juce::Component& target, std::function<void()> after = {}, std::function<void()> openTempoTrack = {},
+                                   std::function<void()> openSync = {})
 {
     juce::PopupMenu m;
     if (openTempoTrack)
-    {
         m.addItem (juce::String::fromUTF8 ("템포 · 박자 변화 · 조 (") + session.keyName() + ")…", openTempoTrack);
+    if (openSync)
+        m.addItem (juce::String::fromUTF8 ("다른 기기와 맞추기 (Link)…"), true, session.link().isEnabled(), openSync);
+    if (openTempoTrack || openSync)
         m.addSeparator();
-    }
     // 곡 중간에 박자가 바뀌는 곡이면 재생 위치에 걸린 박자표를 바꾼다
     m.addSectionHeader (session.timeSignatures().size() > 1 ? juce::String::fromUTF8 ("박자표 (재생 위치의 구간)") : juce::String::fromUTF8 ("박자표"));
     const std::pair<int, int> sigs[] = { { 2, 4 }, { 3, 4 }, { 4, 4 }, { 5, 4 }, { 6, 4 }, { 7, 4 }, { 3, 8 }, { 5, 8 }, { 6, 8 }, { 7, 8 }, { 9, 8 }, { 12, 8 } };
@@ -36,33 +40,27 @@ inline void showTimeSignatureMenu (Session& session, juce::Component& target, st
     ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&target));
 }
 
-/** 가운데 LCD: 마디.박.16분 위치와 템포. 템포는 좌우로 끌거나 두 번 눌러 입력한다. */
+/** 가운데 LCD: 마디.박.16분 위치와 템포. 템포는 좌우로 끌거나, 톡 해서 빠르기 창(적기 · 탭해서 재기)을 연다. */
 class Lcd : public juce::Component
 {
 public:
     explicit Lcd (Session& s) : session_ (s)
     {
         addAndMakeVisible (bpm_);
-        bpm_.setSliderStyle (juce::Slider::LinearBar);
-        bpm_.setRange (40.0, 300.0, 1.0);
-        bpm_.setTextValueSuffix (" BPM");
-        bpm_.setTitle (juce::String::fromUTF8 ("템포"));
-        bpm_.setWantsKeyboardFocus (false);
         bpm_.setColour (juce::Slider::textBoxTextColourId, theme::lcdText);
         bpm_.setColour (juce::Slider::backgroundColourId, theme::lcdField);
         bpm_.setColour (juce::Slider::trackColourId, theme::lcdField);
-        bpm_.setVelocityBasedMode (false);
-        bpm_.setMouseDragSensitivity (400);
         bpm_.onDragStart = [this] { session_.undoManager().beginNewTransaction ("Tempo"); };
-        bpm_.onValueChange = [this] { session_.setBpm (bpm_.getValue()); };
+        bpm_.onValueChange = [this] { session_.setBpmHere (bpm_.getValue()); };
+        bpm_.onTap = [this] { if (onTempo != nullptr) onTempo(); };
 
-        // 박자표: 눌러서 바꾼다 (Logic LCD의 4/4 자리)
+        // 박자표: 눌러서 바꾼다
         addAndMakeVisible (sig_);
         sig_.setColour (juce::TextButton::buttonColourId, theme::lcdField);
         sig_.setColour (juce::TextButton::textColourOffId, theme::lcdText);
         sig_.setWantsKeyboardFocus (false);
         sig_.setTooltip (juce::String::fromUTF8 ("박자표"));
-        sig_.onClick = [this] { showTimeSignatureMenu (session_, sig_, [this] { refresh(); }, onTempoTrack); };
+        sig_.onClick = [this] { showTimeSignatureMenu (session_, sig_, [this] { refresh(); }, onTempoTrack, onSync); };
     }
 
     void refresh()
@@ -75,10 +73,21 @@ public:
         if (sig_.getButtonText() != sigText)
             sig_.setButtonText (sigText);
 
-        // 카운트인 중에는 남은 박을 센다 (-4, -3 ...)
-        auto text = session_.isCountingIn()
-                        ? juce::String ("- ") + juce::String ((int) std::ceil (session_.recordingStartBeat() - session_.positionBeats() - 1.0e-6)) + " -"
+        // 카운트인 중에는 남은 박을 센다 (-4, -3 ...). 다른 기기와 함께 시작하려고 다음 마디를 기다릴 때도
+        auto& link = session_.link();
+        const auto counting = link.isWaiting() ? link.beatsUntilStart()
+                            : session_.isCountingIn() ? session_.recordingStartBeat() - session_.positionBeats() : 0.0;
+        auto text = link.isWaiting() || session_.isCountingIn()
+                        ? juce::String ("- ") + juce::String (juce::jmax (1, (int) std::ceil (counting - 1.0e-6))) + " -"
                         : session_.positionText (session_.positionBeats());
+
+        // Link 를 켜 두면 아래 작은 글자가 연결 상태가 된다
+        const auto peers = link.isEnabled() ? link.numPeers() : -1;
+        if (peers != linkPeers_)
+        {
+            linkPeers_ = peers;
+            repaint();
+        }
 
         if (text != position_)
         {
@@ -89,7 +98,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // Logic LCD: 검은 판 위에 흰 숫자, 작은 단위 글자
+        // LCD: 검은 판 위에 흰 숫자, 작은 단위 글자
         theme::drawCard (g, getLocalBounds().toFloat(), theme::lcd, theme::corner::card, theme::lcdEdge);
 
         auto text = getLocalBounds().withTrimmedRight (bpm_.getWidth() + (sig_.isVisible() ? sig_.getWidth() + 4 : 0) + 8);
@@ -98,9 +107,12 @@ public:
         g.setColour (theme::lcdText);
         g.setFont (theme::display (juce::jmin (22.0f, h * 0.48f)));
         g.drawText (position_, text.withTrimmedTop ((int) (h * 0.08f)), juce::Justification::centredBottom);
-        g.setColour (theme::textDim);
+        g.setColour (linkPeers_ > 0 ? theme::primary : theme::textDim);
         g.setFont (theme::small (juce::jmin (10.0f, h * 0.22f)));
-        g.drawText (caption_.isNotEmpty() ? caption_ : juce::String ("BAR    BEAT    DIV"), label.reduced (4, 0), juce::Justification::centredTop, true);
+        const auto small = linkPeers_ > 0 ? "LINK " + juce::String (linkPeers_)
+                         : linkPeers_ == 0 ? juce::String ("LINK ...")
+                         : caption_.isNotEmpty() ? caption_ : juce::String ("BAR    BEAT    DIV");
+        g.drawText (small, label.reduced (4, 0), juce::Justification::centredTop, true);
     }
 
     /** LCD 아래 작은 글자 (위 막대에 자리가 없으면 프로젝트 이름). 빈 문자열이면 BAR BEAT DIV. */
@@ -121,20 +133,25 @@ public:
         }
     }
 
+    /** 빠르기를 톡 하면 (빠르기 창) */
+    std::function<void()> onTempo;
     /** 박자표 메뉴의 "템포 변화 · 조"를 누르면. */
     std::function<void()> onTempoTrack;
-    juce::Slider& bpmSlider() { return bpm_; }
+    /** 박자표 메뉴의 "다른 기기와 맞추기"를 누르면. */
+    std::function<void()> onSync;
+    TempoField& bpmSlider() { return bpm_; }
     juce::TextButton& signatureButton() { return sig_; }
     const juce::String& positionShown() const { return position_; }
 
 private:
     Session& session_;
-    juce::Slider bpm_;
+    TempoField bpm_;
     juce::TextButton sig_ { "4/4" };
     juce::String position_, caption_;
+    int linkPeers_ = -1; // -1 = Link 꺼짐
 };
 
-/** 상단 컨트롤 막대 (Logic의 Control Bar): 프로젝트 · 되돌리기 | 처음으로 · 정지 · 재생 · LCD · 루프 · 메트로놈 | 설정
+/** 상단 컨트롤 막대: 프로젝트 · 되돌리기 | 처음으로 · 정지 · 재생 · LCD · 루프 · 메트로놈 | 설정
     보기 전환(에디터·믹서 등)은 화면 아래 보기 막대(ViewBar)에 있다. */
 class ControlBar : public juce::Component, private juce::Timer
 {
@@ -185,6 +202,8 @@ public:
 
     std::function<void()> onSettings;
     juce::Component& settingsButton() { return settings_; }
+    juce::Component& playButton() { return play_; }
+    juce::Component& recordButton() { return record_; }
     IconButton& cycleButton() { return cycle_; }
 
     /** 사이클 단추를 길게 누르면: 사이클 · 펀치 녹음. */
@@ -225,7 +244,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         PD_PERF ("bar.paint");
-        // Logic 컨트롤 막대: 짙은 회색 + 아래 경계선
+        // 짙은 회색 + 아래 경계선
         g.fillAll (theme::surface);
         g.setColour (theme::separator);
         g.fillRect (0, getHeight() - 1, getWidth(), 1);
@@ -252,6 +271,7 @@ public:
             const auto s = row1.getHeight();
             undo_.setVisible (true);
             redo_.setVisible (true);
+            rewind_.setVisible (true);
             place (menu_, row1, true, s);
             place (undo_, row1, true, s);
             place (redo_, row1, true, s);
@@ -268,22 +288,23 @@ public:
         const auto s = r.getHeight();
         const auto narrow = getWidth() < 700;
 
+        // 작은 폰의 가로 화면: '처음으로' 대신 되돌리기를 둔다 (정지를 누르면 어차피 처음으로 간다)
         place (menu_, r, true, s);
-        undo_.setVisible (! narrow);
+        undo_.setVisible (true);
         redo_.setVisible (! narrow);
+        rewind_.setVisible (! narrow);
+        place (undo_, r, true, s);
         if (! narrow)
-        {
-            place (undo_, r, true, s);
             place (redo_, r, true, s);
-        }
         place (settings_, r, false, s);
         const auto leftEdge = r.getX();
 
         // 가운데 묶음
-        const auto buttonsW = 6 * (s + gap);
+        const auto buttonsW = (narrow ? 5 : 6) * (s + gap);
         const auto lcdWidth = juce::jlimit (150, 300, r.getWidth() - buttonsW - 20);
         auto centre = r.withSizeKeepingCentre (juce::jmin (buttonsW + lcdWidth, r.getWidth()), s);
-        place (rewind_, centre, true, s);
+        if (! narrow)
+            place (rewind_, centre, true, s);
         place (stop_, centre, true, s);
         place (play_, centre, true, s);
         place (record_, centre, true, s);
@@ -293,7 +314,7 @@ public:
         lcd_.setBounds (centre);
 
         // 프로젝트 이름: 왼쪽 단추들과 가운데 묶음 사이 (자리가 모자라면 줄임표, 아주 좁으면 숨김)
-        const auto titleRight = rewind_.getX() - gap * 2;
+        const auto titleRight = (narrow ? stop_ : rewind_).getX() - gap * 2;
         title_.setVisible (titleRight - leftEdge >= 72);
         title_.setBounds (leftEdge, r.getY(), juce::jmax (0, titleRight - leftEdge), s);
         updateCaption();
@@ -324,7 +345,9 @@ public:
             g.drawText (name, t, juce::Justification::topLeft, true);
         }
     };
+    /** 프로젝트 이름 (좁은 화면에서는 숨는다: 그때는 맨 왼쪽 단추가 같은 일을 한다) */
     juce::Button& projectTitle() { return title_; }
+    juce::Button& projectsButton() { return title_.isVisible() ? (juce::Button&) title_ : (juce::Button&) menu_; }
     juce::String projectTitleText() const { return title_.name; }
 
     Lcd& lcd() { return lcd_; }

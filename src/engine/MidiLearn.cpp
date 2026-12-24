@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "Sounds.h"
 #include "MidiLearnParts.h"
 
 namespace pd
@@ -39,7 +40,7 @@ juce::String Session::parameterDisplayName (te::AutomatableParameter& p) const
     if (auto* plugin = p.getPlugin())
         if (auto* track = plugin->getOwnerTrack())
             owner = track->getName();
-    auto name = p.getParameterName();
+    auto name = parameterName (p);
     if (dynamic_cast<te::VolumeAndPanPlugin*> (p.getPlugin()) != nullptr)
         name = p.paramID == "pan" ? juce::String::fromUTF8 ("팬") : p.paramID == "volume" ? juce::String::fromUTF8 ("볼륨") : name;
     else if (auto* plugin = p.getPlugin())

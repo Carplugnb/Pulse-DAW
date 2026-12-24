@@ -281,7 +281,7 @@ void ChannelStrip::paint (juce::Graphics& g)
         return;
     }
 
-    // Logic 채널 스트립: 짙은 회색 띠, 아래에 트랙 색 이름표 (선택되면 밝게)
+    // 채널 스트립: 짙은 회색 띠, 아래에 트랙 색 이름표 (선택되면 밝게)
     auto card = getLocalBounds().toFloat().reduced (4.0f).withTrimmedRight (4.0f).withTrimmedBottom (4.0f);
     theme::drawCard (g, card, selected ? theme::raised : theme::surface, 5.0f);
 

@@ -24,12 +24,12 @@ on:
         type: string
         default: ''
       testtype:
-        description: 'robo = 자동 탐색, gameloop = 앱 안 조작성 시나리오 (src/tests/DeviceScenario)'
+        description: 'robo = 자동 탐색, gameloop = 앱 안 조작성 시나리오 (src/tests/DeviceScenario), return = 브라우저에서 앱으로 돌아오기 (tests/android-return)'
         type: choice
-        options: [robo, gameloop]
+        options: [robo, gameloop, return]
         default: robo
       scenario:
-        description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지'
+        description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지 · 4 한계 재기(트랙 수 · 지연 · 켜지는 시간)'
         type: string
         default: '1'
       apk_run:
@@ -110,6 +110,31 @@ jobs:
           [ -s PocketDAW/Builds/android-assets/stems/spleeter4.bin ] || PocketDAW/tools/fetch_stem_model.sh PocketDAW/Builds/android-assets/stems/spleeter4.bin
           ls -la PocketDAW/Builds/android-assets/stems
 
+      # 녹음한 악기 묶음(.psnd, 약 210 MB): 만드는 법이 바뀐 것만 다시 만든다 (docs/SOUNDS.md). 처음에는 원래 녹음을 받아 다듬느라 30분쯤 걸린다
+      - name: 악기 소리
+        uses: ./PocketDAW/.github/actions/sound-packs
+        with:
+          root: PocketDAW
+
+      - name: 소리를 APK 에셋으로
+        run: |
+          exec > >(tee -a "$LOG") 2>&1
+          # 저장소에 든 소리(resources/sounds)와 악기 묶음. 캐시에 남은 옛것은 지우고 새로 넣는다
+          rm -rf PocketDAW/Builds/android-assets/sounds
+          cp -r PocketDAW/resources/sounds PocketDAW/Builds/android-assets/sounds
+          mkdir -p PocketDAW/Builds/android-assets/sounds/packs
+          cp sound-packs/*.psnd PocketDAW/Builds/android-assets/sounds/packs/
+          # 목록에 있는 묶음이 빠지면 그 소리가 안 난다: 여기서 멈춘다
+          python3 - <<'PY'
+          import json, os
+          root = "PocketDAW/Builds/android-assets/sounds/"
+          need = {p["pack"] for p in json.load(open(root + "patches.json"))["patches"] if p.get("pack")}
+          have = {f[:-5] for f in os.listdir(root + "packs")}
+          assert need <= have, f"빠진 악기 묶음: {need - have}"
+          print(f"악기 묶음 {len(have)}개")
+          PY
+          du -sh PocketDAW/Builds/android-assets/sounds
+
       - name: Builds/Android
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -128,6 +153,16 @@ jobs:
           fi
           PocketDAW/tools/prepare_android.sh "$PWD/build-projucer/extras/Projucer/Projucer_artefacts/Release/Projucer"
 
+      # 메이븐 저장소가 잠깐 막히면(429) 빌드가 통째로 실패했다: 받은 부품을 남겨 두고, 받는 단계만 몇 번 다시 해 본다
+      - name: Gradle 부품 캐시
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('PocketDAW/tools/gen_jucer.py') }}
+          restore-keys: gradle-
+
       - name: APK (Release, arm64-v8a)
         run: |
           exec > >(tee -a "$LOG") 2>&1
@@ -137,7 +172,35 @@ jobs:
           ls "$ANDROID_HOME/platforms" || true
           sed -i "s/^def ndkVersionString = .*/def ndkVersionString = \"$NDK_REV\"/" app/build.gradle
           grep -n ndkVersionString app/build.gradle | head -2
+          for i in 1 2 3 4; do
+            ./gradlew --no-daemon :app:dependencies > gradle-deps.log 2>&1 && break
+            grep -m3 -E "Could not GET|status code" gradle-deps.log || tail -3 gradle-deps.log
+            echo "부품을 받지 못했어요 ($i). 조금 뒤에 다시 해요"
+            sleep $((i * 45))
+          done
           ./gradlew --no-daemon assembleRelease_Release
+
+      # 기기 시험이 남긴 멈춤 기록(stalls-*.txt)에 함수 이름을 붙일 때 쓴다 (tools/stall_report.py)
+      - name: 기호 목록
+        run: |
+          exec > >(tee -a "$LOG") 2>&1
+          so="$(find PocketDAW/Builds/Android/app/build/intermediates -path '*merged_native_libs*' -name libjuce_jni.so | head -1)"
+          ls -la "$so"
+          bin="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$bin/llvm-nm" -C --defined-only "$so" | grep -E '^[0-9a-f]+ [tTwWuV] ' | cut -c1-240 | sort | gzip -9 > symbols.txt.gz
+          ls -la symbols.txt.gz
+          # 이 둘이 없으면 앱이 켜지지 않는다 (tools/prepare_android.sh 의 exports.map)
+          for name in JNI_OnLoad juce_CreateApplication; do
+            "$bin/llvm-nm" -D --defined-only "$so" | grep -qw "$name" || { echo "ERROR: $name 이 밖에 보이지 않는다"; exit 1; }
+          done
+          # 밖에 보이는 기호와 켤 때 이름으로 찾아야 하는 곳의 수: 다시 늘어나면 켜는 시간이 는다
+          echo "밖에 보이는 기호 $("$bin/llvm-nm" -D --defined-only "$so" | wc -l), 이름으로 잇는 곳 $("$bin/llvm-readelf" -r "$so" | grep -cE 'R_AARCH64_(ABS64|GLOB_DAT|JUMP_SLOT)' || true)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PocketDAW-symbols
+          path: symbols.txt.gz
+          retention-days: 7
 
       - name: 컴파일 오류 전부 모으기
         if: failure()
@@ -235,6 +298,15 @@ jobs:
           d=/sdcard/Android/data/com.pocketdaw.app/files
           echo "files=$d/pd-wine-runtime.zip=wine-files/pd-wine-runtime.zip,$d/pd-testsynth.zip=wine-files/pd-testsynth.zip,$d/extra-plugin.zip=wine-files/extra-plugin.zip,$d/extra-plugin.txt=wine-files/extra-plugin.txt" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.ok == '1' && inputs.testtype == 'return'
+        with:
+          path: PocketDAW
+
+      - name: 돌아오기 시험 앱 (브라우저 → 앱)
+        if: steps.key.outputs.ok == '1' && inputs.testtype == 'return'
+        run: PocketDAW/tools/build_return_test.sh return-test.apk
+
       - uses: google-github-actions/auth@v2
         if: steps.key.outputs.ok == '1'
         with:
@@ -280,6 +352,10 @@ jobs:
             gcloud firebase test android run --type game-loop --app "$apk" "${args[@]}" --scenario-numbers "$scenario" \
               --timeout "$timeout" --results-dir "$dir" --performance-metrics --record-video "${extra[@]}" \
               --directories-to-pull /sdcard/Android/data/com.pocketdaw.app/files/scenario 2>&1 | tee ftl.log
+          elif [ "${{ inputs.testtype }}" = "return" ]; then
+            gcloud firebase test android run --type instrumentation --app "$apk" --test return-test.apk "${args[@]}" \
+              --timeout 5m --results-dir "$dir" --record-video \
+              --directories-to-pull /sdcard/Android/data/com.pocketdaw.returntest/files/return 2>&1 | tee ftl.log
           else
             gcloud firebase test android run --type robo --app "$apk" "${args[@]}" \
               --timeout 5m --results-dir "$dir" --performance-metrics --record-video 2>&1 | tee ftl.log
@@ -305,7 +381,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           find ftl-results -name 'logcat*' | while read -r f; do
             echo "== $f =="
-            grep -E "PulseScenario|PulsePerf|FATAL EXCEPTION|Fatal signal|Abort message|ANR in com.pocketdaw|JUCE Assertion|ERROR: Audio" "$f" | cut -c1-600 | head -400 || true
+            grep -E "PulseScenario|PulseReturn|PulsePerf|FATAL EXCEPTION|Fatal signal|Abort message|ANR in com.pocketdaw|JUCE Assertion|ERROR: Audio" "$f" | cut -c1-600 | head -400 || true
           done
           find ftl-results -name '*.json' -path '*perf*' -o -name '*metrics*' | head -20
 
@@ -329,6 +405,18 @@ jobs:
             done
             echo "::error title=Test Lab::앱은 죽지 않았지만 시나리오 검사가 실패했어요: $(for f in $bad; do basename "$(dirname "$f")"; done | tr '\n' ' ')"
             exit 1
+          fi
+          # 앱이 켜지다 말면 검사도 실패도 남지 않는데 Test Lab 은 시간이 다 돼도 Passed 라고 한다: 시나리오마다 끝맺은 말이 있어야 한다
+          if [ "${{ inputs.testtype }}" = "gameloop" ]; then
+            want=$(echo "${{ inputs.scenario || '1' }}" | tr ',' '\n' | grep -c .)
+            find ftl-results -name logcat | while read -r f; do
+              got=$(grep -acE "PulseScenario: SCENARIO (PASSED|FAILED)" "$f" || true)
+              [ "$got" -ge "$want" ] || echo "$(basename "$(dirname "$f")") $got/$want"
+            done > unfinished.txt
+            if [ -s unfinished.txt ]; then
+              echo "::error title=Test Lab::끝까지 돌지 않은 시나리오가 있어요: $(tr '\n' ' ' < unfinished.txt)"
+              exit 1
+            fi
           fi
           case "$rc" in
             0)  echo "실기기 테스트 통과" ;;
