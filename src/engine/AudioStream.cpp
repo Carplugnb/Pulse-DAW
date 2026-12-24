@@ -119,9 +119,10 @@ void BufferRule::open (int burst, int capacity, double rate, tuning::DeviceClass
     quickMax_ = within (frames (40.0));
     relaxed_ = within (frames (klass == C::recommended ? 20.0 : klass == C::capable ? 24.0 : 32.0));
 
+    small_ = frames (10.0);
     memory_ = remembered;
-    if (memory_.quick <= 0)
-        memory_.quick = frames (klass == C::recommended ? 6.0 : klass == C::capable ? 10.0 : 16.0);
+    const auto first = frames (klass == C::recommended ? 6.0 : klass == C::capable ? 10.0 : 16.0);
+    memory_.quick = memory_.quick <= 0 ? first : juce::jmin (memory_.quick, 2 * first);
     memory_.quick = juce::jlimit (quickMin_, juce::jmax (quickMin_, quickMax_), (memory_.quick + burst_ - 1) / burst_ * burst_);
 
     lastGrown_ = -1;
@@ -140,20 +141,19 @@ int BufferRule::step (const Now& n)
 
     if (lastGrown_ >= 0 && n.grown > lastGrown_)
     {
-        // 콜백이 끊김을 보고 늘려 두었다
-        if (wasQuick_)
+        // 콜백이 끊김을 보고 늘려 두었다. 한 걸음 사이에 네 번 넘게 늘었으면 기기가 잠깐 멈춘 것이다 (버퍼를 키워도 소용없다)
+        const auto stuck = n.grown - lastGrown_ > 3;
+        if (wasQuick_ && ! stuck && sinceGrowth_ < 60.0 && n.buffer > memory_.quick)
         {
-            const auto again = sinceGrowth_ < 60.0;
-            if (again && n.buffer > memory_.quick)
-            {
-                memory_.tooSmall = memory_.quick;
-                memory_.tooSmallUntil = n.wallMs + (juce::int64) 7 * 24 * 3600 * 1000;
-                memory_.quick = juce::jmin (n.buffer, quickMax_);
-            }
+            memory_.tooSmall = memory_.quick;
+            memory_.tooSmallUntil = n.wallMs + (juce::int64) 24 * 3600 * 1000;
+            memory_.quick = juce::jmin (juce::jmax (memory_.quick + burst_, (memory_.quick * 5 / 4 + burst_ - 1) / burst_ * burst_), quickMax_);
         }
         boosted_ = juce::jmax (boosted_ * (boostLeft_ > 0.0 ? 1 : 0), juce::jmin (n.buffer, ceiling_));
-        boostLeft_ = 20.0;
-        sinceGrowth_ = clean_ = 0.0;
+        boostLeft_ = stuck ? juce::jmax (boostLeft_, 3.0) : 20.0;
+        if (! stuck)
+            sinceGrowth_ = 0.0;
+        clean_ = 0.0;
     }
     lastGrown_ = n.grown;
 
@@ -161,8 +161,11 @@ int BufferRule::step (const Now& n)
     if (n.live && wasQuick_ && boostLeft_ <= 0.0)
     {
         clean_ += n.seconds;
-        const auto smaller = memory_.quick - burst_;
-        if (clean_ >= 180.0 && smaller >= quickMin_ && (smaller > memory_.tooSmall || n.wallMs >= memory_.tooSmallUntil))
+        const auto roomy = memory_.quick > small_;
+        auto smaller = roomy ? juce::jmax (small_, juce::jmin (memory_.quick - burst_, (memory_.quick * 4 / 5 + burst_ - 1) / burst_ * burst_)) : memory_.quick - burst_;
+        if (n.wallMs < memory_.tooSmallUntil)
+            smaller = juce::jmax (smaller, memory_.tooSmall + burst_);
+        if (clean_ >= (roomy ? 30.0 : 120.0) && smaller >= quickMin_ && smaller < memory_.quick)
         {
             memory_.quick = smaller;
             clean_ = 0.0;

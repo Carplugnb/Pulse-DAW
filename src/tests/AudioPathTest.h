@@ -6,13 +6,133 @@
 #include "../engine/AudioStream.h"
 #include "../engine/Sounds.h"
 #include "../ui/FileTransfer.h"
+#include <tracktion_graph/tracktion_graph.h>
+#include <thread>
 
 namespace pd::test
 {
 
 /** 소리가 나가는 길: 버퍼 규칙 · 오디오 스레드 갈고리와 부하. PD_SELFTEST_ONLY=stream */
+/** 소리를 나눠 만드는 스레드들 (tools/patch_tracktion.sh 13번): 부른 쪽은 일꾼을 기다리는 동안 자고, 가벼우면 일꾼을 깨우지 않는다 */
+namespace threadtest
+{
+namespace tg = tracktion::graph;
+
+struct Work final : public tg::Node
+{
+    explicit Work (std::function<void()> f) : work (std::move (f)) {}
+    tg::NodeProperties getNodeProperties() override
+    {
+        tg::NodeProperties p;
+        p.hasAudio = true;
+        p.numberOfChannels = 1;
+        p.nodeID = (size_t) this;
+        return p;
+    }
+    std::vector<tg::Node*> getDirectInputNodes() override { return {}; }
+    bool isReadyToProcess() override { return true; }
+    void process (ProcessContext& pc) override
+    {
+        work();
+        choc::buffer::setAllSamples (pc.buffers.audio, [] { return 1.0f; });
+    }
+    std::function<void()> work;
+};
+
+inline double cpuMs() // 이 스레드가 쓴 CPU 시간
+{
+   #if JUCE_LINUX || JUCE_ANDROID
+    timespec t {};
+    clock_gettime (CLOCK_THREAD_CPUTIME_ID, &t);
+    return (double) t.tv_sec * 1000.0 + (double) t.tv_nsec / 1.0e6;
+   #else
+    return 0.0;
+   #endif
+}
+
+struct Rig
+{
+    Rig (int nodes, int workers, bool live, std::function<void()> work) : player (tg::getPoolCreatorFunction (tg::ThreadPoolStrategy::lightweightSemHybrid))
+    {
+        player.pulseSetLive (live);
+        player.setNumThreads ((size_t) workers);
+        std::vector<std::unique_ptr<tg::Node>> all;
+        for (int i = 0; i < nodes; ++i)
+            all.push_back (std::make_unique<Work> (work));
+        player.setNode (std::make_unique<tg::SummingNode> (std::move (all)), 48000.0, 96);
+    }
+    /** 블록 하나. 돌려주는 값: 모두 더해졌는지 */
+    float block()
+    {
+        out.clear();
+        tg::Node::ProcessContext pc { 96u, juce::Range<int64_t>::withStartAndLength (at, 96), { out, midi } };
+        player.process (pc);
+        at += 96;
+        return out.getSample (0, 50);
+    }
+    tg::LockFreeMultiThreadedNodePlayer player;
+    choc::buffer::ChannelArrayBuffer<float> out { 1, 96 };
+    tracktion::engine::MidiMessageArray midi;
+    int64_t at = 0;
+};
+} // namespace threadtest
+
+inline void selfTestAudioThreads (Checker& check)
+{
+    using namespace threadtest;
+    const auto me = std::this_thread::get_id();
+    std::atomic<int> byWorkers { 0 };
+    {
+        // 일꾼이 30 ms 걸리는 노드를 잡고 있다: 부른 쪽은 그동안 CPU 를 쓰지 않는다 (실시간 스레드가 돌며 기다리면 일꾼이 굶는다)
+        Rig rig (2, 1, false, [&]
+        {
+            if (std::this_thread::get_id() == me)
+            {
+                for (const auto until = juce::Time::getMillisecondCounterHiRes() + 200.0; byWorkers == 0 && juce::Time::getMillisecondCounterHiRes() < until;)
+                    std::this_thread::yield(); // 다른 하나는 일꾼이 맡게
+                return;
+            }
+            ++byWorkers;
+            juce::Thread::sleep (30);
+        });
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const auto cpu0 = cpuMs();
+        const auto sum = rig.block();
+        const auto spent = cpuMs() - cpu0;
+        const auto took = juce::Time::getMillisecondCounterHiRes() - t0;
+        check (byWorkers == 1 && std::abs (sum - 2.0f) < 0.001f && took >= 29.0 && took < 200.0, "a block waits for the part a worker has (" + juce::String (took, 1) + " ms, sum " + juce::String (sum, 1) + ")");
+       #if JUCE_LINUX || JUCE_ANDROID
+        check (spent < 12.0, "and sleeps while it waits instead of spinning (" + juce::String (spent, 1) + " ms of CPU)");
+       #endif
+    }
+    const auto share = [&] (double usEach, bool live)
+    {
+        Rig rig (8, 1, live, [&, usEach]
+        {
+            if (std::this_thread::get_id() != me)
+                ++byWorkers;
+            for (const auto until = juce::Time::getMillisecondCounterHiRes() + usEach / 1000.0; juce::Time::getMillisecondCounterHiRes() < until;) {}
+        });
+        auto right = true;
+        for (int i = 0; i < 260; ++i)
+        {
+            if (i == 60)
+                byWorkers = 0; // 앞의 것은 양을 재는 동안
+            right = std::abs (rig.block() - 8.0f) < 0.001f && right;
+            juce::Thread::sleep (1);
+        }
+        return right ? (double) byWorkers.load() / (200.0 * 8.0) : -1.0;
+    };
+    // 블록은 2 ms: 여덟에 5 µs 씩이면 2%, 200 µs 씩이면 80%
+    const auto light = share (5.0, true), heavy = share (200.0, true), offline = share (5.0, false);
+    check (light >= 0.0 && light < 0.15, "a light song is made on the audio thread alone, without waking the workers (" + juce::String (light * 100.0, 1) + "% on them)");
+    check (heavy > 0.15, "a heavy one is shared out (" + juce::String (heavy * 100.0, 0) + "%)");
+    check (offline > light, "a render uses the workers from the start (" + juce::String (offline * 100.0, 0) + "%)");
+}
+
 inline void selfTestStream (Checker& check)
 {
+    selfTestAudioThreads (check);
     using Rule = audiostream::BufferRule;
     using C = tuning::DeviceClass;
     {
@@ -46,20 +166,44 @@ inline void selfTestStream (Checker& check)
         n.grown = 2;
         n.buffer = 480;
         r.step (n);
-        check (r.quick() == 480 && r.memory().tooSmall == 288, "a second one within a minute is remembered (" + r.memory().toString() + ")");
+        check (r.quick() == 384 && r.memory().tooSmall == 288, "a second one within a minute is remembered, one step up (" + r.memory().toString() + ")");
 
-        // 3분 동안 치면서 멀쩡하면 한 묶음 낮춘다. 끊겼던 크기까지는 내려가지 않는다
+        // 치면서 멀쩡하면 낮춘다. 끊겼던 크기까지는 하루 동안 내려가지 않는다
         n.seconds = 1.0;
-        for (int i = 0; i < 21 + 181; ++i)
-            r.step (n);
-        check (r.quick() == 384, "three clean minutes of playing try one step smaller (" + juce::String (r.quick()) + ")");
         for (int i = 0; i < 400; ++i)
             r.step (n);
-        check (r.quick() == 384, "but not down to the size that dropped out");
-        n.wallMs += (juce::int64) 8 * 24 * 3600 * 1000;
-        for (int i = 0; i < 100; ++i)
+        check (r.quick() == 384, "it does not go back to the size that dropped out");
+        n.wallMs += (juce::int64) 25 * 3600 * 1000;
+        for (int i = 0; i < 125; ++i)
             r.step (n);
-        check (r.quick() == 288, "a week later it may try again (" + juce::String (r.quick()) + ")");
+        check (r.quick() == 288, "a day later it may try again (" + juce::String (r.quick()) + ")");
+
+        // 기기가 한 번 크게 멈췄다: 콜백이 끝까지 늘려도 그것을 이 장치의 크기로 기억하지 않는다
+        n.seconds = 0.1;
+        for (int i = 0; i < 3; ++i)
+        {
+            n.grown += 40;
+            n.buffer = 1920;
+            r.step (n);
+        }
+        check (r.quick() == 288, "a jam that grows it forty times is not the buffer's fault (" + juce::String (r.quick()) + ")");
+        n.seconds = 3.5;
+        check (r.step (n) == 288, "and the small buffer is back in a few seconds");
+
+        // 예전에 크게 기억해 둔 것: 처음 크기의 두 배에서 시작해 30초마다 줄어든다
+        Rule big;
+        big.open (96, 3072, 48000.0, C::recommended, { 1920, 0, 0 });
+        Rule::Now b;
+        b.seconds = 1.0;
+        b.live = true;
+        const auto start = big.quick();
+        for (int i = 0; i < 31; ++i)
+            big.step (b);
+        check (start == 576 && big.quick() == 480, "a big remembered size starts at twice the first one and shrinks as you play (" + juce::String (start) + " -> " + juce::String (big.quick()) + ")");
+        n = {};
+        n.seconds = 1.0;
+        n.live = true;
+        n.wallMs = b.wallMs = 0;
 
         const auto saved = Rule::Memory::fromString (r.memory().toString());
         Rule again;

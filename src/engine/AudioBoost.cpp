@@ -72,9 +72,10 @@ struct Hints
 
     bool available() const { return getManager != nullptr && create != nullptr && report != nullptr && close != nullptr; }
 
-    /** 블록 하나를 이만큼 걸려 만들면 알맞다고 알린다: 블록 길이의 절반. 넘으면 클럭이 오르고, 남으면 내려간다. */
+    /** 블록 하나를 이만큼 걸려 만들면 알맞다고 알린다: 블록 길이의 0.35. 넘으면 클럭이 오르고, 남으면 내려간다.
+        일꾼을 하나 더 깨우는 자리(tools/patch_tracktion.sh 13번의 pulseShareOfOneThread)와 같은 값이다. */
     static constexpr int64_t nominalBlockNs = 4'000'000;
-    static constexpr double wantedShare = 0.5;
+    static constexpr double wantedShare = 0.35;
 
     GetManager getManager = nullptr;
     Create create = nullptr;
@@ -236,7 +237,7 @@ juce::String describe()
             nice = getpriority (PRIO_PROCESS, (id_t) tid);
         }
     const auto audio = audioId.load();
-    const auto policy = audio > 0 ? sched_getscheduler (audio) : -1;
+    const auto policy = audio > 0 ? sched_getscheduler (audio) & ~SCHED_RESET_ON_FORK : -1; // 안드로이드는 실시간 스레드에 이 표시를 함께 단다
     t << now << " workers at nice " << nice << (numBigCores > 0 ? " on " + juce::String (numBigCores) + " big cores" : juce::String (" on any core"))
       << ", audio thread " << (policy == SCHED_FIFO ? "real-time" : policy == SCHED_RR ? "round-robin" : "normal")
       << (hints().session != nullptr ? ", hint session on " + juce::String (hints().threads) + " threads"
