@@ -103,7 +103,33 @@ inline void selfTestScoreFiles (test::Checker& check)
     text ("song.musicxml", score);
     packed ("song.mxl", { { "META-INF/container.xml", "<?xml version=\"1.0\"?><container><rootfiles><rootfile full-path=\"music/score.xml\"/></rootfiles></container>" }, { "music/score.xml", score } });
 
-    const auto names = std::initializer_list<const char*> { "song.ust", "song.ustx", "song3.vsqx", "song4.vsqx", "song.vpr", "song.svp", "song.musicxml", "song.mxl" };
+    // VoiSona: 나무 안의 나무. 플러그인으로 쓴 것처럼 앞에 머리말도 붙여 본다
+    {
+        const auto note = [] (int at, int length, int octave, int step, const char* word)
+        {
+            return juce::ValueTree ("Note", { { "PitchStep", step }, { "PitchOctave", octave }, { "Lyric", juce::String::fromUTF8 (word) }, { "Phoneme", "" }, { "Clock", at }, { "Duration", length } });
+        };
+        const juce::ValueTree plugin ("StateInformation", { { "VersionOfAppFileSaved", "1.10.1.0" } }, { juce::ValueTree ("SongEditor"),
+            juce::ValueTree ("Song", {}, { juce::ValueTree ("Tempo", {}, { juce::ValueTree ("Sound", { { "Clock", 0 }, { "Tempo", 150.0 } }), juce::ValueTree ("Sound", { { "Clock", 1440 }, { "Tempo", 120.0 } }) }),
+                                           juce::ValueTree ("Beat", {}, { juce::ValueTree ("Time", { { "Clock", 0 }, { "Beats", 4 }, { "BeatType", 4 } }) }),
+                                           juce::ValueTree ("Score", {}, { juce::ValueTree ("Key", { { "Clock", 0 } }), note (0, 960, 4, 0, "さ"), note (1440, 480, 4, 2, "く’"), note (1920, 1920, 4, 4, "ー") }) }) });
+        juce::MemoryOutputStream inner;
+        inner.write ("VST3 plugin state, forty-eight bytes of something", 48);
+        plugin.writeToStream (inner);
+        const juce::ValueTree top ("TSSolution", {}, { juce::ValueTree ("Tracks", {}, { juce::ValueTree ("Track", { { "Type", 0 }, { "Name", "Sakura" }, { "PluginData", juce::var (inner.getData(), inner.getDataSize()) } }),
+                                                                                    juce::ValueTree ("Track", { { "Type", 1 }, { "Name", "Audio" } }) }) });
+        juce::MemoryOutputStream out;
+        top.writeToStream (out);
+        files["song.tssln"] = folder.getChildFile ("song.tssln");
+        files["song.tssln"].replaceWithData (out.getData(), out.getDataSize());
+    }
+    text ("song.ccs", u8 (R"(<?xml version="1.0" encoding="utf-8"?><Scenario Code="x"><Sequence Id=""><Scene Id=""><Units><Unit Category="TextVocal" Group="t"/>
+        <Unit Version="1.0" Category="SingerSong" Group="g1" Language="Japanese"><Song Version="1.02"><Tempo><Sound Clock="0" Tempo="150"/><Sound Clock="5280" Tempo="120"/></Tempo>
+        <Beat><Time Clock="0" Beats="4" BeatType="4"/></Beat><Score><Key Clock="0" Fifths="0" Mode="0"/><Note Clock="3840" PitchStep="0" PitchOctave="4" Duration="960" Lyric="※さ"/>
+        <Note Clock="5280" PitchStep="2" PitchOctave="4" Duration="480" Lyric="く"/><Note Clock="5760" PitchStep="4" PitchOctave="4" Duration="1920" Lyric="ー"/></Score></Song></Unit></Units>
+        <Groups><Group Id="g1" Category="SingerSong" Name="Sakura" IsMuted="false"/></Groups></Scene></Sequence></Scenario>)"));
+
+    const auto names = std::initializer_list<const char*> { "song.tssln", "song.ccs", "song.ust", "song.ustx", "song3.vsqx", "song4.vsqx", "song.vpr", "song.svp", "song.musicxml", "song.mxl" };
     for (const auto* name : names)
     {
         juce::String error;

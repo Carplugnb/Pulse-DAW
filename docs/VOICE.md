@@ -25,7 +25,7 @@
 
 ## 다른 프로그램의 파일
 
-`파일 가져오기` 로 UTAU(`.ust`) · OpenUtau(`.ustx`) · Vocaloid(`.vsqx` · `.vpr`) · Synthesizer V(`.svp`) · 악보(`.musicxml` · `.mxl`)를 연다.
+`파일 가져오기` 로 UTAU(`.ust`) · OpenUtau(`.ustx`) · Vocaloid(`.vsqx` · `.vpr`) · Synthesizer V(`.svp`) · VoiSona(`.tssln`) · CeVIO(`.ccs`) · 악보(`.musicxml` · `.mxl`)를 연다.
 음높이 · 자리 · 가사 · 템포 · 박자표만 옮긴다. 목소리와 조율(피치 곡선 · 파라미터)은 프로그램마다 뜻이 달라서 옮기지 않는다.
 MIDI 는 가사(FF 05)까지 주고받는다. 소스는 `src/engine/ScoreFiles.cpp`.
 

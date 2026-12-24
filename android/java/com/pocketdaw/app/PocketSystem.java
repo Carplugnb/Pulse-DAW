@@ -141,13 +141,14 @@ public final class PocketSystem
         String known = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension (name.substring (name.lastIndexOf ('.') + 1).toLowerCase (java.util.Locale.ROOT));
         if (known != null && known.startsWith ("audio/") == mime.startsWith ("audio/"))
             mime = known;
-        boolean audio = mime.startsWith ("audio/");
+        boolean audio = mime.startsWith ("audio/"), video = mime.startsWith ("video/");
         Uri collection = audio ? android.provider.MediaStore.Audio.Media.getContentUri (android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                       : video ? android.provider.MediaStore.Video.Media.getContentUri (android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
                                : android.provider.MediaStore.Downloads.getContentUri (android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
         android.content.ContentValues values = new android.content.ContentValues();
         values.put (android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
         values.put (android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
-        values.put (android.provider.MediaStore.MediaColumns.RELATIVE_PATH, audio ? "Music/Pulse" : "Download/Pulse");
+        values.put (android.provider.MediaStore.MediaColumns.RELATIVE_PATH, audio ? "Music/Pulse" : video ? "Movies/Pulse" : "Download/Pulse");
         values.put (android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
         Uri uri = null;
         try
@@ -278,7 +279,7 @@ public final class PocketSystem
     private static final java.util.Set<String> songNames = new java.util.HashSet<> (java.util.Arrays.asList (
         "wav", "wave", "aif", "aiff", "flac", "ogg", "oga", "opus", "mp3", "m4a", "aac", "amr", "3ga", "3gp", "mp4", "m4v", "mov", "mkv", "webm",
         "mid", "midi", "smf", "dawproject", "mmp", "mmpz",
-        "ust", "ustx", "vsqx", "vpr", "svp", "musicxml", "mxl"));
+        "ust", "ustx", "vsqx", "vpr", "svp", "tssln", "ccs", "musicxml", "mxl"));
 
     private static boolean namedLikeSong (Context context, Uri uri)
     {
