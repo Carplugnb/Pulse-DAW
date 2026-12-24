@@ -600,7 +600,8 @@ done
 echo "Tracktion 함께 시작 패치 완료"
 
 # 11) MIDI 장치 목록. (1) 켠 뒤 첫 목록을 5ms 뒤에 만들려고 했다가, 곧바로 4초짜리 확인 타이머가 덮어썼다: 꽂아 둔 건반이 4초 동안 안 됐고,
-#     그 4초가 되면 목록이 "바뀌어서" 재생 중이던 곡이 멈췄다 (앱을 켜자마자 재생을 누르면 2~4초 만에 꺼졌다). (2) 재생 중에 건반을 꽂거나
+#     그 4초가 되면 목록이 "바뀌어서" 재생 중이던 곡이 멈췄다 (앱을 켜자마자 재생을 누르면 2~4초 만에 꺼졌다). 곡을 열기 전에, 켜는 자리에서
+#     바로 만든다 (나중에 만들면 그때 재생 그래프를 한 번 더 만들게 된다). (2) 재생 중에 건반을 꽂거나
 #     빼도 (블루투스 건반이 저절로 꺼져도) 곡이 멈췄다. 그래프를 새로 만드는 사이만 소리가 비고 그대로 간다. (3) 녹음 중에는 목록을 건드리지
 #     않는다 (끝나면 본다). 표시: pulseMidiList
 python3 - "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp" <<'PY'
@@ -615,12 +616,19 @@ std::atomic<int> pulseKeepMidiDevices { 0 };
 
 void DeviceManager::initialise (int defaultNumInputs, int defaultNumOutputs)
 {
+"""), ("""    finishedInitialising = true;
+    rescanMidiDeviceList();
+    rescanWaveDeviceList();
+""", """    finishedInitialising = true;
+    rescanWaveDeviceList();
 """), ("""    midiRescanIntervalSeconds = engine.getPropertyStorage().getProperty (SettingID::midiScanIntervalSeconds, 4);
     restartMidiCheckTimer();
 }
 """, """    midiRescanIntervalSeconds = engine.getPropertyStorage().getProperty (SettingID::midiScanIntervalSeconds, 4);
-    // pulseMidiList: rescanMidiDeviceList() above has started the timer for the first scan, which then starts the regular checks.
-    // Starting those here put the first scan off for 4 seconds.
+    // pulseMidiList: the first list is made here, before any edit is opened. rescanMidiDeviceList() put it on a timer, which was
+    // then restarted for the regular checks: the keyboards were found 4 seconds later, and that stopped what was playing by then.
+    onlyRescanMidiOnHardwareChange = false;
+    applyNewMidiDeviceList();
 }
 """), ("""         && ! newList->hasHardwareChanged (*lastMIDIDeviceList))
         return;
@@ -674,3 +682,27 @@ void DeviceManager::initialise (int defaultNumInputs, int defaultNumOutputs)
 PY
 grep -q "pulsePlaying.push_back" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"
 echo "Tracktion MIDI 장치 목록 패치 완료"
+
+#     (4) 목록을 한 번 훑는 데 0.2초가 넘으면 엔진이 자동 확인을 끄고 그것을 설정에 적었다: 그 뒤로는 건반을 꽂아도 영영 모른다. 켜는 중에는
+#     무엇이든 느리므로 (이제 첫 목록을 켤 때 만든다) 끄지 않는다. 예전에 꺼진 채로 적힌 기기도 다시 켠다. 표시: pulseMidiScanOn
+python3 - "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseMidiScanOn' not in s:
+    for way in ("input", "output"):
+        a = """                TRACKTION_LOG ("MIDI %s scan took " + juce::String (scanTime) + " seconds. Disabling auto-scanning");
+                e.getDeviceManager().setMidiDeviceScanIntervalSeconds (0);
+""" % way
+        assert s.count(a) == 1, way
+        s = s.replace(a, """                TRACKTION_LOG ("MIDI %s scan took " + juce::String (scanTime) + " seconds"); // pulseMidiScanOn: goes on scanning
+""" % way)
+    a = """    midiRescanIntervalSeconds = engine.getPropertyStorage().getProperty (SettingID::midiScanIntervalSeconds, 4);
+"""
+    assert s.count(a) == 1, 'interval'
+    s = s.replace(a, """    // pulseMidiScanOn: a slow scan in an earlier version may have stored 0 here
+    midiRescanIntervalSeconds = std::max (4, static_cast<int> (engine.getPropertyStorage().getProperty (SettingID::midiScanIntervalSeconds, 4)));
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseMidiScanOn" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"

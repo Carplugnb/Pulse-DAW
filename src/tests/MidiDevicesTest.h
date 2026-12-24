@@ -11,6 +11,11 @@ inline void selfTestMidiDevices (Checker& check)
 {
    #if JUCE_MODAL_LOOPS_PERMITTED && ! JUCE_ANDROID
     const auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+    {
+        // 예전 판은 목록을 훑는 데 오래 걸리면 자동 확인을 끄고 그것을 적어 두었다
+        Session before (freshFolder ("mididevices-before"), false);
+        before.engine().getPropertyStorage().setProperty (te::SettingID::midiScanIntervalSeconds, 0);
+    }
     Session session (freshFolder ("mididevices"), false);
     auto& devices = session.engine().getDeviceManager();
     pump (400);
@@ -77,10 +82,11 @@ inline void selfTestMidiDevices (Checker& check)
         session.stopAndRewind();
         for (int i = 0; i < 60 && devices.getNumMidiInDevices() == before; ++i)
             pump (100);
-        check (devices.getNumMidiInDevices() == before + 1, "it is found after the recording");
+        check (devices.getNumMidiInDevices() == before + 1, "it is found after the recording, even where an earlier version had stopped looking");
         unplug();
         pump (300);
     }
+    session.engine().getPropertyStorage().removeProperty (te::SettingID::midiScanIntervalSeconds);
    #else
     juce::ignoreUnused (check);
    #endif
