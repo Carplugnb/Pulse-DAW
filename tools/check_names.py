@@ -17,6 +17,7 @@ FACTS = (r"\b(Logic|Moog|Minimoog|Roland|Juno|Jupiter|Rhodes|Wurlitzer|Hammond|L
 ALLOWED = {
     "src/bridge/Bridge.cpp": "Serum",                                   # 설치된 프리셋 폴더를 찾는다
     "src/engine/PresetCatalog.h": "DX7|Vital",                          # 남의 공개 프리셋 모음의 이름
+    "src/engine/ScoreWrite.cpp": "Yamaha",                              # 보컬로이드 파일 형식의 칸 (화면에는 안 보인다)
     "src/net/SpliceCatalog.cpp": "Splice", "src/net/SpliceCatalog.h": "Splice",
     "src/plugins/BuiltIns.cpp": "DX7|OB-X",                             # 그 신스가 흉내 내는 악기
     "src/ui/BrowserPanel.h": "Splice", "src/ui/SplicePane.h": "Splice", "src/ui/SpliceSearch.h": "Splice",
