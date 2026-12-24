@@ -58,7 +58,8 @@ jobs:
           CODE=$((MA * 10000 + MI * 100 + PA))
           SIZE=$(stat -c %s Pulse-android-arm64.apk)
           # 바뀐 점은 docs/RELEASE_NOTES.md 에서: 이 판의 것, 그리고 지금 올라가 있는 판과 이 판 사이에 건너뛴 판의 것까지 (없으면 커밋 첫 줄)
-          gh api "repos/$REPO/contents/docs/RELEASE_NOTES.md?ref=$SHA" -q .content 2>/dev/null | base64 -d > all-notes.md || true
+          # (파일이 없는 옛 커밋이면 gh 가 오류 글을 그대로 내보낸다: 받는 데 성공했을 때만 쓴다)
+          if gh api "repos/$REPO/contents/docs/RELEASE_NOTES.md?ref=$SHA" -q .content > notes.b64 2>/dev/null; then base64 -d notes.b64 > all-notes.md; else : > all-notes.md; fi
           PREV=$(gh release download android-latest -R "$REPO" -p latest.json -O - 2>/dev/null | jq -r '.version // empty' || true)
           python3 - "$VERSION" "$PREV" <<'PY' > notes.md
           import sys

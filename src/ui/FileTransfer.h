@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../engine/ScoreFiles.h"
 #include "ExportCards.h"
 #include "SystemInfo.h"
 #include "UrlStream.h"
@@ -28,7 +29,7 @@ public:
     /** 파일을 베끼고 푸는 동안 알릴 한 줄 (끝나면 빈 글자) */
     std::function<void (const juce::String&)> onWorking;
 
-    enum class Kind { audio, midi, lmms, dawproject };
+    enum class Kind { audio, midi, lmms, dawproject, score };
     /** 이름으로, 이름에 확장자가 없으면(안드로이드의 어떤 주소들) 내용으로 */
     static Kind kindOf (const juce::String& name, const juce::File& file)
     {
@@ -39,6 +40,8 @@ public:
             return Kind::lmms;
         if (ext == ".dawproject")
             return Kind::dawproject;
+        if (scorefile::canRead (ext))
+            return Kind::score;
         char head[4] {};
         juce::FileInputStream in (file);
         if (in.openedOk() && in.read (head, 4) == 4)
@@ -51,7 +54,7 @@ public:
         return Kind::audio;
     }
 
-    /** 무엇이든 한 번에, 여러 개도: 오디오 · 휴대폰 녹음 · 동영상의 소리 · MIDI · DAWproject · LMMS. 종류는 파일을 보고 안다.
+    /** 무엇이든 한 번에, 여러 개도: 오디오 · 휴대폰 녹음 · 동영상의 소리 · MIDI · DAWproject · LMMS · 노래와 악보(ScoreFiles.h). 종류는 파일을 보고 안다.
         베끼고 푸는 일은 뒤에서 하므로 화면이 멈추지 않는다. 오디오 여러 개(스템)는 저마다 새 트랙에, 같은 자리에서 시작한다. */
     void importFiles (double atBeat, Done done)
     {
@@ -102,6 +105,8 @@ public:
                     }
                     else if (r.kind == Kind::dawproject)
                         r.song = dawproject::unpack (r.file, folder.getChildFile ("song"), r.error);
+                    else if (r.kind == Kind::score)
+                        r.score = scorefile::read (r.file, r.error);
                 }
                 ready.push_back (std::move (r));
             }
@@ -185,6 +190,7 @@ private:
         juce::String name, error;
         Kind kind = Kind::audio;
         std::optional<dawproject::Bundle> song; // DAWproject 이면 풀어 둔 곡
+        std::optional<scorefile::Song> score;   // 보컬로이드 · UTAU · Synthesizer V · MusicXML 이면 읽어 둔 음과 가사
     };
 
     /** 풀어 둔 파일을 곡에 넣는다 (메시지 스레드) */
@@ -227,6 +233,14 @@ private:
                     midi += n;
                 else
                     bad.addIfNotAlreadyThere (u8 ("MIDI 파일을 읽지 못했어요."));
+            }
+            else if (r.score.has_value())
+            {
+                juce::String text;
+                if (session_.importScore (*r.score, 0.0, text) > 0)
+                    lmms = text;
+                else
+                    bad.addIfNotAlreadyThere (u8 ("이 파일에는 음이 없어요"));
             }
             else
             {

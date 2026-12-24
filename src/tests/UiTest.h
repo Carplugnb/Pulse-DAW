@@ -5,6 +5,8 @@
 #include "UiTestPluginZoom.h"
 #include "UiTestGuide.h"
 #include "UiTestSounds.h"
+#include "UiTestOwn.h"
+#include "../Edition.h"
 #include "UiTestFlows.h"
 #include "../ui/MainComponent.h"
 #include "../ui/MenuSheet.h"
@@ -116,6 +118,14 @@ inline int runUiTest (const juce::File& outDir)
         main.reset();
         folder.deleteRecursively();
         return check.finish ("UITEST(sounds)");
+    }
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "own")
+    {
+        uiTestOwnScreens (session, *main, check, snapshot, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(own)");
     }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "flows")
@@ -1340,7 +1350,7 @@ inline int runUiTest (const juce::File& outDir)
                         for (int k = 0; k < sec.numKnobs(); ++k)
                             smallest = juce::jmin (smallest, juce::jmin (sec.knob (k).slider().getWidth(), sec.knob (k).slider().getHeight()) + 0);
                         if (auto* gr = sec.graph(); gr != nullptr && gr->isVisible())
-                            graphs = graphs && gr->getHeight() >= fourosc::Section::graphMin && sec.getLocalBounds().contains (gr->getBounds());
+                            graphs = graphs && gr->getHeight() >= parts::Section::graphMin && sec.getLocalBounds().contains (gr->getBounds());
                     }
                     check (! boxes.isEmpty() && inside && ! overlap && graphs, where + ": sections sit inside the screen without overlapping ("
                                                                                  + juce::String (boxes.size()) + " shown, " + juce::String (screen->rowsUsed()) + " rows"
@@ -1451,7 +1461,8 @@ inline int runUiTest (const juce::File& outDir)
             pump (200);
         }
 
-        // 내장 오픈소스 신스 (Dexed): 브라우저에서 트랙 추가 → 타일의 프로그램·자체 화면
+        // 내장 오픈소스 신스 (Dexed, 공개판에만): 브라우저에서 트랙 추가 → 타일의 프로그램·자체 화면
+        if (edition::gplParts)
         {
             browser.showInstruments (true);
             int dexedRow = -1;
@@ -1586,6 +1597,7 @@ inline int runUiTest (const juce::File& outDir)
         }
 
         // OB-Xf: 트랙 추가 → 패치 이름 → 자체 화면
+        if (edition::gplParts)
         {
             auto* t = session.addBuiltInTrack ("obxf");
             main->showPanel (MainComponent::Panel::plugins);
@@ -1615,6 +1627,7 @@ inline int runUiTest (const juce::File& outDir)
         }
 
         // Vial: 트랙 추가 → 프리셋 이름 → 자체 화면 (OpenGL로 그려서, 리눅스에서는 X 화면 캡처도 남긴다)
+        if (edition::gplParts)
         {
             auto* t = session.addBuiltInTrack ("vial");
             main->showPanel (MainComponent::Panel::plugins);
@@ -2015,6 +2028,7 @@ inline int runUiTest (const juce::File& outDir)
 
     //==========================================================================
     // 다른 앱에서 'Pulse로 열기' 로 넘어온 파일은 '플러그인 추가' 창이 저절로 열려 바로 받는다
+    if constexpr (edition::windowsHere)
     {
         main->showOverlay (nullptr);
         const auto shared = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pd-shared-test").getChildFile ("Licence Key.txt");
@@ -2053,7 +2067,7 @@ inline int runUiTest (const juce::File& outDir)
         auto* home = main->home();
         if (check (home != nullptr && main->homeShown(), "the home screen opens"))
         {
-            check (home->numTemplates() == 7, "home offers seven ways to start (empty, beat, band, recording, demo, VitaRM canon, from a file)");
+            check (home->numTemplates() == 7, "home offers seven ways to start (empty, beat, band, recording, demo, synth demo, from a file)");
             // 빈 곳(틀 칸 사이)을 눌러도 '프로젝트 찾기' 가 포커스를 받지 않는다 (받으면 화면 키보드가 올라온다)
             const auto putOnScreen = main->getPeer() == nullptr; // 진짜 창 입력 경로(피어)로 누르려고 잠깐 화면에 올린다
             if (putOnScreen)
@@ -2487,11 +2501,17 @@ inline int runUiTest (const juce::File& outDir)
         main->firstUseNoticesEnabled_ = true;
         for (auto& item : notices::forSession (session))
             settings::setFlag ("notice." + item.key, false);
-        check (main->checkFirstUseNotices() && main->overlay() == nullptr && main->snackbar().isVisible() && main->snackbar().actionLabel() == ui::u8 ("고지 보기"),
-               "the first time an instrument is used one line says so, without covering the work");
-        snapshot ("49-instrument-notice-line");
-        main->snackbar().triggerAction();
-        pump (100);
+        const auto noted = main->checkFirstUseNotices();
+        if constexpr (edition::gplParts)
+        {
+            check (noted && main->overlay() == nullptr && main->snackbar().isVisible() && main->snackbar().actionLabel() == ui::u8 ("고지 보기"),
+                   "the first time an instrument is used one line says so, without covering the work");
+            snapshot ("49-instrument-notice-line");
+            main->snackbar().triggerAction();
+            pump (100);
+        }
+        else
+            check (! noted && main->overlay() == nullptr, "with only our own instruments there is nothing to give notice of");
         if (auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay()))
         {
             auto* page = dynamic_cast<notices::NoticePage*> (sheet->content());
@@ -2501,7 +2521,7 @@ inline int runUiTest (const juce::File& outDir)
             pump (400);
         }
         else
-            check (false, "its button opens the whole notice");
+            check (! edition::gplParts, "its button opens the whole notice");
         bool allSeen = true;
         for (auto& item : notices::forSession (session))
             allSeen = allSeen && (item.quiet || notices::seen (item.key)); // 앱에 든 소리의 출처는 알림 없이 라이선스 화면에만
@@ -2626,7 +2646,7 @@ inline int runUiTest (const juce::File& outDir)
         for (int i = 0; i < b.numRows(); ++i)
             if (! b.row (i).header)
                 titles.add (b.row (i).title);
-        check (titles.contains ("Dragonfly Plate") && titles.contains ("DeEss") && ! titles.contains ("Bass Kit"),
+        check (titles.contains (edition::gplParts ? "Dragonfly Plate" : "Pulse Reverb") && titles.contains ("DeEss") && ! titles.contains ("Bass Kit"),
                juce::String::fromUTF8 ("the 보컬 chip shows vocal effects only (") + juce::String (titles.size()) + ")");
         b.toggleTag (juce::String::fromUTF8 ("보컬"));
         b.searchBox().setText ("reverb", true);
@@ -2635,7 +2655,7 @@ inline int runUiTest (const juce::File& outDir)
         for (int i = 0; i < b.numRows(); ++i)
             if (! b.row (i).header)
                 titles.add (b.row (i).title);
-        check (titles.contains ("Dragonfly Hall") && titles.contains ("Reverb") && ! titles.contains ("Compressor"),
+        check (titles.contains (edition::gplParts ? "Dragonfly Hall" : "Pulse Reverb") && titles.contains ("Reverb") && ! titles.contains ("Compressor"),
                "searching in English finds reverbs tagged in Korean too (" + titles.joinIntoString (", ").substring (0, 80) + ")");
         b.searchBox().setText ({}, true);
 
@@ -5259,6 +5279,7 @@ inline int runUiTest (const juce::File& outDir)
 
     uiTestGuide (session, *main, check, snapshot, pump);
     uiTestSounds (session, *main, check, snapshot, pump);
+    uiTestOwnScreens (session, *main, check, snapshot, pump);
     uiTestFlows (session, *main, check, snapshot, pump);
 
     // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)

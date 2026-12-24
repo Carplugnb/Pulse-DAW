@@ -11,6 +11,8 @@
 #include "Components.h"
 #include "AppSettings.h"
 #include "Haptics.h"
+#include "FileTransfer.h"
+#include "LyricsPage.h"
 
 namespace pd
 {
@@ -93,9 +95,20 @@ public:
         octDown_.setTooltip (juce::String::fromUTF8 ("옥타브 아래로: 고른 노트 (없으면 보는 음역) (Shift+↓)"));
 
         // 주법: 악기가 주법을 내놓을 때만 보인다. 고른 노트에 붙이고, 새 노트·건반 연주의 주법도 된다.
+        // 노래하는 트랙에서는 같은 자리가 '가사' 다.
         addChildComponent (art_);
-        art_.setTooltip (juce::String::fromUTF8 ("주법: 고른 노트의 주법을 바꾸고, 새로 찍는 노트와 건반 연주에도 써요"));
-        art_.onClick = [this] { showArticulationMenu(); };
+        art_.onClick = [this]
+        {
+            if (roll_.isSinging())
+                roll_.editLyrics();
+            else
+                showArticulationMenu();
+        };
+        roll_.onLyrics = [this] (te::MidiClip& clip, std::vector<te::MidiNote*> chosen)
+        {
+            if (FileTransfer::showOver)
+                FileTransfer::showOver (std::make_unique<ui::Sheet> (juce::String::fromUTF8 ("가사"), std::make_unique<LyricsPage> (session_, clip, chosen)));
+        };
         startTimerHz (3);
 
         addAndMakeVisible (title_);
@@ -261,9 +274,18 @@ public:
         placeEditors (r);
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
-        stepMode_.setBounds (bar.removeFromRight (stepMode_on_ ? 84 : 56));
-        bar.removeFromRight (4);
-        scoreMode_.setBounds (bar.removeFromRight (scoreOn_ ? 84 : 56));
+        // 좁은 화면의 노래하는 트랙: 스텝 · 악보 자리에 '가사' 를 둔다 (가사 없이는 노래가 안 된다)
+        const auto lyricsFirst = singing_ && getWidth() < 860 && ! stepMode_on_ && ! scoreOn_;
+        stepMode_.setVisible (! lyricsFirst);
+        scoreMode_.setVisible (! lyricsFirst);
+        if (lyricsFirst)
+            art_.setBounds (bar.removeFromRight (72));
+        else
+        {
+            stepMode_.setBounds (bar.removeFromRight (stepMode_on_ ? 84 : 56));
+            bar.removeFromRight (4);
+            scoreMode_.setBounds (bar.removeFromRight (scoreOn_ ? 84 : 56));
+        }
         bar.removeFromRight (8);
         if (stepMode_on_ || scoreOn_)
         {
@@ -306,8 +328,8 @@ public:
             place (octUp_, theme::size::touch, 8);
         }
 
-        const auto roomForArt = hasArticulations_ && bar.getWidth() >= 96;
-        art_.setVisible (roomForArt);
+        const auto roomForArt = ! lyricsFirst && hasArticulations_ && bar.getWidth() >= 96;
+        art_.setVisible (roomForArt || lyricsFirst);
         if (roomForArt)
             place (art_, juce::jmin (150, bar.getWidth()), 8);
 
@@ -342,9 +364,10 @@ private:
     {
         auto* source = roll_.articulationSource();
         const auto names = source != nullptr ? source->articulationNames() : juce::StringArray();
-        const auto has = ! names.isEmpty();
-        auto label = juce::String::fromUTF8 ("주법");
-        if (has)
+        const auto singing = roll_.isSinging();
+        const auto has = singing || ! names.isEmpty();
+        auto label = juce::String::fromUTF8 (singing ? "가사" : "주법");
+        if (has && ! singing)
         {
             const auto common = roll_.commonArticulation (roll_.selectedNotes());
             const auto shown = ! roll_.selectedNotes().empty() ? (common > 0 ? common - 1 : -1) : source->currentArticulation();
@@ -352,10 +375,15 @@ private:
                     : (common == 0 ? juce::String::fromUTF8 ("주법 없음") : juce::String::fromUTF8 ("주법 여러 개"));
         }
         if (art_.getButtonText() != label)
+        {
             art_.setButtonText (label);
-        if (has != hasArticulations_)
+            art_.setTooltip (juce::String::fromUTF8 (singing ? "가사: 고른 음에, 고른 것이 없으면 리전 전체에 가사를 적어요"
+                                                             : "주법: 고른 노트의 주법을 바꾸고, 새로 찍는 노트와 건반 연주에도 써요"));
+        }
+        if (has != hasArticulations_ || singing != singing_)
         {
             hasArticulations_ = has;
+            singing_ = singing;
             resized();
         }
     }
@@ -423,7 +451,7 @@ private:
     SnapButton snap_ { { { "Off", 0.0 }, { "1/4", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 }, { "1/32", 0.125 }, { "1/8T", 1.0 / 3.0 }, { "1/16T", 1.0 / 6.0 } }, 3 };
     juce::TextButton quantize_ { "Q" };
     juce::TextButton art_ { juce::String::fromUTF8 ("주법") };
-    bool hasArticulations_ = false;
+    bool hasArticulations_ = false, singing_ = false;
     juce::Label title_;
 };
 

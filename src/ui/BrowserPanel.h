@@ -16,7 +16,9 @@
 #include "../engine/PresetCatalog.h"
 #include "../engine/Session.h"
 #include "../plugins/BuiltIns.h"
+#include "../bridge/AddOn.h"
 #include "../bridge/Bridge.h"
+#include "../Edition.h"
 #include "Widgets.h"
 
 namespace pd
@@ -349,7 +351,7 @@ public:
         list_.setBounds (r);
     }
 
-    /** 다른 프로젝트를 열었다: 프리셋 목록의 줄은 플러그인을 붙들고 있으므로, 옛 프로젝트가 아직 있을 때 새로 만든다. */
+    /** 다른 프로젝트를 열었다: 프리셋 목록은 그 프로젝트의 플러그인 것이다 */
     void projectReplaced()
     {
         if (presetsTab_.getToggleState())
@@ -621,7 +623,7 @@ private:
         rows_.push_back ({ true, instruments ? juce::String::fromUTF8 ("VST3 (브리지)") : juce::String::fromUTF8 ("VST3 이펙트 (브리지)"), {}, {}, {} });
 
        #if JUCE_ANDROID
-        if (instruments)
+        if (instruments && edition::windowsHere)
         {
             // Windows 플러그인용 런타임은 앱이 뒤에서 받아 미리 깔아 둔다 (RuntimeSetup). 여기서 상태를 보고, 멈췄으면 다시 시킨다
             using bridge::setup::Stage;
@@ -730,12 +732,48 @@ private:
 
         rows_.push_back ({ false, juce::String::fromUTF8 ("PC 브리지 연결…"), juce::String::fromUTF8 ("같은 Wi-Fi의 PC에서 플러그인 돌리기 (iLok·NI·Waves 등)"),
                            [this] { if (onPcBridge) onPcBridge(); }, {} });
+        if (! edition::windowsHere)
+        {
+            addAddOnRows();
+            return;
+        }
         rows_.push_back ({ false, juce::String::fromUTF8 ("플러그인 추가…"), juce::String::fromUTF8 (".vst3 · .zip · .dll 파일을 앱 안으로 받기"),
                            [this] { if (onAddPlugins) onAddPlugins(); }, {} });
         rows_.push_back ({ false, installing_ ? juce::String::fromUTF8 ("런타임 설치 중…") : juce::String::fromUTF8 ("런타임 묶음 설치…"),
                            installMessage_.isNotEmpty() ? installMessage_ : juce::String::fromUTF8 ("Wine + Box64 묶음(.zip, runtime.json 포함)"),
                            [this] { chooseRuntimePack(); }, {} });
     }
+
+    /** Windows 플러그인을 돌려 주는 따로 까는 앱: 상태 한 줄, 누르면 그 앱이 열린다 (설치 · 허락은 거기서). */
+    void addAddOnRows()
+    {
+        using bridge::addon::Stage;
+        const auto s = bridge::addon::status();
+        if (s.stage == Stage::missing)
+            return; // 어디서 받는지는 앱의 안내 페이지에 있다 (여기서 다른 앱을 깔게 하지 않는다)
+        const auto title = s.stage == Stage::ready ? juce::String::fromUTF8 ("Windows 플러그인 앱") : juce::String::fromUTF8 ("Windows 플러그인 앱 열기");
+        const auto text = s.stage == Stage::notAllowed ? juce::String::fromUTF8 ("이 앱이 플러그인을 쓰게 허락해 주세요")
+                        : s.stage == Stage::ready ? juce::String::fromUTF8 ("플러그인 설치 · 목록은 그 앱에서 해요")
+                        : s.text.isNotEmpty() ? s.text : juce::String::fromUTF8 ("연결하는 중…");
+        rows_.push_back ({ false, title, text, [] { bridge::addon::openApp(); }, {} });
+        // 거기서 새로 깐 것이 있으면 목록을 받아 온다 (뒤에서)
+        if (s.stage == Stage::ready && s.listVersion.isNotEmpty() && s.listVersion != addOnList_)
+        {
+            addOnList_ = s.listVersion;
+            juce::Thread::launch ([safe = juce::Component::SafePointer<BrowserPanel> (this)]
+            {
+                const auto xml = bridge::addon::plugins();
+                juce::MessageManager::callAsync ([safe, xml]
+                {
+                    if (safe == nullptr)
+                        return;
+                    bridge::registerAddOnPlugins (safe->session_.engine(), xml);
+                    safe->rebuildRows();
+                });
+            });
+        }
+    }
+    juce::String addOnList_;
 
 public:
     /** PC 브리지 설정 열기 */
@@ -1049,13 +1087,14 @@ private:
             return;
         }
 
-        const auto ptr = te::Plugin::Ptr (p);
+        // 줄은 플러그인을 붙들지 않는다: 붙들고 있으면, 다른 프로젝트를 연 뒤 이 줄이 지워질 때 없어진 프로젝트를 건드려 꺼진다
+        const te::SafeSelectable<te::Plugin> which (p);
         const auto loaded = presets::loadedName (*p);
         rows_.push_back ({ true, p->getName() + juce::String::fromUTF8 (" · 내 프리셋"), {}, {}, {} });
         rows_.push_back ({ false, juce::String::fromUTF8 ("지금 소리를 저장…"), juce::String::fromUTF8 ("앱의 프리셋 폴더에"),
-                           [this, ptr] { preset_ui_saveAs (*ptr); }, {} });
+                           [this, which] { if (auto* q = which.get()) preset_ui_saveAs (*q); }, {} });
         rows_.push_back ({ false, juce::String::fromUTF8 ("파일에서 가져오기…"), presets::patternsFor (*p).replace ("*", "") + juce::String::fromUTF8 (" · 프리셋 팩 zip"),
-                           [this, ptr] { preset_ui_import (*ptr); }, {} });
+                           [this, which] { if (auto* q = which.get()) preset_ui_import (*q); }, {} });
 
         // 무료 프리셋 받는 곳: 만든 이의 페이지를 열고, 받은 zip을 위 '파일에서 가져오기'로 고르면 한 번에 들어간다
         if (auto* inst = presets::instanceOf (*p))
@@ -1080,7 +1119,7 @@ private:
                     }
                     rows_.push_back ({ false, have ? d.name.replace (juce::String::fromUTF8 ("받기"), juce::String::fromUTF8 ("다시 받기")) : d.name,
                                        download_ != nullptr ? juce::String::fromUTF8 ("받는 중…") : d.terms,
-                                       [this, ptr, d] { startPresetDownload (*ptr, d); }, {} });
+                                       [this, which, d] { if (auto* q = which.get()) startPresetDownload (*q, d); }, {} });
                     rows_.back().ticked = have;
                 }
                 for (const auto& src : sources)
@@ -1092,10 +1131,10 @@ private:
             const auto name = f.getFileNameWithoutExtension();
             const auto folder = f.getParentDirectory() == presets::folderFor (*p) ? juce::String() : f.getParentDirectory().getFileName() + juce::String::fromUTF8 (" · ");
             rows_.push_back ({ false, name, folder + f.getFileExtension().substring (1),
-                               [this, ptr, f]
+                               [this, which, f]
                                {
                                    juce::String error;
-                                   if (! presets::load (*ptr, f, error) && onNotice)
+                                   if (auto* q = which.get(); q != nullptr && ! presets::load (*q, f, error) && onNotice)
                                        onNotice (error);
                                    rebuildRows();
                                }, {} });
@@ -1117,7 +1156,12 @@ private:
                 lastFolder = folder;
             }
             rows_.push_back ({ false, name.contains (" / ") ? name.fromFirstOccurrenceOf (" / ", false, false) : name, p->getName(),
-                               [this, ptr, i] { session_.setProgram (*ptr, i); rebuildRows(); }, {} });
+                               [this, which, i]
+                               {
+                                   if (auto* q = which.get())
+                                       session_.setProgram (*q, i);
+                                   rebuildRows();
+                               }, {} });
             rows_.back().ticked = loaded.isEmpty() && i == current;
             rows_.back().preview = p->isSynth();
         }

@@ -4,6 +4,7 @@
 #include "PhoneMedia.h"
 #include "SessionInternal.h"
 #include "StretchNow.h"
+#include "VoiceScore.h"
 
 namespace pd
 {
@@ -83,7 +84,10 @@ struct Session::ExportPlan
         te::Renderer::Parameters params;
     };
 
-    ExportPlan (Session& s, const ExportOptions& opts) : session (s), options (opts), arrangementOnly (s.edit()) {}
+    ExportPlan (Session& s, const ExportOptions& opts) : session (s), options (opts), arrangementOnly (s.edit())
+    {
+        s.voiceFeeder().flush(); // 방금 적은 가사까지
+    }
     ~ExportPlan()
     {
         for (auto& [track, on] : soloed)

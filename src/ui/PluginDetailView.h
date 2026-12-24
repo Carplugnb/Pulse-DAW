@@ -2,7 +2,7 @@
 
 #include "PluginControls.h"
 #include "ScreenTools.h"
-#include "FourOscScreen.h"
+#include "PulseScreens.h"
 #include "SoundsView.h"
 
 namespace pd
@@ -23,7 +23,7 @@ public:
         // 이 플러그인 화면(자체 GUI 포함)에서 손잡이를 잡고 놓는 것을 오토메이션 쓰기가 알 수 있게
         session_.watchPluginGestures (plugin);
         native_ = nativeEditor != nullptr;
-        // 자체 화면이 없는 4OSC 는 Pulse 가 그린 화면을 '화면' 으로 쓴다
+        // 자체 화면이 없는 4OSC 와 우리 악기 · 이펙트는 Pulse 가 그린 화면을 '화면' 으로 쓴다
         const auto pulseScreen = hasPulseScreen (plugin);
         canShowNative_ = pulseScreen || hasNativeEditor (plugin); // Wine 너머 플러그인도 (앱 안 그림 화면)
         isInstrument_ = s.instrumentOf (track) == &plugin;
@@ -33,7 +33,7 @@ public:
         if (native_)
             body_ = std::make_unique<EmbeddedEditorHolder> (std::move (nativeEditor));
         else if (pulseScreen_)
-            body_ = std::make_unique<FourOscScreen> (s, *dynamic_cast<te::FourOscPlugin*> (&plugin));
+            body_ = makePulseScreen (s, plugin);
         else if (view_ == View::quick && soundsOf (&plugin) != nullptr)
             body_ = std::make_unique<SoundsView> (s, plugin);
         else if (view_ == View::quick)
@@ -137,7 +137,11 @@ public:
     bool isNative() const { return native_; }
     /** 플러그인 화면 (자체 화면이거나 Pulse 가 그린 신스 화면): 크게 연다. */
     bool isOwnScreen() const { return native_ || pulseScreen_; }
-    FourOscScreen* fourOscScreen() { return pulseScreen_ ? static_cast<FourOscScreen*> (body_.get()) : nullptr; }
+    FourOscScreen* fourOscScreen() { return dynamic_cast<FourOscScreen*> (body_.get()); }
+    WaveScreen* waveScreen() { return dynamic_cast<WaveScreen*> (body_.get()); }
+    ReverbScreen* reverbScreen() { return dynamic_cast<ReverbScreen*> (body_.get()); }
+    TuneScreen* tuneScreen() { return dynamic_cast<TuneScreen*> (body_.get()); }
+    VoiceScreen* voiceScreen() { return dynamic_cast<VoiceScreen*> (body_.get()); }
     bool pluginStillExists() const { return plugin_->getOwnerTrack() != nullptr; }
 
     EmbeddedEditorHolder* nativeHolder() { return native_ ? static_cast<EmbeddedEditorHolder*> (body_.get()) : nullptr; }
@@ -187,7 +191,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.fillAll (theme::background);
-        auto header = getLocalBounds().removeFromTop (headerHeight);
+        auto header = getLocalBounds().removeFromTop (narrow() ? 2 * headerHeight - 6 : headerHeight);
         paintMenuBarLike (g, header);
 
         g.setColour (colour_);
@@ -209,6 +213,9 @@ public:
         header.removeFromRight (6);
         power_.setBounds (header.removeFromRight (button + 4));
         header.removeFromRight (6);
+        const auto first = header;
+        if (narrow()) // 세워 든 폰: 이름 · 켜기는 위에, 프리셋 · 보기는 아래 줄에
+            header = r.removeFromTop (headerHeight - 6).reduced (8, 2);
         if (mode_ != nullptr)
         {
             mode_->setBounds (header.removeFromRight ((getWidth() < 760 ? 62 : 80) * views_.size()).reduced (0, 2));
@@ -223,7 +230,7 @@ public:
         if (program_.isVisible())
         {
             // 좁으면 이름 칸을 줄이고 프리셋을 넓게
-            const auto programWidth = juce::jlimit (150, 380, header.getWidth() - juce::jmin (220, header.getWidth() / 3));
+            const auto programWidth = narrow() ? header.getWidth() : juce::jlimit (150, 380, header.getWidth() - juce::jmin (220, header.getWidth() / 3));
             auto programArea = header.removeFromRight (programWidth);
             if (next_.isVisible())
             {
@@ -236,7 +243,7 @@ public:
             header.removeFromRight (8);
         }
 
-        nameArea_ = header;
+        nameArea_ = narrow() ? first : header;
         if (audition_ != nullptr)
         {
             audition_->setForcedFold (getHeight() < 400);
@@ -275,6 +282,7 @@ public:
     }
 
     static constexpr int headerHeight = 52;
+    bool narrow() const { return getWidth() < 480 && getHeight() > 480; }
 
 private:
     static juce::AudioPluginInstance* instanceOf (te::Plugin& p)

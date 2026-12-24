@@ -373,7 +373,8 @@ MainComponent::MainComponent (Session& s)
             safe->notify (t);
     };
     // 다른 기기와 맞추기: 연결되고 끊긴 것, 이 곡의 빠르기가 상대를 따라 바뀐 것을 알린다
-    controlBar_.lcd().onSync = [this] { showSync(); };
+    if (edition::link)
+        controlBar_.lcd().onSync = [this] { showSync(); };
     controlBar_.lcd().onTempo = [this] { showTempoPad(); };
     session_.link().onChange = [safe = juce::Component::SafePointer<MainComponent> (this), before = 0]() mutable
     {
@@ -438,7 +439,7 @@ MainComponent::MainComponent (Session& s)
 
    #if JUCE_ANDROID
     // 자체 업데이트: 켤 때 하루 한 번, 뒤에서 확인하고 새 버전이면 알린다 (받기·설치는 설정 → 정보)
-    if (updater::dueForAutoCheck())
+    if (edition::selfUpdate && updater::dueForAutoCheck())
         juce::Timer::callAfterDelay (4000, [safe = juce::Component::SafePointer<MainComponent> (this)]
         {
             juce::Thread::launch ([safe]
@@ -1138,7 +1139,12 @@ void MainComponent::openShared (const juce::StringArray& shared)
     if (! sounds.isEmpty())
         importSharedSounds (sounds);
     if (! others.isEmpty())
-        showPluginImport (others); // 플러그인 파일 (설치 프로그램 · .vst3 · .zip · 라이선스)
+    {
+        if (edition::windowsHere)
+            showPluginImport (others); // 플러그인 파일 (설치 프로그램 · .vst3 · .zip · 라이선스)
+        else
+            snackbar_.show (ui::u8 ("이 앱은 소리 · MIDI · 곡 파일을 열 수 있어요"));
+    }
 }
 
 void MainComponent::importSharedSounds (const juce::StringArray& uris)
@@ -1167,7 +1173,7 @@ void MainComponent::importSharedSounds (const juce::StringArray& uris)
                 continue;
             }
             const auto kind = FileTransfer::kindOf (f.getFileName(), f);
-            if (asSong || kind == FileTransfer::Kind::dawproject || kind == FileTransfer::Kind::lmms)
+            if (asSong || kind == FileTransfer::Kind::dawproject || kind == FileTransfer::Kind::lmms || kind == FileTransfer::Kind::score)
             {
                 songs.add (f);
                 continue;

@@ -66,6 +66,9 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
     안드로이드에서는 VitaRM 화면 안의 파일 열기·저장 창은 아직 쓸 수 없다 (모달 창이 없어서)
   - **mda** (Paul Kellett, JUCE 이식 M.I. Hollemans, MIT) — EPiano(로즈), Piano, JX10(아날로그 폴리), DX10(FM).
     가볍고 프리셋이 들어 있다 (8·8·52·32개)
+- **Pulse Wave** (내장 악기, 직접 만든 웨이브테이블 신스): 표 43가지(또는 가져온 파형), 겹 16개, 비틀기 9가지, 필터 11가지, 엔벨로프 셋, 그리는 LFO 넷,
+  매크로 넷, 이펙트 줄. 위에서 LFO 를 고르면 모든 노브가 '그것이 흔드는 양' 이 되고, 필터 · 엔벨로프 · LFO 그림은 손가락으로 만진다.
+  프리셋 97개 (`src/plugins/wave/`, 프리셋은 `tools/sounds/wave.py`)
 - **Pulse Sounds** (내장 악기): 피아노 · 일렉 피아노 · 오르간 · 베이스 · 기타 · 현악 · 금관 · 목관 · 말렛 · 세계 악기 · 신스 98가지. 녹음한 악기 묶음 27개와
   직접 만든 톤휠 오르간 · 신스 엔진. 소리마다 필요한 손잡이만, 주법(스타카토 · 피치카토 …)은 노트마다 고를 수 있다. 출처와 다시 만드는 법은 [docs/SOUNDS.md](docs/SOUNDS.md)
 - **Pulse Drums** (내장 악기): 녹음한 드럼 킷 셋(스튜디오 · 빈티지 · 재즈)과 전자 킷 넷(808 · 트랩 · 하우스 · 로파이), 모든 킷이 함께 쓰는
@@ -111,7 +114,10 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
   - mda(MIT): Ambience, Delay, Detune, RingMod, Stereo, Image, Dynamics, Limiter, Overdrive, Bandisto, Degrade,
     RezFilter, SubSynth, Dither
   - Dragonfly(GPLv3): Hall, Room, Plate, Early Reflections 리버브 (원래 프리셋 25·25·8·8개)
-  - Pulse Tune: 음정 보정 (x42 Fat1 / zita-AT1 의 Retuner, GPLv2+) · 키·스케일
+  - **Pulse Reverb** (직접 만든 것): 방 · 챔버 · 홀 · 대성당 · 플레이트 · 앞선 반사 · 끊기는 울림 · 용수철. 붙잡기 · 비키기 · 반짝임, 프리셋 30개.
+    리버브 버스가 이것을 쓴다 (`src/plugins/reverb/Space.h`: 16줄 되먹임 지연망)
+  - **Pulse Tune** (직접 만든 것): 노래의 음정을 키 · 스케일 · 직접 고른 음으로. 목소리의 굵기는 그대로 두고 음만 옮기고, 비브라토를 살릴지 고르고,
+    한 옥타브까지 옮기거나 굵기만 바꾼다. 들은 음과 고친 음이 화면에 그려진다. 연주용은 3 ms (`src/plugins/tune/Retune.h`)
   - NAM Amp(MIT, Neural Amp Modeler): 기타·베이스 앰프 캡처(.nam)와 캐비닛 IR(.wav), arm64 네이티브·지연 0
 - 화면 방향: 안드로이드는 가로 전용(양쪽 가로, `userLandscape`). 한 손으로 기기를 잡고(엄지 막대) 다른 손으로 작업하는 것을 기본으로 한다.
   폴더블 안쪽 화면(약 20:18)과 바깥 화면(약 21:9 가로)도 시험 화면에 넣었다.
@@ -246,7 +252,7 @@ third_party/obxf/           OB-Xf 소스와 쓰는 라이브러리 (바꾼 점�
 third_party/vital/          VitaRM(Vital 소스)과 쓰는 라이브러리 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/mda/            mda 악기·이펙트 (MIT, 원본 그대로 + pocketdaw/ 묶음 파일)
 third_party/dragonfly/      Dragonfly 리버브 DSP와 freeverb3 일부 (바꾼 점은 POCKETDAW_CHANGES.md)
-third_party/fat1/           x42 Fat1 의 Retuner·Resampler (GPLv2+, 바꾼 점은 POCKETDAW_CHANGES.md)
+third_party/simde/ · tuning-library/   sfizz · OB-Xf · Dexed 가 함께 쓰는 헤더 (MIT)
 third_party/nam/            Neural Amp Modeler Core (MIT) + Eigen 3.4 헤더 (MPL2) + nlohmann json (MIT)
 third_party/link/           Ableton Link (GPLv2+) + asio (Boost) 헤더
 bridge/                     브리지 규약(Protocol.h)과 호스트 프로그램 PocketDAWBridge
@@ -342,14 +348,15 @@ PocketDAW ──TCP(제어: 불러오기·파라미터·상태·창)──▶ Po
 
 ## 라이선스
 
-이 저장소의 코드는 GPL-3.0-or-later다 (`LICENSE`).
+이 저장소의 코드는 GPL-3.0-or-later다 (`LICENSE`). 앱에 드는 부품과 라이선스의 전체 목록은 `tools/parts.json` 이고, 앱 안에서는
+설정 → 정보 → 오픈소스 라이선스에서 전문까지 볼 수 있다. GPL 부품을 뺀 빌드를 만드는 법은 [docs/EDITIONS.md](docs/EDITIONS.md).
 Tracktion Engine은 GPLv3, JUCE는 AGPLv3로 가져다 쓰므로, 빌드한 앱을 배포할 때는
 전체 소스를 같은 조건으로 공개해야 한다. JUCE가 AGPL이라 네트워크로 서비스하는 경우에도
 소스 공개 의무가 생긴다는 점이 일반 GPL과 다르다.
 Airwindows 이펙트는 MIT 라이선스다 (Chris Johnson, Tracktion Engine에 포함).
 Dexed는 GPLv3다 (Pascal Gauthier 외, `third_party/dexed/LICENSE`).
 OB-Xf는 GPLv3다 (Surge Synth Team, 원작 OB-Xd는 2DaT·discoDSP, `third_party/obxf/LICENSE`).
-OB-Xf가 쓰는 fmt(MIT), simde(MIT), sst 라이브러리(MIT/GPLv3)는 각 폴더의 라이선스를 따른다. Dexed가 쓰는 tuning-library와
+OB-Xf가 쓰는 fmt(MIT), simde(MIT, `third_party/simde`), sst 라이브러리(MIT/GPLv3)는 각 폴더의 라이선스를 따른다. Dexed가 쓰는 tuning-library와
 surgesynthteam_tuningui는 MIT, MTS-ESP 클라이언트는 ODDSound의 0BSD식 허가 라이선스다 (각 폴더의 LICENSE).
 VitaRM은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들었다. 원작자의 요청에 따라 "Vital" 이름으로
 배포하지 않고, vital.audio 서비스에 접속하지 않는다. VitaRM이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),

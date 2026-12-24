@@ -6,6 +6,7 @@
 #include "../plugins/BuiltIns.h"
 #include "../plugins/orchestra/OrchestraProcessor.h"
 #include "../plugins/orchestra/OrchestraLibrary.h"
+#include "../plugins/voice/PulseVoice.h"
 #include "AppSettings.h"
 #include "Components.h"
 
@@ -72,6 +73,22 @@ inline std::vector<Item> forPlugin (te::Plugin& p)
                          juce::String::fromUTF8 ("녹음: Naked Drums (CC BY 4.0, Wilkinson Audio) · Big Rusty Drums (CC0, Karoryfer Samples) · Virtuosity Drums (CC0, Versilian Studios · Karoryfer Samples) · "
                                                  "body_percussion (CC0). 여러 마이크를 섞고 다듬어 줄였어요. 이 소리로 만든 곡은 어떤 조건도 없이 내 것이에요."),
                          false, true });
+        return out;
+    }
+
+    // 노래하는 목소리: 앱에 든 로봇은 조건이 없지만, 가져온 목소리에는 만든 이의 이용 규약이 있다
+    if (const auto* singer = dynamic_cast<voice::PulseVoiceProcessor*> (&wrapped->inner()); singer != nullptr && singer->voiceFolder() != juce::File())
+    {
+        const auto bank = singer->bank();
+        out.push_back ({ "voice:" + singer->voiceName(), juce::String::fromUTF8 ("Pulse Voice · ") + singer->voiceName(), juce::String::fromUTF8 ("목소리의 이용 규약"),
+                         juce::String::fromUTF8 ("가져온 목소리로 만든 노래는 그 목소리를 만든 이의 이용 규약(이름 적기 · 돈 받고 팔기 · 캐릭터 쓰기)을 따라야 해요.")
+                             + (bank != nullptr && bank->note().isNotEmpty() ? "\n\n" + bank->note() : juce::String()),
+                         true });
+        return out;
+    }
+    if (b.id.startsWith ("pulse-"))
+    {
+        out.push_back ({ "builtin:" + b.id, b.name, b.licence, juce::String::fromUTF8 ("Pulse 가 직접 만든 악기예요. 이 소리로 만든 곡은 어떤 조건도 없이 내 것이에요."), false, true });
         return out;
     }
 

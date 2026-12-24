@@ -1,4 +1,5 @@
 #define JUCE_CORE_INCLUDE_JNI_HELPERS 1
+#include "../Edition.h"
 #include <juce_core/juce_core.h>
 #include "DeviceScenario.h"
 #include "../engine/PerfLog.h"
@@ -209,6 +210,8 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         buildSong();
     else if (number_ == 4)
         buildBench();
+    else if (number_ == 5)
+        buildStudio();
     else
         build();
     log ("start scenario " + juce::String (number_) + ", output " + out_.getFullPathName());
@@ -240,7 +243,7 @@ DeviceScenario::~DeviceScenario()
 void DeviceScenario::timerCallback()
 {
     stopTimer();
-    // 단계마다: delayMs 만큼 기다린 뒤 run. until 이 있으면 참이 될 때까지 100ms 마다 본다.
+    // 단계마다: delayMs 만큼 기다린 뒤 run. until 이 있으면 참이 될 때까지 delayMs 마다 본다.
     // 단계 안에서 넣은 터치(누르기 → 떼기 등)는 큐 앞에 들어가 다음 단계보다 먼저 돈다.
     while (! steps_.empty())
     {
@@ -254,7 +257,7 @@ void DeviceScenario::timerCallback()
             try { done = step.until(); } catch (...) { done = true; }
             if (! done && waited < step.timeoutMs)
             {
-                startTimer (100);
+                startTimer (step.delayMs);
                 return;
             }
             if (! done)
@@ -602,23 +605,6 @@ void DeviceScenario::snap (const juce::String& name)
     {
         juce::Graphics g (image);
         g.fillAll (theme::background);
-        std::function<void (juce::Component&, juce::Point<int>)> draw = [&] (juce::Component& c, juce::Point<int> at)
-        {
-            if (! c.isVisible() || c.getWidth() <= 0 || c.getHeight() <= 0)
-                return;
-            if (juce::OpenGLContext::getContextAttachedTo (c) != nullptr || c.getCachedComponentImage() != nullptr)
-            {
-                // 이 부품은 GL 이 그린다: 바탕만 그리고 자식으로 내려간다
-                juce::Graphics::ScopedSaveState save (g);
-                g.setOrigin (at);
-                g.reduceClipRegion (c.getLocalBounds());
-                c.paint (g);
-                for (auto* child : c.getChildren())
-                    draw (*child, {});
-                return;
-            }
-            g.drawImageAt (c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f), at.x + c.getX(), at.y + c.getY());
-        };
         std::function<void (juce::Component&, juce::Point<int>)> drawRoot = [&] (juce::Component& c, juce::Point<int> origin)
         {
             for (auto* child : c.getChildren())
@@ -631,13 +617,12 @@ void DeviceScenario::snap (const juce::String& name)
                     g.setOrigin (origin + child->getPosition());
                     g.reduceClipRegion (child->getLocalBounds());
                     child->paint (g);
-                    drawRoot (*child, origin + child->getPosition());
+                    drawRoot (*child, {}); // 원점을 이미 옮겼다
                 }
                 else
                     g.drawImageAt (child->createComponentSnapshot (child->getLocalBounds(), true, 1.0f), origin.x + child->getX(), origin.y + child->getY());
             }
         };
-        juce::ignoreUnused (draw);
         drawRoot (t, {});
         for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
             if (auto* d = juce::Desktop::getInstance().getComponent (i); d != nullptr && d != &t && d->isShowing())
@@ -1159,11 +1144,110 @@ void DeviceScenario::build()
             main_.toggleMaximized();
     });
 
-    // 9. VitaRM 자체 화면: 아래 칸 · 브라우저를 열었을 때 · 크게 (화면 녹화로 실제 모습을 본다)
+    // 9. VitaRM 자체 화면: 아래 칸 · 브라우저를 열었을 때 · 크게 (화면 녹화로 실제 모습을 본다) (공개판에만 있다)
+    if (edition::gplParts)
+    {
+        then (500, [this]
+        {
+            auto* t = session_.addBuiltInTrack ("vial");
+            check (t != nullptr, "a VitaRM track is added");
+            if (t != nullptr)
+                session_.select (t, nullptr);
+            main_.showSide (MainComponent::Side::none);
+            main_.showPanel (MainComponent::Panel::plugins);
+        });
+        then (800, [this]
+        {
+            if (auto* tile = main_.pluginsArea().tile (0))
+            {
+                log ("VIDEO-MARK vitarm-open");
+                tile->nativeButton().onClick();
+            }
+            else
+                check (false, "the VitaRM tile is shown");
+        });
+        then (3500, [this]
+        {
+            auto* d = main_.pluginsArea().detail();
+            check (d != nullptr && d->nativeHolder() != nullptr, "VitaRM's own screen opens");
+            // 작은 화면에서는 위 막대까지 덮고 혼자 쓴다 (soloPlugin)
+            check (main_.pluginHasWholeWindow() || (main_.isMaximized() && main_.arrange().getHeight() < 40), "a plug-in's own screen opens full size over the tracks");
+            if (d != nullptr && d->nativeHolder() != nullptr)
+                log ("vitarm holder " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describe (&d->nativeHolder()->editor()) + " "
+                     + touchdiag::describeGL (d->nativeHolder()->editor()));
+            snap ("14-vitarm");
+            // 손가락으로 노브 하나를 위로 끌어 값이 바뀌는지 (소리만 나고 화면 조작이 안 되던 문제)
+            vitKnob_ = nullptr;
+            if (d != nullptr && d->nativeHolder() != nullptr)
+            {
+                std::function<void (juce::Component&)> find = [&] (juce::Component& c)
+                {
+                    for (auto* child : c.getChildren())
+                    {
+                        if (vitKnob_ != nullptr)
+                            return;
+                        if (! child->isShowing())
+                            continue;
+                        if (auto* sl = dynamic_cast<juce::Slider*> (child); sl != nullptr && sl->isRotary() && sl->isEnabled()
+                                                                             && sl->getScreenBounds().getWidth() >= 24
+                                                                             && d->nativeHolder()->getScreenBounds().contains (sl->getScreenBounds().getCentre()))
+                            vitKnob_ = sl;
+                        else
+                            find (*child);
+                    }
+                };
+                find (d->nativeHolder()->editor());
+            }
+            check (vitKnob_ != nullptr, "VitaRM shows a knob a finger can reach");
+            if (vitKnob_ != nullptr)
+            {
+                vitKnobValue_ = vitKnob_->getValue();
+                const auto at = toPeer (*vitKnob_, vitKnob_->getLocalBounds().getCentre().toFloat());
+                log ("vitarm knob " + vitKnob_->getName() + " at " + at.toString() + " value " + juce::String (vitKnobValue_, 4));
+                touch (at, true);
+                std::vector<Step> seq;
+                // 끝까지 올라간 노브는 아래로 (위로 끌면 값이 그대로라)
+                const auto mid = (vitKnob_->getMinimum() + vitKnob_->getMaximum()) * 0.5;
+                const auto dir = vitKnobValue_ > mid ? 12.0f : -12.0f;
+                for (int i = 1; i <= 8; ++i)
+                    seq.push_back ({ 40, [this, at, i, dir] { move (at.translated (0.0f, dir * (float) i)); }, {}, 0, "touch" });
+                seq.push_back ({ 40, [this, at, dir] { touch (at.translated (0.0f, dir * 8.0f), false); }, {}, 0, "touch" });
+                for (auto it = seq.rbegin(); it != seq.rend(); ++it)
+                    steps_.push_front (*it);
+            }
+        });
+        then (600, [this]
+        {
+            if (vitKnob_ != nullptr)
+                check (std::abs (vitKnob_->getValue() - vitKnobValue_) > 1.0e-4,
+                       "dragging a VitaRM knob with a finger changes it (" + juce::String (vitKnobValue_, 4) + " -> " + juce::String (vitKnob_->getValue(), 4) + ")");
+            log ("VIDEO-MARK vitarm-browser");
+            main_.showSide (MainComponent::Side::browser);
+        });
+        then (3500, [this]
+        {
+            if (auto* d = main_.pluginsArea().detail(); d != nullptr && d->nativeHolder() != nullptr)
+                log ("vitarm holder (browser) " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describeGL (d->nativeHolder()->editor()));
+            log ("VIDEO-MARK vitarm-smaller");
+            main_.showSide (MainComponent::Side::none);
+            if (auto* d = main_.pluginsArea().detail())
+                d->maximizeButton().onClick();
+        });
+        then (3500, [this]
+        {
+            if (auto* d = main_.pluginsArea().detail(); d != nullptr && d->nativeHolder() != nullptr)
+                log ("vitarm holder (smaller) " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describeGL (d->nativeHolder()->editor()));
+            log ("VIDEO-MARK vitarm-end");
+            if (auto* d = main_.pluginsArea().detail())
+                d->maximizeButton().onClick();
+        });
+    }
+
+    // 9-2. Pulse Wave 의 화면: 뜨고, 손가락으로 노브를 끌면 값이 바뀌고, 폰에서도 노브가 손가락 크기인지
     then (500, [this]
     {
-        auto* t = session_.addBuiltInTrack ("vial");
-        check (t != nullptr, "a VitaRM track is added");
+        auto* t = session_.addBuiltInTrack ("pulse-wave");
+        check (t != nullptr, "a Pulse Wave track is added");
         if (t != nullptr)
             session_.select (t, nullptr);
         main_.showSide (MainComponent::Side::none);
@@ -1172,87 +1256,45 @@ void DeviceScenario::build()
     then (800, [this]
     {
         if (auto* tile = main_.pluginsArea().tile (0))
-        {
-            log ("VIDEO-MARK vitarm-open");
             tile->nativeButton().onClick();
-        }
         else
-            check (false, "the VitaRM tile is shown");
+            check (false, "the Pulse Wave tile is shown");
     });
-    then (3500, [this]
+    then (1500, [this]
     {
         auto* d = main_.pluginsArea().detail();
-        check (d != nullptr && d->nativeHolder() != nullptr, "VitaRM's own screen opens");
-        // 작은 화면에서는 위 막대까지 덮고 혼자 쓴다 (soloPlugin)
-        check (main_.pluginHasWholeWindow() || (main_.isMaximized() && main_.arrange().getHeight() < 40), "a plug-in's own screen opens full size over the tracks");
-        if (d != nullptr && d->nativeHolder() != nullptr)
-            log ("vitarm holder " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describe (&d->nativeHolder()->editor()) + " "
-                 + touchdiag::describeGL (d->nativeHolder()->editor()));
-        snap ("14-vitarm");
-        // 손가락으로 노브 하나를 위로 끌어 값이 바뀌는지 (소리만 나고 화면 조작이 안 되던 문제)
+        auto* screen = d != nullptr ? d->waveScreen() : nullptr;
+        check (screen != nullptr, "Pulse Wave's own screen opens");
+        snap ("14-pulsewave");
         vitKnob_ = nullptr;
-        if (d != nullptr && d->nativeHolder() != nullptr)
-        {
-            std::function<void (juce::Component&)> find = [&] (juce::Component& c)
-            {
-                for (auto* child : c.getChildren())
-                {
-                    if (vitKnob_ != nullptr)
-                        return;
-                    if (! child->isShowing())
-                        continue;
-                    if (auto* sl = dynamic_cast<juce::Slider*> (child); sl != nullptr && sl->isRotary() && sl->isEnabled()
-                                                                         && sl->getScreenBounds().getWidth() >= 24
-                                                                         && d->nativeHolder()->getScreenBounds().contains (sl->getScreenBounds().getCentre()))
-                        vitKnob_ = sl;
-                    else
-                        find (*child);
-                }
-            };
-            find (d->nativeHolder()->editor());
-        }
-        check (vitKnob_ != nullptr, "VitaRM shows a knob a finger can reach");
-        if (vitKnob_ != nullptr)
-        {
-            vitKnobValue_ = vitKnob_->getValue();
-            const auto at = toPeer (*vitKnob_, vitKnob_->getLocalBounds().getCentre().toFloat());
-            log ("vitarm knob " + vitKnob_->getName() + " at " + at.toString() + " value " + juce::String (vitKnobValue_, 4));
-            touch (at, true);
-            std::vector<Step> seq;
-            // 끝까지 올라간 노브는 아래로 (위로 끌면 값이 그대로라)
-            const auto mid = (vitKnob_->getMinimum() + vitKnob_->getMaximum()) * 0.5;
-            const auto dir = vitKnobValue_ > mid ? 12.0f : -12.0f;
-            for (int i = 1; i <= 8; ++i)
-                seq.push_back ({ 40, [this, at, i, dir] { move (at.translated (0.0f, dir * (float) i)); }, {}, 0, "touch" });
-            seq.push_back ({ 40, [this, at, dir] { touch (at.translated (0.0f, dir * 8.0f), false); }, {}, 0, "touch" });
-            for (auto it = seq.rbegin(); it != seq.rend(); ++it)
-                steps_.push_front (*it);
-        }
+        if (screen == nullptr)
+            return;
+        screen->showPage (1);
+        auto* k = screen->knobFor (wave::f1Cut);
+        vitKnob_ = k != nullptr && k->isShowing() ? &k->slider() : nullptr;
+        check (vitKnob_ != nullptr && vitKnob_->getWidth() * mmPerPixel() > 5.0, "its filter knob is on screen, big enough for a finger (" + juce::String (vitKnob_ != nullptr ? vitKnob_->getWidth() * mmPerPixel() : 0.0, 1) + " mm)");
+        if (vitKnob_ == nullptr)
+            return;
+        vitKnob_->setValue (0.4, juce::sendNotificationSync);
+        vitKnobValue_ = vitKnob_->getValue();
+        const auto at = toPeer (*vitKnob_, vitKnob_->getLocalBounds().getCentre().toFloat());
+        touch (at, true);
+        std::vector<Step> seq;
+        for (int i = 1; i <= 8; ++i)
+            seq.push_back ({ 40, [this, at, i] { move (at.translated (0.0f, -10.0f * (float) i)); }, {}, 0, "touch" });
+        seq.push_back ({ 40, [this, at] { touch (at.translated (0.0f, -80.0f), false); }, {}, 0, "touch" });
+        for (auto it = seq.rbegin(); it != seq.rend(); ++it)
+            steps_.push_front (*it);
     });
     then (600, [this]
     {
         if (vitKnob_ != nullptr)
-            check (std::abs (vitKnob_->getValue() - vitKnobValue_) > 1.0e-4,
-                   "dragging a VitaRM knob with a finger changes it (" + juce::String (vitKnobValue_, 4) + " -> " + juce::String (vitKnob_->getValue(), 4) + ")");
-        log ("VIDEO-MARK vitarm-browser");
-        main_.showSide (MainComponent::Side::browser);
-    });
-    then (3500, [this]
-    {
-        if (auto* d = main_.pluginsArea().detail(); d != nullptr && d->nativeHolder() != nullptr)
-            log ("vitarm holder (browser) " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describeGL (d->nativeHolder()->editor()));
-        log ("VIDEO-MARK vitarm-smaller");
-        main_.showSide (MainComponent::Side::none);
-        if (auto* d = main_.pluginsArea().detail())
-            d->maximizeButton().onClick();
-    });
-    then (3500, [this]
-    {
-        if (auto* d = main_.pluginsArea().detail(); d != nullptr && d->nativeHolder() != nullptr)
-            log ("vitarm holder (smaller) " + d->nativeHolder()->getScreenBounds().toString() + " " + touchdiag::describeGL (d->nativeHolder()->editor()));
-        log ("VIDEO-MARK vitarm-end");
-        if (auto* d = main_.pluginsArea().detail())
-            d->maximizeButton().onClick();
+            check (vitKnob_->getValue() > vitKnobValue_ + 0.02, "dragging it up opens the filter (" + juce::String (vitKnobValue_, 3) + " -> " + juce::String (vitKnob_->getValue(), 3) + ")");
+        snap ("14-pulsewave-filter");
+        vitKnob_ = nullptr;
+        main_.pluginsArea().closeDetail();
+        if (main_.isMaximized())
+            main_.toggleMaximized();
     });
 
     // 10. Splice 에서 찾기. 브라우저에서 로그인을 마치면 이 주소로 앱이 불린다 (시작한 적 없는 로그인이므로 거절해야 맞다).

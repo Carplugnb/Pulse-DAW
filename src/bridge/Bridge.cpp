@@ -1,4 +1,6 @@
 #include "Bridge.h"
+#include "AddOn.h"
+#include "../Edition.h"
 #include "RemoteEditor.h"
 #include "WinScreen.h"
 #include "GpuInfo.h"
@@ -395,6 +397,7 @@ public:
         }
         pid_ = child;
         exitCode_ = 0;
+        addOnId_ = 0;
         if (fds[1] >= 0)
         {
             ::close (fds[1]);
@@ -404,8 +407,21 @@ public:
         return true;
     }
 
+    /** 따로 까는 앱이 띄운 것: 그 앱에 물어보고, 그 앱이 끝낸다 */
+    bool startInAddOn (int port, juce::String& error)
+    {
+        addOnId_ = addon::start (port, error);
+        return addOnId_ != 0;
+    }
+
     bool isRunning()
     {
+        if (addOnId_ != 0)
+        {
+            const auto code = addon::exitCode (addOnId_);
+            exitCode_ = (juce::uint32) code.value_or (0);
+            return ! code.has_value();
+        }
         if (pid_ <= 0)
             return false;
         int state = 0;
@@ -441,6 +457,8 @@ public:
 
     bool kill()
     {
+        if (addOnId_ != 0)
+            addon::kill (addOnId_);
         if (pid_ > 0)
             ::kill (pid_, SIGKILL);
         return true;
@@ -492,6 +510,7 @@ private:
     }
 
     pid_t pid_ = 0;
+    int addOnId_ = 0;
     int readFd_ = -1;
     juce::uint32 exitCode_ = 0;
     juce::MemoryBlock pending_;
@@ -582,6 +601,10 @@ juce::StringArray takeOpenedLinks()
                                                && (link.startsWithIgnoreCase ("https://") || link.startsWithIgnoreCase ("http://") || link.startsWithIgnoreCase ("mailto:")))
                 links.addIfNotAlreadyThere (link);
     }
+    if (! edition::windowsHere)
+        for (const auto& link : addon::links())
+            if (link.length() < 4000 && (link.startsWithIgnoreCase ("https://") || link.startsWithIgnoreCase ("http://") || link.startsWithIgnoreCase ("mailto:")))
+                links.addIfNotAlreadyThere (link);
     return links;
 }
 
@@ -774,6 +797,8 @@ juce::String placeDxvk (const Runtime& r, const juce::String& version)
 
 bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
 {
+    if (r.addOn)
+        return true; // 그 앱이 스스로 준비한다
     const RuntimeUse use (r.root);
     static std::mutex m; // 두 곳(검사 · 플러그인 띄우기)이 동시에 wineboot 를 돌리면 접두가 깨진다
     const std::lock_guard<std::mutex> lock (m);
@@ -792,17 +817,20 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
     // wineserver 소켓 폴더의 부모 (안드로이드: 설치할 때 "/tmp/.wine-%u" 를 "./tmp/wine-%u" 로 바꿨다)
     r.winePrefix().getChildFile ("tmp").createDirectory();
    #if JUCE_ANDROID
+    // 런타임 안에서 찾을 때 링크를 따라가지 않는다: 접두의 z: 는 기기의 "/" 라서, 권한이 느슨한 기기에서는 기기 전체를 뒤지느라 끝나지 않았다
+    constexpr auto noLinks = juce::File::FollowSymlinks::no;
     // 예전에 설치한 묶음도 고친다 (한 번 바꾸면 다시 찾지 않는다)
     if (r.root != juce::File() && ! r.root.getChildFile (".tmp-patched").exists())
     {
-        for (const auto& f : r.root.findChildFiles (juce::File::findFiles, true, "wineserver;ntdll.so"))
+        for (const auto& f : r.root.findChildFiles (juce::File::findFiles, true, "wineserver;ntdll.so", noLinks))
             if (! f.isSymbolicLink())
                 replaceBytesSameLength (f, "/tmp/.wine-%u", "./tmp/wine-%u");
         r.root.getChildFile (".tmp-patched").create();
     }
-    for (const auto& f : r.root.findChildFiles (juce::File::findFiles, true, "wineserver"))
-        if (! f.isSymbolicLink() && ::access (f.getFullPathName().toRawUTF8(), X_OK) != 0)
-            f.setExecutePermission (true);
+    if (const auto usual = r.root.getChildFile ("wine/bin/wineserver"); ! usual.existsAsFile() || ::access (usual.getFullPathName().toRawUTF8(), X_OK) != 0)
+        for (const auto& f : r.root.findChildFiles (juce::File::findFiles, true, "wineserver", noLinks))
+            if (! f.isSymbolicLink() && ::access (f.getFullPathName().toRawUTF8(), X_OK) != 0)
+                f.setExecutePermission (true);
    #endif
     // 들여다보기: reset-prefix 파일이 있으면 접두를 지우고 새로 만든다 (한 번만)
     if (const auto dbg = wineDebugFolder(); dbg != juce::File() && dbg.getChildFile ("reset-prefix").existsAsFile())
@@ -1000,7 +1028,24 @@ std::vector<Runtime> findRuntimes()
     }
 
    #if JUCE_ANDROID
-    if (! haveWindowsRuntime)
+    if (! edition::windowsHere)
+    {
+        // 이 앱은 Windows 플러그인을 스스로 돌리지 않는다: 따로 까는 앱이 있으면 그 앱이 돌린다
+        if (const auto s = addon::status(); s.stage != addon::Stage::missing)
+        {
+            Runtime r;
+            r.id = "addon";
+            r.name = u8 ("Windows 플러그인 앱");
+            r.windowsPaths = true;
+            r.addOn = true;
+            r.hasScreen = true;
+            if (s.stage != addon::Stage::ready)
+                r.problem = s.stage == addon::Stage::notAllowed ? u8 ("Windows 플러그인 앱에서 이 앱을 허락해 주세요")
+                                                                : s.text.isNotEmpty() ? s.text : u8 ("Windows 플러그인 앱을 기다리는 중이에요");
+            list.push_back (r);
+        }
+    }
+    else if (! haveWindowsRuntime)
     {
         Runtime r;
         r.id = "wine";
@@ -1030,7 +1075,7 @@ std::vector<Runtime> findRuntimes()
     const auto installedLocations = rememberedPluginLocations();
     for (auto& r : list)
     {
-        if (r.isRemote())
+        if (r.isRemote() || r.addOn)
             continue;
         r.pluginFolders.addIfNotAlreadyThere (userPluginsFolder (r.windowsPaths));
         if (r.windowsPaths)
@@ -1265,7 +1310,7 @@ static void clearRuntimeFolder (const juce::File& dir)
         return;
    #if ! JUCE_WINDOWS
     if (! dir.isSymbolicLink())
-        for (const auto& d : dir.findChildFiles (juce::File::findDirectories, true))
+        for (const auto& d : dir.findChildFiles (juce::File::findDirectories, true, "*", juce::File::FollowSymlinks::no))
             if (! d.isSymbolicLink())
                 ::chmod (d.getFullPathName().toRawUTF8(), 0700);
     ::chmod (dir.getFullPathName().toRawUTF8(), 0700);
@@ -1668,9 +1713,120 @@ ScanResult scan (te::Engine& engine, const Runtime& r, const juce::File& target,
             result.found.add (d);
         }
     }
-
+    writeKnownPlugins (engine);
     return result;
 }
+
+//==============================================================================
+// 다른 앱과 (AddOn.h · HostSide.cpp)
+juce::File knownPluginsFile() { return userPluginsFolder (true).getParentDirectory().getChildFile ("windows-plugins.xml"); }
+
+void writeKnownPlugins (te::Engine& engine)
+{
+    if (! edition::windowsHere)
+        return;
+    juce::XmlElement xml ("PLUGINS");
+    for (const auto& d : knownBridgedPlugins (engine))
+    {
+        juce::String runtimeId;
+        juce::File file;
+        if (! d.fileOrIdentifier.startsWith ("bridge:pc|") && parseIdentifier (d.fileOrIdentifier, runtimeId, file) && file.exists())
+            xml.addChildElement (d.createXml().release());
+    }
+    const auto text = xml.toString();
+    if (knownPluginsFile().loadFileAsString() != text)
+        knownPluginsFile().replaceWithText (text);
+}
+
+int registerAddOnPlugins (te::Engine& engine, const juce::String& text)
+{
+    auto& list = engine.getPluginManager().knownPluginList;
+    juce::Array<juce::PluginDescription> fresh;
+    if (const auto xml = juce::parseXML (text))
+        for (auto* e : xml->getChildIterator())
+        {
+            juce::PluginDescription d;
+            juce::String runtimeId;
+            juce::File file;
+            if (! d.loadFromXml (*e) || ! parseIdentifier (d.fileOrIdentifier, runtimeId, file))
+                continue;
+            d.fileOrIdentifier = makeIdentifier ("addon", file);
+            d.pluginFormatName = formatName;
+            fresh.add (d);
+        }
+    for (const auto& existing : list.getTypes())
+        if (existing.fileOrIdentifier.startsWith ("bridge:addon|"))
+            list.removeType (existing);
+    for (const auto& d : fresh)
+        list.addType (d);
+    return fresh.size();
+}
+
+#if ! JUCE_WINDOWS
+namespace
+{
+    struct Lent
+    {
+        juce::CriticalSection lock;
+        std::map<int, std::unique_ptr<BridgeChild>> hosts;
+        int last = 0;
+    };
+    Lent& lent() { static Lent l; return l; }
+}
+
+int startHostForOthers (int port, juce::String& error)
+{
+    std::optional<Runtime> r;
+    for (const auto& x : findRuntimes())
+        if (x.windowsPaths && ! x.addOn && x.isAvailable())
+            r = x;
+    if (! r)
+    {
+        error = "no runtime";
+        return 0;
+    }
+    if (juce::String log; ! preparePrefix (*r, log))
+    {
+        error = "wineboot: " + log.upToFirstOccurrenceOf ("\n", false, false);
+        return 0;
+    }
+    auto child = std::make_unique<BridgeChild>();
+    if (! child->start (r->command ({ "--connect", juce::String (port) }), 0))
+    {
+        error = "fork";
+        return 0;
+    }
+    auto& l = lent();
+    const juce::ScopedLock sl (l.lock);
+    // 끝난 것은 치운다 (번호는 다시 쓰지 않는다)
+    for (auto it = l.hosts.begin(); it != l.hosts.end();)
+        it = it->second->isRunning() ? std::next (it) : l.hosts.erase (it);
+    l.hosts[++l.last] = std::move (child);
+    return l.last;
+}
+
+std::optional<int> hostForOthersExit (int id)
+{
+    auto& l = lent();
+    const juce::ScopedLock sl (l.lock);
+    const auto it = l.hosts.find (id);
+    if (it == l.hosts.end())
+        return 255;
+    return it->second->isRunning() ? std::nullopt : std::optional<int> ((int) it->second->getExitCode());
+}
+
+void killHostForOthers (int id)
+{
+    auto& l = lent();
+    const juce::ScopedLock sl (l.lock);
+    if (const auto it = l.hosts.find (id); it != l.hosts.end())
+        it->second->kill();
+}
+#else
+int startHostForOthers (int, juce::String&) { return 0; }
+std::optional<int> hostForOthersExit (int) { return 255; }
+void killHostForOthers (int) {}
+#endif
 
 juce::Array<juce::PluginDescription> knownBridgedPlugins (te::Engine& engine)
 {
@@ -1774,6 +1930,7 @@ public:
         audio_.reset();
         link_.reset();
         shm_.reset();
+        lent_.reset();
         shmFile_.deleteFile();
     }
 
@@ -1781,7 +1938,12 @@ public:
     {
         std::unique_ptr<Process> p (new Process());
         p->use_ = std::make_shared<RuntimeUse> (r.root);
-        if (! p->createSharedMemory())
+        if (r.addOn && ! addon::connect (15000))
+        {
+            error = u8 ("Windows 플러그인 앱에 연결하지 못했어요");
+            return {};
+        }
+        if (! p->createSharedMemory (r))
         {
             error = u8 ("공유 메모리를 만들지 못했어요");
             return {};
@@ -1792,6 +1954,18 @@ public:
             error = u8 ("브리지 연결 포트를 열지 못했어요");
             return {};
         }
+
+       #if ! JUCE_WINDOWS
+        if (r.addOn)
+        {
+            if (! p->child_->startInAddOn (p->server_.getBoundPort(), error))
+            {
+                error = u8 ("Windows 플러그인 앱이 플러그인을 띄우지 못했어요: ") + error;
+                return {};
+            }
+            return p->waitForHello (r, error, timeoutMs) ? std::move (p) : nullptr;
+        }
+       #endif
 
         auto cmd = r.command ({ "--connect", juce::String (p->server_.getBoundPort()) });
        #if ! JUCE_WINDOWS
@@ -1814,26 +1988,30 @@ public:
             error = u8 ("브리지를 실행하지 못했어요");
             return {};
         }
+        return p->waitForHello (r, error, timeoutMs) ? std::move (p) : nullptr;
+    }
 
-        // 처음 Wine을 띄우면 오래 걸린다.
+    /** 띄운 호스트가 붙어 인사할 때까지. 처음 Wine을 띄우면 오래 걸린다. */
+    bool waitForHello (const Runtime& r, juce::String& error, int timeoutMs)
+    {
         const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
-        while (! p->helloReceived_.wait (100))
+        while (! helloReceived_.wait (100))
         {
-            if (! p->child_->isRunning())
+            if (! child_->isRunning())
             {
-                error = u8 ("브리지가 바로 끝나 버렸어요 (코드 ") + juce::String ((int) p->child_->getExitCode()) + ")";
-                return {};
+                error = u8 ("브리지가 바로 끝나 버렸어요 (코드 ") + juce::String ((int) child_->getExitCode()) + ")";
+                return false;
             }
             if (juce::Time::getMillisecondCounter() > deadline)
             {
                 error = u8 ("브리지가 응답하지 않아요");
-                return {};
+                return false;
             }
         }
-
-        p->hostShmPath_ = r.toHostPath (p->shmFile_);
-        return p;
+        noteHostPath (r);
+        return true;
     }
+    void noteHostPath (const Runtime& r) { hostShmPath_ = lent_ != nullptr ? lent_->hostName : r.toHostPath (shmFile_); }
 
     /** 네트워크로 붙는다 (PC 브리지). waitHello면 호스트의 hello까지 기다린다 (서버 연결은 hello가 없다). */
     static std::unique_ptr<Process> connect (const juce::String& host, int port, bool waitHello, juce::String& error, int timeoutMs = 8000)
@@ -1880,7 +2058,10 @@ public:
 
     std::function<void (const juce::MemoryBlock&)> onAudio;
 
-    pdbridge::SharedBlock* shared() const { return shm_ != nullptr ? static_cast<pdbridge::SharedBlock*> (shm_->getData()) : nullptr; }
+    pdbridge::SharedBlock* shared() const
+    {
+        return static_cast<pdbridge::SharedBlock*> (lent_ != nullptr ? lent_->data() : shm_ != nullptr ? shm_->getData() : nullptr);
+    }
     juce::String hostShmPath() const { return hostShmPath_; }
     bool isAlive() const { return alive_.load() && link_ != nullptr; }
 
@@ -2031,7 +2212,7 @@ private:
     static std::unique_ptr<Process> join (const Runtime& r, const juce::String& key)
     {
         std::unique_ptr<Process> p (new Process());
-        if (! p->createSharedMemory() || ! p->server_.beginWaitingForSocket (0, "127.0.0.1"))
+        if (! p->createSharedMemory (r) || ! p->server_.beginWaitingForSocket (0, "127.0.0.1"))
             return {};
 
         // 묶음을 잡은 채로 부탁한다: 그동안 그 플러그인이 지워지지 않게 (지우는 쪽은 잠깐 기다린다)
@@ -2058,7 +2239,7 @@ private:
         p->child_ = host->child_;
         p->answering_ = host->answering_;
         p->use_ = host->use_;
-        p->hostShmPath_ = r.toHostPath (p->shmFile_);
+        p->noteHostPath (r);
         p->poolKey_ = key;
         pool().sessions.push_back (p.get());
         return p;
@@ -2115,8 +2296,18 @@ private:
         Process& owner;
     };
 
-    bool createSharedMemory()
+    bool createSharedMemory (const Runtime& r)
     {
+        if (r.addOn)
+        {
+            // 파일은 그 앱의 폴더에 있고, 이 앱은 받은 번호로 비춰 본다
+            lent_ = addon::SharedMemory::create (sizeof (pdbridge::SharedBlock));
+            if (lent_ == nullptr)
+                return false;
+            shared()->magic = pdbridge::sharedMagic;
+            shared()->version = pdbridge::protocolVersion;
+            return true;
+        }
         static std::atomic<int> counter { 0 };
         auto dir = juce::File ("/dev/shm");
         if (! dir.isDirectory() || ! dir.hasWriteAccess())
@@ -2202,6 +2393,7 @@ private:
     juce::File shmFile_;
     juce::String hostShmPath_;
     std::unique_ptr<juce::MemoryMappedFile> shm_;
+    std::unique_ptr<addon::SharedMemory> lent_; // 따로 까는 앱이 만들어 준 것
     juce::WaitableEvent helloReceived_;
     std::atomic<bool> alive_ { false };
 
@@ -3396,7 +3588,9 @@ bool BridgeFormat::doesPluginStillExist (const juce::PluginDescription& d)
 
     juce::String runtimeId;
     juce::File file;
-    return parseIdentifier (d.fileOrIdentifier, runtimeId, file) && file.exists();
+    if (! parseIdentifier (d.fileOrIdentifier, runtimeId, file))
+        return false;
+    return runtimeId == "addon" || file.exists(); // 다른 앱의 폴더는 들여다볼 수 없다: 열 때 안다
 }
 
 void BridgeFormat::createPluginInstance (const juce::PluginDescription& d, double sampleRate, int blockSize,
@@ -3412,7 +3606,17 @@ void BridgeFormat::createPluginInstance (const juce::PluginDescription& d, doubl
         return;
     }
 
-    const auto r = findRuntime (runtimeId);
+    auto r = findRuntime (runtimeId);
+    if (! edition::windowsHere && ! r && runtimeId != "pc")
+    {
+        // 스스로 돌리는 판에서 만든 곡: 같은 플러그인이 따로 까는 앱에 있으면 그것으로 연다
+        for (const auto& known : knownBridgedPlugins (engine_))
+            if (known.fileOrIdentifier.startsWith ("bridge:addon|") && known.name == d.name && known.uniqueId == d.uniqueId)
+            {
+                createPluginInstance (known, sampleRate, blockSize, std::move (callback));
+                return;
+            }
+    }
     if (! r || ! r->isAvailable())
     {
         callback (nullptr, r ? r->problem : u8 ("이 기기에는 없는 브리지 런타임이에요: ") + runtimeId);

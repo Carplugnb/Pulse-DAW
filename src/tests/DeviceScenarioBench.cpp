@@ -205,7 +205,7 @@ void DeviceScenario::buildBench()
         log ("BENCH play button returned in " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0_, 0) + " ms");
         session_.takePeakDb (nullptr);
     });
-    waitUntil ("first sound", 5000, [this] { return session_.takePeakDb (nullptr) > -60.0f; });
+    waitUntil ("first sound", 5000, [this] { return session_.takePeakDb (nullptr) > -60.0f; }, 3);
     then (10, [this]
     {
         log ("BENCH first sound " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0_, 0) + " ms after pressing play");

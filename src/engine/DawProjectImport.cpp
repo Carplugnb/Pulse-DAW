@@ -5,6 +5,7 @@
 #include "Session.h"
 #include "SessionInternal.h"
 #include "Sounds.h"
+#include "../plugins/BuiltIns.h"
 
 namespace pd
 {
@@ -13,11 +14,12 @@ namespace
 {
     juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
 
-    /** 우리 안에도 있는 신스: 상태를 그대로 넣으면 같은 소리가 난다 */
+    /** 우리 안에도 있는 신스: 상태를 그대로 넣으면 같은 소리가 난다 (이 판에 들어 있을 때만) */
     juce::String ownSynth (const juce::String& device)
     {
         const auto name = device.toLowerCase().trim();
-        return name == "vital" || name == "vitalium" || name == "vial" ? "vial" : name == "dexed" ? "dexed" : name == "ob-xf" ? "obxf" : juce::String();
+        const juce::String id = name == "vital" || name == "vitalium" || name == "vial" ? "vial" : name == "dexed" ? "dexed" : name == "ob-xf" ? "obxf" : "";
+        return findBuiltIn (id) != nullptr ? id : juce::String();
     }
 
     bool looksLikeDrums (const juce::String& name)

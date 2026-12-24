@@ -23,7 +23,7 @@ public:
 
     /** 안드로이드: 게임 루프로 켜졌는지 (TEST_LOOP 인텐트). */
     static bool launchedAsTestLoop();
-    /** 몇 번 시나리오인지 (게임 루프 인텐트의 scenario, PC 는 PD_SCENARIO): 1 조작성 · 2 Windows 플러그인 · 3 곡 만들기 */
+    /** 몇 번 시나리오인지 (게임 루프 인텐트의 scenario, PC 는 PD_SCENARIO): 1 조작성 · 2 Windows 플러그인 · 3 곡 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 */
     static int scenarioNumber();
     /** 결과 폴더: 안드로이드는 /sdcard/Android/data/<패키지>/files/scenario (Test Lab 이 가져간다). */
     static juce::File defaultOutputFolder();
@@ -44,12 +44,13 @@ private:
         juce::String name;
     };
     void then (int delayMs, std::function<void()> fn) { steps_.push_back ({ delayMs, std::move (fn), {}, 0, {} }); }
-    void waitUntil (const juce::String& name, int timeoutMs, std::function<bool()> cond) { steps_.push_back ({ 100, {}, std::move (cond), timeoutMs, name }); }
+    void waitUntil (const juce::String& name, int timeoutMs, std::function<bool()> cond, int everyMs = 100) { steps_.push_back ({ everyMs, {}, std::move (cond), timeoutMs, name }); }
     void timerCallback() override;
     void build();
     void buildWine();  // 2: Wine + Box64 런타임 설치 · 접두 · 검사 · 플러그인 띄우기 · 소리 · 화면 멈춤
     void buildSong();  // 3: 곡 하나를 처음부터 끝까지 (DeviceScenarioSong.cpp)
     void buildBench(); // 4: 한계 재기 (DeviceScenarioBench.cpp)
+    void buildStudio(); // 5: 노래하는 트랙 · 직접 만든 신스와 이펙트 (DeviceScenarioStudio.cpp)
     int lateSounds() const;
     juce::int64 soundMemoryMb() const;
     bool benchStopped_[3] {}; // 예전 방식 · 고친 것 · 버퍼까지 저절로 (DeviceScenarioBench.cpp 의 modes)
