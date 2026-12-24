@@ -385,22 +385,25 @@ private:
                 rows_.back().preview = true;
             }
 
-            rows_.push_back ({ true, juce::String::fromUTF8 ("오픈소스 신스"), {}, {}, {} });
-            for (auto& b : builtInPlugins())
+            for (const auto ours : { true, false })
             {
-                if (! b.isInstrument)
-                    continue;
+                rows_.push_back ({ true, juce::String::fromUTF8 (ours ? "Pulse 악기" : "다른 곳에서 만든 신스 (오픈소스)"), {}, {}, {} });
+                for (auto& b : builtInPlugins())
+                {
+                    if (! b.isInstrument || b.ours() != ours)
+                        continue;
 
-                rows_.push_back ({ false, b.name, b.description + juce::String::fromUTF8 (" · ") + b.licence,
-                                   [this, id = b.id]
-                                   {
-                                       if (auto* t = session_.selectedTrack())
-                                           session_.setBuiltInInstrument (*t, id);
-                                   },
-                                   [this, id = b.id] { session_.addBuiltInTrack (id); } });
-                rows_.back().tags = tags::tagsFor (b.id);
-                rows_.back().key = "builtin:" + b.id;
-                rows_.back().preview = true;
+                    rows_.push_back ({ false, b.name, b.line(),
+                                       [this, id = b.id]
+                                       {
+                                           if (auto* t = session_.selectedTrack())
+                                               session_.setBuiltInInstrument (*t, id);
+                                       },
+                                       [this, id = b.id] { session_.addBuiltInTrack (id); } });
+                    rows_.back().tags = tags::tagsFor (b.id);
+                    rows_.back().key = "builtin:" + b.id;
+                    rows_.back().preview = true;
+                }
             }
 
             addBridgeRows (true);
@@ -439,7 +442,7 @@ private:
                     continue;
                 const auto cat = b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
                 categories.addIfNotAlreadyThere (cat);
-                byCategory[cat].push_back ({ false, b.name, b.description + juce::String::fromUTF8 (" · ") + b.licence,
+                byCategory[cat].push_back ({ false, b.name, b.line(),
                                              [this, desc = describe (b), id = b.id]
                                              {
                                                  if (auto* t = session_.selectedTrack())

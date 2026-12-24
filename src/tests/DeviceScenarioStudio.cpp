@@ -103,6 +103,7 @@ void DeviceScenario::buildStudio()
         if (auto* t = session_.tracks().getFirst())
             if (auto* inst = session_.instrumentOf (*t))
             {
+                session_.select (t, nullptr); // 고른 트랙의 화면만 열려 있는다
                 main_.showPanel (MainComponent::Panel::plugins);
                 main_.pluginsArea().openEditor (t->itemID, inst->itemID, true);
             }
@@ -158,6 +159,7 @@ void DeviceScenario::buildStudio()
         if (auto* t = session_.tracks().getFirst())
             if (auto* inst = session_.instrumentOf (*t))
             {
+                session_.select (t, nullptr);
                 t0_ = juce::Time::getMillisecondCounterHiRes();
                 main_.showPanel (MainComponent::Panel::plugins);
                 main_.pluginsArea().openEditor (t->itemID, inst->itemID, true);
