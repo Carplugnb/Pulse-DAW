@@ -133,6 +133,17 @@ jobs:
         with:
           root: PocketDAW
 
+      # 같은 소리라도 새로 만들면 파일이 달라진다 (Ogg 의 흐름 번호는 제비뽑기). 그러면 업데이트를 받는 사람이 200 MB 를 다시 받는다:
+      # 소리가 같은 묶음은 지금 올라가 있는 판의 파일을 그대로 쓴다. 못 받아도 빌드는 이어 간다
+      - name: 올라가 있는 판의 소리 이어 쓰기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          exec > >(tee -a "$LOG") 2>&1
+          gh release download android-latest -R "$GITHUB_REPOSITORY" -p Pulse-android-arm64.apk -O released.apk || echo "::warning::올라가 있는 판을 받지 못해 소리 묶음을 새로 만든 그대로 넣어요"
+          [ ! -s released.apk ] || python3 PocketDAW/tools/sounds/keep_released.py released.apk sound-packs
+          rm -f released.apk
+
       - name: 소리를 APK 에셋으로
         run: |
           exec > >(tee -a "$LOG") 2>&1

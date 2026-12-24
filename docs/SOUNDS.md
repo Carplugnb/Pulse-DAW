@@ -36,6 +36,8 @@ python3 tools/sounds/build_electro.py --src ~/sfz    # 808 · 트랩 · 하우�
 ## 악기 (Pulse Sounds, `src/plugins/sounds`)
 
 녹음한 악기 묶음(`.psnd`) 27개와 소리 목록 `resources/sounds/patches.json`. 묶음은 커서(약 210 MB) 저장소에 넣지 않고 CI 가 만들어 APK 에 넣는다.
+새로 만들면 소리는 같아도 파일이 달라지므로 (Ogg 의 흐름 번호는 제비뽑기), 소리가 같은 묶음은 올라가 있는 판의 파일을 그대로 쓴다
+(`tools/sounds/keep_released.py`): 업데이트를 받는 사람이 같은 소리를 다시 받지 않는다.
 
 | 묶음 | 원래 녹음 | 만든 이 | 라이선스 |
 |---|---|---|---|
