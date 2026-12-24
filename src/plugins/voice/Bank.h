@@ -57,6 +57,8 @@ private:
     juce::AudioFormatManager formats_;
 };
 
+/** 일본어 윈도의 글(Shift_JIS)로 적는다. 거기 없는 글자가 있으면 false */
+bool writeShiftJis (const juce::String&, juce::MemoryBlock&);
 /** 일본어 윈도의 글(Shift_JIS)이거나 UTF-8 인 것을 읽는다 */
 juce::String readText (const void* data, size_t size);
 

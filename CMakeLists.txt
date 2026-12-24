@@ -138,6 +138,7 @@ target_sources(PocketDAW PRIVATE
     src/plugins/voice/PulseVoice.cpp
     src/engine/VoiceScore.cpp
     src/engine/ScoreFiles.cpp
+    src/engine/ScoreWrite.cpp
     src/engine/Stems.cpp
     src/engine/Expression.cpp
     src/engine/Flashback.cpp

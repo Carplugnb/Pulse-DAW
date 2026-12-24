@@ -226,6 +226,8 @@ public:
     std::function<void()> onShowTuner;
     /** 클립 메뉴의 'MIDI 파일로 내보내기'. */
     std::function<void()> onExportClipMidi;
+    /** 노래하는 트랙의 '노래 파일로 내보내기' 에 넣을 항목들 */
+    std::function<void (juce::PopupMenu&, te::EditItemID track)> onScoreItems;
     /** 파일 가져오기: 오디오 · MIDI · 휴대폰 녹음 · 동영상 소리 · 다른 DAW 의 곡 (여러 개도) */
     std::function<void()> onImportFiles;
     /** 영상 보며 만들기: 붙여 둔 영상의 창을 열거나, 없으면 고르게 한다 */

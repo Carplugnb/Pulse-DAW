@@ -535,6 +535,10 @@ MainComponent::MainComponent (Session& s)
             });
         });
     };
+    tracks_.arrange().onScoreItems = [this] (juce::PopupMenu& m, te::EditItemID track)
+    {
+        transfer_.addScoreItems (m, track, [this] (bool ok, const juce::String& text) { report (ok, text); });
+    };
     tracks_.arrange().onExportClipMidi = [this]
     {
         if (auto* clip = session_.selectedClip())
