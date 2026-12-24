@@ -18,8 +18,11 @@
        → 잠깐(40 µs)만 돌고 잔다. 노드를 끝낸 쪽이 깨운다.
     5. 블록마다 (1초에 500번) 일꾼을 모두 깨우느라 멈춰 있어도 코어 하나의 절반을 썼다. → 요즘 블록에 든 일의 양만큼만 깨운다.
        가벼운 곡은 콜백 스레드 혼자 만든다.
+    6. 휴대폰의 코어는 서로 다른데 빠른 코어만 썼다. 가장 흔한 2 + 6 구성에서는 칩이 할 수 있는 일의 절반을 버리는 셈이었다.
+       → 느린 코어에도 일꾼을 앉히고 가벼운 트랙을 준다. 무거운 트랙부터 만들고, 모두가 기다리는 버스 · 마스터는 빠른 코어가 맡는다.
+       자리는 Cores.h 의 planSeats 가 정한다. 멈춰 있거나 가벼울 때는 콜백 스레드도 느린 코어로 갈 수 있게 풀어 준다.
 
-    엔진 쪽 갈고리는 tools/patch_tracktion.sh 의 pulseAudioThreads(1~3) · pulseNoStarve(4) · pulseLazyWorkers(5). */
+    엔진 쪽 갈고리는 tools/patch_tracktion.sh 의 pulseAudioThreads(1~3) · pulseNoStarve(4) · pulseLazyWorkers(5) · pulseCores(6). */
 namespace pd::audioboost
 {
 
@@ -43,8 +46,11 @@ Load takeLoad();
 /** 기록 · 시험용: 지금 상태 한 줄 ("5 workers at nice -19 on 6 big cores, hint session on 6 threads"). */
 juce::String describe();
 
-/** 시험용(기기에서 앞뒤를 비교할 때): 예전 방식으로 되돌리거나 다시 켠다. 새로 만들어지는 일꾼부터 듣는다. */
+/** 시험용(기기에서 앞뒤를 비교할 때): false 면 0.19 처럼 빠른 코어만, 트랙은 놓인 차례대로. */
 void setEnabled (bool);
 bool isEnabled();
+
+/** 재생을 누르기 직전에 (메시지 스레드): 콜백 스레드를 미리 빠른 코어로 옮긴다. */
+void expectLoad();
 
 } // namespace pd::audioboost

@@ -9,6 +9,7 @@
 #include "SpliceTest.h"
 #include "DrumTest.h"
 #include "AudioPathTest.h"
+#include "CoresTest.h"
 #include "DawProjectTest.h"
 #include "SoundTest.h"
 #include "SynthVoicesTest.h"
@@ -2576,6 +2577,11 @@ inline int runSelfTest()
         test::selfTestSounds (check);
         return check.finish ("SELFTEST(sounds)");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "cores")
+    {
+        test::selfTestCores (check);
+        return check.finish ("SELFTEST(cores)");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "stream")
     {
         test::selfTestStream (check);
@@ -3095,28 +3101,6 @@ inline int runSelfTest()
     //==========================================================================
     // 모바일 SoC 맞춤 (DeviceTuning.h)
     {
-        using tuning::Core;
-        // 스냅드래곤 8 Gen 2: X3 1 + A715/A710 4 + A510 3
-        const std::vector<Core> gen2 { { 280, 2016000 }, { 280, 2016000 }, { 280, 2016000 },
-                                       { 870, 2803200 }, { 870, 2803200 }, { 870, 2803200 }, { 870, 2803200 },
-                                       { 1024, 3187200 } };
-        // 스냅드래곤 8 Elite: 큰 코어만 8개 (Oryon 6 + 2)
-        const std::vector<Core> elite { { 870, 3532800 }, { 870, 3532800 }, { 870, 3532800 }, { 870, 3532800 },
-                                        { 870, 3532800 }, { 870, 3532800 }, { 1024, 4320000 }, { 1024, 4320000 } };
-        // 스냅드래곤 6 Gen 1: A78 4 + A55 4. 주파수는 비슷해도 capacity로 가른다
-        const std::vector<Core> six { { 372, 1804800 }, { 372, 1804800 }, { 372, 1804800 }, { 372, 1804800 },
-                                      { 1024, 2208000 }, { 1024, 2208000 }, { 1024, 2208000 }, { 1024, 2208000 } };
-        // capacity가 없는 커널: 주파수 차가 크면 작은 코어를 뺀다 (7+ Gen 2: 1.8 / 2.49 / 2.91 GHz)
-        const std::vector<Core> freqOnly { { 0, 1804800 }, { 0, 1804800 }, { 0, 1804800 }, { 0, 1804800 },
-                                           { 0, 2496000 }, { 0, 2496000 }, { 0, 2496000 }, { 0, 2918400 } };
-        // 정보가 없는 기기 (에뮬레이터 등)
-        const std::vector<Core> unknown (4);
-
-        check (tuning::pickAudioCores (gen2) == 5, "8 Gen 2: little cores are left out (5 audio threads)");
-        check (tuning::pickAudioCores (elite) == 6, "8 Elite: all big cores, capped at 6");
-        check (tuning::pickAudioCores (six) == 4, "6 Gen 1: only the 4 A78 cores");
-        check (tuning::pickAudioCores (freqOnly) == 4, "no capacity info: frequency alone leaves out the 1.8 GHz cores");
-        check (tuning::pickAudioCores (unknown) == 4, "unknown device keeps every core");
         check (tuning::pickSampleRate ({ 44100.0, 48000.0 }, 44100.0) == 48000.0, "48 kHz (Android native) is preferred");
         check (tuning::pickSampleRate ({ 44100.0 }, 44100.0) == 44100.0, "keeps current rate when 48 kHz is missing");
         check (tuning::pickBufferSize ({ 192, 384, 576, 768, 1920 }, 48000.0) == 576, "buffer: smallest burst multiple >= 10 ms");
@@ -3133,16 +3117,9 @@ inline int runSelfTest()
                    && tuning::classify (12000, 3400000, 8) == DeviceClass::recommended
                    && tuning::classify (8000, 2400000, 4) == DeviceClass::capable,
                "device classes: Snapdragon 8 Elite class is recommended, budget phones get bigger buffers and advice");
-        {
-            std::vector<tuning::Core> dimensity9300;
-            for (auto cap : { 1024, 930, 930, 930, 600, 600, 600, 600 })
-                dimensity9300.push_back ({ cap, 0 });
-            check (tuning::pickAudioCores (dimensity9300) == 6
-                       && systeminfo::chipFamily ("MediaTek MT6989") == "Dimensity" && systeminfo::chipFamily ("Qualcomm SM8750") == "Snapdragon"
-                       && systeminfo::chipFamily ("Samsung s5e9945") == "Exynos",
-                   "all-big-core Dimensity chips use six audio threads; chip families are recognised");
-        }
-        check (tuning::audioThreadCount() >= 1, "audio thread count is positive");
+        check (systeminfo::chipFamily ("MediaTek MT6989") == "Dimensity" && systeminfo::chipFamily ("Qualcomm SM8750") == "Snapdragon"
+                   && systeminfo::chipFamily ("Samsung s5e9945") == "Exynos",
+               "chip families are recognised");
     }
 
     {
@@ -7146,6 +7123,7 @@ inline int runSelfTest()
     test::selfTestSounds (check);
     test::selfTestApkDelta (check);
     test::selfTestStream (check);
+    test::selfTestCores (check);
     test::selfTestFiles (check);
     test::selfTestDawProject (check);
     test::selfTestSynthVoices (check);

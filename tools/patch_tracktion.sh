@@ -201,7 +201,7 @@ struct PulseBlockTimer
 """)
     open(devices, 'w').write(s)
 PY
-grep -q "pulseStarted();" "$T/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp"
+grep -q "pulseStarted" "$T/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp"
 grep -q "pulseTimer (numSamples" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"
 echo "Tracktion 오디오 스레드 패치 완료"
 
@@ -990,3 +990,29 @@ PY
 grep -q "pulseWaitForWorkers (\*preparedNode)" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp"
 grep -q "pulseSetLive (true)" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp"
 echo "Tracktion 일꾼 깨우기 패치 완료"
+
+# 14) 서로 다른 코어를 다 쓴다 (src/engine/Cores.h 에 까닭과 자리 정하기). 표시: pulseCores
+#     - 트랙(악기 + 이펙트)을 그래프에 놓인 차례대로 나눠 주어서, 무거운 트랙이 맨 뒤에 있으면 모두가 그 하나를 기다렸다.
+#       → 트랙마다 걸리는 시간을 재서 무거운 것부터 준다.
+#     - 휴대폰의 느린 코어는 놀았다. 가장 흔한 2 + 6 구성에서는 칩이 할 수 있는 일의 절반쯤이다. → 느린 코어에도 일꾼을 앉히고,
+#       가벼운 트랙부터, 다른 코어들이 나머지를 끝내기 전에 마칠 수 있는 것만 준다. 버스와 마스터처럼 모두가 기다리는 것은 주지 않는다.
+#     - 일꾼을 빠른 쪽 · 느린 쪽 두 무리로 재우고, 필요한 수만큼 한 번에 깨운다 (PulsePool).
+if ! grep -q "pulseCores" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h"; then
+  patch -s -d "$T" -p1 < "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/patches/tracktion-cores.patch"
+fi
+python3 - "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseCores' not in s:
+    a = """                                                                     edit.engine.getEngineBehaviour().getNumberOfCPUsToUseForAudio(),
+"""
+    assert s.count(a) == 1, 'numThreads'
+    s = s.replace(a, """                                                                     (size_t) std::max (0, edit.engine.getEngineBehaviour().getNumberOfCPUsToUseForAudio() - 1), // pulseCores: like updateNumCPUs()
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "struct PulsePool" "$T/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp"
+grep -q "pulseTakeChain" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp"
+grep -q "pulseCores: like updateNumCPUs" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp"
+echo "Tracktion 코어 나눠 쓰기 패치 완료"

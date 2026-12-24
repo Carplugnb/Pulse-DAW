@@ -2,6 +2,7 @@
 #include "DeviceTuning.h"
 #include "PerfLog.h"
 #include "../plugins/BuiltIns.h"
+#include <tracktion_graph/tracktion_graph.h>
 #include <atomic>
 
 #if JUCE_ANDROID
@@ -11,8 +12,8 @@
  #include <unistd.h>
 #endif
 
-// 엔진 쪽 갈고리 (tools/patch_tracktion.sh 4번)
-namespace tracktion::inline graph { extern std::atomic<void (*)()> pulseWorkerStarted; }
+// 엔진 쪽 갈고리 (tools/patch_tracktion.sh 4번, tools/patches/tracktion-cores.patch)
+namespace tracktion::inline graph { extern std::atomic<void (*) (int index)> pulseWorkerStarted; }
 namespace tracktion::inline engine
 {
 extern std::atomic<void (*) (juce::int64, juce::int64, int, double)> pulseBlockDone;
@@ -36,20 +37,67 @@ std::atomic<int> blocks { 0 }, lateBlocks { 0 }, workersStarted { 0 };
 #if JUCE_ANDROID
 
 constexpr int maxThreads = 16;
-std::atomic<int> workerIds[maxThreads] {}; // 일꾼 스레드의 번호 (0 = 빈 자리)
+std::atomic<int> workerIds[maxThreads] {}; // 일꾼 스레드의 번호 (0 = 빈 자리). 느린 코어의 일꾼은 음수로 적는다
 std::atomic<int> audioId { 0 };            // 콜백 스레드의 번호
 std::atomic<bool> threadsChanged { false };
-std::atomic<int> raised { 0 }, seated { 0 };
-cpu_set_t bigCores;
-int numBigCores = 0; // 0 = 코어를 가리지 않는다
+cpu_set_t fastCores, slowCores, anyCore;
+bool choosy = false; // 코어가 서로 달라서 자리를 가린다
+float speedOf[CPU_SETSIZE] {};
+int ticks = 0;
 
 bool alive (int tid) { return tid > 0 && juce::File ("/proc/self/task/" + juce::String (tid)).isDirectory(); }
 
-/** 너무 작은 코어에는 앉지 않는다 (지금 스레드) */
-bool seat()
+/** 스레드(0 = 지금 스레드)를 그 코어들에 앉힌다 */
+bool seat (int tid, const cpu_set_t& on)
 {
-    return numBigCores > 0 && sched_setaffinity (0, sizeof (bigCores), &bigCores) == 0;
+    return choosy && sched_setaffinity (tid, sizeof (cpu_set_t), &on) == 0;
 }
+
+/** 지금 앉은 코어의 빠르기 (엔진이 잰 시간을 코어끼리 견줄 수 있게 고칠 때) */
+float speedNow()
+{
+    const auto cpu = sched_getcpu();
+    return cpu >= 0 && cpu < CPU_SETSIZE && speedOf[cpu] > 0.0f ? speedOf[cpu] : 1.0f;
+}
+
+/** 콜백 스레드의 자리. 일이 가벼우면 어디든 (느린 코어가 전기를 훨씬 덜 쓴다), 무거워지면 바로 빠른 코어로.
+    느린 코어로 갔다가 금방 돌아오면 다음에는 더 오래 기다린다: 두 자리를 왔다 갔다 하지 않게. */
+struct CallbackSeat
+{
+    static constexpr double heavy = 0.30, light = 0.10; // 블록 길이에서 차지한 몫
+    std::atomic<bool> onFast { true };
+    std::atomic<bool> stay { false };   // 곧 일이 늘 것이다 (재생을 눌렀다)
+    double lightFor = 0.0, patience = 4.0, since = 0.0; // 초
+
+    /** 콜백 스레드에서 블록마다 */
+    void block (double share, double seconds)
+    {
+        since += seconds;
+        const auto asked = stay.exchange (false, std::memory_order_relaxed);
+        if (onFast.load (std::memory_order_relaxed))
+        {
+            lightFor = asked || share > light ? 0.0 : lightFor + seconds;
+            if (lightFor > patience && seat (0, anyCore))
+                move (false);
+        }
+        else if (asked || share > heavy)
+        {
+            seat (0, fastCores);
+            if (! asked)
+                patience = since < 10.0 ? juce::jmin (120.0, patience * 2.0) : 4.0;
+            move (true);
+        }
+    }
+
+    void move (bool fast)
+    {
+        onFast = fast;
+        lightFor = since = 0.0;
+        moves.fetch_add (1, std::memory_order_relaxed);
+    }
+    std::atomic<int> moves { 0 };
+};
+CallbackSeat callbackSeat;
 
 /** 안드로이드의 성능 힌트(ADPF). Android 13 부터 있고, 없으면 아무것도 하지 않는다. */
 struct Hints
@@ -88,31 +136,31 @@ struct Hints
 };
 Hints& hints() { static Hints h; return h; }
 
-void workerStarted()
+void workerStarted (int index)
 {
     ++workersStarted;
-    if (! enabled.load())
-        return;
     const auto tid = gettid();
-    if (setpriority (PRIO_PROCESS, (id_t) tid, -19) == 0) // android.os.Process.THREAD_PRIORITY_URGENT_AUDIO
-        ++raised;
-    if (seat())
-        ++seated;
+    const auto slow = index >= tracktion::graph::pulseCores.fastWorkers;
+    setpriority (PRIO_PROCESS, (id_t) tid, -19); // android.os.Process.THREAD_PRIORITY_URGENT_AUDIO
+    seat (0, slow ? slowCores : fastCores);
     for (auto& slot : workerIds)
-        if (int empty = slot.load(); (empty == 0 || ! alive (empty)) && slot.compare_exchange_strong (empty, tid))
+        if (int empty = slot.load(); (empty == 0 || ! alive (std::abs (empty))) && slot.compare_exchange_strong (empty, slow ? -tid : tid))
             break;
     threadsChanged = true;
 }
 
 void onAudioThread (juce::int64 took, juce::int64 length)
 {
-    if (! enabled.load (std::memory_order_relaxed))
-        return;
     if (const auto tid = gettid(); tid != audioId.load (std::memory_order_relaxed))
     {
         audioId = tid;
-        seat();
+        seat (0, fastCores);
+        callbackSeat.onFast = true;
         threadsChanged = true;
+    }
+    else if (choosy)
+    {
+        callbackSeat.block ((double) took / (double) length, (double) length * 1.0e-9);
     }
     auto& h = hints();
     const juce::SpinLock::ScopedTryLockType sl (h.lock);
@@ -122,7 +170,7 @@ void onAudioThread (juce::int64 took, juce::int64 length)
 
 #else
 
-void workerStarted() { ++workersStarted; }
+void workerStarted (int) { ++workersStarted; }
 
 #endif
 
@@ -151,31 +199,32 @@ void blockDone (juce::int64 start, juce::int64 end, int samples, double rate)
 //==============================================================================
 void install()
 {
+    const auto& seats = tuning::seats();
+    auto& cores = tracktion::graph::pulseCores;
+    cores.fastWorkers = seats.fastThreads - 1;
+    cores.fastSpeed = seats.fastSpeed;
+    cores.slowSpeed = seats.slowSpeed;
+    cores.slowFirst = seats.slowFirst;
    #if JUCE_ANDROID
-    // 가장 센 코어의 절반도 안 되는 코어는 뺀다 (DeviceTuning 의 pickAudioCores 와 같은 기준)
-    const auto cores = tuning::readCores();
-    int top = 0;
-    juce::int64 topFreq = 0;
-    for (const auto& c : cores)
-    {
-        top = juce::jmax (top, c.capacity);
-        topFreq = juce::jmax (topFreq, c.maxFreq);
-    }
-    CPU_ZERO (&bigCores);
-    int big = 0;
-    for (int i = 0; i < (int) cores.size() && i < CPU_SETSIZE; ++i)
-        if (top > 0 ? cores[(size_t) i].capacity * 2 >= top : topFreq > 0 && (double) cores[(size_t) i].maxFreq >= 0.75 * (double) topFreq)
-        {
-            CPU_SET (i, &bigCores);
-            ++big;
-        }
-    numBigCores = big >= 2 && big < (int) cores.size() ? big : 0;
+    CPU_ZERO (&fastCores);
+    CPU_ZERO (&slowCores);
+    CPU_ZERO (&anyCore);
+    for (const auto* from : { &seats.fast, &seats.slow })
+        for (const auto i : *from)
+            if (i < CPU_SETSIZE)
+            {
+                CPU_SET (i, from == &seats.fast ? &fastCores : &slowCores);
+                CPU_SET (i, &anyCore);
+                speedOf[i] = seats.speeds[(size_t) i];
+            }
+    choosy = ! seats.slow.empty();
+    cores.speedNow = speedNow;
     hints(); // dlopen 은 여기서 (오디오 스레드에서 하지 않게)
    #endif
     tracktion::graph::pulseWorkerStarted = workerStarted;
     tracktion::engine::pulseBlockDone = blockDone;
     tracktion::engine::pulseGraphBuilt = [] (double ms) { perf::Log::get().add ("engine.graph", ms); };
-    tracktion::engine::pulseSteadyLoad = ! enabled.load();
+    tracktion::engine::pulseSteadyLoad = false;
     // Pulse 의 악기 · 효과는 렌더할 때 소리를 다 읽고 나서 연주한다: 렌더 앞에서 0.5초를 기다리지 않아도 된다
     tracktion::engine::pulseReadyToRender = [] (const juce::PluginDescription& d) { return d.pluginFormatName == builtInFormatName; };
 }
@@ -183,22 +232,33 @@ void install()
 void tick()
 {
    #if JUCE_ANDROID
+    // 앱이 뒤로 갔다 오면 시스템이 앉을 수 있는 코어를 바꾸면서 우리가 정한 자리를 지운다: 가끔 보고 다시 앉힌다
+    if (choosy && ++ticks % 4 == 0)
+        for (auto& slot : workerIds)
+            if (const auto id = slot.load(); id != 0)
+            {
+                const auto& wanted = id < 0 ? slowCores : fastCores;
+                cpu_set_t now, beyond;
+                CPU_ZERO (&now);
+                if (sched_getaffinity (std::abs (id), sizeof (now), &now) != 0)
+                    continue; // 끝난 스레드
+                CPU_AND (&beyond, &now, &wanted);
+                if (! CPU_EQUAL (&beyond, &now))
+                    seat (std::abs (id), wanted);
+            }
     if (! threadsChanged.exchange (false))
         return;
     auto& h = hints();
     if (! h.available())
         return;
     std::vector<int32_t> tids;
-    if (enabled.load())
-    {
-        if (const auto audio = audioId.load(); alive (audio))
-            tids.push_back (audio);
-        for (auto& slot : workerIds)
-            if (const auto tid = slot.load(); alive (tid))
-                tids.push_back (tid);
-            else if (tid != 0)
-                slot = 0;
-    }
+    if (const auto audio = audioId.load(); alive (audio))
+        tids.push_back (audio);
+    for (auto& slot : workerIds)
+        if (const auto id = slot.load(); id != 0 && ! alive (std::abs (id)))
+            slot = 0;
+        else if (id > 0)
+            tids.push_back (id); // 느린 코어의 일꾼은 넣지 않는다: 힌트를 주면 시스템이 빠른 코어로 올리려 한다
     void* fresh = nullptr;
     if (! tids.empty())
         if (auto* manager = h.getManager())
@@ -227,24 +287,25 @@ Load takeLoad()
 
 juce::String describe()
 {
-    juce::String t;
+    juce::String t = tuning::seats().describe();
    #if JUCE_ANDROID
-    int now = 0, nice = 0;
+    int fast = 0, slow = 0, nice = 0;
     for (auto& slot : workerIds)
-        if (const auto tid = slot.load(); alive (tid))
+        if (const auto id = slot.load(); alive (std::abs (id)))
         {
-            ++now;
-            nice = getpriority (PRIO_PROCESS, (id_t) tid);
+            ++(id > 0 ? fast : slow);
+            nice = getpriority (PRIO_PROCESS, (id_t) std::abs (id));
         }
     const auto audio = audioId.load();
     const auto policy = audio > 0 ? sched_getscheduler (audio) & ~SCHED_RESET_ON_FORK : -1; // 안드로이드는 실시간 스레드에 이 표시를 함께 단다
-    t << now << " workers at nice " << nice << (numBigCores > 0 ? " on " + juce::String (numBigCores) + " big cores" : juce::String (" on any core"))
-      << ", audio thread " << (policy == SCHED_FIFO ? "real-time" : policy == SCHED_RR ? "round-robin" : "normal")
-      << (hints().session != nullptr ? ", hint session on " + juce::String (hints().threads) + " threads"
+    t << "; now " << fast << " + " << slow << " workers at nice " << nice
+      << ", audio thread " << (policy == SCHED_FIFO ? "real-time" : policy == SCHED_RR ? "round-robin" : "normal");
+    if (choosy)
+        t << (callbackSeat.onFast.load() ? " on the fast cores" : " on any core") << " (moved " << callbackSeat.moves.load() << " times)";
+    t << (hints().session != nullptr ? ", hint session on " + juce::String (hints().threads) + " threads"
                                      : juce::String (hints().available() ? ", no hint session" : ", no performance hints on this system"));
-    if (! enabled.load())
-        t << " (off)";
    #else
+    t << "; ";
     t << workersStarted.load() << " workers started";
    #endif
     return t;
@@ -253,23 +314,16 @@ juce::String describe()
 void setEnabled (bool on)
 {
     enabled = on;
-    tracktion::engine::pulseSteadyLoad = ! on;
+    tracktion::graph::pulseCores.plain = ! on;
+}
+
+/** 재생을 누르기 직전에 부른다: 일이 늘고 나서 옮기면 첫 블록이 늦는다 (메시지 스레드) */
+void expectLoad()
+{
    #if JUCE_ANDROID
-    // 이미 있는 일꾼도 바꾼다 (우선순위는 밖에서 바꿀 수 있고, 코어도 번호로 정한다)
-    cpu_set_t any;
-    CPU_ZERO (&any);
-    for (int i = 0; i < juce::SystemStats::getNumCpus() && i < CPU_SETSIZE; ++i)
-        CPU_SET (i, &any);
-    for (auto& slot : workerIds)
-        if (const auto tid = slot.load(); alive (tid))
-        {
-            setpriority (PRIO_PROCESS, (id_t) tid, on ? -19 : 0);
-            if (numBigCores > 0)
-                sched_setaffinity (tid, sizeof (cpu_set_t), on ? &bigCores : &any);
-        }
-    if (const auto audio = audioId.load(); numBigCores > 0 && alive (audio))
-        sched_setaffinity (audio, sizeof (cpu_set_t), on ? &bigCores : &any);
-    threadsChanged = true;
+    if (const auto audio = audioId.load(); choosy && ! callbackSeat.onFast.load() && audio > 0)
+        seat (audio, fastCores);
+    callbackSeat.stay = true;
    #endif
 }
 
