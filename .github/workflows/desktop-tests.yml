@@ -7,9 +7,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      sanitize:
+        description: '메모리(address) · 스레드(thread) 검사기를 넣어 빌드하고 돌린다. 느려서 시간에 매인 시험은 실패해도 되고, 검사기가 찾은 것만 본다'
+        type: choice
+        options: [none, address, thread]
+        default: none
 
 concurrency:
-  group: desktop-tests-${{ github.ref }}
+  group: desktop-tests-${{ github.ref }}-${{ inputs.sanitize || 'none' }}
   cancel-in-progress: true
 
 jobs:
@@ -21,7 +27,9 @@ jobs:
       matrix:
         edition: [open, closed]
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 300
+    env:
+      SANITIZE: ${{ inputs.sanitize || 'none' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,16 +57,23 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ matrix.edition }}-${{ github.ref_name }}-${{ github.sha }}
+          key: ccache-${{ env.SANITIZE }}-${{ matrix.edition }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            ccache-${{ matrix.edition }}-${{ github.ref_name }}-
-            ccache-${{ matrix.edition }}-main-
-            ccache-${{ matrix.edition }}-
+            ccache-${{ env.SANITIZE }}-${{ matrix.edition }}-${{ github.ref_name }}-
+            ccache-${{ env.SANITIZE }}-${{ matrix.edition }}-main-
+            ccache-${{ env.SANITIZE }}-${{ matrix.edition }}-
 
       - name: 빌드
         run: |
           export CCACHE_DIR=~/.cache/ccache CCACHE_MAXSIZE=3G
-          cmake -B build -G Ninja -DPULSE_EDITION=${{ matrix.edition }} -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          check=()
+          if [ "$SANITIZE" != none ]; then
+            f="-fsanitize=$SANITIZE -fno-omit-frame-pointer -g1"
+            [ "$SANITIZE" != address ] || f="$f -fsanitize-recover=address"
+            check=(-DCMAKE_C_FLAGS="$f" -DCMAKE_CXX_FLAGS="$f" -DCMAKE_EXE_LINKER_FLAGS="$f" -DCMAKE_SHARED_LINKER_FLAGS="$f" -DCMAKE_MODULE_LINKER_FLAGS="$f"
+                   -DCMAKE_C_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG")
+          fi
+          cmake -B build -G Ninja -DPULSE_EDITION=${{ matrix.edition }} -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache "${check[@]}"
           cmake --build build
           ccache -s | tail -5
 
@@ -77,13 +92,21 @@ jobs:
       - name: 악기 소리를 앱이 찾는 자리에
         run: ln -sfn "$PWD/sound-packs" resources/sounds/packs
 
+      - name: 검사기 준비
+        if: env.SANITIZE != 'none'
+        run: |
+          mkdir -p reports
+          echo "ASAN_OPTIONS=halt_on_error=0:detect_leaks=0:detect_odr_violation=0:log_path=$PWD/reports/asan" >> "$GITHUB_ENV"
+          echo "TSAN_OPTIONS=halt_on_error=0:history_size=4:exitcode=0:log_path=$PWD/reports/tsan" >> "$GITHUB_ENV"
       - name: --selftest
+        continue-on-error: ${{ inputs.sanitize != null && inputs.sanitize != '' && inputs.sanitize != 'none' }}
         run: |
           export XDG_RUNTIME_DIR=/tmp/xdg && mkdir -p $XDG_RUNTIME_DIR
           set -o pipefail
           xvfb-run -a -s "-screen 0 1920x1080x24" build/PocketDAW_artefacts/Release/PocketDAW --selftest 2>&1 | tee selftest.log
       - name: --uitest
         if: always()
+        continue-on-error: ${{ inputs.sanitize != null && inputs.sanitize != '' && inputs.sanitize != 'none' }}
         run: |
           export XDG_RUNTIME_DIR=/tmp/xdg && mkdir -p $XDG_RUNTIME_DIR
           set -o pipefail
@@ -92,7 +115,7 @@ jobs:
       # 컴파일러가 실제로 읽은 파일이 모두 이 판에 넣어도 되는 부품의 것인지, 앱의 '오픈소스 라이선스' 가 지금 빌드와 맞는지.
       # 맞지 않으면 새로 만든 것(licences-now.json, 아래 묶음에 있다)을 resources/licences/<판>/licences.json 에 넣는다
       - name: 부품과 라이선스
-        if: always()
+        if: always() && env.SANITIZE == 'none'
         run: |
           where="--edition ${{ matrix.edition }} --build build --te build/_deps/tracktion_engine-src/modules --juce build/_deps/juce-src/modules"
           python3 tools/parts.py check $where
@@ -116,8 +139,15 @@ jobs:
         with:
           name: ${{ matrix.edition == 'open' && 'test-logs-and-screens' || 'test-logs-and-screens-closed' }}
           path: |
+            reports/
             selftest.log
             uitest.log
             uitest-output/
             licences-now.json
           if-no-files-found: ignore
+
+      - name: 검사기가 찾은 것이 없는지
+        if: always() && env.SANITIZE != 'none'
+        run: |
+          grep -hE "ERROR: AddressSanitizer|WARNING: ThreadSanitizer" reports/* 2>/dev/null | sed 's/==[0-9]*==//; s/0x[0-9a-f]*/…/g; s/(pid=[0-9]*)//' | sort | uniq -c | sort -rn | head -40
+          [ "$SANITIZE" != address ] || ! grep -qs "ERROR: AddressSanitizer" reports/*
