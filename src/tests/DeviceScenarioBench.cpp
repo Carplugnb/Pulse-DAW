@@ -234,10 +234,10 @@ void DeviceScenario::buildBench()
         audioboost::setEnabled (true);
         audioboost::setApart (false);
         session_.setAutoBuffer (true);
-        juce::StringArray best;
+        juce::StringArray reached;
         for (size_t i = 0; i < std::size (modes); ++i)
-            best.add (juce::String (modes[i].name) + " " + juce::String (benchBest_[i]));
-        log ("BENCH most tracks without a dropout: " + best.joinIntoString (", "));
+            reached.add (juce::String (modes[i].name) + " " + juce::String (benchBest_[i]));
+        log ("BENCH most tracks without a dropout: " + reached.joinIntoString (", "));
         const auto best = juce::jmax (benchBest_[1], benchBest_[2]);
         check (best >= 16, "at least 16 instrument tracks play without a dropout (" + juce::String (best) + ")");
         // 큰 프로젝트 저장 · 다시 열기

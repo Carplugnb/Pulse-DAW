@@ -250,8 +250,8 @@ public:
     void refresh()
     {
         if (const auto& o = bring_.offer(); o.songs > 0)
-            setTexts (ui::u8 ("옛 Pulse 에 곡이 ") + juce::String (o.songs) + ui::u8 ("개 있어요"),
-                      ui::u8 ("소리 · 프리셋 · 목소리까지 그대로 가져와요 (") + juce::File::descriptionOfSizeInBytes (o.bytes) + ")");
+            setTexts (ui::u8 ("옛 Pulse 에 있던 곡 ") + juce::String (o.songs) + ui::u8 ("개를 가져올까요?"),
+                      ui::u8 ("소리 · 프리셋 · 목소리도 함께 와요 (") + juce::File::descriptionOfSizeInBytes (o.bytes) + ")");
     }
 
 private:
