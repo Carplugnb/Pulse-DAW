@@ -4,6 +4,7 @@
     "LicenseRef-JUCE-Commercial": "JUCE 9 상용 (Starter 는 무료, 매출 상한 있음)",
     "LicenseRef-Tracktion-Commercial": "Tracktion Engine 상용 (Personal 은 무료, 매출 상한 있음, 앱 안에 'Powered by Tracktion Engine')"
   },
+  "signed": [],
   "allowed": ["MIT", "MIT-0", "MIT-Modern-Variant", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Apache-2.0", "BSL-1.0", "0BSD", "Unlicense", "WTFPL", "CC0-1.0",
               "IJG", "libpng-2.0", "MPL-2.0", "OFL-1.1", "CC-BY-3.0", "CC-BY-4.0", "LicenseRef-Public-Domain", "LicenseRef-Semanti"],
   "parts": [

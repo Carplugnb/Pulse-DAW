@@ -97,7 +97,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["check", "notices"])
     ap.add_argument("--edition", choices=["open", "closed"], required=True)
-    ap.add_argument("--build", required=True, action="append", help="여러 번 적을 수 있다")
+    ap.add_argument("--build", action="append", default=[], help="여러 번 적을 수 있다")
+    ap.add_argument("--like", help="notices: 빌드 대신 이 licences.json 에 적힌 부품들로 (라이선스 표기만 바뀌었을 때)")
     ap.add_argument("--te", default=os.path.join(ROOT, "../deps/tracktion_engine/modules"))
     ap.add_argument("--juce")
     ap.add_argument("--out")
@@ -122,7 +123,17 @@ def main():
             if a.edition == "closed" and not part.get("own") and not part.get("gplWordOk") and part["id"] not in ("juce", "tracktion") \
                     and parts.chosen(part, "closed") and gpl_text(path):
                 bad.append(f"{part['name']} 은 {part['licence']} 라고 적었는데 GPL 이라고 적힌 파일이 있다: {path}")
-    if total < 1000:
+    if a.like:
+        # 이름이 같은 부품이 여럿이면 (두 곳에서 들어온 같은 라이브러리) 그 파일에 적힌 전문과 같은 것
+        before = json.load(open(a.like, encoding="utf-8"))
+        rows = [p for g in before["groups"] for p in g["parts"] if p["name"] != "Pulse"]
+        flat = lambda s: re.sub(r"\s+", " ", s.strip())
+        for row in rows:
+            same = [p for p in parts.parts if p["name"] == row["name"]]
+            wanted = {flat(before["texts"][i]) for i in row.get("texts", [])}
+            pick = next((p for p in same if {flat(open(parts.path(t), encoding="utf-8", errors="replace").read()) for t in p.get("text", [])} & wanted), same[0])
+            used[pick["id"]] = (pick, a.like, "")
+    elif total < 1000:
         bad.append(f"읽은 파일이 {total}개뿐이다: 빌드 폴더가 맞는지, ninja 로 빌드했는지 본다")
     for part, path, target in used.values():
         if parts.chosen(part, a.edition) is None:
@@ -154,7 +165,11 @@ def main():
     links = {"CC-BY-3.0": "https://creativecommons.org/licenses/by/3.0", "CC-BY-4.0": "https://creativecommons.org/licenses/by/4.0", "CC0-1.0": "https://creativecommons.org/publicdomain/zero/1.0"}
     names = {"LicenseRef-JUCE-Commercial": "상용 라이선스", "LicenseRef-Tracktion-Commercial": "상용 라이선스", "LicenseRef-Public-Domain": "퍼블릭 도메인",
              "CC0-1.0": "CC0", "CC-BY-3.0": "CC BY 3.0", "CC-BY-4.0": "CC BY 4.0"}
-    if a.edition == "closed":
+    # 닫힌 판: JUCE 와 Tracktion 의 상용 등급에 가입하기 전에는 그 둘의 열린 라이선스로만 나눌 수 있다 (소스를 함께). 가입하면 parts.json 의 signed 에 적는다
+    waiting = a.edition == "closed" and not set(parts.data["agreements"]) <= set(parts.data["signed"])
+    if waiting:
+        out = {"intro": "Powered by Tracktion Engine · Made with JUCE\n지금은 AGPL-3.0 으로 나누는 자유 소프트웨어예요. 소스 코드: https://github.com/Carplugnb/Pulse-DAW\n아래는 함께 들어 있는 다른 사람들의 작업이에요. 누르면 라이선스 전문이 보여요."}
+    elif a.edition == "closed":
         out = {"intro": "Powered by Tracktion Engine · Made with JUCE\n아래는 Pulse 에 함께 들어 있는 다른 사람들의 작업이에요. 누르면 라이선스 전문이 보여요."}
     else:
         out = {"intro": "Pulse 는 GPL-3.0-or-later 로 나누는 자유 소프트웨어예요. 소스 코드: https://github.com/Carplugnb/Pulse-DAW\n아래는 함께 들어 있는 다른 사람들의 작업이에요. 누르면 라이선스 전문이 보여요."}
@@ -166,7 +181,7 @@ def main():
             if bool(p.get("sound")) != sounds or (p["name"], p["licence"]) in seen:
                 continue
             seen.add((p["name"], p["licence"]))
-            licence = parts.chosen(p, a.edition)
+            licence = parts.chosen(p, "open" if waiting and p["id"] in ("juce", "tracktion") else a.edition)
             each = [x.strip("() ") for x in licence.split(" AND ")]
             row = {"name": p["name"], "licence": " · ".join(names.get(x, x) for x in each)}
             row.update({k: p[k] for k in ("by", "url", "note") if p.get(k)})
@@ -174,9 +189,10 @@ def main():
             row["texts"] = [text(os.path.join(ROOT, whole[x])) for x in each if x in whole] + [text(parts.path(t)) for t in p.get("text", [])]
             rows.append({k: v for k, v in row.items() if v})
         out["groups"].append({"title": title, "note": note, "parts": rows})
-    if a.edition == "open":
+    if a.edition == "open" or waiting:
         # 이 앱 자신의 라이선스도 맨 앞에
-        out["groups"][0]["parts"].insert(0, {"name": "Pulse", "licence": "GPL-3.0-or-later", "by": "Semanti Labs", "url": "https://github.com/Carplugnb/Pulse-DAW", "texts": [text(os.path.join(ROOT, "LICENSE"))]})
+        own = "AGPL-3.0-only" if waiting else "GPL-3.0-or-later"
+        out["groups"][0]["parts"].insert(0, {"name": "Pulse", "licence": own, "by": "Semanti Labs", "url": "https://github.com/Carplugnb/Pulse-DAW", "texts": [text(os.path.join(ROOT, whole[own]))]})
     out["texts"] = texts
     if a.same:
         have = json.load(open(a.out, encoding="utf-8"))
