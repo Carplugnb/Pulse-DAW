@@ -57,8 +57,8 @@ inline void selfTestSplice (Checker& check)
     {
         net::Account account (server.mcp(), accountFile);
         juce::String error;
-        const auto address = account.begin ({ "com.pocketdaw.app:/splice" }, error);
-        check (address.startsWith (server.base() + "/oauth/authorize?") && error.isEmpty() && account.redirect() == "com.pocketdaw.app:/splice" && ! account.isConnected(),
+        const auto address = account.begin ({ PULSE_APP_ID ":/splice" }, error);
+        check (address.startsWith (server.base() + "/oauth/authorize?") && error.isEmpty() && account.redirect() == PULSE_APP_ID ":/splice" && ! account.isConnected(),
                "signing in starts at the service's own page");
         const auto back = server.approve (address);
         check (! account.finish (back.upToFirstOccurrenceOf ("&state=", false, false) + "&state=someone-else", error) && error.isNotEmpty() && ! account.isConnected(),
@@ -66,22 +66,22 @@ inline void selfTestSplice (Checker& check)
         check (account.finish (back, error) && account.isConnected(), "while the real answer still counts");
         check (! account.finish (back, error), "but only once");
         account.forget();
-        check (! account.isConnected() && account.finish (server.approve (account.begin ({ "com.pocketdaw.app:/splice" }, error)), error) && account.isConnected() && server.registrations == 1,
+        check (! account.isConnected() && account.finish (server.approve (account.begin ({ PULSE_APP_ID ":/splice" }, error)), error) && account.isConnected() && server.registrations == 1,
                "signing in again works without registering the app twice (" + error + ")");
         check (net::Account (server.mcp(), accountFile).isConnected() && ! net::Account ("https://other.example/mcp", accountFile).isConnected(),
                "the sign-in is kept for next time, for that service only");
-        const auto pending = server.approve (account.begin ({ "com.pocketdaw.app:/splice" }, error));
+        const auto pending = server.approve (account.begin ({ PULSE_APP_ID ":/splice" }, error));
         net::Account reopened (server.mcp(), accountFile);
         check (reopened.finish (pending, error) && reopened.isConnected() && ! net::Account (server.mcp(), accountFile).finish (pending, error),
                "a sign-in is finished even if the app was closed while the browser was open (" + error + ")");
-        account.begin ({ "com.pocketdaw.app:/splice" }, error, true);
-        check (server.registrations == 2 && account.finish (server.approve (account.begin ({ "com.pocketdaw.app:/splice" }, error)), error) && server.registrations == 2,
+        account.begin ({ PULSE_APP_ID ":/splice" }, error, true);
+        check (server.registrations == 2 && account.finish (server.approve (account.begin ({ PULSE_APP_ID ":/splice" }, error)), error) && server.registrations == 2,
                "a fresh start registers the app again, once");
         server.forgetClients();
-        check (account.token (true).isEmpty() && ! account.isConnected() && account.finish (server.approve (account.begin ({ "com.pocketdaw.app:/splice" }, error)), error)
+        check (account.token (true).isEmpty() && ! account.isConnected() && account.finish (server.approve (account.begin ({ PULSE_APP_ID ":/splice" }, error)), error)
                    && server.registrations == 3,
                "if the service forgot the app, the next sign-in registers it again (" + error + ")");
-        check (! account.finish ("com.pocketdaw.app:/splice?error=access_denied&state=" + FakeSplice::query (account.begin ({ "com.pocketdaw.app:/splice" }, error), "state"), error)
+        check (! account.finish (PULSE_APP_ID ":/splice?error=access_denied&state=" + FakeSplice::query (account.begin ({ PULSE_APP_ID ":/splice" }, error), "state"), error)
                    && error == juce::String::fromUTF8 ("연결을 취소했어요"),
                "cancelling in the browser says so");
     }
@@ -94,7 +94,7 @@ inline void selfTestSplice (Checker& check)
         juce::String error, seen;
         juce::WaitableEvent arrived;
         listener.onRedirect = [&] (const juce::String& a) { seen = a; arrived.signal(); };
-        const auto address = account.begin ({ "com.pocketdaw.app:/splice", listener.address() }, error);
+        const auto address = account.begin ({ PULSE_APP_ID ":/splice", listener.address() }, error);
         const auto page = net::request ("GET", server.approve (address), {});
         check (listener.address().startsWith ("http://127.0.0.1:") && account.redirect() == listener.address() && page.status == 200 && page.body.contains ("Pulse")
                    && arrived.wait (3000) && account.finish (seen, error) && account.isConnected(),
@@ -107,7 +107,7 @@ inline void selfTestSplice (Checker& check)
     {
         juce::String error;
         net::Account account (server.mcp(), accountFile);
-        account.finish (server.approve (account.begin ({ "com.pocketdaw.app:/splice" }, error)), error);
+        account.finish (server.approve (account.begin ({ PULSE_APP_ID ":/splice" }, error)), error);
         net::McpClient client (server.mcp(), account);
         auto* o = new juce::DynamicObject();
         o->setProperty ("query", "warm");

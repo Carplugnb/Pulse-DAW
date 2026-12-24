@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
 # 안드로이드 Studio 프로젝트(Builds/Android)를 만든다.
 #
-#   tools/prepare_android.sh <Projucer 경로>
+#   tools/prepare_android.sh <Projucer 경로> [--edition open|closed] [--store direct|play]
 #
-# 1. src/·third_party/ 내용으로 PocketDAW.jucer를 다시 만들고
+# 1. src/·third_party/ 내용으로 PocketDAW.jucer를 다시 만들고 (판은 tools/gen_jucer.py 참고)
 # 2. Projucer로 Builds/Android를 만든다.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 projucer="${1:?Projucer 경로를 주세요}"
+shift
+store=direct
+previous=
+for a in "$@"; do
+    [ "$previous" = --store ] && store="$a"
+    previous="$a"
+done
 
-python3 "$here/tools/gen_jucer.py"
+python3 "$here/tools/gen_jucer.py" "$@"
 # JUCE에 안드로이드 전용 고침(Oboe ADPF 힌트)을 넣는다. 모듈 경로는 .jucer와 같다.
 python3 "$here/tools/patch_juce_android.py" "$here/../tracktion_engine/modules/juce/modules"
 if [ -n "${DISPLAY:-}" ] || ! command -v xvfb-run > /dev/null; then
@@ -20,8 +27,13 @@ fi
 
 # Projucer는 compileSdk를 targetSdk(28)와 같게 만드는데, JUCE의 매니페스트·자바 코드는 더 새 SDK가 있어야 컴파일된다.
 # (targetSdk는 28로 둔다: Wine 브리지 때문. tools/gen_jucer.py 참고)
-sed -i 's/compileSdk([0-9]*)/compileSdk(35)/' "$here/Builds/Android/app/build.gradle"
-grep -n "compileSdk\|targetSdkVersion" "$here/Builds/Android/app/build.gradle"
+sdk=35
+[ "$store" = play ] && sdk=36 # 플레이판은 targetSdk 가 36 이다 (구글 플레이가 새 앱에 요구하는 값)
+sed -i "s/compileSdk([0-9]*)/compileSdk($sdk)/" "$here/Builds/Android/app/build.gradle"
+# 앱의 이름표: 판마다 다르다 (src/Edition.h). 자바 꾸러미 이름(namespace)은 그대로 둔다
+app_id="$(grep -o 'android:scheme=&quot;[^&]*' "$here/PocketDAW.jucer" | tail -1 | sed 's/.*&quot;//')"
+sed -i "s/applicationId(\"[^\"]*\")/applicationId(\"$app_id\")/" "$here/Builds/Android/app/build.gradle"
+grep -n "applicationId\|compileSdk\|targetSdkVersion" "$here/Builds/Android/app/build.gradle"
 
 # 악기 소리 묶음(.psnd)은 압축하지 않고 넣는다: APK 안에서 그대로 비춰 읽는다 (src/engine/AppAssets.cpp 의 map)
 if ! grep -q noCompress "$here/Builds/Android/app/build.gradle"; then
@@ -29,10 +41,33 @@ if ! grep -q noCompress "$here/Builds/Android/app/build.gradle"; then
 fi
 grep -n "noCompress" "$here/Builds/Android/app/build.gradle"
 
+# 구글 플레이판: 소리 · Stem Separator 모델은 앱과 함께 깔리는 에셋 팩에 담는다 (본체에 넣으면 크기 한도를 넘는다).
+# 앱에서는 똑같이 에셋으로 보인다 (AssetManager). CI 가 만든 것을 옮겨 담는다.
+if [ "$store" = play ]; then
+    pack="$here/Builds/Android/sounds"
+    rm -rf "$pack"
+    mkdir -p "$pack/src/main/assets"
+    if [ -d "$here/Builds/android-assets" ]; then
+        cp -al "$here/Builds/android-assets/." "$pack/src/main/assets/" 2> /dev/null || cp -r "$here/Builds/android-assets/." "$pack/src/main/assets/"
+    fi
+    cat > "$pack/build.gradle" <<'GRADLE'
+apply plugin: 'com.android.asset-pack'
+
+assetPack {
+    packName = "sounds"
+    dynamicDelivery { deliveryType = "install-time" }
+}
+GRADLE
+    grep -q "':sounds'" "$here/Builds/Android/settings.gradle" || printf "\ninclude ':sounds'\n" >> "$here/Builds/Android/settings.gradle"
+    grep -q "assetPacks" "$here/Builds/Android/app/build.gradle" || sed -i '0,/^android {/s//android {\n    assetPacks = [":sounds"]/' "$here/Builds/Android/app/build.gradle"
+    grep -n "assetPacks" "$here/Builds/Android/app/build.gradle"
+fi
+
 # Wine 플러그인 화면용 Winlator X 서버·Vortek 네이티브 라이브러리 (third_party/winlator, LGPL-2.1).
 # Projucer는 네이티브 하위 프로젝트를 모르니 만들어진 CMakeLists.txt 끝에 붙인다. gradle은 만든 .so를 모두 담는다.
+# (Windows 플러그인을 이 앱에서 돌리지 않는 판에는 자바 쪽도 없으므로 붙이지 않는다)
 cmake_app="$here/Builds/Android/app/CMakeLists.txt"
-if ! grep -q "third_party/winlator/native" "$cmake_app"; then
+if grep -q "third_party/winlator/java" "$here/PocketDAW.jucer" && ! grep -q "third_party/winlator/native" "$cmake_app"; then
     printf '\n# Pulse: Wine 플러그인 화면 (X 서버·Vortek)\nadd_subdirectory("%s" winlator-native)\n' \
         "$here/third_party/winlator/native" >> "$cmake_app"
 fi

@@ -120,6 +120,16 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WrappedProcessor)
 };
 
+/** 이 플러그인이 앱 안에 넣은 것이고 그 속이 Type 이면 그것 (아니면 nullptr) */
+template <typename Type>
+Type* innerOf (te::Plugin* plugin)
+{
+    if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin))
+        if (auto* wrapped = dynamic_cast<WrappedProcessor*> (ext->getAudioPluginInstance()))
+            return dynamic_cast<Type*> (&wrapped->inner());
+    return nullptr;
+}
+
 //==============================================================================
 class BuiltInFormat : public juce::AudioPluginFormat
 {

@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
-project(PocketDAW VERSION 0.19.0 LANGUAGES C CXX)
+project(PocketDAW VERSION 0.20.0 LANGUAGES C CXX)
+
+# JUCE 는 판 번호를 모든 파일의 정의에 넣어, 번호만 바꿔도 전부 다시 짓게 된다. 개발하는 동안에는 앞 번호로 이어 지을 수 있다:
+# cmake -DPULSE_DEFINED_VERSION=0.19.0 (앱이 보여 주는 번호는 src/ui/Version.h 라서 달라지지 않는다)
+if(NOT PULSE_DEFINED_VERSION)
+    set(PULSE_DEFINED_VERSION ${PROJECT_VERSION})
+endif()
 
 # 데스크톱(Windows / macOS / Linux) 개발용 빌드.
 # JUCE의 CMake는 안드로이드를 지원하지 않으므로 안드로이드는 PocketDAW.jucer(Projucer)로 내보낸다.
@@ -8,6 +14,18 @@ project(PocketDAW VERSION 0.19.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# 판 (src/Edition.h): open = 공개판 (GPL 부품까지) · closed = 소스를 닫고 파는 판 (GPL · LGPL 부품 없이).
+# closed 로 빌드하려면 JUCE 와 Tracktion Engine 의 상용 등급에 가입해야 한다 (docs/EDITIONS.md).
+set(PULSE_EDITION open CACHE STRING "open 또는 closed")
+set_property(CACHE PULSE_EDITION PROPERTY STRINGS open closed)
+if(PULSE_EDITION STREQUAL "open")
+    set(PULSE_GPL_PARTS 1)
+elseif(PULSE_EDITION STREQUAL "closed")
+    set(PULSE_GPL_PARTS 0)
+else()
+    message(FATAL_ERROR "PULSE_EDITION 은 open 이나 closed 여야 해요 (지금: ${PULSE_EDITION})")
+endif()
 
 set(TRACKTION_DIR "" CACHE PATH "받아 둔 tracktion_engine 폴더 (modules/juce 포함). 비우면 자동으로 내려받음")
 
@@ -59,6 +77,7 @@ if(NOT WIN32)
 endif()
 
 juce_add_gui_app(PocketDAW
+    VERSION ${PULSE_DEFINED_VERSION}
     PRODUCT_NAME "PocketDAW"
     COMPANY_NAME "PocketDAW"
     BUNDLE_ID "com.pocketdaw.app"
@@ -111,6 +130,12 @@ target_sources(PocketDAW PRIVATE
     src/plugins/sounds/Patch.cpp
     src/plugins/sounds/SoundPack.cpp
     src/plugins/sounds/PulseSounds.cpp
+    src/plugins/wave/PulseWave.cpp
+    src/plugins/voice/Analysis.cpp
+    src/plugins/voice/Bank.cpp
+    src/plugins/voice/PulseVoice.cpp
+    src/engine/VoiceScore.cpp
+    src/engine/ScoreFiles.cpp
     src/engine/Stems.cpp
     src/engine/Expression.cpp
     src/engine/Flashback.cpp
@@ -119,14 +144,14 @@ target_sources(PocketDAW PRIVATE
     src/tests/DeviceScenarioSong.cpp
     src/tests/DeviceScenarioTempo.cpp
     src/tests/DeviceScenarioBench.cpp
+    src/tests/DeviceScenarioStudio.cpp
     src/plugins/BuiltIns.cpp
-    third_party/fat1/retuner.cc
-    third_party/fat1/resampler.cc
-    third_party/fat1/resampler-table.cc
     src/bridge/Bridge.cpp
     src/bridge/RuntimeSetup.cpp
     src/bridge/WinScreen.cpp
     src/bridge/GpuInfo.cpp
+    src/bridge/AddOn.cpp
+    src/bridge/HostSide.cpp
     src/ui/ArrangeView.cpp
     src/ui/ArrangePaint.cpp
     src/ui/ArrangePointer.cpp
@@ -154,6 +179,7 @@ target_sources(PocketDAW PRIVATE
 # 한글 UI 글꼴 (Pretendard, SIL OFL 1.1)
 juce_add_binary_data(PocketDAWData SOURCES
     docs/RELEASE_NOTES.md # 앱의 '새로워진 점' (src/ui/WhatsNew.h)
+    resources/licences/${PULSE_EDITION}/licences.json # 앱의 '오픈소스 라이선스' (src/ui/Licences.h, tools/parts.py 가 만든다)
     resources/fonts/Pretendard-Regular.ttf
     resources/fonts/Pretendard-SemiBold.ttf
     resources/fonts/GoogleSansFlex-Regular.ttf
@@ -161,6 +187,7 @@ juce_add_binary_data(PocketDAWData SOURCES
     resources/fonts/GoogleSansFlex-Display.ttf)
 
 target_compile_definitions(PocketDAW PRIVATE
+    PULSE_GPL_PARTS=${PULSE_GPL_PARTS}
     PD_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
@@ -194,6 +221,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(PocketDAW PRIVATE "-latomic")
 endif()
 
+if(PULSE_GPL_PARTS) # ================ 공개판에만 있는 GPL 부품 ================
 # ---- 내장 악기: Dexed (DX7 FM 신스, GPLv3) ----
 # 플러그인으로 따로 빌드하지 않고 앱 안에 직접 넣는다 (JUCE가 두 벌 생기지 않도록).
 set(DEXED_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dexed)
@@ -207,7 +235,7 @@ target_sources(PocketDAW PRIVATE ${DEXED_SOURCES})
 # 다른 신스와 헤더 이름이 섞이지 않도록 포함 경로는 Dexed 파일에만 준다.
 set_source_files_properties(${DEXED_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-w"
-    INCLUDE_DIRECTORIES "${DEXED_DIR}/shim/inc;${DEXED_DIR}/source;${DEXED_DIR}/libs/MTS-ESP/Client;${DEXED_DIR}/libs/tuning-library/include;${DEXED_DIR}/libs")
+    INCLUDE_DIRECTORIES "${DEXED_DIR}/shim/inc;${DEXED_DIR}/source;${DEXED_DIR}/libs/MTS-ESP/Client;${CMAKE_CURRENT_SOURCE_DIR}/third_party/tuning-library/include;${DEXED_DIR}/libs")
 
 juce_add_binary_data(DexedResources
     NAMESPACE DexedBinaryData
@@ -259,7 +287,7 @@ set(OBXF_INCLUDES
     ${OBXF_DIR}/pocketdaw ${OBXF_DIR}/source ${OBXF_DIR}/source/components ${OBXF_DIR}/source/editor ${OBXF_DIR}/source/engine
     ${OBXF_DIR}/source/gui ${OBXF_DIR}/source/interface ${OBXF_DIR}/source/core ${OBXF_DIR}/source/midi
     ${OBXF_DIR}/source/utilities ${OBXF_DIR}/source/parameter ${OBXF_DIR}/source/state
-    ${OBXF_DIR}/gen ${OBXF_DIR}/libs/fmt/include ${OBXF_DIR}/libs/simde
+    ${OBXF_DIR}/gen ${OBXF_DIR}/libs/fmt/include ${CMAKE_CURRENT_SOURCE_DIR}/third_party/simde
     ${OBXF_DIR}/libs/sst-basic-blocks/include ${OBXF_DIR}/libs/sst-cpputils/include
     ${OBXF_DIR}/libs/sst-plugininfra/include ${OBXF_DIR}/libs/sst-plugininfra/libs/strnatcmp
     ${DEXED_DIR}/libs/MTS-ESP/Client)
@@ -314,7 +342,9 @@ juce_add_binary_data(VitalResources
     ${VITAL_DIR}/assets/default.vitalskin
     ${VITAL_ICONS}
     ${VITAL_TUNINGS})
-target_link_libraries(PocketDAW PRIVATE VitalResources juce::juce_opengl)
+target_link_libraries(PocketDAW PRIVATE VitalResources)
+endif() # PULSE_GPL_PARTS
+target_link_libraries(PocketDAW PRIVATE juce::juce_opengl)
 
 # ---- 내장 악기·이펙트: mda 플러그인 (MIT, Paul Kellett · JUCE 이식 M.I. Hollemans) ----
 # 플러그인마다 묶음 파일 하나 (third_party/mda/pocketdaw/Mda*.cpp). 이름이 겹치지 않게 이름공간으로 감싼다.
@@ -324,6 +354,7 @@ set_source_files_properties(${MDA_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-w"
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mda/pocketdaw/cmake")
 
+if(PULSE_GPL_PARTS)
 # ---- 내장 리버브: Dragonfly (GPLv3) DSP + freeverb3 일부 (GPLv2+). 화면은 앱의 파라미터 보기 ----
 set(DRAGONFLY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dragonfly)
 file(GLOB DRAGONFLY_SOURCES CONFIGURE_DEPENDS ${DRAGONFLY_DIR}/pocketdaw/*.cpp ${DRAGONFLY_DIR}/common/freeverb/*.cpp)
@@ -332,6 +363,7 @@ set_source_files_properties(${DRAGONFLY_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-w"
     INCLUDE_DIRECTORIES "${DRAGONFLY_DIR}/common;${DRAGONFLY_DIR}/pocketdaw;${DRAGONFLY_DIR}/pocketdaw/shim"
     COMPILE_DEFINITIONS "LIBFV3_FLOAT=1")
+endif() # PULSE_GPL_PARTS
 
 # ---- 내장 앰프: Neural Amp Modeler 코어 (MIT) + Eigen 3.4 헤더 (MPL2) + nlohmann json (MIT) ----
 set(NAM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/nam)
@@ -343,13 +375,22 @@ set_source_files_properties(${NAM_SOURCES} PROPERTIES
     INCLUDE_DIRECTORIES "${NAM_DIR};${NAM_DIR}/NAM;${NAM_DIR}/Dependencies/nlohmann;${NAM_DIR}/eigen"
     COMPILE_DEFINITIONS "NAM_SAMPLE_FLOAT=1;NAM_ENABLE_A2_FAST=1;EIGEN_MPL2_ONLY=1")
 
-# ---- 다른 기기와 맞추기: Ableton Link (GPL-2.0-or-later) + asio (Boost), 헤더만 ----
+# ---- 노래하는 트랙: 받아 온 목소리의 녹음을 나누는 WORLD (수정 BSD, 분석 부분만) ----
+set(WORLD_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/world/src)
+file(GLOB WORLD_SOURCES CONFIGURE_DEPENDS ${WORLD_DIR}/*.cpp)
+target_sources(PocketDAW PRIVATE ${WORLD_SOURCES})
+set_source_files_properties(${WORLD_SOURCES} PROPERTIES COMPILE_OPTIONS "-w" INCLUDE_DIRECTORIES "${WORLD_DIR}")
+set_source_files_properties(src/plugins/voice/Analysis.cpp PROPERTIES INCLUDE_DIRECTORIES "${WORLD_DIR}")
+
+# ---- 다른 기기와 맞추기: Ableton Link (GPL-2.0-or-later 또는 Ableton 과의 계약) + asio (Boost), 헤더만 ----
+if(PULSE_GPL_PARTS)
 set_source_files_properties(src/engine/LinkSync.cpp src/tests/LinkPeer.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/link/include;${CMAKE_CURRENT_SOURCE_DIR}/third_party/link/asio")
+endif()
 
 # ---- 내장 악기: Pulse Orchestra의 샘플 엔진 sfizz (SFZ 플레이어, BSD-2) ----
 # 실제로 컴파일하는 파일은 third_party/sfizz/pocketdaw/sources.txt 하나에 적는다 (안드로이드 gen_jucer.py도 같은 목록).
-# simde는 OB-Xf가 가진 같은 버전(0.8.2), tuning-library는 Dexed가 가진 헤더 전용 판을 같이 쓴다.
+# simde(MIT)는 OB-Xf, tuning-library(MIT)는 Dexed 와 같이 쓴다.
 set(SFIZZ_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfizz)
 file(STRINGS ${SFIZZ_DIR}/pocketdaw/sources.txt SFIZZ_SOURCE_LIST ENCODING UTF-8 REGEX "^[A-Za-z][A-Za-z0-9_./+-]*$")
 list(TRANSFORM SFIZZ_SOURCE_LIST PREPEND ${SFIZZ_DIR}/)
@@ -361,7 +402,7 @@ set(SFIZZ_INCLUDES
     ${SFIZZ_DIR}/libs/pugixml ${SFIZZ_DIR}/libs/abseil ${SFIZZ_DIR}/external/spline ${SFIZZ_DIR}/external/kiss_fft
     ${SFIZZ_DIR}/external/cpuid/src ${SFIZZ_DIR}/external/cpuid/platform/src ${SFIZZ_DIR}/external/atomic_queue/include ${SFIZZ_DIR}/external/hiir
     ${SFIZZ_DIR}/external/jsl/include ${SFIZZ_DIR}/external/threadpool
-    ${OBXF_DIR}/libs/simde ${DEXED_DIR}/libs/tuning-library/include)
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/simde ${CMAKE_CURRENT_SOURCE_DIR}/third_party/tuning-library/include)
 set_source_files_properties(${SFIZZ_SOURCE_LIST} PROPERTIES
     COMPILE_OPTIONS "-w"
     INCLUDE_DIRECTORIES "${SFIZZ_INCLUDES}"
@@ -371,8 +412,9 @@ list(FILTER SFIZZ_SOURCE_LIST INCLUDE REGEX "/src/sfizz/")
 set_property(SOURCE ${SFIZZ_SOURCE_LIST} APPEND PROPERTY COMPILE_OPTIONS "-ffast-math;-fno-finite-math-only")
 set_source_files_properties(src/plugins/orchestra/OrchestraProcessor.cpp PROPERTIES INCLUDE_DIRECTORIES "${SFIZZ_DIR}/src")
 
-# ---- 플러그인 브리지 ----
+# ---- 플러그인 브리지 (공개판에만: 호스트 프로그램에 GPL 인 VST2 헤더가 든다) ----
 # PocketDAWBridge: 플러그인을 대신 띄우는 별도 프로세스. 앱 실행 파일 옆에 둔다.
+if(PULSE_GPL_PARTS)
 add_subdirectory(bridge)
 add_dependencies(PocketDAW PocketDAWBridge)
 
@@ -386,3 +428,4 @@ if(POCKETDAW_TEST_PLUGIN)
     # 설치 프로그램 시험 파일 (tools/make_installer_fixtures.sh로 만든 것) — 빌드 폴더로 복사
     file(COPY tests/installers DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/tests)
 endif()
+endif() # PULSE_GPL_PARTS

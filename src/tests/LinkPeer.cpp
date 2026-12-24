@@ -1,6 +1,8 @@
 #include "LinkPeer.h"
+#include "../Edition.h"
 #include <juce_core/juce_core.h>
 
+#if PULSE_LINK
 #if JUCE_LINUX || JUCE_ANDROID
  #define LINK_PLATFORM_LINUX 1
 #elif JUCE_MAC
@@ -50,3 +52,21 @@ double LinkPeer::phaseAt (double ms, double beatsPerBar) const
 }
 
 } // namespace pd::test
+
+#else // Link 없이 빌드한 판: 상대가 없다
+
+namespace pd::test
+{
+struct LinkPeer::Impl {};
+LinkPeer::LinkPeer (double) {}
+LinkPeer::~LinkPeer() = default;
+void LinkPeer::enable (bool) {}
+int LinkPeer::peers() const { return 0; }
+double LinkPeer::tempo() const { return 0.0; }
+void LinkPeer::setTempo (double) {}
+bool LinkPeer::isPlaying() const { return false; }
+void LinkPeer::setPlaying (bool) {}
+double LinkPeer::phaseAt (double, double) const { return 0.0; }
+} // namespace pd::test
+
+#endif

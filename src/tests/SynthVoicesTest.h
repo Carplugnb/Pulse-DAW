@@ -2,7 +2,9 @@
 
 #include "TestUtils.h"
 #include "../plugins/BuiltIns.h"
+#include "../Edition.h"
 
+#if PULSE_GPL_PARTS
 namespace pocketdaw_vial // third_party/vital/pocketdaw/VialAdapter.cpp
 {
 int readyVoices (juce::AudioProcessor&);
@@ -124,3 +126,9 @@ inline void selfTestSynthVoices (Checker& check)
 }
 
 } // namespace pd::test
+#else
+namespace pd::test
+{
+inline void selfTestSynthVoices (Checker&) {}
+}
+#endif

@@ -199,7 +199,7 @@ inline juce::StringArray adviceFor (DeviceClass c)
     a.add (juce::String::fromUTF8 ("쉬는 동안 무거운 트랙을 자동으로 얼려요 (설정 → 성능 → 자동 프리즈)"));
     if (c == DeviceClass::low)
     {
-        a.add (juce::String::fromUTF8 ("악기는 '가벼움' 칩이 붙은 것(4OSC·mda)이 편해요. VitaRM 같은 큰 신스는 트랙 수를 줄여 주세요"));
+        a.add (juce::String::fromUTF8 ("악기는 '가벼움' 칩이 붙은 것(4OSC·mda)이 편해요. 겹이 많은 큰 신스는 트랙 수를 줄여 주세요"));
         a.add (juce::String::fromUTF8 ("Windows 플러그인 브리지(Wine)는 무거워요. 가능하면 PC 브리지를 쓰세요"));
         a.add (juce::String::fromUTF8 ("화면 그리기를 GPU 대신 CPU로 바꾸면 더 안정적인 기기도 있어요 (설정 → 화면)"));
     }

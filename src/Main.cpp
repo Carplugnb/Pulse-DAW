@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "Edition.h"
 #include "engine/AudioBoost.h"
 #include "engine/LinkSync.h"
 #include "engine/StallTrace.h"
@@ -267,7 +268,8 @@ public:
         folders::ensureAll();
         folders::migrateOnce();
         folders::renameLegacyFolders();
-        bridge::setup::finishPending(); // 받아 둔 새 Windows 런타임이 있으면 프로젝트를 열기 전에 갈아 끼운다
+        if (edition::windowsHere)
+            bridge::setup::finishPending(); // 받아 둔 새 Windows 런타임이 있으면 프로젝트를 열기 전에 갈아 끼운다
 
         session_ = std::make_unique<Session> (Session::defaultProjectsFolder(), true);
         stalltrace::mark ("session ready");
@@ -279,7 +281,8 @@ public:
             window_->main().showHome(); // 켜면 프로젝트 목록부터
             window_->main().offerWhatsNew();
             // Windows 플러그인용 런타임을 뒤에서 미리 받아 깔아 둔다 (안드로이드, Wi-Fi 에서). 켜는 일을 방해하지 않게 조금 뒤에
-            juce::Timer::callAfterDelay (8000, [] { bridge::setup::startAtLaunch(); });
+            if (edition::windowsHere)
+                juce::Timer::callAfterDelay (8000, [] { bridge::setup::startAtLaunch(); });
         }
        #if ! JUCE_ANDROID
         if (scenario)

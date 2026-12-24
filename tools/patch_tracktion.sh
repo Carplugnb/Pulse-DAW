@@ -706,3 +706,53 @@ if 'pulseMidiScanOn' not in s:
     open(p, 'w').write(s)
 PY
 grep -q "pulseMidiScanOn" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"
+
+# 12) SoundTouch (LGPL-2.1) 를 빼 놓는다. 템포 세기(TempoDetect) 하나 때문에 늘 함께 컴파일됐는데, 앱은 그 자리를 쓰지 않는다
+#     (템포는 src/engine/TempoDetect 가 센다, 늘이고 줄이기는 Signalsmith Stretch). 소스를 닫고 파는 판에 LGPL 코드가
+#     섞이지 않게 두 판 모두에서 뺀다 (tools/parts.py 가 본다). 표시: pulseNoSoundTouch
+python3 - "$T/tracktion_engine/timestretch/tracktion_TempoDetect.h" "$T/tracktion_engine/tracktion_engine_timestretch.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseNoSoundTouch' not in s:
+    for a, b in [
+        ('#include "../3rd_party/soundtouch/include/BPMDetect.h"\n', '// pulseNoSoundTouch: SoundTouch (LGPL) is not compiled in. Nothing in Pulse calls this class; the app has its own detector\n'),
+        ("    Uses the SoundTouch BPMDetect class to guess the tempo of some audio.\n", "    Kept so that the engine compiles: it never finds a tempo (see pulseNoSoundTouch above).\n"),
+        ("""        : numChannels (numChannels_),
+          bpmDetect (numChannels, (int) sampleRate)
+    {
+""", """        : numChannels (numChannels_)
+    {
+        juce::ignoreUnused (sampleRate);
+"""),
+        ("        return bpm = bpmDetect.getBpm();\n    }\n\n    /** Returns the last BPM", "        return bpm;\n    }\n\n    /** Returns the last BPM"),
+        ("        return bpm = bpmDetect.getBpm();\n", "        return bpm;\n"),
+        ("        bpmDetect.inputSamples (interleaved, numSamples);\n", ""),
+        ("    soundtouch::BPMDetect bpmDetect;\n", "")]:
+        assert s.count(a) == 1, (s.count(a), a)
+        s = s.replace(a, b)
+    open(p, 'w').write(s)
+p = sys.argv[2]
+s = open(p).read()
+if 'pulseNoSoundTouch' not in s:
+    a = '''    #include "3rd_party/soundtouch/source/SoundTouch/BPMDetect.cpp"
+    #undef max
+    #include "3rd_party/soundtouch/source/SoundTouch/PeakFinder.cpp"
+    #undef max
+    #include "3rd_party/soundtouch/source/SoundTouch/FIFOSampleBuffer.cpp"
+
+   #if TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH
+'''
+    assert s.count(a) == 1
+    s = s.replace(a, '''   #if TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH // pulseNoSoundTouch
+    #include "3rd_party/soundtouch/source/SoundTouch/BPMDetect.cpp"
+    #undef max
+    #include "3rd_party/soundtouch/source/SoundTouch/PeakFinder.cpp"
+    #undef max
+    #include "3rd_party/soundtouch/source/SoundTouch/FIFOSampleBuffer.cpp"
+''')
+    open(p, 'w').write(s)
+PY
+grep -q "pulseNoSoundTouch" "$T/tracktion_engine/timestretch/tracktion_TempoDetect.h"
+grep -q "pulseNoSoundTouch" "$T/tracktion_engine/tracktion_engine_timestretch.cpp"
+echo "SoundTouch 빼기 완료"

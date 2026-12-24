@@ -14,6 +14,12 @@ concurrency:
 
 jobs:
   test:
+    # 판 두 가지 (docs/EDITIONS.md): 공개판과, GPL 부품을 뺀 닫힌 판. 둘 다 빌드되고 시험을 통과해야 한다
+    name: ${{ matrix.edition == 'open' && 'test' || 'test (closed)' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [open, closed]
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -26,7 +32,11 @@ jobs:
             libxcursor-dev libxext-dev libxrender-dev libxcomposite-dev libxi-dev libasound2-dev libcurl4-openssl-dev \
             libgl1-mesa-dev xvfb ninja-build ccache g++-aarch64-linux-gnu qemu-user
 
+      - name: 화면의 글에 다른 회사의 기능 이름이 없는지
+        run: python3 tools/check_names.py
+
       - name: VitaRM NEON = SSE (arm64 qemu)
+        if: matrix.edition == 'open'
         run: ./tools/check_vital_neon.sh
 
       - name: 엔진 소스 캐시 (Tracktion · JUCE, CMakeLists의 고정 커밋)
@@ -39,16 +49,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ github.ref_name }}-${{ github.sha }}
+          key: ccache-${{ matrix.edition }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            ccache-${{ github.ref_name }}-
-            ccache-main-
-            ccache-
+            ccache-${{ matrix.edition }}-${{ github.ref_name }}-
+            ccache-${{ matrix.edition }}-main-
+            ccache-${{ matrix.edition }}-
 
       - name: 빌드
         run: |
           export CCACHE_DIR=~/.cache/ccache CCACHE_MAXSIZE=3G
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          cmake -B build -G Ninja -DPULSE_EDITION=${{ matrix.edition }} -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
           cmake --build build
           ccache -s | tail -5
 
@@ -79,11 +89,21 @@ jobs:
           set -o pipefail
           xvfb-run -a -s "-screen 0 1920x1080x24" build/PocketDAW_artefacts/Release/PocketDAW --uitest 2>&1 | tee uitest.log
 
+      # 컴파일러가 실제로 읽은 파일이 모두 이 판에 넣어도 되는 부품의 것인지, 앱의 '오픈소스 라이선스' 가 지금 빌드와 맞는지.
+      # 맞지 않으면 새로 만든 것(licences-now.json, 아래 묶음에 있다)을 resources/licences/<판>/licences.json 에 넣는다
+      - name: 부품과 라이선스
+        if: always()
+        run: |
+          where="--edition ${{ matrix.edition }} --build build --te build/_deps/tracktion_engine-src/modules --juce build/_deps/juce-src/modules"
+          python3 tools/parts.py check $where
+          python3 tools/parts.py notices $where --out licences-now.json
+          python3 tools/parts.py notices $where --out resources/licences/${{ matrix.edition }}/licences.json --same
+
       - name: 요약
         if: always()
         run: |
           {
-            echo "## 데스크톱 테스트"
+            echo "## 데스크톱 테스트 (${{ matrix.edition }})"
             for f in selftest.log uitest.log; do
               [ -f "$f" ] || continue
               grep -E "SELFTEST|UITEST" "$f" | tail -1 | sed 's/^/- /'
@@ -94,9 +114,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-logs-and-screens
+          name: ${{ matrix.edition == 'open' && 'test-logs-and-screens' || 'test-logs-and-screens-closed' }}
           path: |
             selftest.log
             uitest.log
             uitest-output/
+            licences-now.json
           if-no-files-found: ignore
