@@ -14,7 +14,7 @@ namespace pd
 
 /** 새 트랙 (+ 를 손가락으로 눌렀을 때의 창). 위: 큰 칸 넷 (녹음 · 드럼 · 파일 · 밴드). 아래: 소리 고르기 — 갈래 칩과 목록.
     소리를 톡 하면 그 소리로 트랙이 생기고 짧게 들려준다. 처음 보이는 갈래는 '최근' 이라, 자주 쓰는 소리는 + 다음 한 번이면 된다.
-    자주 쓰지 않는 것(오픈소스 신스 · 묶음 · 코드 트랙)은 '더 보기' 의 메뉴에 있다. */
+    자주 쓰지 않는 것(다른 신스 · 묶음 · 코드 트랙)은 '더 보기' 의 메뉴에 있다. */
 class AddTrackPage : public juce::Component, public ui::SheetContent, private juce::ListBoxModel
 {
 public:
@@ -251,7 +251,7 @@ private:
     juce::String group_;
     std::vector<Row> rows_;
     juce::ListBox list_;
-    juce::TextButton more_ { ui::u8 ("더 보기 · 오픈소스 신스 · 묶음 · 코드 트랙") };
+    juce::TextButton more_ { ui::u8 ("더 보기 · 다른 신스 · 묶음 · 코드 트랙") };
 };
 
 } // namespace pd

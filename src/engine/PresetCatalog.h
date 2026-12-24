@@ -45,13 +45,17 @@ inline std::vector<Source> sourcesFor (const juce::String& builtInId)
               u8 ("인터넷에 공개된 6-OP 패치를 중복 없이 모은 것") },
             { u8 ("Bobby Blues DX7 모음"), "http://bobbyblues.recup.ch/yamaha_dx7/dx7_patches.html", u8 ("공개 DX7 패치 대형 모음") },
         };
-    if (builtInId == "vial")
+    if (builtInId == "vial" || builtInId == "pulse-wave")
+    {
+        // Pulse Wave 는 .vital 을 자기 손잡이로 옮겨서 연다 (wave/PresetImport.h): 똑같지는 않다고 말해 둔다
+        const auto moved = builtInId == "pulse-wave" ? u8 (" · 가까운 소리로 옮겨서 열어요") : juce::String();
         return {
             { u8 ("muted.io 무료 Vital 프리셋 50개"), "https://muted.io/vital-presets/",
-              u8 ("개인·상업 작업에 자유 사용, 표기 의무 없음 (만든 이 안내)") },
-            { u8 ("Cool WAV · Vitality Vol. 3 (20개)"), "https://coolwav.gumroad.com/l/vitalityvol3", u8 ("0원부터 · CC0 샘플 사용") },
-            { u8 ("Vital 포럼 무료 프리셋"), "https://forum.vital.audio/", u8 ("올린 사람마다 조건이 달라요") },
+              u8 ("개인·상업 작업에 자유 사용, 표기 의무 없음 (만든 이 안내)") + moved },
+            { u8 ("Cool WAV · Vitality Vol. 3 (20개)"), "https://coolwav.gumroad.com/l/vitalityvol3", u8 ("0원부터 · CC0 샘플 사용") + moved },
+            { u8 ("Vital 포럼 무료 프리셋"), "https://forum.vital.audio/", u8 ("올린 사람마다 조건이 달라요") + moved },
         };
+    }
     if (builtInId == "nam")
         return {
             { u8 ("TONE3000 (NAM 모델·IR)"), "https://www.tone3000.com/",

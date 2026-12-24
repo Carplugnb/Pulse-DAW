@@ -1,6 +1,9 @@
 #pragma once
 
+#include "StandInsTest.h"
 #include "TestUtils.h"
+#include "../engine/PresetCatalog.h"
+#include "../engine/Presets.h"
 #include "../plugins/BuiltIns.h"
 #include "../plugins/reverb/PulseReverb.h"
 #include "../plugins/tune/PulseTune.h"
@@ -468,6 +471,31 @@ inline void selfTestOwnInSession (test::Checker& check)
         names.add (s.label);
     auto* synth = innerOf<wave::PulseWaveProcessor> (inst);
     check (synth != nullptr && smart.size() == 8 && names.contains (synth->macroName (0)), "the quick controls lead with the preset's own macros (" + names.joinIntoString (", ") + ")");
+
+    // 무료 Vital 프리셋 묶음(zip): 읽을 수 있는 것만 풀고, 골라서 열면 소리가 난다
+    {
+        const auto zip = folder.getChildFile ("Free Vital Pack.zip");
+        const auto data = standinstest::text (standinstest::vital ({ { "filter_1_on", 1 }, { "filter_1_cutoff", 80 } }, "Free Lead"));
+        {
+            juce::ZipFile::Builder b;
+            b.addEntry (new juce::MemoryInputStream (data, true), 0, "Presets/Free Lead.vital", juce::Time::getCurrentTime());
+            b.addEntry (new juce::MemoryInputStream ("readme", 6, true), 0, "README.txt", juce::Time::getCurrentTime());
+            juce::FileOutputStream out (zip);
+            b.writeToStream (out, nullptr);
+        }
+        juce::String error;
+        const auto n = presets::importPack (*inst, zip, error);
+        juce::File file;
+        for (const auto& f : presets::list (*inst))
+            if (f.getFileName() == "Free Lead.vital")
+                file = f;
+        const auto loaded = file.existsAsFile() && presets::load (*inst, file, error);
+        check (n == 1 && loaded && presets::loadedName (*inst) == "Free Lead" && ! presetcatalog::sourcesFor ("pulse-wave").empty(), "a pack of free Vital presets unpacks into Pulse Wave, and one opens (" + error + ")");
+        const auto moved = test::renderToBuffer (session, sr, true);
+        check (test::rms (moved) > 0.005f, "and plays (rms " + juce::String (test::rms (moved), 3) + ")");
+        presets::folderFor (*inst).getChildFile ("Free Vital Pack").deleteRecursively();
+        session.setProgram (*inst, wave::presetNamed ("슈퍼소우 리드"));
+    }
 
     auto* tuner = session.addEffectPlugin (*t, describe (*findBuiltIn ("pulse-tune")));
     auto* room = session.addEffectPlugin (*t, describe (*findBuiltIn ("pulse-reverb")));
