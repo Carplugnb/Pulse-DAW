@@ -275,7 +275,7 @@ bool Session::exportMidi (juce::OutputStream& out, te::MidiClip* onlyClip)
         // 박자표와 박자 변화 (리전 하나만 내보낼 때는 그 리전 자리의 박자표 하나)
         if (onlyClip != nullptr)
         {
-            const auto& here = barMap().segmentAt (clipStartBeat (*onlyClip));
+            const auto here = barMap().segmentAt (clipStartBeat (*onlyClip)); // 값으로: 마디 지도는 이 줄에서 사라진다
             auto sig = juce::MidiMessage::timeSignatureMetaEvent (here.numerator, here.denominator);
             sig.setTimeStamp (0);
             conductor.addEvent (sig);
@@ -779,6 +779,43 @@ bool Session::exportDawProject (juce::OutputStream& out)
         return own;
     };
 
+    // 함께 쓰는 울림 · 메아리 (버스) 는 이펙트 채널로, 보내는 양은 트랙마다의 Sends 로 (울림 자체는 여는 쪽의 것을 넣어야 한다)
+    const auto returns = usedBuses();
+    std::map<const te::AudioTrack*, juce::String> channels; // 다른 채널이 가리키는 채널 (묶음 · 버스)
+    for (const auto& [which, bus] : returns)
+        channels[bus] = id();
+    const auto addChannel = [&] (juce::XmlElement& track, te::AudioTrack& t, const char* role)
+    {
+        auto& own = channels[&t];
+        if (own.isEmpty())
+            own = id();
+        const auto* group = stackOf (t);
+        auto* ch = track.createNewChildElement ("Channel");
+        ch->setAttribute ("id", own);
+        ch->setAttribute ("role", role);
+        ch->setAttribute ("audioChannels", 2);
+        ch->setAttribute ("destination", group != nullptr && channels.count (group) > 0 ? channels[group] : juce::String (masterChannelId));
+        ch->setAttribute ("solo", t.isSolo (false) ? "true" : "false");
+        auto* mute = ch->createNewChildElement ("Mute");
+        mute->setAttribute ("id", id());
+        mute->setAttribute ("name", "Mute");
+        mute->setAttribute ("value", t.isMuted (false) ? "true" : "false");
+        const auto panId = addParam (*ch, "Pan", "normalized", 0.5 + 0.5 * pan (t), 0.0, 1.0);
+        juce::XmlElement* sends = nullptr; // 차례는 규격대로: Mute · Pan · Sends · Volume
+        for (const auto& [which, bus] : returns)
+            if (sendsTo (t, which))
+            {
+                if (sends == nullptr)
+                    sends = ch->createNewChildElement ("Sends");
+                auto* send = sends->createNewChildElement ("Send");
+                send->setAttribute ("id", id());
+                send->setAttribute ("destination", channels[bus]);
+                send->setAttribute ("type", "post");
+                addParam (*send, "Volume", "linear", busSend (t, which), 0.0, 1.0);
+            }
+        return std::pair { addParam (*ch, "Volume", "linear", juce::Decibels::decibelsToGain (volumeDb (t)), 0.0, 2.0), panId };
+    };
+
     std::map<te::AudioTrack*, juce::XmlElement*> folders; // 묶음은 폴더 트랙으로, 구성원은 그 안에
     for (auto* t : tracks())
     {
@@ -795,19 +832,18 @@ bool Session::exportDawProject (juce::OutputStream& out)
             folders[t] = track;
         else
             track->setAttribute ("comment", isAudioTrack (*t) ? juce::String ("Audio") : "PocketDAW instrument: " + instrumentLabel (*t));
-        auto* ch = track->createNewChildElement ("Channel");
-        ch->setAttribute ("id", id());
-        ch->setAttribute ("role", "regular");
-        ch->setAttribute ("audioChannels", 2);
-        ch->setAttribute ("destination", masterChannelId);
-        ch->setAttribute ("solo", t->isSolo (false) ? "true" : "false");
-        auto* mute = ch->createNewChildElement ("Mute");
-        mute->setAttribute ("id", id());
-        mute->setAttribute ("name", "Mute");
-        mute->setAttribute ("value", t->isMuted (false) ? "true" : "false");
-        const auto panId = addParam (*ch, "Pan", "normalized", 0.5 + 0.5 * pan (*t), 0.0, 1.0);
-        const auto volumeId = addParam (*ch, "Volume", "linear", juce::Decibels::decibelsToGain (volumeDb (*t)), 0.0, 2.0);
+        const auto [volumeId, panId] = addChannel (*track, *t, "regular");
         written.push_back ({ t, tid, volumeId, panId });
+    }
+    for (const auto& [which, bus] : returns)
+    {
+        auto* track = structure->createNewChildElement ("Track");
+        track->setAttribute ("id", id());
+        track->setAttribute ("name", bus->getName());
+        track->setAttribute ("color", hexColour (bus->getColour()));
+        track->setAttribute ("contentType", "audio");
+        track->setAttribute ("loaded", "true");
+        addChannel (*track, *bus, "effect");
     }
 
     {
@@ -1003,16 +1039,26 @@ bool Session::exportReaperProject (juce::OutputStream& out)
     rpp << "  TEMPO " << num (bpm()) << " " << barMap().segments.front().numerator << " " << barMap().segments.front().denominator << nl;
     rpp << "  SAMPLERATE 48000 0 0" << nl;
 
-    for (auto* t : tracks())
+    const auto all = tracks();
+    const auto header = [&] (te::AudioTrack& t)
     {
-        const auto c = t->getColour();
+        const auto c = t.getColour();
         // Reaper 색: 0x01000000 | (B<<16) | (G<<8) | R
         const auto peak = 0x01000000 | ((int) c.getBlue() << 16) | ((int) c.getGreen() << 8) | (int) c.getRed();
         rpp << "  <TRACK" << nl;
-        rpp << "    NAME " << q (t->getName()) << nl;
+        rpp << "    NAME " << q (t.getName()) << nl;
         rpp << "    PEAKCOL " << peak << nl;
-        rpp << "    VOLPAN " << num (juce::Decibels::decibelsToGain (volumeDb (*t))) << " " << num (pan (*t)) << " -1 -1 1" << nl;
-        rpp << "    MUTESOLO " << (t->isMuted (false) ? 1 : 0) << " " << (t->isSolo (false) ? 2 : 0) << " 0" << nl;
+        rpp << "    VOLPAN " << num (juce::Decibels::decibelsToGain (volumeDb (t))) << " " << num (pan (t)) << " -1 -1 1" << nl;
+        rpp << "    MUTESOLO " << (t.isMuted (false) ? 1 : 0) << " " << (t.isSolo (false) ? 2 : 0) << " 0" << nl;
+    };
+    for (auto* t : all)
+    {
+        header (*t);
+        // 묶음은 폴더로: 1 = 여기서 연다, 2 -1 = 여기서 닫는다 (구성원은 묶음 바로 아래에 줄지어 있다)
+        if (isStack (*t) && ! stackMembers (*t).isEmpty())
+            rpp << "    ISBUS 1 1" << nl;
+        else if (auto* group = stackOf (*t); group != nullptr && stackMembers (*group).getLast() == t)
+            rpp << "    ISBUS 2 -1" << nl;
 
         for (auto* clip : t->getClips())
         {
@@ -1065,6 +1111,14 @@ bool Session::exportReaperProject (juce::OutputStream& out)
             }
             rpp << "    >" << nl;
         }
+        rpp << "  >" << nl;
+    }
+    for (const auto& [which, bus] : usedBuses()) // 함께 쓰는 울림: 트랙들이 보낸 것을 받는 트랙
+    {
+        header (*bus);
+        for (int i = 0; i < all.size(); ++i)
+            if (sendsTo (*all[i], which)) // 몇 번째 트랙에서, 0 = 페이더 뒤, 크기, 가운데 …
+                rpp << "    AUXRECV " << i << " 0 " << num (busSend (*all[i], which)) << " 0 0 0 0 0 0 -1:U 0 -1 ''" << nl;
         rpp << "  >" << nl;
     }
     rpp << ">" << nl;

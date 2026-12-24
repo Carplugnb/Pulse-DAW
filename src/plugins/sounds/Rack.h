@@ -165,6 +165,16 @@ public:
         organ_.allOff();
         expression_ = 1.0f;
     }
+    /** 처음부터 다시: 울림의 꼬리와 물결까지. 같은 곡은 언제 뽑아도 같은 소리가 나게 */
+    void restart()
+    {
+        stop();
+        fx_.clear();
+        idle_ = 0;
+        first_ = true;
+        dirty_ = dirty_ || wheelFast_;
+        wheelFast_ = false;
+    }
     int sounding() const { return sampler_.sounding() + synth_.sounding() + (organ_.silent() ? 0 : 1); }
     int dropouts() const { return sampler_.dropouts(); }
 
@@ -200,6 +210,8 @@ public:
         }
         fx_.process (l, r, n, values_.fx, bpm, sampler_.sustained());
         const auto goal = gain_ * expression_;
+        if (std::exchange (first_, false))
+            level_ = goal;
         const auto step = (goal - level_) / (float) n;
         for (int i = 0; i < n; ++i)
         {
@@ -256,7 +268,7 @@ private:
     std::vector<int> held_ = [] { std::vector<int> v; v.reserve (128); return v; }();
     float lastVelocity_ = 0.8f, gain_ = 1.0f, level_ = 1.0f, expression_ = 1.0f;
     int noiseGroup_ = -1, downGroup_ = -1, upGroup_ = -1;
-    bool dirty_ = true, wheelFast_ = false;
+    bool dirty_ = true, wheelFast_ = false, first_ = true; // first_: 처음부터 다시 시작한 다음의 첫 블록
     Sampler sampler_;
     Synth synth_;
     Organ organ_;

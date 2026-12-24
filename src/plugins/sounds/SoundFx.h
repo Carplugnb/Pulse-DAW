@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Dsp.h"
+#include <utility>
 
 /** 순정 악기 뒤에 붙는 이펙트: 앰프 · 톤 · 코러스/페이저/트레몰로/로터리 · 컴프레서 · 딜레이 · 울림.
     소리 하나마다 이 가운데 필요한 것만 켠다. 켜지 않은 것은 일을 하지 않는다. */
@@ -55,12 +56,14 @@ public:
         for (auto* b : { &pre_, &tight_, &bass_, &mid_, &treble_, &cabLow_, &cabBump_, &cabDip_, &cabBite_, &cabTop_, &cabTop2_ })
             b->clear();
         dc_[0].z = dc_[1].z = 0.0f;
-        env_ = 0.0f;
+        first_ = true;
     }
     void set (const Fx& f)
     {
         const auto same = type_ == f.amp && b_ == f.bass && m_ == f.middle && t_ == f.treble;
         drive_.to (f.drive);
+        if (std::exchange (first_, false))
+            drive_.reset (f.drive); // 첫 음부터 제 세기로
         if (same)
             return;
         type_ = f.amp; b_ = f.bass; m_ = f.middle; t_ = f.treble;
@@ -132,8 +135,9 @@ public:
 
 private:
     static float shape (float x) noexcept { return soft (x); }
-    float rate_ = 48000.0f, b_ = 0, m_ = 0, t_ = 0, env_ = 0;
+    float rate_ = 48000.0f, b_ = 0, m_ = 0, t_ = 0;
     int type_ = -1;
+    bool first_ = true;
     Glide drive_;
     Halfband half_;
     OnePole dc_[2];
@@ -156,8 +160,13 @@ public:
     {
         for (auto& l : line_)
             l.clear();
-        tone_[0].setLow (9000.0f, rate_);
-        tone_[1].setLow (9000.0f, rate_);
+        slow_.restart();
+        quick_.restart();
+        for (auto& t : tone_)
+        {
+            t.setLow (9000.0f, rate_);
+            t.z = 0.0f;
+        }
     }
     void process (float* l, float* r, int n, const Fx& f)
     {
@@ -203,7 +212,7 @@ class Phaser
 {
 public:
     void prepare (float rate) { rate_ = rate; clear(); }
-    void clear() { std::memset (z_, 0, sizeof (z_)); back_[0] = back_[1] = 0.0f; }
+    void clear() { std::memset (z_, 0, sizeof (z_)); back_[0] = back_[1] = 0.0f; wave_.restart(); }
     void process (float* l, float* r, int n, const Fx& f)
     {
         wave_.rate (f.phaserRate, rate_);
@@ -262,6 +271,7 @@ public:
         tone_.set (Biquad::Kind::lowpass, 6800.0f, 0.7f, 0.0f, rate_);
         horn2_ = 0.8f;
         drum2_ = 0.7f;
+        hornPhase_ = drumPhase_ = 0.0f;
     }
     void process (float* l, float* r, int n, const Fx& f)
     {
@@ -302,8 +312,8 @@ private:
 class Squeeze
 {
 public:
-    void prepare (float rate) { rate_ = rate; env_ = 0.0f; }
-    void clear() { env_ = 0.0f; }
+    void prepare (float rate) { rate_ = rate; clear(); }
+    void clear() { env_ = 0.0f; last_ = 1.0f; }
     void process (float* l, float* r, int n, float amount)
     {
         const auto threshold = -12.0f - 14.0f * amount, slope = 1.0f - 1.0f / (1.5f + 3.0f * amount);
@@ -352,6 +362,7 @@ public:
             l.clear();
         for (int c = 0; c < 2; ++c)
             top_[c].z = low_[c].z = 0.0f;
+        time_ = 0.0f;
     }
     void process (float* l, float* r, int n, const Fx& f, float bpm)
     {
@@ -405,6 +416,7 @@ public:
         for (auto& l : delay_) l.clear();
         damp_[0].z = damp_[1].z = 0.0f;
         band_.z = lowCut_.z = 0.0f;
+        wave_.restart();
     }
     void process (float* l, float* r, int n, const Fx& f)
     {
@@ -600,6 +612,7 @@ public:
         strings_.clear();
         for (auto& b : eq_)
             b.clear();
+        wave_.restart();
         first_ = true;
     }
 

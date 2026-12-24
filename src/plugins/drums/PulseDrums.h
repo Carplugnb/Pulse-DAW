@@ -108,6 +108,15 @@ public:
     }
     bool playsRecordedKit() const { return kit_ != nullptr; }
 
+    /** 처음부터 다시: 번갈아 쓰는 녹음과 잡음도 처음 것부터 (같은 곡은 언제 뽑아도 같은 소리) */
+    void reset() override
+    {
+        const juce::SpinLock::ScopedLockType sl (lock_);
+        synth_.prepare (getSampleRate());
+        player_.prepare (getSampleRate());
+        toneLow_ = {};
+    }
+
     void prepareToPlay (double sampleRate, int blockSize) override
     {
         {

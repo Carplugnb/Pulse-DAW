@@ -488,7 +488,6 @@ void TrackHeader::showMenu (juce::Component* target)
         {
             if (auto* t = track())
             {
-                session_.undoManager().beginNewTransaction ("Change instrument");
                 session_.applyPreset (*t, p);
                 refresh();
             }

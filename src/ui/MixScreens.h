@@ -1139,7 +1139,7 @@ public:
     ShapeScreen (Session& session, te::Plugin& plugin, P& p) : GraphScreen (plugin, p), session_ (session), plugin_ (&plugin), shape_ (p)
     {
         auto g = std::make_unique<TouchGraph> ([this] (juce::Graphics& gr, juce::Rectangle<float> r) { draw (gr, r); });
-        g->onDown = [this] (juce::Point<float> at) { take (at); };
+        g->onDown = [this] (juce::Point<float> at) { session_.beginPluginChange (*plugin_); take (at); }; // 점은 손잡이가 아니라서 통째로 적어 되돌린다
         g->onDrag = [this] (juce::Point<float> at) { drag (at); };
         g->onUp = [this] { point_ = bend_ = -1; saved(); graph().repaint(); };
         g->onDoubleTap = [this] { remove(); };
@@ -1158,7 +1158,7 @@ public:
 private:
     void saved()
     {
-        plugin_->flushPluginStateToValueTree();
+        session_.endPluginChange (*plugin_, "Shape the curve");
         session_.edit().markAsChanged();
     }
     void take (juce::Point<float> at)
@@ -1232,6 +1232,7 @@ private:
         auto nodes = shape_.nodes();
         if (last_ > 0 && last_ + 1 < (int) nodes.size())
         {
+            session_.beginPluginChange (*plugin_);
             nodes.erase (nodes.begin() + last_);
             shape_.setNodes (nodes);
             saved();

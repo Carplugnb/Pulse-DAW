@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Edition.h"
+#include "BusySong.h"
 #include "TestUtils.h"
 #include "../engine/DawProject.h"
 #include "../engine/Presets.h"
@@ -46,6 +47,7 @@ inline void selfTestDawProject (Checker& check)
     </Track>
     <Track contentType="notes" loaded="true" id="bass" name="Bass" color="#a2eabf">
       <Channel role="regular" id="basc"><Devices><Vst3Plugin deviceName="Some Synth" deviceRole="instrument" name="Some Synth"/><Vst3Plugin deviceName="Big Verb" deviceRole="audioFX" name="x"/></Devices>
+        <Sends><Send destination="fxc" type="post" id="s1"><Volume unit="linear" value="0.4" id="s1v"/></Send><Send destination="gone" id="s2"><Volume unit="linear" value="0.9" id="s2v"/></Send></Sends>
         <Volume unit="decibel" value="-6" id="bv"/></Channel>
     </Track>
     <Track contentType="audio" id="fx" name="Reverb"><Channel role="effect" id="fxc"><Devices><BuiltinDevice deviceName="Room" deviceRole="audioFX"/></Devices></Channel></Track>
@@ -105,6 +107,7 @@ inline void selfTestDawProject (Checker& check)
     check (song->groups.size() == 1 && loop.groupIndex == 0 && beat.groupIndex == 0 && bass.groupIndex == -1 && near (song->groups[0].volumeDb, -6.02, 0.01), "a folder, and the folder inside it, become one group");
     check (loop.solo && near (loop.pan, -0.5) && beat.mute && near (bass.volumeDb, -6.0, 0.01) && loop.colour == juce::Colour (0xffff0000), "pan, volume, mute, solo and colour");
     check (song->dropped.contains ("Room") && ! song->dropped.contains ("Big Verb") && bass.devices.size() == 2 && bass.devices[0].instrument && ! bass.devices[1].instrument, "devices are told apart");
+    check (near (bass.room, 0.4) && near (bass.echo, 0.0) && near (loop.room, 0.0) && near (beat.room, 0.0), "what a track sends to a shared reverb, and not what it sends to nowhere (" + juce::String (bass.room, 2) + ")");
     check (song->signatures.size() == 2 && song->signatures[0].numerator == 4 && near (song->signatures[1].beat, 16.0) && song->markers.size() == 1 && song->markers[0].name == "Drop"
                && song->tempo.points().size() == 3 && near (song->tempo.bpmAt (20.0), 115.0), "tempo, metre and markers");
 
@@ -236,6 +239,8 @@ inline void selfTestDawProject (Checker& check)
             check (session.instrumentOf (bassTrack) != nullptr, "a track for a synth that isn't here gets one of ours (" + session.instrumentLabel (bassTrack) + ")");
         else
             check (q != nullptr && near (q->getValue(), cutoff, 0.005), "a Vital track opens in VitaRM with the same sound (cutoff " + juce::String (q != nullptr ? q->getValue() : -1.0f, 3) + ", was " + juce::String (cutoff, 3) + ")");
+        check (near (session.busSend (bassTrack, Session::Bus::reverb), 0.4, 0.01) && near (session.busSend (bassTrack, Session::Bus::delay), 0.0) && session.bus (Session::Bus::delay) == nullptr
+                   && report.contains (u8 ("함께 쓰던 울림")), "the shared reverb is ours now, with the same amount (" + juce::String (session.busSend (bassTrack, Session::Bus::reverb), 2) + ")");
         check (session.automation (bassTrack, Session::AutoParam::volume).size() == 4 && session.markers().size() == 1 && session.timeSignatures().size() == 2, "automation, markers and metre");
         check (near (session.bpmAt (2.0), 120.0, 0.1) && near (session.bpmAt (30.0), 140.0, 0.1) && near (session.bpmAt (20.0), 115.0, 0.5), "and the tempo glides the same way (" + juce::String (session.bpmAt (20.0), 1) + ")");
         // 막 들여온 곡을 바로 내보낸다: 늘인 오디오의 사본이 아직 없어서 렌더가 영영 끝나지 않던 자리
@@ -297,6 +302,34 @@ inline void selfTestDawProject (Checker& check)
         auto* last = session.tracks().getLast();
         auto* clip = last != nullptr && last->getClips().size() == 1 ? dynamic_cast<te::WaveAudioClip*> (last->getClips()[0]) : nullptr;
         check (clip != nullptr && near (session.clipStartBeat (*clip), 8.0, 0.01) && ! clip->getAutoTempo() && session.tracks().size() > 1 && near (session.volumeDb (*session.tracks()[1]), -7.0, 0.2), "the recording at its place, and the volume");
+    }
+    // 묶음과 그 구성원, 함께 쓰는 울림과 메아리
+    {
+        const BusySong song (session);
+        session.setPan (*song.group, 0.3f, false);
+        session.addAutomationPoint (*song.group, Session::AutoParam::volume, 0.0, 0.6f, false);
+        session.addAutomationPoint (*song.group, Session::AutoParam::volume, 4.0, 0.8f, false);
+        const auto shape = [&session]
+        {
+            juce::StringArray a;
+            for (auto* t : session.tracks())
+            {
+                const auto* group = session.stackOf (*t);
+                // 이름이 같은 트랙은 들일 때 번호가 붙는다
+                a.add (t->getName().trimCharactersAtEnd (" 23") + (group != nullptr ? " in " + group->getName() : juce::String()) + (session.isStack (*t) ? " (group)" : "") + (t->isMuted (false) ? " muted" : "") + " " + juce::String (session.volumeDb (*t), 1) + "/"
+                       + juce::String (session.pan (*t), 1) + ", " + juce::String (session.automation (*t, Session::AutoParam::volume).size()) + " points, room " + juce::String (session.busSend (*t, Session::Bus::reverb), 2) + " echo " + juce::String (session.busSend (*t, Session::Bus::delay), 2));
+            }
+            return a;
+        };
+        const auto wanted = shape();
+        const auto file = folder.getChildFile ("Busy song.dawproject");
+        {
+            juce::FileOutputStream out (file);
+            check (session.exportDawProject (out), "a song with a group and shared effects is written as DAWproject");
+        }
+        const auto n = session.importDawProject (file, report);
+        const auto now = shape();
+        check (n > 0 && now == wanted && wanted.size() == 8, "and opens with the same group and the same sends (" + juce::String (now.size()) + " tracks)" + (now == wanted ? juce::String() : "\n      - " + wanted.joinIntoString ("\n      - ") + "\n      + " + now.joinIntoString ("\n      + ")));
     }
 }
 

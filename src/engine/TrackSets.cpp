@@ -75,11 +75,13 @@ bool apply (Session& session, te::AudioTrack& track, const Set& set)
                 ok = false;
                 continue;
             }
-            if (const auto i = own->indexOfPreset (juce::String::fromUTF8 (step.preset)); i >= 0)
-                session.setProgram (*made, i);
-            for (const auto& [id, value] : step.values)
-                own->set (id, value);
-            made->flushPluginStateToValueTree();
+            session.changePlugin (*made, "Track set", [&]
+            {
+                if (const auto i = own->indexOfPreset (juce::String::fromUTF8 (step.preset)); i >= 0)
+                    session.setProgram (*made, i);
+                for (const auto& [id, value] : step.values)
+                    own->set (id, value);
+            });
         }
         if (! session.busOfTrack (track))
         {

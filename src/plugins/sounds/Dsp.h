@@ -179,6 +179,7 @@ struct Wave
 {
     void rate (float hz, float sampleRate) noexcept { step = hz / sampleRate; }
     void advance (int n) noexcept { p += step * (float) n; p -= std::floor (p); }
+    void restart() noexcept { p = 0.0f; }
     float sine (float offset = 0.0f) const noexcept { const auto q = p + offset; return std::sin (twoPi * (q - std::floor (q))); }
     float triangle (float offset = 0.0f) const noexcept { auto q = p + offset; q -= std::floor (q); return q < 0.5f ? 4.0f * q - 1.0f : 3.0f - 4.0f * q; }
     float p = 0, step = 0;

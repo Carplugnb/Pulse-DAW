@@ -181,7 +181,7 @@ public:
                 order.addIfNotAlreadyThere (target.plugin);
                 const auto marked = target.param->getCurve().getNumPoints() > 0 ? juce::String::fromUTF8 (" •") : juce::String();
                 byPlugin[target.plugin].addItem (target.name + marked, true, target.param == current,
-                                                 [this, id, param = te::AutomatableParameter::Ptr (target.param)]
+                                                 [this, id, param = ParamRef (target.param)]
                 {
                     if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (arrange_.session().edit(), id)))
                         arrange_.setAutomationTarget (*track, param.get());

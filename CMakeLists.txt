@@ -113,6 +113,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/ChordTrack.cpp
     src/engine/MidiLearn.cpp
     src/engine/Sidechain.cpp
+    src/engine/PluginUndo.cpp
     src/engine/Flex.cpp
     src/engine/SessionPlayer.cpp
     src/engine/StemSplitter.cpp
@@ -126,6 +127,8 @@ target_sources(PocketDAW PRIVATE
     src/tests/StandInsTest.cpp
     src/tests/OrchestraTest.cpp
     src/tests/ExportTest.cpp
+    src/tests/LifetimeTest.cpp
+    src/tests/RoundTripTest.cpp
     src/engine/Export.cpp
     src/engine/PhoneMedia.cpp
     src/engine/DrumKits.cpp

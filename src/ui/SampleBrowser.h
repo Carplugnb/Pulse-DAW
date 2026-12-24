@@ -26,6 +26,7 @@ public:
 
     ~SamplePreview() override
     {
+        onStateChanged = nullptr; // 듣던 화면들은 먼저 사라졌을 수 있다
         stop();
         transport_.removeChangeListener (this);
         if (attached_)

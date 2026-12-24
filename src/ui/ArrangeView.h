@@ -413,7 +413,9 @@ private:
 
     // ---- 오토메이션 ----
     Session::AutoParam autoParam_ = Session::AutoParam::volume;
-    std::map<te::EditItemID, te::AutomatableParameter::Ptr> autoTargets_;
+    std::map<te::EditItemID, ParamRef> autoTargets_;
+    /** 트랙에서 뺀 플러그인의 조절기는 놓는다 (붙잡고 있는 동안 그 플러그인이 지워지지 못한다) */
+    void dropGoneAutoTargets();
     te::EditItemID autoTrackId_;
     int autoIndex_ = -1;
     AutoTool autoTool_ = AutoTool::point;

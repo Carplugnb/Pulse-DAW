@@ -35,11 +35,12 @@ public:
         amount_.setMouseDragSensitivity (320);
         amount_.setDoubleClickReturnValue (true, 0.0);
         amount_.onValueChange = [this] { synth_.setLink (source_, index_, (float) amount_.getValue()); repaint(); };
+        amount_.onDragStart = [this] { if (onAmountStart) onAmountStart(); };
         amount_.onDragEnd = [this] { if (onAmountDone) onAmountDone(); };
         addChildComponent (amount_);
     }
 
-    std::function<void()> onAmountDone;
+    std::function<void()> onAmountStart, onAmountDone;
     juce::Slider& amountSlider() { return amount_; }
     int index() const { return index_; }
 
@@ -220,7 +221,7 @@ public:
             choice (*s, first + 3, "방식");
             knob (*s, first + 4, "서서히");
             auto g = std::make_unique<TouchGraph> ([this, l] (juce::Graphics& gr, juce::Rectangle<float> r) { drawLfo (gr, r, l); });
-            g->onDown = [this, l] (juce::Point<float> at) { grabPoint (l, at); };
+            g->onDown = [this, l] (juce::Point<float> at) { shaping(); grabPoint (l, at); };
             g->onDrag = [this, l] (juce::Point<float> at) { dragPoint (l, at); };
             g->onUp = [this] { point_ = -1; saved(); };
             g->onDoubleTap = [this, l] { removePoint (l); };
@@ -260,7 +261,7 @@ public:
             // 지금 이어진 것들: 톡 → 그 움직이는 것으로 바로
             auto s = std::make_unique<parts::Section> (u8 ("이어진 것"), 1);
             s->setMinWidth (230);
-            links_ = std::make_unique<LinkList> (synth_, [this] (int source) { chooseSource (source); }, [this] { saved(); });
+            links_ = std::make_unique<LinkList> (synth_, [this] (int source) { chooseSource (source); }, [this] { shaping(); }, [this] { saved(); });
             s->setControls (links_.get(), 220);
             linkSection_ = s.get();
             add (std::move (s), 5);
@@ -315,6 +316,7 @@ public:
             if (synth_.design().table[(size_t) o] == all[i].id)
                 at = (int) i;
         haptics::tick();
+        shaping();
         synth_.setTable (o, all[(size_t) ((at + by + (int) all.size()) % (int) all.size())].id);
         saved();
     }
@@ -378,7 +380,8 @@ private:
     /** 이어진 것들의 목록: 색 · 이름 → 손잡이 · 양 · 빼기 */
     struct LinkList : public juce::Component, private juce::ListBoxModel
     {
-        LinkList (wave::PulseWaveProcessor& s, std::function<void (int)> choose, std::function<void()> changed) : synth (s), onChoose (std::move (choose)), onChanged (std::move (changed))
+        LinkList (wave::PulseWaveProcessor& s, std::function<void (int)> choose, std::function<void()> changing, std::function<void()> changed)
+            : synth (s), onChoose (std::move (choose)), onChanging (std::move (changing)), onChanged (std::move (changed))
         {
             list.setModel (this);
             list.setRowHeight (44);
@@ -415,6 +418,7 @@ private:
             haptics::tick();
             if (e.x > list.getWidth() - 44)
             {
+                onChanging();
                 synth.setLink (l.source, l.target, 0.0f);
                 onChanged();
             }
@@ -432,7 +436,7 @@ private:
         }
         wave::PulseWaveProcessor& synth;
         std::function<void (int)> onChoose;
-        std::function<void()> onChanged;
+        std::function<void()> onChanging, onChanged;
         juce::ListBox list;
     };
 
@@ -441,6 +445,7 @@ private:
     {
         auto k = std::make_unique<WaveKnob> (controls_.parameter (index), juce::String::fromUTF8 (label != nullptr ? label : synth_.knobs()[(size_t) index].name), controls_.format (index),
                                              controls_.isBipolar (index), synth_, index);
+        k->onAmountStart = [this] { shaping(); };
         k->onAmountDone = [this] { saved(); };
         auto& ref = *k;
         s.add (std::move (k));
@@ -526,10 +531,11 @@ private:
                 if (auto* p = controls_.parameter (i))
                     paramGestureHook() (*p, on);
     }
-    /** 표 · 이어진 것 · 그린 LFO 는 손잡이가 아니라서 따로 적어 둔다 */
+    /** 표 · 이어진 것 · 그린 LFO 는 손잡이가 아니라서, 바꾸기 앞(shaping)과 뒤(saved)의 소리를 통째로 적어 되돌릴 수 있게 한다 */
+    void shaping() { session_.beginPluginChange (controls_.plugin()); }
     void saved()
     {
-        controls_.plugin().flushPluginStateToValueTree();
+        session_.endPluginChange (controls_.plugin(), "Shape the sound");
         session_.edit().markAsChanged();
     }
 
@@ -552,6 +558,7 @@ private:
             {
                 if (safe != nullptr)
                 {
+                    safe->shaping();
                     safe->synth_.setTable (o, id);
                     safe->saved();
                 }
@@ -585,12 +592,12 @@ private:
                     out.truncate();
                     out.writeFromInputStream (*in, 64 * 1024 * 1024);
                 }
+                safe->shaping();
                 ok = safe->synth_.importTable (o, temp, error);
                 temp.deleteFile();
             }
-            if (ok)
-                safe->saved();
-            else if (safe->session_.onAudioNotice)
+            safe->saved(); // 못 읽었으면 바뀐 것이 없어 적히지 않는다
+            if (! ok && safe->session_.onAudioNotice)
                 safe->session_.onAudioNotice (error);
         });
     }
@@ -852,6 +859,7 @@ private:
     }
     void removePoint (int l)
     {
+        shaping();
         auto points = synth_.design().points[(size_t) l];
         if (juce::isPositiveAndBelow (point_, (int) points.size()) && point_ > 0 && point_ + 1 < (int) points.size())
         {

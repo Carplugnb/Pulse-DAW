@@ -66,6 +66,7 @@ void ArrangeView::editReplaced()
     headerGhosts_.clear();
     selectFlash_.clear();
     lastSelectedIds_.clear();
+    autoTargets_.clear();
     lastClipCount_ = -1;
     rowRemain_ = 0.0f;
     rebuildHeaders();
@@ -602,7 +603,10 @@ void ArrangeView::timerCallback()
 
     static int tick = 0;
     if (++tick % 4 == 0)
+    {
         refreshHeaders();
+        dropGoneAutoTargets();
+    }
     if (tick % 15 == 0)
         syncRegionProxies();
 

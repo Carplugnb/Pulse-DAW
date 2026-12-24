@@ -125,7 +125,7 @@ public:
     void resized() override { slider_.setBounds (getLocalBounds().withTrimmedBottom (29)); }
 
 private:
-    te::AutomatableParameter::Ptr param_;
+    ParamRef param_;
     juce::String label_;
     Format format_;
     juce::Slider slider_;

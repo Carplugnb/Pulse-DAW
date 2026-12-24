@@ -168,6 +168,23 @@ te::AuxSendPlugin* Session::busSendPlugin (te::AudioTrack& t, Bus which) const
     return nullptr;
 }
 
+std::vector<std::pair<Session::Bus, te::AudioTrack*>> Session::usedBuses() const
+{
+    auto all = busTracks();
+    const auto senders = tracks();
+    std::erase_if (all, [&] (const auto& b)
+    {
+        return std::none_of (senders.begin(), senders.end(), [this, to = b.first] (te::AudioTrack* t) { return ! t->isMuted (true) && sendsTo (*t, to); });
+    });
+    return all;
+}
+
+bool Session::sendsTo (te::AudioTrack& t, Bus which) const
+{
+    auto* send = busSendPlugin (t, which);
+    return send != nullptr && send->isEnabled() && (busSend (t, which) > 0.0f || send->gain->isAutomationActive());
+}
+
 float Session::busSend (te::AudioTrack& t, Bus which) const
 {
     if (auto* send = busSendPlugin (t, which))

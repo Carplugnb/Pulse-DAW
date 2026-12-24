@@ -522,7 +522,7 @@ private:
 
     /** 슬라이더를 잡았다·놓았다를 Session 에 알린다 (오토메이션 쓰기용). 잡을 때의 트랙을 기억해 두고 그 트랙으로 놓는다. */
     enum class Target { volume, pan, reverb, delay };
-    te::AutomatableParameter::Ptr gestureParams_[4];
+    ParamRef gestureParams_[4];
     void gesture (Target which, bool begin)
     {
         auto& held = gestureParams_[(int) which];

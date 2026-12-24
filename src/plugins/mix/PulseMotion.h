@@ -18,7 +18,7 @@ public:
             l.resize ((int) (0.02f * rate));
         clear();
     }
-    void clear() { for (auto& l : line_) l.clear(); back_[0] = back_[1] = 0.0f; }
+    void clear() { for (auto& l : line_) l.clear(); back_[0] = back_[1] = 0.0f; wave_.restart(); }
     void process (float* l, float* r, int n, float hz, float depth, float feedback, float spread, float mix) noexcept
     {
         wave_.rate (hz, rate_);
@@ -199,6 +199,7 @@ private:
         rotary_.clear();
         for (auto& l : line_)
             l.clear();
+        wave_.restart();
     }
     float rate_ = 48000.0f;
     int last_ = -1;

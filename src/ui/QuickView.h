@@ -17,6 +17,13 @@ inline std::function<void (te::AutomatableParameter&, bool)>& paramGestureHook()
     return hook;
 }
 
+/** 잡고 놓는 것 없이 돌린 것(단추 · 고르개)을 알리는 곳: 손잡이와 그 앞의 값. 되돌리기에 적힌다 (Session::knobTurned) */
+inline std::function<void (te::AutomatableParameter&, float)>& knobTurnedHook()
+{
+    static std::function<void (te::AutomatableParameter&, float)> hook;
+    return hook;
+}
+
 /** 악기 '간단히' 화면에 올릴 핵심 파라미터. 악기마다 쓸 만한 것 8개를 한국어 이름으로. */
 struct SmartParam
 {
@@ -142,7 +149,7 @@ private:
         }
     }
 
-    te::AutomatableParameter::Ptr param_;
+    ParamRef param_;
     juce::String label_;
     juce::Slider slider_;
 };

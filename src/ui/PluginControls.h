@@ -171,7 +171,7 @@ private:
         }
     }
 
-    te::AutomatableParameter::Ptr param_;
+    ParamRef param_;
     juce::Slider slider_;
     juce::String name_;
     bool horizontal_ = false;
@@ -325,7 +325,9 @@ namespace preset_ui
                     done();
                 return;
             }
-            const auto stored = in != nullptr ? presets::importStream (*ptr, *in, name, error) : juce::File();
+            juce::File stored;
+            if (in != nullptr)
+                session.changePlugin (*ptr, "Load a preset", [&] { stored = presets::importStream (*ptr, *in, name, error); });
             if (in == nullptr)
                 error = juce::String::fromUTF8 ("파일을 열지 못했어요");
             tell (session, stored.existsAsFile() ? juce::String::fromUTF8 ("프리셋을 불러오고 프리셋 폴더에 넣었어요: ") + stored.getFileNameWithoutExtension()
@@ -409,7 +411,10 @@ inline juce::PopupMenu programMenu (Session& session, te::Plugin& p, juce::Compo
             auto pick = [&session, ptr, f, changed]
             {
                 juce::String error;
-                if (auto* q = ptr.get(); q != nullptr && ! presets::load (*q, f, error))
+                auto ok = true;
+                if (auto* q = ptr.get())
+                    session.changePlugin (*q, "Load a preset", [&] { ok = presets::load (*q, f, error); });
+                if (! ok)
                     preset_ui::tell (session, error);
                 if (changed)
                     changed();

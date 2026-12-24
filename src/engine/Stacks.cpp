@@ -264,12 +264,15 @@ void Session::repairStackRouting()
     {
         auto* stack = stackOf (*t);
         auto* dest = t->getOutput().getDestinationTrack();
-        if (dest == stack)
-            continue;
-
         auto device = t->state.getChildWithName (te::IDs::OUTPUTDEVICES).getChildWithName (te::IDs::DEVICE);
-        if (! device.isValid())
+        const auto toNowhere = dest == nullptr && device[te::IDs::name].toString().startsWith ("track "); // 없어진 트랙으로 나간다
+        if (! device.isValid() || (dest == stack && ! toNowhere))
             continue;
+        // 엔진은 받는 트랙의 ID 를 이름보다 먼저 믿는다 (tools/patch_tracktion.sh 의 pulseOutputByID)
+        if (stack != nullptr)
+            device.setProperty ("pulseDest", stack->itemID.toVar(), nullptr);
+        else
+            device.removeProperty ("pulseDest", nullptr);
         // 묶음에 들지 않은 트랙이 다른 트랙으로 가고 있으면 (묶음을 풀다가 남은 것) 마스터로 돌린다
         device.setProperty (te::IDs::name,
                             stack != nullptr ? juce::String ("track ") + juce::String (stack->getAudioTrackNumber())

@@ -48,6 +48,7 @@ MainComponent::MainComponent (Session& s)
         else
             session_.endParamGesture (&p);
     };
+    knobTurnedHook() = [this] (te::AutomatableParameter& p, float before) { session_.knobTurned (p, before); };
     addAndMakeVisible (ripple_);
     const auto relayout = [this] { applyShown(); resized(); repaint(); };
     panelOpen_.onUpdate = relayout;
@@ -651,6 +652,7 @@ MainComponent::~MainComponent()
     bridge::BridgeFormat::onLoaded = nullptr;
     snackbar_.avoidBelow = nullptr;
     paramGestureHook() = nullptr;
+    knobTurnedHook() = nullptr;
     session_.onAudioNotice = nullptr;
     session_.link().onChange = nullptr;
     session_.link().onTempoFollowed = nullptr;

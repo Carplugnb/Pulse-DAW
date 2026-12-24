@@ -6,9 +6,11 @@
 # 쓰는 법: tools/patch_juce_caches.sh <JUCE modules 폴더>   (여러 번 돌려도 된다)
 set -euo pipefail
 J="$1"
-sed -i 's|LruCache<Key, std::vector<GlyphLayer>> cache;|LruCache<Key, std::vector<GlyphLayer>, 8192> cache;|' "$J/juce_graphics/native/juce_RenderingHelpers.h"
-sed -i 's|LruCache<ArrangementArgs, GlyphArrangement> cache;|LruCache<ArrangementArgs, GlyphArrangement, 2048> cache;|' "$J/juce_graphics/contexts/juce_GraphicsContext.cpp"
-sed -i 's|thread_local LruCache<Key, Array<Unicode::Codepoint>> cache;|thread_local LruCache<Key, Array<Unicode::Codepoint>, 2048> cache;|' "$J/juce_graphics/unicode/juce_Unicode.cpp"
+# 고칠 것이 있을 때만 쓴다: 파일의 시각이 바뀌면 빌드할 때마다 juce_graphics 를 다시 컴파일하게 된다
+swap() { if grep -qF "$2" "$1"; then sed -i "s|$2|$3|" "$1"; fi; }
+swap "$J/juce_graphics/native/juce_RenderingHelpers.h" 'LruCache<Key, std::vector<GlyphLayer>> cache;' 'LruCache<Key, std::vector<GlyphLayer>, 8192> cache;'
+swap "$J/juce_graphics/contexts/juce_GraphicsContext.cpp" 'LruCache<ArrangementArgs, GlyphArrangement> cache;' 'LruCache<ArrangementArgs, GlyphArrangement, 2048> cache;'
+swap "$J/juce_graphics/unicode/juce_Unicode.cpp" 'thread_local LruCache<Key, Array<Unicode::Codepoint>> cache;' 'thread_local LruCache<Key, Array<Unicode::Codepoint>, 2048> cache;'
 grep -q "GlyphLayer>, 8192> cache" "$J/juce_graphics/native/juce_RenderingHelpers.h"
 grep -q "GlyphArrangement, 2048> cache" "$J/juce_graphics/contexts/juce_GraphicsContext.cpp"
 grep -q "Codepoint>, 2048> cache" "$J/juce_graphics/unicode/juce_Unicode.cpp"

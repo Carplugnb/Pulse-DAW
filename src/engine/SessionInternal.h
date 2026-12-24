@@ -17,6 +17,9 @@ inline juce::String uniqueName (const juce::String& base, const juce::StringArra
             return base + " " + juce::String (i);
 }
 
+/** 플러그인의 지금 상태를 곡의 트리에 적는다 (되돌리기 기록에는 남기지 않는다) */
+void flushQuietly (te::Plugin&);
+
 //==============================================================================
 inline const juce::Identifier busId { "pdBus" };
 

@@ -97,6 +97,7 @@ public:
     void clear() noexcept
     {
         power_ = 0.0f;
+        count_ = 0;
         gain_ = slow_ = 0.0f;
         held_ = 0.0f;
         open_ = false;

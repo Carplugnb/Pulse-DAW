@@ -119,6 +119,7 @@ void uiTestOwnScreens (Session& session, MainComponent& main, test::Checker& che
             if (auto* g = graph (u8 ("필터 1")); check (g != nullptr, "the filter curve can be touched"))
             {
                 synth->set ("f1_cut", 1000.0f);
+                pump (60);
                 g->onDown ({ 0.5f, 0.5f });
                 g->onDrag ({ 0.7f, 0.3f });
                 g->onUp();
@@ -138,6 +139,7 @@ void uiTestOwnScreens (Session& session, MainComponent& main, test::Checker& che
             if (auto* g = graph (u8 ("음량 엔벨로프")); check (g != nullptr, "the envelope can be touched"))
             {
                 synth->set ("e1_a", 0.01f);
+                pump (60);
                 const auto was = synth->get (wave::e1A);
                 g->onDown ({ 0.02f, 0.1f });
                 g->onDrag ({ 0.3f, 0.1f });
@@ -156,6 +158,21 @@ void uiTestOwnScreens (Session& session, MainComponent& main, test::Checker& che
             session.setProgram (*inst, wave::presetNamed ("넓은 소우 패드"));
             pump (300);
             check (screen->tableButton (0).getButtonText() == synth->tableName (0), "choosing another preset updates the screen");
+
+            // 거꾸로 하나씩: 프리셋 → 표 → 엔벨로프를 끈 것 → LFO 를 그린 것 → 필터를 끈 것
+            const auto back = [&] { session.undo(); pump (80); };
+            back();
+            const auto preset = synth->design().table[0] != idBefore && std::abs (synth->get (wave::e1A) - 0.01f) > 0.05f;
+            back();
+            const auto table = synth->design().table[0] == idBefore && screen->tableButton (0).getButtonText() == nameBefore;
+            back();
+            const auto envelope = std::abs (synth->get (wave::e1A) - 0.01f) < 0.002f && (int) std::round (synth->get (wave::l1Shape)) == 7;
+            back();
+            const auto drawn = (int) std::round (synth->get (wave::l1Shape)) != 7 && synth->design().points[0].empty();
+            back();
+            const auto filter = std::abs (synth->get (wave::f1Cut) - 1000.0f) < 5.0f;
+            check (preset && table && envelope && drawn && filter, juce::String ("undo takes back the preset, the table, the envelope, the drawn LFO and the filter, one at a time (")
+                                                                       + (preset ? "1" : "0") + (table ? "1" : "0") + (envelope ? "1" : "0") + (drawn ? "1" : "0") + (filter ? "1" : "0") + ")");
         }
         check (main.backPressed() && main.pluginsArea().detail() == nullptr, "back closes it");
     }

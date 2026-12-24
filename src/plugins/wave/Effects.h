@@ -105,7 +105,7 @@ public:
     void clear() noexcept
     {
         for (auto& b : split_) for (auto& f : b) f.clear();
-        for (int b = 0; b < 3; ++b) { env_[b] = 1.0e-4f; gain_[b] = 1.0f; }
+        for (int b = 0; b < 3; ++b) { env_[b] = 1.0e-4f; gain_[b] = goal_[b] = 1.0f; }
         idle_ = true;
     }
     void process (float* l, float* r, int n, float amount) noexcept

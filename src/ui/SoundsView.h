@@ -237,7 +237,7 @@ private:
         }
         void resized() override { toggle.setBounds (getLocalBounds().withTrimmedBottom (36).withSizeKeepingCentre (60, 44)); }
 
-        te::AutomatableParameter::Ptr param;
+        ParamRef param;
         juce::String label;
         ui::Toggle toggle;
     };

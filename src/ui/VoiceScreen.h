@@ -114,15 +114,10 @@ private:
 
     static int& page() { static int p = 0; return p; }
 
-    void saved()
-    {
-        controls_.plugin().flushPluginStateToValueTree();
-        session_.edit().markAsChanged();
-    }
     void pick (const juce::File& folder)
     {
-        voice_.setVoice (folder);
-        saved();
+        session_.changePlugin (controls_.plugin(), "Choose a voice", [&] { voice_.setVoice (folder); });
+        session_.edit().markAsChanged();
     }
 
     void showVoices()
@@ -194,8 +189,8 @@ private:
         {
             if (r == 1 && safe != nullptr)
             {
-                safe->voice_.setLiveLyric (w->getTextEditorContents ("lyric").trim());
-                safe->saved();
+                safe->session_.changePlugin (safe->controls_.plugin(), "Live lyric", [&] { safe->voice_.setLiveLyric (w->getTextEditorContents ("lyric").trim()); });
+                safe->session_.edit().markAsChanged();
             }
         }), true);
     }

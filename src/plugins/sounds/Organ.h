@@ -30,7 +30,6 @@ public:
         {
             const auto f = 20.0 * gear[w % 12] * (double) (2 << (w / 12)); // 1초에 20바퀴, 톱니 2 · 4 · 8 … 개
             step_[(size_t) w] = (float) (f / rate);
-            phase_[(size_t) w] = std::fmod ((float) w * 0.381966f, 1.0f);
             // 낮은 바퀴는 순수한 사인에서 조금 벗어나 있다
             rough_[(size_t) w] = w < 12 ? 0.16f : w < 24 ? 0.05f : 0.018f;
         }
@@ -76,6 +75,10 @@ public:
         for (auto& k : keys_)
             k = {};
         level_.fill (0.0f);
+        for (int w = 0; w < wheels; ++w)
+            phase_[(size_t) w] = std::fmod ((float) w * 0.381966f, 1.0f);
+        dice_ = {};
+        wave_.restart();
         hit_ = 0.0f;
         sustain_ = false;
         line_.clear();

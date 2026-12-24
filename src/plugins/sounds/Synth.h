@@ -126,6 +126,9 @@ public:
         last_ = -1.0f;
         held_.clear();
         held_.reserve (128);
+        dice_ = {};
+        sweep_.restart();
+        clock_ = 0;
     }
 
     void noteOn (int note, float velocity, const SynthPlay& p)

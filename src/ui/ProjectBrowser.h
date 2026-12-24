@@ -255,7 +255,8 @@ public:
     explicit ExportPage (std::vector<notices::Item> used = {}) : used_ (std::move (used))
     {
         addSection (ui::u8 ("무엇을"));
-        addRow (ui::u8 ("범위"), what_, 300);
+        what_.onChange = [this] (int) { updateEnabled(); };
+        addRow (ui::u8 ("범위"), what_, 300, ui::u8 ("트랙별은 트랙과 버스마다 한 파일, 크기는 그대로"));
         addSection (ui::u8 ("파일"));
         format_.onChange = [this] (int) { updateEnabled(); };
         addRow (ui::u8 ("형식"), format_, 340, Session::canExport (Session::ExportOptions::Format::m4a)
@@ -311,7 +312,7 @@ public:
         o.bitDepth = bits_.selected() == 0 ? 16 : bits_.selected() == 1 ? 24 : 32;
         o.sampleRate = rate_.selected() == 0 ? 0.0 : rate_.selected() == 1 ? 44100.0 : rate_.selected() == 2 ? 48000.0 : 96000.0;
         o.loopOnly = what_.selected() == 1;
-        o.normalise = normalise_.getToggleState();
+        o.normalise = normalise_.getToggleState() && ! stems();
         o.tailSeconds = what_.selected() == 1 ? 0.0 : (double) tail_.value();
         return o;
     }
@@ -319,6 +320,7 @@ public:
 
     ui::Segmented& whatControl() { return what_; }
     ui::Segmented& formatControl() { return format_; }
+    ui::Toggle& normaliseControl() { return normalise_; }
 
 private:
     void updateEnabled()
@@ -329,6 +331,7 @@ private:
         bits_.setEnabled (f != F::ogg && f != F::m4a);
         if (f == F::flac && bits_.selected() == 2)
             bits_.setSelected (1);
+        normalise_.setEnabled (! stems()); // 하나씩 키우면 트랙끼리의 크기가 어긋난다
     }
 
     /** 고를 수 있는 형식. M4A 는 휴대폰의 코덱이 있을 때만 (메신저 · 휴대폰에서 바로 들리는 작은 파일) */

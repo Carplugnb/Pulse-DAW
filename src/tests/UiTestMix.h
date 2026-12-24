@@ -138,12 +138,24 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
                    "dragging it moves the band (" + String (hz, 0) + " Hz " + String (db, 1) + " dB -> " + String (own->get (P::index (4, P::freq)), 0) + " Hz " + String (own->get (P::index (4, P::gain)), 1) + " dB)");
             check (canvas.pointOf (4).getDistanceFrom (to) < 8.0f, "and it stays under the finger (" + String (canvas.pointOf (4).getDistanceFrom (to), 1) + " px)");
             const auto empty = juce::Point<float> (canvas.plot().getX() + canvas.plot().getWidth() * Spectrum::xOf (620.0f), canvas.yOf (-8.0f));
+            pump (60);
             canvas.mouseDoubleClick (event (empty, empty, 2));
             pump (60);
             const auto made = eq->chosen();
             check (std::abs (own->get (P::index (made, P::freq)) - 620.0f) < 30.0f && std::abs (own->get (P::index (made, P::gain)) + 8.0f) < 0.6f, "a double tap on an empty spot puts a new point there (band " + String (made + 1) + ")");
             canvas.mouseDoubleClick (event (canvas.pointOf (made), canvas.pointOf (made), 2));
             check (std::abs (own->get (P::index (made, P::gain))) < 0.01f, "and on a point sets it back to nothing");
+            pump (60);
+            session.undo(); // 점을 처음으로 돌린 것
+            pump (60);
+            const auto again = own->get (P::index (made, P::gain));
+            session.undo(); // 새 점
+            pump (60);
+            const auto gone = own->get (P::index (made, P::on)) < 0.5f || std::abs (own->get (P::index (made, P::freq)) - 620.0f) > 30.0f;
+            session.undo(); // 끌어 옮긴 것
+            pump (60);
+            check (std::abs (again + 8.0f) < 0.6f && gone && std::abs (own->get (P::index (4, P::freq)) - hz) < hz * 0.01f && std::abs (own->get (P::index (4, P::gain)) - db) < 0.1f,
+                   "each of these is taken back with one undo (" + String (again, 1) + " dB, " + (gone ? "gone" : "still there") + ", " + String (own->get (P::index (4, P::freq)), 0) + " Hz " + String (own->get (P::index (4, P::gain)), 1) + " dB)");
             check (eq->cellNamed (juce::String::fromUTF8 ("가파름")) == nullptr, "a bell has no slope to choose");
             eq->choose (0);
             pump (60);
@@ -163,6 +175,13 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
             dynamic_cast<TouchGraph&> (comp->graph()).onDown ({ 0.5f, 0.5f });
             dynamic_cast<TouchGraph&> (comp->graph()).onUp();
             check (std::abs (own->get (P::threshold) + 30.0f) < 0.6f, "the line follows the finger (" + String (own->get (P::threshold), 1) + " dB)");
+            pump (60);
+            session.undo();
+            pump (60);
+            const auto fitted = own->get (P::threshold);
+            session.undo();
+            pump (60);
+            check (fitted < -4.0f && std::abs (fitted + 30.0f) > 0.6f && std::abs (own->get (P::threshold) + 2.0f) < 0.1f, "one undo each for the line and for 'fit to the sound' (" + String (fitted, 1) + ", " + String (own->get (P::threshold), 1) + " dB)");
             own->set ("style", 5);
             hear (*fx, 1.5);
             check (comp->cellNamed (juce::String::fromUTF8 ("열어 두기")) != nullptr && comp->cellNamed (juce::String::fromUTF8 ("되키우기")) == nullptr, "the gate shows its own knobs");
@@ -187,6 +206,13 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
             g.onDrag ({ 0.35f, y + 0.2f });
             g.onUp();
             check (shape->nodes().size() == many && shape->nodes()[1].bend > bent + 0.2f, "dragging the line bends it (" + String (bent, 2) + " -> " + String (shape->nodes()[1].bend, 2) + ")");
+            pump (60);
+            session.undo();
+            pump (60);
+            const auto straight = shape->nodes().size() == many && std::abs (shape->nodes()[1].bend - bent) < 0.01f;
+            session.undo();
+            pump (60);
+            check (straight && shape->nodes().size() == many + 1, "undo straightens it again, and one more brings back the point taken out");
             hear (*fx, 1.0);
             snapshot ("mix-shape-playing");
         }

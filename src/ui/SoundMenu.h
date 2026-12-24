@@ -34,15 +34,17 @@ inline void applyVoice (Session& session, te::AudioTrack& t, const juce::String&
     if (singer == nullptr || plugin == nullptr)
         return;
     const auto what = id.fromFirstOccurrenceOf (":", false, false);
-    if (what.startsWith ("#"))
+    session.changePlugin (*plugin, "Choose a voice", [&]
     {
-        const auto& all = singer->presetList();
-        for (int i = 0; i < (int) all.size(); ++i)
-            if (all[(size_t) i].name == what.substring (1))
-                session.setProgram (*plugin, i);
-    }
-    singer->setVoice (what.isEmpty() || what.startsWith ("#") ? juce::File() : folders::voices().getChildFile (what));
-    plugin->flushPluginStateToValueTree();
+        if (what.startsWith ("#"))
+        {
+            const auto& all = singer->presetList();
+            for (int i = 0; i < (int) all.size(); ++i)
+                if (all[(size_t) i].name == what.substring (1))
+                    session.setProgram (*plugin, i);
+        }
+        singer->setVoice (what.isEmpty() || what.startsWith ("#") ? juce::File() : folders::voices().getChildFile (what));
+    });
 }
 
 /** 순정 소리를 갈래별 하위 메뉴로 (트랙 만들기 · 트랙의 악기 바꾸기). choose 는 소리 id, 드럼은 "kit:<킷>", 노래하는 목소리는 "voice:…" 를 받는다. */

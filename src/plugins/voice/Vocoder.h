@@ -72,8 +72,9 @@ public:
         std::fill (ring_.begin(), ring_.end(), 0.0f);
         at_ = 0;
         toNext_ = 0.0;
-        since_ = 0.0f;
+        since_ = noiseLeft_ = 0.0f;
         fresh_ = true;
+        dice_ = {}; // 숨소리도 처음부터: 같은 곡은 언제 뽑아도 같은 소리
     }
 
     /** n 표본을 만든다. moment (표본 자리, Moment&, Character&, 음높이 Hz&) → 소리가 있으면 true. 자리는 이 블록의 처음부터 센다. */

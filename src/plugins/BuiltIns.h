@@ -93,7 +93,7 @@ public:
     const juce::String getName() const override { return desc_.name; }
     void prepareToPlay (double sampleRate, int blockSize) override;
     void releaseResources() override { inner_->releaseResources(); }
-    void reset() override { inner_->reset(); }
+    void reset() override { quietFor_ = 0; inner_->reset(); }
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     double getTailLengthSeconds() const override { return inner_->getTailLengthSeconds(); }

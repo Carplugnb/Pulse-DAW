@@ -85,7 +85,7 @@ private:
         amp_.clear();
         squash_.clear();
         for (auto& e : eq_)
-            e.clear();
+            e.restart();
         for (auto& f : split_)
             f.z = 0.0f;
         lastCut_ = -1.0f;

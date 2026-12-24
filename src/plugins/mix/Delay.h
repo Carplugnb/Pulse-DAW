@@ -44,6 +44,8 @@ public:
     }
     void clear() noexcept
     {
+        slow_.restart();
+        quick_.restart();
         for (auto& l : line_) l.clear();
         for (auto& c : smear_) for (auto& l : c) l.clear();
         for (auto& f : low_) f.clear();

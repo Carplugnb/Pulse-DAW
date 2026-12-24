@@ -1179,7 +1179,10 @@ private:
                                [this, which, f]
                                {
                                    juce::String error;
-                                   if (auto* q = which.get(); q != nullptr && ! presets::load (*q, f, error) && onNotice)
+                                   auto ok = true;
+                                   if (auto* q = which.get())
+                                       session_.changePlugin (*q, "Load a preset", [&] { ok = presets::load (*q, f, error); });
+                                   if (! ok && onNotice)
                                        onNotice (error);
                                    rebuildRows();
                                }, {} });

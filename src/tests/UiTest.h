@@ -2005,6 +2005,16 @@ inline int runUiTest (const juce::File& outDir)
                 exportPage->whatControl().setSelected (2, juce::sendNotification);
                 const auto o = exportPage->options();
                 check (o.format == Session::ExportOptions::Format::ogg && exportPage->stems(), "export page builds the options");
+                {
+                    auto& loud = exportPage->normaliseControl();
+                    const auto was = loud.getToggleState();
+                    loud.setToggleState (true, juce::dontSendNotification);
+                    check (! loud.isEnabled() && ! exportPage->options().normalise, "track by track keeps the levels between the tracks, so there is no normalising");
+                    exportPage->whatControl().setSelected (0, juce::sendNotification);
+                    check (loud.isEnabled() && exportPage->options().normalise, "the whole song can still be normalised");
+                    exportPage->whatControl().setSelected (2, juce::sendNotification);
+                    loud.setToggleState (was, juce::dontSendNotification);
+                }
                 // 이 곡에 쓰인 악기 고지 (데모 곡의 Dexed 등)
                 const auto& used = exportPage->usedInstruments();
                 check (! used.empty() && exportPage->noticeButton().isVisible(),
@@ -5125,10 +5135,11 @@ inline int runUiTest (const juce::File& outDir)
             check (p->getTitle().contains (juce::String::fromUTF8 ("마디부터")) && p->getTitle().contains (juce::String::fromUTF8 ("리전")),
                    "it reads track, region and bars: " + p->getTitle());
             session.select (nullptr, nullptr);
+            const auto title = p->getTitle();
             p->perform (juce::AccessibilityActionType::press);
-            pump (50);
+            pump (50); // 그사이 자리들이 새로 만들어질 수 있다
             auto* sel = session.selectedAnyClip();
-            check (sel != nullptr && p->getTitle().contains (sel->getName()), "double-tap selects that region");
+            check (sel != nullptr && title.contains (sel->getName()), "double-tap selects that region");
             arr.syncRegionProxiesNow();
             bool saysSelected = false;
             for (int i = 0; i < arr.numRegionProxies(); ++i)

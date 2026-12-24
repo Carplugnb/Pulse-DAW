@@ -224,6 +224,11 @@ public:
         rate_ = rate;
         glide_ = (float) (1.0 - std::exp (-step / (0.012 * rate)));
         fade_ = (float) (step / (0.006 * rate));
+        restart();
+    }
+    /** 처음부터 다시: 다음 블록의 손잡이 값에서 바로 시작한다 (앞의 값에서 미끄러져 오지 않는다) */
+    void restart() noexcept
+    {
         ready_ = false;
         clear();
     }
@@ -413,18 +418,18 @@ public:
         rate_ = rate;
         for (auto& b : bands_)
             b.prepare (rate);
+        clear();
+    }
+    void clear() noexcept
+    {
+        for (auto& b : bands_)
+            b.restart();
         out_.reset (-1000.0f);
         listen_.clear();
         listening_ = 0.0f;
         shown_ = -1;
         makeup_ = 0.0f;
         count_ = 0;
-    }
-    void clear() noexcept
-    {
-        for (auto& b : bands_)
-            b.clear();
-        listen_.clear();
     }
 
     void process (float* l, float* r, int n, const Settings& s, const float* kl = nullptr, const float* kr = nullptr) noexcept

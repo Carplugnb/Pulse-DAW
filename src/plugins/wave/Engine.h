@@ -36,6 +36,7 @@ public:
         sustain_ = false;
         bend_ = bendGoal_ = wheel_ = pressure_ = 0.0f;
         last_ = -1.0f;
+        dice_ = {}; // 처음부터 다시: 같은 곡은 언제 뽑아도 같은 소리
         for (auto& l : shared_) l.start (dice_);
         effects_.clear();
         quiet_ = 0;

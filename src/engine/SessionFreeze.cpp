@@ -46,12 +46,45 @@ void Session::restoreFreezeFiles (const juce::File& editFile, const te::ProjectI
 
 void Session::prepareFreezeFolder()
 {
-    for (auto* t : tracks())
-        if (t->isFrozen (te::Track::individualFreeze) && ! te::TemporaryFileManager::getFreezeFileForTrack (*t).existsAsFile())
+    // 0.21 까지는 다른 트랙을 듣는 이펙트까지, 그 트랙 없이 굳혔다: 눌려야 할 소리가 눌리지 않은 채다
+    const auto deaf = [this] (te::AudioTrack& t)
+    {
+        for (auto* p : t.pluginList.getPlugins())
         {
-            t->unfreeze (te::Track::individualFreeze); // 파일을 잃었으면 녹인다 (소리가 비지 않게)
-            t->state.removeProperty (autoFrozenId, nullptr);
+            if (dynamic_cast<te::FreezePointPlugin*> (p) != nullptr)
+                break;
+            if (sidechainSource (*p) != nullptr)
+                return true;
         }
+        return false;
+    };
+    for (auto* t : tracks())
+        if (t->isFrozen (te::Track::individualFreeze) && (deaf (*t) || ! te::TemporaryFileManager::getFreezeFileForTrack (*t).existsAsFile()))
+            setTrackFrozen (*t, false); // 파일을 잃었어도 녹인다 (소리가 비지 않게)
+}
+
+int Session::freezeIndex (te::AudioTrack& t) const
+{
+    const auto& list = t.pluginList;
+    int i = 0;
+    for (; i < list.size() && dynamic_cast<te::VolumeAndPanPlugin*> (list[i]) == nullptr; ++i)
+        if (sidechainSource (*list[i]) != nullptr)
+        {
+            auto* instrument = instrumentOf (t);
+            return i == 0 || (instrument != nullptr && list.indexOf (instrument) >= i) ? -1 : i;
+        }
+    return i;
+}
+
+juce::String Session::whyNotFreeze (te::AudioTrack& t) const
+{
+    if (t.getOutput().getDestinationTrack() != nullptr)
+        return juce::String::fromUTF8 ("다른 트랙으로 보내는 트랙은 얼릴 수 없어요");
+    if (t.getClips().isEmpty())
+        return juce::String::fromUTF8 ("얼릴 클립이 없어요");
+    if (freezeIndex (t) < 0)
+        return juce::String::fromUTF8 ("다른 트랙을 듣고 움직이는 이펙트가 맨 앞이라 미리 만들어 둘 소리가 없어요");
+    return {};
 }
 
 bool Session::isTrackFrozen (te::AudioTrack& t) const { return t.isFrozen (te::Track::individualFreeze); }
@@ -82,6 +115,7 @@ juce::Result Session::setTrackFrozen (te::AudioTrack& t, bool frozen, bool autom
     else
     {
         t.unfreeze (te::Track::individualFreeze);
+        t.removeFreezePoint(); // 엔진은 볼륨 바로 앞의 것만 치운다
         const auto rendered = te::TemporaryFileManager::getFreezeFileForTrack (t);
         freezeFolder().getChildFile (rendered.getFileName()).deleteFile();
         rendered.deleteFile();
@@ -124,10 +158,8 @@ juce::Result Session::startFreeze (te::AudioTrack& t, bool automatic, int attemp
             return juce::Result::fail (juce::String::fromUTF8 ("입력을 듣고 있는 트랙은 얼리지 않아요"));
         setInputMonitor (nullptr);
     }
-    if (t.getOutput().getDestinationTrack() != nullptr)
-        return juce::Result::fail (juce::String::fromUTF8 ("다른 트랙으로 보내는 트랙은 얼릴 수 없어요"));
-    if (t.getClips().isEmpty())
-        return juce::Result::fail (juce::String::fromUTF8 ("얼릴 클립이 없어요"));
+    if (const auto why = whyNotFreeze (t); why.isNotEmpty())
+        return juce::Result::fail (why);
 
     // 지금 플러그인 상태를 트리에 담아 복사한다 (트랙 하나 + 마스터만 남겨 가볍게)
     voiceFeeder_->flush();
@@ -149,7 +181,8 @@ juce::Result Session::startFreeze (te::AudioTrack& t, bool automatic, int attemp
     if (masterPlugins.isValid())
         masterPlugins.removeAllChildren (nullptr);
 
-    // 그 트랙: 소리 나게(뮤트·솔로 풀기), 볼륨·팬부터 뒤는 끄기 (얼린 뒤에도 그것들은 살아서 돈다 = Tracktion의 기본 얼림 지점과 같다)
+    // 그 트랙: 소리 나게(뮤트·솔로 풀기), 얼림 지점부터 뒤는 끄기 (얼린 뒤에도 그것들은 살아서 돈다. 보통은 볼륨·팬부터)
+    auto* firstLive = t.pluginList[freezeIndex (t)];
     for (int i = 0; i < copy.getNumChildren(); ++i)
     {
         auto track = copy.getChild (i);
@@ -157,15 +190,14 @@ juce::Result Session::startFreeze (te::AudioTrack& t, bool automatic, int attemp
             continue;
         track.setProperty (te::IDs::mute, false, nullptr);
         track.setProperty (te::IDs::solo, false, nullptr);
-        bool afterFader = false;
+        bool live = false;
         for (int p = 0; p < track.getNumChildren(); ++p)
         {
             auto plugin = track.getChild (p);
             if (! plugin.hasType (te::IDs::PLUGIN))
                 continue;
-            if (plugin[te::IDs::type].toString() == te::VolumeAndPanPlugin::xmlTypeName)
-                afterFader = true;
-            if (afterFader)
+            live = live || (firstLive != nullptr && te::EditItemID::fromID (plugin) == firstLive->itemID);
+            if (live)
                 plugin.setProperty (te::IDs::enabled, false, nullptr);
         }
     }
@@ -327,16 +359,12 @@ bool Session::adoptFreezeFile (te::AudioTrack& t, const juce::File& rendered, bo
         return false;
     freezeFile.copyFileTo (freezeFolder().getChildFile (freezeFile.getFileName()));
 
-    // 얼림 지점(FreezePoint)을 볼륨·팬 바로 앞에 둔다. Tracktion은 얼린 트랙에 얼림 지점이 없으면 바로 녹여 버린다.
-    int fader = -1;
-    for (int i = 0; i < t.pluginList.size(); ++i)
-        if (dynamic_cast<te::VolumeAndPanPlugin*> (t.pluginList[i]) != nullptr)
-        {
-            fader = i;
-            break;
-        }
-    if (t.pluginList.getPluginsOfType<te::FreezePointPlugin>().isEmpty())
-        t.pluginList.insertPlugin (te::FreezePointPlugin::create(), fader >= 0 ? fader : t.pluginList.size());
+    // 얼림 지점(FreezePoint)을 둔다. Tracktion은 얼린 트랙에 얼림 지점이 없으면 바로 녹여 버린다.
+    t.removeFreezePoint();
+    const auto index = freezeIndex (t);
+    if (index < 0)
+        return false;
+    t.pluginList.insertPlugin (te::FreezePointPlugin::create(), index);
 
     // 얼림 지점 앞의 플러그인(악기·이펙트)은 쉬게 하고, 트랙은 얼었다고 표시한다 (다시 렌더하지 않게 트랙 리스너만 빼고)
     for (auto* p : t.pluginList.getPlugins())
@@ -418,7 +446,7 @@ te::AudioTrack* Session::autoFreezeTick (double userIdleSeconds, const AutoFreez
     auto* monitored = inputMonitorTrack();
     for (auto* t : tracks())
     {
-        if (t->itemID == selectedTrackId_ || t == monitored || isTrackFrozen (*t) || isFreezing (*t) || t->getClips().isEmpty())
+        if (t->itemID == selectedTrackId_ || t == monitored || isTrackFrozen (*t) || isFreezing (*t) || whyNotFreeze (*t).isNotEmpty())
             continue;
         if (const auto skip = autoFreezeSkipUntilMs_.find (t->itemID); skip != autoFreezeSkipUntilMs_.end() && now < skip->second)
             continue;

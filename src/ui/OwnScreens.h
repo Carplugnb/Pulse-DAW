@@ -52,7 +52,12 @@ public:
     void set (int index, float value) const
     {
         if (auto* p = parameter (index))
+        {
+            const auto before = p->getCurrentNormalisedValue();
             p->setNormalisedParameter (processor_.parameter (index)->convertTo0to1 (value), juce::sendNotificationSync);
+            if (knobTurnedHook())
+                knobTurnedHook() (*p, before);
+        }
     }
     own::Processor& processor() const { return processor_; }
     te::Plugin& plugin() const { return plugin_; }
@@ -292,9 +297,11 @@ public:
     {
         haptics::tick();
         const auto mask = tune_.notes() ^ (1 << n);
-        tune_.setOwnMask (mask == 0 ? 1 << n : mask);
-        controls_.set (tune::PulseTuneProcessor::scale, (float) tune::PulseTuneProcessor::ownNotes);
-        controls_.plugin().flushPluginStateToValueTree();
+        session_.changePlugin (controls_.plugin(), "Choose the notes", [&]
+        {
+            tune_.setOwnMask (mask == 0 ? 1 << n : mask);
+            controls_.set (tune::PulseTuneProcessor::scale, (float) tune::PulseTuneProcessor::ownNotes);
+        });
         session_.edit().markAsChanged();
     }
 

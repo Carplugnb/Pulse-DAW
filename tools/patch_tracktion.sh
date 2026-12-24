@@ -1016,3 +1016,221 @@ grep -q "struct PulsePool" "$T/tracktion_graph/tracktion_graph/tracktion_NodePla
 grep -q "pulseTakeChain" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp"
 grep -q "pulseCores: like updateNumCPUs" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp"
 echo "Tracktion 코어 나눠 쓰기 패치 완료"
+
+# 트랙을 골라 렌더할 때 (트랙별 내보내기 · 리전을 오디오로). 표시: pulseStemSources
+#  - 다른 트랙으로 나가는 트랙(묶음의 구성원)은 고르지 않은 것까지 모두 딸려 나왔다. 구성원 가운데 고른 것이 있으면 그것만 넣는다.
+#  - 소리에 영향만 주는 트랙(사이드체인으로 듣는 트랙, 버스로 보내는 트랙)은 엔진이 곡의 뮤트를 켰다 끄며 가렸다.
+#    그동안 저장되면 뮤트된 곡이 남으므로, 그래프에서 소리만 버린다 (tracksToProcessWhileMuted 에 든 트랙).
+python3 - "$T/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseStemSources' not in s:
+    a = """        for (auto inputTrack : inputTracks)
+            if (auto n = createNodeForTrack (*inputTrack, params))
+                sumNode->addInput (std::move (n));
+"""
+    assert s.count(a) == 1, 'input tracks'
+    s = s.replace(a, """        // pulseStemSources: when some of the tracks feeding this one are picked for a render, only those are heard through it
+        const auto isPicked = [&params] (Track* t) { return params.allowedTracks != nullptr && params.allowedTracks->contains (t); };
+        const auto onlyPicked = std::any_of (inputTracks.begin(), inputTracks.end(), isPicked);
+
+        for (auto inputTrack : inputTracks)
+            if (! onlyPicked || isPicked (inputTrack))
+                if (auto n = createNodeForTrack (*inputTrack, params))
+                    sumNode->addInput (std::move (n));
+""")
+    b = """    node = createPluginNodeForTrack (at, *trackMuteState, std::move (node), playHeadState, params);
+
+    if (isSidechainSource (at))
+        node = makeNode<SendNode> (std::move (node), getSidechainBusID (at.itemID));
+
+    node = makeNode<TrackMutingNode> (std::move (trackMuteState), std::move (node), false);
+
+"""
+    assert s.count(b) == 1, 'end of the track'
+    s = s.replace(b, b + """    // pulseStemSources: only here to feed the rendered tracks (sidechains, aux sends), so not heard itself
+    if (params.forRendering && params.tracksToProcessWhileMuted.contains (at.itemID))
+        return makeNode<SinkNode> (std::move (node));
+
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseStemSources: only here" "$T/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp"
+echo "Tracktion 골라 렌더하기 패치 완료"
+
+# 트랙에서 트랙으로 나가는 출력(묶음의 구성원 → 묶음). 표시: pulseOutputByID
+#  - 엔진은 받는 트랙을 "track 5" 처럼 몇 번째인지로만 적는다. 되돌리기가 트랙의 차례와 이 이름을 따로따로 되돌리는 사이에 엉뚱한
+#    트랙을 가리켜서, 묶음의 구성원이 드럼 트랙으로 나가기도 했다. → 받는 트랙의 ID 를 함께 적고, 있으면 그것을 믿는다.
+#  - 저장할 때(flushState) 이 이름을 되돌리기 기록에 남기며 고쳤다: 자동 저장 뒤 첫 되돌리기가 보이지 않는 것을 되돌리고,
+#    되돌린 뒤의 자동 저장이 다시 하기를 지웠다. → 기록에 남기지 않고 적는다.
+python3 - "$T/tracktion_engine/model/tracks/tracktion_TrackOutput.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseOutputByID' not in s:
+    def swap(a, b):
+        global s
+        assert s.count(a) == 1, a[:60]
+        s = s.replace(a, b)
+    swap("""namespace tracktion::inline engine {
+
+TrackOutput::TrackOutput (Track& t)
+""", """namespace tracktion::inline engine {
+
+// pulseOutputByID: the ID of the track this one outputs to, kept beside its number ("track 5"). The number changes whenever tracks are
+// moved and undo restores the order and the number one after the other, so on its own it can end up pointing at the wrong track.
+static const juce::Identifier pulseDestID ("pulseDest");
+
+TrackOutput::TrackOutput (Track& t)
+""")
+    swap("""    if (auto at = findAudioTrackForID (owner.edit, destTrackID))
+        setOutputToTrack (at);
+}
+""", """    if (auto at = findAudioTrackForID (owner.edit, destTrackID))
+    {
+        // pulseOutputByID: saving must not add undo steps
+        auto device = state.getChildWithName (IDs::DEVICE);
+        device.setProperty (pulseDestID, at->itemID.toVar(), nullptr);
+        device.setProperty (IDs::name, juce::String ("track") + " " + juce::String (at->getAudioTrackNumber()), nullptr);
+    }
+}
+""")
+    swap("""        auto trackNum = outputDevice.get().upToFirstOccurrenceOf ("(", false, false).trim().getTrailingIntValue();
+
+        for (auto at : getAudioTracks (owner.edit))
+        {
+            if (at->getAudioTrackNumber() == trackNum)
+            {
+                if (! at->getOutput().feedsInto (&owner))  // check for recursion
+                    destTrackID = at->itemID;
+
+                break;
+            }
+        }
+""", """        // pulseOutputByID: the track may not be there yet, while an undo is still bringing the tracks back
+        if (auto wanted = EditItemID::fromVar (state.getChildWithName (IDs::DEVICE)[pulseDestID]); wanted.isValid())
+        {
+            if (auto at = findAudioTrackForID (owner.edit, wanted); at == nullptr || ! at->getOutput().feedsInto (&owner))
+                destTrackID = wanted;
+        }
+        else
+        {
+            auto trackNum = outputDevice.get().upToFirstOccurrenceOf ("(", false, false).trim().getTrailingIntValue();
+
+            for (auto at : getAudioTracks (owner.edit))
+            {
+                if (at->getAudioTrackNumber() == trackNum)
+                {
+                    if (! at->getOutput().feedsInto (&owner))  // check for recursion
+                        destTrackID = at->itemID;
+
+                    break;
+                }
+            }
+        }
+""")
+    swap("""void TrackOutput::setOutputToTrack (AudioTrack* track)
+{
+""", """void TrackOutput::setOutputToTrack (AudioTrack* track)
+{
+    if (auto device = state.getChildWithName (IDs::DEVICE); track != nullptr) // pulseOutputByID
+        device.setProperty (pulseDestID, track->itemID.toVar(), &owner.edit.getUndoManager());
+    else
+        device.removeProperty (pulseDestID, &owner.edit.getUndoManager());
+
+""")
+    swap("""    if (v.hasType (IDs::DEVICE) && ident == IDs::name)
+""", """    if (v.hasType (IDs::DEVICE) && (ident == IDs::name || ident == pulseDestID)) // pulseOutputByID
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseOutputByID: saving" "$T/tracktion_engine/model/tracks/tracktion_TrackOutput.cpp"
+echo "Tracktion 트랙 출력 패치 완료"
+
+# 되돌리기 단위를 끊는 시계. 표시: pulseUndoTimer
+#   엔진은 마지막으로 바꾼 뒤 0.35초가 지나면 되돌리기 단위를 새로 끊는다. 그런데 0.35초보다 오래 걸리는 일(오디오로 만들기 · 가져오기)을
+#   마친 바로 뒤에 시계가 먼저 울리면, 이어서 리전과 트랙을 차례대로 놓는 것(정렬)이 새 단위가 되었다: 되돌리기를 눌러도 처음 한 번은
+#   보이는 것이 없었다. → 아직 알리지 않은 바뀜이 있으면 시계를 다시 돌린다.
+python3 - "$T/tracktion_engine/model/edit/tracktion_Edit.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseUndoTimer' not in s:
+    a = """        if (! juce::Component::isMouseButtonDownAnywhere())
+        {
+            stopTimer();
+            edit.getUndoManager().beginNewTransaction();
+        }
+    }
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        edit.markAsChanged();
+        startTimer (350);
+    }
+"""
+    assert s.count(a) == 1, 'UndoTransactionTimer'
+    s = s.replace(a, """        if (! juce::Component::isMouseButtonDownAnywhere())
+        {
+            // pulseUndoTimer: an edit that has just been made but not announced yet is still settling (clips and tracks are put
+            // in order asynchronously), so it isn't time for a new transaction: announcing it starts this timer again
+            stopTimer();
+            edit.getUndoManager().dispatchPendingMessages();
+
+            if (! isTimerRunning())
+                edit.getUndoManager().beginNewTransaction();
+        }
+    }
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        edit.markAsChanged();
+        startTimer (350);
+    }
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseUndoTimer: an edit" "$T/tracktion_engine/model/edit/tracktion_Edit.cpp"
+echo "Tracktion 되돌리기 시계 패치 완료"
+
+# 저장할 때 되돌리기 기록을 건드리지 않는다 (위의 pulseFlushNoUndo 가 놓친 것). 표시: pulseQuietParameters
+#   자동화가 쥐고 있는 손잡이의 원래 값은 저장할 때마다 플러그인의 parameters 에 적히는데, 되돌릴 수 있는 일로 적혔다: 오토메이션이 있는
+#   곡에서 되돌리기를 누른 뒤 자동 저장이 되면 '다시 하기' 가 사라지고, 다음 되돌리기 한 번은 아무 일도 하지 않았다.
+python3 - "$T/tracktion_engine/model/automation/tracktion_AutomatableEditItem.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseQuietParameters' not in s:
+    a = """    stream.flush();
+    auto um = &edit.getUndoManager();
+"""
+    assert s.count(a) == 1, 'saveChangedParametersToState'
+    s = s.replace(a, """    stream.flush();
+    juce::UndoManager* um = nullptr; // pulseQuietParameters: a snapshot rewritten by every save, not something the user did
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseQuietParameters" "$T/tracktion_engine/model/automation/tracktion_AutomatableEditItem.cpp"
+echo "Tracktion 저장할 때 적는 손잡이 패치 완료"
+
+# 렌더를 시작하기 전에 플러그인을 비우고 나서 한 번 더 처음으로. 표시: pulseFreshStart
+#   엔진은 reset() 한 다음 꼬리가 사라질 때까지 조용한 블록을 돌린다. 그 블록은 아직 앞서 튼 자리의 빠르기로 돌아서, 빠르기가 바뀌는
+#   곡을 통째로 내보낸 뒤 처음 몇 마디를 뽑으면 박자에 맞춘 메아리가 옛 빠르기에서 미끄러져 왔고, 꼬리가 길수록 물결의 자리도 달라졌다.
+python3 - "$T/tracktion_engine/model/export/tracktion_Renderer.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseFreshStart' not in s:
+    a = """                    if (isAudioDataAlmostSilent (buffer.getReadPointer (0), samplesPerBlock))
+                        break;
+                }
+"""
+    assert s.count(a) == 1, 'flushAllPlugins'
+    s = s.replace(a, a + """
+                ep->reset(); // pulseFreshStart: the silent blocks above ran at the previous position's tempo
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseFreshStart" "$T/tracktion_engine/model/export/tracktion_Renderer.cpp"
+echo "Tracktion 렌더 시작 패치 완료"

@@ -223,7 +223,7 @@ void PulseSoundsProcessor::prepareToPlay (double sampleRate, int blockSize)
 void PulseSoundsProcessor::reset()
 {
     const juce::SpinLock::ScopedLockType sl (lock_);
-    rack_.stop();
+    rack_.restart();
 }
 
 void PulseSoundsProcessor::handle (const juce::MidiMessage& m, int articulation)

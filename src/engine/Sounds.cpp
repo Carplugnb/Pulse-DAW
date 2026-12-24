@@ -152,7 +152,10 @@ void Session::restoreSounds (const std::map<te::EditItemID, juce::String>& befor
             continue; // 이번 되돌리기가 건드리지 않은 소리
         juce::MemoryBlock then;
         if (then.fromBase64Encoding (wanted))
+        {
             s->setStateInformation (then.getData(), (int) then.getSize());
+            flushQuietly (*plugin); // 이 트랙까지 지웠다 살려도 이 소리로
+        }
     }
 }
 

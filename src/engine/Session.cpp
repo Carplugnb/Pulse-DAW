@@ -43,6 +43,13 @@ struct PocketEngineBehaviour : public te::EngineBehaviour
     /** 소리 장치는 Session 이 연다 (출력만). 엔진이 먼저 열게 두면 처음 켤 때 마이크까지 열었다가 닫고 다시 연다. */
     bool autoInitialiseDeviceManager() override { return false; }
 
+    /** 뮤트한 트랙도 다른 트랙을 누르는 데(사이드체인) 쓰이면 엔진이 계속 돌린다. 그때 울림으로 보내는 소리까지 나가지 않게 한다 */
+    bool shouldProcessAuxSendWhenTrackIsMuted (te::AuxSendPlugin& send) override
+    {
+        const auto* track = send.getOwnerTrack();
+        return track == nullptr || ! track->processAudioNodesWhileMuted();
+    }
+
     /** 리전 파라미터 (원래 노트는 그대로, 재생할 때만): 세기 더하기 · 조옮김 · 딜레이(ms). Session::setClipPlayParams 참고. */
     juce::MidiMessageSequence createPlaybackMidiSequence (const te::MidiList& source, te::MidiClip& clip, te::MidiList::TimeBase tb, bool mpe) override
     {
@@ -583,6 +590,9 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
     if (edit_ != nullptr)
         finishAutomationWrites();
     gestureWatches_.clear(); // 옛 프로젝트의 플러그인을 붙잡고 있지 않게
+    heldKnobs_.clear();
+    turnedKnobs_.clear();
+    pluginBefore_.reset();
     // 입력 모니터링은 프로젝트를 바꾸면 끈다
     InputMonitorBus::shared().setActive (0);
     if (recDeviceManager_ != nullptr)
@@ -612,12 +622,14 @@ void Session::installEdit (std::unique_ptr<te::Edit> newEdit, const juce::File& 
     {
         repairStackRouting();
         syncMetronome(); // 되돌리기로 박자표가 바뀌었을 수 있다
-        mappingCacheDirty_ = true; // 되돌리기로 MIDI 할당이나 플러그인이 바뀌었을 수 있다
+        mappingCache_.clear(); // 되돌리기로 MIDI 할당이나 플러그인이 바뀌었을 수 있다. 뺀 플러그인을 붙잡고 있지도 않게
+        mappingCacheDirty_ = true;
     };
     edit_->getUndoManager().addChangeListener (&undoWatch_);
     if (learnWatcher_ == nullptr)
         learnWatcher_ = std::make_unique<LearnWatcher> (*this);
     edit_->getParameterChangeHandler().addListener (*learnWatcher_);
+    mappingCache_.clear();
     mappingCacheDirty_ = true;
 
     auto& master = edit_->getMasterPluginList();
@@ -784,6 +796,7 @@ struct Session::BeatKeeper
 
 bool Session::undo()
 {
+    recordTurnedKnobs();
     const BeatKeeper keep (*this);
     // 리전 파라미터는 재생 그래프를 다시 만들어야 들린다
     const auto rebuild = undoManager().getUndoDescription() == regionParamsTransaction || undoManager().getUndoDescription() == trackParamsTransaction;
@@ -817,8 +830,10 @@ bool Session::redo()
 
 void Session::newTransaction (const char* name)
 {
-    if (batchDepth_ == 0)
-        edit_->getUndoManager().beginNewTransaction (name);
+    if (batchDepth_ > 0)
+        return;
+    recordTurnedKnobs(); // 막 놓은 손잡이는 그 앞의 일이다
+    edit_->getUndoManager().beginNewTransaction (name);
 }
 
 void Session::batch (const char* name, const std::function<void()>& fn)

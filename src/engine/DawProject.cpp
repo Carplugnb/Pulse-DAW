@@ -225,17 +225,16 @@ namespace
             {
                 if (group < 0) // 폴더 속의 폴더는 바깥 것에 합친다 (Pulse 의 묶음은 한 겹)
                 {
-                    Group g { e.getStringAttribute ("name"), colourOf (e) };
+                    Group g;
+                    g.name = e.getStringAttribute ("name");
+                    g.colour = colourOf (e);
+                    group = (int) song_.groups.size();
                     if (channel != nullptr)
                     {
-                        if (auto* v = channel->getChildByName ("Volume"))
-                            g.volumeDb = volumeOf (*v, v->getDoubleAttribute ("value", 1.0));
-                        if (auto* m = channel->getChildByName ("Mute"))
-                            g.mute = m->getBoolAttribute ("value");
+                        readStrip (*channel, g, groupStrip (group));
                         noteDevices (*channel);
                     }
-                    song_.groups.push_back (g);
-                    group = (int) song_.groups.size() - 1;
+                    song_.groups.push_back (std::move (g));
                 }
                 for (auto* t : e.getChildWithTagNameIterator ("Track"))
                     readTrack (*t, group);
@@ -257,19 +256,7 @@ namespace
             const auto index = (int) song_.tracks.size();
             if (channel != nullptr)
             {
-                if (auto* v = channel->getChildByName ("Volume"))
-                {
-                    t.volumeDb = volumeOf (*v, v->getDoubleAttribute ("value", 1.0));
-                    params_[v->getStringAttribute ("id")] = { index, true, v };
-                }
-                if (auto* p = channel->getChildByName ("Pan"))
-                {
-                    t.pan = panOf (*p, p->getDoubleAttribute ("value", p->getStringAttribute ("unit") == "normalized" ? 0.5 : 0.0));
-                    params_[p->getStringAttribute ("id")] = { index, false, p };
-                }
-                if (auto* m = channel->getChildByName ("Mute"))
-                    t.mute = m->getBoolAttribute ("value");
-                t.solo = channel->getBoolAttribute ("solo");
+                readStrip (*channel, t, index);
                 if (auto* devices = channel->getChildByName ("Devices"))
                     for (auto* d : devices->getChildIterator())
                     {
@@ -279,8 +266,39 @@ namespace
                     }
             }
             returns_.push_back (role == "effect" || role == "submix" || role == "vca");
+            if (channel != nullptr)
+                channelOf_[channel->getStringAttribute ("id")] = index;
             trackOf_[e.getStringAttribute ("id")] = index;
             song_.tracks.push_back (std::move (t));
+        }
+
+        /** 채널을 가리키는 번호: 트랙은 0부터, 묶음은 -1부터 거꾸로 */
+        static int groupStrip (int group) { return -1 - group; }
+        Strip& stripAt (int n) { return n >= 0 ? static_cast<Strip&> (song_.tracks[(size_t) n]) : song_.groups[(size_t) (-1 - n)]; }
+
+        void readStrip (const juce::XmlElement& channel, Strip& s, int number)
+        {
+            if (auto* v = channel.getChildByName ("Volume"))
+            {
+                s.volumeDb = volumeOf (*v, v->getDoubleAttribute ("value", 1.0));
+                params_[v->getStringAttribute ("id")] = { number, true, v };
+            }
+            if (auto* p = channel.getChildByName ("Pan"))
+            {
+                s.pan = panOf (*p, p->getDoubleAttribute ("value", p->getStringAttribute ("unit") == "normalized" ? 0.5 : 0.0));
+                params_[p->getStringAttribute ("id")] = { number, false, p };
+            }
+            if (auto* m = channel.getChildByName ("Mute"))
+                s.mute = m->getBoolAttribute ("value");
+            s.solo = channel.getBoolAttribute ("solo");
+            if (auto* sends = channel.getChildByName ("Sends"))
+                for (auto* e : sends->getChildWithTagNameIterator ("Send"))
+                {
+                    const auto* enable = e->getChildByName ("Enable");
+                    const auto* v = e->getChildByName ("Volume");
+                    if (v != nullptr && (enable == nullptr || enable->getBoolAttribute ("value", true)))
+                        sends_.push_back ({ number, e->getStringAttribute ("destination"), juce::Decibels::decibelsToGain (volumeOf (*v, v->getDoubleAttribute ("value"))) });
+                }
         }
 
         void noteDevices (const juce::XmlElement& channel)
@@ -328,8 +346,8 @@ namespace
             const auto found = target != nullptr ? params_.find (target->getStringAttribute ("parameter")) : params_.end();
             if (found == params_.end())
                 return;
-            const auto& [track, volume, param] = found->second;
-            auto& t = song_.tracks[(size_t) track];
+            const auto& [number, volume, param] = found->second;
+            auto& strip = stripAt (number);
             juce::XmlElement like (*param); // 값의 단위는 점이 적거나 손잡이를 따른다
             if (e.hasAttribute ("unit"))
                 like.setAttribute ("unit", e.getStringAttribute ("unit"));
@@ -341,7 +359,7 @@ namespace
                                     p->getStringAttribute ("interpolation") != "linear" });
             }
             std::stable_sort (points.begin(), points.end(), [] (const Point& a, const Point& b) { return a.beat < b.beat; });
-            (volume ? t.volume : t.panning) = std::move (points);
+            (volume ? strip.volume : strip.panning) = std::move (points);
         }
 
         //==============================================================================
@@ -616,6 +634,7 @@ namespace
         void tidy()
         {
             std::vector<Track> kept;
+            readSends();
             for (size_t i = 0; i < song_.tracks.size(); ++i)
             {
                 auto& t = song_.tracks[i];
@@ -632,11 +651,33 @@ namespace
             song_.tracks = std::move (kept);
         }
 
-        struct Param { int track; bool volume; const juce::XmlElement* element; };
+        struct Param { int strip; bool volume; const juce::XmlElement* element; };
         Song& song_;
         std::map<juce::String, const juce::XmlElement*> byId_;
         std::map<juce::String, Param> params_;
         std::map<juce::String, int> trackOf_;
+        /** 리턴 채널로 보내는 양을 트랙에 적는다. 리턴의 이름이나 그 이펙트가 메아리면 메아리, 아니면 울림 */
+        void readSends()
+        {
+            for (const auto& s : sends_)
+            {
+                const auto found = channelOf_.find (s.to);
+                if (found == channelOf_.end() || ! returns_[(size_t) found->second] || s.amount < 0.001f)
+                    continue;
+                const auto& to = song_.tracks[(size_t) found->second];
+                auto names = to.name;
+                for (const auto& d : to.devices)
+                    names << " " << d.name;
+                const auto echoes = names.containsIgnoreCase ("delay") || names.containsIgnoreCase ("echo") || names.contains (juce::String::fromUTF8 ("딜레이")) || names.contains (juce::String::fromUTF8 ("메아리"));
+                auto& from = stripAt (s.from);
+                auto& amount = echoes ? from.echo : from.room;
+                amount = juce::jmax (amount, juce::jmin (1.0f, s.amount * juce::Decibels::decibelsToGain (to.volumeDb)));
+            }
+        }
+
+        struct Send { int from; juce::String to; float amount; };
+        std::vector<Send> sends_;
+        std::map<juce::String, int> channelOf_;
         std::vector<bool> returns_;
     };
 }

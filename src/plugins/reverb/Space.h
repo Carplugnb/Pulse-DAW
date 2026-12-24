@@ -82,6 +82,8 @@ public:
         shiftPhase_ = 0.0f;
         shimmerIn_[0] = shimmerIn_[1] = 0.0f;
         energy_ = 0.0f;
+        for (auto& w : wave_) w.restart();
+        coil_ = 0;
         std::memset (coilState_, 0, sizeof (coilState_));
         std::memset (coilLow_, 0, sizeof (coilLow_));
         coilCut_ = 1.0f - std::exp (-dsp::twoPi * std::min (5200.0f, rate_ * 0.3f) / rate_);
@@ -143,18 +145,17 @@ private:
         const auto& k = shape (s.kind);
         const auto scale = 0.45f * std::pow (3.6f, std::clamp (s.size, 0.0f, 1.0f)); // 0.45 … 1.62
         const auto ms = rate_ * 0.001f;
-        const auto ease = fresh_ ? 1.0f : 1.0f - std::exp (-(float) m / (0.12f * rate_));
+        const auto ease = 1.0f - std::exp (-(float) m / (0.12f * rate_));
 
         // 되먹임 줄: 가장 짧은 것부터 가장 긴 것까지 로그로 벌리고 조금씩 어긋나게 (서로 배수가 되면 쇳소리가 난다)
         const auto frozen = s.freeze ? 1.0f : 0.0f;
-        freeze_ += (frozen - freeze_) * (fresh_ ? 1.0f : 1.0f - std::exp (-(float) m / (0.05f * rate_)));
+        freeze_ = fresh_ ? frozen : freeze_ + (frozen - freeze_) * (1.0f - std::exp (-(float) m / (0.05f * rate_)));
         for (int i = 0; i < lines; ++i)
         {
             const auto place = ((float) i + 0.15f + 0.7f * dice (i, 11)) / (float) lines;
             const auto goal = std::clamp (k.shortest * std::pow (k.longest / k.shortest, place) * scale * ms, (float) (chunk + 4), (float) (tankSize_ - chunk - 8));
             // 크기를 돌리면 천천히 옮겨 간다 (한 표본에 0.4 표본보다 빠르지 않게: 테이프를 당기는 듯한 소리)
-            const auto step = fresh_ ? goal - length_[i] : std::clamp ((goal - length_[i]) * ease, -0.4f * (float) m, 0.4f * (float) m);
-            length_[i] += step;
+            length_[i] = fresh_ ? goal : length_[i] + std::clamp ((goal - length_[i]) * ease, -0.4f * (float) m, 0.4f * (float) m);
 
             // 이 줄을 한 번 돌 때 줄어드는 정도 (대역마다)
             const auto loop = length_[i] / rate_;
