@@ -40,6 +40,11 @@ public final class HostCalls
     /** int 기다릴 시간(ms) → byte[] 지금 그려진 플러그인 화면의 PNG (한 번에 1 MB 까지라 긴 쪽을 줄인다). 못 읽으면 null.
         묶어 띄운 화면은 부탁한 앱에서 베낄 수 없어서, 그린 앱이 준다: 까맣기만 한지 알아채는 데 쓴다 */
     public static final int SCREEN_COPY = FIRST + 10;
+    /** int 몇째부터 → int 모두 몇 개, String[] "자리\t크기\t바꾼 때(ms)" (한 번에 1000개까지): 이 앱에 있는 곡 · 소리 · 프리셋 · 목소리.
+        새 앱으로 옮겨 갈 때 쓴다. 같은 열쇠로 서명한 앱에게만 답한다 */
+    public static final int FILES = FIRST + 11;
+    /** String FILES 가 알려 준 자리 → ParcelFileDescriptor (읽기만) */
+    public static final int FILE = FIRST + 12;
 
     private HostCalls() {}
 }

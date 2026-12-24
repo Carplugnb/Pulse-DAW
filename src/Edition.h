@@ -34,5 +34,5 @@ constexpr bool gplParts = PULSE_GPL_PARTS != 0;
 constexpr bool link = PULSE_LINK != 0;
 constexpr bool store = PULSE_STORE != 0;
 constexpr bool windowsHere = PULSE_WIN_LOCAL != 0;
-constexpr bool selfUpdate = gplParts && ! store; // 닫힌 판은 파는 곳이 정해지면 그곳에서 받는다: 공개판의 배포 주소를 보지 않는다
+constexpr bool selfUpdate = ! store; // 받는 곳은 판마다 다르다 (src/ui/Updater.h 의 Channel)
 } // namespace pd::edition

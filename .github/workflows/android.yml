@@ -51,12 +51,19 @@ jobs:
     if: ${{ inputs.apk_run == '' || inputs.apk_run == null }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        # main 에 들어가면 두 판을 다 만든다 (Android publish 가 둘 다 올린다). 그 밖에는 고른 판 하나
+        edition: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["closed","open"]' || format('["{0}"]', inputs.edition || 'open')) }}
     defaults:
       run:
         shell: bash
     env:
       LOG: ${{ github.workspace }}/ci.log
-      EDITION: ${{ inputs.edition || 'open' }}
+      EDITION: ${{ matrix.edition }}
+      # 한 번에 두 판을 만들 때 본판의 결과물에 붙는 말
+      SUFFIX: ${{ github.event_name == 'push' && matrix.edition == 'closed' && '-closed' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -241,7 +248,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PocketDAW-symbols
+          name: PocketDAW-symbols${{ env.SUFFIX }}
           path: symbols.txt.gz
           retention-days: 7
 
@@ -275,7 +282,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: PocketDAW-android
+          name: PocketDAW-android${{ env.SUFFIX }}
           path: |
             PocketDAW/Builds/Android/app/build/outputs/apk/**/*.apk
             PocketDAW/Builds/Android/app/build/outputs/bundle/**/*.aab

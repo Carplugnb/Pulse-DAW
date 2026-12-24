@@ -787,7 +787,13 @@ private:
         using bridge::addon::Stage;
         const auto s = bridge::addon::status();
         if (s.stage == Stage::missing)
-            return; // 어디서 받는지는 앱의 안내 페이지에 있다 (여기서 다른 앱을 깔게 하지 않는다)
+        {
+            // 스토어에서 받은 앱은 다른 곳의 앱을 깔게 하지 않는다 (스토어의 규칙): 받는 곳은 앱의 안내 페이지에 있다
+            if (edition::selfUpdate)
+                rows_.push_back ({ false, juce::String::fromUTF8 ("Windows 플러그인 쓰기…"), juce::String::fromUTF8 ("플러그인을 돌려 주는 앱을 받아요"),
+                                   [this] { if (onGetPluginApp) onGetPluginApp(); }, {} });
+            return;
+        }
         const auto title = s.stage == Stage::ready ? juce::String::fromUTF8 ("Windows 플러그인 앱") : juce::String::fromUTF8 ("Windows 플러그인 앱 열기");
         const auto text = s.stage == Stage::notAllowed ? juce::String::fromUTF8 ("이 앱이 플러그인을 쓰게 허락해 주세요")
                         : s.stage == Stage::ready ? juce::String::fromUTF8 ("플러그인 설치 · 목록은 그 앱에서 해요")
@@ -815,6 +821,8 @@ private:
 public:
     /** PC 브리지 설정 열기 */
     std::function<void()> onPcBridge;
+    /** Windows 플러그인을 돌려 주는 앱을 받는 화면 (닫힌 판) */
+    std::function<void()> onGetPluginApp;
     /** PC의 플러그인 목록을 받아 엔진 목록에 넣는다 (뒤에서). */
     void fetchPcPlugins()
     {

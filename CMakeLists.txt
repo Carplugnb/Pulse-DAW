@@ -102,6 +102,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/DawProject.cpp
     src/engine/DawProjectImport.cpp
     src/engine/Stacks.cpp
+    src/engine/StandIns.cpp
     src/engine/AudioEdit.cpp
     src/engine/TempoDetect.cpp
     src/engine/PitchDetect.cpp
@@ -122,6 +123,7 @@ target_sources(PocketDAW PRIVATE
     src/engine/StallTrace.cpp
     src/engine/LinkSync.cpp
     src/tests/LinkPeer.cpp
+    src/tests/StandInsTest.cpp
     src/engine/Export.cpp
     src/engine/PhoneMedia.cpp
     src/engine/DrumKits.cpp
@@ -131,6 +133,7 @@ target_sources(PocketDAW PRIVATE
     src/plugins/sounds/SoundPack.cpp
     src/plugins/sounds/PulseSounds.cpp
     src/plugins/wave/PulseWave.cpp
+    src/plugins/wave/PresetImport.cpp
     src/plugins/voice/Analysis.cpp
     src/plugins/voice/Bank.cpp
     src/plugins/voice/PulseVoice.cpp

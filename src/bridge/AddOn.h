@@ -52,4 +52,9 @@ std::optional<int> exitCode (int id);
 void kill (int id);
 /** 플러그인이 열어 달라고 한 인터넷 주소들. */
 juce::StringArray links();
+
+/** 그 앱에 있는 곡 · 소리의 목록 (자리 \t 크기 \t 바꾼 때). 묶일 때까지 기다린다: 뒤 스레드에서. 줄 수 없으면 false (engine/MoveIn.h) */
+bool files (juce::StringArray& lines);
+/** 그 파일 하나를 베낀다 */
+bool copyFile (const juce::String& path, const juce::File& to);
 } // namespace pd::bridge::addon

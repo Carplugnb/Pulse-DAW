@@ -11,6 +11,8 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
 - UI·플랫폼: JUCE 9, C++20
 - 글꼴: Google Sans Flex, Pretendard(한글) (모두 SIL OFL 1.1)
 - 라이선스: GPL-3.0-or-later (아래 "라이선스" 참고)
+- 앱 두 가지: **Pulse** (GPL 부품이 없는 본판, 릴리스 `pulse-latest`) 와 **Pulse 공개판** (VitaRM · Dexed · OB-Xf 와 Windows 플러그인까지, 릴리스 `android-latest`).
+  둘은 함께 깔린다: [docs/EDITIONS.md](docs/EDITIONS.md)
 
 ## 화면 구성
 

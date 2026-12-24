@@ -7,6 +7,7 @@
 #include "Articulations.h"
 #include "InputMonitor.h"
 #include "Metronome.h"
+#include "StandIns.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 
@@ -310,6 +311,9 @@ std::unique_ptr<te::Edit> Session::loadEditOrBackup (const juce::File& file)
         auto state = te::loadEditFromFile (engine_, f, te::ProjectItemRef (id));
         if (! state.isValid() || ! state.hasType (te::IDs::EDIT))
             return {};
+        // 이 판에 없는 내장 플러그인(공개판에서 만든 곡의 VitaRM 등)은 가까운 우리 것으로
+        if (const auto swapped = standins::apply (engine_, state); ! swapped.empty())
+            recoveryMessage_ = standins::sentence (swapped);
         restoreFreezeFiles (editFile, te::ProjectItemRef (id));
         return te::Edit::createEdit (te::Edit::Options { engine_, state, te::ProjectItemRef (id), te::Edit::forEditing, nullptr,
                                                          te::Edit::getDefaultNumUndoLevels(), [editFile] { return editFile; } });

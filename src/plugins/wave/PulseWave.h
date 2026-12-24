@@ -30,6 +30,9 @@ struct Imported
     std::vector<float> samples;
 };
 
+/** 가져온 파형을 저장할 글로 (16비트 · 압축 · base64) */
+juce::String packed (const std::vector<float>&);
+
 /** 한 소리의 손잡이가 아닌 부분: 표 둘 · 모듈레이션 · 그린 LFO · 매크로 이름 */
 struct Design
 {

@@ -6,6 +6,7 @@
 #include "UiTestGuide.h"
 #include "UiTestSounds.h"
 #include "UiTestMix.h"
+#include "UiTestMoving.h"
 #include "UiTestOwn.h"
 #include "../Edition.h"
 #include "UiTestFlows.h"
@@ -122,6 +123,13 @@ inline int runUiTest (const juce::File& outDir)
         return check.finish ("UITEST(sounds)");
     }
 
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "moving")
+    {
+        uiTestMoving (session, *main, check, snapshot, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(moving)");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "own")
     {
         uiTestOwnScreens (session, *main, check, snapshot, pump);
@@ -5291,6 +5299,7 @@ inline int runUiTest (const juce::File& outDir)
     uiTestSounds (session, *main, check, snapshot, pump);
     uiTestOwnScreens (session, *main, check, snapshot, pump);
     uiTestMixScreens (session, *main, check, snapshot, pump);
+    uiTestMoving (session, *main, check, snapshot, pump);
     uiTestFlows (session, *main, check, snapshot, pump);
 
     // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)

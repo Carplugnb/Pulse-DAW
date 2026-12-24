@@ -409,6 +409,17 @@ void PulseWaveProcessor::setPoints (int lfo, std::vector<juce::Point<float>> poi
 }
 
 //==============================================================================
+juce::String packed (const std::vector<float>& samples)
+{
+    juce::MemoryOutputStream out;
+    {
+        juce::GZIPCompressorOutputStream zip (out, 9);
+        for (auto v : samples)
+            zip.writeShort ((short) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, v) * 32767.0f));
+    }
+    return juce::Base64::toBase64 (out.getData(), out.getDataSize());
+}
+
 void PulseWaveProcessor::saveMore (juce::XmlElement& xml)
 {
     for (int o = 0; o < 2; ++o)
@@ -420,14 +431,7 @@ void PulseWaveProcessor::saveMore (juce::XmlElement& xml)
         {
             t->setAttribute ("name", own->name);
             t->setAttribute ("cycle", own->cycle);
-            // 16비트로 담아 압축한다
-            juce::MemoryOutputStream packed;
-            {
-                juce::GZIPCompressorOutputStream zip (packed, 9);
-                for (auto v : own->samples)
-                    zip.writeShort ((short) juce::roundToInt (juce::jlimit (-1.0f, 1.0f, v) * 32767.0f));
-            }
-            t->setAttribute ("data", juce::Base64::toBase64 (packed.getData(), packed.getDataSize()));
+            t->setAttribute ("data", packed (own->samples));
         }
     }
     for (const auto& l : design_.links)

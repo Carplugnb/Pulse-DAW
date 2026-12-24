@@ -4,6 +4,7 @@
 #include "drums/PulseDrums.h"
 #include "sounds/PulseSounds.h"
 #include "voice/PulseVoice.h"
+#include "wave/PresetImport.h"
 #include "wave/PulseWave.h"
 #include "reverb/PulseReverb.h"
 #include "tune/PulseTune.h"
@@ -120,7 +121,8 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         // 웨이브테이블 신스 (프리셋은 resources/sounds/wave.json)
         { "pulse-wave", "Pulse Wave", juce::String::fromUTF8 ("웨이브테이블 신스 · 비틀기 · FM · 필터 둘 · 프리셋 ") + juce::String (wave::factoryPresets().size()) + juce::String::fromUTF8 ("개"),
           "Semanti Labs", ourLicence, true, 2,
-          [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<wave::PulseWaveProcessor>()); }, {}, {}, {} },
+          [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<wave::PulseWaveProcessor>()); }, {}, {}, {},
+          { "vital" }, wave::loadVitalFile },
         // 노래하는 악기: 음마다 적은 가사를 부른다. 목소리는 로봇 하나만 들어 있고, 나머지는 사용자가 가져온다.
         { "pulse-voice", "Pulse Voice", juce::String::fromUTF8 ("가사를 적으면 불러요 · 가나 · 로마자 · 한글 · UTAU 형식의 목소리"), "Semanti Labs", ourLicence, true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<voice::PulseVoiceProcessor>()); }, {}, {}, {} },

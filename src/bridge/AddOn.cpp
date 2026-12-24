@@ -147,19 +147,48 @@ void kill (int id)
     with<bool> ("kill", "(I)V", false, [id] (JNIEnv* env, jclass c, jmethodID m) { env->CallStaticVoidMethod (c, m, (jint) id); return true; });
 }
 
+static juce::StringArray strings (JNIEnv* env, jobject array)
+{
+    juce::StringArray out;
+    const juce::LocalRef<jobjectArray> all ((jobjectArray) array);
+    for (jsize i = 0; all != nullptr && i < env->GetArrayLength (all.get()); ++i)
+    {
+        const juce::LocalRef<jstring> s ((jstring) env->GetObjectArrayElement (all.get(), i));
+        if (s != nullptr)
+            out.add (juce::juceString (s.get()));
+    }
+    return out;
+}
+
 juce::StringArray links()
 {
-    return with<juce::StringArray> ("links", "()[Ljava/lang/String;", {}, [] (JNIEnv* env, jclass c, jmethodID m)
+    return with<juce::StringArray> ("links", "()[Ljava/lang/String;", {}, [] (JNIEnv* env, jclass c, jmethodID m) { return strings (env, env->CallStaticObjectMethod (c, m)); });
+}
+
+bool files (juce::StringArray& lines)
+{
+    if (! connect (20000)) // 그 앱이 꺼져 있었으면 켜지는 동안
+        return false;
+    for (int total = 1; lines.size() < total;)
     {
-        juce::StringArray out;
-        const juce::LocalRef<jobjectArray> all ((jobjectArray) env->CallStaticObjectMethod (c, m));
-        for (jsize i = 0; all != nullptr && i < env->GetArrayLength (all.get()); ++i)
-        {
-            const juce::LocalRef<jstring> s ((jstring) env->GetObjectArrayElement (all.get(), i));
-            if (s != nullptr)
-                out.add (juce::juceString (s.get()));
-        }
-        return out;
+        // 첫 줄은 모두 몇 개인지
+        auto some = with<juce::StringArray> ("files", "(I)[Ljava/lang/String;", {}, [from = lines.size()] (JNIEnv* env, jclass c, jmethodID m) { return strings (env, env->CallStaticObjectMethod (c, m, (jint) from)); });
+        if (some.isEmpty())
+            return false; // 아직 이 부탁을 모르는 옛 판
+        total = some[0].getIntValue();
+        some.remove (0);
+        if (some.isEmpty())
+            break;
+        lines.addArray (some);
+    }
+    return true;
+}
+
+bool copyFile (const juce::String& path, const juce::File& to)
+{
+    return with<bool> ("copyFile", "(Ljava/lang/String;Ljava/lang/String;)J", false, [&] (JNIEnv* env, jclass c, jmethodID m)
+    {
+        return env->CallStaticLongMethod (c, m, juce::javaString (path).get(), juce::javaString (to.getFullPathName()).get()) >= 0;
     });
 }
 #else
@@ -172,5 +201,7 @@ int start (int, juce::String& error) { error = "no add-on"; return 0; }
 std::optional<int> exitCode (int) { return 255; }
 void kill (int) {}
 juce::StringArray links() { return {}; }
+bool files (juce::StringArray&) { return false; }
+bool copyFile (const juce::String&, const juce::File&) { return false; }
 #endif
 } // namespace pd::bridge::addon

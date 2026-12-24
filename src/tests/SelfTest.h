@@ -15,6 +15,7 @@
 #include "SynthVoicesTest.h"
 #include "MixTest.h"
 #include "OwnSoundsTest.h"
+#include "StandInsTest.h"
 #include "VoiceTest.h"
 #include "ScoreTest.h"
 #include "../Edition.h"
@@ -2691,6 +2692,12 @@ inline int runSelfTest()
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "standins")
+    {
+        selfTestStandIns (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "own")
     {
         selfTestOwnSounds (check);
@@ -3109,6 +3116,8 @@ inline int runSelfTest()
         check (tuning::classify (12000, 4320000, 6) == DeviceClass::recommended     // 스냅드래곤 8 Elite급
                    && tuning::classify (8000, 2850000, 4) == DeviceClass::capable  // 한두 세대 전 플래그십
                    && tuning::classify (4000, 2000000, 2) == DeviceClass::low      // 보급형
+                   && tuning::classify (8000, 2400000, 4, 4.8) == DeviceClass::low  // 클럭은 높아도 옛 코어 (스냅드래곤 680, A73)
+                   && tuning::classify (8000, 2200000, 2, 6.6) == DeviceClass::capable // 헬리오 G99 (A76)
                    && tuning::classify (0, 0, 0) == DeviceClass::recommended       // 모르면 막지 않는다 (데스크톱)
                    && tuning::adviceFor (DeviceClass::low).size() > tuning::adviceFor (DeviceClass::capable).size()
                    && tuning::adviceFor (DeviceClass::recommended).isEmpty()
@@ -7124,6 +7133,7 @@ inline int runSelfTest()
     test::selfTestApkDelta (check);
     test::selfTestStream (check);
     test::selfTestCores (check);
+    selfTestStandIns (check);
     test::selfTestFiles (check);
     test::selfTestDawProject (check);
     test::selfTestSynthVoices (check);

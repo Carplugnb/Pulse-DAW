@@ -123,21 +123,23 @@ void openInstallPermissionSettings()
     clearException (env);
 }
 
-juce::String install (const juce::File& apk)
+juce::String install (const juce::File& apk, const Channel& of)
 {
     auto* env = juce::getEnv();
     auto cls = env != nullptr ? updateClass (env) : nullptr;
     if (cls == nullptr)
         return juce::String::fromUTF8 ("설치 기능을 찾지 못했어요");
-    auto m = env->GetStaticMethodID (cls, "install", "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;");
+    auto m = env->GetStaticMethodID (cls, "install", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     if (m == nullptr)
     {
         clearException (env);
         return juce::String::fromUTF8 ("설치 기능을 찾지 못했어요");
     }
     auto path = env->NewStringUTF (apk.getFullPathName().toRawUTF8());
-    auto result = (jstring) env->CallStaticObjectMethod (cls, m, juce::getAppContext().get(), path);
+    auto app = env->NewStringUTF (of.app);
+    auto result = (jstring) env->CallStaticObjectMethod (cls, m, juce::getAppContext().get(), path, app);
     env->DeleteLocalRef (path);
+    env->DeleteLocalRef (app);
     if (clearException (env) || result == nullptr)
         return juce::String::fromUTF8 ("설치를 시작하지 못했어요");
     const auto text = juce::juceString (result);
@@ -163,12 +165,30 @@ juce::String lastInstallStatus()
         env->DeleteLocalRef (s);
     return text;
 }
+static bool askAbout (const char* method, const Channel& of)
+{
+    auto* env = juce::getEnv();
+    auto cls = env != nullptr ? updateClass (env) : nullptr;
+    if (cls == nullptr)
+        return false;
+    auto m = env->GetStaticMethodID (cls, method, "(Landroid/content/Context;Ljava/lang/String;)Z");
+    if (m == nullptr)
+        return ! clearException (env) && false;
+    auto app = env->NewStringUTF (of.app);
+    const auto yes = env->CallStaticBooleanMethod (cls, m, juce::getAppContext().get(), app) != 0;
+    env->DeleteLocalRef (app);
+    return ! clearException (env) && yes;
+}
+bool installed (const Channel& of) { return askAbout ("installed", of); }
+bool open (const Channel& of) { return askAbout ("open", of); }
 #else
 bool canInstallHere() { return false; }
 bool installAllowed() { return false; }
 void openInstallPermissionSettings() {}
-juce::String install (const juce::File&) { openReleasesPage(); return {}; }
+juce::String install (const juce::File&, const Channel& of) { openReleasesPage (of); return {}; }
 juce::String lastInstallStatus() { return {}; }
+bool installed (const Channel&) { return false; }
+bool open (const Channel&) { return false; }
 #endif
 
 } // namespace pd::updater

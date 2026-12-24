@@ -14,6 +14,7 @@
  #include <dirent.h>
 #endif
 #include "../engine/AppFolders.h"
+#include "../engine/Presets.h"
 #include "../ui/SystemInfo.h"
 
 namespace pd
@@ -942,6 +943,20 @@ void DeviceScenario::buildLend()
         for (const auto& d : bridge::knownBridgedPlugins (session_.engine()))
             names.add (d.name);
         check (names.contains ("PDTestSynth"), "there is a plug-in to lend [" + names.joinIntoString (", ") + "]");
+
+        // 다른 앱이 가져갈 곡: 저쪽에는 없는 신스와 리버브로
+        if (auto* t = session_.addBuiltInTrack ("vial", "Old Pad"))
+        {
+            if (auto* synth = session_.instrumentOf (*t))
+                session_.setProgram (*synth, 3);
+            auto* clip = session_.createClip (*t, 0.0, 8.0);
+            for (int i = 0; i < 4; ++i)
+                clip->getSequence().addNote (48 + i * 5, te::BeatPosition::fromBeats (i * 2.0), te::BeatDuration::fromBeats (1.8), 100, 0, nullptr);
+            session_.addEffectPlugin (*t, describe (*findBuiltIn ("dragonfly-hall")));
+        }
+        session_.save();
+        for (int i = 1; i < 100 && ! session_.renameProject (session_.currentFile(), i == 1 ? "Old Song" : "Old Song " + juce::String (i)); ++i) {}
+        log ("the song to take over: " + session_.currentFile().getFileName());
         juce::String error;
         check (launchScenario ("com.semantilabs.daw", 7, error), "the other edition starts (" + error + ")");
         lastBusy_ = juce::Time::getMillisecondCounterHiRes();
@@ -1008,6 +1023,64 @@ void DeviceScenario::buildBorrow()
         main_.browser().showInstruments();
     });
     then (600, [this] { snap ("b1-list"); main_.showSide (MainComponent::Side::none); });
+
+    // 옛 앱의 곡을 첫 화면의 카드로 가져와서 열어 본다
+    then (300, [this]
+    {
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        main_.showHome();
+        if (auto& b = main_.home()->moveInCard().button(); b.state() == MoveInButton::State::idle)
+            b.look(); // 켤 때 찾아본 것은 저쪽에 곡이 생기기 전이었다
+    });
+    waitUntil ("the old app's songs are offered", 40 * 1000, [this] { return main_.home()->moveInCard().isVisible(); });
+    then (800, [this]
+    {
+        const auto& o = main_.home()->moveInCard().button().offer();
+        log ("offered " + juce::String (o.songs) + " songs, " + juce::String ((int) o.items.size()) + " files, " + juce::File::descriptionOfSizeInBytes (o.bytes));
+        check (o.songs > 0, "there are songs to bring over");
+        snap ("b2-offer");
+        tapOn (main_.home()->moveInCard().button());
+    });
+    waitUntil ("they come over", 3 * 60 * 1000, [this] { watchHealth ("bringing songs"); return main_.home()->moveInCard().button().state() == MoveInButton::State::idle; });
+    then (800, [this]
+    {
+        log ("brought over after " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s");
+        snap ("b3-brought");
+        ProjectCard* old = nullptr;
+        for (int i = 0; i < main_.home()->numCards(); ++i)
+            if (main_.home()->card (i)->file().getFileName().startsWith ("Old Song"))
+                old = main_.home()->card (i);
+        check (old != nullptr, "the song made there is in the list here");
+        if (old != nullptr && old->onOpen)
+            old->onOpen (*old);
+    });
+    waitUntil ("it opens", 30 * 1000, [this] { return ! main_.homeShown() && session_.currentFile().getFileName().startsWith ("Old Song"); });
+    then (1500, [this]
+    {
+        snap ("b4-opened");
+        te::Plugin* synth = nullptr;
+        juce::StringArray effects;
+        for (auto* t : session_.tracks())
+            if (t->getName() == "Old Pad")
+            {
+                synth = session_.instrumentOf (*t);
+                for (auto* e : session_.effectsOf (*t))
+                    effects.add (builtInIdOf (*e));
+            }
+        check (synth != nullptr && builtInIdOf (*synth) == "pulse-wave" && effects.contains ("pulse-reverb"),
+               "the synth and the reverb this edition lacks have stand-ins (" + (synth != nullptr ? synth->getName() + " · " + presets::loadedName (*synth) : juce::String ("nothing")) + ", " + effects.joinIntoString (", ") + ")");
+        peak_ = -100.0f;
+        session_.seek (0.0);
+        session_.togglePlay();
+    });
+    for (int i = 0; i < 8; ++i)
+        then (400, [this] { peak_ = juce::jmax (peak_, session_.takePeakDb (nullptr)); });
+    then (100, [this]
+    {
+        session_.togglePlay();
+        check (peak_ > -45.0f, "and the old song sounds (" + juce::String (peak_, 1) + " dB)");
+        session_.newProject (Session::ProjectTemplate::empty);
+    });
     pluginSteps();
     then (300, [this]
     {

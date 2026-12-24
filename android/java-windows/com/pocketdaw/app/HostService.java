@@ -65,15 +65,20 @@ public final class HostService extends Service
         return false;
     }
 
+    /** 부탁한 앱이 이 앱과 같은 열쇠로 서명됐나 */
+    private boolean signedAlike()
+    {
+        final int uid = Binder.getCallingUid();
+        return uid == android.os.Process.myUid() || getPackageManager().checkSignatures (uid, android.os.Process.myUid()) == PackageManager.SIGNATURE_MATCH;
+    }
+
     /** 부탁한 앱이 써도 되는 앱인가 */
     private boolean allowed()
     {
+        if (signedAlike())
+            return true;
         final int uid = Binder.getCallingUid();
-        if (uid == android.os.Process.myUid())
-            return true;
         final PackageManager pm = getPackageManager();
-        if (pm.checkSignatures (uid, android.os.Process.myUid()) == PackageManager.SIGNATURE_MATCH)
-            return true;
         final String[] names = pm.getPackagesForUid (uid);
         if (names != null)
             for (String name : names)
@@ -113,7 +118,7 @@ public final class HostService extends Service
                 out.writeString (HostCalls.DESCRIPTOR);
                 return true;
             }
-            if (code < HostCalls.STATUS || code > HostCalls.SCREEN_COPY)
+            if (code < HostCalls.STATUS || code > HostCalls.FILE)
                 return super.onTransact (code, in, out, flags);
             in.enforceInterface (HostCalls.DESCRIPTOR);
             final boolean ok = allowed();
@@ -128,7 +133,7 @@ public final class HostService extends Service
                 out.writeString (s.length > 2 ? s[2] : "");
                 return true;
             }
-            if (! ok)
+            if (! ok || (code >= HostCalls.FILES && ! signedAlike())) // 곡은 우리 앱에게만: 플러그인을 쓰라고 허락받은 앱에게도 주지 않는다
                 throw new SecurityException ("not allowed");
             final long id = Binder.clearCallingIdentity();
             try { return answer (code, in, out); }
@@ -226,6 +231,34 @@ public final class HostService extends Service
                 out.writeNoException();
                 return true;
             }
+            case HostCalls.FILES:
+            {
+                final int from = Math.max (0, in.readInt());
+                final java.util.ArrayList<String> all = new java.util.ArrayList<>();
+                for (String folder : offered)
+                    list (new File (dataFolder(), folder), folder, all, 0);
+                final int end = Math.min (all.size(), from + 1000); // 한 번에 나르는 짐은 1 MB 까지다
+                out.writeNoException();
+                out.writeInt (all.size());
+                out.writeStringArray (from < end ? all.subList (from, end).toArray (new String[0]) : new String[0]);
+                return true;
+            }
+            case HostCalls.FILE:
+            {
+                final File file = offeredFile (in.readString());
+                ParcelFileDescriptor fd = null;
+                if (file != null)
+                    try { fd = ParcelFileDescriptor.open (file, ParcelFileDescriptor.MODE_READ_ONLY); }
+                    catch (Exception e) { Log.w (TAG, "file", e); }
+                out.writeNoException();
+                out.writeInt (fd != null ? 1 : 0);
+                if (fd != null)
+                {
+                    fd.writeToParcel (out, 0);
+                    try { fd.close(); } catch (Exception e) { /* 넘겨준 것은 따로 산다 */ }
+                }
+                return true;
+            }
             case HostCalls.SCREEN_COPY:
             {
                 final byte[] png = copyScreen (in.readInt());
@@ -254,6 +287,44 @@ public final class HostService extends Service
         ui.post (task);
         try { return task.get (3, TimeUnit.SECONDS); }
         catch (Exception e) { Log.w (TAG, "onUi", e); return otherwise; }
+    }
+
+    // ---- 곡 · 소리를 새 앱으로 옮길 때 (HostCalls.FILES) ----
+
+    /** 내주는 폴더 (src/engine/AppFolders.h). 악기 묶음(Content) · 런타임 · 임시 파일은 새 앱이 다시 받으면 된다 */
+    private static final String[] offered = { "Projects", "Samples", "Presets", "Voices", "Recordings" };
+
+    private File dataFolder() { return new File (getApplicationInfo().dataDir, "PocketDAW"); }
+
+    private static void list (File folder, String at, java.util.ArrayList<String> all, int depth)
+    {
+        final File[] files = depth < 12 ? folder.listFiles() : null;
+        if (files == null)
+            return;
+        for (File f : files)
+        {
+            final String path = at + "/" + f.getName();
+            if (f.isDirectory())
+                list (f, path, all, depth + 1);
+            else if (f.isFile() && path.indexOf ('\t') < 0)
+                all.add (path + "\t" + f.length() + "\t" + f.lastModified());
+        }
+    }
+
+    /** 내주는 폴더 안에 정말로 있는 파일이면 그것 ("../" 나 링크로 밖을 가리키면 null) */
+    private File offeredFile (String path)
+    {
+        if (path == null)
+            return null;
+        try
+        {
+            final File file = new File (dataFolder(), path).getCanonicalFile();
+            for (String folder : offered)
+                if (file.getPath().startsWith (new File (dataFolder(), folder).getCanonicalPath() + File.separator) && file.isFile())
+                    return file;
+        }
+        catch (java.io.IOException e) { Log.w (TAG, "offeredFile", e); }
+        return null;
     }
 
     /** 지금 그려진 화면 (긴 쪽이 640 을 넘지 않게 듬성듬성 뽑은 PNG) */

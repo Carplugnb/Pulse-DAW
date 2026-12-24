@@ -37,15 +37,33 @@ public final class PocketUpdate
         context.startActivity (intent);
     }
 
-    /** APK 파일로 설치를 시작한다. 성공하면 "" (확인 창은 곧 뜬다), 아니면 오류 문장. */
-    public static String install (Context context, String apkPath)
+    /** 그 앱이 깔려 있나 (매니페스트의 queries 에 적은 것만 보인다) */
+    public static boolean installed (Context context, String app)
+    {
+        try { return context.getPackageManager().getPackageInfo (app, 0) != null; }
+        catch (android.content.pm.PackageManager.NameNotFoundException e) { return false; }
+    }
+
+    /** 그 앱을 연다 */
+    public static boolean open (Context context, String app)
+    {
+        Intent intent = context.getPackageManager().getLaunchIntentForPackage (app);
+        if (intent == null)
+            return false;
+        intent.addFlags (Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity (intent);
+        return true;
+    }
+
+    /** APK 파일로 설치를 시작한다 (app: 그 APK 의 이름표). 성공하면 "" (확인 창은 곧 뜬다), 아니면 오류 문장. */
+    public static String install (Context context, String apkPath, String app)
     {
         try
         {
             File apk = new File (apkPath);
             PackageInstaller installer = context.getPackageManager().getPackageInstaller();
             PackageInstaller.SessionParams params = new PackageInstaller.SessionParams (PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-            params.setAppPackageName (context.getPackageName());
+            params.setAppPackageName (app);
             params.setSize (apk.length());
             int id = installer.createSession (params);
 

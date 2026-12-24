@@ -10,7 +10,8 @@
 #include "MidiLearnUi.h"
 #include "ControlBar.h"
 #include "Haptics.h"
-#include "Updater.h"
+#include "UpdateButton.h"
+#include "MoveInButton.h"
 #include "Version.h"
 #include "../Edition.h"
 #include "SystemInfo.h"
@@ -22,151 +23,6 @@
 
 namespace pd
 {
-
-/** 설정 → 정보 → 업데이트: 확인 → (새 버전이면) 받기 → 설치. 단추 글자가 지금 상태를 말한다. */
-class UpdateButton : public juce::TextButton, private juce::Timer
-{
-public:
-    UpdateButton()
-    {
-        ui::style (*this, ui::Variant::secondary);
-        setButtonText (ui::u8 ("확인"));
-        onClick = [this] { step(); };
-    }
-
-    ~UpdateButton() override { stop_->store (true); }
-
-    /** 마지막 상태 한 줄 (설정의 도움말 자리에 쓰거나 알림으로) */
-    std::function<void (const juce::String&)> onMessage;
-
-    enum class State { idle, checking, upToDate, available, downloading, ready, installing };
-    State state() const { return state_; }
-
-    void step()
-    {
-        switch (state_)
-        {
-            case State::idle: case State::upToDate: check(); break;
-            case State::available:                  downloadNow(); break;
-            case State::ready:                      installNow(); break;
-            case State::checking: case State::downloading: case State::installing: break;
-        }
-    }
-
-    void check()
-    {
-        set (State::checking, ui::u8 ("확인 중…"));
-        juce::Thread::launch ([safe = juce::Component::SafePointer<UpdateButton> (this)]
-        {
-            juce::String error;
-            auto info = updater::fetch (error);
-            juce::MessageManager::callAsync ([safe, info, error]
-            {
-                if (safe == nullptr)
-                    return;
-                updater::markChecked();
-                if (! info)
-                {
-                    safe->set (State::idle, ui::u8 ("다시 확인"));
-                    safe->say (error);
-                }
-                else if (! updater::isNewer (*info))
-                {
-                    safe->set (State::upToDate, ui::u8 ("최신이에요"));
-                    safe->say (ui::u8 ("최신 버전이에요 (") + info->version + ")");
-                }
-                else
-                {
-                    safe->info_ = *info;
-                    safe->set (State::available, info->version + ui::u8 (" 받기"));
-                    safe->say (ui::u8 ("새 버전 ") + info->version + ui::u8 ("이 있어요")
-                               + (info->toReceive() > 0 ? " (" + juce::File::descriptionOfSizeInBytes (info->toReceive()) + ")" : juce::String()) + (info->notes.isNotEmpty() ? " · " + info->notes.upToFirstOccurrenceOf ("\n", false, false) : juce::String()));
-                }
-            });
-        });
-    }
-
-private:
-    void downloadNow()
-    {
-       #if ! JUCE_ANDROID
-        updater::openReleasesPage();
-        return;
-       #endif
-        set (State::downloading, ui::u8 ("받는 중…"));
-        progress_->store (0.0f);
-        startTimerHz (4);
-        juce::Thread::launch ([safe = juce::Component::SafePointer<UpdateButton> (this), info = info_, progress = progress_, stop = stop_]
-        {
-            juce::String error;
-            const auto ok = updater::receive (info, updater::downloadFile(), [progress] (float p) { progress->store (p); },
-                                               [stop] { return stop->load(); }, error);
-            juce::MessageManager::callAsync ([safe, ok, error]
-            {
-                if (safe == nullptr)
-                    return;
-                safe->stopTimer();
-                if (! ok)
-                {
-                    safe->set (State::available, safe->info_.version + ui::u8 (" 다시 받기"));
-                    safe->say (error);
-                    return;
-                }
-                safe->set (State::ready, ui::u8 ("설치"));
-                safe->installNow();
-            });
-        });
-    }
-
-    void installNow()
-    {
-        if (! updater::installAllowed())
-        {
-            // 안드로이드 8+: 이 앱이 설치를 요청하도록 한 번 허용해야 한다
-            say (ui::u8 ("설정에서 'Pulse 앱 설치 허용'을 켠 뒤 다시 '설치'를 눌러 주세요"));
-            updater::openInstallPermissionSettings();
-            set (State::ready, ui::u8 ("설치"));
-            return;
-        }
-        set (State::installing, ui::u8 ("설치 중…"));
-        const auto error = updater::install (updater::downloadFile());
-        if (error.isNotEmpty())
-        {
-            set (State::ready, ui::u8 ("다시 설치"));
-            say (error);
-            return;
-        }
-        say (ui::u8 ("안드로이드 설치 창에서 '업데이트'를 눌러 주세요"));
-        startTimerHz (2); // 결과(거절·실패)를 본다
-    }
-
-    void timerCallback() override
-    {
-        if (state_ == State::downloading)
-        {
-            setButtonText (ui::u8 ("받는 중 ") + juce::String (juce::roundToInt (progress_->load() * 100.0f)) + "%");
-            return;
-        }
-        if (state_ == State::installing)
-        {
-            const auto s = updater::lastInstallStatus();
-            if (s.startsWith ("error"))
-            {
-                stopTimer();
-                set (State::ready, ui::u8 ("다시 설치"));
-                say (ui::u8 ("설치하지 못했어요: ") + s);
-            }
-        }
-    }
-
-    void set (State s, const juce::String& text) { state_ = s; setButtonText (text); }
-    void say (const juce::String& text) { if (onMessage) onMessage (text); }
-
-    State state_ = State::idle;
-    updater::Info info_;
-    std::shared_ptr<std::atomic<float>> progress_ = std::make_shared<std::atomic<float>> (0.0f);
-    std::shared_ptr<std::atomic<bool>> stop_ = std::make_shared<std::atomic<bool>> (false);
-};
 
 /** 앱 설정 (톱니). 항목은 바로 반영된다. 아직 안 만든 기능의 설정은 넣지 않는다. */
 class SettingsPage : public ui::FormList
@@ -387,6 +243,13 @@ public:
             addRow (ui::u8 ("업데이트"), update_, 150);
             addWide (updateMessage_);
         }
+        // 닫힌 판: 옛 앱(공개판)이 깔려 있으면 거기 있는 곡을 언제든 가져온다
+        if (! edition::gplParts && bridge::addon::status().stage != bridge::addon::Stage::missing)
+        {
+            ui::style (moveIn_, ui::Variant::secondary);
+            moveIn_.onMessage = [this] (const juce::String& m) { updateMessage_.setText (m, juce::dontSendNotification); };
+            addRow (ui::u8 ("옛 Pulse 의 곡"), moveIn_, 120, ui::u8 ("새로 만들었거나 바뀐 것만 가져와요"));
+        }
         ui::style (news_, ui::Variant::secondary);
         news_.onClick = [this] { sheet_.push (ui::u8 ("새로워진 점"), std::make_unique<WhatsNewPage>()); };
         addRow (ui::u8 ("새로워진 점"), news_, 120, ui::u8 ("판마다 바뀐 것"));
@@ -444,6 +307,7 @@ private:
     juce::TextButton battery_, appInfo_ { juce::String::fromUTF8 ("열기") };
     juce::Label device_, version_, updateMessage_, engine_;
     UpdateButton update_;
+    MoveInButton moveIn_;
 };
 
 } // namespace pd

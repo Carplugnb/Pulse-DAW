@@ -190,6 +190,44 @@ public final class WinHost
     /** 플러그인이 열어 달라고 한 인터넷 주소들 */
     public static String[] links() { return call (HostCalls.LINKS, null, Parcel::createStringArray, new String[0]); }
 
+    // ---- 예전 앱에 있는 곡 · 소리를 이 앱으로 (src/engine/MoveIn.h) ----
+
+    /** from 째부터의 목록. 첫 줄은 모두 몇 개인지. 줄 수 없는 앱이면 (옛 판) 비어 있다 */
+    public static String[] files (int from)
+    {
+        return call (HostCalls.FILES, p -> p.writeInt (from), p ->
+        {
+            final int total = p.readInt();
+            final String[] some = p.createStringArray();
+            final String[] out = new String[1 + (some != null ? some.length : 0)];
+            out[0] = String.valueOf (total);
+            if (some != null)
+                System.arraycopy (some, 0, out, 1, some.length);
+            return out;
+        }, new String[0]);
+    }
+
+    /** 파일 하나를 to 로 베낀다. 돌려주는 것: 크기, 못 했으면 -1 */
+    public static long copyFile (String path, String to)
+    {
+        final ParcelFileDescriptor fd = call (HostCalls.FILE, p -> p.writeString (path), p -> p.readInt() != 0 ? ParcelFileDescriptor.CREATOR.createFromParcel (p) : null, null);
+        if (fd == null)
+            return -1;
+        try (java.io.InputStream in = new ParcelFileDescriptor.AutoCloseInputStream (fd); java.io.OutputStream out = new java.io.FileOutputStream (to))
+        {
+            final byte[] buffer = new byte[1 << 17];
+            long total = 0;
+            for (int n; (n = in.read (buffer)) > 0; total += n)
+                out.write (buffer, 0, n);
+            return total;
+        }
+        catch (java.io.IOException e)
+        {
+            Log.w (TAG, "copyFile " + path, e);
+            return -1;
+        }
+    }
+
     /** 플러그인 앱을 연다 (설치 · 목록). 없으면 false */
     public static boolean openApp (Context context)
     {

@@ -18,6 +18,7 @@
 #include "MainComponent.h"
 #include "../engine/DeviceTuning.h"
 #include "SystemInfo.h"
+#include "PluginAppPage.h"
 #include "SettingsSheet.h"
 #include "PluginImport.h"
 #include "../bridge/RemoteEditor.h"
@@ -260,6 +261,10 @@ MainComponent::MainComponent (Session& s)
     };
     arrange().describeSample = [this] (const juce::File& f) { return browser_.splicePane().describe (f); };
     browser_.onPcBridge = [this] { showPcBridge(); };
+    browser_.onGetPluginApp = [this]
+    {
+        showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("Windows 플러그인"), std::make_unique<ui::Scroller> (std::make_unique<PluginAppPage> ([this] { browser_.rescanAfterImport(); }))));
+    };
     // 프리셋 탭: 열린 플러그인 화면이 있으면 그 플러그인, 없으면 고른 트랙의 악기
     browser_.focusedPlugin = [this]() -> te::Plugin*
     {
@@ -473,16 +478,26 @@ MainComponent::MainComponent (Session& s)
 
    #if JUCE_ANDROID
     // 자체 업데이트: 켤 때 하루 한 번, 뒤에서 확인하고 새 버전이면 알린다 (받기·설치는 설정 → 정보)
-    if (edition::selfUpdate && updater::dueForAutoCheck())
+    // 공개판은 새 앱(본판)이 나왔는지도 함께 본다: 이 판을 처음 켰을 때는 하루를 기다리지 않는다
+    const auto firstRunOfThis = edition::gplParts && settings::file().getValue ("newAppAskedBy") != appVersion;
+    if (edition::selfUpdate && (updater::dueForAutoCheck() || firstRunOfThis))
         juce::Timer::callAfterDelay (4000, [safe = juce::Component::SafePointer<MainComponent> (this)]
         {
             juce::Thread::launch ([safe]
             {
                 juce::String error;
                 auto info = updater::fetch (error);
-                juce::MessageManager::callAsync ([safe, info]
+                const auto newApp = edition::gplParts && updater::fetch (error, updater::other).has_value();
+                juce::MessageManager::callAsync ([safe, info, newApp]
                 {
                     updater::markChecked();
+                    settings::file().setValue ("newAppAskedBy", appVersion);
+                    if (newApp && ! updater::installed (updater::other))
+                    {
+                        settings::setFlag ("newAppOut", true);
+                        if (safe != nullptr && safe->home_ != nullptr)
+                            safe->home_->offerNewApp();
+                    }
                     if (safe != nullptr && info && updater::isNewer (*info))
                         safe->notify (juce::String::fromUTF8 ("새 버전 ") + info->version + juce::String::fromUTF8 ("이 있어요 · 설정 → 정보 → 업데이트"));
                 });
@@ -1470,6 +1485,9 @@ void MainComponent::showHome()
         home_->onFirstSong = [this] { startGuide ("song"); };
         home_->showSheet = [this] (std::unique_ptr<ui::Sheet> sheet) { showOverlay (std::move (sheet)); };
         home_->notify = [this] (const juce::String& text) { notify (text); };
+        // 공개판: 새 앱(닫힌 판)이 나와 있고 아직 안 깔았으면 카드로 알린다
+        if (edition::gplParts && edition::selfUpdate && settings::flag ("newAppOut") && ! updater::installed (updater::other))
+            home_->offerNewApp();
         addChildComponent (*home_);
     }
     if (overlay_ != nullptr)

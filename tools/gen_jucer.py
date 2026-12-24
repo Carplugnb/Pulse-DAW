@@ -32,7 +32,8 @@ version_code = _v[0] * 10000 + _v[1] * 100 + _v[2]
 from xml.sax.saxutils import quoteattr
 # 앱의 이름표(applicationId): 판마다 다르다 (src/Edition.h 에 적는다). 자바 꾸러미 이름은 어느 판이든 com.pocketdaw.app 이라
 # applicationId 는 tools/prepare_android.sh 가 바꾼다.
-app_id = re.search(r'#if PULSE_GPL_PARTS\n #define PULSE_APP_ID "([^"]+)"\n#else\n #define PULSE_APP_ID "([^"]+)"', (root / "src/Edition.h").read_text(encoding="utf-8")).group(1 if gpl_parts else 2)
+_ids = re.search(r'#if PULSE_GPL_PARTS\n #define PULSE_APP_ID "([^"]+)"\n#else\n #define PULSE_APP_ID "([^"]+)"', (root / "src/Edition.h").read_text(encoding="utf-8"))
+app_id, other_id = _ids.group(1 if gpl_parts else 2), _ids.group(2 if gpl_parts else 1)
 # 화면에 보이는 이름은 Pulse, 아이콘은 android/res의 적응형 아이콘. (패키지 이름·데이터 폴더는 PocketDAW 그대로: 덮어 설치와 기존 프로젝트를 지키려고)
 # 액티비티: 실행 아이콘(MAIN) + Firebase Test Lab 게임 루프(TEST_LOOP, 실기기 시나리오 src/tests/DeviceScenario).
 # Projucer 는 첫 intent-filter 에 MAIN 을 채우므로 MAIN 을 먼저 적는다.
@@ -40,7 +41,7 @@ app_id = re.search(r'#if PULSE_GPL_PARTS\n #define PULSE_APP_ID "([^"]+)"\n#else
 _types = (["application/x-msdownload", "application/x-msi", "application/x-ms-installer", "application/vnd.microsoft.portable-executable", "application/x-dosexec"] if windows_here else [])
 _types = ["application/zip", "application/x-zip-compressed"] + _types + ["application/octet-stream", "application/x-midi", "application/midi", "audio/*"]
 open_types = "".join(f'<data android:mimeType="{t}"/>' for t in _types)
-manifest_xml = quoteattr('<manifest><application android:label="Pulse" android:icon="@mipmap/ic_launcher" android:fullBackupContent="@xml/backup_rules"'
+manifest_xml = quoteattr(f'<manifest><application android:label="{"Pulse 공개판" if gpl_parts else "Pulse"}" android:icon="@mipmap/ic_launcher" android:fullBackupContent="@xml/backup_rules"'
                          # targetSdk 36 부터는 새 뒤로 가기가 기본이라 JUCE 가 받는 뒤로 키가 오지 않는다: 예전 방식으로
                          + (' android:enableOnBackInvokedCallback="false"' if store else '') + '>'
                          + ('' if store else '<receiver android:name="com.pocketdaw.app.PocketUpdate$Receiver" android:exported="false"/>')
@@ -64,8 +65,8 @@ manifest_xml = quoteattr('<manifest><application android:label="Pulse" android:i
                          '<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/>'
                          '<category android:name="android.intent.category.BROWSABLE"/><data android:scheme="' + app_id + '"/></intent-filter></activity>'
                          '</application>'
-                         # 따로 까는 플러그인 앱을 찾아볼 수 있게 (안드로이드 11 부터는 적어 둔 것만 보인다)
-                         + ('' if windows_here else '<queries><intent><action android:name="com.pocketdaw.winhost.HOST"/></intent></queries>')
+                         # 함께 쓰는 다른 앱(공개판 ↔ 닫힌 판, 플러그인을 돌려 주는 앱)을 찾아볼 수 있게 (안드로이드 11 부터는 적어 둔 것만 보인다)
+                         + (f'<queries><package android:name="{other_id}"/>' + ('' if windows_here else '<intent><action android:name="com.pocketdaw.winhost.HOST"/></intent>') + '</queries>')
                          + '</manifest>')
 
 juce_modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats", "juce_audio_processors",
