@@ -817,17 +817,20 @@ bool preparePrefix (const Runtime& r, juce::String& log, int timeoutMs)
     // wineserver 소켓 폴더의 부모 (안드로이드: 설치할 때 "/tmp/.wine-%u" 를 "./tmp/wine-%u" 로 바꿨다)
     r.winePrefix().getChildFile ("tmp").createDirectory();
    #if JUCE_ANDROID
+    // 런타임 안에서 찾을 때 링크를 따라가지 않는다: 접두의 z: 는 기기의 "/" 라서, 권한이 느슨한 기기에서는 기기 전체를 뒤지느라 끝나지 않았다
+    constexpr auto noLinks = juce::File::FollowSymlinks::no;
     // 예전에 설치한 묶음도 고친다 (한 번 바꾸면 다시 찾지 않는다)
     if (r.root != juce::File() && ! r.root.getChildFile (".tmp-patched").exists())
     {
-        for (const auto& f : r.root.findChildFiles (juce::File::findFiles, true, "wineserver;ntdll.so"))
+        for (const auto& f : r.root.findChildFiles (juce::File::findFiles, true, "wineserver;ntdll.so", noLinks))
             if (! f.isSymbolicLink())
                 replaceBytesSameLength (f, "/tmp/.wine-%u", "./tmp/wine-%u");
         r.root.getChildFile (".tmp-patched").create();
     }
-    for (const auto& f : r.root.findChildFiles (juce::File::findFiles, true, "wineserver"))
-        if (! f.isSymbolicLink() && ::access (f.getFullPathName().toRawUTF8(), X_OK) != 0)
-            f.setExecutePermission (true);
+    if (const auto usual = r.root.getChildFile ("wine/bin/wineserver"); ! usual.existsAsFile() || ::access (usual.getFullPathName().toRawUTF8(), X_OK) != 0)
+        for (const auto& f : r.root.findChildFiles (juce::File::findFiles, true, "wineserver", noLinks))
+            if (! f.isSymbolicLink() && ::access (f.getFullPathName().toRawUTF8(), X_OK) != 0)
+                f.setExecutePermission (true);
    #endif
     // 들여다보기: reset-prefix 파일이 있으면 접두를 지우고 새로 만든다 (한 번만)
     if (const auto dbg = wineDebugFolder(); dbg != juce::File() && dbg.getChildFile ("reset-prefix").existsAsFile())
@@ -1307,7 +1310,7 @@ static void clearRuntimeFolder (const juce::File& dir)
         return;
    #if ! JUCE_WINDOWS
     if (! dir.isSymbolicLink())
-        for (const auto& d : dir.findChildFiles (juce::File::findDirectories, true))
+        for (const auto& d : dir.findChildFiles (juce::File::findDirectories, true, "*", juce::File::FollowSymlinks::no))
             if (! d.isSymbolicLink())
                 ::chmod (d.getFullPathName().toRawUTF8(), 0700);
     ::chmod (dir.getFullPathName().toRawUTF8(), 0700);
