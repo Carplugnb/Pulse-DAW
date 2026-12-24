@@ -647,23 +647,6 @@ void DeviceScenario::snap (const juce::String& name)
     {
         juce::Graphics g (image);
         g.fillAll (theme::background);
-        std::function<void (juce::Component&, juce::Point<int>)> draw = [&] (juce::Component& c, juce::Point<int> at)
-        {
-            if (! c.isVisible() || c.getWidth() <= 0 || c.getHeight() <= 0)
-                return;
-            if (juce::OpenGLContext::getContextAttachedTo (c) != nullptr || c.getCachedComponentImage() != nullptr)
-            {
-                // 이 부품은 GL 이 그린다: 바탕만 그리고 자식으로 내려간다
-                juce::Graphics::ScopedSaveState save (g);
-                g.setOrigin (at);
-                g.reduceClipRegion (c.getLocalBounds());
-                c.paint (g);
-                for (auto* child : c.getChildren())
-                    draw (*child, {});
-                return;
-            }
-            g.drawImageAt (c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f), at.x + c.getX(), at.y + c.getY());
-        };
         std::function<void (juce::Component&, juce::Point<int>)> drawRoot = [&] (juce::Component& c, juce::Point<int> origin)
         {
             for (auto* child : c.getChildren())
@@ -676,13 +659,12 @@ void DeviceScenario::snap (const juce::String& name)
                     g.setOrigin (origin + child->getPosition());
                     g.reduceClipRegion (child->getLocalBounds());
                     child->paint (g);
-                    drawRoot (*child, origin + child->getPosition());
+                    drawRoot (*child, {}); // 원점을 이미 옮겼다
                 }
                 else
                     g.drawImageAt (child->createComponentSnapshot (child->getLocalBounds(), true, 1.0f), origin.x + child->getX(), origin.y + child->getY());
             }
         };
-        juce::ignoreUnused (draw);
         drawRoot (t, {});
         for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
             if (auto* d = juce::Desktop::getInstance().getComponent (i); d != nullptr && d != &t && d->isShowing())
