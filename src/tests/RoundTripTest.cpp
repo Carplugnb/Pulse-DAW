@@ -487,6 +487,9 @@ void selfTestSavedSong (test::Checker& check)
     {
         Session session (folder, false);
         const test::BusySong song (session);
+        dress (session, folder);
+        session.setClipPitch (tape (session, 0), 3.0f); // 늘이고 옮긴 녹음: 열자마자 내보내도 사본을 새로 만들어 쓴다
+        session.moveFlexMarker (tape (session, 1), 1, 1.0);
         // 모든 손잡이를 조금씩 돌려 둔다 (처음 값과 같아서 들키지 않는 일이 없게)
         juce::Random dice (7);
         for (auto* t : te::getAudioTracks (session.edit()))
@@ -512,6 +515,8 @@ void selfTestSavedSong (test::Checker& check)
         Session session (folder, false);
         check (session.open (file), "and opened again");
         session.setLoopRange (0.0, test::BusySong::beats);
+        const auto atOnce = test::apartDb (before, test::renderToBuffer (session, rate, true));
+        check (atOnce < -90.0f, "exported right after it is opened, it sounds as it did (off by " + juce::String (atOnce, 1) + " dB)");
         test::pumpMessages (300);
         // 손잡이 값은 적힐 때 끝자리가 정리되므로 소리로 견주고, 나갈 곳은 자리가 바뀌므로 "track … goes to" 줄로 견주고, 나머지는 글자 그대로
         const auto song = [] (juce::StringArray all)
