@@ -2037,6 +2037,7 @@ inline int runUiTest (const juce::File& outDir)
 
     //==========================================================================
     // 다른 앱에서 'Pulse로 열기' 로 넘어온 파일은 '플러그인 추가' 창이 저절로 열려 바로 받는다
+    if constexpr (edition::windowsHere)
     {
         main->showOverlay (nullptr);
         const auto shared = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pd-shared-test").getChildFile ("Licence Key.txt");
@@ -2509,11 +2510,17 @@ inline int runUiTest (const juce::File& outDir)
         main->firstUseNoticesEnabled_ = true;
         for (auto& item : notices::forSession (session))
             settings::setFlag ("notice." + item.key, false);
-        check (main->checkFirstUseNotices() && main->overlay() == nullptr && main->snackbar().isVisible() && main->snackbar().actionLabel() == ui::u8 ("고지 보기"),
-               "the first time an instrument is used one line says so, without covering the work");
-        snapshot ("49-instrument-notice-line");
-        main->snackbar().triggerAction();
-        pump (100);
+        const auto noted = main->checkFirstUseNotices();
+        if constexpr (edition::gplParts)
+        {
+            check (noted && main->overlay() == nullptr && main->snackbar().isVisible() && main->snackbar().actionLabel() == ui::u8 ("고지 보기"),
+                   "the first time an instrument is used one line says so, without covering the work");
+            snapshot ("49-instrument-notice-line");
+            main->snackbar().triggerAction();
+            pump (100);
+        }
+        else
+            check (! noted && main->overlay() == nullptr, "with only our own instruments there is nothing to give notice of");
         if (auto* sheet = dynamic_cast<ui::Sheet*> (main->overlay()))
         {
             auto* page = dynamic_cast<notices::NoticePage*> (sheet->content());
@@ -2523,7 +2530,7 @@ inline int runUiTest (const juce::File& outDir)
             pump (400);
         }
         else
-            check (false, "its button opens the whole notice");
+            check (! edition::gplParts, "its button opens the whole notice");
         bool allSeen = true;
         for (auto& item : notices::forSession (session))
             allSeen = allSeen && (item.quiet || notices::seen (item.key)); // 앱에 든 소리의 출처는 알림 없이 라이선스 화면에만
@@ -2648,7 +2655,7 @@ inline int runUiTest (const juce::File& outDir)
         for (int i = 0; i < b.numRows(); ++i)
             if (! b.row (i).header)
                 titles.add (b.row (i).title);
-        check (titles.contains ("Dragonfly Plate") && titles.contains ("DeEss") && ! titles.contains ("Bass Kit"),
+        check (titles.contains (edition::gplParts ? "Dragonfly Plate" : "Pulse Reverb") && titles.contains ("DeEss") && ! titles.contains ("Bass Kit"),
                juce::String::fromUTF8 ("the 보컬 chip shows vocal effects only (") + juce::String (titles.size()) + ")");
         b.toggleTag (juce::String::fromUTF8 ("보컬"));
         b.searchBox().setText ("reverb", true);
@@ -2657,7 +2664,7 @@ inline int runUiTest (const juce::File& outDir)
         for (int i = 0; i < b.numRows(); ++i)
             if (! b.row (i).header)
                 titles.add (b.row (i).title);
-        check (titles.contains ("Dragonfly Hall") && titles.contains ("Reverb") && ! titles.contains ("Compressor"),
+        check (titles.contains (edition::gplParts ? "Dragonfly Hall" : "Pulse Reverb") && titles.contains ("Reverb") && ! titles.contains ("Compressor"),
                "searching in English finds reverbs tagged in Korean too (" + titles.joinIntoString (", ").substring (0, 80) + ")");
         b.searchBox().setText ({}, true);
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Edition.h"
 #include "LinkPeer.h"
 #include "TestUtils.h"
 #include "../ui/AddTrackSheet.h"
@@ -248,6 +249,9 @@ void uiTestFlows (Session& session, MainComponent& main, test::Checker& check, c
 
     //==============================================================================
     // 5. 다른 기기와 맞추기: 창에서 켜고, 상대가 나타나면 알림과 위 막대에 보이고, 재생을 누르면 남은 박을 센다
+    if (! edition::link)
+        check (main.controlBar().lcd().onSync == nullptr, "without Link the time signature menu doesn't offer it");
+    else
     {
         auto& link = session.link();
         auto& lcd = main.controlBar().lcd();

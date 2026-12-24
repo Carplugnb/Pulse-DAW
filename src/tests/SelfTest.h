@@ -2833,10 +2833,11 @@ inline int runSelfTest()
         juce::Array<bridge::Arch> found;
         check (bridge::archOfPlugin (bundle, &found) == bridge::Arch::windowsArm64 && found.size() == 2, "a fat VST3 bundle prefers its ARM64 binary");
 
-        // 실제로 빌드한 시험용 VST3 (이 컴퓨터의 Linux 바이너리)
+        // 실제로 빌드한 시험용 VST3 (이 컴퓨터의 Linux 바이너리). 플러그인을 스스로 돌리지 않는 판에는 없다
         const auto real = bridge::archOfPlugin (test::bridgeTestPlugin());
        #if JUCE_LINUX && (defined (__x86_64__) || defined (_M_X64))
-        check (real == bridge::Arch::linuxX64, "the test synth bundle reads as Linux x64 (" + bridge::archLabel (real) + ")");
+        if constexpr (edition::windowsHere)
+            check (real == bridge::Arch::linuxX64, "the test synth bundle reads as Linux x64 (" + bridge::archLabel (real) + ")");
        #else
         check.note ("test synth arch: " + bridge::archLabel (real));
        #endif
@@ -2949,6 +2950,7 @@ inline int runSelfTest()
 
     //==========================================================================
     // 설치 프로그램(.exe·.msi)에서 플러그인 꺼내기 (src/bridge/Installer.h)
+    if constexpr (edition::windowsHere)
     {
         using installer::Kind;
         const auto fx = test::installerFixtures();
