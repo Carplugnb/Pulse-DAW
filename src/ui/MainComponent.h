@@ -22,7 +22,6 @@
 #include "TracksArea.h"
 #include "ViewBar.h"
 #include "FloatingWindow.h"
-#include "VideoView.h"
 #include "LicenceNotices.h"
 #include "Motion.h"
 #include "MidiLearnUi.h"
@@ -300,11 +299,6 @@ public:
     void popOutSplice();
     void dockSplice();
     ui::FloatingWindow* spliceWindow() { return spliceWindow_.get(); }
-    ui::FloatingWindow* videoWindow() { return videoWindow_.get(); }
-    VideoView* videoView() { return videoView_.get(); }
-    /** 붙여 둔 영상의 창을 연다. 없으면 영상을 고르게 한다 */
-    void showVideo();
-    void closeVideo();
     bool sideShown (Side s) const { return side_ == s; }
 
     /** 처음 쓰는 악기의 라이선스 고지 (묶음별 한 번, '다시 보지 않기'). 띄웠으면 true. */
@@ -340,16 +334,7 @@ private:
     std::unique_ptr<GuideOverlay> guide_;
     std::unique_ptr<HomeScreen> home_;
     bool workSeen_ = false;
-    std::unique_ptr<ui::FloatingWindow> spliceWindow_, videoWindow_;
-    std::unique_ptr<VideoView> videoView_;
-    /** 붙여 둔 영상이 생기거나 없어지면 창을 열고 닫는다. 사용자가 닫은 창은 그 영상이 그대로인 동안 다시 열지 않는다 */
-    struct VideoWatch final : juce::ChangeListener
-    {
-        std::function<void()> changed;
-        void changeListenerCallback (juce::ChangeBroadcaster*) override { if (changed) changed(); }
-    } videoWatch_;
-    juce::File videoClosed_;
-    void videoChanged();
+    std::unique_ptr<ui::FloatingWindow> spliceWindow_;
     void raiseFloating();
     juce::OpenGLContext gl_;
     /** GPU로 그리는 스레드의 우선순위를 화면 그리기 수준으로 올린다 (안드로이드).

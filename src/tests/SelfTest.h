@@ -16,7 +16,6 @@
 #include "OwnSoundsTest.h"
 #include "VoiceTest.h"
 #include "ScoreTest.h"
-#include "VideoTest.h"
 #include "../Edition.h"
 #include "LinkTest.h"
 #include "MidiDevicesTest.h"
@@ -2695,12 +2694,6 @@ inline int runSelfTest()
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "score_files")
     {
         selfTestScoreFiles (check);
-        folder.deleteRecursively();
-        return check.finish ("SELFTEST");
-    }
-    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "video")
-    {
-        selfTestVideo (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -7085,7 +7078,6 @@ inline int runSelfTest()
     selfTestVoice (check);
     selfTestVoiceInSession (check);
     selfTestScoreFiles (check);
-    selfTestVideo (check);
     selfTestTempo (check);
     selfTestMaster (check);
     selfTestScore (check);

@@ -2,7 +2,6 @@
 #include "Session.h"
 #include "PerfLog.h"
 #include "PhoneMedia.h"
-#include "VideoTrack.h"
 #include "SessionInternal.h"
 #include "StretchNow.h"
 #include "VoiceScore.h"
@@ -18,7 +17,6 @@ juce::String Session::extensionFor (ExportOptions::Format f)
         case ExportOptions::Format::ogg:  return ".ogg";
         case ExportOptions::Format::aiff: return ".aiff";
         case ExportOptions::Format::m4a:  return ".m4a";
-        case ExportOptions::Format::mp4:  return ".mp4";
         case ExportOptions::Format::wav:  break;
     }
     return ".wav";
@@ -26,20 +24,19 @@ juce::String Session::extensionFor (ExportOptions::Format f)
 
 bool Session::canExport (ExportOptions::Format f)
 {
-    return f == ExportOptions::Format::m4a ? phonemedia::available() : f == ExportOptions::Format::mp4 ? phonevideo::available() : true;
+    return f != ExportOptions::Format::m4a || phonemedia::available();
 }
 
 namespace
 {
     /** 내보내기 공통: 범위·형식을 채운 렌더러 설정. */
-    te::Renderer::Parameters exportParameters (Session& s, te::Engine& engine, const juce::File& file, const Session::ExportOptions& o, te::TimeRange film)
+    te::Renderer::Parameters exportParameters (Session& s, te::Engine& engine, const juce::File& file, const Session::ExportOptions& o)
     {
         const auto start = o.loopOnly ? s.loopStartBeat() : 0.0;
         const auto end = o.loopOnly ? s.loopEndBeat() : s.songLengthBeats();
         const auto tail = o.tailSeconds >= 0.0 ? o.tailSeconds : (o.loopOnly ? 0.0 : s.beatsToSeconds (s.beatsPerBarAt (0.0)) - s.beatsToSeconds (0.0));
-        // 영상에 입힐 때는 영상이 놓인 만큼
-        const auto range = ! film.isEmpty() ? film : te::TimeRange (te::TimePosition::fromSeconds (s.beatsToSeconds (start)),
-                                                                    te::TimePosition::fromSeconds (s.beatsToSeconds (end) + juce::jmax (0.0, tail)));
+        const te::TimeRange range (te::TimePosition::fromSeconds (s.beatsToSeconds (start)),
+                                   te::TimePosition::fromSeconds (s.beatsToSeconds (end) + juce::jmax (0.0, tail)));
 
         auto& formats = engine.getAudioFileFormatManager();
         te::Renderer::Parameters r (s.edit());
@@ -54,7 +51,7 @@ namespace
             r.quality = juce::jlimit (0, juce::jmax (0, r.audioFormat->getQualityOptions().size() - 1), 8); // 약 256 kbps
         const auto deviceRate = engine.getDeviceManager().getSampleRate();
         r.sampleRateForAudio = o.sampleRate > 7000.0 ? o.sampleRate : (deviceRate > 7000.0 ? deviceRate : 44100.0);
-        if (o.format == F::ogg || o.format == F::m4a || o.format == F::mp4)
+        if (o.format == F::ogg || o.format == F::m4a)
             r.sampleRateForAudio = juce::jmin (48000.0, r.sampleRateForAudio);
         r.blockSizeForAudio = 512;
         r.time = range;
@@ -67,11 +64,11 @@ namespace
     }
 
     /** 렌더한 파일을 마지막 형식으로 (m4a 는 WAV 로 렌더한 뒤 기기의 코덱으로 줄인다). 뒤의 스레드에서 불러도 된다 */
-    bool finishFile (const juce::File& rendered, const juce::File& target, const Session::ExportOptions& o, const juce::File& film, juce::String& error)
+    bool finishFile (const juce::File& rendered, const juce::File& target, const Session::ExportOptions& o, juce::String& error)
     {
         if (rendered == target)
             return target.existsAsFile();
-        const auto ok = o.format == Session::ExportOptions::Format::mp4 ? phonevideo::withSound (film, rendered, target, o.kbps, error) : phonemedia::encodeM4a (rendered, target, o.kbps, error);
+        const auto ok = phonemedia::encodeM4a (rendered, target, o.kbps, error);
         rendered.deleteFile();
         return ok;
     }
@@ -90,16 +87,6 @@ struct Session::ExportPlan
     ExportPlan (Session& s, const ExportOptions& opts) : session (s), options (opts), arrangementOnly (s.edit())
     {
         s.voiceFeeder().flush(); // 방금 적은 가사까지
-        if (opts.format == ExportOptions::Format::mp4 && s.video().has())
-        {
-            film = s.video().file();
-            auto seconds = s.video().info().seconds;
-            juce::String error;
-            if (seconds <= 0.0) // 영상 창을 닫아 두었으면 열어서 길이를 잰다
-                if (const auto reader = phonevideo::Reader::open (film, 160, error))
-                    seconds = reader->info().seconds;
-            filmTime = te::TimeRange (te::TimePosition::fromSeconds (s.video().start()), te::TimeDuration::fromSeconds (juce::jmax (0.1, seconds)));
-        }
     }
     ~ExportPlan()
     {
@@ -110,9 +97,9 @@ struct Session::ExportPlan
 
     Item& add (const juce::File& target)
     {
-        const auto packed = options.format == ExportOptions::Format::m4a || options.format == ExportOptions::Format::mp4;
+        const auto packed = options.format == ExportOptions::Format::m4a;
         const auto rendered = packed ? target.getSiblingFile (target.getFileNameWithoutExtension() + ".render.wav") : target;
-        items.push_back ({ rendered, target, exportParameters (session, session.engine(), rendered, options, filmTime) });
+        items.push_back ({ rendered, target, exportParameters (session, session.engine(), rendered, options) });
         rendered.deleteFile();
         target.deleteFile();
         return items.back();
@@ -120,8 +107,6 @@ struct Session::ExportPlan
 
     Session& session;
     const ExportOptions options;
-    juce::File film;           // mp4: 소리를 입힐 영상과, 곡에서 그 영상이 놓인 자리
-    te::TimeRange filmTime;
     std::vector<Item> items;
     ScopedArrangementOnly arrangementOnly; // 내보내기는 편곡을 렌더한다
     std::vector<std::pair<te::Track::Ptr, bool>> soloed;
@@ -187,7 +172,7 @@ juce::Array<juce::File> Session::runExport (ExportPlan& plan)
     juce::Array<juce::File> made;
     makeStretchedCopies (*edit_);
     for (auto& item : plan.items)
-        if (te::Renderer::renderToFile ("Export", item.params).existsAsFile() && finishFile (item.rendered, item.target, plan.options, plan.film, lastExportError_))
+        if (te::Renderer::renderToFile ("Export", item.params).existsAsFile() && finishFile (item.rendered, item.target, plan.options, lastExportError_))
             made.add (item.target);
     return made;
 }
@@ -272,7 +257,7 @@ private:
         {
             if (task->errorMessage.isNotEmpty())
                 error = task->errorMessage;
-            else if (item.rendered.existsAsFile() && finishFile (item.rendered, item.target, plan->options, plan->film, error))
+            else if (item.rendered.existsAsFile() && finishFile (item.rendered, item.target, plan->options, error))
                 made.add (item.target);
         }
         triggerAsyncUpdate();

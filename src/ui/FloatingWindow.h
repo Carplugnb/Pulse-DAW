@@ -32,12 +32,6 @@ public:
 
     /** 붙이기 단추를 눌렀을 때 (부른 쪽이 close()로 날려 보낸다). */
     std::function<void()> onDock;
-    /** 돌아갈 자리가 없는 창 (영상): 붙이기 대신 닫기 */
-    void setCloses()
-    {
-        dock_.setIcon (icons::Kind::close);
-        dock_.setTooltip (juce::String::fromUTF8 ("닫기"));
-    }
 
     /** 안에 넣을 화면 (빌려 쓴다: 붙일 때 원래 부모로 돌려준다). */
     void setContent (juce::Component* c)

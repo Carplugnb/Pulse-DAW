@@ -8,7 +8,6 @@
 #include "InputMonitor.h"
 #include "LinkSync.h"
 #include "Metronome.h"
-#include "VideoTrack.h"
 #include "VoiceScore.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
@@ -489,7 +488,6 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
 
     articulationSync_ = std::make_unique<articulations::Sync> (*this);
     voiceFeeder_ = std::make_unique<voicescore::Feeder> (*this);
-    video_ = std::make_unique<VideoTrack> (*this);
     startTimer (1000);
 }
 
@@ -513,7 +511,6 @@ Session::~Session()
     cancelAllFreezeJobs();
     articulationSync_.reset();
     voiceFeeder_.reset();
-    video_.reset();
     gestureWatches_.clear();
     InputMonitorBus::shared().setActive (0);
     if (recDeviceManager_ != nullptr)

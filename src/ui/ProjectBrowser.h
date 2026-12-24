@@ -252,13 +252,13 @@ class ExportPage : public ui::FormList
 {
 public:
     /** used: 이 곡에 쓰인 악기 고지 (내보내기 화면 아래에 접어서, 샘플 라이브러리면 한 줄 안내). */
-    explicit ExportPage (std::vector<notices::Item> used = {}, bool withVideo = false) : used_ (std::move (used)), withVideo_ (withVideo && Session::canExport (Session::ExportOptions::Format::mp4)), format_ (formatNames())
+    explicit ExportPage (std::vector<notices::Item> used = {}) : used_ (std::move (used))
     {
         addSection (ui::u8 ("무엇을"));
         addRow (ui::u8 ("범위"), what_, 300);
         addSection (ui::u8 ("파일"));
         format_.onChange = [this] (int) { updateEnabled(); };
-        addRow (ui::u8 ("형식"), format_, withVideo_ ? 420 : 340, withVideo_ ? ui::u8 ("영상 MP4 는 붙여 둔 영상의 그림은 그대로 두고 소리만 이 곡으로 바꿔요") : Session::canExport (Session::ExportOptions::Format::m4a)
+        addRow (ui::u8 ("형식"), format_, 340, Session::canExport (Session::ExportOptions::Format::m4a)
                                                    ? ui::u8 ("M4A 메신저 · 휴대폰용 작은 파일 · WAV·AIFF 무손실 · FLAC 무손실 압축 · OGG")
                                                    : ui::u8 ("WAV·AIFF 무손실 · FLAC 무손실 압축 · OGG 작은 파일"));
         bits_.setSelected (1);
@@ -284,7 +284,7 @@ public:
         // 지난번에 내보낸 대로 시작한다 (같은 형식을 매번 다시 고르지 않게). 범위는 곡마다 다르니 늘 '곡 전체'
         if (const auto last = settings::lastExport(); last.size() == 4)
         {
-            if (const auto f = formatNames().indexOf (last[0]); f >= 0 && ! withVideo_) // 영상을 붙인 곡은 영상부터 권한다
+            if (const auto f = formatNames().indexOf (last[0]); f >= 0)
                 format_.setSelected (f);
             bits_.setSelected (juce::jlimit (0, 2, last[1].getIntValue()));
             rate_.setSelected (juce::jlimit (0, 3, last[2].getIntValue()));
@@ -323,46 +323,36 @@ public:
 private:
     void updateEnabled()
     {
-        // 영상에 입힐 때는 영상이 놓인 만큼 통째로
-        const auto film = formatAt (format_.selected()) == Session::ExportOptions::Format::mp4;
-        what_.setEnabled (! film);
-        tail_.setEnabled (! film);
-        rate_.setEnabled (! film);
-        if (film && what_.selected() != 0)
-            what_.setSelected (0);
         // OGG · M4A 는 비트 깊이가 없고, FLAC은 24비트까지
         using F = Session::ExportOptions::Format;
         const auto f = formatAt (format_.selected());
-        bits_.setEnabled (f != F::ogg && f != F::m4a && f != F::mp4);
+        bits_.setEnabled (f != F::ogg && f != F::m4a);
         if (f == F::flac && bits_.selected() == 2)
             bits_.setSelected (1);
     }
 
     /** 고를 수 있는 형식. M4A 는 휴대폰의 코덱이 있을 때만 (메신저 · 휴대폰에서 바로 들리는 작은 파일) */
-    juce::StringArray formatNames() const
+    static juce::StringArray formatNames()
     {
         juce::StringArray names { "WAV", "FLAC", "OGG", "AIFF" };
         if (Session::canExport (Session::ExportOptions::Format::m4a))
             names.insert (1, "M4A");
-        if (withVideo_)
-            names.insert (0, ui::u8 ("영상 MP4"));
         return names;
     }
-    Session::ExportOptions::Format formatAt (int i) const
+    static Session::ExportOptions::Format formatAt (int i)
     {
         using F = Session::ExportOptions::Format;
         const auto name = formatNames()[i];
-        return name.endsWith ("MP4") ? F::mp4 : name == "M4A" ? F::m4a : name == "FLAC" ? F::flac : name == "OGG" ? F::ogg : name == "AIFF" ? F::aiff : F::wav;
+        return name == "M4A" ? F::m4a : name == "FLAC" ? F::flac : name == "OGG" ? F::ogg : name == "AIFF" ? F::aiff : F::wav;
     }
 
-    std::vector<notices::Item> used_;
-    const bool withVideo_; // 영상을 붙인 곡: 그 영상에 입혀 내보낼 수 있다
     ui::Segmented what_ { juce::StringArray { juce::String::fromUTF8 ("곡 전체"), juce::String::fromUTF8 ("루프 구간"), juce::String::fromUTF8 ("트랙별") } };
-    ui::Segmented format_;
+    ui::Segmented format_ { formatNames() };
     ui::Segmented bits_ { juce::StringArray { "16", "24", "32" } };
     ui::Segmented rate_ { juce::StringArray { juce::String::fromUTF8 ("장치"), "44.1k", "48k", "96k" } };
     ui::Toggle normalise_;
     ui::Stepper tail_ { 0, 10, [] (int v) { return juce::String (v) + juce::String::fromUTF8 ("초"); } };
+    std::vector<notices::Item> used_;
     juce::TextButton noticeButton_;
 };
 
@@ -587,7 +577,7 @@ private:
             if (sheet != nullptr)
                 sheet->push (ui::u8 ("악기 라이선스 고지"), std::make_unique<notices::NoticePage> (items));
         };
-        sheet->push (ui::u8 ("내보내기"), std::move (page), ui::u8 ("내보내기"), [this, p]
+        sheet->push (ui::u8 ("오디오 내보내기"), std::move (page), ui::u8 ("내보내기"), [this, p]
         {
             const auto o = p->chosen();
             const auto stems = p->stems();
