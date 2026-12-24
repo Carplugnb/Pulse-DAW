@@ -1279,6 +1279,7 @@ void DeviceScenario::build()
     });
 
     then (300, [this] { main_.showSide (MainComponent::Side::none); });
+    buildTempo();
 }
 
 } // namespace pd

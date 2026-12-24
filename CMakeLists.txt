@@ -117,6 +117,7 @@ target_sources(PocketDAW PRIVATE
     src/tests/DeviceScenario.cpp
     src/tests/DeviceScenarioMore.cpp
     src/tests/DeviceScenarioSong.cpp
+    src/tests/DeviceScenarioTempo.cpp
     src/tests/DeviceScenarioBench.cpp
     src/plugins/BuiltIns.cpp
     third_party/fat1/retuner.cc

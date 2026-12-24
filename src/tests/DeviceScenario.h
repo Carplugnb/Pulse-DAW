@@ -1,4 +1,5 @@
 #pragma once
+#include "LinkPeer.h"
 #include "../ui/MainComponent.h"
 #include <atomic>
 #include <deque>
@@ -56,6 +57,9 @@ private:
     double benchCpu0_ = 0.0;
     juce::Array<int> benchBuffers_;
     void handleSteps(); // 1 가운데 길이 손잡이 부분 (DeviceScenarioMore.cpp)
+    void buildTempo();  // 1 의 끝: 빠르기 창 · Link (DeviceScenarioTempo.cpp)
+    std::vector<double> tapTimes_;
+    std::unique_ptr<test::LinkPeer> linkPeer_;
     /** 기다리는 동안 화면 스레드가 얼마나 멈췄는지 · 메모리 · 자식 프로세스를 재서 남긴다 */
     void watchHealth (const juce::String& phase);
     int number_ = 1;
