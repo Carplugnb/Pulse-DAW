@@ -44,7 +44,13 @@ inline juce::Array<SmartParam> smartParameters (te::Plugin& p, int maxCount = 8)
     using Map = std::vector<std::pair<const char*, const char*>>;
     Map map;
     const auto id = builtInIdOf (p);
-    if (id == "vial")
+    if (id == "pulse-wave")
+        map = { { "매크로 1", "매크로 1" }, { "매크로 2", "매크로 2" }, { "매크로 3", "매크로 3" }, { "매크로 4", "매크로 4" },
+                { "필터 1 밝기", "밝기" }, { "필터 1 울림", "울림" }, { "음량 어택", "어택" }, { "음량 릴리즈", "릴리즈" } };
+    else if (id == "pulse-voice")
+        map = { { "굵게 ↔ 어리게", "굵기" }, { "숨", "숨" }, { "부드럽게 ↔ 힘주어", "힘" }, { "꺾기", "꺾기" },
+                { "음 잇기", "음 잇기" }, { "떨림", "떨림" }, { "겹쳐 부르기", "겹치기" }, { "음량", "음량" } };
+    else if (id == "vial")
         map = { { "Macro 1", "매크로 1" }, { "Macro 2", "매크로 2" }, { "Macro 3", "매크로 3" }, { "Macro 4", "매크로 4" },
                 { "Filter 1 Cutoff", "밝기" }, { "Filter 1 Resonance", "울림" }, { "Envelope 1 Attack", "어택" }, { "Envelope 1 Release", "릴리즈" } };
     else if (id == "dexed")
@@ -56,8 +62,11 @@ inline juce::Array<SmartParam> smartParameters (te::Plugin& p, int maxCount = 8)
 
     for (auto& [name, label] : map)
         for (auto* param : p.getAutomatableParameters())
-            if (param->getParameterName() == name && result.size() < maxCount)
-                result.add ({ param, u8 (label) });
+            if (param->getParameterName() == u8 (name) && result.size() < maxCount)
+            {
+                const auto own = parameterName (*param); // 프리셋이 이름을 붙인 매크로
+                result.add ({ param, own != param->getParameterName() ? own : u8 (label) });
+            }
 
     if (result.isEmpty())
     {

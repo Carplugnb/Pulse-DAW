@@ -188,7 +188,7 @@ struct Wave
 /** 두 배로 올렸다 내리는 반대역 필터 (전대역통과 두 갈래, 6차): 찌그러뜨릴 때 접힌 소리가 덜 난다 */
 struct Halfband
 {
-    float up[2][2][3] {}, down[2][2][3] {}, hold[2] {};
+    float up[2][2][3] {}, down[2][2][3] {};
     static constexpr float a[2][3] = { { 0.07986642623635751f, 0.5453536510711322f, 0.0f }, { 0.28382934487410993f, 0.8344118914807379f, 0.0f } };
 
     static float pass (float x, float (&z)[3], const float (&c)[3]) noexcept
@@ -208,13 +208,9 @@ struct Halfband
     }
     float downsample (int ch, float x0, float x1) noexcept
     {
-        const auto p = pass (x0, down[ch][1], a[1]);
-        const auto q = pass (x1, down[ch][0], a[0]);
-        const auto y = 0.5f * (hold[ch] + q);
-        hold[ch] = p;
-        return y;
+        return 0.5f * (pass (x0, down[ch][1], a[1]) + pass (x1, down[ch][0], a[0]));
     }
-    void clear() noexcept { std::memset (up, 0, sizeof (up)); std::memset (down, 0, sizeof (down)); hold[0] = hold[1] = 0.0f; }
+    void clear() noexcept { std::memset (up, 0, sizeof (up)); std::memset (down, 0, sizeof (down)); }
 };
 
 } // namespace pd::sounds::dsp

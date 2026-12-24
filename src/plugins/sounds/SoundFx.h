@@ -20,13 +20,13 @@ struct Fx
     // 흔들림
     float chorus = 0.0f, chorusRate = 0.6f, chorusDepth = 0.5f;
     float ensemble = 0.0f;       // 현악 합주기의 세 겹 코러스
-    float phaser = 0.0f, phaserRate = 0.35f;
+    float phaser = 0.0f, phaserRate = 0.35f, phaserDepth = 1.0f, phaserFeedback = 0.35f;
     float tremolo = 0.0f, tremoloRate = 5.0f; bool pan = false; // pan: 좌우로 오간다
     float rotary = 0.0f; bool fast = false;
     // 크기
     float squeeze = 0.0f;        // 0 … 1
     // 딜레이
-    float echo = 0.0f, echoBeats = 0.75f, echoFeedback = 0.35f, echoTone = 3500.0f;
+    float echo = 0.0f, echoBeats = 0.75f, echoFeedback = 0.35f, echoTone = 3500.0f, echoWide = 1.0f; // echoWide: 좌우로 번갈아 튀는 정도
     // 울림
     int room = 1;                // 0 방 · 1 홀 · 2 플레이트
     float reverb = 0.0f, reverbTime = 1.8f, preDelay = 0.0f, reverbTone = 0.5f;
@@ -214,13 +214,13 @@ public:
             wave_.advance (m);
             for (int c = 0; c < 2; ++c)
             {
-                const auto freq = 350.0f * std::exp2 (1.6f + 1.6f * wave_.sine (c * 0.12f));
+                const auto freq = 350.0f * std::exp2 (1.6f + 1.6f * f.phaserDepth * wave_.sine (c * 0.12f));
                 const auto t = std::tan (pi * std::min (freq, rate_ * 0.45f) / rate_);
                 const auto k = (t - 1.0f) / (t + 1.0f);
                 auto* x = (c == 0 ? l : r) + at;
                 for (int i = 0; i < m; ++i)
                 {
-                    auto y = x[i] + back_[c] * 0.35f;
+                    auto y = x[i] + back_[c] * f.phaserFeedback;
                     for (auto& z : z_[c])
                     {
                         const auto out = k * y + z;
@@ -370,8 +370,9 @@ public:
             const auto x = 0.5f * (l[i] + r[i]);
             line_[0].push (low_[0].high (top_[0].low (x + b * f.echoFeedback)));
             line_[1].push (low_[1].high (top_[1].low (a * (f.echoFeedback > 0.0f ? 0.94f : 0.0f))));
-            l[i] += a * f.echo;
-            r[i] += b * f.echo;
+            const auto across = 0.5f * (1.0f - f.echoWide);
+            l[i] += (a + (b - a) * across) * f.echo;
+            r[i] += (b + (a - b) * across) * f.echo;
         }
     }
 
