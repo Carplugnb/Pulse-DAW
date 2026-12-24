@@ -4799,6 +4799,24 @@ inline int runSelfTest()
                    #endif
                 }
 
+                    // 지울 때 화면은 그 프로세스가 끝나기를 기다리지 않는다 (0.7초 뒤에야 말을 듣는 프로세스로 본다)
+                    {
+                        juce::String error;
+                        auto alone = session.engine().getPluginManager().pluginFormatManager.createPluginInstance (scanned.found[0], 44100.0, 512, error);
+                        auto* bridged = dynamic_cast<bridge::BridgedInstance*> (alone.get());
+                        bridge::waitForLeavingHosts (3000);
+                        if (bridged != nullptr)
+                            bridged->holdHostForTesting (700);
+                        juce::Thread::sleep (50);
+                        const auto from = juce::Time::getMillisecondCounterHiRes();
+                        alone.reset();
+                        const auto took = juce::Time::getMillisecondCounterHiRes() - from;
+                        const auto leaving = ! bridge::waitForLeavingHosts (0), gone = bridge::waitForLeavingHosts (3000);
+                        check (bridged != nullptr && took < 300.0 && leaving && gone,
+                               "removing a bridged plug-in does not hold up the screen until its process ends (" + juce::String (took, 0) + " ms, ended after "
+                                   + juce::String (juce::Time::getMillisecondCounterHiRes() - from, 0) + " ms) " + error);
+                    }
+
                     check (inst->showRemoteEditor(), "plug-in window opens in the bridge process");
                     check (inst->numLateBlocks() == 0, "offline render never waited too long ("
                                                        + juce::String (inst->numLateBlocks()) + " late blocks)");

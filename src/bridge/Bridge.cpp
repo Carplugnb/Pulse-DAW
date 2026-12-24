@@ -1917,6 +1917,51 @@ struct PendingReply
     std::function<void (const juce::ValueTree&, bool late)> onReply;
 };
 
+/** 플러그인을 지우면 그 프로세스가 스스로 끝나기를 기다리고, 끝나지 않으면 끊는다. 화면 스레드에서 지운 것은 뒤에서 기다린다:
+    기다리는 동안 (느린 기기에서는 1초 가까이) 화면이 멈췄다. 런타임은 그때까지 쓰는 중이다. */
+namespace leaving
+{
+    static std::atomic<int> count { 0 };
+
+    static void wait (BridgeChild& child)
+    {
+        if (child.waitForProcessToFinish (1500))
+            return;
+        child.kill();
+        child.waitForProcessToFinish (500);
+    }
+
+    static void seeOff (std::shared_ptr<BridgeChild> child, std::shared_ptr<RuntimeUse> use)
+    {
+        if (! child->isRunning())
+            return;
+        ++count;
+        const auto behind = juce::MessageManager::existsAndIsCurrentThread() && juce::Thread::launch ([child, use]() mutable
+        {
+            wait (*child);
+            child.reset();
+            use.reset();
+            --count;
+        });
+        if (behind)
+            return;
+        wait (*child);
+        --count;
+    }
+}
+
+bool waitForLeavingHosts (int timeoutMs)
+{
+    const auto until = juce::Time::getMillisecondCounter() + (juce::uint32) juce::jmax (0, timeoutMs);
+    while (leaving::count.load() > 0)
+    {
+        if (juce::Time::getMillisecondCounter() >= until)
+            return false;
+        juce::Thread::sleep (10);
+    }
+    return true;
+}
+
 /** 호스트 프로세스 하나: 실행, 제어 연결, 공유 메모리. */
 class Process
 {
@@ -1934,16 +1979,15 @@ public:
         }
 
         unregisterFromPool();
-        // 같은 Wine 프로세스를 다른 플러그인이 아직 쓰면 프로세스는 그대로 둔다 (그 연결만 끝났다)
-        if (child_.use_count() == 1 && ! child_->waitForProcessToFinish (1500))
-            child_->kill();
-
         server_.stop();
         audio_.reset();
         link_.reset();
         shm_.reset();
         lent_.reset();
         shmFile_.deleteFile();
+        // 같은 Wine 프로세스를 다른 플러그인이 아직 쓰면 프로세스는 그대로 둔다 (그 연결만 끝났다)
+        if (child_.use_count() == 1)
+            leaving::seeOff (std::move (child_), std::move (use_));
     }
 
     static std::unique_ptr<Process> launch (const Runtime& r, juce::String& error, int timeoutMs)

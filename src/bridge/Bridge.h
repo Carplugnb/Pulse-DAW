@@ -102,6 +102,9 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
 /** 들고 있는 동안 그 런타임을 갈아 끼우지 않게 한다. */
 std::shared_ptr<void> holdRuntime (const Runtime&);
 
+/** 지운 플러그인의 프로세스가 모두 끝날 때까지 기다린다 (앱을 끌 때 · 시험). 그 안에 안 끝나면 false. */
+bool waitForLeavingHosts (int timeoutMs);
+
 /** 이 기기에서 쓸 수 있는(또는 왜 못 쓰는지 알려 줄) 런타임들. */
 std::vector<Runtime> findRuntimes();
 std::optional<Runtime> findRuntime (const juce::String& id);

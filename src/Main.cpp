@@ -310,6 +310,7 @@ public:
         scenario_.reset();
         window_.reset();
         session_.reset(); // 바뀐 게 있으면 여기서 저장된다
+        bridge::waitForLeavingHosts (2500); // 지운 플러그인의 프로세스를 남겨 두고 끝나지 않는다
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }
 
