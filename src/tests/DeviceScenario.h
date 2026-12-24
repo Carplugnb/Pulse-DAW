@@ -73,6 +73,7 @@ private:
     double lastBusy_ = 0.0;
     int number_ = 1;
     double lastPoll_ = 0.0, worstGapMs_ = 0.0;
+    juce::String watchedPhase_;
     juce::uint32 lastHealthLog_ = 0;
     std::atomic<bool> bgDone_ { false };
     juce::String bgResult_;

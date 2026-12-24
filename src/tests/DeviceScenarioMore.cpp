@@ -150,9 +150,10 @@ void DeviceScenario::watchHealth (const juce::String& phase)
 {
     // 화면 스레드가 이 단계(100ms 마다 불림) 사이에 얼마나 멈췄는지
     const auto now = juce::Time::getMillisecondCounterHiRes();
-    if (lastPoll_ > 0.0)
+    if (watchedPhase_ == phase && lastPoll_ > 0.0) // 새 단계의 첫 번째는 앞 단계와의 사이라 세지 않는다
         worstGapMs_ = juce::jmax (worstGapMs_, now - lastPoll_ - 100.0);
     lastPoll_ = now;
+    watchedPhase_ = phase;
 
     if (juce::Time::getMillisecondCounter() - lastHealthLog_ < 5000)
         return;
@@ -784,7 +785,8 @@ void DeviceScenario::pluginSteps()
         const auto z = view->screen()->zoom();
         check (z >= 1.55f, "one tap enlarges it (x" + juce::String (z, 2) + ")");
         const auto image = screenImage (true);
-        check (colourCount (image) > 20, "the enlarged screen is drawn (" + juce::String (colourCount (image)) + " colours)");
+        // 키운 자리에는 빨강 · 하양 · 검정 넓은 면과 경계뿐이다. 빌려 온 화면은 반 크기로 읽어 경계가 더 적다: 빈 화면(한두 가지)만 가려내면 된다
+        check (colourCount (image) > 6, "the enlarged screen is drawn (" + juce::String (colourCount (image)) + " colours)");
         juce::PNGImageFormat png;
         if (auto out = out_.getChildFile ("x4z-zoomed-raw.png").createOutputStream())
             png.writeImageToStream (image, *out);
