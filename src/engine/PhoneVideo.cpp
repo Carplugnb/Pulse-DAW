@@ -171,11 +171,8 @@ public:
         if (AImageReader_new (w, h, AIMAGE_FORMAT_YUV_420_888, 4, &images) != AMEDIA_OK || images == nullptr)
             return fail (error, "영상을 풀 준비를 하지 못했어요");
         images_.reset (images);
-        ANativeWindow* window = nullptr;
-        if (AImageReader_getWindow (images, &window) != AMEDIA_OK || window == nullptr)
-            return fail (error, "영상을 풀 준비를 하지 못했어요");
         codec_.reset (AMediaCodec_createDecoderByType (info_.codec.toRawUTF8()));
-        if (codec_ == nullptr || AMediaCodec_configure (codec_.get(), format_.get(), window, nullptr, 0) != AMEDIA_OK || AMediaCodec_start (codec_.get()) != AMEDIA_OK)
+        if (codec_ == nullptr || ! begin())
             return fail (error, "이 기기가 풀 수 없는 영상 형식이에요");
         return true;
     }
@@ -190,7 +187,15 @@ public:
         if (! shown_.isValid() || want < shownAt_ || want > shownAt_ + 2000000)
         {
             AMediaExtractor_seekTo (extractor_.get(), want, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
-            AMediaCodec_flush (codec_.get());
+            // 켜자마자 비우면 코덱이 받아 둔 영상의 머리말까지 사라져 한 장도 풀지 못한다. 아무것도 주지 않았으면 비울 것이 없고,
+            // 아직 한 번도 대답이 없었으면 처음부터 다시 켠다
+            if (answered_)
+                AMediaCodec_flush (codec_.get());
+            else if (given_)
+            {
+                AMediaCodec_stop (codec_.get());
+                begin();
+            }
             fed_ = ended_ = false;
         }
         const auto until = juce::Time::getMillisecondCounter() + 1500;
@@ -205,11 +210,13 @@ public:
                     fed_ = n < 0;
                     AMediaCodec_queueInputBuffer (codec_.get(), (size_t) i, 0, (size_t) juce::jmax ((ssize_t) 0, n), (uint64_t) juce::jmax ((int64_t) 0, AMediaExtractor_getSampleTime (extractor_.get())),
                                                   fed_ ? AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM : 0);
+                    given_ = true;
                     if (! fed_)
                         AMediaExtractor_advance (extractor_.get());
                 }
             AMediaCodecBufferInfo info {};
             const auto o = AMediaCodec_dequeueOutputBuffer (codec_.get(), &info, 4000);
+            answered_ = answered_ || o >= 0 || o == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED;
             if (o < 0)
                 continue;
             ended_ = (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0;
@@ -229,6 +236,14 @@ public:
     }
 
 private:
+    bool begin()
+    {
+        ANativeWindow* window = nullptr;
+        given_ = answered_ = false;
+        return AImageReader_getWindow (images_.get(), &window) == AMEDIA_OK && window != nullptr
+            && AMediaCodec_configure (codec_.get(), format_.get(), window, nullptr, 0) == AMEDIA_OK && AMediaCodec_start (codec_.get()) == AMEDIA_OK;
+    }
+
     std::unique_ptr<AImage, ImageDeleter> take()
     {
         // 코덱이 그림을 넘기기까지 잠깐 걸린다
@@ -250,7 +265,8 @@ private:
     Codec codec_;
     juce::Image shown_;
     int64_t shownAt_ = -1;
-    bool fed_ = false, ended_ = false;
+    bool fed_ = false, ended_ = false;       // 다 주었다 · 다 받았다
+    bool given_ = false, answered_ = false;  // 켠 뒤로 준 것이 있다 · 대답이 있었다
 };
 } // namespace
 
