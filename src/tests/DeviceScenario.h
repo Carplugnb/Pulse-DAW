@@ -44,7 +44,7 @@ private:
         juce::String name;
     };
     void then (int delayMs, std::function<void()> fn) { steps_.push_back ({ delayMs, std::move (fn), {}, 0, {} }); }
-    void waitUntil (const juce::String& name, int timeoutMs, std::function<bool()> cond) { steps_.push_back ({ 100, {}, std::move (cond), timeoutMs, name }); }
+    void waitUntil (const juce::String& name, int timeoutMs, std::function<bool()> cond, int everyMs = 100) { steps_.push_back ({ everyMs, {}, std::move (cond), timeoutMs, name }); }
     void timerCallback() override;
     void build();
     void buildWine();  // 2: Wine + Box64 런타임 설치 · 접두 · 검사 · 플러그인 띄우기 · 소리 · 화면 멈춤

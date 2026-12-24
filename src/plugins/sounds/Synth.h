@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Dsp.h"
+#include "Fft.h"
 #include <memory>
 
 namespace pd::sounds
@@ -53,6 +54,7 @@ public:
 
     WaveTables()
     {
+        std::vector<std::complex<float>> bins;
         for (int s = 0; s < shapes; ++s)
         {
             float peak = 0.0f;
@@ -61,26 +63,17 @@ public:
                 auto& t = data[(size_t) s][(size_t) o];
                 t.assign (size + 1, 0.0f);
                 const auto most = std::max (1, 1100 >> o);
+                bins.assign (size, {});
                 for (int h = 1; h <= std::min (most, size / 2 - 1); ++h)
                 {
-                    const auto a = amplitude (s, h);
-                    if (a == 0.0f)
-                        continue;
                     // 끝 배음을 부드럽게 줄여 울퉁불퉁하지 않게
                     const auto soft = std::cos (dsp::pi * 0.5f * (float) h / (float) (most + 1));
-                    const auto w = dsp::twoPi * (float) h / (float) size;
-                    const auto g = a * (0.35f + 0.65f * soft);
-                    // 회전으로 셈한다 (sin 을 매번 부르지 않는다)
-                    double c = 1.0, q = 0.0;
-                    const double dc = std::cos ((double) w), dq = std::sin ((double) w);
-                    for (int i = 0; i < size; ++i)
-                    {
-                        t[(size_t) i] += g * (float) q;
-                        const auto nc = c * dc - q * dq;
-                        q = q * dc + c * dq;
-                        c = nc;
-                    }
+                    bins[(size_t) h] = { 0.0f, -amplitude (s, h) * (0.35f + 0.65f * soft) }; // 사인
                 }
+                // 한 번에 되돌린다 (배음을 하나씩 더하면 갤럭시 S24 에서 0.14초: 신스를 처음 넣을 때 화면이 굳었다)
+                wave::fft (bins, true);
+                for (int i = 0; i < size; ++i)
+                    t[(size_t) i] = bins[(size_t) i].real();
                 t[size] = t[0];
                 for (auto x : t)
                     peak = std::max (peak, o == 0 ? std::abs (x) : 0.0f);

@@ -285,7 +285,7 @@ DeviceScenario::~DeviceScenario()
 void DeviceScenario::timerCallback()
 {
     stopTimer();
-    // 단계마다: delayMs 만큼 기다린 뒤 run. until 이 있으면 참이 될 때까지 100ms 마다 본다.
+    // 단계마다: delayMs 만큼 기다린 뒤 run. until 이 있으면 참이 될 때까지 delayMs 마다 본다.
     // 단계 안에서 넣은 터치(누르기 → 떼기 등)는 큐 앞에 들어가 다음 단계보다 먼저 돈다.
     while (! steps_.empty())
     {
@@ -299,7 +299,7 @@ void DeviceScenario::timerCallback()
             try { done = step.until(); } catch (...) { done = true; }
             if (! done && waited < step.timeoutMs)
             {
-                startTimer (100);
+                startTimer (step.delayMs);
                 return;
             }
             if (! done)

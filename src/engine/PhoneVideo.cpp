@@ -1,9 +1,10 @@
 #include "PhoneVideo.h"
 #include "PhoneMedia.h"
+#include "VideoPicture.h"
 
 #if JUCE_ANDROID
+ #include <dlfcn.h>
  #include <fcntl.h>
- #include <media/NdkImageReader.h>
  #include <media/NdkMediaCodec.h>
  #include <media/NdkMediaExtractor.h>
  #include <media/NdkMediaFormat.h>
@@ -49,8 +50,6 @@ using Extractor = std::unique_ptr<AMediaExtractor, Deleter<AMediaExtractor, AMed
 using Codec = std::unique_ptr<AMediaCodec, Deleter<AMediaCodec, AMediaCodec_delete>>;
 using Format = std::unique_ptr<AMediaFormat, Deleter<AMediaFormat, AMediaFormat_delete>>;
 using Muxer = std::unique_ptr<AMediaMuxer, Deleter<AMediaMuxer, AMediaMuxer_delete>>;
-struct ReaderDeleter { void operator() (AImageReader* r) const { AImageReader_delete (r); } };
-struct ImageDeleter { void operator() (AImage* i) const { AImage_delete (i); } };
 
 struct Descriptor
 {
@@ -92,50 +91,48 @@ Format selectTrack (AMediaExtractor* x, const char* kind, juce::String& mime)
     return {};
 }
 
-/** YUV 420 그림 → 줄인 그림 (가까운 점 하나씩, 돌려 놓으면서) */
-juce::Image picture (AImage* from, int turned, int maxSide, bool wideColours)
+/** Android 9 부터 있는 것 (앱은 8 부터 돈다) */
+struct Newer
 {
-    int32_t w = 0, h = 0;
-    AImage_getWidth (from, &w);
-    AImage_getHeight (from, &h);
-    AImageCropRect crop { 0, 0, w, h };
-    if (AImage_getCropRect (from, &crop) == AMEDIA_OK && crop.right > crop.left && crop.bottom > crop.top)
+    using BufferFormat = AMediaFormat* (*) (AMediaCodec*, size_t);
+    using GetRect = bool (*) (AMediaFormat*, const char*, int32_t*, int32_t*, int32_t*, int32_t*);
+    BufferFormat bufferFormat = nullptr;
+    GetRect getRect = nullptr;
+
+    static const Newer& get()
     {
-        w = crop.right - crop.left;
-        h = crop.bottom - crop.top;
-    }
-    uint8_t* plane[3] {};
-    int length[3] {}, row[3] {}, step[3] {};
-    for (int i = 0; i < 3; ++i)
-        if (AImage_getPlaneData (from, i, &plane[i], &length[i]) != AMEDIA_OK || AImage_getPlaneRowStride (from, i, &row[i]) != AMEDIA_OK
-            || AImage_getPlanePixelStride (from, i, &step[i]) != AMEDIA_OK)
-            return {};
-    const auto sideways = turned == 90 || turned == 270;
-    const auto scale = juce::jmin (1.0f, (float) maxSide / (float) juce::jmax (w, h));
-    const auto outW = juce::jmax (1, juce::roundToInt ((float) (sideways ? h : w) * scale)), outH = juce::jmax (1, juce::roundToInt ((float) (sideways ? w : h) * scale));
-    juce::Image out (juce::Image::RGB, outW, outH, false);
-    juce::Image::BitmapData bits (out, juce::Image::BitmapData::writeOnly);
-    // BT.601 · BT.709, 좁은 범위(16..235)
-    const int rv = wideColours ? 459 : 409, gu = wideColours ? 55 : 100, gv = wideColours ? 136 : 208, bu = wideColours ? 541 : 516;
-    for (int y = 0; y < outH; ++y)
-    {
-        auto* line = bits.getLinePointer (y);
-        for (int x = 0; x < outW; ++x)
+        static const Newer n = []
         {
-            const auto u = (float) (x + 0.5f) / (float) outW, v = (float) (y + 0.5f) / (float) outH;
-            const auto sx = turned == 90 ? v : turned == 180 ? 1.0f - u : turned == 270 ? 1.0f - v : u;
-            const auto sy = turned == 90 ? 1.0f - u : turned == 180 ? 1.0f - v : turned == 270 ? u : v;
-            const auto px = crop.left + juce::jlimit (0, w - 1, (int) (sx * (float) w)), py = crop.top + juce::jlimit (0, h - 1, (int) (sy * (float) h));
-            const auto c = 298 * (plane[0][py * row[0] + px * step[0]] - 16);
-            const auto d = plane[1][(py / 2) * row[1] + (px / 2) * step[1]] - 128, e = plane[2][(py / 2) * row[2] + (px / 2) * step[2]] - 128;
-            reinterpret_cast<juce::PixelRGB*> (line + x * bits.pixelStride)->setARGB (255, (juce::uint8) juce::jlimit (0, 255, (c + rv * e + 128) >> 8),
-                                                                                      (juce::uint8) juce::jlimit (0, 255, (c - gu * d - gv * e + 128) >> 8),
-                                                                                      (juce::uint8) juce::jlimit (0, 255, (c + bu * d + 128) >> 8));
-        }
+            Newer x;
+            if (auto* lib = dlopen ("libmediandk.so", RTLD_NOW))
+            {
+                x.bufferFormat = (BufferFormat) dlsym (lib, "AMediaCodec_getBufferFormat");
+                x.getRect = (GetRect) dlsym (lib, "AMediaFormat_getRect");
+            }
+            return x;
+        }();
+        return n;
     }
-    return out;
+};
+
+/** 코덱이 풀어 준 그림 하나의 자리 */
+videopicture::Layout layoutOf (AMediaFormat* f, size_t size)
+{
+    juce::Rectangle<int> crop;
+    int32_t left = 0, top = 0, right = -1, bottom = -1;
+    if (auto* rect = Newer::get().getRect; rect != nullptr && rect (f, "crop", &left, &top, &right, &bottom) && right >= left && bottom >= top)
+        crop = juce::Rectangle<int>::leftTopRightBottom (left, top, right + 1, bottom + 1); // 끝 점까지 들어 있다
+    void* table = nullptr;
+    size_t length = 0;
+    if (AMediaFormat_getBuffer (f, "image-data", &table, &length))
+        if (const auto l = videopicture::fromImageData (table, length, crop); l.fits (size))
+            return l;
+    return videopicture::fromFormat (intOf (f, AMEDIAFORMAT_KEY_COLOR_FORMAT, 21), intOf (f, AMEDIAFORMAT_KEY_WIDTH, 0), intOf (f, AMEDIAFORMAT_KEY_HEIGHT, 0),
+                                     intOf (f, "stride", 0), intOf (f, "slice-height", 0), crop, size);
 }
 
+/** 그림을 화면이 아니라 메모리에 풀게 한다 (모양은 코덱이 고르고 알려 준다). 그림을 받는 창(AImageReader)으로 받으면 기기의
+    영상 전용 압축 모양이 그대로 와서, S24 에서는 읽다가 앱이 꺼지고 탭 S10+ 에서는 까맣게 나왔다. */
 class DeviceReader final : public Reader
 {
 public:
@@ -144,7 +141,6 @@ public:
     {
         if (codec_ != nullptr)
             AMediaCodec_stop (codec_.get());
-        codec_.reset(); // 그림을 받는 쪽보다 먼저
     }
 
     bool start (juce::int64 size, juce::String& error)
@@ -167,12 +163,8 @@ public:
         if (w <= 0 || h <= 0)
             return fail (error, "이 파일에는 그림이 없어요");
 
-        AImageReader* images = nullptr;
-        if (AImageReader_new (w, h, AIMAGE_FORMAT_YUV_420_888, 4, &images) != AMEDIA_OK || images == nullptr)
-            return fail (error, "영상을 풀 준비를 하지 못했어요");
-        images_.reset (images);
         codec_.reset (AMediaCodec_createDecoderByType (info_.codec.toRawUTF8()));
-        if (codec_ == nullptr || ! begin())
+        if ((codec_ == nullptr || ! begin()) && ! plain())
             return fail (error, "이 기기가 풀 수 없는 영상 형식이에요");
         return true;
     }
@@ -181,7 +173,7 @@ public:
     {
         const auto want = (int64_t) (juce::jmax (0.0, seconds) * 1.0e6);
         const auto frame = (int64_t) (1.0e6 / info_.fps);
-        if (shown_.isValid() && want >= shownAt_ && want < shownAt_ + frame)
+        if ((shown_.isValid() && want >= shownAt_ && want < shownAt_ + frame) || codec_ == nullptr)
             return shown_;
         // 뒤로 가거나 2초 넘게 앞이면 온전한 그림부터 다시
         if (! shown_.isValid() || want < shownAt_ || want > shownAt_ + 2000000)
@@ -194,7 +186,8 @@ public:
             else if (given_)
             {
                 AMediaCodec_stop (codec_.get());
-                begin();
+                if (! begin() && (plain_ || ! plain()))
+                    return shown_;
             }
             fed_ = ended_ = false;
         }
@@ -222,51 +215,98 @@ public:
             ended_ = (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0;
             // 볼 시각을 덮는 그림만 꺼낸다. 앞의 것은 버린다 (꺼내는 일이 푸는 일보다 비싸다)
             const auto useful = info.size > 0 && (info.presentationTimeUs + frame > want || ended_);
-            AMediaCodec_releaseOutputBuffer (codec_.get(), (size_t) o, useful);
+            const auto image = useful ? take ((size_t) o, info) : juce::Image();
+            AMediaCodec_releaseOutputBuffer (codec_.get(), (size_t) o, false);
             if (! useful)
                 continue;
-            if (auto image = take(); image != nullptr)
+            if (image.isValid())
             {
-                shown_ = picture (image.get(), info_.turned, maxSide_, info_.width * info_.height >= 1280 * 720);
+                shown_ = image;
                 shownAt_ = info.presentationTimeUs;
             }
             break;
         }
+        // 한 장도 주지 않거나 읽을 수 없는 모양으로 준다: 안드로이드에 늘 들어 있는 코덱으로 바꿔 처음부터
+        if (! shown_.isValid() && ! plain_ && plain())
+            return frameAt (seconds);
         return shown_;
     }
 
 private:
     bool begin()
     {
-        ANativeWindow* window = nullptr;
         given_ = answered_ = false;
-        return AImageReader_getWindow (images_.get(), &window) == AMEDIA_OK && window != nullptr
-            && AMediaCodec_configure (codec_.get(), format_.get(), window, nullptr, 0) == AMEDIA_OK && AMediaCodec_start (codec_.get()) == AMEDIA_OK;
+        // 10비트 영상만 내주는 코덱은 그 모양(P010)으로 다시 묻는다
+        for (const auto colours : { 0x7F420888, 54 })
+        {
+            AMediaFormat_setInt32 (format_.get(), AMEDIAFORMAT_KEY_COLOR_FORMAT, colours);
+            if (AMediaCodec_configure (codec_.get(), format_.get(), nullptr, nullptr, 0) == AMEDIA_OK && AMediaCodec_start (codec_.get()) == AMEDIA_OK)
+                return true;
+            AMediaCodec_stop (codec_.get());
+            codec_.reset (plain_ ? AMediaCodec_createCodecByName (plainName().toRawUTF8()) : AMediaCodec_createDecoderByType (info_.codec.toRawUTF8()));
+            if (codec_ == nullptr)
+                return false;
+        }
+        return false;
     }
 
-    std::unique_ptr<AImage, ImageDeleter> take()
+    juce::String plainName() const
     {
-        // 코덱이 그림을 넘기기까지 잠깐 걸린다
-        for (int i = 0; i < 100; ++i)
+        const auto kind = info_.codec.fromFirstOccurrenceOf ("/", false, false);
+        return kind == "avc" || kind == "hevc" ? "c2.android." + kind + ".decoder" : kind.contains ("vp9") ? "c2.android.vp9.decoder"
+             : kind.contains ("vp8") ? "c2.android.vp8.decoder" : kind == "av01" ? "c2.android.av1.decoder" : kind == "3gpp" ? "c2.android.h263.decoder"
+             : kind.contains ("mp4v") ? "c2.android.mpeg4.decoder" : juce::String();
+    }
+
+    /** 기기 회사의 코덱 대신 안드로이드에 늘 들어 있는 코덱으로 (느리지만 모양이 분명하다) */
+    bool plain()
+    {
+        plain_ = true;
+        const auto name = plainName();
+        if (codec_ != nullptr)
+            AMediaCodec_stop (codec_.get());
+        codec_.reset (name.isNotEmpty() ? AMediaCodec_createCodecByName (name.toRawUTF8()) : nullptr);
+        shown_ = {};
+        fed_ = ended_ = false;
+        return codec_ != nullptr && begin();
+    }
+
+    juce::Image take (size_t index, const AMediaCodecBufferInfo& info)
+    {
+        size_t size = 0;
+        const auto* data = AMediaCodec_getOutputBuffer (codec_.get(), index, &size);
+        if (data == nullptr || info.offset < 0 || (size_t) info.offset >= size)
+            return {};
+        auto* ask = Newer::get().bufferFormat;
+        Format format (ask != nullptr ? ask (codec_.get(), index) : nullptr);
+        if (format == nullptr)
+            format.reset (AMediaCodec_getOutputFormat (codec_.get()));
+        if (format == nullptr)
+            return {};
+        const auto layout = layoutOf (format.get(), size - (size_t) info.offset);
+        const auto image = videopicture::draw (data + info.offset, size - (size_t) info.offset, layout, info_.turned, maxSide_, info_.width * info_.height >= 1280 * 720);
+        if (! told_)
         {
-            AImage* image = nullptr;
-            if (AImageReader_acquireLatestImage (images_.get(), &image) == AMEDIA_OK && image != nullptr)
-                return std::unique_ptr<AImage, ImageDeleter> (image);
-            juce::Thread::sleep (2);
+            told_ = true;
+            const auto& p = layout.plane;
+            juce::Logger::writeToLog ("video " + info_.codec + (plain_ ? " (android)" : "") + ": colours " + juce::String (intOf (format.get(), AMEDIAFORMAT_KEY_COLOR_FORMAT, -1)) + ", "
+                                      + juce::String (layout.width) + "x" + juce::String (layout.height) + " rows " + juce::String (p[0].row) + "/" + juce::String (p[1].row) + ", steps "
+                                      + juce::String (p[0].step) + "/" + juce::String (p[1].step) + ", planes at " + juce::String ((juce::int64) p[1].offset) + "/" + juce::String ((juce::int64) p[2].offset)
+                                      + " of " + juce::String ((juce::int64) size) + (image.isValid() ? "" : ": not readable"));
         }
-        return {};
+        return image;
     }
 
     const Descriptor in_;
     const int maxSide_;
     Extractor extractor_;
     Format format_;
-    std::unique_ptr<AImageReader, ReaderDeleter> images_;
     Codec codec_;
     juce::Image shown_;
     int64_t shownAt_ = -1;
     bool fed_ = false, ended_ = false;       // 다 주었다 · 다 받았다
     bool given_ = false, answered_ = false;  // 켠 뒤로 준 것이 있다 · 대답이 있었다
+    bool plain_ = false, told_ = false;      // 안드로이드의 코덱으로 바꿨다 · 그림의 모양을 기록했다
 };
 } // namespace
 

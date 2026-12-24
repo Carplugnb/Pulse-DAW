@@ -413,6 +413,9 @@ jobs:
             # 다른 판을 함께 깔았으면 그 앱이 남긴 결과도 가져온다
             other=$(find addon -name '*.apk' 2>/dev/null | head -1)
             if [ -n "$other" ]; then
+              # 올릴 때 파일 이름만 남으므로 둘의 이름이 같으면 뒤의 것이 앞의 것을 덮는다 (DUPLICATE_PACKAGE_NAME)
+              mv "$other" "$(dirname "$other")/other-edition.apk"
+              other="$(dirname "$other")/other-edition.apk"
               extra+=(--additional-apks "$other")
               pull="$pull,/sdcard/Android/data/com.semantilabs.daw/files/scenario"
               timeout=45m
