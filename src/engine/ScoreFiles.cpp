@@ -539,10 +539,90 @@ std::optional<Song> readMusicXml (const juce::File& f)
     }
     return s;
 }
+
+//==============================================================================
+/** CeVIO 와 VoiSona 의 노래 하나 (Tempo · Beat · Score): 파일의 꼴은 달라도 속은 같다. 한 박 = 960, 도 = 0 … 시 = 11 */
+void readSong (const juce::ValueTree& from, Song& s, Track& track)
+{
+    constexpr double ticks = 960.0;
+    if (s.tempos.empty())
+        for (const auto& e : from.getChildWithName ("Tempo"))
+            s.tempos.push_back ({ (double) e["Clock"] / ticks, (double) e["Tempo"] });
+    if (s.meters.empty())
+        for (const auto& e : from.getChildWithName ("Beat"))
+            s.meters.push_back ({ (double) e["Clock"] / ticks, juce::jmax (1, (int) e["Beats"]), juce::jmax (1, (int) e["BeatType"]) });
+    for (const auto& n : from.getChildWithName ("Score"))
+        if (n.hasType ("Note"))
+            track.notes.push_back ({ (double) n["Clock"] / ticks, (double) n["Duration"] / ticks, ((int) n["PitchOctave"] + 1) * 12 + (int) n["PitchStep"], 100, lyricFrom (n["Lyric"].toString()) });
+}
+
+/** VoiSona: 이름 붙은 나무(juce::ValueTree)를 그대로 적은 파일. 트랙마다 노래 엔진의 상태가 또 하나의 나무로 들어 있다 */
+std::optional<Song> readTssln (const juce::File& f)
+{
+    const auto data = bytesOf (f);
+    if (! juce::String::fromUTF8 (static_cast<const char*> (data.getData()), (int) juce::jmin (data.getSize(), (size_t) 10)).startsWith ("TSSolution"))
+        return {};
+    const auto top = juce::ValueTree::readFromData (data.getData(), data.getSize());
+    Song s;
+    s.kind = "VoiSona";
+    for (const auto& t : top.getChildWithName ("Tracks"))
+    {
+        const auto* state = t["PluginData"].getBinaryData();
+        if ((int) t["Type"] != 0 || state == nullptr) // 0 = 노래
+            continue;
+        // 플러그인으로 쓴 것은 앞에 머리말이 붙는다: 나무의 이름이 나오는 데부터 읽는다
+        const std::string_view all (static_cast<const char*> (state->getData()), state->getSize());
+        const auto at = all.find ("StateInformation");
+        if (at == std::string_view::npos)
+            continue;
+        Track track;
+        track.name = t["Name"].toString();
+        readSong (juce::ValueTree::readFromData (all.data() + at, all.size() - at).getChildWithName ("Song"), s, track);
+        s.tracks.push_back (std::move (track));
+    }
+    return s;
+}
+
+/** CeVIO: XML. 트랙(Unit)의 이름은 묶음(Group)에 있고, 곡은 빈 마디 하나 뒤에서 시작한다 */
+std::optional<Song> readCcs (const juce::File& f)
+{
+    const auto xml = juce::parseXML (f);
+    const auto* sequence = xml != nullptr && xml->hasTagName ("Scenario") ? xml->getChildByName ("Sequence") : nullptr;
+    const auto* scene = sequence != nullptr ? sequence->getChildByName ("Scene") : nullptr;
+    const auto* units = scene != nullptr ? scene->getChildByName ("Units") : nullptr;
+    if (units == nullptr)
+        return {};
+    Song s;
+    s.kind = "CeVIO";
+    for (auto* unit : units->getChildWithTagNameIterator ("Unit"))
+    {
+        const auto* song = unit->getChildByName ("Song");
+        if (unit->getStringAttribute ("Category") != "SingerSong" || song == nullptr)
+            continue;
+        Track track;
+        if (const auto* groups = scene->getChildByName ("Groups"))
+            if (const auto* group = groups->getChildByAttribute ("Id", unit->getStringAttribute ("Group")))
+            {
+                track.name = group->getStringAttribute ("Name");
+                track.muted = group->getBoolAttribute ("IsMuted");
+            }
+        readSong (juce::ValueTree::fromXml (*song), s, track);
+        s.tracks.push_back (std::move (track));
+    }
+    // 첫 마디가 정말 비어 있을 때만 당긴다
+    const auto bar = s.meters.empty() ? 4.0 : s.meters.front().top * 4.0 / s.meters.front().bottom;
+    auto first = 1.0e9;
+    for (const auto& t : s.tracks)
+        for (const auto& n : t.notes)
+            first = juce::jmin (first, n.beat);
+    if (first >= bar - 1.0e-6 && first < 1.0e9)
+        pull (s, bar);
+    return s;
+}
 } // namespace
 
 //==============================================================================
-juce::StringArray extensions() { return { ".ust", ".ustx", ".vsqx", ".vpr", ".svp", ".musicxml", ".mxl" }; }
+juce::StringArray extensions() { return { ".ust", ".ustx", ".vsqx", ".vpr", ".svp", ".tssln", ".ccs", ".musicxml", ".mxl" }; }
 bool canRead (const juce::String& extension) { return extensions().contains (extension.toLowerCase()); }
 
 juce::String lyricFrom (const juce::String& written)
@@ -560,7 +640,7 @@ juce::String lyricFrom (const juce::String& written)
         t = t.substring (0, bracket);
     if (const auto under = t.indexOfChar ('_'); under > 0)
         t = t.substring (0, under);
-    return t.trimCharactersAtEnd (u8 ("↑↓'’\"?!,.・、。")).trim();
+    return t.trimCharactersAtStart (u8 ("※$＄")).trimCharactersAtEnd (u8 ("↑↓'’\"?!,.・、。※$＄")).trim(); // ※ · $ · ’: CeVIO 의 창법 표시
 }
 
 std::optional<Song> read (const juce::File& f, juce::String& error)
@@ -577,6 +657,10 @@ std::optional<Song> read (const juce::File& f, juce::String& error)
         song = readVpr (f);
     else if (ext == ".svp")
         song = readSvp (f);
+    else if (ext == ".tssln")
+        song = readTssln (f);
+    else if (ext == ".ccs")
+        song = readCcs (f);
     else if (ext == ".musicxml" || ext == ".mxl")
         song = readMusicXml (f);
     if (! song.has_value())

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PocketDAW VERSION 0.20.0 LANGUAGES C CXX)
+project(PocketDAW VERSION 0.21.0 LANGUAGES C CXX)
 
 # JUCE 는 판 번호를 모든 파일의 정의에 넣어, 번호만 바꿔도 전부 다시 짓게 된다. 개발하는 동안에는 앞 번호로 이어 지을 수 있다:
 # cmake -DPULSE_DEFINED_VERSION=0.19.0 (앱이 보여 주는 번호는 src/ui/Version.h 라서 달라지지 않는다)
@@ -124,6 +124,8 @@ target_sources(PocketDAW PRIVATE
     src/tests/LinkPeer.cpp
     src/engine/Export.cpp
     src/engine/PhoneMedia.cpp
+    src/engine/PhoneVideo.cpp
+    src/engine/VideoTrack.cpp
     src/engine/DrumKits.cpp
     src/plugins/drums/DrumKit.cpp
     src/engine/Sounds.cpp
@@ -136,6 +138,7 @@ target_sources(PocketDAW PRIVATE
     src/plugins/voice/PulseVoice.cpp
     src/engine/VoiceScore.cpp
     src/engine/ScoreFiles.cpp
+    src/engine/ScoreWrite.cpp
     src/engine/Stems.cpp
     src/engine/Expression.cpp
     src/engine/Flashback.cpp

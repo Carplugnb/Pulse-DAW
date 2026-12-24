@@ -20,6 +20,7 @@ namespace te = tracktion;
 namespace articulations { class Sync; }
 namespace voicescore { class Feeder; }
 namespace scorefile { struct Song; }
+class VideoTrack;
 class LinkSync;
 namespace dawproject { struct Bundle; struct AudioPart; }
 
@@ -200,7 +201,7 @@ public:
     /** 오디오 내보내기 설정. */
     struct ExportOptions
     {
-        enum class Format { wav, flac, ogg, aiff, m4a };
+        enum class Format { wav, flac, ogg, aiff, m4a, mp4 }; // mp4: 붙여 둔 영상에 이 곡을 입힌다
         Format format = Format::wav;
         int bitDepth = 24;             // 16·24·32 (FLAC은 24까지, OGG는 무시)
         double sampleRate = 0;         // 0이면 지금 장치 값
@@ -214,6 +215,8 @@ public:
     static juce::String extensionFor (ExportOptions::Format);
     /** 믹스 한 파일 (뮤트·솔로 그대로). */
     bool exportAudio (const juce::File&, const ExportOptions&);
+    /** 마지막으로 내보내지 못한 까닭 */
+    const juce::String& lastExportError() const { return lastExportError_; }
     /** 트랙마다 한 파일 (스템). 뮤트된 트랙은 건너뛰고, 솔로는 무시한다. 만든 파일 목록. */
     juce::Array<juce::File> exportStems (const juce::File& folder, const ExportOptions&);
     /** 뒤에서 내보낸다: 화면이 멈추지 않아 진행을 보여 주고 취소할 수 있다. 끝나면 done(만든 파일들, 틀린 까닭) — 취소했으면 빈 목록.
@@ -808,6 +811,8 @@ public:
     LinkSync& link() { return *link_; }
     /** 음에 적은 가사를 노래하는 악기에 넘기는 일 (VoiceScore.h) */
     voicescore::Feeder& voiceFeeder() { return *voiceFeeder_; }
+    /** 곡에 붙여 둔 영상 (VideoTrack.h) */
+    VideoTrack& video() { return *video_; }
     /** 상대가 바꾼 빠르기를 따라간다. newStep 이면 되돌릴 수 있는 한 단계로, 아니면 바로 앞의 같은 단계에 잇는다 */
     void followTempo (double bpm, bool newStep);
     double positionBeats() const;
@@ -1265,6 +1270,7 @@ private:
     juce::ListenerList<Listener> listeners_;
     std::unique_ptr<LinkSync> link_;
     std::unique_ptr<articulations::Sync> articulationSync_; // 노트 주법 → 숨은 폴리 애프터터치 (Articulations.h)
+    std::unique_ptr<VideoTrack> video_;
     std::unique_ptr<voicescore::Feeder> voiceFeeder_;       // 음에 적은 가사 → 노래하는 악기 (VoiceScore.h)
     int lastMidiDeviceCount_ = -1;
 

@@ -35,6 +35,10 @@ struct BuiltInPlugin
 
     // 이펙트일 때 브라우저 분류 (PluginCatalog.h의 분류와 같은 이름이면 그 아래에 함께 보인다)
     juce::String category = {};
+
+    bool ours() const { return manufacturer == "Semanti Labs"; }
+    /** 목록에 보이는 한 줄. 남이 만든 것에는 만든 이를 붙인다 (라이선스는 설정 → 정보에 하나하나 있다) */
+    juce::String line() const { return ours() ? description : description + juce::String::fromUTF8 (" · ") + manufacturer; }
 };
 
 const std::vector<BuiltInPlugin>& builtInPlugins();

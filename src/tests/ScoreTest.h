@@ -2,6 +2,7 @@
 
 #include "TestUtils.h"
 #include "../engine/ScoreFiles.h"
+#include "../engine/ScoreWrite.h"
 #include "../engine/VoiceScore.h"
 
 namespace pd
@@ -103,7 +104,33 @@ inline void selfTestScoreFiles (test::Checker& check)
     text ("song.musicxml", score);
     packed ("song.mxl", { { "META-INF/container.xml", "<?xml version=\"1.0\"?><container><rootfiles><rootfile full-path=\"music/score.xml\"/></rootfiles></container>" }, { "music/score.xml", score } });
 
-    const auto names = std::initializer_list<const char*> { "song.ust", "song.ustx", "song3.vsqx", "song4.vsqx", "song.vpr", "song.svp", "song.musicxml", "song.mxl" };
+    // VoiSona: 나무 안의 나무. 플러그인으로 쓴 것처럼 앞에 머리말도 붙여 본다
+    {
+        const auto note = [] (int at, int length, int octave, int step, const char* word)
+        {
+            return juce::ValueTree ("Note", { { "PitchStep", step }, { "PitchOctave", octave }, { "Lyric", juce::String::fromUTF8 (word) }, { "Phoneme", "" }, { "Clock", at }, { "Duration", length } });
+        };
+        const juce::ValueTree plugin ("StateInformation", { { "VersionOfAppFileSaved", "1.10.1.0" } }, { juce::ValueTree ("SongEditor"),
+            juce::ValueTree ("Song", {}, { juce::ValueTree ("Tempo", {}, { juce::ValueTree ("Sound", { { "Clock", 0 }, { "Tempo", 150.0 } }), juce::ValueTree ("Sound", { { "Clock", 1440 }, { "Tempo", 120.0 } }) }),
+                                           juce::ValueTree ("Beat", {}, { juce::ValueTree ("Time", { { "Clock", 0 }, { "Beats", 4 }, { "BeatType", 4 } }) }),
+                                           juce::ValueTree ("Score", {}, { juce::ValueTree ("Key", { { "Clock", 0 } }), note (0, 960, 4, 0, "さ"), note (1440, 480, 4, 2, "く’"), note (1920, 1920, 4, 4, "ー") }) }) });
+        juce::MemoryOutputStream inner;
+        inner.write ("VST3 plugin state, forty-eight bytes of something", 48);
+        plugin.writeToStream (inner);
+        const juce::ValueTree top ("TSSolution", {}, { juce::ValueTree ("Tracks", {}, { juce::ValueTree ("Track", { { "Type", 0 }, { "Name", "Sakura" }, { "PluginData", juce::var (inner.getData(), inner.getDataSize()) } }),
+                                                                                    juce::ValueTree ("Track", { { "Type", 1 }, { "Name", "Audio" } }) }) });
+        juce::MemoryOutputStream out;
+        top.writeToStream (out);
+        files["song.tssln"] = folder.getChildFile ("song.tssln");
+        files["song.tssln"].replaceWithData (out.getData(), out.getDataSize());
+    }
+    text ("song.ccs", u8 (R"(<?xml version="1.0" encoding="utf-8"?><Scenario Code="x"><Sequence Id=""><Scene Id=""><Units><Unit Category="TextVocal" Group="t"/>
+        <Unit Version="1.0" Category="SingerSong" Group="g1" Language="Japanese"><Song Version="1.02"><Tempo><Sound Clock="0" Tempo="150"/><Sound Clock="5280" Tempo="120"/></Tempo>
+        <Beat><Time Clock="0" Beats="4" BeatType="4"/></Beat><Score><Key Clock="0" Fifths="0" Mode="0"/><Note Clock="3840" PitchStep="0" PitchOctave="4" Duration="960" Lyric="※さ"/>
+        <Note Clock="5280" PitchStep="2" PitchOctave="4" Duration="480" Lyric="く"/><Note Clock="5760" PitchStep="4" PitchOctave="4" Duration="1920" Lyric="ー"/></Score></Song></Unit></Units>
+        <Groups><Group Id="g1" Category="SingerSong" Name="Sakura" IsMuted="false"/></Groups></Scene></Sequence></Scenario>)"));
+
+    const auto names = std::initializer_list<const char*> { "song.tssln", "song.ccs", "song.ust", "song.ustx", "song3.vsqx", "song4.vsqx", "song.vpr", "song.svp", "song.musicxml", "song.mxl" };
     for (const auto* name : names)
     {
         juce::String error;
@@ -118,6 +145,64 @@ inline void selfTestScoreFiles (test::Checker& check)
                 got << " | " << juce::String (t.beat, 2) << "=" << juce::String (t.bpm, 0);
         }
         check (got == u8 ("Sakura 0.00+1.00@60さ 1.50+0.50@62く 2.00+2.00@64ー | 0.00=150 | 1.50=120"), juce::String (name) + " is read: notes, words and tempo (" + (got.isNotEmpty() ? got : error) + ")");
+    }
+    // 쓰기: 우리가 읽는 쪽은 진짜 파일들로 맞춰 두었으니, 쓴 것을 다시 읽어 같은지 본다
+    {
+        juce::String error;
+        auto song = *scorefile::read (files["song.svp"], error);
+        song.tracks[0].notes.push_back ({ 5.5, 3.25, 67, 100, u8 ("ん") }); // 마디를 넘는 음
+        song.tracks[0].notes.push_back ({ 8.75, 0.25, 72, 100, u8 ("っ") });
+        auto second = song.tracks[0];
+        second.name = "Low & <deep>";
+        for (auto& n : second.notes)
+            n.pitch -= 12;
+        song.tracks.push_back (second);
+        song.meters.push_back ({ 4.0, 3, 4 });
+        const auto spell = [] (const scorefile::Song& x, bool one)
+        {
+            juce::String got;
+            for (const auto& t : x.tracks)
+            {
+                got << t.name;
+                for (const auto& n : t.notes)
+                    got << " " << juce::String (n.beat, 2) << "+" << juce::String (n.length, 2) << "@" << n.pitch << n.lyric;
+                if (one)
+                    break;
+                got << " / ";
+            }
+            for (const auto& t : x.tempos)
+                got << " | " << juce::String (t.beat, 2) << "=" << juce::String (t.bpm, 0);
+            if (! one) // UTAU 에는 박자표가 없다
+                for (const auto& m : x.meters)
+                    got << " | " << juce::String (m.beat, 1) << ":" << m.top << "/" << m.bottom;
+            return got;
+        };
+        for (const auto& f : scorefile::writable())
+        {
+            const auto file = folder.getChildFile (juce::String ("written") + f.extension);
+            juce::MemoryOutputStream out;
+            const auto ok = scorefile::write (song, f.extension, "Sakura", out);
+            file.replaceWithData (out.getData(), out.getDataSize());
+            auto want = song;
+            if (f.oneTrack) // 이어 가는 음은 앞 모음으로 적는다
+                want.tracks[0].notes[2].lyric = u8 ("う");
+            const auto back = scorefile::read (file, error);
+            const auto a = spell (want, f.oneTrack), b = back.has_value() ? spell (*back, f.oneTrack) : error;
+            check (ok && a == b, juce::String (f.extension) + " comes back as it was written (" + b + (a == b ? juce::String() : " / wanted " + a) + ")");
+        }
+        // 일본어 윈도의 UTAU 가 읽는 글자인지, 한글이면 UTF-8 인지
+        juce::MemoryBlock ust;
+        folder.getChildFile ("written.ust").loadFileAsData (ust);
+        auto korean = song;
+        korean.tracks[0].notes[0].lyric = u8 ("사");
+        juce::MemoryOutputStream out;
+        scorefile::write (korean, ".ust", "Song", out);
+        const auto text = juce::String::fromUTF8 (static_cast<const char*> (out.getData()), (int) out.getDataSize());
+        const std::string bytes (static_cast<const char*> (ust.getData()), ust.getSize());
+        check (bytes.find ("Lyric=\x82\xb3") != std::string::npos && text.contains ("Charset=UTF-8") && text.contains (u8 ("Lyric=사")),
+               "UTAU gets Japanese in its own encoding, and Korean in UTF-8");
+        const auto vsqx = folder.getChildFile ("written.vsqx").loadFileAsString();
+        check (vsqx.contains ("<p><![CDATA[s a]]></p>") && vsqx.contains ("<p><![CDATA[k M]]></p>") && vsqx.contains ("<p><![CDATA[N\\]]></p>"), "Vocaloid gets the sounds of each syllable, not only its letters");
     }
     // 못 읽는 것은 까닭을 말하고 아무것도 넣지 않는다
     {
@@ -154,6 +239,9 @@ inline void selfTestScoreFiles (test::Checker& check)
         const auto points = session.tempoPoints();
         for (const auto& t : points)
             report << " " << juce::String (t.beat, 2) << "=" << juce::String (t.bpm, 1);
+        const auto again1 = scorefile::scoreOf (session);
+        check (again1.tracks.size() == 1 && again1.tracks[0].notes.size() == 3 && again1.tracks[0].notes[1].lyric == u8 ("く") && std::abs (again1.tracks[0].notes[1].beat - 1.5) < 0.001 && again1.tempos.size() == 2,
+               "the song's singing tracks are read back out of it for another program");
         check (made == 1 && track != nullptr && track->getName() == "Sakura" && points.size() == 2 && std::abs (points[0].bpm - 150.0) < 0.01 && std::abs (points[1].beat - 1.5) < 0.01,
                "it becomes a singing track, and an empty song takes its tempo (" + report + ")");
         juce::MemoryOutputStream midi;

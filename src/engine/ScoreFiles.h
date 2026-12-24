@@ -4,7 +4,8 @@
 #include <optional>
 #include <vector>
 
-/** 다른 프로그램의 '음과 가사' 파일 읽기: UTAU (.ust) · OpenUtau (.ustx) · Vocaloid (.vsqx · .vpr) · Synthesizer V (.svp) · 악보 MusicXML (.musicxml · .mxl).
+/** 다른 프로그램의 '음과 가사' 파일 읽기: UTAU (.ust) · OpenUtau (.ustx) · Vocaloid (.vsqx · .vpr) · Synthesizer V (.svp) ·
+    VoiSona (.tssln) · CeVIO (.ccs) · 악보 MusicXML (.musicxml · .mxl).
     음높이 · 자리 · 가사 · 템포 · 박자표만 옮긴다. 목소리와 조율(피치 곡선 · 파라미터)은 프로그램마다 뜻이 달라서 옮기지 않는다. */
 namespace pd::scorefile
 {

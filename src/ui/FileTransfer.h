@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../engine/ScoreFiles.h"
+#include "../engine/ScoreWrite.h"
+#include "../engine/VideoTrack.h"
 #include "ExportCards.h"
 #include "SystemInfo.h"
 #include "UrlStream.h"
@@ -99,7 +101,13 @@ public:
                     if (r.kind == Kind::audio)
                     {
                         const auto wav = audiofiles::playable (r.file, folder, r.error);
-                        if (wav != r.file)
+                        // 동영상은 그림도 곡에 붙인다: 보면서 만들고, 다 되면 그 영상에 입혀 내보낸다 (VideoTrack.h). 소리가 없는 영상도 된다
+                        if (phonevideo::available() && phonevideo::looksLikeVideo (r.name))
+                        {
+                            r.film = r.file;
+                            r.error = {};
+                        }
+                        else if (wav != r.file)
                             r.file.deleteFile();
                         r.file = wav;
                     }
@@ -132,6 +140,33 @@ public:
             auto* clip = clipId.isValid() ? dynamic_cast<te::MidiClip*> (te::findClipForID (session_.edit(), clipId)) : nullptr;
             return session_.exportMidi (out, clip);
         }, done, u8 ("MIDI 파일로 내보냈어요."));
+    }
+
+    /** 노래 파일: 노래하는 트랙들의 음과 가사를 다른 노래 프로그램이 여는 꼴로. only 를 주면 그 트랙만 */
+    void exportScore (const juce::String& extension, te::AudioTrack* only, Done done)
+    {
+        auto song = scorefile::scoreOf (session_, only);
+        if (song.tracks.empty())
+        {
+            done (false, only != nullptr ? u8 ("이 트랙에는 음이 없어요.") : u8 ("노래하는 트랙이 없어요. + → 노래하는 목소리로 만들어요."));
+            return;
+        }
+        auto one = false;
+        for (const auto& f : scorefile::writable())
+            one = one || (extension == f.extension && f.oneTrack);
+        const auto left = one ? (int) song.tracks.size() - 1 : 0;
+        const auto name = (only != nullptr || one ? session_.projectName() + " - " + song.tracks.front().name : session_.projectName()) + extension;
+        save (name, [song = std::move (song), extension, title = session_.projectName()] (juce::OutputStream& out) { return scorefile::write (song, extension, title, out); },
+              done, u8 ("노래 파일로 내보냈어요.") + (left > 0 ? u8 (" 이 형식은 트랙 하나만 담아서 첫 트랙만 넣었어요.") : juce::String()));
+    }
+    /** 어느 프로그램으로 보낼지 고르는 항목들 */
+    void addScoreItems (juce::PopupMenu& m, te::EditItemID only, Done done)
+    {
+        for (const auto& f : scorefile::writable())
+            m.addItem (u8 (f.programs) + " (" + f.extension + ")", [this, extension = juce::String (f.extension), only, done]
+            {
+                exportScore (extension, only.isValid() ? dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), only)) : nullptr, done);
+            });
     }
 
     /** 다른 DAW용 프로젝트 (DAWproject 또는 Reaper zip). */
@@ -183,6 +218,12 @@ public:
 
 private:
     static juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
+    /** 뒤에 을 · 를 */
+    static juce::String withObject (const juce::String& word)
+    {
+        const auto last = word.getLastCharacter();
+        return word + (last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 != 0 ? u8 ("을") : u8 ("를"));
+    }
 
     struct Ready
     {
@@ -190,6 +231,7 @@ private:
         juce::String name, error;
         Kind kind = Kind::audio;
         std::optional<dawproject::Bundle> song; // DAWproject 이면 풀어 둔 곡
+        juce::File film;                        // 동영상이면 그 파일
         std::optional<scorefile::Song> score;   // 보컬로이드 · UTAU · Synthesizer V · MusicXML 이면 읽어 둔 음과 가사
     };
 
@@ -214,12 +256,25 @@ private:
         if (bad.size() < (int) ready.size() && before)
             before();
 
-        int audio = 0, midi = 0;
+        int audio = 0, midi = 0, films = 0;
         juce::String lmms;
         for (const auto& r : ready)
         {
             if (r.error.isNotEmpty())
                 continue;
+            if (r.film.existsAsFile() && films == 0)
+            {
+                const auto media = session_.audioFolder();
+                media.createDirectory();
+                const auto kept = media.getNonexistentChildFile (r.film.getFileNameWithoutExtension(), r.film.getFileExtension(), false);
+                if (r.film.moveFileTo (kept))
+                {
+                    session_.video().set (kept, r.name, session_.beatsToSeconds (atBeat)); // 소리와 같은 자리에서
+                    ++films;
+                }
+                if (! r.file.existsAsFile()) // 소리가 없는 영상
+                    continue;
+            }
             if (r.kind == Kind::audio)
             {
                 if (session_.importAudioFile (r.file, r.name, atBeat) != nullptr)
@@ -252,13 +307,15 @@ private:
                     bad.addIfNotAlreadyThere (text.isNotEmpty() ? text : u8 ("LMMS 프로젝트를 읽지 못했어요."));
             }
         }
+        if (films > 0)
+            good.add (u8 ("영상"));
         if (audio > 0)
             good.add (audio == 1 ? u8 ("오디오") : u8 ("오디오 ") + juce::String (audio) + u8 ("개"));
         if (midi > 0)
             good.add (u8 ("MIDI 트랙 ") + juce::String (midi) + u8 ("개"));
         auto report = lmms;
         if (! good.isEmpty())
-            report = good.joinIntoString (u8 (" · ")) + u8 ("를 가져왔어요.") + (lmms.isNotEmpty() ? " " + lmms : juce::String());
+            report = withObject (good.joinIntoString (u8 (" · "))) + u8 (" 가져왔어요.") + (lmms.isNotEmpty() ? " " + lmms : juce::String());
         done (report.isNotEmpty(), (report + " " + bad.joinIntoString (" ")).trim());
     }
 
@@ -338,7 +395,7 @@ private:
                     askWhere (folder, file, name, done, okMessage);
                     return;
                 }
-                auto page = std::make_unique<ExportDonePage> (name, mime.startsWith ("audio/") ? u8 ("휴대폰의 음악 폴더(Music/Pulse)에 저장했어요") : u8 ("휴대폰의 다운로드 폴더(Download/Pulse)에 저장했어요"),
+                auto page = std::make_unique<ExportDonePage> (name, mime.startsWith ("audio/") ? u8 ("휴대폰의 음악 폴더(Music/Pulse)에 저장했어요") : mime.startsWith ("video/") ? u8 ("휴대폰의 동영상 폴더(Movies/Pulse)에 저장했어요. 갤러리에서도 보여요") : u8 ("휴대폰의 다운로드 폴더(Download/Pulse)에 저장했어요"),
                                                               [uri, mime, name] { systeminfo::shareUri (uri, mime, name); },
                                                               [this, alive, folder, file, name, okMessage, done] { if (*alive) askWhere (folder, file, name, done, okMessage); });
                 showOver (std::make_unique<ui::Sheet> (u8 ("다 됐어요"), std::move (page)));

@@ -19,7 +19,7 @@ public:
         else if (dynamic_cast<te::FourOscPlugin*> (&p) != nullptr)
             source_ = "Tracktion 4OSC";
         else if (auto id = builtInIdOf (p); id.isNotEmpty())
-            source_ = findBuiltIn (id)->licence + juce::String::fromUTF8 (" · ") + findBuiltIn (id)->manufacturer;
+            source_ = findBuiltIn (id)->manufacturer;
         else if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&p))
             source_ = (ext->desc.pluginFormatName == bridge::formatName ? juce::String::fromUTF8 ("VST3 브리지") : ext->desc.pluginFormatName)
                       + juce::String::fromUTF8 (" · ") + ext->desc.manufacturerName;
@@ -106,7 +106,7 @@ public:
                           juce::Justification::centredLeft, 1, 0.7f);
         g.setColour (theme::textDim);
         g.setFont (theme::small (10.5f));
-        g.drawText (instrument_ ? juce::String::fromUTF8 ("INSTRUMENT · ") + source_ : source_.toUpperCase(),
+        g.drawText (juce::String::fromUTF8 (instrument_ ? "악기 · " : "이펙트 · ") + source_,
                     card.toNearestInt().withTop ((int) card.getY() + (int) headerHeight + 4).withHeight (14).reduced (10, 0),
                     juce::Justification::centredLeft, true);
     }
@@ -505,7 +505,7 @@ public:
         {
             const auto cat = juce::String::fromUTF8 (e.category);
             order.addIfNotAlreadyThere (cat);
-            byCategory[cat].addItem (juce::String (e.name) + "  (" + e.source + ")", [addType, type = juce::String (e.type)] { addType (type); });
+            byCategory[cat].addItem (juce::String (e.name), [addType, type = juce::String (e.type)] { addType (type); });
         }
         for (const auto& b : builtInPlugins())
         {
@@ -513,7 +513,7 @@ public:
                 continue;
             const auto cat = b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
             order.addIfNotAlreadyThere (cat);
-            byCategory[cat].addItem (b.name + "  (" + b.licence + ")", [addBuiltIn, id = b.id] { addBuiltIn (id); });
+            byCategory[cat].addItem (b.name, [addBuiltIn, id = b.id] { addBuiltIn (id); });
         }
         for (const auto& cat : order)
             menu.addSubMenu (cat, byCategory[cat]);

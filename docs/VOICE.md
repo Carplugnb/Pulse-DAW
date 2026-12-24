@@ -25,9 +25,10 @@
 
 ## 다른 프로그램의 파일
 
-`파일 가져오기` 로 UTAU(`.ust`) · OpenUtau(`.ustx`) · Vocaloid(`.vsqx` · `.vpr`) · Synthesizer V(`.svp`) · 악보(`.musicxml` · `.mxl`)를 연다.
+`파일 가져오기` 로 UTAU(`.ust`) · OpenUtau(`.ustx`) · Vocaloid(`.vsqx` · `.vpr`) · Synthesizer V(`.svp`) · VoiSona(`.tssln`) · CeVIO(`.ccs`) · 악보(`.musicxml` · `.mxl`)를 연다.
 음높이 · 자리 · 가사 · 템포 · 박자표만 옮긴다. 목소리와 조율(피치 곡선 · 파라미터)은 프로그램마다 뜻이 달라서 옮기지 않는다.
 MIDI 는 가사(FF 05)까지 주고받는다. 소스는 `src/engine/ScoreFiles.cpp`.
+거꾸로 노래하는 트랙의 음과 가사를 MusicXML(VoiSona · CeVIO) · `.svp` · `.vsqx` · `.ust` 로 내보낸다 (`src/engine/ScoreWrite.cpp`). 겹친 음은 다음 음에서 끊고, 이어 부르기(ー)는 그 프로그램의 글자로 바꾼다.
 
 ## 어떻게 만드는가
 
