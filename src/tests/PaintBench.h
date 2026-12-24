@@ -60,7 +60,9 @@ inline int runPaintBench()
         const char* ids[] = { "obxf", "dexed", "obxf", "dexed" };
         for (int i = 0; i < 8; ++i)
         {
-            auto* t = i < 4 ? session.addBuiltInTrack (ids[i]) : session.addInstrumentTrack (InstrumentPreset::keys);
+            auto* t = i < 4 ? session.addBuiltInTrack (ids[i]) : nullptr;
+            if (t == nullptr) // 나머지, 그리고 그 신스가 없는 판
+                t = session.addInstrumentTrack (InstrumentPreset::keys);
             if (t == nullptr)
                 continue;
             for (int c = 0; c < 6; ++c)

@@ -66,6 +66,11 @@ public:
     int commonArticulation (const std::set<te::MidiNote*>&) const;
     /** 지금 클립 트랙의 악기가 주법을 내놓으면 그것 (Pulse Orchestra 등). */
     ArticulationSource* articulationSource() const;
+    /** 지금 열린 리전이 노래하는 트랙의 것인가 (음에 가사를 보인다) */
+    bool isSinging() const;
+    /** 가사 쓰는 창을 연다: 고른 음에, 없으면 리전 전체에 */
+    void editLyrics();
+    std::function<void (te::MidiClip&, std::vector<te::MidiNote*>)> onLyrics;
     /** 지금 열린 리전이 드럼 트랙의 것인가 (건반 자리에 드럼 이름을 보인다) */
     bool isDrumTrack() const;
 
@@ -119,6 +124,7 @@ public:
     static constexpr float keyWidth = 56.0f;
 
 private:
+    static void copyExtras (const te::MidiNote& from, te::MidiNote& to, juce::UndoManager*);
     enum class Drag { none, done, ruler, audition, move, trimEnd, trimStart, brush, velocity, marquee, touchPending, touchPan, openClip, clipEnd };
     enum class Edge { none, start, end };
 

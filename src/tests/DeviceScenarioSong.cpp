@@ -1,6 +1,7 @@
 // 실기기 시나리오 3: 곡 하나를 처음부터 끝까지 만든다.
 // "기획한 기능으로 실제로 작곡이 되느냐"를 본다: 기능마다 결과(트랙 · 노트 · 소리 · 파일)를 확인하고,
 // 그동안 화면 멈춤 · 소리 끊김 · CPU 를 잰다. 손가락으로 하는 곳(+ 메뉴, 화면 건반)은 실제 터치로.
+#include "../Edition.h"
 #include "DeviceScenario.h"
 #include "../ui/AddTrackSheet.h"
 #include "../ui/SessionPlayerSheet.h"
@@ -79,8 +80,8 @@ void DeviceScenario::buildSong()
         // 처음 있던 빈 건반 트랙은 지운다 (쓰는 사람이 하듯이): 리드가 맨 위
         if (session_.tracks().size() > 1)
             session_.deleteTrack (*session_.tracks().getFirst());
-        // 리드는 VitaRM (무거운 웨이브테이블 신스)
-        check (session_.setBuiltInInstrument (*t, "vial"), "VitaRM goes on the lead track");
+        // 리드는 VitaRM (무거운 웨이브테이블 신스. 그것이 없는 판에서는 Pulse Wave)
+        check (session_.setBuiltInInstrument (*t, edition::gplParts ? "vial" : "pulse-wave"), "a wavetable synth goes on the lead track (" + session_.instrumentLabel (*t) + ")");
         t->setName ("Lead");
         session_.select (t, nullptr);
         main_.showPanel (MainComponent::Panel::keyboard);
@@ -226,8 +227,8 @@ void DeviceScenario::buildSong()
         // 베이스는 OB-Xf, 건반은 Dexed (무거운 내장 악기를 같이 돌려 본다)
         if (all.size() >= 4)
         {
-            check (session_.setBuiltInInstrument (*all[2], "obxf"), "OB-Xf goes on the bass");
-            check (session_.setBuiltInInstrument (*all[3], "dexed"), "Dexed goes on the keys");
+            check (session_.setBuiltInInstrument (*all[2], edition::gplParts ? "obxf" : "mda-jx10"), "another synth goes on the bass (" + session_.instrumentLabel (*all[2]) + ")");
+            check (session_.setBuiltInInstrument (*all[3], edition::gplParts ? "dexed" : "mda-dx10"), "and another on the keys (" + session_.instrumentLabel (*all[3]) + ")");
         }
         snap ("s3-band");
     });
@@ -322,8 +323,11 @@ void DeviceScenario::buildSong()
             main_.showPanel (MainComponent::Panel::editor);
         });
     };
-    ownScreen (2, "OB-Xf");
-    ownScreen (3, "Dexed");
+    if (edition::gplParts)
+    {
+        ownScreen (2, "OB-Xf");
+        ownScreen (3, "Dexed");
+    }
 
     // 5. 곡 늘이기: 리드를 복제해 Band 길이에 맞추고, 이펙트 · 믹서 · 오토메이션
     then (500, [this]

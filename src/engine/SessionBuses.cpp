@@ -16,8 +16,8 @@ namespace pd
 struct BusSpec { const char* key; const char* name; const char* plugin; const char* wetParam; float wetValue; juce::uint32 colour; };
 static const BusSpec& busSpec (Session::Bus b)
 {
-    // 리버브: 홀 리버브에서 원음을 0으로. 딜레이: 스테레오 딜레이를 효과음만(FX Mix 100%)으로.
-    static const BusSpec specs[] = { { "reverb", "Reverb", "dragonfly-hall", "Dry Level", 0.0f, 0xff8fa3b8 },
+    // 리버브: 울림만 (섞기 100%). 딜레이: 스테레오 딜레이를 효과음만(FX Mix 100%)으로.
+    static const BusSpec specs[] = { { "reverb", "Reverb", "pulse-reverb", "섞기", 1.0f, 0xff8fa3b8 },
                                      { "delay", "Delay", "mda-delay", "FX Mix", 1.0f, 0xffb89f8f } };
     return specs[(int) b];
 }

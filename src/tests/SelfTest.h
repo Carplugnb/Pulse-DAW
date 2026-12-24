@@ -12,6 +12,10 @@
 #include "DawProjectTest.h"
 #include "SoundTest.h"
 #include "SynthVoicesTest.h"
+#include "OwnSoundsTest.h"
+#include "VoiceTest.h"
+#include "ScoreTest.h"
+#include "../Edition.h"
 #include "LinkTest.h"
 #include "MidiDevicesTest.h"
 #include "TestUtils.h"
@@ -2305,61 +2309,6 @@ inline void selfTestEdits (test::Checker& check)
     folder.deleteRecursively();
 }
 
-/** Pulse Tune (음정 보정, x42 Fat1 / zita-AT1 기반): 455 Hz 사인을 반음 전부면 A#(466), C 장조면 A(440)로. PD_SELFTEST_ONLY=tune */
-inline void selfTestTune (test::Checker& check)
-{
-    const auto measure = [] (int root, int scale, float amount, double inputHz)
-    {
-        tune::PulseTuneProcessor p;
-        p.setPlayConfigDetails (2, 2, 48000.0, 512);
-        p.prepareToPlay (48000.0, 512);
-        p.setKey (root, scale);
-        if (auto* a = dynamic_cast<juce::AudioParameterFloat*> (p.getParameters()[2]))
-            *a = amount;
-        juce::AudioBuffer<float> block (2, 512);
-        juce::MidiBuffer midi;
-        std::vector<float> out;
-        double phase = 0.0;
-        for (int b = 0; b < 48000 * 3 / 512; ++b)
-        {
-            for (int i = 0; i < 512; ++i)
-            {
-                const auto v = (float) (0.4 * std::sin (phase) + 0.15 * std::sin (2.0 * phase) + 0.08 * std::sin (3.0 * phase)); // 배음 조금 (목소리처럼)
-                phase += juce::MathConstants<double>::twoPi * inputHz / 48000.0;
-                block.setSample (0, i, v);
-                block.setSample (1, i, v);
-            }
-            p.processBlock (block, midi);
-            out.insert (out.end(), block.getReadPointer (0), block.getReadPointer (0) + 512);
-        }
-        // 마지막 1초: 올라가는 영점 사이 간격 (보간)
-        std::vector<double> crossings;
-        for (size_t i = out.size() - 48000; i + 1 < out.size(); ++i)
-            if (out[i] <= 0.0f && out[i + 1] > 0.0f)
-                crossings.push_back ((double) i + out[i] / (out[i] - out[i + 1]));
-        if (crossings.size() < 10)
-            return 0.0;
-        return 48000.0 * (double) (crossings.size() - 1) / (crossings.back() - crossings.front());
-    };
-    const auto chromatic = measure (0, 0, 1.0f, 455.0);
-    const auto major = measure (0, 1, 1.0f, 455.0);
-    const auto off = measure (0, 1, 0.0f, 455.0);
-    check (std::abs (chromatic - 466.16) < 3.0, "chromatic: 455 Hz is pulled to A# 466 Hz (" + juce::String (chromatic, 1) + ")");
-    check (std::abs (major - 440.0) < 3.0, "C major: 455 Hz is pulled to A 440 Hz (" + juce::String (major, 1) + ")");
-    check (std::abs (off - 455.0) < 3.0, "amount 0 leaves the pitch alone (" + juce::String (off, 1) + ")");
-
-    tune::PulseTuneProcessor p;
-    p.setKey (9, 2);
-    juce::MemoryBlock state;
-    p.getStateInformation (state);
-    tune::PulseTuneProcessor q;
-    q.setStateInformation (state.getData(), (int) state.getSize());
-    juce::MemoryBlock again;
-    q.getStateInformation (again);
-    check (state == again, "settings survive save and load");
-    check (findBuiltIn ("pulse-tune") != nullptr && ! findBuiltIn ("pulse-tune")->isInstrument, "Pulse Tune is listed as a built-in effect");
-}
-
 /** Pulse Loudness (BS.1770 · R128): -20 dBFS 1 kHz 사인 스테레오 = -20 LUFS, 피크 -20 dBTP, 범위 0.
     10초 -20 + 10초 -30 → 통합 ≈ -22.6 (에너지 평균), 범위 ≈ 10 LU. PD_SELFTEST_ONLY=tune */
 inline void selfTestLoudness (test::Checker& check)
@@ -2700,9 +2649,28 @@ inline int runSelfTest()
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "own")
+    {
+        selfTestOwnSounds (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "score_files")
+    {
+        selfTestScoreFiles (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "voice")
+    {
+        selfTestVoice (check);
+        selfTestVoiceInSession (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "tune")
     {
-        selfTestTune (check);
+        selfTestPulseTune (check);
         selfTestLoudness (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
@@ -2710,8 +2678,6 @@ inline int runSelfTest()
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "edits")
     {
         selfTestEdits (check);
-    selfTestTune (check);
-    selfTestLoudness (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -2805,7 +2771,7 @@ inline int runSelfTest()
     if (juce::SystemStats::getEnvironmentVariable ("PD_DUMP_PARAMS", {}) == "1")
     {
         Session dump (test::freshFolder ("dump"), false);
-        for (auto* id : { "dexed", "obxf", "vial" })
+        for (auto* id : { "pulse-wave", "dexed", "obxf", "vial" })
             if (auto* t = dump.addBuiltInTrack (id))
                 if (auto* inst = dump.instrumentOf (*t))
                 {
@@ -3672,12 +3638,15 @@ inline int runSelfTest()
         }
 
         //======================================================================
-        // 내장 오픈소스 신스 (Dexed): 트랙 만들기, 소리, 프로그램, 악기 바꾸기 + 되돌리기
+        // 내장 오픈소스 신스 (Dexed, 공개판에만): 트랙 만들기, 소리, 프로그램, 악기 바꾸기 + 되돌리기
+        // 아래에서 '다른 내장 악기로 바꾸기' 에 쓰는 것
+        const juce::String swapId = edition::gplParts ? "dexed" : "pulse-wave";
+        const auto swapName = findBuiltIn (swapId)->name;
         {
-            auto* t = session.addBuiltInTrack ("dexed");
+            auto* t = edition::gplParts ? session.addBuiltInTrack ("dexed") : nullptr;
             auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
-            if (check (inst != nullptr && builtInIdOf (*inst) == "dexed" && session.instrumentLabel (*t) == "Dexed",
-                       "Dexed track is created with the built-in plug-in"))
+            if (edition::gplParts && check (inst != nullptr && builtInIdOf (*inst) == "dexed" && session.instrumentLabel (*t) == "Dexed",
+                                            "Dexed track is created with the built-in plug-in"))
             {
                 check (juce::Logger::getCurrentLogger() == nullptr, "Dexed does not take over the app's log");
                 const auto programs = session.programNames (*inst);
@@ -3858,15 +3827,15 @@ inline int runSelfTest()
 
             {
                 const auto before = session.tracks().size();
-                session.addBuiltInTrack ("dexed");
+                session.addBuiltInTrack (swapId);
                 session.undoManager().undo();
-                check (session.tracks().size() == before, "undo removes a new Dexed track in one step");
+                check (session.tracks().size() == before, "undo removes a new " + swapName + " track in one step");
             }
 
             auto* keys = session.addInstrumentTrack (InstrumentPreset::keys, "Swap test");
-            check (session.setBuiltInInstrument (*keys, "dexed") && session.synthOf (*keys) == nullptr
-                       && session.instrumentLabel (*keys) == "Dexed" && ! session.presetOf (*keys).has_value(),
-                   "swap a 4OSC track to Dexed");
+            check (session.setBuiltInInstrument (*keys, swapId) && session.synthOf (*keys) == nullptr
+                       && session.instrumentLabel (*keys) == swapName && ! session.presetOf (*keys).has_value(),
+                   "swap a 4OSC track to " + swapName);
             session.undoManager().undo();
             int synths = 0;
             for (auto* p : keys->pluginList.getPlugins())
@@ -3878,7 +3847,7 @@ inline int runSelfTest()
             synths = 0;
             for (auto* p : keys->pluginList.getPlugins())
                 synths += p->isSynth() ? 1 : 0;
-            check (session.synthOf (*keys) != nullptr && synths == 1, "choosing a 4OSC preset replaces Dexed");
+            check (session.synthOf (*keys) != nullptr && synths == 1, "choosing a 4OSC preset replaces " + swapName);
             check (! session.setBuiltInInstrument (*keys, "nope"), "unknown built-in id is refused");
             session.deleteTrack (*keys);
             session.setLoopRange (0.0, 16.0);
@@ -3887,6 +3856,7 @@ inline int runSelfTest()
 
         //======================================================================
         // 내장 오픈소스 신스 OB-Xf: 공장 패치, 소리, 패치 바꾸기, 자체 화면
+        if (edition::gplParts)
         {
             auto* t = session.addBuiltInTrack ("obxf");
             auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
@@ -3963,18 +3933,20 @@ inline int runSelfTest()
                    "the old Vial preset folder moves to VitaRM once");
             folders::presets ("VitaRM").deleteRecursively();
 
-            auto* t = session.addBuiltInTrack ("dexed");
+            const juce::String presetId = edition::gplParts ? "dexed" : "pulse-wave";
+            const auto presetName = findBuiltIn (presetId)->name;
+            auto* t = session.addBuiltInTrack (presetId);
             auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
-            if (check (inst != nullptr, "a Dexed track for the preset test"))
+            if (check (inst != nullptr, "a " + presetName + " track for the preset test"))
             {
-                check (presets::folderFor (*inst) == folders::presets().getChildFile ("Dexed")
-                           && presets::extensionsFor (*inst).contains ("pdpreset") && presets::extensionsFor (*inst).contains ("syx"),
-                       "Dexed presets live in Presets/Dexed and .syx cartridges can be loaded (" + presets::patternsFor (*inst) + ")");
+                check (presets::folderFor (*inst) == folders::presets().getChildFile (presetName)
+                           && presets::extensionsFor (*inst).contains ("pdpreset") && presets::extensionsFor (*inst).contains ("syx") == edition::gplParts,
+                       presetName + " presets live in their own folder, and Dexed takes .syx cartridges (" + presets::patternsFor (*inst) + ")");
 
                 // 파라미터 하나를 바꿔 저장 → 다르게 바꿈 → 불러오면 저장한 값
                 auto params = inst->getAutomatableParameters();
                 auto* param = params.size() > 10 ? params[10] : nullptr;
-                if (check (param != nullptr, "Dexed has a parameter to change"))
+                if (check (param != nullptr, presetName + " has a parameter to change"))
                 {
                     param->setParameter (0.2f, juce::sendNotificationSync);
                     juce::String error;
@@ -4015,6 +3987,7 @@ inline int runSelfTest()
                 }
 
                 // DX7 카트리지(.syx) 가져오기: 프리셋 폴더에 복사되고 32개 음색이 프로그램이 된다
+                if (edition::gplParts)
                 {
                     juce::MemoryBlock syx;
                     const juce::uint8 head[] = { 0xF0, 0x43, 0x00, 0x09, 0x20, 0x00 };
@@ -4078,7 +4051,7 @@ inline int runSelfTest()
                 {
                     juce::MemoryBlock out;
                     const auto ext = presets::write (*inst, out, false);
-                    auto* t2 = session.addBuiltInTrack ("dexed");
+                    auto* t2 = session.addBuiltInTrack (presetId);
                     auto* inst2 = t2 != nullptr ? session.instrumentOf (*t2) : nullptr;
                     juce::String error;
                     check (ext == "pdpreset" && inst2 != nullptr && presets::loadData (*inst2, "Shared.pdpreset", out, {}, error),
@@ -4134,7 +4107,7 @@ inline int runSelfTest()
                 const auto dry = test::rms (test::renderToBuffer (session, sr, true));
                 for (const auto& b : builtInPlugins())
                 {
-                    if (! (b.id.startsWith ("mda-") || b.id.startsWith ("dragonfly-")) || b.isInstrument)
+                    if (! (b.id.startsWith ("mda-") || b.id.startsWith ("dragonfly-") || b.id == "pulse-reverb") || b.isInstrument)
                         continue;
                     ++effects;
                     auto* fx = session.addEffectPlugin (*t, describe (b));
@@ -4149,8 +4122,8 @@ inline int runSelfTest()
                         quiet.add (b.name + " rms " + juce::String (test::rms (out), 4));
                     session.removePlugin (*fx);
                 }
-                check (effects == 18 && quiet.isEmpty() && dry > 0.001f,
-                       "mda and Dragonfly effects process sound without blowing up (" + juce::String (effects) + ") " + quiet.joinIntoString (", "));
+                check (effects == (edition::gplParts ? 19 : 15) && quiet.isEmpty() && dry > 0.001f,
+                       "the built-in effects process sound without blowing up (" + juce::String (effects) + ") " + quiet.joinIntoString (", "));
                 session.deleteTrack (*t);
             }
 
@@ -4353,6 +4326,7 @@ inline int runSelfTest()
         }
 
         // 내장 웨이브테이블 신스 Vial: 기본 프리셋, 소리, 프리셋마다 다른 소리, 상태 저장, 자체 화면
+        if (edition::gplParts)
         {
             auto* t = session.addBuiltInTrack ("vial");
             auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
@@ -6499,7 +6473,8 @@ inline int runSelfTest()
         session.setTrackName (*session.tracks()[0], juce::String::fromUTF8 ("뽕짝 베이스"));
         session.setBpm (128.0);
         session.setMetronomeEnabled (true);
-        if (session.setBuiltInInstrument (*session.tracks()[1], "dexed"))
+        const juce::String savedSynth = edition::gplParts ? "dexed" : "pulse-wave";
+        if (session.setBuiltInInstrument (*session.tracks()[1], savedSynth))
             session.setProgram (*session.instrumentOf (*session.tracks()[1]), 7);
         check (session.save(), "save project");
         const auto saved = session.currentFile();
@@ -6556,8 +6531,8 @@ inline int runSelfTest()
             auto* clip = dynamic_cast<te::MidiClip*> (reopened[1]->getClips().getFirst());
             check (clip != nullptr && clip->getSequence().getNumNotes() == 48, "notes survive save/load");
             auto* keysInst = session.instrumentOf (*reopened[1]);
-            check (keysInst != nullptr && builtInIdOf (*keysInst) == "dexed" && session.currentProgram (*keysInst) == 7,
-                   "Dexed and its program survive save/load");
+            check (keysInst != nullptr && builtInIdOf (*keysInst) == savedSynth && session.currentProgram (*keysInst) == 7,
+                   savedSynth + " and its program survive save/load");
         }
         check (std::abs (session.bpm() - 128.0) < 0.01, "tempo survives save/load");
         check (session.metronomeEnabled(), "metronome setting survives save/load");
@@ -6710,29 +6685,29 @@ inline int runSelfTest()
     }
 
     //==========================================================================
-    // VitaRM 데모 (캐논): 드럼 + VitaRM 넷, 프리셋이 맞게 들어가고 소리가 난다
+    // 신스 데모 (캐논): 드럼 + Pulse Wave 넷, 프리셋이 맞게 들어가고 소리가 난다
     {
         const auto canonFolder = test::freshFolder ("canon");
         Session session (canonFolder, false);
         session.newProject (Session::ProjectTemplate::canon);
         const auto all = session.tracks();
-        int vitals = 0;
+        int synths = 0;
         juce::StringArray programs;
         for (auto* t : all)
-            if (auto* inst = session.instrumentOf (*t); inst != nullptr && session.instrumentLabel (*t) == "VitaRM")
+            if (auto* inst = session.instrumentOf (*t); inst != nullptr && session.instrumentLabel (*t) == "Pulse Wave")
             {
-                ++vitals;
+                ++synths;
                 programs.add (session.programNames (*inst)[session.currentProgram (*inst)]);
             }
-        check (all.size() == 5 && vitals == 4 && std::abs (session.bpm() - 90.0) < 0.01,
-               "the VitaRM demo has drums and four VitaRM tracks (" + programs.joinIntoString (", ") + ")");
-        check (programs.joinIntoString ("|") == "Pulse / Sub Bass|Pulse / Warm Pad|Pulse / Pluck|Pulse / Supersaw Lead",
-               "each VitaRM track gets its preset");
+        check (all.size() == 5 && synths == 4 && std::abs (session.bpm() - 90.0) < 0.01,
+               "the synth demo has drums and four Pulse Wave tracks (" + programs.joinIntoString (", ") + ")");
+        check (programs.joinIntoString ("|") == juce::String::fromUTF8 ("베이스 / 퓨처 베이스 저음|패드 / 넓은 소우 패드|플럭 / 퓨처 플럭|리드 / 슈퍼소우 리드"),
+               "each of them gets its preset");
         session.setLoopRange (32.0, 36.0); // 뒤 8마디 (모든 트랙이 연주)
         double canonRate = 44100.0;
         const auto heard = test::renderToBuffer (session, canonRate, true);
         check (heard.getNumSamples() > 0 && heard.getMagnitude (0, heard.getNumSamples()) > 0.05f && test::rms (heard) > 0.01f,
-               "the VitaRM demo plays (peak " + juce::String (heard.getMagnitude (0, juce::jmax (1, heard.getNumSamples())), 3) + ")");
+               "the synth demo plays (peak " + juce::String (heard.getMagnitude (0, juce::jmax (1, heard.getNumSamples())), 3) + ")");
     }
 
     //==========================================================================
@@ -7058,6 +7033,11 @@ inline int runSelfTest()
     // 리전 합치기 · 표현 덧입히기
     selfTestJoin (check);
     selfTestEdits (check);
+    selfTestOwnSounds (check);
+    selfTestLoudness (check);
+    selfTestVoice (check);
+    selfTestVoiceInSession (check);
+    selfTestScoreFiles (check);
     selfTestTempo (check);
     selfTestMaster (check);
     selfTestScore (check);

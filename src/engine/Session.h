@@ -18,6 +18,8 @@ namespace pd
 
 namespace te = tracktion;
 namespace articulations { class Sync; }
+namespace voicescore { class Feeder; }
+namespace scorefile { struct Song; }
 class LinkSync;
 namespace dawproject { struct Bundle; struct AudioPart; }
 
@@ -651,9 +653,12 @@ public:
     /** MIDI 파일을 가져온다: 노트가 있는 트랙(타입 0이면 채널)마다 새 악기 트랙 + 클립. 비어 있는 프로젝트면 템포도 따른다.
         만든 트랙 수 (0이면 실패). */
     int importMidi (juce::InputStream&, const juce::String& fileName, double atBeat = 0.0);
-    /** LMMS 프로젝트 (.mmp · .mmpz): 음표 · 비트 패턴 · 음량 · 팬을 트랙으로 (신스는 VitaRM, 샘플 드럼은 Pulse Drums).
+    /** LMMS 프로젝트 (.mmp · .mmpz): 음표 · 비트 패턴 · 음량 · 팬을 트랙으로 (신스는 Pulse Wave, 샘플 드럼은 Pulse Drums).
         넣은 트랙 수. report 에 결과와 옮기지 못한 것. */
     int importLmms (juce::InputStream&, const juce::String& fileName, juce::String& report);
+    /** 보컬로이드 · UTAU · Synthesizer V · MusicXML 에서 읽은 음과 가사 (ScoreFiles.h). 가사가 있으면 노래하는 트랙으로.
+        비어 있는 곡이면 템포와 박자표도 따른다. 만든 트랙 수. */
+    int importScore (const scorefile::Song&, double atBeat, juce::String& report);
     /** 샘플 목록 · Splice에서 온 .mid 파일: 그 박 자리에 새 MIDI 트랙(들)로. 만든 트랙 수. */
     int importMidiFile (const juce::File&, double atBeat);
     /** 곡 전체(onlyClip이 있으면 그 클립만)를 표준 MIDI 파일(타입 1, 960 tpq)로 쓴다. */
@@ -790,6 +795,8 @@ public:
     double limitClipStart (const te::Clip&, double wantedBeat) const;
     /** 클립들이 끝나는 지점을 마디 단위로 올림한 값. 최소 4마디. */
     double songLengthBeats() const;
+    /** 아직 아무것도 적지 않은 곡 (새 프로젝트의 빈 리전만 있다): 파일을 들이면 그 템포와 박자표를 따른다 */
+    bool isBlank() const;
 
     //==============================================================================
     // 트랜스포트
@@ -799,6 +806,8 @@ public:
     void seek (double beat);
     /** 같은 Wi-Fi 의 다른 앱과 빠르기 · 박자 맞추기 (Ableton Link, LinkSync.h) */
     LinkSync& link() { return *link_; }
+    /** 음에 적은 가사를 노래하는 악기에 넘기는 일 (VoiceScore.h) */
+    voicescore::Feeder& voiceFeeder() { return *voiceFeeder_; }
     /** 상대가 바꾼 빠르기를 따라간다. newStep 이면 되돌릴 수 있는 한 단계로, 아니면 바로 앞의 같은 단계에 잇는다 */
     void followTempo (double bpm, bool newStep);
     double positionBeats() const;
@@ -1146,7 +1155,7 @@ private:
     void installEdit (std::unique_ptr<te::Edit>, const juce::File&);
     void configureNewEdit();
     void seedDemo();
-    /** VitaRM 데모: 파헬벨 캐논 (1680년대, 퍼블릭 도메인) 진행을 VitaRM 퓨처베이스로 편곡한 16마디. */
+    /** 신스 데모: 파헬벨 캐논 (1680년대, 퍼블릭 도메인) 진행을 Pulse Wave 로 편곡한 16마디. */
     void seedCanonDemo();
     void routeMidiInputsToSelectedTrack();
     juce::File uniqueProjectFile (const juce::String& baseName) const;
@@ -1256,6 +1265,7 @@ private:
     juce::ListenerList<Listener> listeners_;
     std::unique_ptr<LinkSync> link_;
     std::unique_ptr<articulations::Sync> articulationSync_; // 노트 주법 → 숨은 폴리 애프터터치 (Articulations.h)
+    std::unique_ptr<voicescore::Feeder> voiceFeeder_;       // 음에 적은 가사 → 노래하는 악기 (VoiceScore.h)
     int lastMidiDeviceCount_ = -1;
 
     // 녹음

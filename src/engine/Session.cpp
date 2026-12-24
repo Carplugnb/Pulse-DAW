@@ -8,6 +8,7 @@
 #include "InputMonitor.h"
 #include "LinkSync.h"
 #include "Metronome.h"
+#include "VoiceScore.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 
@@ -438,7 +439,8 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
     engine_.getPluginManager().initialiseAirWindows();
    #endif
 
-    // 앱 안에 넣은 오픈소스 악기 (Dexed 등)
+    // 앱 안에 넣은 악기 · 이펙트
+    voice::PulseVoiceProcessor::voicesFolder = [] { return folders::voices(); };
     registerBuiltIns (engine_);
     engine_.getPluginManager().createBuiltInType<InputMonitorPlugin>(); // 입력 모니터링용 내부 플러그인
     engine_.getPluginManager().createBuiltInType<MetronomePlugin>();    // 메트로놈 (숨은 트랙에 얹는다)
@@ -485,6 +487,7 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
         newProject (true);
 
     articulationSync_ = std::make_unique<articulations::Sync> (*this);
+    voiceFeeder_ = std::make_unique<voicescore::Feeder> (*this);
     startTimer (1000);
 }
 
@@ -507,6 +510,7 @@ Session::~Session()
     clearMeters();
     cancelAllFreezeJobs();
     articulationSync_.reset();
+    voiceFeeder_.reset();
     gestureWatches_.clear();
     InputMonitorBus::shared().setActive (0);
     if (recDeviceManager_ != nullptr)

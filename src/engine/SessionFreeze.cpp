@@ -7,6 +7,7 @@
 #include "Articulations.h"
 #include "InputMonitor.h"
 #include "Metronome.h"
+#include "VoiceScore.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 
@@ -129,6 +130,7 @@ juce::Result Session::startFreeze (te::AudioTrack& t, bool automatic, int attemp
         return juce::Result::fail (juce::String::fromUTF8 ("얼릴 클립이 없어요"));
 
     // 지금 플러그인 상태를 트리에 담아 복사한다 (트랙 하나 + 마스터만 남겨 가볍게)
+    voiceFeeder_->flush();
     edit_->flushState();
     auto copy = edit_->state.createCopy();
     const auto id = t.itemID;

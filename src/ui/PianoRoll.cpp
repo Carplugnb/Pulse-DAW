@@ -4,6 +4,7 @@
 #include "AppSettings.h"
 #include "Theme.h"
 #include "../engine/Articulations.h"
+#include "../engine/VoiceScore.h"
 #include "../plugins/drums/DrumNames.h"
 
 namespace pd
@@ -399,7 +400,7 @@ void PianoRoll::duplicateSelection()
         if (auto* copy = l->addNote (n->getNoteNumber(), beatPos (startOf (*n) + span), n->getLengthBeats(),
                                      n->getVelocity(), n->getColour(), &session_.undoManager()))
         {
-            articulations::set (*copy, articulations::get (*n), &session_.undoManager());
+            copyExtras (*n, *copy, &session_.undoManager());
             copies.insert (copy);
         }
 
@@ -457,6 +458,14 @@ void PianoRoll::quantizeSelection()
     repaint();
 }
 
+/** 노트를 베낄 때 함께 가는 것: 주법 · 가사 · 스텝 확률 (음높이 · 자리 · 길이 · 세기는 addNote 가 적었다) */
+void PianoRoll::copyExtras (const te::MidiNote& from, te::MidiNote& to, juce::UndoManager* um)
+{
+    for (int i = 0; i < from.state.getNumProperties(); ++i)
+        if (const auto name = from.state.getPropertyName (i); name.toString().startsWith ("pd"))
+            to.state.setProperty (name, from.state[name], um);
+}
+
 void PianoRoll::repeatSelection (int times)
 {
     pruneSelection();
@@ -483,7 +492,10 @@ void PianoRoll::repeatSelection (int times)
         for (auto* n : originals)
             if (auto* copy = l->addNote (n->getNoteNumber(), te::BeatPosition::fromBeats (startOf (*n) + span * r), n->getLengthBeats(),
                                          n->getVelocity(), n->getColour(), &um))
+            {
+                copyExtras (*n, *copy, &um);
                 made.insert (copy);
+            }
     selection_ = made;
     repaint();
 }
@@ -957,7 +969,7 @@ void PianoRoll::pointerDrag (const PointerEvent& ev)
                 copiesMade_ = true;
                 for (const auto& o : originals_)
                     if (auto* copy = list()->addNote (o.pitch, beatPos (o.start), beatLen (o.length), o.velocity, 0, &um))
-                        articulations::set (*copy, articulations::get (*o.note), &um);
+                        copyExtras (*o.note, *copy, &um);
             }
 
             for (const auto& o : originals_)
@@ -1246,6 +1258,8 @@ void PianoRoll::showNoteMenu (juce::Point<float> pos, te::MidiNote* hit)
                 arts.addItem (names[i], true, common == i + 1, withChosen ([this, i] { setSelectionArticulation (i + 1); }));
             m.addSubMenu (u8 ("주법"), arts);
         }
+        if (isSinging())
+            m.addItem (u8 ("가사 쓰기…"), withChosen ([this] { editLyrics(); }));
         m.addSeparator();
     }
     else
@@ -1416,6 +1430,7 @@ void PianoRoll::paint (juce::Graphics& g)
         juce::StringArray artShort;
         if (auto* source = articulationSource())
             artShort = source->articulationShortNames();
+        const auto singing = isSinging();
 
         for (auto* n : noteArray())
         {
@@ -1454,6 +1469,17 @@ void PianoRoll::paint (juce::Graphics& g)
                 g.setFont (theme::small (juce::jmin (11.0f, b.getHeight()), true));
                 g.drawText (artShort[art - 1], b.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
             }
+
+            // 가사: 음 안에, 음이 납작하면 바로 위에
+            if (singing)
+                if (const auto lyric = voicescore::get (*n); lyric.isNotEmpty())
+                {
+                    const auto inside = b.getHeight() >= 11.0f;
+                    g.setColour (inside ? juce::Colours::black.withAlpha (0.85f) : theme::text);
+                    g.setFont (theme::font (inside ? juce::jmin (14.0f, b.getHeight()) : 11.0f, true));
+                    const auto box = inside ? b.withTrimmedLeft (3.0f) : b.withY (b.getY() - 13.0f).withHeight (13.0f);
+                    g.drawText (lyric, box.withWidth (juce::jmax (box.getWidth(), 13.0f)), juce::Justification::centredLeft, false);
+                }
         }
 
         if (drag_ == Drag::velocity && moved_ && dragNote_ != nullptr && exists (dragNote_))
@@ -1612,6 +1638,20 @@ bool PianoRoll::isDrumTrack() const
     auto* clip = session_.selectedClip();
     auto* track = clip != nullptr ? dynamic_cast<te::AudioTrack*> (clip->getTrack()) : session_.selectedTrack();
     return track != nullptr && session_.drumKit (*track).isNotEmpty();
+}
+
+bool PianoRoll::isSinging() const
+{
+    auto* clip = session_.selectedClip();
+    auto* track = clip != nullptr ? clip->getAudioTrack() : nullptr;
+    return track != nullptr && voicescore::voiceOf (session_, *track) != nullptr;
+}
+
+void PianoRoll::editLyrics()
+{
+    pruneSelection();
+    if (auto* clip = session_.selectedClip(); clip != nullptr && onLyrics)
+        onLyrics (*clip, { selection_.begin(), selection_.end() });
 }
 
 ArticulationSource* PianoRoll::articulationSource() const

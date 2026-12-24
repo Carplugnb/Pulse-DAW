@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Edition.h"
 #include "TestUtils.h"
 #include "../engine/DawProject.h"
 #include "../engine/Presets.h"
@@ -177,7 +178,7 @@ inline void selfTestDawProject (Checker& check)
         return nullptr;
     };
     {
-        // Vital 로 만든 곡인 척: 같은 신스의 상태를 VST3 프리셋 꼴로 싼다 (JUCE 의 꼬리표도 붙인다)
+        // Vital 로 만든 곡인 척: 같은 신스의 상태를 VST3 프리셋 꼴로 싼다 (JUCE 의 꼬리표도 붙인다). 그 신스는 공개판에만 있다
         auto* t = session.addBuiltInTrack ("vial");
         auto* plugin = t != nullptr ? session.instrumentOf (*t) : nullptr;
         if (auto* q = cutoffOf (plugin))
@@ -203,7 +204,7 @@ inline void selfTestDawProject (Checker& check)
             out.writeInt64 (48);
             out.writeInt64 ((juce::int64) comp.getDataSize());
         }
-        check (state.getSize() > 1000, "a Vital state to put in the file (" + juce::String ((int) state.getSize()) + " bytes)");
+        check (state.getSize() > 1000 || ! edition::gplParts, "a Vital state to put in the file (" + juce::String ((int) state.getSize()) + " bytes)");
     }
     {
         juce::ZipFile::Builder zip;
@@ -231,7 +232,10 @@ inline void selfTestDawProject (Checker& check)
         check (stretched != nullptr && stretched->getAutoTempo() && near (session.clipStartBeat (*stretched), 10.0, 0.01) && near (session.clipLengthBeats (*stretched), 2.0, 0.01), "a warped piece follows the tempo");
         check (session.drumKit (beatTrack).isNotEmpty(), "a beat gets a drum kit");
         auto* q = cutoffOf (session.instrumentOf (bassTrack));
-        check (q != nullptr && near (q->getValue(), cutoff, 0.005), "a Vital track opens in VitaRM with the same sound (cutoff " + juce::String (q != nullptr ? q->getValue() : -1.0f, 3) + ", was " + juce::String (cutoff, 3) + ")");
+        if (! edition::gplParts)
+            check (session.instrumentOf (bassTrack) != nullptr, "a track for a synth that isn't here gets one of ours (" + session.instrumentLabel (bassTrack) + ")");
+        else
+            check (q != nullptr && near (q->getValue(), cutoff, 0.005), "a Vital track opens in VitaRM with the same sound (cutoff " + juce::String (q != nullptr ? q->getValue() : -1.0f, 3) + ", was " + juce::String (cutoff, 3) + ")");
         check (session.automation (bassTrack, Session::AutoParam::volume).size() == 4 && session.markers().size() == 1 && session.timeSignatures().size() == 2, "automation, markers and metre");
         check (near (session.bpmAt (2.0), 120.0, 0.1) && near (session.bpmAt (30.0), 140.0, 0.1) && near (session.bpmAt (20.0), 115.0, 0.5), "and the tempo glides the same way (" + juce::String (session.bpmAt (20.0), 1) + ")");
         // 막 들여온 곡을 바로 내보낸다: 늘인 오디오의 사본이 아직 없어서 렌더가 영영 끝나지 않던 자리

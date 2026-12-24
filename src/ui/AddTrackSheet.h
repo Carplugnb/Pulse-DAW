@@ -7,6 +7,7 @@
 #include "../engine/Session.h"
 #include "../plugins/drums/PulseDrums.h"
 #include "../plugins/sounds/Patch.h"
+#include "SoundMenu.h"
 
 namespace pd
 {
@@ -20,7 +21,7 @@ public:
     struct Actions
     {
         std::function<void()> record, drums, files, band, more;
-        std::function<void (const juce::String& id, const juce::String& name)> sound; // 드럼 킷은 "kit:<킷>"
+        std::function<void (const juce::String& id, const juce::String& name)> sound; // 드럼 킷은 "kit:<킷>", 노래하는 목소리는 "voice:…"
     };
 
     explicit AddTrackPage (Actions a) : actions_ (std::move (a))
@@ -35,6 +36,7 @@ public:
         for (const auto& c : sounds::PatchBank::get().categories())
             addGroup (c.id, c.name);
         addGroup ("kits", u8 ("드럼 킷"));
+        addGroup ("voices", u8 ("노래하는 목소리"));
         chipsView_.setViewedComponent (&chipsContent_, false);
         chipsView_.setScrollBarsShown (false, false, false, true);
         chipsView_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
@@ -73,6 +75,11 @@ public:
                 if (const auto kit = juce::String::fromUTF8 (k.id); ! kit.startsWith ("synth"))
                     rows_.push_back ({ "kit:" + kit, kitName (kit), drums::PulseDrumsProcessor::isRecorded (kit) ? ui::u8 ("녹음한 진짜 드럼") : ui::u8 ("전자 드럼") });
         }
+        else if (id == "voices")
+        {
+            for (const auto& v : voiceItems())
+                rows_.push_back ({ v.id, v.name, v.about });
+        }
         else if (id == "recent")
         {
             auto ids = settings::recentSounds();
@@ -86,6 +93,12 @@ public:
                 {
                     if (const auto name = kitName (s.substring (4)); name.isNotEmpty())
                         rows_.push_back ({ s, name, ui::u8 ("드럼 킷") });
+                }
+                else if (s.startsWith ("voice:"))
+                {
+                    const auto what = s.fromFirstOccurrenceOf (":", false, false);
+                    if (what.isEmpty() || what.startsWith ("#") || folders::voices().getChildFile (what).isDirectory())
+                        rows_.push_back ({ s, what.isEmpty() ? ui::u8 ("로봇 목소리") : what.startsWith ("#") ? what.substring (1) : what.fromLastOccurrenceOf ("/", false, false), ui::u8 ("노래하는 목소리") });
                 }
                 else if (const auto* p = bank.find (s))
                     rows_.push_back ({ s, p->name, p->about });

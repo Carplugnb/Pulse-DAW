@@ -60,7 +60,7 @@ juce::String Session::templateName (ProjectTemplate t)
         case ProjectTemplate::band:      return "Band";
         case ProjectTemplate::recording: return "Recording";
         case ProjectTemplate::demo:      return "Demo";
-        case ProjectTemplate::canon:     return "Canon (VitaRM)";
+        case ProjectTemplate::canon:     return "Canon";
         case ProjectTemplate::empty:     break;
     }
     return "Untitled";
