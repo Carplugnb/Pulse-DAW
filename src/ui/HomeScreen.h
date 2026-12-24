@@ -186,29 +186,74 @@ public:
     bool closed() const { return settings::flag (closedFlag_); }
     void setTexts (const juce::String& title, const juce::String& text) { title_ = title; text_ = text; repaint(); }
 
+    /** 이 너비로 놓을 때의 높이. 글이 한 줄에 안 들어가면 줄을 바꾸고 단추를 아래로 내린다 (휴대폰에서 글이 잘리지 않게). */
+    int heightFor (int width) const { return fitsInRow (width) ? rowHeight : words (width).bottom + theme::size::control + theme::space::l; }
+
     void paint (juce::Graphics& g) override
     {
         theme::drawCard (g, getLocalBounds().toFloat(), accent_ ? theme::primaryContainer : theme::raised, theme::corner::card);
-        auto r = getLocalBounds().reduced (theme::space::l, theme::space::m).withTrimmedRight (action_.getWidth() + close_.getWidth() + theme::space::m);
-        g.setColour (accent_ ? theme::onPrimaryContainer : theme::text);
-        g.setFont (theme::font (theme::type::title, true));
-        r = r.withSizeKeepingCentre (r.getWidth(), 46);
-        g.drawText (title_, r.removeFromTop (24), juce::Justification::centredLeft, true);
-        if (! accent_)
-            g.setColour (theme::textDim);
-        g.setFont (theme::font (theme::type::label));
-        g.drawText (text_, r, juce::Justification::centredLeft, true);
+        const auto w = words (getWidth());
+        w.title.draw (g, w.titleArea);
+        w.text.draw (g, w.textArea);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (theme::space::s, 0);
-        close_.setBounds (r.removeFromRight (theme::size::touch).withSizeKeepingCentre (theme::size::touch, theme::size::touch));
-        const auto w = getWidth() < 420 ? 84 : 104;
-        action_.setBounds (r.removeFromRight (w).withSizeKeepingCentre (w, theme::size::control));
+        auto r = getLocalBounds();
+        close_.setBounds (r.reduced (theme::space::s, 0).removeFromRight (theme::size::touch).withSizeKeepingCentre (theme::size::touch, theme::size::touch));
+        if (fitsInRow (getWidth()))
+        {
+            action_.setBounds (r.withTrimmedRight (theme::space::s + theme::size::touch).removeFromRight (actionWidth).withSizeKeepingCentre (actionWidth, theme::size::control));
+            return;
+        }
+        close_.setTopRightPosition (getWidth() - theme::space::xs, theme::space::xs);
+        action_.setBounds (r.reduced (theme::space::l).removeFromBottom (theme::size::control));
     }
 
 private:
+    static constexpr int rowHeight = 72, actionWidth = 104;
+
+    struct Words
+    {
+        juce::TextLayout title, text;
+        juce::Rectangle<float> titleArea, textArea;
+        int bottom = 0;
+    };
+
+    juce::TextLayout laidOut (const juce::String& s, float size, bool bold, float width) const
+    {
+        juce::AttributedString a;
+        a.append (s, theme::font (size, bold), accent_ ? theme::onPrimaryContainer : bold ? theme::text : theme::textDim);
+        a.setLineSpacing (2.0f);
+        juce::TextLayout l;
+        l.createLayout (a, width);
+        return l;
+    }
+
+    bool fitsInRow (int width) const
+    {
+        const auto room = (float) (width - theme::space::l - actionWidth - theme::size::touch - theme::space::s - theme::space::m);
+        const auto one = [room] (const juce::TextLayout& l) { return l.getNumLines() <= 1 && l.getWidth() <= room; };
+        return one (laidOut (title_, theme::type::title, true, room)) && one (laidOut (text_, theme::type::label, false, room));
+    }
+
+    Words words (int width) const
+    {
+        const auto row = fitsInRow (width);
+        const auto left = (float) theme::space::l, gap = 4.0f;
+        const auto titleWidth = (float) (width - theme::space::l - theme::size::touch - theme::space::xs - (row ? actionWidth : 0));
+        const auto textWidth = row ? titleWidth : (float) (width - theme::space::l * 2);
+        Words w;
+        w.title = laidOut (title_, theme::type::title, true, titleWidth);
+        w.text = laidOut (text_, theme::type::label, false, textWidth);
+        const auto total = w.title.getHeight() + gap + w.text.getHeight();
+        const auto top = row ? ((float) rowHeight - total) * 0.5f : (float) theme::space::l;
+        w.titleArea = { left, top, titleWidth, w.title.getHeight() };
+        w.textArea = { left, w.titleArea.getBottom() + gap, textWidth, w.text.getHeight() };
+        w.bottom = juce::roundToInt (w.textArea.getBottom()) + theme::space::m;
+        return w;
+    }
+
     juce::Button& action_;
     const juce::String closedFlag_;
     const bool accent_;
@@ -456,8 +501,10 @@ private:
             if (! card->isVisible())
                 continue;
             shown = true;
-            card->setBounds (pad, y, inner, 72);
-            y += 72 + space::m;
+            const auto h = card->heightFor (inner);
+            card->setBounds (pad, y, inner, h);
+            card->resized(); // 글만 바뀌어도 단추의 자리가 달라진다
+            y += h + space::m;
         }
 
         const auto continueH = narrow() ? 168 : 120;

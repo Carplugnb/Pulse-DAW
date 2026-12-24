@@ -44,7 +44,9 @@ void uiTestMoving (Session& session, MainComponent& main, test::Checker& check, 
     main.showHome();
     pump (60);
     snapshot ("96b-moving-card-phone");
-    check (button.getWidth() >= 80 && home->moveInCard().getLocalBounds().contains (button.getBounds()), "the card fits a phone too");
+    check (button.getWidth() >= 80 && home->moveInCard().getLocalBounds().contains (button.getBounds()) && home->moveInCard().getHeight() == home->moveInCard().heightFor (home->moveInCard().getWidth())
+               && home->moveInCard().getBottom() < home->continueCard().getY(),
+           "the card fits a phone too");
     main.setSize (1280, 800);
     main.showHome();
     button.triggerClick();
