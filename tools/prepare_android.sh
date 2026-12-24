@@ -35,6 +35,10 @@ app_id="$(grep -o 'android:scheme=&quot;[^&]*' "$here/PocketDAW.jucer" | tail -1
 sed -i "s/applicationId(\"[^\"]*\")/applicationId(\"$app_id\")/" "$here/Builds/Android/app/build.gradle"
 grep -n "applicationId\|compileSdk\|targetSdkVersion" "$here/Builds/Android/app/build.gradle"
 
+# 그레이들의 기본 메모리(512 MB)로는 300 MB 넘는 꾸러미(.aab)에 서명하지 못한다
+gradle_props="$here/Builds/Android/gradle.properties"
+grep -q "org.gradle.jvmargs" "$gradle_props" || printf 'org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g\n' >> "$gradle_props"
+
 # 악기 소리 묶음(.psnd)은 압축하지 않고 넣는다: APK 안에서 그대로 비춰 읽는다 (src/engine/AppAssets.cpp 의 map)
 if ! grep -q noCompress "$here/Builds/Android/app/build.gradle"; then
     sed -i '0,/^android {/s//android {\n    androidResources { noCompress "psnd" }/' "$here/Builds/Android/app/build.gradle"
