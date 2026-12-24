@@ -23,7 +23,7 @@ juce::String chipFamily (const juce::String& chip)
 juce::String mimeOf (const juce::String& fileName)
 {
     static const std::pair<const char*, const char*> kinds[] = { { ".wav", "audio/x-wav" }, { ".aiff", "audio/x-aiff" }, { ".aif", "audio/x-aiff" }, { ".flac", "audio/flac" },
-                                                                 { ".ogg", "audio/ogg" }, { ".m4a", "audio/mp4" }, { ".mid", "audio/midi" }, { ".zip", "application/zip" } };
+                                                                 { ".ogg", "audio/ogg" }, { ".m4a", "audio/mp4" }, { ".mp4", "video/mp4" }, { ".mid", "audio/midi" }, { ".zip", "application/zip" } };
     for (const auto& [ext, mime] : kinds)
         if (fileName.endsWithIgnoreCase (ext))
             return mime;

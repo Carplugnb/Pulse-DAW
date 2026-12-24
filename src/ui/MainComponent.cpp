@@ -469,6 +469,9 @@ MainComponent::MainComponent (Session& s)
     thumbBar_.copyModifierOn = [this] { return tracks_.copyButton().getToggleState() || editor_.copyButton().getToggleState(); };
     tracks_.arrange().onAddTrack = [this] { showAddTrack(); };
     tracks_.arrange().onSoundAdded = [this] { addedPreview_.play(); };
+    tracks_.arrange().onVideo = [this] { showVideo(); };
+    videoWatch_.changed = [this] { videoChanged(); };
+    session_.video().addChangeListener (&videoWatch_);
     tracks_.arrange().onImportFiles = [this]
     {
         transfer_.importFiles (session_.positionBeats(), [this] (bool ok, const juce::String& m)
@@ -605,6 +608,10 @@ MainComponent::~MainComponent()
     if (touchProbe_ != nullptr)
         juce::Desktop::getInstance().removeGlobalMouseListener (touchProbe_.get());
     plugins_.closeDetail (false);
+    session_.video().removeChangeListener (&videoWatch_);
+    if (videoWindow_ != nullptr)
+        videoWindow_->setContent (nullptr);
+    videoView_.reset();
     gl_.detach();
     session_.removeListener (this);
     tracks_.removeMouseListener (this);
@@ -1301,9 +1308,9 @@ void MainComponent::showMastering()
 
 void MainComponent::showExport()
 {
-    auto page = std::make_unique<ExportPage> (notices::forSession (session_));
+    auto page = std::make_unique<ExportPage> (notices::forSession (session_), session_.video().has());
     auto* p = page.get();
-    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("오디오 내보내기"), std::move (page));
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("내보내기"), std::move (page));
     auto* s = sheet.get();
     p->onShowNotices = [s] (const std::vector<notices::Item>& items)
     {
@@ -1415,8 +1422,9 @@ void MainComponent::showHome()
     }
     if (overlay_ != nullptr)
         showOverlay (nullptr);
-    if (spliceWindow_ != nullptr)
-        spliceWindow_->setVisible (false);
+    for (auto* w : { spliceWindow_.get(), videoWindow_.get() })
+        if (w != nullptr)
+            w->setVisible (false);
 
     snackbar_.setVisible (false); // 작업 화면의 알림(되돌리기 등)은 첫 화면에서 뜻이 없다
     home_->setBounds (getLocalBounds());
@@ -1433,8 +1441,10 @@ void MainComponent::closeHome()
     // 첫 화면의 단추가 부르므로 지우지 않고 숨긴다 (다시 열 때 그대로 쓴다)
     home_->setVisible (false);
     workSeen_ = true;
-    if (spliceWindow_ != nullptr)
-        spliceWindow_->setVisible (true);
+    for (auto* w : { spliceWindow_.get(), videoWindow_.get() })
+        if (w != nullptr)
+            w->setVisible (true);
+    videoChanged();
     resized();
     updateCovering();
     repaint();
@@ -1761,11 +1771,12 @@ void MainComponent::resized()
         order.push_back (&controlBar_.bottomRow());
         order.push_back (&viewBar_);
         order.push_back (&controlBar_);
-        if (spliceWindow_ != nullptr)
-        {
-            spliceWindow_->keepInside();
-            order.push_back (spliceWindow_.get());
-        }
+        for (auto* w : { spliceWindow_.get(), videoWindow_.get() })
+            if (w != nullptr)
+            {
+                w->keepInside();
+                order.push_back (w);
+            }
         if (home_ != nullptr)
             order.push_back (home_.get());
         if (overlay_ != nullptr)
@@ -1850,11 +1861,77 @@ bool MainComponent::checkFirstUseNotices()
 
 void MainComponent::raiseFloating()
 {
-    if (spliceWindow_ != nullptr)
+    for (auto* w : { spliceWindow_.get(), videoWindow_.get() })
+        if (w != nullptr)
+        {
+            w->keepInside();
+            w->toFront (false);
+        }
+}
+
+void MainComponent::videoChanged()
+{
+    auto& video = session_.video();
+    if (! video.has())
     {
-        spliceWindow_->keepInside();
-        spliceWindow_->toFront (false);
+        videoClosed_ = juce::File();
+        if (videoWindow_ != nullptr)
+            closeVideo();
     }
+    else if (videoWindow_ == nullptr && video.file() != videoClosed_ && ! homeShown())
+        showVideo();
+}
+
+void MainComponent::showVideo()
+{
+    if (! session_.video().has())
+    {
+        tracks_.arrange().onImportFiles();
+        return;
+    }
+    if (videoWindow_ != nullptr)
+    {
+        raiseFloating();
+        return;
+    }
+    videoClosed_ = juce::File();
+    videoView_ = std::make_unique<VideoView> (session_);
+    videoView_->onExport = [this] { showExport(); };
+    videoWindow_ = std::make_unique<ui::FloatingWindow> (ui::u8 ("영상"));
+    videoWindow_->setCloses();
+    videoWindow_->onDock = [this]
+    {
+        videoClosed_ = session_.video().file();
+        closeVideo();
+        snackbar_.show (ui::u8 ("영상 창을 닫았어요"), ui::u8 ("다시 열기"), [safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->showVideo(); });
+    };
+    addChildComponent (*videoWindow_);
+    videoWindow_->setContent (videoView_.get());
+    // 처음 자리: 오른쪽 위 (트랙의 뒷부분). 폰은 너비의 절반쯤
+    const auto area = getLocalBounds().withTrimmedTop (controlBar_.getBottom()).withTrimmedBottom (viewBar_.isVisible() && viewBar_.getY() > getHeight() / 2 ? getHeight() - viewBar_.getY() : 0).reduced (theme::space::s);
+    const auto w = juce::jlimit (juce::jmin (260, area.getWidth()), 480, area.getWidth() * 42 / 100);
+    const auto h = juce::jmin (area.getHeight(), w * 9 / 16 + ui::FloatingWindow::titleHeight() + VideoView::barHeight() + 8);
+    const auto to = area.withTrimmedLeft (area.getWidth() - w).withHeight (h);
+    videoWindow_->open (to.withSizeKeepingCentre (to.getWidth() * 4 / 5, to.getHeight() * 4 / 5), to);
+    raiseFloating();
+}
+
+void MainComponent::closeVideo()
+{
+    if (videoWindow_ == nullptr)
+        return;
+    const auto at = videoWindow_->getBounds();
+    videoWindow_->close (at.withSizeKeepingCentre (at.getWidth() * 4 / 5, at.getHeight() * 4 / 5), [safe = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        juce::MessageManager::callAsync ([safe]
+        {
+            if (safe == nullptr || safe->videoWindow_ == nullptr)
+                return;
+            safe->videoWindow_->setContent (nullptr);
+            safe->videoView_.reset();
+            safe->videoWindow_.reset();
+        });
+    });
 }
 
 juce::Rectangle<int> MainComponent::floatingSpliceBounds() const

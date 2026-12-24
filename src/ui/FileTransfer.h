@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../engine/ScoreFiles.h"
+#include "../engine/VideoTrack.h"
 #include "ExportCards.h"
 #include "SystemInfo.h"
 #include "UrlStream.h"
@@ -99,7 +100,13 @@ public:
                     if (r.kind == Kind::audio)
                     {
                         const auto wav = audiofiles::playable (r.file, folder, r.error);
-                        if (wav != r.file)
+                        // 동영상은 그림도 곡에 붙인다: 보면서 만들고, 다 되면 그 영상에 입혀 내보낸다 (VideoTrack.h). 소리가 없는 영상도 된다
+                        if (phonevideo::available() && phonevideo::looksLikeVideo (r.name))
+                        {
+                            r.film = r.file;
+                            r.error = {};
+                        }
+                        else if (wav != r.file)
                             r.file.deleteFile();
                         r.file = wav;
                     }
@@ -183,6 +190,12 @@ public:
 
 private:
     static juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
+    /** 뒤에 을 · 를 */
+    static juce::String withObject (const juce::String& word)
+    {
+        const auto last = word.getLastCharacter();
+        return word + (last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 != 0 ? u8 ("을") : u8 ("를"));
+    }
 
     struct Ready
     {
@@ -190,6 +203,7 @@ private:
         juce::String name, error;
         Kind kind = Kind::audio;
         std::optional<dawproject::Bundle> song; // DAWproject 이면 풀어 둔 곡
+        juce::File film;                        // 동영상이면 그 파일
         std::optional<scorefile::Song> score;   // 보컬로이드 · UTAU · Synthesizer V · MusicXML 이면 읽어 둔 음과 가사
     };
 
@@ -214,12 +228,25 @@ private:
         if (bad.size() < (int) ready.size() && before)
             before();
 
-        int audio = 0, midi = 0;
+        int audio = 0, midi = 0, films = 0;
         juce::String lmms;
         for (const auto& r : ready)
         {
             if (r.error.isNotEmpty())
                 continue;
+            if (r.film.existsAsFile() && films == 0)
+            {
+                const auto media = session_.audioFolder();
+                media.createDirectory();
+                const auto kept = media.getNonexistentChildFile (r.film.getFileNameWithoutExtension(), r.film.getFileExtension(), false);
+                if (r.film.moveFileTo (kept))
+                {
+                    session_.video().set (kept, r.name, session_.beatsToSeconds (atBeat)); // 소리와 같은 자리에서
+                    ++films;
+                }
+                if (! r.file.existsAsFile()) // 소리가 없는 영상
+                    continue;
+            }
             if (r.kind == Kind::audio)
             {
                 if (session_.importAudioFile (r.file, r.name, atBeat) != nullptr)
@@ -252,13 +279,15 @@ private:
                     bad.addIfNotAlreadyThere (text.isNotEmpty() ? text : u8 ("LMMS 프로젝트를 읽지 못했어요."));
             }
         }
+        if (films > 0)
+            good.add (u8 ("영상"));
         if (audio > 0)
             good.add (audio == 1 ? u8 ("오디오") : u8 ("오디오 ") + juce::String (audio) + u8 ("개"));
         if (midi > 0)
             good.add (u8 ("MIDI 트랙 ") + juce::String (midi) + u8 ("개"));
         auto report = lmms;
         if (! good.isEmpty())
-            report = good.joinIntoString (u8 (" · ")) + u8 ("를 가져왔어요.") + (lmms.isNotEmpty() ? " " + lmms : juce::String());
+            report = withObject (good.joinIntoString (u8 (" · "))) + u8 (" 가져왔어요.") + (lmms.isNotEmpty() ? " " + lmms : juce::String());
         done (report.isNotEmpty(), (report + " " + bad.joinIntoString (" ")).trim());
     }
 
@@ -338,7 +367,7 @@ private:
                     askWhere (folder, file, name, done, okMessage);
                     return;
                 }
-                auto page = std::make_unique<ExportDonePage> (name, mime.startsWith ("audio/") ? u8 ("휴대폰의 음악 폴더(Music/Pulse)에 저장했어요") : u8 ("휴대폰의 다운로드 폴더(Download/Pulse)에 저장했어요"),
+                auto page = std::make_unique<ExportDonePage> (name, mime.startsWith ("audio/") ? u8 ("휴대폰의 음악 폴더(Music/Pulse)에 저장했어요") : mime.startsWith ("video/") ? u8 ("휴대폰의 동영상 폴더(Movies/Pulse)에 저장했어요. 갤러리에서도 보여요") : u8 ("휴대폰의 다운로드 폴더(Download/Pulse)에 저장했어요"),
                                                               [uri, mime, name] { systeminfo::shareUri (uri, mime, name); },
                                                               [this, alive, folder, file, name, okMessage, done] { if (*alive) askWhere (folder, file, name, done, okMessage); });
                 showOver (std::make_unique<ui::Sheet> (u8 ("다 됐어요"), std::move (page)));

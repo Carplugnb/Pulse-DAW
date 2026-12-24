@@ -618,7 +618,7 @@ private:
     {
         auto page = std::make_unique<ExportPage> (notices::forSession (session_));
         auto* p = page.get();
-        auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("오디오 내보내기"), std::move (page));
+        auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("내보내기"), std::move (page));
         auto* s = sheet.get();
         p->onShowNotices = [s] (const std::vector<notices::Item>& items)
         {

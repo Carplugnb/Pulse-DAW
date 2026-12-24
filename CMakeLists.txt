@@ -124,6 +124,8 @@ target_sources(PocketDAW PRIVATE
     src/tests/LinkPeer.cpp
     src/engine/Export.cpp
     src/engine/PhoneMedia.cpp
+    src/engine/PhoneVideo.cpp
+    src/engine/VideoTrack.cpp
     src/engine/DrumKits.cpp
     src/plugins/drums/DrumKit.cpp
     src/engine/Sounds.cpp

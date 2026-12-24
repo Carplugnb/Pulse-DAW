@@ -1,5 +1,7 @@
 #include "DeviceScenario.h"
 #include "../engine/AudioBoost.h"
+#include "../engine/PhoneMedia.h"
+#include "../engine/VideoTrack.h"
 #include "../engine/VoiceScore.h"
 #include "../plugins/BuiltIns.h"
 #include "../plugins/wave/PulseWave.h"
@@ -7,7 +9,7 @@
 namespace pd
 {
 
-/** 5: 직접 만든 것들이 진짜 기기에서 되는지와 그 무게: 노래하는 트랙(가사 → 준비 → 소리) · Pulse Wave · Pulse Reverb · Pulse Tune · 내보내기.
+/** 5: 직접 만든 것들이 진짜 기기에서 되는지와 그 무게: 노래하는 트랙(가사 → 준비 → 소리) · Pulse Wave · Pulse Reverb · Pulse Tune · 내보내기 · 영상(풀기 · 입히기).
     무게는 summary.txt 의 BENCH 줄에 남는다. */
 namespace
 {
@@ -175,6 +177,89 @@ void DeviceScenario::buildStudio()
     });
     measure ("four Pulse Wave tracks with a Pulse Reverb each", false);
     then (200, [this] { snap ("s4-end"); });
+
+    // ---- 영상: 기기의 코덱으로 시험 영상을 만들어 붙이고, 앞뒤로 찾아가고, 보며 재생하고, 곡을 입혀 내보낸 것을 다시 읽는다 ----
+    if (! phonevideo::available())
+        return;
+    /** 시험 영상(makeTestVideo)의 이 시각의 밝기인지: 밝기 40 + 20 * 초 (좁은 범위의 YUV) */
+    static const auto near = [] (const juce::Image& image, double seconds)
+    {
+        const auto want = 1.164 * (40 + 20 * (int) seconds - 16);
+        return image.isValid() && std::abs (image.getPixelAt (image.getWidth() / 2, image.getHeight() / 2).getGreen() - want) < 9.0;
+    };
+    then (300, [this]
+    {
+        main_.closeHome();
+        session_.newProject (Session::ProjectTemplate::empty);
+        session_.setBpm (120.0);
+        if (auto* t = session_.addSoundTrack ("grand"))
+            writeTune (session_, *t, 0);
+        session_.setLoopRange (0.0, 12.0);
+        session_.setLoopEnabled (true);
+        session_.audioFolder().createDirectory();
+        const auto film = session_.audioFolder().getChildFile ("film.mp4");
+        juce::String error;
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        const auto made = phonevideo::makeTestVideo (film, 6.0, 1280, 720, error);
+        log ("BENCH six seconds of 720p test video encoded in " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0_, 0) + " ms");
+        check (made && film.getSize() > 1000, "the device makes a test video (" + error + ")");
+        if (made)
+            session_.video().set (film, "film.mp4");
+    });
+    then (1500, [this]
+    {
+        if (! session_.video().has())
+            return;
+        check (main_.videoWindow() != nullptr && main_.videoWindow()->isVisible(), "a song with a video opens its window");
+        juce::StringArray wrong;
+        auto worst = 0.0;
+        for (const auto t : { 0.5, 1.5, 2.5, 5.5, 3.5, 0.5 })
+        {
+            const auto from = juce::Time::getMillisecondCounterHiRes();
+            const auto image = session_.video().waitFor (t, 3000);
+            worst = juce::jmax (worst, juce::Time::getMillisecondCounterHiRes() - from);
+            if (! near (image, t))
+                wrong.add (juce::String (t, 1) + " s: " + (image.isValid() ? juce::String (image.getPixelAt (image.getWidth() / 2, image.getHeight() / 2).getGreen()) : juce::String ("none")));
+        }
+        const auto info = session_.video().info();
+        check (wrong.isEmpty(), "each moment shows its own picture, forwards and back " + wrong.joinIntoString (", ") + " " + session_.video().problem());
+        log ("BENCH video " + juce::String (info.width) + "x" + juce::String (info.height) + " " + info.codec + ", " + juce::String (info.seconds, 2) + " s, slowest jump " + juce::String (worst, 0) + " ms");
+        snap ("s5-video");
+    });
+    measure ("a song with its video window open", true);
+    then (100, [this]
+    {
+        if (! session_.video().has())
+            return;
+        Session::ExportOptions o;
+        o.format = Session::ExportOptions::Format::mp4;
+        const auto file = out_.getChildFile ("film-song.mp4");
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        const auto ok = session_.exportAudio (file, o);
+        log ("BENCH the song put on six seconds of video in " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0_, 0) + " ms");
+        check (ok && file.getSize() > 10000, "the song is put on the video (" + session_.lastExportError() + ")");
+        juce::String error;
+        if (const auto back = phonevideo::Reader::open (file, 320, error))
+            check (std::abs (back->info().seconds - 6.0) < 0.3 && near (back->frameAt (2.5), 2.5), "the picture in it is untouched (" + juce::String (back->info().seconds, 2) + " s)");
+        else
+            check (false, "the exported video opens (" + error + ")");
+        const auto wav = out_.getChildFile ("film-song.wav");
+        const auto decoded = phonemedia::decodeToWav (file, wav, error);
+        check (decoded, "and has a sound track " + error);
+        if (decoded)
+        {
+            juce::WavAudioFormat format;
+            if (const std::unique_ptr<juce::AudioFormatReader> r { format.createReaderFor (new juce::FileInputStream (wav), true) })
+            {
+                juce::AudioBuffer<float> b ((int) r->numChannels, (int) juce::jmin ((juce::int64) 48000 * 10, r->lengthInSamples));
+                r->read (&b, 0, b.getNumSamples(), 0, true, true);
+                const auto seconds = (double) r->lengthInSamples / r->sampleRate;
+                check (std::abs (seconds - 6.0) < 0.3 && b.getMagnitude (0, b.getNumSamples()) > 0.02f, "with the song in it, as long as the picture (" + juce::String (seconds, 2) + " s, peak " + juce::String (b.getMagnitude (0, b.getNumSamples()), 2) + ")");
+            }
+        }
+        wav.deleteFile();
+        file.deleteFile();
+    });
 }
 
 } // namespace pd

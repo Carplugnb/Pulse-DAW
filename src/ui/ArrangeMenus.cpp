@@ -2,6 +2,7 @@
 #include "Motion.h"
 #include "../engine/PerfLog.h"
 #include "ArrangeView.h"
+#include "../engine/VideoTrack.h"
 #include "Haptics.h"
 #include "AppSettings.h"
 #include "../plugins/BuiltIns.h"
@@ -730,6 +731,8 @@ void ArrangeView::showAddTrackMenu (bool extrasOnly)
     {
         session_.setChordTrackShown (! session_.chordTrackShown());
     });
+    if (phonevideo::available())
+        m.addItem (session_.video().has() ? u8 ("영상 창 열기") : u8 ("영상 보며 만들기… - 영상을 골라 창에 띄우고, 다 되면 그 영상에 입혀 내보내요"), [this] { if (onVideo) onVideo(); });
     ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withStandardItemHeight (40)
                          .withTargetScreenArea (localAreaToGlobal (juce::Rectangle<int> (8, 4, 40, 1))));
 }
