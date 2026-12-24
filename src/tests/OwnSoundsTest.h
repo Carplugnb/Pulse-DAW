@@ -322,6 +322,28 @@ inline void selfTestPulseWave (test::Checker& check)
                "sixty notes at once are capped at 32 and all end (" + juce::String (most) + ", " + juce::String (db (crowd, 3.5, 4.0), 0) + " dB after)");
     }
     {
+        // 다 사라지면 이펙트까지 쉬고, 다시 치면 처음과 같은 크기로 난다
+        P p;
+        ready (p);
+        juce::StringArray never, changed;
+        for (int i = 0; i < p.getNumPrograms(); i += 9)
+        {
+            p.setCurrentProgram (i);
+            p.reset();
+            const auto play = [&] { return db (run (p, 0.8, [] (int b, juce::AudioBuffer<float>&, juce::MidiBuffer& m) { if (b == 0) notes (m, { 60 }, true); if (b == 100) notes (m, { 60 }, false); }), 0.0, 0.8); };
+            const auto first = play();
+            auto seconds = 0.0;
+            for (; seconds < 60.0 && ! p.resting(); seconds += 0.5)
+                run (p, 0.5, [] (int, juce::AudioBuffer<float>&, juce::MidiBuffer&) {});
+            if (! p.resting())
+                never.add (p.getProgramName (i));
+            else if (const auto again = play(); std::abs (again - first) > 3.0f || p.resting())
+                changed.add (p.getProgramName (i) + " " + juce::String (first, 1) + "/" + juce::String (again, 1));
+        }
+        check (never.isEmpty() && changed.isEmpty(), "a quiet Pulse Wave rests, tail and all, and wakes with the next note" + (never.isEmpty() ? juce::String() : " (never rests: " + never.joinIntoString (", ") + ")")
+                   + (changed.isEmpty() ? juce::String() : " (changed: " + changed.joinIntoString (", ") + ")"));
+    }
+    {
         // 겹침(앨리어싱): 높은 톱니파에서 배음이 아닌 자리에 남는 것
         P p;
         ready (p);

@@ -251,10 +251,10 @@ inline void selfTestMixEffects (test::Checker& check)
         juce::StringArray never, deaf;
         for (const auto& info : builtInPlugins())
         {
-            if (info.isInstrument || ! info.ours())
+            if (info.isInstrument)
                 continue;
             WrappedProcessor p (info.create(), describe (info), &info);
-            if (dynamic_cast<own::Processor*> (&p.inner()) == nullptr)
+            if (dynamic_cast<own::Processor*> (&p.inner()) == nullptr && info.id != "pulse-master" && ! info.id.startsWith ("dragonfly-"))
                 continue;
             p.prepareToPlay (rate, 480);
             block (p, 0.5f);
@@ -270,7 +270,7 @@ inline void selfTestMixEffects (test::Checker& check)
             if (resting != 0.0f || woken < 1.0e-4f)
                 deaf.add (info.id);
         }
-        check (never.isEmpty() && deaf.isEmpty(), "our effects rest while it is quiet and wake with the first sound" + (never.isEmpty() ? String() : " (never rest: " + never.joinIntoString (", ") + ")")
+        check (never.isEmpty() && deaf.isEmpty(), "the effects rest while it is quiet and wake with the first sound" + (never.isEmpty() ? String() : " (never rest: " + never.joinIntoString (", ") + ")")
                    + (deaf.isEmpty() ? String() : " (do not wake: " + deaf.joinIntoString (", ") + ")"));
 
         const auto* info = findBuiltIn ("pulse-delay");

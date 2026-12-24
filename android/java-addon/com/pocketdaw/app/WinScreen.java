@@ -2,12 +2,10 @@ package com.pocketdaw.app;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Build;
-import android.os.Handler;
-import android.os.HandlerThread;
 import android.os.IBinder;
 import android.util.Log;
-import android.view.PixelCopy;
 import android.view.SurfaceControlViewHost;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -92,26 +90,16 @@ public final class WinScreen
              + ", " + mappedWindowCount() + " windows";
     }
 
-    /** 지금 기기 화면에 떠 있는 그림 [w, h, RGBA ...], 아래에서 위로. 다른 앱이 그린 화면은 앱 창을 통째로 베껴야 보인다. */
+    /** 지금 그려진 그림 [w, h, RGBA ...], 아래에서 위로. 다른 앱이 그린 화면은 여기서 베낄 수 없어서 그 앱에 달라고 한다 (크면 줄여서 온다). */
     public static int[] capture (View v, int timeoutMs)
     {
-        if (! (v instanceof HostedView) || ! v.isAttachedToWindow() || v.getWidth() <= 0 || v.getHeight() <= 0)
+        if (! (v instanceof HostedView) || ! ((HostedView) v).open)
             return null;
-        final int w = v.getWidth(), h = v.getHeight();
-        final Bitmap bitmap = Bitmap.createBitmap (w, h, Bitmap.Config.ARGB_8888);
-        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch (1);
-        final int[] status = { -1 };
-        final HandlerThread thread = new HandlerThread ("Pulse screen copy");
-        thread.start();
-        try
-        {
-            PixelCopy.request ((SurfaceView) v, bitmap, r -> { status[0] = r; done.countDown(); }, new Handler (thread.getLooper()));
-            done.await (timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
-        }
-        catch (Exception e) { Log.w (TAG, "capture", e); }
-        thread.quitSafely();
-        if (status[0] != PixelCopy.SUCCESS)
+        final byte[] png = WinHost.call (HostCalls.SCREEN_COPY, p -> p.writeInt (timeoutMs), android.os.Parcel::createByteArray, null);
+        final Bitmap bitmap = png != null && png.length > 0 ? BitmapFactory.decodeByteArray (png, 0, png.length) : null;
+        if (bitmap == null)
             return null;
+        final int w = bitmap.getWidth(), h = bitmap.getHeight();
         final int[] out = new int[2 + w * h];
         out[0] = w; out[1] = h;
         final int[] row = new int[w];

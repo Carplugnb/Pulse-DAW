@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
+import android.graphics.Bitmap;
 import android.hardware.display.DisplayManager;
 import android.os.Binder;
 import android.os.Build;
@@ -24,6 +25,7 @@ import android.widget.FrameLayout;
 
 import com.pocketdaw.winhost.HostCalls;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
@@ -111,7 +113,7 @@ public final class HostService extends Service
                 out.writeString (HostCalls.DESCRIPTOR);
                 return true;
             }
-            if (code < HostCalls.STATUS || code > HostCalls.LINKS)
+            if (code < HostCalls.STATUS || code > HostCalls.SCREEN_COPY)
                 return super.onTransact (code, in, out, flags);
             in.enforceInterface (HostCalls.DESCRIPTOR);
             final boolean ok = allowed();
@@ -224,6 +226,13 @@ public final class HostService extends Service
                 out.writeNoException();
                 return true;
             }
+            case HostCalls.SCREEN_COPY:
+            {
+                final byte[] png = copyScreen (in.readInt());
+                out.writeNoException();
+                out.writeByteArray (png);
+                return true;
+            }
             case HostCalls.SCREEN_DO:
             {
                 final String name = in.readString();
@@ -245,6 +254,30 @@ public final class HostService extends Service
         ui.post (task);
         try { return task.get (3, TimeUnit.SECONDS); }
         catch (Exception e) { Log.w (TAG, "onUi", e); return otherwise; }
+    }
+
+    /** 지금 그려진 화면 (긴 쪽이 640 을 넘지 않게 듬성듬성 뽑은 PNG) */
+    private byte[] copyScreen (int timeoutMs)
+    {
+        final View v = onUi (() -> WinScreen.view (this), null);
+        final int[] px = v != null ? WinScreen.capture (v, Math.min (timeoutMs, 3000)) : null; // [너비, 높이, RGBA …], 아래에서 위로
+        if (px == null || px.length < 3)
+            return null;
+        final int w = px[0], h = px[1], step = Math.max (1, (Math.max (w, h) + 639) / 640), sw = w / step, sh = h / step;
+        if (sw < 1 || sh < 1)
+            return null;
+        final int[] small = new int[sw * sh];
+        for (int y = 0; y < sh; ++y)
+            for (int x = 0; x < sw; ++x)
+            {
+                final int c = px[2 + (h - 1 - y * step) * w + x * step];
+                small[y * sw + x] = 0xff000000 | (c & 0xff00) | ((c & 0xff) << 16) | ((c >> 16) & 0xff);
+            }
+        final Bitmap bitmap = Bitmap.createBitmap (small, sw, sh, Bitmap.Config.ARGB_8888);
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        bitmap.compress (Bitmap.CompressFormat.PNG, 100, out);
+        bitmap.recycle();
+        return out.size() < 900000 ? out.toByteArray() : null;
     }
 
     private Object openScreen (IBinder token, int displayId, int w, int h)

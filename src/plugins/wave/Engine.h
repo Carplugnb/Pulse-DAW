@@ -38,7 +38,10 @@ public:
         last_ = -1.0f;
         for (auto& l : shared_) l.start (dice_);
         effects_.clear();
+        quiet_ = 0;
     }
+    /** 켜진 목소리도 이펙트의 꼬리도 없어서 쉬는 중인지. 메아리가 다시 나오기까지의 가장 긴 틈(2.5초)보다 오래 조용해야 끝난 것이다 */
+    bool resting() const { return quiet_ > (int) (3.0f * rate_); }
 
     void noteOn (int note, float velocity, const Patch& p)
     {
@@ -213,6 +216,13 @@ public:
                         newest = &v;
                 }
             // 이펙트
+            if (newest != nullptr)
+                quiet_ = 0;
+            else if (resting())
+            {
+                shown.voices.store (0, std::memory_order_relaxed);
+                continue;
+            }
             effect_ = p.v;
             for (int k = 0; k < p.numLinks; ++k)
             {
@@ -221,7 +231,14 @@ public:
                     effect_[(size_t) link.target] = moved (p.range[(size_t) link.target], effect_[(size_t) link.target], link.amount * global[link.source]);
             }
             effects_.process (left + at, right + at, m, effect_, p.bpm);
-            if (newest != nullptr)
+            if (newest == nullptr)
+            {
+                auto peak = 0.0f;
+                for (int i = at; i < at + m; ++i)
+                    peak = std::max (peak, std::max (std::abs (left[i]), std::abs (right[i])));
+                quiet_ = peak < 1.0e-6f ? quiet_ + m : 0;
+            }
+            else
             {
                 for (int s = 0; s < numSources; ++s)
                     shown.source[s].store (newest->source[s], std::memory_order_relaxed);
@@ -477,6 +494,7 @@ private:
     std::array<float, numParams> work_ {}, effect_ {};
     dsp::Dice dice_;
     Effects effects_;
+    int quiet_ = 0; // 켜진 목소리 없이 조용한 지 (표본)
 };
 
 } // namespace pd::wave

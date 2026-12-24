@@ -37,6 +37,9 @@ public final class HostCalls
     public static final int SCREEN_DO = FIRST + 8;
     /** String 주소 목록을 한 번에: 플러그인이 열어 달라고 한 인터넷 주소 → String[] */
     public static final int LINKS = FIRST + 9;
+    /** int 기다릴 시간(ms) → byte[] 지금 그려진 플러그인 화면의 PNG (한 번에 1 MB 까지라 긴 쪽을 줄인다). 못 읽으면 null.
+        묶어 띄운 화면은 부탁한 앱에서 베낄 수 없어서, 그린 앱이 준다: 까맣기만 한지 알아채는 데 쓴다 */
+    public static final int SCREEN_COPY = FIRST + 10;
 
     private HostCalls() {}
 }

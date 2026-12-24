@@ -127,6 +127,13 @@ namespace
     }
 
     /** 그림 위쪽(시험 신스의 GPU 칸)만. */
+    /** 그림을 CPU 로 그리는 가상 기기: Direct3D 로 그리는 칸(시험 신스의 위쪽과 가운데)은 비어 있는 것이 맞다. OpenGL 칸(맨 아래)만 본다 */
+    bool noRealGpu()
+    {
+        const auto n = bridge::gpuInfo().describe();
+        return n.containsIgnoreCase ("llvmpipe") || n.containsIgnoreCase ("SwiftShader");
+    }
+
     juce::Image topPart (const juce::Image& img, float share)
     {
         return img.isValid() ? img.getClippedImage (img.getBounds().withHeight (juce::jmax (1, juce::roundToInt ((float) img.getHeight() * share)))) : img;
@@ -455,7 +462,7 @@ void DeviceScenario::buildWine()
         if (const auto r = wineRuntime(); r && r->isAvailable())
         {
             linkOpener_ = std::make_unique<juce::ChildProcess>();
-            linkOpener_->start (r->programCommand ({ "start", linkForTest }), 0);
+            linkOpener_->start (r->programCommand ({ "start", linkForTest }), juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr);
         }
     });
     waitUntil ("a web page opened inside Wine", 60 * 1000, [this]
@@ -466,7 +473,12 @@ void DeviceScenario::buildWine()
     then (100, [this]
     {
         if (linkOpener_ != nullptr)
+        {
             check (links_.contains (linkForTest), "a web page opened by a Windows program reaches the app (" + links_.joinIntoString (" | ") + ")");
+            if (links_.isEmpty() && ! linkOpener_->isRunning())
+                for (const auto& line : juce::StringArray::fromLines (linkOpener_->readAllProcessOutput().getLastCharacters (1500)))
+                    log ("  start: " + line);
+        }
         linkOpener_.reset();
     });
 
@@ -476,7 +488,7 @@ void DeviceScenario::buildWine()
         for (const auto& line : gpuLines())
             log ("  gpu: " + line);
         joinTrack_ = {};
-        if (extraName_ != "PDTestSynth" || ! winscreen::hasVulkan() || ! wineRuntime() || ! wineRuntime()->root.getChildFile ("dxvk").isDirectory())
+        if (extraName_ != "PDTestSynth" || noRealGpu() || ! winscreen::hasVulkan() || ! wineRuntime() || ! wineRuntime()->root.getChildFile ("dxvk").isDirectory())
             return extraName_.clear();
         extraName_ = bridge::gpuInfo().dxvk() == "1.10.3" ? "2.4.1" : "1.10.3";
         wineEnvFile().replaceWithText (dxvkLogSettings + ("PD_DXVK=" + extraName_) + "\n");
@@ -686,7 +698,7 @@ void DeviceScenario::pluginSteps()
     waitUntil ("the GPU part of the plug-in screen", 20 * 1000, [this]
     {
         auto* view = remoteView();
-        return extraName_ != "PDTestSynth" || view == nullptr || ! view->usesScreen() || colourCount (topPart (screenImage(), 0.5f)) > 60;
+        return extraName_ != "PDTestSynth" || noRealGpu() || view == nullptr || ! view->usesScreen() || colourCount (topPart (screenImage(), 0.5f)) > 60;
     });
     then (1500, [this]
     {
@@ -700,7 +712,10 @@ void DeviceScenario::pluginSteps()
             if (extraName_ == "PDTestSynth")
             {
                 const auto n = colourCount (topPart (screenImage (true), 0.5f));
-                check (n > 60, "the part drawn with the GPU shows without a touch (" + juce::String (n) + " colours)");
+                if (noRealGpu())
+                    log ("no GPU in this device: the part drawn with Direct3D stays empty (" + juce::String (n) + " colours)");
+                else
+                    check (n > 60, "the part drawn with the GPU shows without a touch (" + juce::String (n) + " colours)");
                 if (const auto r = wineRuntime(); r && bridge::hasOpenGL (*r))
                 {
                     const auto gl = colourCount (bottomPart (screenImage(), 0.15f)); // 시험 신스 맨 아래 칸 (tests/plugin/GlPanel.cpp)
@@ -727,7 +742,7 @@ void DeviceScenario::pluginSteps()
         before_ = img;
         // 가운데쯤을 톡 (세럼: 오실레이터 쪽 칸)
         const auto area = view->editorArea();
-        view->sendTap ({ area.getWidth() / 2, area.getHeight() / 3 });
+        view->sendTap ({ area.getWidth() / 2, noRealGpu() ? area.getHeight() * 9 / 10 : area.getHeight() / 3 });
     });
     then (3000, [this]
     {
@@ -892,10 +907,10 @@ void DeviceScenario::pluginSteps()
         before_ = screenImage (true);
         const auto colours = colourCount (before_), gpuColours = colourCount (topPart (before_, 0.5f));
         log ("back in the app: " + view->describeScreen());
-        check (colours > 20 && (extraName_ != "PDTestSynth" || gpuColours > 60),
+        check (colours > 20 && (extraName_ != "PDTestSynth" || noRealGpu() || gpuColours > 60),
                extraName_ + "'s screen is still there after leaving the app and coming back (" + juce::String (colours) + " colours, GPU part " + juce::String (gpuColours) + ")");
         const auto area = view->editorArea();
-        view->sendTap ({ area.getWidth() / 3, area.getHeight() / 4 });
+        view->sendTap ({ area.getWidth() / 3, noRealGpu() ? area.getHeight() * 9 / 10 : area.getHeight() / 4 });
     });
     then (2500, [this]
     {

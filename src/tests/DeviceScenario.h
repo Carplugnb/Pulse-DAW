@@ -3,6 +3,7 @@
 #include "../ui/MainComponent.h"
 #include <atomic>
 #include <deque>
+#include <map>
 #include <thread>
 
 namespace pd::bridge { class RemoteEditorView; }
@@ -56,6 +57,7 @@ private:
     bool benchStopped_[3] {}; // 예전 방식 · 고친 것 · 버퍼까지 저절로 (DeviceScenarioBench.cpp 의 modes)
     int benchBest_[3] {}, benchLate_ = 0, benchBuffer0_ = 0;
     double benchCpu0_ = 0.0;
+    std::map<std::string, double> benchThreads0_;
     juce::Array<int> benchBuffers_;
     void handleSteps(); // 1 가운데 길이 손잡이 부분 (DeviceScenarioMore.cpp)
     void buildTempo();  // 1 의 끝: 빠르기 창 · Link (DeviceScenarioTempo.cpp)

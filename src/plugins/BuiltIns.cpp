@@ -422,6 +422,10 @@ WrappedProcessor::WrappedProcessor (std::unique_ptr<juce::AudioProcessor> p, juc
     : juce::AudioPluginInstance (busesOf (*p)), inner_ (std::move (p)), desc_ (std::move (d)), info_ (info)
 {
     own_ = dynamic_cast<own::Processor*> (inner_.get());
+    if (const auto id = info_ != nullptr ? info_->id : juce::String(); id == "pulse-master")
+        restsAfter_ = 1.0;
+    else if (id.startsWith ("dragonfly-"))
+        restsAfter_ = 3.0;
     if (info_ != nullptr && info_->programNames != nullptr)
         programNames_ = info_->programNames (*inner_);
 
@@ -490,11 +494,18 @@ static inline void clearMmxState() noexcept
    #endif
 }
 
+/** 이만큼(초) 조용하면 쉰다. 0 = 쉬지 않는다 */
+double WrappedProcessor::restsAfter() const
+{
+    return own_ != nullptr ? own_->sleepsAfter() : restsAfter_;
+}
+
 bool WrappedProcessor::sleeping() const
 {
-    const auto after = own_ != nullptr ? own_->sleepsAfter() : 0.0;
+    const auto after = restsAfter();
     return after > 0.0 && quietFor_ > after * rate_;
 }
+
 void WrappedProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     const juce::ScopedNoDenormals noDenormals;
@@ -523,7 +534,7 @@ void WrappedProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 return false;
         return true;
     };
-    const auto mayRest = own_ != nullptr && own_->sleepsAfter() > 0.0 && quiet (getTotalNumInputChannels());
+    const auto mayRest = restsAfter() > 0.0 && quiet (getTotalNumInputChannels());
     if (mayRest && sleeping())
     {
         buffer.clear();

@@ -86,12 +86,13 @@ inline int runUiTest (const juce::File& outDir)
     {
         auto menu = lastMenu();
         ui::dismissAllMenus();
-        for (auto& e : entriesOf (menu))
-            if (e.text.contains (text) && e.enabled && e.action != nullptr)
-            {
-                e.action();
-                return true;
-            }
+        for (const auto whole : { true, false }) // 똑같은 이름이 먼저다 ("Delay" 를 찾는데 "Pulse Delay" 를 누르지 않게)
+            for (auto& e : entriesOf (menu))
+                if ((whole ? e.text == text : e.text.contains (text)) && e.enabled && e.action != nullptr)
+                {
+                    e.action();
+                    return true;
+                }
         return false;
     };
     const auto snapshot = [&] (const juce::String& name)

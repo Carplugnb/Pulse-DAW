@@ -3,6 +3,8 @@
 #include "../engine/StallTrace.h"
 #include "../engine/Sounds.h"
 #include "../ui/SystemInfo.h"
+#include <fstream>
+#include <map>
 #if JUCE_LINUX || JUCE_ANDROID
  #include <sys/resource.h>
  #include <unistd.h>
@@ -24,6 +26,39 @@ double cpuTimeMs()
         return (double) (u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000.0 + (double) (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1000.0;
    #endif
     return 0.0;
+}
+
+/** 스레드마다 지금까지 쓴 CPU 시간 (ms). 이름이 같은 것은 더한다 */
+std::map<std::string, double> threadTimes()
+{
+    std::map<std::string, double> times;
+   #if JUCE_LINUX || JUCE_ANDROID
+    for (const auto& task : juce::File ("/proc/self/task").findChildFiles (juce::File::findDirectories, false))
+    {
+        const auto folder = task.getFullPathName().toStdString();
+        std::string name;
+        std::getline (std::ifstream (folder + "/comm") >> std::ws, name);
+        double ns = 0.0;
+        if (std::ifstream (folder + "/schedstat") >> ns)
+            times[name] += ns / 1.0e6;
+    }
+   #endif
+    return times;
+}
+
+/** 그동안 CPU 를 가장 많이 쓴 스레드들: "AudioTrack 12.3, main 4.0" (한 코어의 %) */
+juce::String busiestThreads (const std::map<std::string, double>& before, double ms, int most = 8)
+{
+    std::vector<std::pair<double, std::string>> used;
+    for (const auto& [name, t] : threadTimes())
+        if (const auto was = before.find (name); true)
+            used.push_back ({ (t - (was != before.end() ? was->second : 0.0)) * 100.0 / ms, name });
+    std::sort (used.rbegin(), used.rend());
+    juce::StringArray s;
+    for (const auto& [share, name] : used)
+        if (share >= 0.1 && s.size() < most)
+            s.add (juce::String (name) + " " + juce::String (share, 1));
+    return s.joinIntoString (", ");
 }
 
 /** 트랙 수마다 세 가지를 잰다: 예전 방식 · 오디오 스레드 고친 것(버퍼 그대로) · 버퍼까지 저절로 */
@@ -61,12 +96,14 @@ void DeviceScenario::buildBench()
         then (700, [this]
         {
             benchCpu0_ = cpuTimeMs();
+            benchThreads0_ = threadTimes();
             t0_ = juce::Time::getMillisecondCounterHiRes();
         });
         then (3000, [this, boost]
         {
             const auto ms = juce::Time::getMillisecondCounterHiRes() - t0_;
             log ("BENCH idle, " + juce::String (boost ? "new" : "old") + ": " + juce::String ((cpuTimeMs() - benchCpu0_) * 100.0 / ms, 0) + "% of one core");
+            log ("BENCH idle threads (% of one core): " + busiestThreads (benchThreads0_, ms));
             if (boost)
                 log ("BENCH audio threads: " + audioboost::describe());
         });
@@ -138,6 +175,8 @@ void DeviceScenario::buildBench()
                 if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
                     xruns0_ = dev->getXRunCount();
                 audioboost::takeLoad();
+                benchThreads0_ = threadTimes();
+                t0_ = juce::Time::getMillisecondCounterHiRes();
             });
             for (int i = 0; i < 40; ++i)
                 then (100, [this, mode]
@@ -159,12 +198,29 @@ void DeviceScenario::buildBench()
                      + "% (worst block " + juce::String (load.worst * 100.0, 0) + "%, " + juce::String (load.late) + " of " + juce::String (load.blocks) + " late), buffer "
                      + juce::String (session_.audioStream().buffer) + ", late samples " + juce::String (late) + ", worst screen stall " + juce::String (worstGapMs_, 0) + " ms, memory "
                      + juce::String (peakMemoryKb() / 1024) + " MB, decoded sounds " + juce::String (soundMemoryMb()) + " MB");
+                if (modes[mode].autoBuffer)
+                    log ("BENCH threads (% of one core): " + busiestThreads (benchThreads0_, juce::Time::getMillisecondCounterHiRes() - t0_));
                 if (session_.isPlaying())
                     session_.togglePlay();
                 if (xruns <= 1 && late == 0)
                     benchBest_[mode] = wanted;
                 else if (xruns > 12 || late > 40)
                     benchStopped_[mode] = true; // 더 늘려도 끊기기만 한다
+            });
+        }
+        if (wanted == 16) // 곡을 연 채 가만히 있을 때: 여운까지 사라진 뒤
+        {
+            then (9000, [this]
+            {
+                benchCpu0_ = cpuTimeMs();
+                benchThreads0_ = threadTimes();
+                t0_ = juce::Time::getMillisecondCounterHiRes();
+            });
+            then (3000, [this]
+            {
+                const auto ms = juce::Time::getMillisecondCounterHiRes() - t0_;
+                log ("BENCH idle with " + juce::String (session_.tracks().size()) + " tracks open: " + juce::String ((cpuTimeMs() - benchCpu0_) * 100.0 / ms, 0) + "% of one core ("
+                     + busiestThreads (benchThreads0_, ms) + ")");
             });
         }
     }

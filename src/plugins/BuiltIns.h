@@ -124,6 +124,8 @@ private:
     static BusesProperties busesOf (juce::AudioProcessor&);
     std::unique_ptr<juce::AudioProcessor> inner_;
     own::Processor* own_ = nullptr;  // 우리가 만든 것이면 그것
+    double restsAfter() const;
+    double restsAfter_ = 0.0;        // 남이 만든 것이 쉬기까지 (초, 0 = 쉬지 않는다)
     int quietFor_ = 0;               // 들어오고 나가는 것이 모두 조용한 지 (표본)
     double rate_ = 48000.0;
     juce::PluginDescription desc_;

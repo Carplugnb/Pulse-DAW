@@ -79,6 +79,8 @@ public:
     juce::String macroName (int i) const { return design_.macros[(size_t) i]; }
 
     const Engine::Shown& shown() const { return engine_.shown; }
+    /** 소리도 꼬리도 없어서 쉬는 중인지 (시험용) */
+    bool resting() const { return engine_.resting(); }
 
 private:
     /** 소리 스레드가 쓰는 묶음. 메시지 스레드가 새로 만들어 갈아 끼운다 */
