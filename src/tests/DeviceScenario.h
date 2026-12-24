@@ -63,6 +63,12 @@ private:
     std::unique_ptr<test::LinkPeer> linkPeer_;
     /** 기다리는 동안 화면 스레드가 얼마나 멈췄는지 · 메모리 · 자식 프로세스를 재서 남긴다 */
     void watchHealth (const juce::String& phase);
+    void pluginSteps(); // 2 · 7: 플러그인 하나를 넣고 소리와 화면을 본다
+    void buildLend();   // 6 공개판: 닫힌 판에 플러그인을 빌려준다
+    void buildBorrow(); // 7 닫힌 판: 공개판이 돌리는 플러그인을 쓴다
+    /** 함께 깔아 둔 다른 앱의 시나리오를 띄운다 */
+    static bool launchScenario (const juce::String& package, int scenario, juce::String& error);
+    double lastBusy_ = 0.0;
     int number_ = 1;
     double lastPoll_ = 0.0, worstGapMs_ = 0.0;
     juce::uint32 lastHealthLog_ = 0;

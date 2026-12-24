@@ -1,4 +1,4 @@
-// 실기기 시나리오 2 (Windows 플러그인: Wine + Box64)와 공통 도구.
+// 실기기 시나리오 2 (Windows 플러그인: Wine + Box64) · 6 · 7 (그것을 다른 앱에 빌려주고 빌려 쓰기)과 공통 도구.
 // 시나리오 3 (곡 하나 끝까지)은 DeviceScenarioSong.cpp.
 #include "DeviceScenario.h"
 #include "../bridge/WinScreen.h"
@@ -7,7 +7,9 @@
 #include <unistd.h>
 #include "../bridge/RemoteEditor.h"
 #include <set>
+#include "../bridge/AddOn.h"
 #include "../bridge/Bridge.h"
+#include "../bridge/HostSide.h"
 #if ! defined (_WIN32)
  #include <dirent.h>
 #endif
@@ -443,6 +445,103 @@ void DeviceScenario::buildWine()
         main_.browser().rescanAfterImport();
     });
     waitUntil ("extra plug-in scan", 10 * 60 * 1000, [this] { watchHealth ("scanning extra"); return extraName_.isEmpty() || ! main_.browser().isScanning(); });
+    pluginSteps();
+
+    // 7b. Windows 프로그램이 여는 인터넷 주소가 앱까지 오는지 (세럼의 인증 단추가 이 길이다). 브라우저는 열지 않는다
+    then (100, [this]
+    {
+        links_.clear();
+        linkOpener_.reset();
+        if (const auto r = wineRuntime(); r && r->isAvailable())
+        {
+            linkOpener_ = std::make_unique<juce::ChildProcess>();
+            linkOpener_->start (r->programCommand ({ "start", linkForTest }), 0);
+        }
+    });
+    waitUntil ("a web page opened inside Wine", 60 * 1000, [this]
+    {
+        links_.addArray (bridge::takeOpenedLinks());
+        return linkOpener_ == nullptr || ! links_.isEmpty();
+    });
+    then (100, [this]
+    {
+        if (linkOpener_ != nullptr)
+            check (links_.contains (linkForTest), "a web page opened by a Windows program reaches the app (" + links_.joinIntoString (" | ") + ")");
+        linkOpener_.reset();
+    });
+
+    // 8. 이 GPU 에서 다른 DXVK 로는 어떤지: 고르는 규칙(GpuInfo::dxvk)이 맞는지 기기마다 알아 둔다 (기록만 하고 판정하지 않는다)
+    then (300, [this]
+    {
+        for (const auto& line : gpuLines())
+            log ("  gpu: " + line);
+        joinTrack_ = {};
+        if (extraName_ != "PDTestSynth" || ! winscreen::hasVulkan() || ! wineRuntime() || ! wineRuntime()->root.getChildFile ("dxvk").isDirectory())
+            return extraName_.clear();
+        extraName_ = bridge::gpuInfo().dxvk() == "1.10.3" ? "2.4.1" : "1.10.3";
+        wineEnvFile().replaceWithText (dxvkLogSettings + ("PD_DXVK=" + extraName_) + "\n");
+        // Wine 프로세스를 새로 띄우려면 그 프로세스를 나눠 쓰는 플러그인이 모두 없어야 한다
+        for (auto* t : te::getAudioTracks (session_.edit()))
+            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)))
+                if (dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) != nullptr)
+                    session_.deleteTrack (*t);
+    });
+    then (4000, [this]
+    {
+        if (extraName_.isEmpty())
+            return;
+        const auto known = bridge::knownBridgedPlugins (session_.engine());
+        for (auto& d : known)
+            if (d.name == "PDTestSynth")
+                if (auto* t = session_.addPluginTrack (d))
+                {
+                    joinTrack_ = t->itemID;
+                    break;
+                }
+    });
+    waitUntil ("the synth with the other DXVK loads", 2 * 60 * 1000, [this]
+    {
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
+        return ext == nullptr || ext->getAudioPluginInstance() != nullptr || ! ext->isInitialisingAsync();
+    });
+    then (300, [this]
+    {
+        screenCache_ = {};
+        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
+        if (auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr)
+        {
+            main_.showPanel (MainComponent::Panel::plugins);
+            main_.pluginsArea().openView (t->itemID, ext->itemID, PluginDetailView::View::native);
+        }
+    });
+    waitUntil ("the GPU part with the other DXVK", 25 * 1000, [this]
+    {
+        auto* view = remoteView();
+        return view == nullptr || ! view->usesScreen() || view->errorText().isNotEmpty() || colourCount (topPart (screenImage(), 0.5f)) > 60;
+    });
+    then (1500, [this]
+    {
+        if (auto* view = remoteView(); view != nullptr && extraName_.isNotEmpty())
+        {
+            const auto img = screenImage (true);
+            log ("with DXVK " + extraName_ + " (" + wineRuntime()->root.getChildFile (".dxvk").loadFileAsString() + "): GPU part "
+                 + juce::String (colourCount (topPart (img, 0.5f))) + " colours, whole screen " + juce::String (colourCount (img)) + ". " + view->describeScreen());
+            for (const auto& line : gpuLines())
+                log ("  gpu: " + line);
+            juce::PNGImageFormat png;
+            if (auto out = out_.getChildFile ("x6-dxvk-" + extraName_ + ".png").createOutputStream())
+                png.writeImageToStream (img, *out);
+            main_.pluginsArea().closeDetail();
+        }
+        keepWineLogs (out_);
+        wineEnvFile().deleteFile();
+    });
+}
+
+/** 이름이 extraName_ 인 플러그인 하나를 트랙에 넣고, 소리와 자체 화면이 되는지: 이 앱이 돌릴 때(2)도, 다른 앱이 돌려 줄 때(7)도 같다 */
+void DeviceScenario::pluginSteps()
+{
     then (300, [this]
     {
         if (extraName_.isEmpty())
@@ -811,97 +910,97 @@ void DeviceScenario::buildWine()
         main_.pluginsArea().closeDetail();
     });
     then (1500, [] {});
+}
 
-    // 7b. Windows 프로그램이 여는 인터넷 주소가 앱까지 오는지 (세럼의 인증 단추가 이 길이다). 브라우저는 열지 않는다
+//==============================================================================
+/** 6 (공개판): 2번이 준비해 둔 것을, 함께 깔아 둔 닫힌 판에 빌려준다. 그 앱의 7번을 띄우고 다 쓸 때까지 기다린다 */
+void DeviceScenario::buildLend()
+{
+    then (500, [this]
+    {
+        if (session_.isPlaying())
+            session_.togglePlay();
+        session_.newProject (Session::ProjectTemplate::empty); // 우리 쪽 플러그인은 모두 놓는다
+        const auto r = wineRuntime();
+        check (r && r->isAvailable() && bridge::isPrefixReady (*r), "Windows is ready here (scenario 2 has run)");
+        juce::StringArray names;
+        for (const auto& d : bridge::knownBridgedPlugins (session_.engine()))
+            names.add (d.name);
+        check (names.contains ("PDTestSynth"), "there is a plug-in to lend [" + names.joinIntoString (", ") + "]");
+        juce::String error;
+        check (launchScenario ("com.semantilabs.daw", 7, error), "the other edition starts (" + error + ")");
+        lastBusy_ = juce::Time::getMillisecondCounterHiRes();
+    });
+    waitUntil ("the other app asks for a plug-in", 4 * 60 * 1000, [this] { watchHealth ("waiting for a borrower"); return bridge::lending().started > 0; });
+    // 하나도 돌지 않는 채로 40초: 다 썼다
+    waitUntil ("the other app is done", 10 * 60 * 1000, [this]
+    {
+        watchHealth ("lending");
+        if (bridge::lending().running > 0)
+            lastBusy_ = juce::Time::getMillisecondCounterHiRes();
+        return juce::Time::getMillisecondCounterHiRes() - lastBusy_ > 40000.0;
+    });
     then (100, [this]
     {
-        links_.clear();
-        linkOpener_.reset();
-        if (const auto r = wineRuntime(); r && r->isAvailable())
-        {
-            linkOpener_ = std::make_unique<juce::ChildProcess>();
-            linkOpener_->start (r->programCommand ({ "start", linkForTest }), 0);
-        }
-    });
-    waitUntil ("a web page opened inside Wine", 60 * 1000, [this]
-    {
-        links_.addArray (bridge::takeOpenedLinks());
-        return linkOpener_ == nullptr || ! links_.isEmpty();
-    });
-    then (100, [this]
-    {
-        if (linkOpener_ != nullptr)
-            check (links_.contains (linkForTest), "a web page opened by a Windows program reaches the app (" + links_.joinIntoString (" | ") + ")");
-        linkOpener_.reset();
-    });
-
-    // 8. 이 GPU 에서 다른 DXVK 로는 어떤지: 고르는 규칙(GpuInfo::dxvk)이 맞는지 기기마다 알아 둔다 (기록만 하고 판정하지 않는다)
-    then (300, [this]
-    {
-        for (const auto& line : gpuLines())
-            log ("  gpu: " + line);
-        joinTrack_ = {};
-        if (extraName_ != "PDTestSynth" || ! winscreen::hasVulkan() || ! wineRuntime() || ! wineRuntime()->root.getChildFile ("dxvk").isDirectory())
-            return extraName_.clear();
-        extraName_ = bridge::gpuInfo().dxvk() == "1.10.3" ? "2.4.1" : "1.10.3";
-        wineEnvFile().replaceWithText (dxvkLogSettings + ("PD_DXVK=" + extraName_) + "\n");
-        // Wine 프로세스를 새로 띄우려면 그 프로세스를 나눠 쓰는 플러그인이 모두 없어야 한다
-        for (auto* t : te::getAudioTracks (session_.edit()))
-            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)))
-                if (dynamic_cast<bridge::BridgedInstance*> (ext->getAudioPluginInstance()) != nullptr)
-                    session_.deleteTrack (*t);
-    });
-    then (4000, [this]
-    {
-        if (extraName_.isEmpty())
-            return;
-        const auto known = bridge::knownBridgedPlugins (session_.engine());
-        for (auto& d : known)
-            if (d.name == "PDTestSynth")
-                if (auto* t = session_.addPluginTrack (d))
-                {
-                    joinTrack_ = t->itemID;
-                    break;
-                }
-    });
-    waitUntil ("the synth with the other DXVK loads", 2 * 60 * 1000, [this]
-    {
-        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
-        auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr;
-        return ext == nullptr || ext->getAudioPluginInstance() != nullptr || ! ext->isInitialisingAsync();
-    });
-    then (300, [this]
-    {
-        screenCache_ = {};
-        auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_));
-        if (auto* ext = t != nullptr ? dynamic_cast<te::ExternalPlugin*> (session_.instrumentOf (*t)) : nullptr)
-        {
-            main_.showPanel (MainComponent::Panel::plugins);
-            main_.pluginsArea().openView (t->itemID, ext->itemID, PluginDetailView::View::native);
-        }
-    });
-    waitUntil ("the GPU part with the other DXVK", 25 * 1000, [this]
-    {
-        auto* view = remoteView();
-        return view == nullptr || ! view->usesScreen() || view->errorText().isNotEmpty() || colourCount (topPart (screenImage(), 0.5f)) > 60;
-    });
-    then (1500, [this]
-    {
-        if (auto* view = remoteView(); view != nullptr && extraName_.isNotEmpty())
-        {
-            const auto img = screenImage (true);
-            log ("with DXVK " + extraName_ + " (" + wineRuntime()->root.getChildFile (".dxvk").loadFileAsString() + "): GPU part "
-                 + juce::String (colourCount (topPart (img, 0.5f))) + " colours, whole screen " + juce::String (colourCount (img)) + ". " + view->describeScreen());
-            for (const auto& line : gpuLines())
-                log ("  gpu: " + line);
-            juce::PNGImageFormat png;
-            if (auto out = out_.getChildFile ("x6-dxvk-" + extraName_ + ".png").createOutputStream())
-                png.writeImageToStream (img, *out);
-            main_.pluginsArea().closeDetail();
-        }
+        const auto l = bridge::lending();
+        log ("lent " + juce::String (l.started) + " plug-in hosts, " + juce::String (l.running) + " still running");
+        check (l.started > 0 && l.running == 0, "a plug-in was lent, and given back");
+        for (const auto& a : bridge::hostside::askers())
+            log ("asked by " + a.package + (a.allowed ? " (allowed)" : " (not allowed)"));
         keepWineLogs (out_);
-        wineEnvFile().deleteFile();
     });
+}
+
+/** 7 (닫힌 판): 공개판이 돌리는 시험 신스를 트랙에 넣고, 소리와 화면이 오는지 */
+void DeviceScenario::buildBorrow()
+{
+    then (500, [this]
+    {
+        if (session_.isPlaying())
+            session_.togglePlay();
+        session_.newProject (Session::ProjectTemplate::empty);
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        const auto s = bridge::addon::status(); // 여기서 묶기 시작한다
+        check (s.stage != bridge::addon::Stage::missing, "the plug-in app is found");
+    });
+    waitUntil ("the plug-in app answers", 90 * 1000, [this]
+    {
+        watchHealth ("connecting");
+        const auto s = bridge::addon::status().stage;
+        return s == bridge::addon::Stage::ready || s == bridge::addon::Stage::missing || s == bridge::addon::Stage::notAllowed;
+    });
+    then (100, [this]
+    {
+        const auto s = bridge::addon::status();
+        log ("plug-in app: stage " + juce::String ((int) s.stage) + " '" + s.text + "', list " + s.listVersion + ", after " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0_) / 1000.0, 1) + " s");
+        check (s.stage == bridge::addon::Stage::ready, "the plug-in app is ready to run plug-ins for this one");
+        bgDone_ = false;
+        bgThread_ = std::thread ([this] { bgResult_ = bridge::addon::plugins(); bgDone_ = true; });
+    });
+    waitUntil ("its list of plug-ins", 20 * 1000, [this] { return bgDone_.load(); });
+    then (100, [this]
+    {
+        if (bgThread_.joinable())
+            bgThread_.join();
+        const auto n = bridge::registerAddOnPlugins (session_.engine(), bgResult_);
+        juce::StringArray names;
+        for (const auto& d : bridge::knownBridgedPlugins (session_.engine()))
+            names.add (d.name);
+        check (n > 0 && names.contains ("PDTestSynth"), "its plug-ins are in this app's list (" + juce::String (n) + ": " + names.joinIntoString (", ") + ")");
+        extraName_ = "PDTestSynth";
+        t0_ = juce::Time::getMillisecondCounterHiRes();
+        main_.showSide (MainComponent::Side::browser);
+        main_.browser().showInstruments();
+    });
+    then (600, [this] { snap ("b1-list"); main_.showSide (MainComponent::Side::none); });
+    pluginSteps();
+    then (300, [this]
+    {
+        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), joinTrack_)))
+            session_.deleteTrack (*t); // 돌려준다
+        session_.newProject (Session::ProjectTemplate::empty);
+    });
+    then (3000, [this] { snap ("b9-end"); });
 }
 
 juce::Image DeviceScenario::screenImage (bool fresh)

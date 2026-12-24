@@ -146,6 +146,9 @@ int startHostForOthers (int port, juce::String& error);
 /** 돌고 있으면 비어 있고, 끝났으면 끝난 코드. */
 std::optional<int> hostForOthersExit (int id);
 void killHostForOthers (int id);
+/** 다른 앱에 빌려준 호스트: 지금 도는 수, 켠 뒤로 띄운 수 */
+struct Lending { int running = 0, started = 0; };
+Lending lending();
 /** 검사로 찾은 Windows 플러그인을 적어 두는 파일 (다른 앱에 알려 줄 목록). */
 juce::File knownPluginsFile();
 void writeKnownPlugins (te::Engine&);

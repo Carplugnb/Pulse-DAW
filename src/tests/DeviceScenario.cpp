@@ -139,6 +139,44 @@ int DeviceScenario::scenarioNumber()
 #endif
 }
 
+bool DeviceScenario::launchScenario (const juce::String& package, int scenario, juce::String& error)
+{
+#if JUCE_ANDROID
+    auto* env = juce::getEnv();
+    const auto activity = juce::getMainActivity();
+    const juce::LocalRef<jclass> cls { env->FindClass ("android/content/Intent") };
+    if (activity == nullptr || cls == nullptr)
+    {
+        juce::jniCheckHasExceptionOccurredAndClear();
+        error = "no activity";
+        return false;
+    }
+    const auto text = [] (const juce::String& s) { return juce::javaString (s); };
+    const juce::LocalRef<jobject> intent { env->NewObject (cls.get(), env->GetMethodID (cls.get(), "<init>", "(Ljava/lang/String;)V"), text ("com.google.intent.action.TEST_LOOP").get()) };
+    // 고치는 함수마다 같은 Intent 를 돌려준다
+    const auto with = [&] (const char* name, const char* signature, auto... values)
+    {
+        const juce::LocalRef<jobject> same { env->CallObjectMethod (intent.get(), env->GetMethodID (cls.get(), name, signature), values...) };
+    };
+    with ("setPackage", "(Ljava/lang/String;)Landroid/content/Intent;", text (package).get());
+    with ("setType", "(Ljava/lang/String;)Landroid/content/Intent;", text ("application/javascript").get());
+    with ("putExtra", "(Ljava/lang/String;I)Landroid/content/Intent;", text ("scenario").get(), (jint) scenario);
+    with ("addFlags", "(I)Landroid/content/Intent;", (jint) 0x10000000); // FLAG_ACTIVITY_NEW_TASK
+    const juce::LocalRef<jclass> activityClass { env->GetObjectClass (activity.get()) };
+    env->CallVoidMethod (activity.get(), env->GetMethodID (activityClass.get(), "startActivity", "(Landroid/content/Intent;)V"), intent.get());
+    if (juce::jniCheckHasExceptionOccurredAndClear())
+    {
+        error = package + " is not installed";
+        return false;
+    }
+    return true;
+#else
+    juce::ignoreUnused (package, scenario);
+    error = "only on a device";
+    return false;
+#endif
+}
+
 juce::File DeviceScenario::stallFile()
 {
     return defaultOutputFolder().getChildFile ("stalls-" + juce::String (scenarioNumber()) + ".txt");
@@ -212,6 +250,10 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         buildBench();
     else if (number_ == 5)
         buildStudio();
+    else if (number_ == 6)
+        buildLend();
+    else if (number_ == 7)
+        buildBorrow();
     else
         build();
     log ("start scenario " + juce::String (number_) + ", output " + out_.getFullPathName());

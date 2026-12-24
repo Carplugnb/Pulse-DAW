@@ -1819,8 +1819,20 @@ void killHostForOthers (int id)
     if (const auto it = l.hosts.find (id); it != l.hosts.end())
         it->second->kill();
 }
+
+Lending lending()
+{
+    auto& l = lent();
+    const juce::ScopedLock sl (l.lock);
+    Lending out;
+    out.started = l.last;
+    for (const auto& [id, host] : l.hosts)
+        out.running += host->isRunning() ? 1 : 0;
+    return out;
+}
 #else
 int startHostForOthers (int, juce::String&) { return 0; }
+Lending lending() { return {}; }
 std::optional<int> hostForOthersExit (int) { return 255; }
 void killHostForOthers (int) {}
 #endif

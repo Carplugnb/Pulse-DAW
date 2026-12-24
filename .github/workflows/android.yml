@@ -29,16 +29,20 @@ on:
         options: [robo, gameloop, return]
         default: robo
       scenario:
-        description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지 · 4 한계 재기(트랙 수 · 지연 · 켜지는 시간) · 5 노래하는 트랙과 직접 만든 악기'
+        description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지 · 4 한계 재기(트랙 수 · 지연 · 켜지는 시간) · 5 노래하는 트랙과 직접 만든 악기 · 6 함께 깐 닫힌 판에 Windows 플러그인 빌려주기 (2,6 과 addon_run)'
         type: string
         default: '1'
       edition:
-        description: '판 (docs/EDITIONS.md): open = 공개판 APK, play = 소스를 닫은 구글 플레이판 .aab'
+        description: '판 (docs/EDITIONS.md): open = 공개판 APK, closed = 소스를 닫은 판 APK, play = 소스를 닫은 구글 플레이판 .aab'
         type: choice
-        options: [open, play]
+        options: [open, closed, play]
         default: open
       apk_run:
         description: '새로 빌드하지 않고 이미 끝난 Android 실행의 APK 로 테스트만 (실행 번호)'
+        type: string
+        default: ''
+      addon_run:
+        description: '함께 깔 다른 판의 APK 가 있는 Android 실행 번호 (두 앱을 함께 시험할 때: 시나리오 6)'
         type: string
         default: ''
 
@@ -159,6 +163,7 @@ jobs:
           fi
           args=()
           [ "$EDITION" = play ] && args=(--edition closed --store play)
+          [ "$EDITION" = closed ] && args=(--edition closed)
           PocketDAW/tools/prepare_android.sh "$PWD/build-projucer/extras/Projucer/Projucer_artefacts/Release/Projucer" "${args[@]}"
 
       # 메이븐 저장소가 잠깐 막히면(429) 빌드가 통째로 실패했다: 받은 부품을 남겨 두고, 받는 단계만 몇 번 다시 해 본다
@@ -189,14 +194,21 @@ jobs:
           [ "$EDITION" = play ] && task=bundleRelease_Release || task=assembleRelease_Release
           ./gradlew --no-daemon --stacktrace "$task"
 
-      # 구글 플레이판: 실제로 컴파일된 파일이 모두 닫힌 판에 넣어도 되는 부품인지, 꾸러미가 플레이의 규칙에 맞는지
-      - name: 구글 플레이판 확인
-        if: env.EDITION == 'play'
+      # 닫힌 판: 실제로 컴파일된 파일이 모두 넣어도 되는 부품인지
+      - name: 닫힌 판의 부품 확인
+        if: env.EDITION != 'open'
         run: |
           exec > >(tee -a "$LOG") 2>&1
           set -o pipefail
           dir="$(dirname "$(find PocketDAW/Builds/Android/app/.cxx -name build.ninja -path '*arm64*' | head -1)")"
           python3 PocketDAW/tools/parts.py check --edition closed --build "$dir" --te tracktion_engine/modules
+
+      # 구글 플레이판: 꾸러미가 플레이의 규칙에 맞는지
+      - name: 구글 플레이판 확인
+        if: env.EDITION == 'play'
+        run: |
+          exec > >(tee -a "$LOG") 2>&1
+          set -o pipefail
           curl -sSfL -o bundletool.jar https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
           mkdir -p bundle-check
           python3 PocketDAW/tools/check_bundle.py "$(find PocketDAW/Builds/Android/app/build/outputs/bundle -name '*.aab' | head -1)" --bundletool bundletool.jar --work bundle-check
@@ -299,6 +311,15 @@ jobs:
           run-id: ${{ inputs.apk_run || github.run_id }}
           github-token: ${{ github.token }}
 
+      - name: 함께 깔 다른 판
+        uses: actions/download-artifact@v4
+        if: steps.key.outputs.ok == '1' && inputs.addon_run != ''
+        with:
+          name: PocketDAW-android
+          path: addon
+          run-id: ${{ inputs.addon_run }}
+          github-token: ${{ github.token }}
+
       # 시나리오 2: 가장 최근에 성공한 Windows 브리지 빌드의 런타임 묶음 · 시험 신스를 기기 Download 폴더에 넣는다
       - name: Wine 런타임 묶음 받기 (시나리오 2)
         id: wine
@@ -361,7 +382,12 @@ jobs:
         run: |
           apk=$(find apk -name '*.apk' -o -name '*.aab' | head -1)
           # 앱의 이름표는 판마다 다르다 (src/Edition.h): 결과를 꺼낼 폴더
-          case "$apk" in *.aab) id=com.semantilabs.daw ;; *) id=com.pocketdaw.app ;; esac
+          case "$apk" in
+            *.aab) id=com.semantilabs.daw ;;
+            *) id=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump packagename "$apk") ;;
+          esac
+          echo "시험할 앱: $id"
+          pull="/sdcard/Android/data/$id/files/scenario"
           dir="pulse-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           args=()
           IFS=';' read -ra devs <<< "${{ steps.dev.outputs.devices }}"
@@ -374,9 +400,16 @@ jobs:
             timeout=10m
             if [ -n "${{ steps.wine.outputs.files }}" ]; then extra+=(--other-files "${{ steps.wine.outputs.files }}"); timeout=30m; fi
             case "$scenario" in *3*) [ "$timeout" = "10m" ] && timeout=20m ;; esac
+            # 다른 판을 함께 깔았으면 그 앱이 남긴 결과도 가져온다
+            other=$(find addon -name '*.apk' 2>/dev/null | head -1)
+            if [ -n "$other" ]; then
+              extra+=(--additional-apks "$other")
+              pull="$pull,/sdcard/Android/data/com.semantilabs.daw/files/scenario"
+              timeout=45m
+            fi
             gcloud firebase test android run --type game-loop --app "$apk" "${args[@]}" --scenario-numbers "$scenario" \
               --timeout "$timeout" --results-dir "$dir" --performance-metrics --record-video "${extra[@]}" \
-              --directories-to-pull "/sdcard/Android/data/$id/files/scenario" 2>&1 | tee ftl.log
+              --directories-to-pull "$pull" 2>&1 | tee ftl.log
           elif [ "${{ inputs.testtype }}" = "return" ]; then
             gcloud firebase test android run --type instrumentation --app "$apk" --test return-test.apk "${args[@]}" \
               --timeout 5m --results-dir "$dir" --record-video \
