@@ -54,8 +54,8 @@ private:
     void buildStudio(); // 5: 노래하는 트랙 · 직접 만든 신스와 이펙트 (DeviceScenarioStudio.cpp)
     int lateSounds() const;
     juce::int64 soundMemoryMb() const;
-    bool benchStopped_[3] {}; // 예전 방식 · 고친 것 · 버퍼까지 저절로 (DeviceScenarioBench.cpp 의 modes)
-    int benchBest_[3] {}, benchLate_ = 0, benchBuffer0_ = 0;
+    bool benchStopped_[4] {}; // 견주는 방식마다 (DeviceScenarioBench.cpp 의 modes)
+    int benchBest_[4] {}, benchLate_ = 0, benchBuffer0_ = 0;
     double benchCpu0_ = 0.0;
     std::map<std::string, double> benchThreads0_;
     juce::Array<int> benchBuffers_;

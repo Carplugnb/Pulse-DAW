@@ -99,6 +99,27 @@ struct CallbackSeat
 };
 CallbackSeat callbackSeat;
 
+/** 큰 일꾼은 콜백이 앉은 코어를 비켜 앉는다. 콜백은 실시간이라 같은 코어에 걸린 일꾼은 콜백이 쉴 때까지 한 발짝도 못 가는데, 기기에 따라
+    시스템이 일꾼을 그리로 깨우는 것 같다 (갤럭시 A15: 콜백이 84% 일하는 동안 큰 일꾼은 23% 만 일했다). 시나리오 4 로 재어 보고 켠다. */
+std::atomic<bool> apart { false };
+int callbackCpu = -1; // 콜백 스레드에서만
+std::atomic<bool> seatAgain { false };
+
+void blockStarts()
+{
+    const auto cpu = sched_getcpu();
+    if (cpu == callbackCpu && ! seatAgain.load (std::memory_order_relaxed))
+        return;
+    seatAgain = false;
+    callbackCpu = cpu;
+    auto others = fastCores;
+    if (apart.load (std::memory_order_relaxed) && cpu >= 0 && cpu < CPU_SETSIZE && CPU_ISSET (cpu, &others) && CPU_COUNT (&others) > 1)
+        CPU_CLR (cpu, &others);
+    for (auto& slot : workerIds)
+        if (const auto id = slot.load (std::memory_order_relaxed); id > 0)
+            seat (id, others);
+}
+
 /** 안드로이드의 성능 힌트(ADPF). Android 13 부터 있고, 없으면 아무것도 하지 않는다. */
 struct Hints
 {
@@ -147,6 +168,7 @@ void workerStarted (int index)
         if (int empty = slot.load(); (empty == 0 || ! alive (std::abs (empty))) && slot.compare_exchange_strong (empty, slow ? -tid : tid))
             break;
     threadsChanged = true;
+    seatAgain = true;
 }
 
 void onAudioThread (juce::int64 took, juce::int64 length)
@@ -219,6 +241,9 @@ void install()
             }
     choosy = ! seats.slow.empty();
     cores.speedNow = speedNow;
+    if (choosy)
+        cores.blockStarts = blockStarts;
+    tracktion::graph::pulseWatch.cpuNow = [] { return juce::jmax (0, sched_getcpu()); };
     hints(); // dlopen 은 여기서 (오디오 스레드에서 하지 않게)
    #endif
     tracktion::graph::pulseWorkerStarted = workerStarted;
@@ -315,6 +340,45 @@ void setEnabled (bool on)
 {
     enabled = on;
     tracktion::graph::pulseCores.plain = ! on;
+}
+
+void setApart ([[maybe_unused]] bool on)
+{
+   #if JUCE_ANDROID
+    apart = on;
+    seatAgain = true;
+   #endif
+}
+
+void watch (bool on)
+{
+    auto& w = tracktion::graph::pulseWatch;
+    w.on = false;
+    w.clear();
+    w.on = on;
+}
+
+juce::String watched()
+{
+    const auto& w = tracktion::graph::pulseWatch;
+    const auto n = (double) juce::jmax (1u, w.blocks.load());
+    const auto ms = [n] (juce::int64 ns) { return juce::String ((double) ns * 1.0e-6 / n, 2); };
+    juce::String t;
+    t << "block " << ms (w.length.load()) << " ms, called " << juce::String ((double) w.fastCalled.load() / n, 1) << " big + " << juce::String ((double) w.slowCalled.load() / n, 1)
+      << " small, all later in " << juce::roundToInt (100.0 * (double) w.calledLater.load() / n) << "%, last " << ms (w.tail.load()) << " ms nothing free";
+    for (size_t i = 0; i < w.threads.size(); ++i)
+    {
+        const auto& one = w.threads[i];
+        if (one.blocks.load() == 0)
+            continue;
+        t << " | " << (i == 0 ? juce::String ("callback") : ((int) i <= tracktion::graph::pulseCores.fastWorkers ? "big " : "small ") + juce::String (i)) << ": "
+          << ms (one.busy.load()) << " ms, " << juce::String ((double) one.pieces.load() / n, 1) << " pieces, in " << juce::roundToInt (100.0 * one.blocks.load() / n) << "% of blocks, +"
+          << juce::String ((double) one.late.load() * 1.0e-6 / one.blocks.load(), 2) << " ms, cpu";
+        for (size_t c = 0; c < one.cpu.size(); ++c)
+            if (const auto k = one.cpu[c].load(); k * 50 > one.blocks.load())
+                t << " " << (int) c << ":" << juce::roundToInt (100.0 * k / one.blocks.load()) << "%";
+    }
+    return t;
 }
 
 /** 재생을 누르기 직전에 부른다: 일이 늘고 나서 옮기면 첫 블록이 늦는다 (메시지 스레드) */

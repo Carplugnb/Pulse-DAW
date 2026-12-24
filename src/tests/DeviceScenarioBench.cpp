@@ -61,9 +61,9 @@ juce::String busiestThreads (const std::map<std::string, double>& before, double
     return s.joinIntoString (", ");
 }
 
-/** 트랙 수마다 세 가지를 잰다: 예전 방식 · 오디오 스레드 고친 것(버퍼 그대로) · 버퍼까지 저절로 */
-struct BenchMode { const char* name; bool boost, autoBuffer; };
-const BenchMode modes[] = { { "old", false, false }, { "new", true, false }, { "auto", true, true } };
+/** 트랙 수마다 네 가지를 잰다: 예전 방식 · 코어를 알고 나누는 것(지금 방식) · 거기에 큰 일꾼이 콜백을 비켜 앉는 것 · 지금 방식에 버퍼까지 저절로 */
+struct BenchMode { const char* name; bool boost, apart, autoBuffer; };
+const BenchMode modes[] = { { "old", false, false, false }, { "new", true, false, false }, { "apart", true, true, false }, { "auto", true, false, true } };
 
 /** 흔히 함께 쓰는 악기들 (녹음 여덟 · 합성 넷) */
 const char* const band[] = { "grand", "finger", "strings", "clean", "supersaw", "tine", "brass", "warmpad", "marimba", "acid", "flute", "organ-jazz" };
@@ -113,7 +113,7 @@ void DeviceScenario::buildBench()
     {
         then (100, [this, wanted]
         {
-            if (benchStopped_[0] && benchStopped_[1] && benchStopped_[2])
+            if (std::all_of (std::begin (benchStopped_), std::end (benchStopped_), [] (bool stopped) { return stopped; }))
                 return;
             const auto t = juce::Time::getMillisecondCounterHiRes();
             const auto had = session_.tracks().size();
@@ -160,6 +160,7 @@ void DeviceScenario::buildBench()
                 if (benchStopped_[mode])
                     return;
                 audioboost::setEnabled (modes[mode].boost);
+                audioboost::setApart (modes[mode].apart);
                 session_.setAutoBuffer (modes[mode].autoBuffer);
                 session_.seek (0.0);
                 if (! session_.isPlaying())
@@ -175,6 +176,7 @@ void DeviceScenario::buildBench()
                 if (auto* dev = session_.deviceManager().getCurrentAudioDevice())
                     xruns0_ = dev->getXRunCount();
                 audioboost::takeLoad();
+                audioboost::watch (true);
                 benchThreads0_ = threadTimes();
                 t0_ = juce::Time::getMillisecondCounterHiRes();
             });
@@ -198,6 +200,8 @@ void DeviceScenario::buildBench()
                      + "% (worst block " + juce::String (load.worst * 100.0, 0) + "%, " + juce::String (load.late) + " of " + juce::String (load.blocks) + " late), buffer "
                      + juce::String (session_.audioStream().buffer) + ", late samples " + juce::String (late) + ", worst screen stall " + juce::String (worstGapMs_, 0) + " ms, memory "
                      + juce::String (peakMemoryKb() / 1024) + " MB, decoded sounds " + juce::String (soundMemoryMb()) + " MB");
+                log ("BENCH shares, " + juce::String (wanted) + " " + modes[mode].name + ": " + audioboost::watched());
+                audioboost::watch (false);
                 if (modes[mode].autoBuffer)
                     log ("BENCH threads (% of one core): " + busiestThreads (benchThreads0_, juce::Time::getMillisecondCounterHiRes() - t0_));
                 if (session_.isPlaying())
@@ -228,8 +232,12 @@ void DeviceScenario::buildBench()
     then (300, [this]
     {
         audioboost::setEnabled (true);
+        audioboost::setApart (false);
         session_.setAutoBuffer (true);
-        log ("BENCH most tracks without a dropout: old " + juce::String (benchBest_[0]) + ", new " + juce::String (benchBest_[1]) + ", new with automatic buffer " + juce::String (benchBest_[2]));
+        juce::StringArray best;
+        for (size_t i = 0; i < std::size (modes); ++i)
+            best.add (juce::String (modes[i].name) + " " + juce::String (benchBest_[i]));
+        log ("BENCH most tracks without a dropout: " + best.joinIntoString (", "));
         const auto best = juce::jmax (benchBest_[1], benchBest_[2]);
         check (best >= 16, "at least 16 instrument tracks play without a dropout (" + juce::String (best) + ")");
         // 큰 프로젝트 저장 · 다시 열기

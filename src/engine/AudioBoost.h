@@ -53,4 +53,10 @@ bool isEnabled();
 /** 재생을 누르기 직전에 (메시지 스레드): 콜백 스레드를 미리 빠른 코어로 옮긴다. */
 void expectLoad();
 
+/** 누가 언제 얼마나 일했는지 센다 (기기를 재는 시나리오 4). watched(): 센 것을 한 줄로 */
+void watch (bool);
+juce::String watched();
+/** 큰 일꾼이 콜백의 코어를 비켜 앉는지 (아직 견주어 보는 중: 처음에는 꺼져 있다) */
+void setApart (bool);
+
 } // namespace pd::audioboost

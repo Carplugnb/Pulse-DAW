@@ -91,14 +91,16 @@ struct DeviceInfo
     int ramMB = 0;
     juce::int64 topFreqKHz = 0;
     int bigCores = 0, totalCores = 0;
+    double topWork = 0.0;
     DeviceClass klass = DeviceClass::capable;
 };
 
-/** 숫자만으로 정한다 (시험할 수 있게). 모르는 값(0)은 좋게 본다 (데스크톱 등). */
-inline DeviceClass classify (int ramMB, juce::int64 topFreqKHz, int bigCores)
+/** 숫자만으로 정한다 (시험할 수 있게). 모르는 값(0)은 좋게 본다 (데스크톱 등).
+    topWork: 가장 빠른 코어가 하는 일 (Cortex-A53 1 GHz 가 1). 클럭이 높아도 옛 코어면 (스냅드래곤 680 의 A73 2.4 GHz) 낮은 기기다. */
+inline DeviceClass classify (int ramMB, juce::int64 topFreqKHz, int bigCores, double topWork = 0.0)
 {
     const auto ramKnown = ramMB > 0, freqKnown = topFreqKHz > 0;
-    if ((ramKnown && ramMB < 5500) || (freqKnown && topFreqKHz < 2200000) || (bigCores > 0 && bigCores < 2))
+    if ((ramKnown && ramMB < 5500) || (freqKnown && topFreqKHz < 2200000) || (bigCores > 0 && bigCores < 2) || (topWork > 0.0 && topWork < 6.0))
         return DeviceClass::low;
     if ((! ramKnown || ramMB >= 7500) && (! freqKnown || topFreqKHz >= 3000000) && (bigCores == 0 || bigCores >= 4))
         return DeviceClass::recommended;
@@ -113,12 +115,15 @@ inline DeviceInfo deviceInfo()
     const auto cores = readCores();
     d.totalCores = (int) cores.size();
     for (auto& c : cores)
+    {
         d.topFreqKHz = juce::jmax (d.topFreqKHz, c.maxFreq);
+        d.topWork = juce::jmax (d.topWork, workPerClock (c.part) * (double) c.maxFreq / 1.0e6);
+    }
     d.bigCores = (int) seats().fast.size();
    #else
     d.totalCores = juce::SystemStats::getNumCpus();
    #endif
-    d.klass = classify (d.ramMB, d.topFreqKHz, d.bigCores);
+    d.klass = classify (d.ramMB, d.topFreqKHz, d.bigCores, d.topWork);
     return d;
 }
 
