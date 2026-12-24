@@ -2,6 +2,7 @@
 #include <iostream>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "engine/AudioBoost.h"
+#include "engine/LinkSync.h"
 #include "engine/StallTrace.h"
 #include "engine/Session.h"
 #include "tests/PaintBench.h"
@@ -199,6 +200,7 @@ public:
             stalltrace::start (DeviceScenario::stallFile());
         }
         audioboost::install(); // 엔진이 오디오 스레드를 만들기 전에
+        LinkSync::holdNetwork = systeminfo::holdMulticast;
        #if JUCE_ANDROID
         // 일부 기기(안드로이드 15 에뮬레이터 등)는 HOME 이 비어 있다. 내장 신스(OB-Xf 등)가 HOME 아래에 공장 패치를 풀다가
         // 예외로 앱이 죽었다 (Firebase Test Lab). 비었거나 쓸 수 없으면 앱 자료 폴더로 둔다.
@@ -313,12 +315,24 @@ public:
             window_->main().captureThumbnail();
         if (session_ != nullptr)
         {
+            // 다른 기기와 맞추는 중이었으면 먼저 빠진다 (우리가 멈춘다고 상대까지 멈추지 않게). 돌아오면 다시 켠다
+            if (session_->link().isEnabled())
+            {
+                linkPaused_ = true;
+                session_->link().setEnabled (false);
+            }
             if (session_->isPlaying())
                 session_->togglePlay();
             // 답이 늦은 Windows 플러그인을 오래 기다리면 안드로이드가 '응답 없음' 으로 앱을 닫는다
             const bridge::StatePatience patience (2500);
             session_->save();
         }
+    }
+
+    void resumed() override
+    {
+        if (session_ != nullptr && std::exchange (linkPaused_, false))
+            session_->link().setEnabled (true);
     }
 
     bool backButtonPressed() override
@@ -332,6 +346,7 @@ private:
     theme::LookAndFeel lookAndFeel_;
     std::unique_ptr<Session> session_;
     std::unique_ptr<DeviceScenario> scenario_;
+    bool linkPaused_ = false; // 앱이 뒤로 가 있는 동안 Link 를 꺼 두었다
     std::unique_ptr<MainWindow> window_;
     std::unique_ptr<RuntimeCheck> runtimeCheck_;
 };

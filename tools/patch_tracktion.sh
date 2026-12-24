@@ -424,3 +424,253 @@ if 'pulseWaveTables' not in s:
 PY
 grep -q "pulseWaveTables" "$T/tracktion_engine/utilities/tracktion_Oscillators.cpp"
 echo "Tracktion 파형 표 패치 완료"
+
+# 10) 다른 기기와 함께 시작하고 함께 가기 (Ableton Link, src/engine/LinkSync.cpp). 엔진에도 Link 를 쓰는 코드가 있지만, 시작할 때 자리를
+#     초와 박을 섞어 계산해서 어긋나고, 그 어긋남을 재생 빠르기를 50% 까지 바꿔 가며 따라잡는다 (오디오의 음이 흔들린다). 그래서 그 코드는
+#     꺼 두고 문만 낸다. 표시: pulseSync
+#     - 시작을 붙잡아 두기: 자리와 루프를 정해 놓고 (cue), 앱이 "지금" 이라고 할 때 그 블록에서 정확히 그 자리부터 튼다
+#     - 블록마다 그 블록이 시작하는 자리를 앱에 알린다: 앱이 아주 조금씩 (setTempoAdjustment) 맞춘다
+python3 - "$T/tracktion_graph/tracktion_graph/tracktion_PlayHead.h" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.h" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp" "$T/tracktion_engine/playback/tracktion_TransportControl.cpp" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp" <<'PY'
+import sys
+head, ctxh, ctx, transport, devices = sys.argv[1:6]
+
+def edit(p, pairs):
+    s = open(p).read()
+    if 'pulseSync' in s:
+        return
+    for a, b in pairs:
+        assert s.count(a) == 1, (p, s.count(a), a)
+        s = s.replace(a, b)
+    open(p, 'w').write(s)
+
+edit(head, [("""    /** Starts playback from the last position. */
+    void play();
+""", """    /** Starts playback from the last position. */
+    void play();
+
+    /** pulseSync: the same as play (range, looped), but waits at the start of the range until play() is called. */
+    void pulseCue (juce::Range<int64_t> rangeToPlay, bool looped);
+"""), ("""inline void PlayHead::play()
+{
+""", """inline void PlayHead::pulseCue (juce::Range<int64_t> rangeToPlay, bool looped)
+{
+    speed = 0;
+    timelinePlayRange.store (rangeToPlay);
+    looping = looped && (rangeToPlay.getLength() > 50);
+    setPosition (rangeToPlay.getStart());
+}
+
+inline void PlayHead::play()
+{
+""")])
+
+edit(ctxh, [("""    bool isPlayPending() const;
+""", """    bool isPlayPending() const;
+
+    void pulseCancelPlay();     // pulseSync: forgets a postPlay() that hasn't been dispatched yet
+""")])
+
+edit(ctx, [("""namespace tracktion::inline engine {
+""", """namespace tracktion::inline engine {
+
+// pulseSync: called on the audio thread at the start of every block of an edit that is playing, or whose start has been posted,
+// with the time in the edit at which the block starts. A posted start is held until this returns true. (The host app keeps the
+// edit in step with other devices here.)
+std::atomic<bool (*) (EditPlaybackContext&, double blockStartsAt, bool startIsPosted)> pulseBlockStarting { nullptr };
+"""), ("""        // Dispatch pending play
+        if (playPending.exchange (false, std::memory_order_acquire))
+            playHead.play();
+""", """        // pulseSync
+        if (auto* starting = pulseBlockStarting.load (std::memory_order_relaxed))
+        {
+            const bool posted = playPending.load (std::memory_order_acquire);
+
+            if (posted || playHead.isPlaying())
+            {
+                auto startsAt = tracktion::graph::sampleToTime (playHead.referenceSamplePositionToTimelinePosition (playHead.getReferenceSampleRange().getEnd()),
+                                                                getSampleRate());
+
+                if (positionUpdatePending.load (std::memory_order_acquire) && ! pendingPositionJumpTimeValid.load (std::memory_order_relaxed))
+                    startsAt = pendingPosition.load (std::memory_order_acquire);
+
+                if (! starting (editPlaybackContext, startsAt, posted) && posted)
+                    return;
+            }
+        }
+
+        // Dispatch pending play
+        if (playPending.exchange (false, std::memory_order_acquire))
+            playHead.play();
+"""), ("""    bool isPlayPending() const
+    {
+        return playPending.load (std::memory_order_acquire);
+    }
+""", """    bool isPlayPending() const
+    {
+        return playPending.load (std::memory_order_acquire);
+    }
+
+    void pulseCancelPlay()
+    {
+        playPending.store (false, std::memory_order_release);
+    }
+"""), ("""bool EditPlaybackContext::isPlayPending() const
+{
+""", """void EditPlaybackContext::pulseCancelPlay()
+{
+    if (nodePlaybackContext)
+        nodePlaybackContext->pulseCancelPlay();
+}
+
+bool EditPlaybackContext::isPlayPending() const
+{
+""")])
+
+edit(transport, [("""struct TransportControl::PlayHeadWrapper
+{
+""", """// pulseSync: asked on the message thread when an edit is about to play from a position (seconds). If it returns true, the start is
+// posted, and pulseBlockStarting (tracktion_EditPlaybackContext.cpp) decides when it happens.
+std::atomic<bool (*) (Edit&, double startsAt)> pulseHoldStart { nullptr };
+
+struct TransportControl::PlayHeadWrapper
+{
+    void pulseCue (TimeRange timeRange, bool looped)
+    {
+        if (auto ph = getNodePlayHead())
+            ph->pulseCue (tracktion::toSamples (timeRange, getSampleRate()), looped);
+    }
+
+"""), ("""    void stop()
+    {
+        if (auto ph = getNodePlayHead())
+            ph->stop();
+    }
+""", """    void stop()
+    {
+        if (transport.playbackContext)
+            transport.playbackContext->pulseCancelPlay(); // pulseSync
+
+        if (auto ph = getNodePlayHead())
+            ph->stop();
+    }
+"""), ("""            playHeadWrapper->play ({ transportState->startTime, transportState->endTime }, looping);
+
+            // Post the position change to be dispatched otherwise what we're effectively doing is setting
+            // the position for "this" block and it will get incremented the next block, actually starting
+            // playback 1 block from the start
+            playHeadWrapper->setPosition (position);
+""", """            // pulseSync
+            auto* hold = pulseHoldStart.load();
+            const bool held = hold != nullptr && hold (edit, position.get().inSeconds());
+
+            if (held)
+                playHeadWrapper->pulseCue ({ transportState->startTime, transportState->endTime }, looping);
+            else
+                playHeadWrapper->play ({ transportState->startTime, transportState->endTime }, looping);
+
+            // Post the position change to be dispatched otherwise what we're effectively doing is setting
+            // the position for "this" block and it will get incremented the next block, actually starting
+            // playback 1 block from the start
+            playHeadWrapper->setPosition (position);
+
+            if (held)
+                playHeadWrapper->postPlay();
+""")])
+
+edit(devices, [("""struct PulseBlockTimer
+{
+    PulseBlockTimer (int n, double r) noexcept : samples (n), rate (r) {}
+""", """// pulseSync: called at the start of every block of the audio device, before any edit is played
+std::atomic<void (*) (int numSamples, double sampleRate)> pulseBlockBegins { nullptr };
+
+struct PulseBlockTimer
+{
+    PulseBlockTimer (int n, double r) noexcept : samples (n), rate (r)
+    {
+        if (auto* begins = pulseBlockBegins.load (std::memory_order_relaxed))
+            begins (n, r);
+    }
+
+""")])
+PY
+for f in tracktion_graph/tracktion_graph/tracktion_PlayHead.h tracktion_engine/playback/tracktion_EditPlaybackContext.h tracktion_engine/playback/tracktion_EditPlaybackContext.cpp \
+         tracktion_engine/playback/tracktion_TransportControl.cpp tracktion_engine/playback/tracktion_DeviceManager.cpp; do
+    grep -q "pulseSync" "$T/$f"
+done
+echo "Tracktion 함께 시작 패치 완료"
+
+# 11) MIDI 장치 목록. (1) 켠 뒤 첫 목록을 5ms 뒤에 만들려고 했다가, 곧바로 4초짜리 확인 타이머가 덮어썼다: 꽂아 둔 건반이 4초 동안 안 됐고,
+#     그 4초가 되면 목록이 "바뀌어서" 재생 중이던 곡이 멈췄다 (앱을 켜자마자 재생을 누르면 2~4초 만에 꺼졌다). (2) 재생 중에 건반을 꽂거나
+#     빼도 (블루투스 건반이 저절로 꺼져도) 곡이 멈췄다. 그래프를 새로 만드는 사이만 소리가 비고 그대로 간다. (3) 녹음 중에는 목록을 건드리지
+#     않는다 (끝나면 본다). 표시: pulseMidiList
+python3 - "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseMidiList' not in s:
+    for a, b in [("""void DeviceManager::initialise (int defaultNumInputs, int defaultNumOutputs)
+{
+""", """// pulseMidiList: while this is above 0 (the host app is recording), changes of the MIDI devices are left for later
+std::atomic<int> pulseKeepMidiDevices { 0 };
+
+void DeviceManager::initialise (int defaultNumInputs, int defaultNumOutputs)
+{
+"""), ("""    midiRescanIntervalSeconds = engine.getPropertyStorage().getProperty (SettingID::midiScanIntervalSeconds, 4);
+    restartMidiCheckTimer();
+}
+""", """    midiRescanIntervalSeconds = engine.getPropertyStorage().getProperty (SettingID::midiScanIntervalSeconds, 4);
+    // pulseMidiList: rescanMidiDeviceList() above has started the timer for the first scan, which then starts the regular checks.
+    // Starting those here put the first scan off for 4 seconds.
+}
+"""), ("""         && ! newList->hasHardwareChanged (*lastMIDIDeviceList))
+        return;
+
+    onlyRescanMidiOnHardwareChange = true;
+""", """         && ! newList->hasHardwareChanged (*lastMIDIDeviceList))
+        return;
+
+    if (pulseKeepMidiDevices.load() > 0) // pulseMidiList: the next check will find the change again
+        return;
+
+    onlyRescanMidiOnHardwareChange = true;
+"""), ("""    clearAllContextDevices();
+
+    {
+        const std::unique_lock sl (midiInputsMutex);
+
+        std::swap (newMidiIns, midiInputs);
+        std::swap (newMidiOuts, midiOutputs);
+    }
+
+    reloadAllContextDevices();
+""", """    // pulseMidiList: rebuilding the device lists stops the playheads; those that were playing go on from where they were
+    std::vector<EditPlaybackContext*> pulsePlaying;
+
+    {
+        const std::shared_lock sl (contextLock);
+
+        for (auto c : activeContexts)
+            if (c->isPlaying())
+                pulsePlaying.push_back (c);
+    }
+
+    clearAllContextDevices();
+
+    {
+        const std::unique_lock sl (midiInputsMutex);
+
+        std::swap (newMidiIns, midiInputs);
+        std::swap (newMidiOuts, midiOutputs);
+    }
+
+    reloadAllContextDevices();
+
+    for (auto c : pulsePlaying)
+        c->postPlay();
+""")]:
+        assert s.count(a) == 1, (s.count(a), a)
+        s = s.replace(a, b)
+    open(p, 'w').write(s)
+PY
+grep -q "pulsePlaying.push_back" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"
+echo "Tracktion MIDI 장치 목록 패치 완료"

@@ -19,6 +19,8 @@ juce::int64 availableMemoryMB();
 juce::int64 totalMemoryMB();
 /** 시스템의 메모리 줄이기 요청(onTrimMemory)을 받기 시작한다 (메인 스레드에서 한 번). */
 void watchMemory();
+/** 같은 Wi-Fi 의 모두에게 보내는 소식(멀티캐스트)을 휴대폰이 거르지 않게 한다. 배터리를 더 쓰므로 Ableton Link 를 켠 동안만. */
+void holdMulticast (bool hold);
 /** 소리 장치(오디오 인터페이스 · 헤드셋)를 꽂거나 뺐다고 시스템이 알려 준 횟수. 안드로이드가 아니면 -1. */
 int audioDeviceChanges();
 /** 그 뒤 모인 가장 큰 요청 수준 (0 없음 · 5~15 실행 중 모자람 · 20 화면 뒤로 · 40~80 정리 직전). 가져가면 비운다. */

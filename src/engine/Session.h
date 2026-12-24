@@ -18,6 +18,7 @@ namespace pd
 
 namespace te = tracktion;
 namespace articulations { class Sync; }
+class LinkSync;
 namespace dawproject { struct Bundle; struct AudioPart; }
 
 /** 렌더(내보내기·바운스)하는 동안 Loop Grid 칸을 틀고 있는 트랙도 편곡의 리전을 소리 내게 한다 (끝나면 되돌린다). */
@@ -796,8 +797,14 @@ public:
     void stopAndRewind();
     bool isPlaying() const;
     void seek (double beat);
+    /** 같은 Wi-Fi 의 다른 앱과 빠르기 · 박자 맞추기 (Ableton Link, LinkSync.h) */
+    LinkSync& link() { return *link_; }
+    /** 상대가 바꾼 빠르기를 따라간다. newStep 이면 되돌릴 수 있는 한 단계로, 아니면 바로 앞의 같은 단계에 잇는다 */
+    void followTempo (double bpm, bool newStep);
     double positionBeats() const;
     void setBpm (double);
+    /** 재생 위치에 걸린 빠르기를 (곡 중간에 빠르기가 바뀌는 곡이면 그 구간의 것). 되돌리기 단계는 부르는 쪽이 연다 */
+    void setBpmHere (double);
     double bpm() const;
 
     //==============================================================================
@@ -1152,6 +1159,7 @@ private:
     int notifyHold_ = 0;
     bool notifyPending_ = false;
     void newTransaction (const char* name);
+    struct BeatKeeper; // 되돌리기 · 다시 하기로 빠르기가 바뀌어도 루프와 재생 위치는 제 박에 (Session.cpp)
     /** 카운트인·펀치 프리롤 동안 사이클을 잠깐 꺼 둔다 (구간 앞에서 재생을 시작할 수 있게). 끝나면 저절로 다시 켠다. */
     void suspendLoopForPreroll (double prerollMs);
     void resumeSuspendedLoop();
@@ -1246,6 +1254,7 @@ private:
     te::MPESourceID previewSource_ = te::createUniqueMPESourceID();
     juce::Array<int> heldPreviewNotes_;
     juce::ListenerList<Listener> listeners_;
+    std::unique_ptr<LinkSync> link_;
     std::unique_ptr<articulations::Sync> articulationSync_; // 노트 주법 → 숨은 폴리 애프터터치 (Articulations.h)
     int lastMidiDeviceCount_ = -1;
 
@@ -1261,7 +1270,15 @@ private:
         Session& session;
     };
     double beatAtTime (double timeMs) const;
-    bool recording_ = false, recWrapped_ = false;
+    /** 녹음 중. 그동안 엔진은 MIDI 장치를 꽂거나 빼도 목록을 건드리지 않는다 (재생 그래프를 새로 만들면 녹음의 박이 밀린다) */
+    struct RecordingFlag
+    {
+        operator bool() const { return on; }
+        RecordingFlag& operator= (bool);
+        bool on = false;
+    };
+    RecordingFlag recording_;
+    bool recWrapped_ = false;
     bool recAudio_ = false, recordTestInput_ = false, midiMerge_ = false;
     int recordTestChannels_ = 1;
     juce::String lastRecordError_;

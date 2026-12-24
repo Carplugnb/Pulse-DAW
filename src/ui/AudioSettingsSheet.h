@@ -82,7 +82,7 @@ public:
 
     ~AudioSettingsPage() override { session_.deviceManager().removeChangeListener (this); }
 
-    int preferredHeight (int) override { return form_->preferredHeight(); }
+    int preferredHeight (int width) override { return form_->heightFor (width); }
 
     /** 지금 지연 한 줄 */
     juce::String latencyText() const { return latency_.getText(); }
@@ -93,7 +93,8 @@ public:
     void resized() override
     {
         view_.setBounds (getLocalBounds());
-        form_->setBounds (0, 0, getWidth() - (form_->preferredHeight() > getHeight() ? 6 : 0), form_->preferredHeight());
+        const auto w = getWidth() - (form_->heightFor (getWidth()) > getHeight() ? 6 : 0);
+        form_->setBounds (0, 0, w, form_->heightFor (w));
     }
 
 private:

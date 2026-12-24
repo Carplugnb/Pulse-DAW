@@ -93,6 +93,10 @@ by Semanti Labs. 화면에 보이는 이름은 Pulse이고, 저장소·패키지
   뒤에서 만들고(진행 카드, 취소), 안드로이드 10+ 는 음악 폴더에 저장한 다음 메신저 등으로 바로 공유한다
 - **트랙 추가** (+): 녹음·드럼·파일·밴드 큰 칸과 갈래별 소리. 최근에 쓴 소리가 먼저 나온다. '밴드 → 모두 한꺼번에' 는 드러머·베이스·건반을 코드와 함께 넣는다
 - **오디오 장치**: 버퍼를 때에 맞게 저절로 고르고, 꽂고 빼는 것을 바로 알아차린다 ([docs/AUDIO.md](docs/AUDIO.md))
+- **빠르기**: LCD 의 빠르기를 좌우로 끌거나, 톡 해서 적고(소수도), 하나씩 올리고 내리고, 절반·두 배로, 박자에 맞춰 두드려 잰다 (`src/ui/TempoPad.h`).
+  곡 중간에 빠르기가 바뀌는 곡에서는 재생 위치에 걸린 것이 바뀐다
+- **다른 기기와 맞추기**: Ableton Link 로 같은 Wi-Fi 의 로직·라이브·다른 앱과 빠르기·박자·재생을 맞춘다 (박자표 메뉴나 설정 → 재생).
+  시작은 다음 마디의 그 오디오 블록에서 놓고, 재생 중에는 실제로 들리는 때를 견주어 0.4% 안에서 붙어 간다 (`src/engine/LinkSync.h`)
 - **편집**: 클립 복사·잘라내기·붙여넣기(Ctrl+C/X/V, 재생 위치에), 클립 이름 바꾸기, 트랙 복제·위아래로 옮기기
 - **인스펙터**: 트랙 이름·색·볼륨·팬, 클립 정보·음 옮기기(±1, ±12)·길이 조절, 오디오 클립은 게인(±1, ±6 dB)
 - **화면 비율**: 폰(20:9·좁은 폰·접는 폰 바깥), 접는 폰 안쪽, 4:3·3:2·16:10 태블릿, 화면 분할, 작은 창, 16:9, 21:9를
@@ -243,6 +247,7 @@ third_party/mda/            mda 악기·이펙트 (MIT, 원본 그대로 + pocke
 third_party/dragonfly/      Dragonfly 리버브 DSP와 freeverb3 일부 (바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/fat1/           x42 Fat1 의 Retuner·Resampler (GPLv2+, 바꾼 점은 POCKETDAW_CHANGES.md)
 third_party/nam/            Neural Amp Modeler Core (MIT) + Eigen 3.4 헤더 (MPL2) + nlohmann json (MIT)
+third_party/link/           Ableton Link (GPLv2+) + asio (Boost) 헤더
 bridge/                     브리지 규약(Protocol.h)과 호스트 프로그램 PocketDAWBridge
 tests/plugin/               브리지 검사용 VST3 신스 PDTestSynth
 tools/gen_jucer.py          안드로이드용 PocketDAW.jucer 생성기
@@ -349,6 +354,7 @@ VitaRM은 Vital 소스(GPLv3, Matt Tytel, `third_party/vital/LICENSE`)로 만들
 배포하지 않고, vital.audio 서비스에 접속하지 않는다. VitaRM이 쓰는 concurrentqueue(BSD), nlohmann json(MIT),
 kissfft(BSD), Lato·Montserrat·Droid Sans Mono 글꼴(OFL/Apache)은 각 라이선스를 따른다.
 타임 스트레치는 Tracktion Engine에 들어 있는 Signalsmith Stretch(MIT)를 쓴다.
+다른 기기와 맞추기는 Ableton Link(GPL-2.0-or-later, `third_party/link/LICENSE.md`)와 asio(Boost Software License 1.0)를 쓴다.
 Stem Separator 모델은 Deezer의 Spleeter 4stems다 (MIT, https://github.com/deezer/spleeter). 저장소에는 변환 도구만 있고 모델은 빌드할 때 받는다.
 Pulse Orchestra의 SFZ 엔진은 sfizz(BSD-2, `third_party/sfizz`)이고, 같이 들어 있는 Abseil(Apache-2.0), pugixml(MIT),
 dr_libs·stb_vorbis(퍼블릭 도메인/MIT) 등은 각 폴더의 라이선스를 따른다. 오케스트라 샘플 라이브러리는 앱에 들어 있지 않다

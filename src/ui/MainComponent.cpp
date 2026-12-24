@@ -372,6 +372,26 @@ MainComponent::MainComponent (Session& s)
         if (safe != nullptr)
             safe->notify (t);
     };
+    // 다른 기기와 맞추기: 연결되고 끊긴 것, 이 곡의 빠르기가 상대를 따라 바뀐 것을 알린다
+    controlBar_.lcd().onSync = [this] { showSync(); };
+    controlBar_.lcd().onTempo = [this] { showTempoPad(); };
+    session_.link().onChange = [safe = juce::Component::SafePointer<MainComponent> (this), before = 0]() mutable
+    {
+        if (safe == nullptr)
+            return;
+        const auto now = safe->session_.link().numPeers();
+        const auto was = std::exchange (before, now);
+        if (now > was)
+            safe->notify (juce::String (now) + ui::u8 ("개 앱과 박자를 맞춰요. 재생하면 다음 마디부터 함께 시작해요"));
+        else if (now < was && safe->session_.link().isEnabled())
+            safe->notify (now == 0 ? ui::u8 ("Link 로 연결된 앱이 없어요") : juce::String (now) + ui::u8 ("개 앱과 연결돼 있어요"));
+    };
+    session_.link().onTempoFollowed = [safe = juce::Component::SafePointer<MainComponent> (this)] (double from, double to)
+    {
+        if (safe != nullptr)
+            safe->snackbar_.show (ui::u8 ("상대에 맞춰 빠르기를 ") + tempoNumber (from) + ui::u8 (" → ") + tempoNumber (to) + ui::u8 (" BPM 으로 바꿨어요"),
+                                  ui::u8 ("되돌리기"), [safe] { if (safe != nullptr) safe->perform (Action::undo); });
+    };
     haptics::setEnabled (settings::haptics());
 
     // 앱이 죽었었거나 깨진 파일을 백업으로 되살렸으면 알린다
@@ -578,6 +598,8 @@ MainComponent::~MainComponent()
     snackbar_.avoidBelow = nullptr;
     paramGestureHook() = nullptr;
     session_.onAudioNotice = nullptr;
+    session_.link().onChange = nullptr;
+    session_.link().onTempoFollowed = nullptr;
     session_.onMidiLearnt = nullptr;
     if (touchProbe_ != nullptr)
         juce::Desktop::getInstance().removeGlobalMouseListener (touchProbe_.get());
@@ -798,6 +820,20 @@ void MainComponent::showAddTrack()
 void MainComponent::showTempoTrack()
 {
     showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("템포 · 박자 · 조"), std::make_unique<TempoPage> (session_)));
+}
+
+void MainComponent::showTempoPad()
+{
+    auto pad = std::make_unique<TempoPad> (session_);
+    auto* p = pad.get();
+    auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("빠르기"), std::move (pad));
+    p->onTempoTrack = [this, &s = *sheet] { s.push (ui::u8 ("템포 · 박자 · 조"), std::make_unique<TempoPage> (session_)); };
+    showOverlay (std::move (sheet));
+}
+
+void MainComponent::showSync()
+{
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("다른 기기와 맞추기"), std::make_unique<SyncPage> (session_)));
 }
 
 void MainComponent::showChordSheet (double beat, int index)

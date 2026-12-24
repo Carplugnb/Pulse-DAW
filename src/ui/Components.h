@@ -331,11 +331,13 @@ public:
         rows_.push_back ({ {}, &control, false, {}, -1, height });
     }
 
-    int preferredHeight() const
+    int preferredHeight() const { return heightFor (getWidth()); }
+    /** 이 너비로 놓을 때의 높이 (좁으면 설명이 두세 줄이 된다). 0 = 모름: 한 줄로 친다 */
+    int heightFor (int width) const
     {
         int h = theme::space::s;
         for (auto& r : rows_)
-            h += rowHeight (r);
+            h += rowHeight (r, width);
         return h + theme::space::l;
     }
 
@@ -344,7 +346,7 @@ public:
         int y = theme::space::s;
         for (auto& r : rows_)
         {
-            const auto h = rowHeight (r);
+            const auto h = rowHeight (r, getWidth());
             auto area = juce::Rectangle<int> (0, y, getWidth(), h).reduced (theme::space::l, 0);
             if (r.section)
             {
@@ -355,17 +357,17 @@ public:
             }
             else if (r.controlWidth >= 0 && r.label.isNotEmpty())
             {
-                auto text = area.withWidth (labelWidth());
+                auto text = area.withWidth (textWidth (r, getWidth()));
                 g.setColour (theme::text);
                 g.setFont (theme::font (theme::type::body));
                 if (r.hint.isEmpty())
                     g.drawText (r.label, text, juce::Justification::centredLeft);
                 else
                 {
-                    g.drawText (r.label, text.removeFromTop (h / 2 + 2).withTrimmedTop (theme::space::xs), juce::Justification::bottomLeft);
+                    g.drawText (r.label, text.removeFromTop (hintRowHeight() / 2 + 2).withTrimmedTop (theme::space::xs), juce::Justification::bottomLeft);
                     g.setColour (theme::textDim);
                     g.setFont (theme::font (theme::type::caption));
-                    g.drawText (r.hint, text, juce::Justification::topLeft);
+                    g.drawFittedText (r.hint, text, juce::Justification::topLeft, hintLines (r, getWidth()), 1.0f);
                 }
             }
             y += h;
@@ -377,7 +379,7 @@ public:
         int y = theme::space::s;
         for (auto& r : rows_)
         {
-            const auto h = rowHeight (r);
+            const auto h = rowHeight (r, getWidth());
             if (r.control != nullptr)
             {
                 auto area = juce::Rectangle<int> (0, y, getWidth(), h).reduced (theme::space::l, 0);
@@ -409,14 +411,33 @@ private:
     };
 
     int labelWidth() const { return juce::jlimit (110, 220, getWidth() / 3); }
-    static int rowHeight (const Row& r)
+    /** 이름과 설명이 쓰는 너비: 컨트롤의 너비가 정해져 있으면 그 나머지를 다 쓴다 */
+    static int textWidth (const Row& r, int width)
+    {
+        const auto area = width - 2 * theme::space::l;
+        const auto least = juce::jlimit (110, 220, width / 3);
+        return r.controlWidth > 0 ? juce::jmax (least, area - r.controlWidth - theme::space::m) : least;
+    }
+    /** 설명이 몇 줄인지 (많아야 셋) */
+    static int hintLines (const Row& r, int width)
+    {
+        if (r.hint.isEmpty() || width <= 0)
+            return 1;
+        const auto needed = juce::GlyphArrangement::getStringWidth (theme::font (theme::type::caption), r.hint);
+        const auto room = (float) textWidth (r, width);
+        // 띄어쓴 자리에서만 줄을 바꾸므로 줄마다 끝이 조금 남는다
+        return needed <= room ? 1 : juce::jlimit (2, 3, (int) std::ceil (needed / juce::jmax (40.0f, room - 24.0f)));
+    }
+    static int hintRowHeight() { return theme::density::pick (theme::size::row, 42) + theme::space::m; }
+    static int rowHeight (const Row& r, int width)
     {
         if (r.height > 0)
             return r.height;
         if (r.section)
             return theme::space::xxl + theme::space::s;
-        const auto row = theme::density::pick (theme::size::row, 42);
-        return r.hint.isNotEmpty() ? row + theme::space::m : row + theme::space::xs;
+        if (r.hint.isEmpty())
+            return theme::density::pick (theme::size::row, 42) + theme::space::xs;
+        return hintRowHeight() + (hintLines (r, width) - 1) * juce::roundToInt (theme::type::caption * 1.3f);
     }
 
     std::vector<Row> rows_;
@@ -787,7 +808,7 @@ public:
         if (auto* sc = dynamic_cast<SheetContent*> (content()))
             wanted = juce::jmin (maxH, sc->preferredHeight (panelWidth()) + theme::size::header);
         else if (auto* form = dynamic_cast<FormList*> (content()))
-            wanted = juce::jmin (maxH, form->preferredHeight() + theme::size::header);
+            wanted = juce::jmin (maxH, form->heightFor (panelWidth()) + theme::size::header);
         wanted = juce::jmax (juce::jmin (maxH, 220), wanted);
 
         if (isCompact())
@@ -988,12 +1009,13 @@ public:
     }
 
     FormList& form() { return *form_; }
-    int preferredHeight (int) override { return form_->preferredHeight(); }
+    int preferredHeight (int width) override { return form_->heightFor (width); }
 
     void resized() override
     {
         view_.setBounds (getLocalBounds());
-        form_->setBounds (0, 0, getWidth() - (form_->preferredHeight() > getHeight() ? 6 : 0), form_->preferredHeight());
+        const auto w = getWidth() - (form_->heightFor (getWidth()) > getHeight() ? 6 : 0);
+        form_->setBounds (0, 0, w, form_->heightFor (w));
     }
 
 private:

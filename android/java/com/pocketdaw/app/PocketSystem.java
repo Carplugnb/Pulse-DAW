@@ -67,6 +67,29 @@ public final class PocketSystem
         return info.lowMemory ? -mb : mb;
     }
 
+    private static android.net.wifi.WifiManager.MulticastLock multicast;
+
+    /** 휴대폰은 배터리를 아끼려고 Wi-Fi 의 멀티캐스트를 거른다. Ableton Link 는 그것으로 서로를 찾으므로, 켜 둔 동안만 받게 한다. */
+    public static synchronized void holdMulticast (Context context, boolean hold)
+    {
+        try
+        {
+            if (multicast == null)
+            {
+                android.net.wifi.WifiManager wifi = (android.net.wifi.WifiManager) context.getApplicationContext().getSystemService (Context.WIFI_SERVICE);
+                if (wifi == null)
+                    return;
+                multicast = wifi.createMulticastLock ("pulse-link");
+                multicast.setReferenceCounted (false);
+            }
+            if (hold)
+                multicast.acquire();
+            else if (multicast.isHeld())
+                multicast.release();
+        }
+        catch (RuntimeException ignored) { }
+    }
+
     /** 화면 스레드가 지금 어디에 있는지 (기기 시험의 기록용, StallTrace.h): 안쪽부터 열네 자리 */
     public static String mainStack()
     {

@@ -67,6 +67,8 @@ header_paths = ";".join("../../" + p for p in [  # Builds/Android 기준 (Projuc
     "third_party/vital/pocketdaw/android", "third_party/vital/pocketdaw", "third_party/vital/third_party",
     # Dragonfly 리버브 DSP + freeverb3, DPF 대신 쓰는 작은 헤더
     "third_party/dragonfly/common", "third_party/dragonfly/pocketdaw", "third_party/dragonfly/pocketdaw/shim",
+    # Ableton Link + asio (헤더만)
+    "third_party/link/include", "third_party/link/asio",
     # Neural Amp Modeler 코어 + Eigen + nlohmann json
     "third_party/nam", "third_party/nam/NAM", "third_party/nam/Dependencies/nlohmann", "third_party/nam/eigen"]
     # sfizz (Pulse Orchestra의 SFZ 엔진, BSD-2): 이름이 겹치는 헤더(Voice.h·Tuning.h·Tunings.h)가 있어서 다른 악기 경로보다 뒤에 둔다.
@@ -195,7 +197,7 @@ x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPO
       '                   androidScreenOrientation="landscape" androidInternetNeeded="1"\n'
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="1"\n'
       '                   androidVibratePermissionNeeded="1" androidExternalReadNeeded="1"\n'
-      '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS android.permission.ACCESS_NETWORK_STATE"\n'
+      '                   androidOtherPermissions="android.permission.REQUEST_INSTALL_PACKAGES android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS android.permission.ACCESS_NETWORK_STATE android.permission.CHANGE_WIFI_MULTICAST_STATE"\n'
       '                   androidAdditionalJavaFolders="android/java&#10;third_party/winlator/java"\n'
       '                   androidAdditionalResourceFolders="android/res"\n'
       # Stem Separator 모델 (CI 가 tools/fetch_stem_model.sh 로 만든다. 없으면 빈 폴더)

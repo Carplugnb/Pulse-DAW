@@ -1,10 +1,13 @@
 #pragma once
 
+#include "LinkPeer.h"
 #include "TestUtils.h"
 #include "../ui/AddTrackSheet.h"
 #include "../ui/AudioSettingsSheet.h"
 #include "../ui/ExportCards.h"
 #include "../ui/MainComponent.h"
+#include "../ui/SyncSheet.h"
+#include "../ui/TempoPad.h"
 
 namespace pd
 {
@@ -240,6 +243,149 @@ void uiTestFlows (Session& session, MainComponent& main, test::Checker& check, c
         session.deleteProject (made);
         pump (100);
         dir.deleteRecursively();
+    }
+
+    //==============================================================================
+    // 5. 다른 기기와 맞추기: 창에서 켜고, 상대가 나타나면 알림과 위 막대에 보이고, 재생을 누르면 남은 박을 센다
+    {
+        auto& link = session.link();
+        auto& lcd = main.controlBar().lcd();
+        const auto before = session.bpm();
+        lcd.onSync();
+        pump (250);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main.overlay());
+        auto* sync = sheet != nullptr ? dynamic_cast<SyncPage*> (sheet->content()) : nullptr;
+        if (check (sync != nullptr && ! link.isEnabled() && sync->statusText() == u8 ("꺼짐"), "the time signature menu leads to the sync page, with Link off"))
+        {
+            sync->onSwitch().setToggleState (true, juce::sendNotificationSync);
+            pump (400);
+            check (link.isEnabled() && sync->statusText() == u8 ("찾는 중이에요"), "one switch turns Link on: " + sync->statusText());
+            snapshot ("99-sync-looking");
+            test::LinkPeer peer (100.0);
+            peer.enable (true);
+            if (test::pumpUntil ([&] { return link.numPeers() == 1 && peer.peers() == 1; }, 6000))
+            {
+                pump (400);
+                check (sync->statusText().startsWith (u8 ("1개 앱과 연결됨")), "the page says who is there: " + sync->statusText());
+                peer.setTempo (91.5);
+                check (test::pumpUntil ([&] { return std::abs (session.bpm() - 91.5) < 0.01; }, 2000), "the song takes the other app's tempo");
+                pump (150);
+                check (main.snackbar().isVisible() && main.snackbar().actionLabel() == u8 ("되돌리기"), "and says so, with a way back");
+                snapshot ("99b-sync-connected");
+                main.showOverlay (nullptr);
+                pump (300);
+                session.togglePlay();
+                pump (150);
+                check (link.isWaiting() && lcd.positionShown().startsWith ("- "), "after play the display counts the beats left: " + lcd.positionShown());
+                snapshot ("99c-sync-waiting");
+                session.togglePlay();
+                pump (80);
+                check (! session.isPlaying() && ! link.isWaiting(), "pressing it again gives up");
+            }
+            else
+                check.note ("Link peers can't reach each other on this machine");
+            link.setEnabled (false);
+        }
+        main.showOverlay (nullptr);
+        main.snackbar().setVisible (false);
+        session.setBpm (before);
+        pump (100);
+    }
+
+    //==============================================================================
+    // 6. 빠르기: 위 막대에서 끌고, 톡 해서 적고, 박자에 맞춰 두드려 잰다
+    {
+        TapTempo taps;
+        const double late[] = { 0.0, 14.0, -11.0, 6.0, -15.0, 9.0, 3.0, -8.0 }; // 사람이 두드리면 이만큼 흔들린다 (ms)
+        double measured = 0.0;
+        bool early = false;
+        for (int i = 0; i < 8; ++i)
+        {
+            measured = taps.tap (1000.0 + i * 60000.0 / 128.0 + late[i]);
+            early = early || (i < 2 && measured > 0.0);
+        }
+        check (! early && std::abs (measured - 128.0) < 1.01, "eight uneven taps at 128 give " + juce::String (measured, 0));
+        taps.tap (20000.0);
+        taps.tap (20600.0);
+        check (taps.count() == 2 && juce::approximatelyEqual (taps.tap (21200.0), 100.0), "after a pause the taps start over");
+        check (tempoNumber (128.0) == "128" && tempoNumber (91.5) == "91.5" && tempoNumber (127.96) == "127.96" && tempoNumber (100.0) == "100", "tempos are shown to the digits they need");
+
+        auto& lcd = main.controlBar().lcd();
+        auto& field = lcd.bpmSlider();
+        const auto before = session.bpm();
+        session.setBpm (91.5);
+        lcd.refresh();
+        check (field.getTextFromValue (field.getValue()) == "91.5 BPM", "a tempo between two numbers is shown as it is: " + field.getTextFromValue (field.getValue()));
+
+        session.setLoopRange (0.0, 16.0);
+        session.seek (8.0);
+        const auto now = juce::Time::getCurrentTime();
+        const auto at = [&] (float x, bool down, bool moved)
+        {
+            const juce::Point<float> from ((float) field.getWidth() * 0.5f, (float) field.getHeight() * 0.5f);
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), from + juce::Point<float> (x, 0.0f), down ? juce::ModifierKeys::leftButtonModifier : 0,
+                                     0.5f, 0.0f, 0.0f, 0.0f, 0.0f, &field, &field, now, from, now, 1, moved);
+        };
+        field.mouseDown (at (0.0f, true, false));
+        const auto touched = session.bpm();
+        field.mouseDrag (at (17.0f, true, true));
+        field.mouseUp (at (17.0f, false, true));
+        check (juce::approximatelyEqual (touched, 91.5) && juce::approximatelyEqual (session.bpm(), 100.0), "dragging the tempo moves it from where it is (91.5 to " + tempoNumber (session.bpm()) + ")");
+        check (main.overlay() == nullptr, "and opens nothing");
+        session.undo();
+        check (juce::approximatelyEqual (session.bpm(), 91.5) && std::abs (session.loopEndBeat() - 16.0) < 0.001 && std::abs (session.positionBeats() - 8.0) < 0.001,
+               "one undo takes the drag back, and the cycle and the playhead stay on their bars (" + juce::String (session.loopEndBeat(), 2) + ", " + juce::String (session.positionBeats(), 2) + ")");
+        session.redo();
+        check (juce::approximatelyEqual (session.bpm(), 100.0) && std::abs (session.loopEndBeat() - 16.0) < 0.001, "the same with redo");
+        session.undo();
+        session.seek (0.0);
+
+        field.mouseDown (at (0.0f, true, false));
+        field.mouseUp (at (0.0f, false, false));
+        pump (250);
+        auto* sheet = dynamic_cast<ui::Sheet*> (main.overlay());
+        auto* pad = sheet != nullptr ? dynamic_cast<TempoPad*> (sheet->content()) : nullptr;
+        if (check (pad != nullptr, "a tap on it opens the tempo window"))
+        {
+            snapshot ("99d-tempo");
+            check (pad->number().getText() == "91.5", "with the tempo of the song");
+            pad->number().setText ("127,96", juce::sendNotificationSync);
+            check (juce::approximatelyEqual (session.bpm(), 127.96), "a typed tempo is taken to the digit: " + tempoNumber (session.bpm()));
+            pad->plusButton().onClick();
+            pad->plusButton().onClick();
+            const auto stepped = session.bpm();
+            session.undo();
+            check (juce::approximatelyEqual (stepped, 129.0) && juce::approximatelyEqual (session.bpm(), 127.96), "steps go to whole numbers and are undone together");
+            pad->halfButton().onClick();
+            check (std::abs (session.bpm() - 63.98) < 0.001, "half the tempo");
+            pad->twiceButton().onClick();
+            for (int i = 0; i < 6; ++i)
+                pad->tapped (50000.0 + i * 500.0);
+            check (juce::approximatelyEqual (session.bpm(), 120.0), "tapping along sets the tempo (" + tempoNumber (session.bpm()) + ")");
+            pump (250);
+            snapshot ("99e-tempo-tapped");
+            main.setSize (780, 360);
+            pump (200);
+            snapshot ("99f-tempo-phone-landscape");
+            const auto fits = sheet->panelBounds().getBottom() <= main.getHeight() && pad->getHeight() >= pad->preferredHeight (pad->getWidth()) - 2;
+            main.setSize (1280, 800);
+            pump (150);
+            check (fits, "the whole window fits a phone held sideways");
+
+            // 곡 중간에 빠르기가 바뀌는 곡: 재생 위치에 걸린 것만
+            main.showOverlay (nullptr);
+            const auto point = session.addTempoPoint (session.barStartBeat (4), 90.0);
+            session.seek (session.barStartBeat (5));
+            session.setBpmHere (95.0);
+            const auto points = session.tempoPoints();
+            check (point == 1 && points.size() == 2 && juce::approximatelyEqual (points[0].bpm, 120.0) && juce::approximatelyEqual (points[1].bpm, 95.0),
+                   "in a song whose tempo changes, the tempo at the playhead is the one that is set");
+            session.removeTempoPoint (1);
+            session.seek (0.0);
+        }
+        main.showOverlay (nullptr);
+        session.setBpm (before);
+        pump (100);
     }
     juce::ignoreUnused (arrange);
 }

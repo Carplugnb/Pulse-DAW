@@ -6,6 +6,7 @@
 #include "DeviceTuning.h"
 #include "Articulations.h"
 #include "InputMonitor.h"
+#include "LinkSync.h"
 #include "Metronome.h"
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
@@ -312,7 +313,7 @@ void Session::tickAudioStream()
     audiostream::BufferRule::Now n;
     n.seconds = seconds;
     n.live = now < liveUntilMs_.load() || recording_ || InputMonitorBus::shared().activeId() != 0;
-    n.playing = isPlaying();
+    n.playing = isPlaying() || link_->isFollowing(); // 다른 기기와 맞출 때는 틀고 멈출 때 지연이 달라지지 않게
     n.buffer = s.buffer;
     n.grown = s.grown;
     n.wallMs = juce::Time::currentTimeMillis();
@@ -429,6 +430,7 @@ double Session::roundTripLatencyMs() const
 Session::Session (const juce::File& projectsFolder, bool openLastProject) : folder_ (projectsFolder)
 {
     folder_.createDirectory();
+    link_ = std::make_unique<LinkSync> (*this);
     liveLoopTimer_.tick = [this] { pollLiveLoops(); };
 
    #if TRACKTION_AIR_WINDOWS
@@ -489,6 +491,7 @@ Session::Session (const juce::File& projectsFolder, bool openLastProject) : fold
 Session::~Session()
 {
     *alive_ = false; // 뒤에서 마이크를 열던 일이 돌아와도 손대지 않게
+    link_->setEnabled (false); // 다른 기기에서 먼저 빠진다 (아래에서 멈추는 것이 상대까지 멈추지 않게)
     perf::Log::get().liveInfo = nullptr;
     stopTimer();
     if (recording_)
@@ -751,8 +754,33 @@ static void syncParametersFromState (te::Edit& edit)
         um.undoCurrentTransactionOnly();
 }
 
+/** 되돌리기는 빠르기만 되돌린다. 루프 구간과 (멈춰 있을 때의) 재생 위치는 초로 적혀 있어서 그대로 두면 마디에서 밀린다: 박 자리를 지키게 다시 놓는다. */
+struct Session::BeatKeeper
+{
+    explicit BeatKeeper (Session& s) : session (s) {}
+    ~BeatKeeper()
+    {
+        if (tempo() == before)
+            return;
+        session.edit_->getTransport().setLoopRange ({ te::TimePosition::fromSeconds (session.beatsToSeconds (loopStart)),
+                                                      te::TimePosition::fromSeconds (session.beatsToSeconds (loopEnd)) });
+        if (! session.isPlaying())
+            session.seek (position);
+    }
+    size_t tempo() const
+    {
+        juce::ignoreUnused (session.beatsToSeconds (1.0)); // 엔진은 빠르기를 바꾼 뒤 처음 셈할 때에야 표를 새로 만든다
+        return session.edit_->tempoSequence.getInternalSequence().hash();
+    }
+
+    Session& session;
+    const size_t before = tempo();
+    const double loopStart = session.loopStartBeat(), loopEnd = session.loopEndBeat(), position = session.positionBeats();
+};
+
 bool Session::undo()
 {
+    const BeatKeeper keep (*this);
     // 리전 파라미터는 재생 그래프를 다시 만들어야 들린다
     const auto rebuild = undoManager().getUndoDescription() == regionParamsTransaction || undoManager().getUndoDescription() == trackParamsTransaction;
     const auto sounds = soundMarks();
@@ -769,6 +797,7 @@ bool Session::undo()
 
 bool Session::redo()
 {
+    const BeatKeeper keep (*this);
     const auto rebuild = undoManager().getRedoDescription() == regionParamsTransaction || undoManager().getRedoDescription() == trackParamsTransaction;
     const auto sounds = soundMarks();
     const auto ok = undoManager().redo();

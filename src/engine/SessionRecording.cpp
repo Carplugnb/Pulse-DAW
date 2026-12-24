@@ -10,8 +10,21 @@
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 
+namespace tracktion::inline engine
+{
+extern std::atomic<int> pulseKeepMidiDevices; // tools/patch_tracktion.sh 11번
+}
+
 namespace pd
 {
+
+Session::RecordingFlag& Session::RecordingFlag::operator= (bool now)
+{
+    if (now != on)
+        te::pulseKeepMidiDevices += now ? 1 : -1;
+    on = now;
+    return *this;
+}
 
 /** 입력 전용 장치를 연다: 고른 장치가 있으면 그것, 없거나 안 열리면 기기가 고르는 것. 두 채널부터 해 보고, 안 되면 한 채널. 틀리면 까닭. */
 static juce::String openInputOn (juce::AudioDeviceManager& m, const juce::String& wanted)

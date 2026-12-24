@@ -98,7 +98,7 @@ class ExportDonePage : public ui::FormList, public ui::SheetContent
 {
 public:
     using ui::FormList::preferredHeight;
-    int preferredHeight (int) override { return ui::FormList::preferredHeight(); }
+    int preferredHeight (int width) override { return heightFor (width); }
     int preferredWidth() override { return 440; }
 
     ExportDonePage (const juce::String& fileName, const juce::String& where, std::function<void()> share, std::function<void()> saveElsewhere)

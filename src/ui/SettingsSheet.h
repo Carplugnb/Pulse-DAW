@@ -12,6 +12,7 @@
 #include "Updater.h"
 #include "Version.h"
 #include "SystemInfo.h"
+#include "SyncSheet.h"
 #include "../engine/DeviceTuning.h"
 #include "../bridge/RuntimeSetup.h"
 
@@ -184,6 +185,7 @@ public:
             "Neural Amp Modeler Core (MIT, Steven Atkinson) + Eigen (MPL-2.0) + nlohmann json (MIT)\n"
             "Pulse Orchestra 엔진 sfizz (BSD-2) + Abseil (Apache-2.0) · pugixml · dr_libs · stb_vorbis 등\n"
             "Airwindows 이펙트 (MIT, Chris Johnson), VST2 헤더 FST (GPLv3)\n"
+            "다른 기기와 맞추기: Ableton Link (GPLv2+, Ableton AG) + asio (Boost, Christopher Kohlhoff)\n"
             "Stem Separator 모델: Spleeter 4stems (MIT, Deezer)\n"
             "드럼 소리: Naked Drums (CC BY 4.0, Wilkinson Audio, creativecommons.org/licenses/by/4.0 · 마이크를 섞고 다듬어 줄였어요), "
             "Big Rusty Drums (CC0, Karoryfer Samples), Virtuosity Drums (CC0, Versilian Studios · Karoryfer Samples), body_percussion (CC0)\n"
@@ -266,6 +268,9 @@ public:
         signature_.setButtonText (signatureText());
         signature_.onClick = [this] { showTimeSignatureMenu (session_, signature_, [this] { signature_.setButtonText (signatureText()); }); };
         addRow (ui::u8 ("박자표"), signature_, 80, ui::u8 ("이 프로젝트 전체"));
+        ui::style (sync_, ui::Variant::secondary);
+        sync_.onClick = [this] { sheet_.push (ui::u8 ("다른 기기와 맞추기"), std::make_unique<SyncPage> (session_)); };
+        addRow (ui::u8 ("다른 기기와 맞추기"), sync_, 100, ui::u8 ("로직 · 라이브 · 다른 휴대폰의 앱과 빠르기와 박자를 맞춰요 (Ableton Link)"));
         const auto side = settings::thumbSide();
         thumb_.setSelected (side == "right" ? 1 : side == "off" ? 2 : 0);
         thumb_.onChange = [this] (int i)
@@ -422,6 +427,7 @@ public:
     std::function<void()> onRendererChanged;
     std::function<void()> onLayoutChanged, onDiagnosticsChanged;
     juce::Button& guidesButton() { return guides_; }
+    juce::Button& syncButton() { return sync_; }
     ui::Segmented& thumbControl() { return thumb_; }
     ui::Segmented& countInControl() { return countIn_; }
     ui::Stepper& clickVolumeControl() { return clickVolume_; }
@@ -442,7 +448,7 @@ private:
     Session& session_;
     ui::Sheet& sheet_;
     std::function<void()> restyle_;
-    juce::TextButton guides_ { ui::u8 ("열기") }, audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") };
+    juce::TextButton guides_ { ui::u8 ("열기") }, audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") }, sync_ { ui::u8 ("열기") };
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
     ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_, catch_, merge_, immersive_, preview_, runtimeAuto_;

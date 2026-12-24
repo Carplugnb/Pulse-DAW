@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PocketDAW VERSION 0.18.0 LANGUAGES C CXX)
+project(PocketDAW VERSION 0.19.0 LANGUAGES C CXX)
 
 # 데스크톱(Windows / macOS / Linux) 개발용 빌드.
 # JUCE의 CMake는 안드로이드를 지원하지 않으므로 안드로이드는 PocketDAW.jucer(Projucer)로 내보낸다.
@@ -101,6 +101,8 @@ target_sources(PocketDAW PRIVATE
     src/engine/AudioDecode.cpp
     src/engine/AudioStream.cpp
     src/engine/StallTrace.cpp
+    src/engine/LinkSync.cpp
+    src/tests/LinkPeer.cpp
     src/engine/Export.cpp
     src/engine/PhoneMedia.cpp
     src/engine/DrumKits.cpp
@@ -338,6 +340,10 @@ set_source_files_properties(${NAM_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-w"
     INCLUDE_DIRECTORIES "${NAM_DIR};${NAM_DIR}/NAM;${NAM_DIR}/Dependencies/nlohmann;${NAM_DIR}/eigen"
     COMPILE_DEFINITIONS "NAM_SAMPLE_FLOAT=1;NAM_ENABLE_A2_FAST=1;EIGEN_MPL2_ONLY=1")
+
+# ---- 다른 기기와 맞추기: Ableton Link (GPL-2.0-or-later) + asio (Boost), 헤더만 ----
+set_source_files_properties(src/engine/LinkSync.cpp src/tests/LinkPeer.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/link/include;${CMAKE_CURRENT_SOURCE_DIR}/third_party/link/asio")
 
 # ---- 내장 악기: Pulse Orchestra의 샘플 엔진 sfizz (SFZ 플레이어, BSD-2) ----
 # 실제로 컴파일하는 파일은 third_party/sfizz/pocketdaw/sources.txt 하나에 적는다 (안드로이드 gen_jucer.py도 같은 목록).

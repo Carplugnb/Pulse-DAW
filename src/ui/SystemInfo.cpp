@@ -234,6 +234,17 @@ int takeMemoryTrimLevel()
     }, 0);
 }
 
+void holdMulticast (bool hold)
+{
+    call ([hold] (JNIEnv* env, jclass cls) -> bool
+    {
+        static const auto m = env->GetStaticMethodID (cls, "holdMulticast", "(Landroid/content/Context;Z)V");
+        if (m != nullptr)
+            env->CallStaticVoidMethod (cls, m, juce::getAppContext().get(), (jboolean) hold);
+        return true;
+    }, false);
+}
+
 juce::String mainThreadJavaStack()
 {
     return call ([] (JNIEnv* env, jclass cls) -> juce::String
@@ -264,6 +275,7 @@ juce::StringArray deviceAndChip()
 #else
 
 juce::String mainThreadJavaStack() { return {}; }
+void holdMulticast (bool) {}
 bool batteryUnrestricted() { return true; }
 void requestBatteryUnrestricted() {}
 void openAppSettings() {}

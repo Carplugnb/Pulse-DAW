@@ -61,16 +61,23 @@ public:
     int getInputLatencyInSamples() override { return 0; }
     int getXRunCount() const noexcept override { return late_; }
 
+    /** 시험에서 나간 소리를 듣는다: (블록, 그 첫 소리가 들리는 때 ms, 샘플레이트). 지연은 엔진에 알린 그대로 (버퍼 + 장치) */
+    static std::function<void (const juce::AudioBuffer<float>&, double, double)>& tap() { static std::function<void (const juce::AudioBuffer<float>&, double, double)> f; return f; }
+    /** 이 장치의 시계가 컴퓨터보다 이만큼 느리다 (1.0002 = 0.02 %) */
+    static double& clockScale() { static double s = 1.0; return s; }
+
 private:
     void run() override
     {
         juce::AudioBuffer<float> out (2, block_);
-        const auto period = 1000.0 * block_ / rate_;
+        const auto period = 1000.0 * block_ / rate_ * clockScale();
         auto due = juce::Time::getMillisecondCounterHiRes() + period;
         while (! threadShouldExit())
         {
             out.clear();
             callback_->audioDeviceIOCallbackWithContext (nullptr, 0, out.getArrayOfWritePointers(), juce::jmin (2, active_.countNumberOfSetBits()), block_, {});
+            if (tap() != nullptr)
+                tap() (out, due - period + 2000.0 * block_ / rate_, rate_);
             const auto now = juce::Time::getMillisecondCounterHiRes();
             if (now > due + period) // 장치의 버퍼가 비었을 만큼 늦었다
             {
@@ -112,10 +119,10 @@ private:
     const int block_;
 };
 
-/** PD_CLOCKED_AUDIO=512 (블록 크기) 이면 이 장치로 연다. 붙였으면 true. */
-inline bool useClockedAudio (Session& session)
+/** 이 장치로 연다. 블록 크기를 안 주면 PD_CLOCKED_AUDIO=512 처럼 환경 변수에서 (없으면 그대로 둔다). 붙였으면 true. */
+inline bool useClockedAudio (Session& session, int blockSize = 0)
 {
-    const auto block = juce::SystemStats::getEnvironmentVariable ("PD_CLOCKED_AUDIO", {}).getIntValue();
+    const auto block = blockSize > 0 ? blockSize : juce::SystemStats::getEnvironmentVariable ("PD_CLOCKED_AUDIO", {}).getIntValue();
     if (block <= 0)
         return false;
     auto& dm = session.deviceManager();

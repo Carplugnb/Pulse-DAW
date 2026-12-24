@@ -12,6 +12,8 @@
 #include "DawProjectTest.h"
 #include "SoundTest.h"
 #include "SynthVoicesTest.h"
+#include "LinkTest.h"
+#include "MidiDevicesTest.h"
 #include "TestUtils.h"
 #include "../engine/Tuner.h"
 #include "../engine/InputMonitor.h"
@@ -2601,6 +2603,16 @@ inline int runSelfTest()
     {
         test::selfTestStream (check);
         return check.finish ("SELFTEST(stream)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "link")
+    {
+        test::selfTestLink (check);
+        return check.finish ("SELFTEST(link)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "midi")
+    {
+        test::selfTestMidiDevices (check);
+        return check.finish ("SELFTEST(midi)");
     }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "voices")
     {
@@ -7117,6 +7129,8 @@ inline int runSelfTest()
     test::selfTestFiles (check);
     test::selfTestDawProject (check);
     test::selfTestSynthVoices (check);
+    test::selfTestLink (check);
+    test::selfTestMidiDevices (check);
 
     //==========================================================================
     // 예전 방식(박 하나 = 박자표 분모의 음표)으로 저장된 6/8 프로젝트를 열면:
