@@ -1443,6 +1443,8 @@ void MainComponent::endGuide()
 
 void MainComponent::showProjects()
 {
+    if (session_.currentFile() != juce::File() && ! session_.currentFile().existsAsFile() && ! session_.edit().isSaveInhibited())
+        session_.save(); // 막 만든 프로젝트는 아직 파일이 없다: 지금 하는 곡이 목록에 없으면 이상하다
     auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("프로젝트"), nullptr);
     auto browser = std::make_unique<ProjectBrowser> (session_);
     browser->sheet = sheet.get();

@@ -434,7 +434,7 @@ te::AudioTrack* Session::autoFreezeTick (double userIdleSeconds, const AutoFreez
         return nullptr; // 한 번에 하나씩 (뒤에서 얼리는 중이면 기다린다)
 
     const auto now = juce::Time::getMillisecondCounterHiRes();
-    const auto secondsSince = [now] (double ms) { return ms <= 0.0 ? 0.0 : (now - ms) / 1000.0; };
+    const auto secondsSince = [now] (double ms) { return juce::exactlyEqual (ms, 0.0) ? 0.0 : (now - ms) / 1000.0; }; // 0: 아직 없던 일
     if (userIdleSeconds < rules.idleSeconds || secondsSince (stoppedSinceMs_) < rules.stoppedSeconds
         || secondsSince (lastEditChangeMs_) < rules.unchangedSeconds
         || (lastAutoFreezeMs_ > 0.0 && secondsSince (lastAutoFreezeMs_) < 10.0))
