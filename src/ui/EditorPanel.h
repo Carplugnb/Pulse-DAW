@@ -8,6 +8,7 @@
 #include "ScoreView.h"
 #include "Motion.h"
 #include "Widgets.h"
+#include "MoreTools.h"
 #include "Components.h"
 #include "AppSettings.h"
 #include "Haptics.h"
@@ -56,7 +57,12 @@ public:
         for (auto [b, m] : modes)
         {
             addAndMakeVisible (*b);
-            b->onClick = [this, m = m, b = b] { if (b->getToggleState()) roll_.setMode (m); };
+            b->onClick = [this, m = m, b = b]
+            {
+                if (b->getToggleState())
+                    roll_.setMode (m);
+                showWhatIsOn();
+            };
         }
         trim_.setToggleState (true, juce::dontSendNotification);
 
@@ -65,10 +71,11 @@ public:
             addAndMakeVisible (*b);
             b->editCounter = [this] { return roll_.editCount(); };
         }
-        select_.onStateChange = [this] (bool on) { roll_.setSelectModifier (on); };
-        copy_.onStateChange = [this] (bool on) { roll_.setCopyModifier (on); };
+        select_.onStateChange = [this] (bool on) { roll_.setSelectModifier (on); if (on) showWhatIsOn(); };
+        copy_.onStateChange = [this] (bool on) { roll_.setCopyModifier (on); if (on) showWhatIsOn(); };
 
         addAndMakeVisible (snap_);
+        addChildComponent (more_);
 
         // 도구 줄 접기: 오른쪽 끝 ⌃ → 얇은 띠만 남고, 띠를 누르면 다시 편다
         addAndMakeVisible (fold_);
@@ -216,6 +223,7 @@ public:
         if (audioMode_)
         {
             // 오디오 리전: 파형 편집기가 자리를 다 쓴다 (자기 도구 줄이 있다)
+            more_.clear();
             for (auto* c : toolButtons)
                 c->setVisible (false);
             for (juce::Component* c : { (juce::Component*) &roll_, (juce::Component*) &lane_, (juce::Component*) &steps_,
@@ -254,6 +262,7 @@ public:
         };
         if (toolsFolded_)
         {
+            more_.clear();
             for (auto* c : toolButtons)
                 c->setVisible (false);
             stepMode_.setVisible (false);
@@ -264,83 +273,76 @@ public:
             toolPill_.update (false);
             return;
         }
+        const auto otherView = stepMode_on_ || scoreOn_;
         for (auto* c : toolButtons)
-            c->setVisible (true);
-        stepMode_.setVisible (true);
-        scoreMode_.setVisible (true);
-        laneToggle_.setVisible (! stepMode_on_ && ! scoreOn_);
-        art_.setVisible (hasArticulations_);
+            c->setVisible (! otherView);
         auto bar = r.removeFromTop (barHeightFor (getHeight())).reduced (8, getHeight() < 260 ? 1 : theme::density::pick (3, 2)).withTrimmedBottom (1);
         placeEditors (r);
+        fold_.setVisible (true);
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
-        // 좁은 화면의 노래하는 트랙: 스텝 · 악보 자리에 '가사' 를 둔다 (가사 없이는 노래가 안 된다)
-        const auto lyricsFirst = singing_ && getWidth() < 860 && ! stepMode_on_ && ! scoreOn_;
-        stepMode_.setVisible (! lyricsFirst);
-        scoreMode_.setVisible (! lyricsFirst);
-        if (lyricsFirst)
-            art_.setBounds (bar.removeFromRight (72));
-        else
+        if (otherView)
         {
-            stepMode_.setBounds (bar.removeFromRight (stepMode_on_ ? 84 : 56));
-            bar.removeFromRight (4);
-            scoreMode_.setBounds (bar.removeFromRight (scoreOn_ ? 84 : 56));
-        }
-        bar.removeFromRight (8);
-        if (stepMode_on_ || scoreOn_)
-        {
-            // 스텝 시퀀서에서는 피아노 롤 도구가 필요 없다: 리전 이름만 남긴다
-            for (auto* c : toolButtons)
-                if (c != &title_ && c != &fold_)
-                    c->setVisible (false);
-            title_.setBounds (bar);
+            // 스텝 시퀀서와 악보에서는 피아노 롤 도구가 필요 없다: 보기를 바꾸는 단추와 리전 이름만 남긴다
+            laneToggle_.setVisible (false);
+            more_.clear();
+            for (auto [view, on] : { std::pair (&stepMode_, stepMode_on_), std::pair (&scoreMode_, scoreOn_) })
+            {
+                view->setVisible (true);
+                view->setBounds (bar.removeFromRight (on ? 84 : 56));
+                bar.removeFromRight (4);
+            }
+            title_.setVisible (true);
+            title_.setBounds (bar.withTrimmedRight (4));
             toolPill_.update (false);
             return;
         }
 
-        // 도구는 기호로 (꾹 누르면 이름·설명). 글자보다 좁아서 화면을 더 쓴다
-        const auto place = [&] (juce::Component& c, int w, int gap = 4) { c.setBounds (bar.removeFromLeft (w)); bar.removeFromLeft (gap); };
-        const auto toolW = juce::jmax (theme::size::control + 8, bar.getHeight() + 10);
-        place (trim_, toolW);
-        place (pencil_, toolW);
-        place (brush_, toolW);
-        place (velocity_, toolW);
-        place (laneToggle_, toolW, 12);
-        place (select_, toolW);
-        place (copy_, toolW, 12);
-
-        const auto roomForSnap = bar.getWidth() >= 76;
-        snap_.setVisible (roomForSnap);
-        if (roomForSnap)
-            place (snap_, juce::jmin (96, bar.getWidth()));
-
-        const auto roomForQ = bar.getWidth() >= 44;
-        quantize_.setVisible (roomForQ);
-        if (roomForQ)
-            place (quantize_, 40, 8);
-
-        const auto roomForOct = bar.getWidth() >= 2 * theme::size::touch + 4;
-        octDown_.setVisible (roomForOct);
-        octUp_.setVisible (roomForOct);
-        if (roomForOct)
-        {
-            place (octDown_, theme::size::touch);
-            place (octUp_, theme::size::touch, 8);
-        }
-
-        const auto roomForArt = ! lyricsFirst && hasArticulations_ && bar.getWidth() >= 96;
-        art_.setVisible (roomForArt || lyricsFirst);
-        if (roomForArt)
-            place (art_, juce::jmin (150, bar.getWidth()), 8);
+        // 도구는 기호로 (꾹 누르면 이름·설명). 글자보다 좁아서 화면을 더 쓴다. 다 못 놓으면 뒤 숫자가 큰 것부터 '다른 도구' 로
+        using More = MoreTools;
+        const auto toolW = juce::jmax (theme::size::control + 8, bar.getHeight() + 10), narrow = 42, touch = theme::size::touch;
+        const auto rank = [] (const juce::Button& b, int usual) { return b.getToggleState() ? 0 : usual; };
+        std::vector<More::Tool> tools {
+            { &trim_, toolW, narrow, 4, 0, More::mode (trim_, "화살표: 고르고 옮기기") },
+            { &pencil_, toolW, narrow, 4, rank (pencil_, 2), More::mode (pencil_, "연필: 음 그리기") },
+            { &brush_, toolW, narrow, 4, rank (brush_, 4), More::mode (brush_, "붓: 음을 이어서 그리기") },
+            { &velocity_, toolW, narrow, 4, rank (velocity_, 5), More::mode (velocity_, "세기: 음을 위아래로 끌기") },
+            { &laneToggle_, toolW, narrow, 12, 8, More::press (juce::String::fromUTF8 ("컨트롤러 (세기 · 벤드 · CC) 펴기"), [this] { setLaneShown (! laneShown_); }, laneShown_) },
+            { &select_, toolW, narrow, 4, rank (select_, 3), More::modifier (select_, "여러 개 고르기") },
+            { &copy_, toolW, narrow, 12, rank (copy_, 7), More::modifier (copy_, "끌어서 복사하기") },
+            { &snap_, 96, 76, 4, 6, More::snap (snap_) },
+            { &quantize_, 40, 40, 8, 10, More::press (juce::String::fromUTF8 ("퀀타이즈: 박에 맞추기"), [this] { roll_.quantizeSelection(); }) },
+            { &octDown_, touch, touch, 4, 11, More::press (juce::String::fromUTF8 ("한 옥타브 아래로"), [this] { roll_.octave (-1); }) },
+            { &octUp_, touch, touch, 8, 11, More::press (juce::String::fromUTF8 ("한 옥타브 위로"), [this] { roll_.octave (1); }) },
+        };
+        // 좁은 화면의 노래하는 트랙: '가사' 는 언제나 보인다 (가사 없이는 노래가 안 된다)
+        if (singing_ && getWidth() < 860)
+            tools.push_back ({ &art_, 72, 72, 8, 1, {}, true });
+        else if (hasArticulations_)
+            tools.push_back ({ &art_, 150, 96, 8, 5, More::press (art_.getButtonText(), art_.onClick) });
+        else
+            art_.setVisible (false);
+        tools.push_back ({ &stepMode_, 56, 56, 4, 9, More::press (juce::String::fromUTF8 ("스텝 시퀀서로 보기"), [this] { setStepMode (true); }), true });
+        tools.push_back ({ &scoreMode_, 56, 56, 8, 9, More::press (juce::String::fromUTF8 ("악보로 보기"), [this] { setScoreMode (true); }), true });
+        bar = more_.place (bar, std::move (tools));
 
         title_.setBounds (bar);
         title_.setVisible (bar.getWidth() > 80);
         toolPill_.update (false);
     }
 
+    MoreTools& moreTools() { return more_; }
+
     static int barHeightFor (int panelHeight) { return panelHeight < 260 ? 38 : theme::density::pick (46, 40); }
 
 private:
+    /** '다른 도구' 메뉴에서 켠 것은 줄에 나와 있어야 한다 */
+    void showWhatIsOn()
+    {
+        if (more_.isVisible())
+            resized();
+    }
+
     void selectionChanged() override
     {
         const auto audio = dynamic_cast<te::AudioClipBase*> (session_.selectedAnyClip()) != nullptr;
@@ -420,6 +422,7 @@ private:
     }
 
     IconButton fold_ { "Fold tools", icons::Kind::chevronUp };
+    MoreTools more_;
     ui::FoldStrip strip_ { juce::String::fromUTF8 ("편집 도구"), icons::Kind::chevronDown };
     bool toolsFolded_ = false;
     Session& session_;

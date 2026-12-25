@@ -20,7 +20,7 @@ on:
         type: boolean
         default: true
       devices:
-        description: '기기 (비우면 변수 FTL_DEVICES 또는 자동). 예: model=tangorpro,version=36'
+        description: '기기 (비우면 변수 FTL_DEVICES 또는 자동). 예: model=tangorpro,version=36 (세워서 돌리려면 ,orientation=portrait)'
         type: string
         default: ''
       testtype:
@@ -428,7 +428,7 @@ jobs:
           dir="pulse-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           args=()
           IFS=';' read -ra devs <<< "${{ steps.dev.outputs.devices }}"
-          for d in "${devs[@]}"; do args+=(--device "$d,orientation=landscape,locale=ko"); done
+          for d in "${devs[@]}"; do case "$d" in *orientation=*) ;; *) d="$d,orientation=landscape" ;; esac; args+=(--device "$d,locale=ko"); done
           set +e
           if [ "${{ inputs.testtype }}" = "gameloop" ]; then
             # 앱이 스스로 터치를 넣어 써 보고 결과(요약 · 화면)를 남긴다. 끝나면 앱이 닫힌다

@@ -2056,6 +2056,37 @@ inline int runUiTest (const juce::File& outDir)
                "a notice is only as wide as its text (" + juce::String (shortW) + " / " + juce::String (actionW) + " with undo / " + juce::String (longW) + " long)");
         bar.setVisible (false);
 
+        // 그리고 일하는 자리를 비켜 뜬다: 건반 위도, 피아노 롤 한가운데도, 아래 막대 위도 아니다
+        using Panel = MainComponent::Panel;
+        const auto noticeAt = [&] (int w, int h, Panel panel)
+        {
+            main->setSize (w, h);
+            main->showPanel (Panel::none); // 눕힌 휴대폰에서는 여는 방식에 따라 크기가 다르다: 늘 새로 연다
+            pump (300);
+            main->showPanel (panel);
+            pump (350);
+            bar.show (ui::u8 ("PDTestSynth 트랙을 지웠어요"), ui::u8 ("되돌리기"), [] {});
+            pump (50);
+            const auto where = bar.getBounds();
+            check (main->getLocalBounds().contains (where) && where.getY() > main->controlBar().getBounds().getY() + 40, "(the notice is on the screen: " + where.toString() + ")");
+            return where;
+        };
+        const auto rollNotice = noticeAt (780, 360, Panel::editor);
+        snapshot ("63b-notice-over-phone-roll");
+        check (rollNotice.getBottom() >= 340, "on a phone held sideways a notice sits at the very bottom of the piano roll, not in the middle of its notes (" + rollNotice.toString() + ")");
+        const auto keysNotice = noticeAt (780, 360, Panel::keyboard);
+        snapshot ("63c-notice-over-phone-keys");
+        check (keysNotice.getBottom() <= main->keyboardPanel().getY(), "but never on the keys (" + keysNotice.toString() + ", keys from " + juce::String (main->keyboardPanel().getY()) + ")");
+        const auto uprightNotice = noticeAt (412, 880, Panel::none);
+        snapshot ("63d-notice-over-phone-upright");
+        const auto playButtons = main->controlBar().bottomRow().getBounds();
+        check (main->controlBar().bottomRow().isVisible() && uprightNotice.getBottom() <= playButtons.getY() && uprightNotice.getBottom() <= main->viewBar().getY() && uprightNotice.getBottom() > 600,
+               "and on a phone held upright it stays off the play buttons (" + uprightNotice.toString() + ", buttons from " + juce::String (playButtons.getY()) + ")");
+        bar.setVisible (false);
+        main->showPanel (Panel::none);
+        main->setSize (1105, 692);
+        pump (300);
+
         // JUCE 알림창 (기기 안내 · 삭제 확인) 을 그대로 그려 본다
         const auto drawAlert = [&] (const juce::String& title, const juce::String& message, juce::StringArray buttons, const juce::String& name)
         {
@@ -3102,6 +3133,21 @@ inline int runUiTest (const juce::File& outDir)
             }
         };
 
+        // 자리가 모자라 몇 픽셀로 눌린 단추 (누를 수도 알아볼 수도 없다)
+        std::function<void (juce::Component&, juce::StringArray&)> squeezed = [&] (juce::Component& parent, juce::StringArray& bad)
+        {
+            if (dynamic_cast<EmbeddedEditorHolder*> (&parent) != nullptr || parent.getLocalBounds().isEmpty()) // 다 덮인 영역 (피아노 롤이 화면을 다 쓸 때의 트랙)
+                return;
+            for (auto* c : parent.getChildren())
+            {
+                if (! c->isVisible())
+                    continue;
+                if (auto* b = dynamic_cast<juce::Button*> (c); b != nullptr && (b->getWidth() < 28 || b->getHeight() < 24))
+                    bad.add ("squeezed " + (b->getName().isNotEmpty() ? b->getName() : b->getButtonText()) + " " + juce::String (b->getWidth()) + "x" + juce::String (b->getHeight()));
+                squeezed (*c, bad);
+            }
+        };
+
         const auto tablet = [] (const Ratio& r) { return juce::jmin (r.w, r.h) >= 740; };
         for (const auto& r : ratios)
         {
@@ -3116,14 +3162,15 @@ inline int runUiTest (const juce::File& outDir)
 
                 juce::StringArray bad;
                 outside (*main, bad);
+                squeezed (*main, bad);
                 bad.removeDuplicates (false);
                 if (! fitsWithoutOverlap (main->controlBar()))
                     bad.add ("control bar overlaps");
                 if (! fitsWithoutOverlap (main->viewBar()))
                     bad.add ("view bar overlaps");
-                // 낮은 화면의 피아노 롤은 화면을 다 쓴다 (손잡이를 톡 하면 트랙과 나눈다)
-                const auto filled = panel == MainComponent::Panel::editor && main->isMaximized() && r.h < 420;
-                if (filled && main->pianoRoll().getHeight() < 150)
+                // 낮은 화면의 피아노 롤과 믹서는 화면을 다 쓴다 (손잡이를 톡 하면 트랙과 나눈다)
+                const auto filled = main->isMaximized() && r.h < 420;
+                if (filled && panel == MainComponent::Panel::editor && main->pianoRoll().getHeight() < 150)
                     bad.add ("piano roll only " + juce::String (main->pianoRoll().getHeight()) + "px");
                 if (! filled && main->arrange().getHeight() < 60)
                     bad.add ("tracks only " + juce::String (main->arrange().getHeight()) + "px");
@@ -3182,6 +3229,82 @@ inline int runUiTest (const juce::File& outDir)
                 check (small.isEmpty(), juce::String ("ratio ") + r.name + ": touch targets >= 34px " + small.joinIntoString (", ").substring (0, 200));
             }
         }
+    }
+
+    // 좁은 도구 줄: 다 안 들어가는 도구는 '다른 도구' (⋯) 안에 있고, 거기서 켠 것은 줄로 나온다
+    {
+        auto& editor = main->editorPanel();
+        auto& tracks = main->tracksArea();
+        const auto entry = [&] (MoreTools& more, const char* text) -> std::function<void()>
+        {
+            for (auto& e : entriesOf (more.menu()))
+                if (e.text.startsWith (juce::String::fromUTF8 (text)))
+                    return e.action != nullptr ? e.action : [] {};
+            return nullptr;
+        };
+        if (auto* t0 = session.tracks().getFirst(); t0 != nullptr && ! t0->getClips().isEmpty())
+            session.select (t0, t0->getClips().getFirst());
+        main->showSide (MainComponent::Side::none);
+        main->setSize (360, 800);
+        main->showPanel (MainComponent::Panel::editor);
+        pump (200);
+        juce::StringArray missing;
+        for (auto* name : { "스냅", "퀀타이즈", "한 옥타브 위로", "한 옥타브 아래로", "끌어서 복사하기", "컨트롤러", "악보로 보기", "스텝 시퀀서로 보기", "1/16" })
+            if (entry (editor.moreTools(), name) == nullptr)
+                missing.add (juce::String::fromUTF8 (name));
+        check (editor.moreTools().isVisible() && missing.isEmpty(), "on a phone held upright every piano roll tool that has no room is in the ⋯ menu (missing: " + missing.joinIntoString (", ") + ")");
+        check (editor.selectButton().isVisible() && editor.selectButton().getWidth() >= 40 && editor.modeButton (PianoRoll::Mode::velocity).getWidth() >= 40
+                   && ! editor.copyButton().isVisible(), "and the ones that are shown have their full size");
+        // 손가락으로 누르면 큰 줄로 뜬다
+        if (check (ui::MenuRoute::sheet (editor.moreTools().menu(), ui::MenuRoute::titleFor (&editor.moreTools())), "the ⋯ menu opens as a sheet for fingers"))
+        {
+            pump (400);
+            snapshot ("20c-phone-more-tools");
+            ui::dismissAllMenus();
+            pump (300);
+        }
+        entry (editor.moreTools(), "끌어서 복사하기")();
+        check (editor.copyButton().getToggleState() && editor.copyButton().isVisible() && editor.copyButton().getWidth() >= 40,
+               "a tool turned on in the menu comes out, so that it can be turned off again");
+        editor.copyButton().set (false);
+        entry (editor.moreTools(), "악보로 보기")();
+        pump (50);
+        check (editor.scoreMode() && ! editor.moreTools().isVisible() && editor.scoreModeButton().isVisible(), "the score opens from the menu too, with its way back on the bar");
+        editor.setScoreMode (false);
+        pump (50);
+        entry (editor.moreTools(), "1/8")();
+        check (entry (editor.moreTools(), "스냅 · 1/8") != nullptr, "and the grid can be chosen there");
+        entry (editor.moreTools(), "1/16")();
+
+        // 세워 든 휴대폰의 트랙 헤더: 이름이 다 보인다 (전에는 단추 옆에 '.' 만 남았다)
+        juce::String cut;
+        for (int i = 0; i < main->arrange().numHeaders(); ++i)
+        {
+            auto& h = *main->arrange().headerForTest (i);
+            const auto& name = h.nameLabel();
+            const auto needs = juce::jmin (90.0f, juce::GlyphArrangement::getStringWidth (name.getFont(), name.getText()));
+            if ((float) name.getWidth() < needs || name.getHeight() < 16 || name.getBounds().intersects (h.muteButton().getBounds()) || h.muteButton().getHeight() < 28)
+                cut << name.getText() << " " << name.getBounds().toString() << " / M " << h.muteButton().getBounds().toString() << "; ";
+        }
+        check (cut.isEmpty() && main->arrange().numHeaders() > 0, "every track header shows the track's name on a phone held upright " + cut);
+
+        missing.clear();
+        for (auto* name : { "스냅", "Loop Grid", "끌어서 복사하기" })
+            if (entry (tracks.moreTools(), name) == nullptr)
+                missing.add (juce::String::fromUTF8 (name));
+        check (tracks.moreTools().isVisible() && missing.isEmpty() && tracks.selectButton().getWidth() >= 40, "the same for the tools above the tracks (missing: " + missing.joinIntoString (", ") + ")");
+        tracks.automationButton().setToggleState (true, juce::sendNotificationSync);
+        pump (50);
+        check (tracks.automationParamButton().isVisible() && tracks.automationParamButton().getWidth() >= 64
+                   && (tracks.automationWriteButton().isVisible() || entry (tracks.moreTools(), "오토메이션 쓰기") != nullptr),
+               "drawing automation on a phone: what is drawn can be chosen (" + tracks.automationParamButton().getBounds().toString() + ")");
+        snapshot ("20b-phone-automation-tools");
+        tracks.trimButton().setToggleState (true, juce::sendNotificationSync);
+        main->setSize (1180, 820);
+        pump (100);
+        check (! editor.moreTools().isVisible() && ! tracks.moreTools().isVisible() && editor.copyButton().isVisible() && tracks.copyButton().isVisible(), "on a tablet nothing is hidden");
+        session.select (nullptr, nullptr);
+        main->showPanel (MainComponent::Panel::none);
     }
 
     // 휴대폰 가로 화면에서 Dexed 자체 화면이 잘리지 않고 줄어드는지

@@ -176,9 +176,17 @@ private:
             g.setColour (theme::raised.interpolatedWith (theme::text, down ? 0.12f : over ? 0.06f : 0.0f));
             g.fillRoundedRectangle (r, 16.0f);
             r = r.reduced (12.0f, 8.0f);
-            const auto box = r.removeFromLeft (28.0f).withSizeKeepingCentre (24.0f, 24.0f);
-            icons::drawTrack (g, box, kind, colour);
-            r.removeFromLeft (10.0f);
+            if (r.getWidth() < 110.0f && r.getHeight() >= 66.0f)
+            {
+                // 좁은 칸은 그림을 위에, 글자를 그 아래에 (옆에 두면 '목소리 · …' 처럼 잘린다)
+                icons::drawTrack (g, r.removeFromTop (24.0f).withWidth (24.0f), kind, colour);
+                r = r.withTrimmedTop (2.0f).withHeight (juce::jmin (40.0f, r.getHeight() - 2.0f));
+            }
+            else
+            {
+                icons::drawTrack (g, r.removeFromLeft (28.0f).withSizeKeepingCentre (24.0f, 24.0f), kind, colour);
+                r.removeFromLeft (10.0f);
+            }
             g.setColour (theme::text);
             g.setFont (theme::font (theme::type::body, true));
             g.drawText (getButtonText(), r.removeFromTop (r.getHeight() * 0.55f), juce::Justification::bottomLeft, true);

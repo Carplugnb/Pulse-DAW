@@ -5,6 +5,7 @@
 #include "LiveLoopsView.h"
 #include "Motion.h"
 #include "Widgets.h"
+#include "MoreTools.h"
 #include "Components.h"
 #include "AppSettings.h"
 #include "Haptics.h"
@@ -69,10 +70,13 @@ public:
             addAndMakeVisible (*b);
             b->editCounter = [this] { return arrange_.editCount(); };
         }
-        select_.onStateChange = [this] (bool on) { arrange_.setSelectModifier (on); };
-        copy_.onStateChange = [this] (bool on) { arrange_.setCopyModifier (on); };
+        // '다른 도구' 메뉴에서 켠 것은 줄에 나와 있어야 한다
+        const auto showWhatIsOn = [this] (bool on) { if (on && more_.isVisible()) resized(); };
+        select_.onStateChange = [this, showWhatIsOn] (bool on) { arrange_.setSelectModifier (on); showWhatIsOn (on); };
+        copy_.onStateChange = [this, showWhatIsOn] (bool on) { arrange_.setCopyModifier (on); showWhatIsOn (on); };
 
         addAndMakeVisible (snap_);
+        addChildComponent (more_);
 
         // 도구 줄 접기: 오른쪽 끝 ⌃ → 얇은 띠만 남고, 띠를 누르면 다시 편다
         addAndMakeVisible (fold_);
@@ -153,7 +157,7 @@ public:
         if (auto* t = arrange_.session().selectedTrack())
             arrange_.setAutomationTarget (*t, nullptr);
         arrange_.setAutomationParam (which);
-        refreshAutomationChip();
+        resized(); // 칩의 글자와 너비
     }
 
     void showAutomationTargets()
@@ -185,7 +189,7 @@ public:
                 {
                     if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (arrange_.session().edit(), id)))
                         arrange_.setAutomationTarget (*track, param.get());
-                    refreshAutomationChip();
+                    resized();
                 });
             }
             if (! order.isEmpty())
@@ -193,7 +197,7 @@ public:
             for (auto& name : order)
                 m.addSubMenu (name, byPlugin[name]);
         }
-        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (autoParam_).withStandardItemHeight (40));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (autoParam_.isVisible() ? (juce::Component&) autoParam_ : more_).withStandardItemHeight (40));
     }
     juce::TextButton& automationParamButton() { return autoParam_; }
     juce::TextButton& automationWriteButton() { return autoWrite_; }
@@ -225,7 +229,7 @@ public:
         m.addItem (juce::String::fromUTF8 ("읽기 - 기록하지 않아요"), true, mode == Mode::read, [this] { setAutomationWriteMode (Mode::read); });
         m.addItem (juce::String::fromUTF8 ("터치 - 잡고 있는 동안만 기록하고, 놓으면 원래대로"), true, mode == Mode::touch, [this] { setAutomationWriteMode (Mode::touch); });
         m.addItem (juce::String::fromUTF8 ("래치 - 놓아도 멈출 때까지 그 값으로 기록"), true, mode == Mode::latch, [this] { setAutomationWriteMode (Mode::latch); });
-        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (autoWrite_).withStandardItemHeight (44));
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (autoWrite_.isVisible() ? (juce::Component&) autoWrite_ : more_).withStandardItemHeight (44));
     }
     ModifierButton& selectButton() { return select_; }
     ModifierButton& copyButton() { return copy_; }
@@ -274,6 +278,7 @@ public:
                 c->setVisible (false);
             autoParam_.setVisible (false);
             autoWrite_.setVisible (false);
+            more_.clear();
             strip_.setBounds (r.removeFromTop (ui::FoldStrip::thickness));
             arrange_.setBounds (r);
             liveLoops_.setBounds (r);
@@ -288,18 +293,17 @@ public:
         fold_.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (4);
 
-        // 도구는 기호로 (꾹 누르면 이름·설명)
-        const auto place = [&] (juce::Component& c, int w, int gap = 4) { c.setBounds (bar.removeFromLeft (w)); bar.removeFromLeft (gap); };
-        const auto toolW = juce::jmax (theme::size::control + 8, bar.getHeight() + 10);
-        place (add_, bar.getHeight() + 6, 4);
-        place (gridToggle_, bar.getHeight() + 6, 12);
-
+        const auto toolW = juce::jmax (theme::size::control + 8, bar.getHeight() + 10), narrow = 42, plusW = bar.getHeight() + 6;
         if (liveLoopsShown_)
         {
             // Loop Grid 에서는 편곡 도구 대신: 틀고 멈추는 단위 · 모두 멈춤 · 편곡으로 돌아가기
+            const auto place = [&] (juce::Component& c, int w, int gap) { c.setBounds (bar.removeFromLeft (w)); bar.removeFromLeft (gap); };
+            place (add_, plusW, 4);
+            place (gridToggle_, plusW, 12);
             for (auto* c : { (juce::Component*) &trim_, (juce::Component*) &split_, (juce::Component*) &auto_, (juce::Component*) &select_,
                              (juce::Component*) &copy_, (juce::Component*) &snap_, (juce::Component*) &autoParam_, (juce::Component*) &autoWrite_ })
                 c->setVisible (false);
+            more_.clear();
             for (auto* c : liveButtons)
                 c->setVisible (true);
             place (launchQ_, 84, 8);
@@ -312,27 +316,41 @@ public:
         }
         for (auto* c : liveButtons)
             c->setVisible (false);
-        place (trim_, toolW);
-        place (split_, toolW);
-        place (auto_, toolW, 12);
-        place (select_, toolW);
-        place (copy_, toolW, 12);
+
         const auto inAuto = arrange_.mode() == ArrangeView::Mode::automation;
-        if (inAuto)
-            refreshAutomationChip();
-        autoParam_.setVisible (inAuto && bar.getWidth() >= 150);
-        if (autoParam_.isVisible())
-            place (autoParam_, juce::jlimit (64, 220, juce::GlyphArrangement::getStringWidthInt (theme::font (14.0f), autoParam_.getButtonText()) + 30), 6);
         // 쓰기 모드 칩: 오토메이션 도구일 때, 그리고 쓰는 모드가 켜져 있으면 다른 도구에서도 (켜 둔 걸 잊지 않게)
         const auto writeOn = arrange_.session().automationWriteMode() != Session::AutoWriteMode::read;
-        autoWrite_.setVisible ((inAuto || writeOn) && bar.getWidth() >= 70);
-        if (autoWrite_.isVisible())
-            place (autoWrite_, 64, 12);
-        snap_.setVisible (bar.getWidth() >= 76);
-        if (snap_.isVisible())
-            snap_.setBounds (bar.removeFromRight (juce::jmin (96, bar.getWidth())));
+        if (inAuto)
+            refreshAutomationChip();
+        autoParam_.setVisible (inAuto);
+        autoWrite_.setVisible (inAuto || writeOn);
+
+        // 도구는 기호로 (꾹 누르면 이름·설명). 다 못 놓으면 뒤 숫자가 큰 것부터 '다른 도구' 로
+        using More = MoreTools;
+        const auto rank = [] (const juce::Button& b, int usual) { return b.getToggleState() ? 0 : usual; };
+        std::vector<More::Tool> tools {
+            { &add_, plusW, narrow, 4, 0, {} },
+            { &gridToggle_, plusW, narrow, 12, 9, More::press (juce::String::fromUTF8 ("Loop Grid: 칸을 눌러 루프를 틀기"), [this] { setLiveLoopsShown (true); }) },
+            { &trim_, toolW, narrow, 4, rank (trim_, 1), More::mode (trim_, "화살표: 고르고 옮기기") },
+            { &split_, toolW, narrow, 4, rank (split_, inAuto ? 5 : 2), More::mode (split_, "가위: 누른 자리에서 자르기") },
+            { &auto_, toolW, narrow, 12, rank (auto_, 4), More::mode (auto_, "오토메이션 그리기") },
+            { &select_, toolW, narrow, 4, rank (select_, 3), More::modifier (select_, "여러 개 고르기") },
+            { &copy_, toolW, narrow, 12, rank (copy_, 7), More::modifier (copy_, "끌어서 복사하기") },
+        };
+        if (inAuto)
+        {
+            const auto textW = juce::GlyphArrangement::getStringWidthInt (theme::font (14.0f), autoParam_.getButtonText()) + 30;
+            tools.push_back ({ &autoParam_, juce::jlimit (64, 220, textW), juce::jlimit (64, 110, textW), 6, 2,
+                               More::press (juce::String::fromUTF8 ("그릴 것 · ") + autoParam_.getButtonText(), [this] { showAutomationTargets(); }) });
+        }
+        if (inAuto || writeOn)
+            tools.push_back ({ &autoWrite_, 64, 64, 12, writeOn ? 1 : 3, More::press (juce::String::fromUTF8 ("오토메이션 쓰기 · ") + autoWrite_.getButtonText(), [this] { showAutomationWriteMenu(); }) });
+        tools.push_back ({ &snap_, 96, 76, 0, 6, More::snap (snap_), true });
+        more_.place (bar, std::move (tools));
         toolPill_.update (false);
     }
+
+    MoreTools& moreTools() { return more_; }
 
     /** 폰 가로처럼 낮으면 메뉴 막대를 얇게. */
     static int barHeightFor (int areaHeight) { return areaHeight < 260 ? 38 : theme::density::pick (46, 40); } // 트랙 줄 자리를 넓히려고 얇게
@@ -340,6 +358,7 @@ public:
 private:
     ArrangeView arrange_;
     IconButton fold_ { "Fold tools", icons::Kind::chevronUp };
+    MoreTools more_;
     ui::FoldStrip strip_ { juce::String::fromUTF8 ("트랙 도구"), icons::Kind::chevronDown };
     bool toolsFolded_ = false;
     IconButton add_ { "Add track", icons::Kind::plus };

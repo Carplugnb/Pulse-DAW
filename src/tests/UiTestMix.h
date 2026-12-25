@@ -288,12 +288,14 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
         if (! check (low != nullptr && low->isLow(), "the " + where + " is a low one"))
             continue;
         const auto travel = low->fader().travel() + low->fader().getPosition();
-        check (travel.getHeight() >= 72 && travel.getWidth() >= (narrow ? 16 : 24), "in the " + where + " a fader has room to move (" + travel.toString() + ")");
+        check (main.isMaximized() && travel.getHeight() >= 160 && travel.getWidth() >= (narrow ? 16 : 24), "the " + where + " fills the screen, so a fader has room to move (" + travel.toString() + ")");
         juce::Array<juce::Component*> beside { &low->panKnob(), &low->muteButton() };
+        if (check (low->eqTile().isVisible(), "and there is room for the EQ"))
+            beside.add (&low->eqTile());
         for (auto* c : low->getChildren())
             if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->isVisible() && b != &low->muteButton())
                 beside.add (b);
-        auto apart = beside.size() == 3, inside = true, reachable = low->getComponentAt (travel.getCentre()) == &low->fader();
+        auto apart = beside.size() == 4, inside = true, reachable = low->getComponentAt (travel.getCentre()) == &low->fader();
         for (int i = 0; i < beside.size(); ++i)
         {
             const auto b = beside[i]->getBounds();
@@ -304,7 +306,7 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
             const auto* hit = low->getComponentAt (b.getCentre());
             reachable = reachable && (hit == beside[i] || beside[i]->isParentOf (hit));
         }
-        check (apart && inside && reachable, "and pan, M and S sit beside it, each under its own finger");
+        check (apart && inside && reachable, "and pan, EQ, M and S sit beside it, each under its own finger");
         // 끌면 그만큼 움직인다: 자리의 반쯤 내리면 크게 줄어든다
         const auto drag = [low] (juce::Point<float> from, juce::Point<float> to, bool down, bool up)
         {
@@ -329,6 +331,24 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
         snapshot (narrow ? "mix-mixer-low-narrow" : "mix-mixer-low");
     }
     main.mixer().setNarrow (false);
+    // 손잡이를 톡 해서 트랙과 나눠 보면: 그래도 페이더를 쓸 만하다
+    main.toggleMaximized();
+    pump (300);
+    {
+        auto* shared = main.mixer().strip (0);
+        check (! main.isMaximized() && main.tracksArea().getHeight() > 100 && shared->isLow() && shared->fader().travel().getHeight() >= 72 && shared->muteButton().getHeight() >= 28 && ! shared->eqTile().isVisible(),
+               "a tap on the handle shares the screen with the tracks, and the faders still have " + String (shared->fader().travel().getHeight()) + " px");
+        snapshot ("mix-mixer-shared");
+    }
+    main.toggleMaximized();
+    // 작은 휴대폰을 눕혀도 채널이 옆으로 선다 (줄로 놓으면 하나밖에 안 보였다)
+    main.setSize (640, 360);
+    pump (300);
+    check (! main.mixer().isRows() && main.mixer().strip (0)->isLow() && main.mixer().getWidth() - main.mixer().masterStrip().getWidth() >= 3 * main.mixer().strip (0)->getWidth(),
+           "a small phone held sideways shows at least three channels next to each other (" + String (main.mixer().getWidth()) + " px, " + String (main.mixer().strip (0)->getWidth()) + " each)");
+    snapshot ("mix-mixer-small-phone");
+    main.setSize (780, 360);
+    pump (100);
 
     // 눕힌 휴대폰의 피아노 롤은 처음부터 화면을 다 쓴다. 손잡이를 톡 하면 트랙과 나눠 보고, 다시 열면 다시 크다
     {

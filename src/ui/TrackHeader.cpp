@@ -318,6 +318,26 @@ void TrackHeader::resized()
     // 촘촘한 화면: 줄은 낮추되 M·S는 손가락으로 누를 수 있는 34px을 지킨다
     const auto buttonSize = dense ? juce::jlimit (26, 34, getHeight() - 30) : juce::jlimit (26, 36, getHeight() / 2 - 4);
 
+    // 좁은 헤더 (세워 든 휴대폰): 단추 옆에는 이름이 들어갈 자리가 없다. 볼륨이 없으니 이름을 아랫줄에 온전히 적는다
+    const auto nameBelow = compact_ && twoRows;
+    name_.setFont (theme::font (nameBelow ? 13.0f : 15.0f, true));
+    if (nameBelow)
+    {
+        sideLayout_ = false;
+        volume_.setVisible (false);
+        monitor_.setVisible (false);
+        name_.setBounds (r.removeFromBottom (juce::jlimit (16, 22, r.getHeight() - 34)).withTrimmedLeft (2));
+        r.removeFromBottom (2);
+        const auto w = juce::jmin (36, r.getHeight() + 6), h = juce::jmin (36, r.getHeight());
+        solo_.setBounds (r.removeFromRight (w).withSizeKeepingCentre (w, h));
+        r.removeFromRight (8);
+        mute_.setBounds (r.removeFromRight (w).withSizeKeepingCentre (w, h));
+        r.removeFromRight (4);
+        placeTypeIcon (r);
+        refresh();
+        return;
+    }
+
     // 낮은 줄(60 안팎, 터치 화면): M·S를 오른쪽에 세로 가운데로 크게 두고, 이름·볼륨은 그 왼쪽에 두 줄로
     const auto sideButtons = twoRows && ! dense && getHeight() < 72;
     sideLayout_ = sideButtons;

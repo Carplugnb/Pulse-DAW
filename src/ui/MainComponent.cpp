@@ -602,12 +602,16 @@ MainComponent::MainComponent (Session& s)
     updateTouchDiagnostics();
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateRenderer(); });
 
-    // 아래 영역 위로 비켜 뜬다. 첫 화면은 아래 영역을 덮으므로 비킬 것이 없다 (홈 가운데에 알림이 뜨던 것)
+    // 아래 영역 위로, 아래 영역이 닫혔으면 아래 막대 위로 비켜 뜬다. 첫 화면은 둘 다 덮으므로 비킬 것이 없다 (홈 가운데에 알림이 뜨던 것)
     snackbar_.avoidBelow = [this]
     {
+        if (homeShown())
+            return 0;
         const auto h = handleArea();
-        // 휴대폰 가로처럼 트랙이 한두 줄만 보일 때 그 위에 뜨면 방금 넣은 리전을 가린다: 그때는 화면 맨 아래에
-        return homeShown() || h.isEmpty() || arrange().getHeight() < 220 ? 0 : h.getY();
+        // 휴대폰 가로처럼 트랙이 한두 줄만 보일 때 그 위에 뜨면 방금 넣은 리전을 가린다: 그때는 화면 맨 아래에.
+        // 건반과 패드는 언제나 비워 둔다 (치려던 음이 안 눌린다)
+        const auto overTracks = ! h.isEmpty() && (arrange().getHeight() >= 220 || panel_ == Panel::keyboard);
+        return overTracks ? h.getY() : middleArea().getBottom();
     };
 
     // 브리지 플러그인(Wine · Box64 · PC)은 뒤에서 띄운다: 다 뜨거나 실패하면 알린다
@@ -1586,22 +1590,22 @@ void MainComponent::updateCovering()
     }
 }
 
-/** 눕히면 피아노 롤이 화면을 다 쓰고, 세우면 (또는 창이 커지면) 다시 트랙과 나눈다 */
-void MainComponent::fitRollToPhone()
+/** 눕히면 피아노 롤과 믹서가 화면을 다 쓰고, 세우면 (또는 창이 커지면) 다시 트랙과 나눈다 */
+void MainComponent::fitPanelToPhone()
 {
     const auto sideways = phoneSideways();
-    if (std::exchange (wasSideways_, sideways) == sideways || panel_ != Panel::editor)
+    if (std::exchange (wasSideways_, sideways) == sideways || ! wantsWholePhone (panel_))
         return;
     if (sideways && ! maximized_)
-        maximized_ = rollFills_ = true;
-    else if (! sideways && std::exchange (rollFills_, false))
+        maximized_ = fillsPhone_ = true;
+    else if (! sideways && std::exchange (fillsPhone_, false))
         maximized_ = false;
 }
 
 void MainComponent::setMaximized (bool m)
 {
     maximized_ = m;
-    rollFills_ = false;
+    fillsPhone_ = false;
     plugins_.setMaximized (m);
     resized();
     repaint();
@@ -1617,7 +1621,7 @@ void MainComponent::showPanel (Panel p)
 {
     PD_PERF ("main.showPanel");
     if (p != panel_)
-        maximized_ = rollFills_ = p == Panel::editor && phoneSideways();
+        maximized_ = fillsPhone_ = wantsWholePhone (p) && phoneSideways();
 
     panel_ = p;
     updateVisibility();
@@ -1761,8 +1765,8 @@ juce::Rectangle<int> MainComponent::handleArea() const
     const auto fraction = maximized_ ? 0.86f : (getHeight() < 520 ? juce::jmax (panelFraction_, 0.5f) : panelFraction_);
     const auto minPanel = getHeight() < 520 ? 140 : 180;
     // 플러그인 하나를 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다).
-    // 화면 · 간단히 · 파라미터를 오가도 높이는 그대로다. 눕힌 휴대폰의 피아노 롤도 그렇게 한다: 나눠 보면 음이 네 줄밖에 안 보인다
-    const auto full = maximized_ && ((panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr) || (panel_ == Panel::editor && phoneSideways()));
+    // 화면 · 간단히 · 파라미터를 오가도 높이는 그대로다. 눕힌 휴대폰의 피아노 롤과 믹서도 그렇게 한다: 나눠 보면 음은 네 줄, 페이더는 손톱만큼만 보인다
+    const auto full = maximized_ && ((panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr) || (wantsWholePhone (panel_) && phoneSideways()));
     auto panelHeight = full ? juce::jmax (minPanel, available - handleHeight())
                             : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
                                             (int) (available * fraction));
@@ -1778,7 +1782,7 @@ void MainComponent::resized()
 {
     PD_PERF ("main.resized");
     theme::density::update (getWidth(), getHeight()); // 큰 화면이면 촘촘하게 (아래 크기 계산이 모두 이것을 본다)
-    fitRollToPhone();
+    fitPanelToPhone();
     const auto solo = soloPlugin();
     for (juce::Component* c : { (juce::Component*) &controlBar_, (juce::Component*) &viewBar_, (juce::Component*) &tracks_ })
         c->setVisible (! solo);

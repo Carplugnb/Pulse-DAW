@@ -119,8 +119,8 @@ private:
 class ChannelStrip : public juce::Component, private juce::Timer
 {
 public:
-    /** 이보다 낮으면 (폰 가로) 팬 · M · S 를 페이더 왼쪽에 쌓는다: 위에서부터 한 줄씩 놓으면 페이더가 움직일 자리가 8px 밖에 남지 않는다 */
-    static constexpr int lowBelow = 240;
+    /** 이보다 낮으면 (폰 가로) 팬 · M · S 를 페이더 왼쪽에 쌓는다: 위에서부터 한 줄씩 놓으면 페이더가 움직일 자리가 얼마 남지 않는다 */
+    static constexpr int lowBelow = 300;
     static int lowWidth (bool narrow) { return narrow ? 96 : 116; }
     bool isLow() const { return ! horizontal_ && getHeight() < lowBelow; }
     ChannelStrip (Session&, te::AudioTrack* track);

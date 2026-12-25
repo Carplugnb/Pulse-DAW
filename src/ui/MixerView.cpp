@@ -446,14 +446,13 @@ void ChannelStrip::paint (juce::Graphics& g)
 
 void ChannelStrip::layOutLow()
 {
-    // 이름표 위: 왼쪽에 팬 · M · S, 오른쪽에 위에서 아래까지 페이더와 미터, 맨 아래에 값
+    // 이름표 위: 왼쪽에 팬 · M · S (높으면 EQ 도), 오른쪽에 위에서 아래까지 페이더와 미터, 맨 아래에 값
     auto r = getLocalBounds().reduced (4).withTrimmedRight (4).withTrimmedBottom (4).reduced (6, 5).withTrimmedBottom (23);
     if (master_)
     {
         mastering_.setBounds (r.removeFromTop (34));
         r.removeFromTop (4);
     }
-    eq_.setVisible (false);
     for (auto& sl : sends_)
         sl.setVisible (false);
 
@@ -461,13 +460,25 @@ void ChannelStrip::layOutLow()
     auto left = above.removeFromLeft (juce::jlimit (32, 44, r.getWidth() / 2 - 4));
     const auto gutterLeft = left.getWidth() + 2;
     constexpr int gap = 3;
-    const auto each = (left.getHeight() - 2 * gap) / 3;
-    const auto knob = juce::jmin (left.getWidth(), master_ ? left.getHeight() : each);
-    pan_.setBounds (left.removeFromTop (master_ ? left.getHeight() : each).withSizeKeepingCentre (knob, knob));
-    left.removeFromTop (gap);
-    mute_.setBounds (left.removeFromTop (each));
-    left.removeFromTop (gap);
-    solo_.setBounds (left);
+    eq_.setVisible (! master_ && left.getHeight() >= 4 * 36 + 3 * gap);
+    // 아주 높아도 단추는 손가락만큼만 (한 칸 44 까지)
+    const auto rows = eq_.isVisible() ? 4 : 3;
+    const auto each = juce::jmin (44, (left.getHeight() - (rows - 1) * gap) / rows);
+    const auto next = [&left, each] { auto row = left.removeFromTop (each); left.removeFromTop (gap); return row; };
+    if (master_)
+    {
+        const auto knob = juce::jmin (44, left.getWidth(), left.getHeight());
+        pan_.setBounds (left.withSizeKeepingCentre (knob, knob));
+    }
+    else
+    {
+        const auto knob = juce::jmin (left.getWidth(), each);
+        pan_.setBounds (next().withSizeKeepingCentre (knob, knob));
+        if (eq_.isVisible())
+            eq_.setBounds (next());
+        mute_.setBounds (next());
+        solo_.setBounds (left.withHeight (juce::jmin (each, left.getHeight())));
+    }
 
     meter_.setBounds (above.removeFromRight (8));
     above.removeFromRight (2);
@@ -754,8 +765,9 @@ void MixerView::resized()
 {
     auto r = getLocalBounds().reduced (4);
 
-    // 폰 세로처럼 좁으면: 채널을 가로 줄로 위에서 아래로, 마스터는 맨 아래에 고정
-    rows_ = getWidth() < 600;
+    // 폰 세로처럼 좁으면: 채널을 가로 줄로 위에서 아래로, 마스터는 맨 아래에 고정.
+    // 눕힌 작은 폰처럼 낮기까지 하면 줄은 하나밖에 안 보인다: 그때는 낮은 채널을 옆으로 세운다 (네 개쯤 보인다)
+    rows_ = getWidth() < (r.getHeight() < ChannelStrip::lowBelow ? 440 : 600);
     for (auto* s : strips_)
         s->setHorizontal (rows_);
     if (master_ != nullptr)

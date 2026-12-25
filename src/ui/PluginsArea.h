@@ -106,6 +106,8 @@ public:
         g.setFont (theme::font (14.0f, true));
         g.drawFittedText (name_, card.toNearestInt().withHeight ((int) headerHeight).reduced (10, 0).withTrimmedRight (82),
                           juce::Justification::centredLeft, 1, 0.7f);
+        if (isLow())
+            return;
         g.setColour (theme::textDim);
         g.setFont (theme::small (10.5f));
         g.drawText (juce::String::fromUTF8 (instrument_ ? "악기 · " : "이펙트 · ") + source_,
@@ -119,8 +121,8 @@ public:
         power_.setBounds (card.getRight() - 42, card.getY() + 4, 38, (int) headerHeight - 6);
         more_.setBounds (power_.getX() - 40, card.getY() + 4, 38, (int) headerHeight - 6);
 
-        auto body = card.withTrimmedTop ((int) headerHeight + 20).reduced (8, 4);
-        auto footer = body.removeFromBottom (40);
+        auto body = card.withTrimmedTop ((int) headerHeight + (isLow() ? 2 : 20)).reduced (8, isLow() ? 1 : 4);
+        auto footer = body.removeFromBottom (isLow() ? 36 : 40);
         edit_.setBounds (footer.removeFromRight (native_.isVisible() ? 52 : 64));
         if (native_.isVisible())
         {
@@ -129,17 +131,30 @@ public:
         }
         if (! instrument_)
         {
-            left_.setBounds (footer.removeFromLeft (36));
-            footer.removeFromLeft (3);
-            right_.setBounds (footer.removeFromLeft (36));
-            // 빼기는 옮기기와 떼어 둔다 (잘못 누르지 않게). 눌러도 알림의 "되돌리기"로 바로 살린다
-            footer.removeFromLeft (juce::jmin (14, juce::jmax (3, footer.getWidth() - 36 - 64)));
-            remove_.setBounds (footer.removeFromLeft (36));
+            // 자리가 모자라면 눌린 단추 대신 아예 숨긴다: 옮기기와 빼기는 위의 ⋯ 에도 있다
+            const auto movable = footer.getWidth() >= 36 + 3 + 36;
+            left_.setVisible (movable);
+            right_.setVisible (movable);
+            if (movable)
+            {
+                left_.setBounds (footer.removeFromLeft (36));
+                footer.removeFromLeft (3);
+                right_.setBounds (footer.removeFromLeft (36));
+            }
+            const auto removable = movable && footer.getWidth() >= 3 + 36;
+            remove_.setVisible (removable);
+            if (removable)
+            {
+                // 빼기는 옮기기와 떼어 둔다 (잘못 누르지 않게). 눌러도 알림의 "되돌리기"로 바로 살린다
+                footer.removeFromLeft (juce::jmin (14, juce::jmax (3, footer.getWidth() - 36 - 64)));
+                remove_.setBounds (footer.removeFromLeft (36));
+            }
         }
         // 자체 프로그램이 있으면 이름을 보이는 넓은 줄, 없으면 아래 줄 빈자리에 작은 "프리셋" 버튼 (노브 자리를 줄이지 않게)
         if (hasPrograms_ || footer.getWidth() < 64)
         {
-            auto row = body.removeFromBottom (38);
+            body.removeFromBottom (isLow() ? 2 : 0);
+            auto row = body.removeFromBottom (isLow() ? 34 : 38);
             body.removeFromBottom (4);
             program_.setBounds (row);
         }
@@ -169,6 +184,9 @@ public:
     }
 
     static constexpr float headerHeight = 42.0f;
+    /** 가장 낮은 타일: 머리줄 · 프리셋 · 아래 단추만 (작은 휴대폰을 눕혔을 때). 그 위로는 만든 곳과 손잡이도 */
+    static constexpr int lowest = 127;
+    bool isLow() const { return getHeight() < 150; }
 
 private:
     void updateProgramText()
@@ -739,7 +757,7 @@ private:
 
     void layoutTiles()
     {
-        const auto h = juce::jmax (150, viewport_.getHeight() - viewport_.getScrollBarThickness());
+        const auto h = juce::jmax (PluginTile::lowest, viewport_.getHeight() - viewport_.getScrollBarThickness());
         const auto w = tileWidth (h);
         int x = 0;
         for (auto* t : tiles_)
