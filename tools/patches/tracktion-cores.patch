@@ -1,7 +1,7 @@
 diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp b/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp
---- a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp	2026-12-24 19:09:34.584875002 +0900
-+++ b/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp	2026-12-24 21:53:26.483833222 +0900
-@@ -31,10 +31,61 @@
+--- a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp	2026-12-25 18:55:17.910485026 +0900
++++ b/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp	2026-12-25 18:55:17.911820113 +0900
+@@ -31,10 +31,87 @@
          return std::chrono::duration_cast<std::chrono::nanoseconds> (std::chrono::steady_clock::now().time_since_epoch()).count();
      }
  
@@ -26,6 +26,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +}
 +
 +PulseCores pulseCores;
++PulseSlowCores pulseSlowCores;
 +thread_local bool pulseOnSlowCore = false;
 +
 +PulseWatch pulseWatch;
@@ -33,21 +34,43 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +
 +void PulseWatch::clear()
 +{
-+    length = 0; tail = 0; blocks = 0; fastCalled = 0; slowCalled = 0; calledLater = 0;
++    length = 0; tail = 0; blocks = 0; fastCalled = 0; slowCalled = 0; calledLater = 0; slowResting = 0;
 +
 +    for (auto& t : threads)
 +    {
 +        t.busy = 0; t.late = 0; t.onCore = 0; t.blocks = 0; t.pieces = 0;
++        t.woken = 0; t.shared = 0; t.delay = 0; t.longestDelay = 0; t.longestKept = 0;
 +
 +        for (auto& c : t.cpu)
 +            c = 0;
 +    }
 +}
 +
++PulseWatch::Thread& PulseWatch::mine()
++{
++    return threads[(size_t) std::clamp (pulseThreadNumber, 0, (int) threads.size() - 1)];
++}
++
++/** A worker that was called has got going. */
++void PulseWatch::woke()
++{
++    auto& t = mine();
++    const auto after = pulseNanoseconds() - calledAt.load (std::memory_order_relaxed);
++    t.woken.fetch_add (1, std::memory_order_relaxed);
++    t.delay.fetch_add (after, std::memory_order_relaxed);
++
++    if (after > t.longestDelay.load (std::memory_order_relaxed))
++        t.longestDelay.store (after, std::memory_order_relaxed);
++
++    if (cpuNow != nullptr)
++        if (const auto core = 1u << (cpuNow() & 31); (coresInUse.fetch_or (core, std::memory_order_relaxed) & core) != 0)
++            t.shared.fetch_add (1, std::memory_order_relaxed);
++}
++
 +void PulseWatch::note (int64_t since, int64_t until, int64_t onCore)
 +{
 +    static thread_local int64_t lastBlock = 0;
-+    auto& t = threads[(size_t) std::clamp (pulseThreadNumber, 0, (int) threads.size() - 1)];
++    auto& t = mine();
 +
 +    if (const auto s = started.load (std::memory_order_relaxed); s != lastBlock)
 +    {
@@ -62,10 +85,13 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +    t.busy.fetch_add (until - since, std::memory_order_relaxed);
 +    t.onCore.fetch_add (onCore, std::memory_order_relaxed);
 +    t.pieces.fetch_add (1, std::memory_order_relaxed);
++
++    if (const auto keptFor = until - since - onCore; keptFor > t.longestKept.load (std::memory_order_relaxed))
++        t.longestKept.store (keptFor, std::memory_order_relaxed);
  }
  
  /*  pulseNoStarve: the thread that calls process() must not spin for long while a worker finishes the last Nodes. On Android
-@@ -183,13 +234,38 @@
+@@ -183,13 +260,56 @@
          jassert (preparedNode->playbackNodes.size() == preparedNode->graph->orderedNodes.size());
  
          // pulseLazyWorkers: wake as many workers as the last blocks needed (all of them when this isn't live playback)
@@ -74,15 +100,28 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
          const auto started = pulseNanoseconds();
          const auto blockLength = std::max (1.0, 1.0e9 * (double) numSamplesToProcess / std::max (1.0, getSampleRate()));
 -        const auto workersWanted = live ? (int) std::ceil (pulseShare / pulseShareOfOneThread) - 1 : std::numeric_limits<int>::max();
+-        auto allWorkersCalled = ! live;
 +        const auto numWorkers = (int) numThreadsToUse.load (std::memory_order_relaxed);
 +        const PulseCall everybody { std::min (numWorkers, pulseCores.fastWorkers), pulseCores.plain ? 0 : std::max (0, numWorkers - pulseCores.fastWorkers) };
 +
 +        if (pulseSlowSpeed.load (std::memory_order_relaxed) <= 0.0f)
 +            pulseSlowSpeed = 0.7f * pulseCores.slowSpeed;
 +
-+        const auto wanted = live ? pulseWorkersFor (pulseShare, everybody.fast, everybody.slow, pulseCores.fastSpeed, pulseSlowSpeed, pulseCores.slowFirst)
-+                                 : everybody;
-         auto allWorkersCalled = ! live;
++        const auto planWith = [&, this] (bool slowOnesBusy) { return pulsePlanBlock (pulseShare, everybody, pulseCores.fastSpeed, pulseSlowSpeed, pulseCores.slowFirst, slowOnesBusy); };
++        auto plan = live ? planWith (false) : PulsePlan { everybody, everybody, everybody };
++        auto slowOnes = PulseSlowCores::State::working;
++
++        // pulseCores: not on slow cores that are busy with something else
++        if (live && everybody.slow > 0 && ! pulseCores.trustSlow.load (std::memory_order_relaxed))
++        {
++            slowOnes = pulseSlowCores.next (blockLength, plan.atOnce.slow > 0 || std::exchange (pulseMissedSlowOnes, false));
++
++            if (slowOnes != PulseSlowCores::State::working)
++                plan = planWith (true);
++        }
++
++        const auto wanted = plan.atOnce;
++        auto timesCalled = live ? 1 : 3;
          pulseNodeTime.store (0, std::memory_order_relaxed);
 -        resetProcessQueue (*preparedNode, workersWanted);
 +
@@ -99,31 +138,49 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +            pulseWatch.blocks.fetch_add (1, std::memory_order_relaxed);
 +            pulseWatch.fastCalled.fetch_add ((uint32_t) wanted.fast, std::memory_order_relaxed);
 +            pulseWatch.slowCalled.fetch_add ((uint32_t) wanted.slow, std::memory_order_relaxed);
++            pulseWatch.slowResting.fetch_add (slowOnes != PulseSlowCores::State::working ? 1u : 0u, std::memory_order_relaxed);
++            pulseWatch.coresInUse.store (pulseWatch.cpuNow != nullptr ? 1u << (pulseWatch.cpuNow() & 31) : 0u, std::memory_order_relaxed);
 +        }
 +
 +        resetProcessQueue (*preparedNode);
 +        auto& chains = *preparedNode->chains;
++        chains.alsoForSlow.store (plan.late.slow > 0, std::memory_order_relaxed);
 +        pulseOfferChains (chains, wanted);
++
++        if (slowOnes == PulseSlowCores::State::trying && wanted.slow == 0)
++            threadPool->pulseSignal ({ 0, everybody.slow });
  
          // Try to process Nodes until the root is ready
          for (int64_t idleSince = 0;;)
-@@ -202,11 +278,13 @@
+@@ -201,12 +321,22 @@
+             {
                  idleSince = 0;
  
-                 if (! allWorkersCalled && (double) (pulseNanoseconds() - started) > pulseShareOfOneThread * blockLength)
+-                if (! allWorkersCalled && (double) (pulseNanoseconds() - started) > pulseShareOfOneThread * blockLength)
 -                    if (const auto numQueued = (int) numNodesQueued.load(); numQueued > 0)
++                // This block takes longer than expected
++                if (timesCalled < 3 && (double) (pulseNanoseconds() - started) > (timesCalled == 1 ? pulseShareOfOneThread : pulseHandsFull) * blockLength)
 +                    if (numNodesQueued.load() > 0 || ! chains.allTaken())
                      {
-                         // This block takes longer than expected
-                         allWorkersCalled = true;
+-                        // This block takes longer than expected
+-                        allWorkersCalled = true;
 -                        threadPool->signal (numQueued);
-+                        pulseWatch.calledLater.fetch_add (1, std::memory_order_relaxed);
++                        const auto& already = timesCalled == 1 ? plan.atOnce : plan.soon;
++                        const auto& now = timesCalled == 1 ? plan.soon : plan.late;
++                        ++timesCalled;
 +                        chains.fastPower = pulseCores.fastSpeed * (float) (1 + everybody.fast);
-+                        threadPool->pulseSignal (everybody);
++                        pulseMissedSlowOnes = timesCalled == 3 && now.slow < everybody.slow;
++
++                        if (now.fast > already.fast || now.slow > already.slow)
++                        {
++                            pulseWatch.calledLater.fetch_add (1, std::memory_order_relaxed);
++                            pulseWatch.calledAt.store (pulseNanoseconds(), std::memory_order_relaxed);
++                            threadPool->pulseSignal ({ now.fast > already.fast ? now.fast : 0, now.slow > already.slow ? now.slow : 0 });
++                        }
                      }
  
                  continue;
-@@ -220,9 +298,15 @@
+@@ -220,9 +350,15 @@
                  pulseWaitForWorkers (*preparedNode);
          }
  
@@ -139,7 +196,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
      }
  
      // Add output from graph to buffers
-@@ -353,6 +437,7 @@
+@@ -353,6 +489,7 @@
      newPreparedNode.graph = std::move (newGraph);
      newPreparedNode.nodesReadyToBeProcessed = std::make_unique<LockFreeFifo<Node*>> ((int) newPreparedNode.graph->orderedNodes.size());
      buildNodesOutputLists (newPreparedNode);
@@ -147,7 +204,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
  
      if (useMemoryPool)
      {
-@@ -413,7 +498,132 @@
+@@ -413,7 +550,165 @@
      }
  }
  
@@ -208,7 +265,10 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +    chains.free.store (PulseChains::pack (++chains.block, chains.size, 0), std::memory_order_release);
 +
 +    if (call.fast + call.slow > 0)
++    {
++        pulseWatch.calledAt.store (pulseNanoseconds(), std::memory_order_relaxed);
 +        threadPool->pulseSignal (call);
++    }
 +}
 +
 +LockFreeMultiThreadedNodePlayer::PlaybackNode* LockFreeMultiThreadedNodePlayer::pulseTakeChain (PulseChains& chains)
@@ -227,6 +287,9 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +
 +        if (fromTheBack)
 +        {
++            if (! chains.alsoForSlow.load (std::memory_order_relaxed))
++                return nullptr;
++
 +            const auto cost = chains.order[end - 1].load (std::memory_order_relaxed)->pulseCost.load (std::memory_order_relaxed);
 +            const auto others = chains.costOfFree.load (std::memory_order_relaxed) - cost;
 +
@@ -253,27 +316,54 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +    }
 +}
 +
-+void LockFreeMultiThreadedNodePlayer::pulseNoteCost (PlaybackNode& playbackNode, int64_t nanoseconds)
++void LockFreeMultiThreadedNodePlayer::pulseNoteCost (PlaybackNode& playbackNode, int64_t nanoseconds, int64_t onCore)
 +{
 +    const auto before = playbackNode.pulseCost.load (std::memory_order_relaxed);
 +    auto speed = 1.0;
 +
 +    if (pulseOnSlowCore)
-+    {
 +        speed = pulseSlowSpeed.load (std::memory_order_relaxed);
++    else if (auto* speedNow = pulseCores.speedNow)
++        speed = speedNow();
++
++    // The time in which it wasn't at work although it took longer than usual: others had its core. (A chain that waits for
++    // another process is without a core too, but then it always takes that long)
++    const auto known = before > 5'000 && nanoseconds > 0;
++    const auto keptFor = known ? std::max ((int64_t) 0, std::min (nanoseconds - (int64_t) ((double) before / speed), nanoseconds - onCore)) : 0;
++    const auto heldUp = 2 * keptFor > nanoseconds;
++
++    if (pulseOnSlowCore)
++    {
++        if (pulseIsLive())
++            pulseSlowCores.note (nanoseconds - keptFor, keptFor);
 +
 +        // How fast this core really was, from work that is known
-+        if (before > 5'000 && nanoseconds > 0)
++        if (known && ! heldUp)
 +            pulseSlowSpeed.store ((float) (speed + (std::clamp ((double) before / (double) nanoseconds, 0.02, 1.0) - speed) / 32.0), std::memory_order_relaxed);
 +    }
-+    else if (auto* speedNow = pulseCores.speedNow)
-+    {
-+        speed = speedNow();
-+    }
 +
-+    const auto cost = std::max ((int64_t) 1, (int64_t) ((double) nanoseconds * speed));
++    auto cost = std::max ((int64_t) 1, (int64_t) ((double) nanoseconds * speed));
++
++    if (heldUp)
++        cost = std::min (cost, 2 * before); // That says little about the chain
++
 +    playbackNode.pulseCost.store (cost > before ? cost : before + (cost - before) / 8, std::memory_order_relaxed);
 +    pulseNodeTime.fetch_add (cost, std::memory_order_relaxed);
++}
++
++void LockFreeMultiThreadedNodePlayer::pulseTryOut()
++{
++   #if JUCE_ANDROID || JUCE_LINUX
++    if (! pulseIsLive() || pulseSlowCores.now() != PulseSlowCores::State::trying)
++        return;
++
++    const auto since = pulseNanoseconds(), onCoreSince = pulseCoreNanoseconds();
++
++    while (pulseCoreNanoseconds() - onCoreSince < PulseSlowCores::trialWork)
++        tracktion::core::pause();
++
++    pulseSlowCores.note (PulseSlowCores::trialWork, std::max ((int64_t) 0, pulseNanoseconds() - since - PulseSlowCores::trialWork));
++   #endif
 +}
 +
 +//==============================================================================
@@ -281,7 +371,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
  {
      // Clear the nodesReadyToBeProcessed list
      for (;;)
-@@ -454,26 +664,9 @@
+@@ -454,26 +749,9 @@
      }
     #endif
  
@@ -311,19 +401,23 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
  }
  
  Node* LockFreeMultiThreadedNodePlayer::updateProcessQueueForNode (PreparedNode& preparedNode, Node& node)
-@@ -530,26 +723,56 @@
+@@ -530,26 +808,58 @@
  //==============================================================================
  bool LockFreeMultiThreadedNodePlayer::processNextFreeNode (PreparedNode& preparedNode)
  {
 -    Node* nodeToProcess = nullptr;
 +    const auto watchedSince = pulseWatch.on.load (std::memory_order_relaxed) && pulseIsLive() ? pulseNanoseconds() : 0;
 +    const auto onCoreSince = watchedSince != 0 ? pulseCoreNanoseconds() : 0;
-+
+ 
+-    if (numNodesQueued.load (std::memory_order_acquire) == 0)
+-        return false;
 +    // pulseCores: what others wait for comes first, but not on a slow core
 +    if (! pulseOnSlowCore && numNodesQueued.load (std::memory_order_acquire) > 0)
 +    {
 +        Node* nodeToProcess = nullptr;
-+
+ 
+-    if (! preparedNode.nodesReadyToBeProcessed->try_dequeue (nodeToProcess))
+-        return false;
 +        if (preparedNode.nodesReadyToBeProcessed->try_dequeue (nodeToProcess))
 +        {
 +            numNodesQueued.fetch_sub (1, std::memory_order_acq_rel);
@@ -331,31 +425,27 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +            assert (nodeToProcess != nullptr);
 +            processNode (preparedNode, *nodeToProcess);
  
--    if (numNodesQueued.load (std::memory_order_acquire) == 0)
--        return false;
+-    numNodesQueued.fetch_sub (1, std::memory_order_acq_rel);
 +            if (watchedSince != 0)
 +                pulseWatch.note (watchedSince, pulseNanoseconds(), pulseCoreNanoseconds() - onCoreSince);
-+
+ 
+-    assert (nodeToProcess != nullptr);
+-    processNode (preparedNode, *nodeToProcess);
 +            return true;
 +        }
 +    }
  
--    if (! preparedNode.nodesReadyToBeProcessed->try_dequeue (nodeToProcess))
--        return false;
+-    return true;
 +    if (auto* playbackNode = pulseTakeChain (*preparedNode.chains))
 +    {
 +        processNode (preparedNode, playbackNode->node);
- 
--    numNodesQueued.fetch_sub (1, std::memory_order_acq_rel);
++
 +        if (watchedSince != 0)
 +            pulseWatch.note (watchedSince, pulseNanoseconds(), pulseCoreNanoseconds() - onCoreSince);
- 
--    assert (nodeToProcess != nullptr);
--    processNode (preparedNode, *nodeToProcess);
++
 +        return true;
 +    }
- 
--    return true;
++
 +    return false;
  }
  
@@ -366,19 +456,21 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +
 +    // pulseCores: the time of a chain is noted at its first Node. It ends where a Node had to wait for several others
 +    auto* measured = static_cast<PlaybackNode*> (node.internal);
-+    auto measuredSince = pulseNanoseconds();
++    const auto isWorker = pulseThreadNumber != 0; // The thread that calls process() is a real-time one: it is hardly ever held up
++    auto measuredSince = pulseNanoseconds(), onCoreSince = isWorker ? pulseCoreNanoseconds() : 0;
 +
-+    const auto noteTime = [this, &measured, &measuredSince] (PlaybackNode* next)
++    const auto noteTime = [&, this] (PlaybackNode* next)
 +    {
-+        const auto now = pulseNanoseconds();
-+        pulseNoteCost (*measured, now - measuredSince);
++        const auto now = pulseNanoseconds(), onCoreNow = isWorker ? pulseCoreNanoseconds() : now - measuredSince;
++        pulseNoteCost (*measured, now - measuredSince, onCoreNow - onCoreSince);
 +        measured = next;
 +        measuredSince = now;
++        onCoreSince = isWorker ? onCoreNow : 0;
 +    };
  
      // Attempt to process serial Node chains on this thread
      // to reduce context switches and overhead
-@@ -565,11 +788,23 @@
+@@ -565,11 +875,23 @@
          nodeToProcess = updateProcessQueueForNode (preparedNode, *nodeToProcess);
  
          if (! nodeToProcess)
@@ -387,13 +479,13 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
              break;
 -    }
 +        }
-+
-+        if (auto* next = static_cast<PlaybackNode*> (nodeToProcess->internal); next->numInputs > 1)
-+        {
-+            noteTime (next);
  
 -    if (pulseStarted != 0)
 -        pulseNodeTime.fetch_add (pulseNanoseconds() - pulseStarted, std::memory_order_relaxed);
++        if (auto* next = static_cast<PlaybackNode*> (nodeToProcess->internal); next->numInputs > 1)
++        {
++            noteTime (next);
++
 +            if (const auto cost = next->pulseCost.load (std::memory_order_relaxed); pulseOnSlowCore && (cost == 0 || cost > pulseWorthHandingOver))
 +            {
 +                preparedNode.nodesReadyToBeProcessed->try_enqueue (std::move (nodeToProcess));
@@ -406,9 +498,9 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
      pulseWakeCaller();
  }
 diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h b/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h
---- a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h	2026-12-24 19:09:34.572947740 +0900
-+++ b/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h	2026-12-24 21:53:26.489816069 +0900
-@@ -22,6 +22,99 @@
+--- a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h	2026-12-25 18:55:17.910463623 +0900
++++ b/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h	2026-12-25 18:55:17.911799333 +0900
+@@ -22,6 +22,228 @@
  namespace tracktion::inline graph {
  
  //==============================================================================
@@ -425,6 +517,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +    void (*blockStarts)() = nullptr;    // Called on the thread that calls process(), before the workers are, in live playback
 +    std::atomic<bool> plain { false };  // For comparing: chains in the order of the graph, no slow workers
 +    std::atomic<int64_t> awakeFor { 0 }; // In live playback with much to do, a fast worker waits so long (ns) for the next block before it sleeps
++    std::atomic<bool> trustSlow { false }; // For tests: the slow workers never rest (see PulseSlowCores)
 +};
 +
 +extern PulseCores pulseCores;
@@ -438,17 +531,24 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +        std::atomic<int64_t> onCore { 0 };                      // ns of 'busy' in which it really had a core (the rest: others were served)
 +        std::atomic<uint32_t> blocks { 0 }, pieces { 0 };
 +        std::array<std::atomic<uint32_t>, 16> cpu {};           // Where its first piece of a block was done
++        std::atomic<uint32_t> woken { 0 }, shared { 0 };        // How often it came when it was called; and then on a core that another thread of this block was using
++        std::atomic<int64_t> delay { 0 }, longestDelay { 0 };   // ns from the call until it came
++        std::atomic<int64_t> longestKept { 0 };                 // ns it was kept from a chain it had taken
 +    };
 +
 +    std::atomic<bool> on { false };
 +    std::atomic<int64_t> started { 0 }, length { 0 }, tail { 0 }; // tail: ns from when the last chain was taken to the end of the block
 +    std::atomic<int64_t> lastTaken { 0 };
-+    std::atomic<uint32_t> blocks { 0 }, fastCalled { 0 }, slowCalled { 0 }, calledLater { 0 };
++    std::atomic<int64_t> calledAt { 0 };
++    std::atomic<uint32_t> blocks { 0 }, fastCalled { 0 }, slowCalled { 0 }, calledLater { 0 }, slowResting { 0 };
++    std::atomic<uint32_t> coresInUse { 0 };                     // One bit for each core, in this block
 +    std::array<Thread, 12> threads;                             // First the thread that calls process(), then the workers
 +    int (*cpuNow)() = nullptr;
 +
 +    void clear();
 +    void note (int64_t since, int64_t until, int64_t onCore);
++    void woke();
++    Thread& mine();
 +};
 +
 +extern PulseWatch pulseWatch;
@@ -462,38 +562,159 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +
 +/** A thread should not need more than this much of a block's length. */
 +constexpr double pulseShareOfOneThread = 0.35;
++/** But where there are more than two fast cores, they do it alone until each of them needs this much. */
++constexpr double pulseHandsFull = 0.6;
++/** And this much, when the slow cores are busy with something else. */
++constexpr double pulseCantCope = 0.85;
 +
-+/** Works out who should help with a block whose work takes this share of its length on the fastest core. */
-+inline PulseCall pulseWorkersFor (double share, int fastWorkers, int slowWorkers, float fastSpeed, float slowSpeed, bool slowFirst)
++/** Who helps with a block, and when. */
++struct PulsePlan
++{
++    PulseCall atOnce;       // Called as the block starts,
++    PulseCall soon;         // when the calling thread has done its share of it (pulseShareOfOneThread) and something is left,
++    PulseCall late;         // and when it has its hands full
++};
++
++/** Works out who should help with a block whose work takes this share of its length on the fastest core.
++
++    With two fast cores, one of which also draws the screen, the slow ones do more than half of the work, and are called first. Next
++    to three fast cores or more they add little, and what goes on in the background of a phone goes on there too: a worker that
++    has to wait for its core in the middle of a chain keeps everybody waiting. So they only come when it can't be helped.
++*/
++inline PulsePlan pulsePlanBlock (double share, PulseCall available, float fastSpeed, float slowSpeed, bool slowFirst, bool slowOnesBusy)
 +{
 +    const auto eachFast = pulseShareOfOneThread * fastSpeed, eachSlow = pulseShareOfOneThread * slowSpeed;
-+    auto left = share - eachFast; // The calling thread does its part
++    const auto afterMine = share - eachFast; // The calling thread does its part
 +
-+    const auto call = [&left] (int available, double each)
++    const auto needed = [] (double work, double each, int most)
 +    {
-+        if (left <= 0.0 || available <= 0 || each <= 0.0)
-+            return 0;
-+
-+        const auto num = (int) std::min ((double) available, std::ceil (left / each));
-+        left -= num * each;
-+        return num;
++        return work <= 0.0 || each <= 0.0 ? 0 : (int) std::min ((double) most, std::ceil (work / each));
 +    };
 +
-+    PulseCall c;
-+
-+    if (slowFirst)
++    if (slowFirst && ! slowOnesBusy)
 +    {
-+        c.slow = call (slowWorkers, eachSlow);
-+        c.fast = call (fastWorkers, eachFast);
-+    }
-+    else
-+    {
-+        c.fast = call (fastWorkers, eachFast);
-+        c.slow = call (slowWorkers, eachSlow);
++        const auto slow = needed (afterMine, eachSlow, available.slow);
++        return { { needed (afterMine - slow * eachSlow, eachFast, available.fast), slow }, available, available };
 +    }
 +
-+    return c;
++    const auto allFast = (double) fastSpeed * (1 + available.fast);
++    const PulseCall some { needed (afterMine, eachFast, available.fast),
++                           needed (share - allFast * (slowOnesBusy ? pulseCantCope : pulseHandsFull), eachSlow, available.slow) };
++    const PulseCall soon { available.fast, some.slow };
++    return { some, soon, slowOnesBusy ? soon : available };
 +}
++
++/** pulseCores: tells whether the slow cores can be relied on. While a phone installs apps or makes a backup, that keeps its slow cores
++    busy, and there are phones that put all the workers on one and the same slow core. A worker that has taken a chain is then
++    kept from it for many milliseconds, and everybody waits. So the workers report how long they were kept from their work. When
++    that was long, they rest. After a rest, and when they haven't worked for a while, they are first tried out with something
++    nobody waits for (pulseTryOut), and only get real work when that goes well.
++*/
++struct PulseSlowCores
++{
++    enum class State { unknown, trying, working, resting };
++
++    /** How much work (ns) a worker does in every block while it is tried out. */
++    static constexpr int64_t trialWork = 100'000;
++
++    /** Any worker on a slow core: ns of work, and ns in which it had work but no core. */
++    void note (int64_t workedFor, int64_t keptFor)
++    {
++        worked.fetch_add (workedFor, std::memory_order_relaxed);
++        kept.fetch_add (keptFor, std::memory_order_relaxed);
++        reports.fetch_add (1, std::memory_order_relaxed);
++
++        if (keptFor > longest.load (std::memory_order_relaxed))
++            longest.store (keptFor, std::memory_order_relaxed);
++    }
++
++    /** The thread that calls process(), once in every block (length in ns) of live playback. */
++    State next (double blockLength, bool areNeeded)
++    {
++        const auto fade = std::exp2 (blockLength / -200.0e6); // halves in 0.2 s
++        workedLately = workedLately * fade + (double) worked.exchange (0, std::memory_order_relaxed);
++        keptLately = keptLately * fade + (double) kept.exchange (0, std::memory_order_relaxed);
++        since += blockLength;
++        silentFor += blockLength;
++
++        if (const auto n = reports.exchange (0, std::memory_order_relaxed); n > 0)
++        {
++            heardOf += (int) n;
++            silentFor = 0.0;
++        }
++
++        const auto busy = (double) longest.exchange (0, std::memory_order_relaxed) > std::max (3.0e6, blockLength)
++                            || keptLately > 0.5e6 + 0.5 * workedLately;
++
++        switch (now())
++        {
++            case State::unknown:
++                if (areNeeded)
++                    change (State::trying, rest);
++
++                break;
++
++            case State::working:
++                if (busy)
++                    change (State::resting, since < 30.0e9 ? std::min (longestRest, 2.0 * rest) : shortestRest);
++                else if (silentFor > 10.0e9)
++                    change (State::unknown, 0.5 * shortestRest);
++
++                break;
++
++            case State::resting:
++                if (since > rest)
++                    change (State::unknown, rest);
++
++                break;
++
++            case State::trying:
++                if (busy || since > 1.0e9)
++                {
++                    const auto well = ! busy && heardOf >= 20;
++                    change (well ? State::working : State::resting, well ? rest : std::min (longestRest, 2.0 * rest));
++                }
++
++                break;
++        }
++
++        return now();
++    }
++
++    State now() const               { return state.load (std::memory_order_relaxed); }
++
++    /** How often they were sent to rest. */
++    int timesRested() const         { return numRests.load (std::memory_order_relaxed); }
++
++    void reset()
++    {
++        worked = 0; kept = 0; longest = 0; reports = 0; numRests = 0;
++        silentFor = 0.0;
++        change (State::unknown, 0.5 * shortestRest);
++    }
++
++private:
++    static constexpr double shortestRest = 2.0e9, longestRest = 60.0e9; // ns
++    std::atomic<State> state { State::unknown };
++    std::atomic<int64_t> worked { 0 }, kept { 0 }, longest { 0 };
++    std::atomic<uint32_t> reports { 0 };
++    std::atomic<int> numRests { 0 };
++    double workedLately = 0.0, keptLately = 0.0, since = 0.0, silentFor = 0.0, rest = 0.5 * shortestRest;
++    int heardOf = 0;
++
++    void change (State next, double newRest)
++    {
++        if (next == State::resting)
++            numRests.fetch_add (1, std::memory_order_relaxed);
++
++        state.store (next, std::memory_order_relaxed);
++        rest = newRest;
++        workedLately = keptLately = since = 0.0;
++        heardOf = 0;
++    }
++};
++
++extern PulseSlowCores pulseSlowCores;
 +
 +/** Whether a slow thread may take a piece of work: only if it is done with it before the fast ones are done with all the rest
 +    (with some time to spare, a slow core is also interrupted more often).
@@ -508,7 +729,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
  //==============================================================================
  /**
      Plays back a node with mutiple threads.
-@@ -60,17 +153,36 @@
+@@ -60,17 +282,37 @@
          std::vector<Node*> outputs;
          std::atomic<size_t> numInputsToBeProcessed { 0 };
          std::atomic<bool> hasBeenQueued { true };
@@ -527,6 +748,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +        uint16_t block = 0;
 +        std::atomic<uint64_t> free { 0 };                       // Which are not taken: block << 48 | end << 24 | begin
 +        std::atomic<int64_t> costOfFree { 0 };
++        std::atomic<bool> alsoForSlow { true };                 // Slow threads may take some in this block
 +        std::atomic<float> fastPower { 1.0f };                  // The speeds of the fast threads that work on this block, added up
 +
 +        static uint32_t begin (uint64_t f)                      { return (uint32_t) (f & 0xffffff); }
@@ -545,7 +767,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
      };
  
  public:
-@@ -111,6 +223,9 @@
+@@ -111,6 +353,9 @@
          */
          virtual void signalAll() = 0;
  
@@ -555,7 +777,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
          /** Called by the player when the audio thread has no free Nodes to process.
              Subclasses should can use this to either spin, pause or wait until a Node does
              become free or isFinalNodeReady returns true.
-@@ -145,7 +260,7 @@
+@@ -145,7 +390,7 @@
              if (shouldExit())
                  return false;
  
@@ -564,7 +786,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
          }
  
          /** Returns true if all the Nodes have been processed. */
-@@ -289,6 +404,18 @@
+@@ -289,6 +534,22 @@
      */
      void pulseSetLive (bool isLive)     { pulseLive = isLive; }
  
@@ -580,13 +802,18 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +
 +    bool pulseIsLive() const            { return pulseLive.load (std::memory_order_relaxed); }
 +
++    /** pulseCores: called by a worker on a slow core that found nothing to do. While these are tried out (see PulseSlowCores),
++        it shows how it gets along. */
++    void pulseTryOut();
++
  private:
      //==============================================================================
      std::atomic<size_t> numThreadsToUse { std::max ((size_t) 0, (size_t) std::thread::hardware_concurrency() - 1) };
-@@ -311,12 +438,21 @@
+@@ -311,12 +572,22 @@
      std::atomic<bool> pulseLive { false };
      std::atomic<int64_t> pulseNodeTime { 0 };
      double pulseShare = 0.0;
++    bool pulseMissedSlowOnes = false;                               // The last block took so long that they would have been called, if they could be relied on
 +    std::atomic<bool> pulseMuchToDo { false };                      // The callback alone would need more than twice its share
  
      // pulseNoStarve: 1 while the thread that calls process() sleeps until a worker finishes something
@@ -600,12 +827,12 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
 +    static void pulsePrepareChains (PreparedNode&);
 +    void pulseOfferChains (PulseChains&, PulseCall);
 +    PlaybackNode* pulseTakeChain (PulseChains&);
-+    void pulseNoteCost (PlaybackNode&, int64_t nanoseconds);
++    void pulseNoteCost (PlaybackNode&, int64_t nanoseconds, int64_t onCore);
 +
      //==============================================================================
      std::atomic<double> sampleRate { 44100.0 };
      std::atomic<int> blockSize { 512 };
-@@ -339,7 +475,7 @@
+@@ -339,7 +610,7 @@
  
      //==============================================================================
      static void buildNodesOutputLists (PreparedNode&);
@@ -615,8 +842,8 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNode
      void processNode (PreparedNode&, Node&);
  
 diff -u -r a/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp b/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp
---- a/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp	2026-12-24 19:09:34.596835634 +0900
-+++ b/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp	2026-12-24 21:53:26.495822942 +0900
+--- a/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp	2026-12-25 18:55:17.910501435 +0900
++++ b/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp	2026-12-25 18:55:17.911838655 +0900
 @@ -19,7 +19,8 @@
  
  // pulseAudioThreads: called on every worker thread as it starts, so that the host app can raise its priority
@@ -672,7 +899,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp
          
          juce::FloatVectorOperations::disableDenormalisedNumberSupport();
  
-@@ -690,8 +691,145 @@
+@@ -690,8 +691,151 @@
  };
  //==============================================================================
  //==============================================================================
@@ -787,6 +1014,9 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp
 +            if (process())
 +                continue;
 +
++            if (pulseOnSlowCore)
++                player.pulseTryOut();
++
 +            if (const auto awakeFor = player.pulseAwakeFor (pulseOnSlowCore); awakeFor > 0)
 +            {
 +                const auto until = std::chrono::steady_clock::now() + std::chrono::nanoseconds (awakeFor);
@@ -804,6 +1034,9 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp
 +
 +            if (! shouldExit())
 +                group.wait();
++
++            if (pulseWatch.on.load (std::memory_order_relaxed) && player.pulseIsLive())
++                pulseWatch.woke();
 +        }
 +    }
 +};
@@ -819,7 +1052,7 @@ diff -u -r a/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp
      switch (poolType)
      {
          case ThreadPoolStrategy::conditionVariable:
-@@ -708,6 +846,7 @@
+@@ -708,6 +852,7 @@
          default:
              return [] (LockFreeMultiThreadedNodePlayer& p) { return std::make_unique<ThreadPoolRT> (p); };
      }

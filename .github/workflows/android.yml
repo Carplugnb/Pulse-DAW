@@ -310,7 +310,7 @@ jobs:
       ${{ !cancelled() && (needs.apk.result == 'success' || (needs.apk.result == 'skipped' && inputs.apk_run))
           && (github.event_name == 'workflow_dispatch' && inputs.testlab || contains(github.event.head_commit.message, '[testlab]')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 170 # 실기기는 차례를 기다릴 때가 있다 (다섯 대를 한 번에 부르면 한 시간을 넘기도 한다)
     permissions:
       contents: read
       actions: read
@@ -424,7 +424,10 @@ jobs:
           if [ "${{ inputs.testtype }}" = "gameloop" ]; then
             # 앱이 스스로 터치를 넣어 써 보고 결과(요약 · 화면)를 남긴다. 끝나면 앱이 닫힌다
             scenario="${{ inputs.scenario || '1' }}"
-            extra=()
+            extra=(--performance-metrics --record-video)
+            # 시나리오 4 는 잰다: Test Lab 의 성능 기록(0.5초마다 dumpsys meminfo 가 앱의 메모리 지도를 통째로 읽는다)과 화면 녹화가
+            # 작은 코어를 쓰고 소리 스레드를 수십 ms 씩 세운다. 둘 다 끄지 않으면 앱이 아니라 그것을 재게 된다
+            case "$scenario" in *4*) extra=(--no-performance-metrics --no-record-video) ;; esac
             timeout=10m
             if [ -n "${{ steps.wine.outputs.files }}" ]; then extra+=(--other-files "${{ steps.wine.outputs.files }}"); timeout=30m; fi
             case "$scenario" in *3*) [ "$timeout" = "10m" ] && timeout=20m ;; esac
@@ -439,7 +442,7 @@ jobs:
               timeout=45m
             fi
             gcloud firebase test android run --type game-loop --app "$apk" "${args[@]}" --scenario-numbers "$scenario" \
-              --timeout "$timeout" --results-dir "$dir" --performance-metrics --record-video "${extra[@]}" \
+              --timeout "$timeout" --results-dir "$dir" "${extra[@]}" \
               --directories-to-pull "$pull" 2>&1 | tee ftl.log
           elif [ "${{ inputs.testtype }}" = "return" ]; then
             gcloud firebase test android run --type instrumentation --app "$apk" --test return-test.apk "${args[@]}" \
@@ -457,10 +460,13 @@ jobs:
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
       - name: 결과 모으기 (logcat 요약은 실행 기록에)
-        if: always() && steps.run.outputs.bucket != ''
+        if: always() && steps.key.outputs.ok == '1'
         run: |
           mkdir -p ftl-results
-          gsutil -m -q cp -r "gs://${{ steps.run.outputs.bucket }}/${{ steps.run.outputs.dir }}" ftl-results/ || true
+          # 앞 단계가 시간이 다 되어 끊겼어도 이미 끝난 기기의 결과는 가져온다 (남긴 말이 없으므로 기록에서 읽는다)
+          bucket=$(grep -o 'storage/browser/[^/]*' ftl.log 2>/dev/null | head -1 | cut -d/ -f3 || true)
+          [ -n "$bucket" ] || exit 0
+          gsutil -m -q cp -r "gs://$bucket/pulse-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ftl-results/ || true
           {
             echo "## Firebase Test Lab"
             echo
@@ -475,7 +481,7 @@ jobs:
           find ftl-results -name '*.json' -path '*perf*' -o -name '*metrics*' | head -20
 
       - uses: actions/upload-artifact@v4
-        if: always() && steps.run.outputs.bucket != ''
+        if: always() && steps.key.outputs.ok == '1'
         with:
           name: testlab-results
           path: ftl-results

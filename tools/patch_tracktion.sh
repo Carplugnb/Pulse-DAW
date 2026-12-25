@@ -996,10 +996,14 @@ echo "Tracktion 일꾼 깨우기 패치 완료"
 #       → 트랙마다 걸리는 시간을 재서 무거운 것부터 준다.
 #     - 휴대폰의 느린 코어는 놀았다. 가장 흔한 2 + 6 구성에서는 칩이 할 수 있는 일의 절반쯤이다. → 느린 코어에도 일꾼을 앉히고,
 #       가벼운 트랙부터, 다른 코어들이 나머지를 끝내기 전에 마칠 수 있는 것만 준다. 버스와 마스터처럼 모두가 기다리는 것은 주지 않는다.
+#     - 빠른 코어가 셋이 넘으면 느린 코어는 그들이 벅찰 때만 부른다. 느린 코어가 다른 일로 바쁘면 (뒤에서 앱을 설치한다) 쉬게 하고,
+#       아무도 기다리지 않는 일로 시험해 본 뒤에 다시 부른다 (PulseSlowCores).
 #     - 일꾼을 빠른 쪽 · 느린 쪽 두 무리로 재우고, 필요한 수만큼 한 번에 깨운다 (PulsePool).
 if ! grep -q "pulseCores" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h"; then
   patch -s -d "$T" -p1 < "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/patches/tracktion-cores.patch"
 fi
+grep -q "struct PulseSlowCores" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h" \
+  || { echo "옛 판의 코어 패치가 붙어 있다: 엔진 소스를 지우고 다시 받는다 ($T)"; exit 1; }
 python3 - "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp" <<'PY'
 import sys
 p = sys.argv[1]

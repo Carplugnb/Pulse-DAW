@@ -11,10 +11,11 @@ namespace tracktion::inline graph { extern std::atomic<void (*) (int index)> pul
 
 /** 휴대폰마다 다른 코어 구성 (src/engine/Cores.h, tools/patches/tracktion-cores.patch). PD_SELFTEST_ONLY=cores
 
-    기기 없이 보는 세 가지:
+    기기 없이 보는 네 가지:
     1. 칩마다 자리가 맞게 정해지는지 (2019년부터의 흔한 칩 스물여섯)
     2. 같은 곡을 예전 방식과 지금 방식으로 나눠 만드는 것을 흉내 내어, 어느 칩에서도 나빠지지 않는지
-    3. 진짜 스레드로: 느린 코어의 일꾼을 흉내 내어 (같은 일에 세 배 오래 쉰다) 노드마다 꼭 한 번씩 돌고, 버스와 마스터는 빠른 쪽이 맡고, 더 빨리 끝나는지 */
+    3. 뒤에서 앱을 설치하느라 작은 코어가 바쁜 휴대폰에서도 나빠지지 않는지 (갤럭시 A35 에서 나온 일)
+    4. 진짜 스레드로: 느린 코어의 일꾼을 흉내 내어 (같은 일에 세 배 오래 쉰다) 노드마다 꼭 한 번씩 돌고, 버스와 마스터는 빠른 쪽이 맡고, 더 빨리 끝나는지 */
 namespace pd::test
 {
 namespace corestest
@@ -68,17 +69,29 @@ inline std::vector<tuning::Core> coresOf (const Chip& chip)
 }
 
 //==============================================================================
-/** 블록 하나를 사건 단위로 흉내 낸다. 무엇을 누구에게 줄지는 엔진이 쓰는 그 함수들이 정한다 (pulseWorkersFor · pulseSlowMayTake) */
+/** 뒤에서 하는 일이 작은 코어를 차지할 때 (앱 설치 · 백업): 작은 일꾼이 일하는 동안 often (ms 마다) 만큼의 가망으로 얼마쯤 (ms) 코어를 빼앗긴다 */
+struct Busy
+{
+    double often = 0.0, howLong = 0.0;
+    double keeps (double work, std::mt19937& rng) const
+    {
+        if (often <= 0.0 || std::uniform_real_distribution<double> (0.0, 1.0) (rng) > often * work)
+            return 0.0;
+        return std::exponential_distribution<double> (1.0 / howLong) (rng);
+    }
+};
+
+/** 블록 하나를 사건 단위로 흉내 낸다. 무엇을 누구에게 줄지는 엔진이 쓰는 그 함수들이 정한다 (pulsePlanBlock · pulseSlowMayTake) */
 struct Model
 {
     static constexpr double block = 4.0;                       // ms
     static constexpr double wakeFast = 0.05, wakeSlow = 0.10;  // 자던 일꾼이 일을 시작할 때까지
-    struct Song { std::vector<double> tracks; double busses = 0.08, master = 0.35; };
+    struct Song { std::vector<double> tracks; double busses = 0.08, master = 0.35; double work() const { return std::accumulate (tracks.begin(), tracks.end(), busses + master); } };
 
     const tuning::Seats seats;
     const bool before; // 0.19: 빠른 코어만 여섯까지, 트랙은 놓인 차례대로
 
-    double finish (const Song& song, std::mt19937& rng) const
+    double finish (const Song& song, std::mt19937& rng, const Busy& busy = {}, tg::PulseSlowCores* watch = nullptr) const
     {
         struct Thread { double speed; bool fast, awake; double at; };
         std::vector<double> fastCores, slowCores;
@@ -87,39 +100,55 @@ struct Model
         std::shuffle (fastCores.begin(), fastCores.end(), rng); // 어느 스레드가 어느 코어에 앉는지는 시스템이 정한다
         const auto numFast = before ? juce::jmin (6, (int) fastCores.size()) : seats.fastThreads, numSlow = before ? 0 : seats.slowThreads;
 
-        const auto work = std::accumulate (song.tracks.begin(), song.tracks.end(), song.busses + song.master);
-        const auto call = tg::pulseWorkersFor (work / block, numFast - 1, numSlow, seats.fastSpeed, seats.slowSpeed, seats.slowFirst && ! before);
-        const auto calling = [] (int n) { return n > 0 ? 0.004 + 0.002 * n : 0.0; };
+        const auto planWith = [&] (bool slowOnesBusy)
+        {
+            return tg::pulsePlanBlock (song.work() / block, { numFast - 1, numSlow }, seats.fastSpeed, seats.slowSpeed, seats.slowFirst && ! before, slowOnesBusy);
+        };
+        auto plan = planWith (false);
+        if (watch != nullptr && numSlow > 0)
+            if (const auto slowOnes = watch->next (block * 1.0e6, plan.atOnce.slow > 0); slowOnes != tg::PulseSlowCores::State::working)
+            {
+                plan = planWith (true);
+                if (slowOnes == tg::PulseSlowCores::State::trying)
+                    for (int i = 0; i < numSlow; ++i)
+                        watch->note (tg::PulseSlowCores::trialWork, (juce::int64) (busy.keeps ((double) tg::PulseSlowCores::trialWork * 1.0e-6, rng) * 1.0e6));
+            }
         std::uniform_real_distribution<double> late (0.6, 1.4);
         std::vector<Thread> threads;
         for (int i = 0; i < numFast; ++i)
-            threads.push_back ({ fastCores[(size_t) i], true, i <= call.fast, calling (call.fast + call.slow) + (i > 0 ? wakeFast * late (rng) : 0.0) });
+            threads.push_back ({ fastCores[(size_t) i], true, i == 0, 0.0 });
         for (int i = 0; i < numSlow; ++i)
-            threads.push_back ({ slowCores[(size_t) i], false, i < call.slow, calling (call.fast + call.slow) + wakeSlow * late (rng) });
+            threads.push_back ({ slowCores[(size_t) i], false, false, 0.0 });
+        const auto call = [&] (tg::PulseCall c)
+        {
+            int fast = c.fast, slow = c.slow, called = 0;
+            for (size_t i = 1; i < threads.size(); ++i)
+                if (auto& t = threads[i]; (t.fast ? fast : slow)-- > 0 && ! t.awake)
+                {
+                    t.awake = true;
+                    t.at = threads[0].at + 0.004 + (t.fast ? wakeFast : wakeSlow) * late (rng);
+                    ++called;
+                }
+            if (called > 0)
+                threads[0].at += 0.004 + 0.002 * called;
+        };
+        call (plan.atOnce);
 
         auto order = song.tracks;
         if (! before)
             std::sort (order.rbegin(), order.rend());
         auto left = std::accumulate (order.begin(), order.end(), 0.0), done = 0.0;
-        auto fastPower = seats.fastSpeed * (double) (1 + call.fast);
-        auto everybody = false;
-        for (size_t begin = 0, end = order.size(); begin < end;)
+        auto fastPower = seats.fastSpeed * (double) (1 + plan.atOnce.fast);
+        for (size_t begin = 0, end = order.size(), stage = 0; begin < end;)
         {
             Thread* next = nullptr;
             for (auto& t : threads)
                 if (t.awake && (next == nullptr || t.at < next->at))
                     next = &t;
-            if (next == &threads[0] && ! everybody && next->at > tg::pulseShareOfOneThread * block)
+            if (next == &threads[0] && stage < 2 && next->at > (stage == 0 ? tg::pulseShareOfOneThread : tg::pulseHandsFull) * block)
             {
-                everybody = true;
-                next->at += calling ((int) threads.size() - 1);
+                call (++stage == 1 ? plan.soon : plan.late);
                 fastPower = seats.fastSpeed * (double) numFast;
-                for (auto& t : threads)
-                    if (! t.awake)
-                    {
-                        t.awake = true;
-                        t.at = next->at + (t.fast ? wakeFast : wakeSlow);
-                    }
             }
             const auto cost = next->fast ? order[begin] : order[end - 1];
             if (! next->fast && ! tg::pulseSlowMayTake (cost, left - cost, next->speed, fastPower))
@@ -133,12 +162,38 @@ struct Model
             else
                 --end;
             left -= cost;
-            next->at += cost / next->speed + 0.001;
+            const auto kept = next->fast ? 0.0 : busy.keeps (cost / next->speed, rng);
+            if (watch != nullptr && ! next->fast)
+                watch->note ((juce::int64) (cost / next->speed * 1.0e6), (juce::int64) (kept * 1.0e6));
+            next->at += cost / next->speed + kept + 0.001;
             done = juce::jmax (done, next->at);
         }
         return done + (song.busses + song.master) / seats.fastSpeed;
     }
 };
+
+/** 곡을 seconds 초 틀 때 끊기는 번 수: 늦은 만큼 버퍼(ms)가 받아 준다 */
+inline int dropoutsIn (const Model& model, int tracks, double seconds, const Busy& busy, bool watched, double buffer = 12.0)
+{
+    std::mt19937 rng (31);
+    std::lognormal_distribution<double> cost (std::log (0.2) - 0.245, 0.7);
+    Model::Song song;
+    for (int i = 0; i < tracks; ++i)
+        song.tracks.push_back (cost (rng));
+    auto watch = std::make_unique<tg::PulseSlowCores>();
+    int drops = 0;
+    auto behind = 0.0;
+    for (int i = 0; i < (int) (seconds * 1000.0 / Model::block); ++i)
+    {
+        behind = juce::jmax (0.0, behind + model.finish (song, rng, busy, watched ? watch.get() : nullptr) - Model::block);
+        if (behind > buffer)
+        {
+            ++drops;
+            behind = 0.0;
+        }
+    }
+    return drops;
+}
 
 /** 스물에 열아홉 번은 제때 끝나는 가장 많은 트랙 수 */
 inline int mostTracks (const Model& model)
@@ -196,6 +251,8 @@ struct Sleeper final : public tg::Node
         ++(onSlowCore ? slowRuns : fastRuns);
         if (cost > 0)
             std::this_thread::sleep_for (std::chrono::microseconds (onSlowCore ? cost * 3 : cost));
+        if (const auto ms = jamOnSlow.load(); ms > 0 && onSlowCore)
+            std::this_thread::sleep_for (std::chrono::milliseconds (ms));
         choc::buffer::setAllSamples (pc.buffers.audio, [] { return 0.0f; });
         for (auto& n : inputs)
             choc::buffer::add (pc.buffers.audio, n->getProcessedOutput().audio);
@@ -203,6 +260,7 @@ struct Sleeper final : public tg::Node
             choc::buffer::setAllSamples (pc.buffers.audio, [] { return 1.0f; });
     }
     int cost; // µs
+    std::atomic<int> jamOnSlow { 0 }; // ms
     std::atomic<int> runs { 0 }, slowRuns { 0 }, fastRuns { 0 };
     std::vector<std::unique_ptr<tg::Node>> inputs;
 };
@@ -210,15 +268,17 @@ struct Sleeper final : public tg::Node
 /** 스물네 트랙 → 버스 셋 → 마스터 */
 struct Phone
 {
-    Phone (int fastWorkers, int slowWorkers, bool plain)
+    Phone (int fastWorkers, int slowWorkers, bool plain, bool trustSlow = true)
         : saved { tg::pulseCores.fastWorkers, tg::pulseCores.fastSpeed, tg::pulseCores.slowSpeed, tg::pulseCores.slowFirst },
           hook (tg::pulseWorkerStarted.load())
     {
         tg::pulseCores.fastWorkers = fastWorkers;
         tg::pulseCores.fastSpeed = 1.0f;
         tg::pulseCores.slowSpeed = 1.0f / 3.0f;
-        tg::pulseCores.slowFirst = false;
+        tg::pulseCores.slowFirst = true;
         tg::pulseCores.plain = plain;
+        tg::pulseCores.trustSlow = trustSlow; // 시험 기계가 바빠서 늦게 깨는 것까지 세지 않게
+        tg::pulseSlowCores.reset();
         tg::pulseWorkerStarted = [] (int index) { onSlowCore = index >= tg::pulseCores.fastWorkers; };
         player = std::make_unique<tg::LockFreeMultiThreadedNodePlayer> (tg::getPoolCreatorFunction (tg::ThreadPoolStrategy::lightweightSemHybrid));
         player->pulseSetLive (true);
@@ -250,6 +310,8 @@ struct Phone
         tg::pulseCores.slowSpeed = std::get<2> (saved);
         tg::pulseCores.slowFirst = std::get<3> (saved);
         tg::pulseCores.plain = false;
+        tg::pulseCores.trustSlow = false;
+        tg::pulseSlowCores.reset();
         tg::pulseWorkerStarted = hook;
     }
     float block()
@@ -327,11 +389,81 @@ inline void selfTestCores (Checker& check)
                 worse.add (String (chip.name) + " " + String (was) + " -> " + String (now));
         }
         const auto mean = std::pow (product, 1.0 / (double) chips().size()), cheap = std::pow (budget, 1.0 / (double) juce::jmax (1, budgets));
+        check.note ("model, the mean of all chips: x" + String (mean, 2) + ", phones with two fast cores: x" + String (cheap, 2));
         check (worse.isEmpty() && mean > 1.3 && cheap > 1.5, "in the model no chip does worse than before, on average x" + String (mean, 2) + ", phones with two fast cores x" + String (cheap, 2)
                    + " " + worse.joinIntoString (", "));
     }
 
-    // ---- 3. 진짜 스레드 ----
+    // ---- 3. 작은 코어가 다른 일로 바쁜 휴대폰 ----
+    {
+        // 재는 것부터: 코어를 못 받으면 쉬고, 시험해 보고, 잘 되면 돌아온다. 거듭 못 받으면 더 오래 쉰다
+        using State = tg::PulseSlowCores::State;
+        auto watch = std::make_unique<tg::PulseSlowCores>();
+        const auto run = [&watch] (double seconds, juce::int64 worked, juce::int64 kept)
+        {
+            auto state = watch->now();
+            for (int i = 0; i < juce::roundToInt (seconds * 250.0); ++i)
+            {
+                watch->note (worked, kept);
+                state = watch->next (4.0e6, true);
+            }
+            return state;
+        };
+        check (watch->next (4.0e6, false) == State::unknown && watch->next (4.0e6, true) == State::trying, "slow cores are tried out before they are needed for the first time");
+        check (run (1.1, 100'000, 10'000) == State::working && run (20.0, 500'000, 100'000) == State::working && watch->timesRested() == 0, "and go on working as long as they mostly get to it");
+        watch->note (300'000, 9'000'000);
+        const auto after = watch->next (4.0e6, true);
+        check (after == State::resting && watch->timesRested() == 1, "one that was kept from its work for 9 ms sends them to rest");
+        auto blocks = 0;
+        while (watch->next (4.0e6, true) == State::resting && blocks < 100000)
+            ++blocks;
+        check (watch->next (4.0e6, true) == State::trying && std::abs (blocks * 0.004 - 2.0) < 0.05, "for two seconds (" + String (blocks * 0.004, 2) + ")");
+        check (run (1.1, 50'000, 2'000) == State::working, "then they are tried out, and come back when that goes well");
+        run (0.1, 50'000, 90'000);
+        check (watch->now() == State::resting && watch->timesRested() == 2, "many small delays add up");
+        blocks = 0;
+        while (watch->next (4.0e6, true) == State::resting && blocks < 100000)
+            ++blocks;
+        const auto longer = blocks * 0.004;
+        run (0.2, 50'000, 200'000);
+        check (longer > 3.9 && watch->now() == State::resting, "the next rest is longer (" + String (longer, 2) + " s), and a trial that goes wrong is over at once");
+        for (int i = 0; i < 100000 && watch->now() != State::trying; ++i)
+            watch->next (4.0e6, true);
+        for (int i = 0; i < 300; ++i)
+            watch->next (4.0e6, true);
+        check (watch->now() == State::resting, "workers that don't even come to their trial stay away");
+        watch->reset();
+        run (2.0, 100'000, 1'000);
+        for (int i = 0; i < 2400; ++i)
+            watch->next (4.0e6, false);
+        const auto still = watch->now();
+        for (int i = 0; i < 200; ++i)
+            watch->next (4.0e6, false);
+        check (still == State::working && watch->now() == State::unknown, "and what they did ten seconds ago counts no more");
+
+        // 흉내: 20초 동안 틀어 놓고 끊긴 번. 앱을 설치하는 동안의 작은 코어 (일 25 ms 에 한 번쯤, 12 ms 쯤 빼앗긴다)
+        const Busy installing { 0.04, 12.0 };
+        juce::StringArray worse;
+        int unwatched = 0, watched = 0, was = 0;
+        for (const auto& chip : chips())
+        {
+            const auto seats = tuning::planSeats (coresOf (chip));
+            const auto tracks = juce::roundToInt (0.75 * mostTracks ({ seats, true }));
+            const auto old = dropoutsIn ({ seats, true }, tracks, 20.0, installing, false), blind = dropoutsIn ({ seats, false }, tracks, 20.0, installing, false),
+                       now = dropoutsIn ({ seats, false }, tracks, 20.0, installing, true), calm = dropoutsIn ({ seats, false }, tracks, 20.0, {}, true);
+            check.note ("busy phone " + String (chip.name).paddedRight (' ', 32) + String (tracks).paddedLeft (' ', 3) + " tracks, dropouts in 20 s: before " + String (old) + ", without the watch "
+                        + String (blind) + ", now " + String (now) + ", and in a calm one " + String (calm));
+            was += old;
+            unwatched += blind;
+            watched += now;
+            if (now > old + 3 || calm > 0)
+                worse.add (String (chip.name) + " " + String (old) + " -> " + String (now));
+        }
+        check (worse.isEmpty() && unwatched > 10 * watched, "on a phone whose slow cores are busy with something else no chip does much worse than before (dropouts " + String (was) + " -> " + String (watched)
+                   + ", " + String (unwatched) + " if nobody watched) " + worse.joinIntoString (", "));
+    }
+
+    // ---- 4. 진짜 스레드 ----
     {
         const auto run = [] (Phone& p, int blocks, bool& right)
         {
@@ -373,6 +505,21 @@ inline void selfTestCores (Checker& check)
             check (slowTracks > 70 && heavyOnSlow <= 1, "slow cores take light tracks (" + String ((double) slowTracks / 70.0, 1) + " in a block) and leave the heavy ones (" + String (heavyOnSlow) + ")");
             check (slowShared <= 4, "what everybody waits for stays on the fast cores (" + String (slowShared) + " of 280 on slow ones)");
             check (now < was * 0.85, "and a block is done sooner: " + String (was, 1) + " -> " + String (now, 1) + " ms");
+        }
+        {
+            // 느린 코어의 일꾼이 트랙을 쥔 채 멈추면 (다른 앱이 그 코어를 쓴다) 다음 블록부터 맡기지 않는다
+            Phone p (1, 4, false, false);
+            run (p, 60, right); // 처음 1초는 시험해 본다
+            for (auto* n : p.nodes)
+                n->jamOnSlow = 45;
+            for (int i = 0; i < 6 && tg::pulseSlowCores.now() == tg::PulseSlowCores::State::working; ++i)
+                run (p, 1, right);
+            const auto rests = tg::pulseSlowCores.timesRested();
+            run (p, 1, right);
+            const auto count = [&p] { return std::accumulate (p.nodes.begin(), p.nodes.end(), 0, [] (int sum, auto* n) { return sum + n->slowRuns.load(); }); };
+            const auto before = count();
+            run (p, 20, right);
+            check (right && rests >= 1 && count() == before, "a slow core that is kept from its work gets none for a while (" + String (rests) + " rests, " + String (count() - before) + " tracks)");
         }
         {
             // 많은 스레드가 짧은 일을 두고 다투어도 셈이 맞는다

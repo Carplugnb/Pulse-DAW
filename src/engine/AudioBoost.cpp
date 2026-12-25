@@ -3,6 +3,7 @@
 #include "PerfLog.h"
 #include "../plugins/BuiltIns.h"
 #include <tracktion_graph/tracktion_graph.h>
+#include <algorithm>
 #include <atomic>
 
 #if JUCE_ANDROID
@@ -41,9 +42,18 @@ std::atomic<int> workerIds[maxThreads] {}; // 일꾼 스레드의 번호 (0 = �
 std::atomic<int> audioId { 0 };            // 콜백 스레드의 번호
 std::atomic<bool> threadsChanged { false };
 cpu_set_t fastCores, slowCores, anyCore;
+std::vector<int> fastOnes, slowOnes;  // 같은 것을 차례대로: 빠른 코어는 빠른 것부터, 느린 코어는 번호가 큰 것부터 (0번에는 시스템의 일이 몰린다)
 bool choosy = false; // 코어가 서로 달라서 자리를 가린다
 float speedOf[CPU_SETSIZE] {};
-int ticks = 0;
+int ticks = 0, restsSeen = 0;
+
+cpu_set_t only (int cpu)
+{
+    cpu_set_t s;
+    CPU_ZERO (&s);
+    CPU_SET (cpu, &s);
+    return s;
+}
 
 bool alive (int tid) { return tid > 0 && juce::File ("/proc/self/task/" + juce::String (tid)).isDirectory(); }
 
@@ -65,6 +75,8 @@ float speedNow()
 struct CallbackSeat
 {
     static constexpr double heavy = 0.30, light = 0.10; // 블록 길이에서 차지한 몫
+    std::atomic<int> own { -1 };        // 일이 많을 때 앉는 코어 (-1 이면 빠른 코어 아무 데나)
+    cpu_set_t fastSet() const { const auto c = own.load (std::memory_order_relaxed); return c >= 0 ? only (c) : fastCores; }
     std::atomic<bool> onFast { true };
     std::atomic<bool> stay { false };   // 곧 일이 늘 것이다 (재생을 눌렀다)
     double lightFor = 0.0, patience = 4.0, since = 0.0; // 초
@@ -82,7 +94,7 @@ struct CallbackSeat
         }
         else if (asked || share > heavy)
         {
-            seat (0, fastCores);
+            seat (0, fastSet());
             if (! asked)
                 patience = since < 10.0 ? juce::jmin (120.0, patience * 2.0) : 4.0;
             move (true);
@@ -99,28 +111,93 @@ struct CallbackSeat
 };
 CallbackSeat callbackSeat;
 
-/** 큰 일꾼은 콜백이 앉은 코어를 비켜 앉는다. 콜백은 실시간이라 같은 코어에 걸린 일꾼은 콜백이 쉴 때까지 한 발짝도 못 가는데, 기기에 따라
-    시스템이 일꾼을 그리로 깨우는 것 같다 (갤럭시 A15: 콜백이 84% 일하는 동안 큰 일꾼은 23% 만 일했다). 시나리오 4 로 재어 보고 켠다. */
-std::atomic<bool> apart { false };
-int callbackCpu = -1; // 콜백 스레드에서만
+/** 일꾼의 자리 (AudioBoost.h 의 Seating). 시스템이 고르게 두면 기기에 따라 둘이 한 코어에 몰리고, 콜백(실시간)이 앉은 코어로 깨어난 일꾼은
+    콜백이 쉴 때까지 한 발짝도 못 간다 (갤럭시 A35: 큰 일꾼이 블록의 절반에는 끝날 때까지 오지 않았다). 시나리오 4 로 재어 보고 켠다. */
+std::atomic<Seating> seating { Seating::together };
+std::atomic<bool> slowApart { false }; // 작은 일꾼도 저마다 제 코어에
 std::atomic<bool> seatAgain { false };
-std::atomic<int> hops { 0 }; // 콜백이 코어를 옮긴 횟수 (옮길 때마다 비켜 앉히는 데 값이 든다)
+std::atomic<int> hops { 0 };           // 콜백이 코어를 옮긴 횟수 (옮길 때마다 비켜 앉히는 데 값이 든다)
+// 콜백 스레드에서만
+int callbackCpu = -1, restsSeated = 0;
+int chairs[maxThreads] {};             // 큰 일꾼마다 앉은 코어 + 1 (0: 정해 주지 않았다)
+
+bool isFast (int cpu) { return cpu >= 0 && cpu < CPU_SETSIZE && CPU_ISSET (cpu, &fastCores); }
+
+/** 아무도 앉지 않은 빠른 코어 (콜백의 자리는 비워 둔다). 없으면 -1 */
+int freeChair()
+{
+    for (const auto c : fastOnes)
+        if (c != callbackCpu && c != callbackSeat.own.load (std::memory_order_relaxed) && std::none_of (std::begin (chairs), std::end (chairs), [c] (int taken) { return taken == c + 1; }))
+            return c;
+    return -1;
+}
+
+void seatEverybody()
+{
+    const auto how = seating.load (std::memory_order_relaxed);
+    if (const auto own = how == Seating::fixed && ! fastOnes.empty() ? fastOnes.front() : -1; callbackSeat.own.exchange (own) != own)
+        if (callbackSeat.onFast.load (std::memory_order_relaxed) && seat (0, callbackSeat.fastSet()))
+            callbackCpu = sched_getcpu();
+    auto others = fastCores;
+    if (how != Seating::together && isFast (callbackCpu) && CPU_COUNT (&others) > 1)
+        CPU_CLR (callbackCpu, &others);
+    std::fill (std::begin (chairs), std::end (chairs), 0);
+    // 작은 일꾼이 코어를 못 받아 쉬었으면 (PulseSlowCores) 다음에는 다르게 앉혀 본다: 여럿을 한 코어에 몰아 앉히는 기기가 있다
+    restsSeated = tracktion::graph::pulseSlowCores.timesRested();
+    const auto alone = slowApart.load (std::memory_order_relaxed) != (restsSeated % 2 != 0);
+    size_t nextSlow = 0;
+    for (int i = 0; i < maxThreads; ++i)
+    {
+        const auto id = workerIds[i].load (std::memory_order_relaxed);
+        if (id > 0)
+        {
+            const auto chair = how == Seating::chairs || how == Seating::fixed ? freeChair() : -1;
+            if (seat (id, chair >= 0 ? only (chair) : others)) // 이미 끝난 스레드가 자리를 차지하지 않게
+                chairs[i] = chair + 1;
+        }
+        else if (id < 0)
+        {
+            seat (-id, alone && nextSlow < slowOnes.size() ? only (slowOnes[nextSlow++]) : slowCores);
+        }
+    }
+}
 
 void blockStarts()
 {
-    const auto cpu = sched_getcpu();
-    if (cpu == callbackCpu && ! seatAgain.load (std::memory_order_relaxed))
-        return;
-    seatAgain = false;
-    if (cpu != callbackCpu)
+    const auto cpu = sched_getcpu(), was = callbackCpu;
+    const auto hopped = cpu != was;
+    if (hopped)
+    {
         hops.fetch_add (1, std::memory_order_relaxed);
-    callbackCpu = cpu;
-    auto others = fastCores;
-    if (apart.load (std::memory_order_relaxed) && cpu >= 0 && cpu < CPU_SETSIZE && CPU_ISSET (cpu, &others) && CPU_COUNT (&others) > 1)
-        CPU_CLR (cpu, &others);
-    for (auto& slot : workerIds)
-        if (const auto id = slot.load (std::memory_order_relaxed); id > 0)
-            seat (id, others);
+        callbackCpu = cpu;
+    }
+    if (seatAgain.load (std::memory_order_relaxed) || restsSeated != tracktion::graph::pulseSlowCores.timesRested())
+    {
+        seatAgain = false;
+        return seatEverybody();
+    }
+    if (! hopped)
+        return;
+    switch (seating.load (std::memory_order_relaxed))
+    {
+        case Seating::together:
+            break;
+        case Seating::apart:
+            seatEverybody();
+            break;
+        case Seating::chairs:
+        case Seating::fixed:
+            // 콜백이 앉은 자리의 주인은 콜백이 비운 자리로 옮겨 앉는다
+            for (int i = 0; i < maxThreads; ++i)
+                if (const auto id = workerIds[i].load (std::memory_order_relaxed); id > 0 && chairs[i] == cpu + 1)
+                {
+                    chairs[i] = 0;
+                    const auto chair = freeChair();
+                    chairs[i] = chair + 1;
+                    seat (id, chair >= 0 ? only (chair) : fastCores);
+                }
+            break;
+    }
 }
 
 /** 안드로이드의 성능 힌트(ADPF). Android 13 부터 있고, 없으면 아무것도 하지 않는다. */
@@ -179,7 +256,7 @@ void onAudioThread (juce::int64 took, juce::int64 length)
     if (const auto tid = gettid(); tid != audioId.load (std::memory_order_relaxed))
     {
         audioId = tid;
-        seat (0, fastCores);
+        seat (0, callbackSeat.fastSet());
         callbackSeat.onFast = true;
         threadsChanged = true;
     }
@@ -242,6 +319,9 @@ void install()
                 CPU_SET (i, &anyCore);
                 speedOf[i] = seats.speeds[(size_t) i];
             }
+    fastOnes = seats.fast;
+    std::sort (fastOnes.begin(), fastOnes.end(), [] (int a, int b) { return speedOf[a] > speedOf[b] || (! (speedOf[a] < speedOf[b]) && a > b); });
+    slowOnes.assign (seats.slow.rbegin(), seats.slow.rend());
     choosy = ! seats.slow.empty();
     cores.speedNow = speedNow;
     if (choosy)
@@ -269,11 +349,23 @@ void tick()
                 cpu_set_t now, beyond;
                 CPU_ZERO (&now);
                 if (sched_getaffinity (std::abs (id), sizeof (now), &now) != 0)
-                    continue; // 끝난 스레드
+                {
+                    slot = 0; // 끝난 스레드 (곡을 바꾸면 일꾼도 새로 생긴다)
+                    threadsChanged = seatAgain = true;
+                    continue;
+                }
                 CPU_AND (&beyond, &now, &wanted);
                 if (! CPU_EQUAL (&beyond, &now))
+                {
                     seat (std::abs (id), wanted);
+                    seatAgain = true; // 저마다의 자리는 콜백 스레드가 다시 정한다
+                }
             }
+    if (const auto rests = tracktion::graph::pulseSlowCores.timesRested(); rests != restsSeen)
+    {
+        restsSeen = rests;
+        perf::Log::get().log ("AUDIO slow cores are busy with something else, their workers rest (" + juce::String (rests) + ")");
+    }
     if (! threadsChanged.exchange (false))
         return;
     auto& h = hints();
@@ -330,6 +422,8 @@ juce::String describe()
       << ", audio thread " << (policy == SCHED_FIFO ? "real-time" : policy == SCHED_RR ? "round-robin" : "normal");
     if (choosy)
         t << (callbackSeat.onFast.load() ? " on the fast cores" : " on any core") << " (moved " << callbackSeat.moves.load() << " times)";
+    if (const auto rests = tracktion::graph::pulseSlowCores.timesRested(); rests > 0)
+        t << ", slow workers rested " << rests << " times";
     t << (hints().session != nullptr ? ", hint session on " + juce::String (hints().threads) + " threads"
                                      : juce::String (hints().available() ? ", no hint session" : ", no performance hints on this system"));
    #else
@@ -345,10 +439,11 @@ void setEnabled (bool on)
     tracktion::graph::pulseCores.plain = ! on;
 }
 
-void setApart ([[maybe_unused]] bool on)
+void setSeating ([[maybe_unused]] Seating how, [[maybe_unused]] bool eachSlowWorkerApart)
 {
    #if JUCE_ANDROID
-    apart = on;
+    seating = how;
+    slowApart = eachSlowWorkerApart;
     seatAgain = true;
    #endif
 }
@@ -376,7 +471,8 @@ juce::String watched()
     const auto ms = [n] (juce::int64 ns) { return juce::String ((double) ns * 1.0e-6 / n, 2); };
     juce::String t;
     t << "block " << ms (w.length.load()) << " ms, called " << juce::String ((double) w.fastCalled.load() / n, 1) << " big + " << juce::String ((double) w.slowCalled.load() / n, 1)
-      << " small, all later in " << juce::roundToInt (100.0 * (double) w.calledLater.load() / n) << "%, " << ms (w.tail.load()) << " ms after the last track was taken";
+      << " small, more later in " << juce::roundToInt (100.0 * (double) w.calledLater.load() / n) << "%, small ones resting in " << juce::roundToInt (100.0 * (double) w.slowResting.load() / n)
+      << "%, " << ms (w.tail.load()) << " ms after the last track was taken";
    #if JUCE_ANDROID
     t << ", callback changed cores " << hops.load() << " times in " << (int) n << " blocks";
    #endif
@@ -391,6 +487,10 @@ juce::String watched()
         for (size_t c = 0; c < one.cpu.size(); ++c)
             if (const auto k = one.cpu[c].load(); k * 50 > one.blocks.load())
                 t << " " << (int) c << ":" << juce::roundToInt (100.0 * k / one.blocks.load()) << "%";
+        if (const auto woken = (double) one.woken.load(); woken > 0.0)
+            t << ", woke in " << juce::roundToInt (100.0 * woken / n) << "% after " << juce::String ((double) one.delay.load() * 1.0e-6 / woken, 2) << " (worst "
+              << juce::String ((double) one.longestDelay.load() * 1.0e-6, 1) << ") ms, " << juce::roundToInt (100.0 * one.shared.load() / woken) << "% on a core in use";
+        t << ", kept " << juce::String ((double) one.longestKept.load() * 1.0e-6, 1) << " ms at worst";
     }
     return t;
 }
@@ -400,7 +500,7 @@ void expectLoad()
 {
    #if JUCE_ANDROID
     if (const auto audio = audioId.load(); choosy && ! callbackSeat.onFast.load() && audio > 0)
-        seat (audio, fastCores);
+        seat (audio, callbackSeat.fastSet());
     callbackSeat.stay = true;
    #endif
 }

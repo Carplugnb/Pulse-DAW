@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""기기에서 잰 것(시나리오 4 의 summary.txt)을 표로 견준다. 방식(old · new · apart · awake · both · auto)은 src/tests/DeviceScenarioBench.cpp 의 modes.
+"""기기에서 잰 것(시나리오 4 의 summary.txt)을 표로 견준다. 방식(old · new · own · chairs · fixed …)은 src/tests/DeviceScenarioBench.cpp 의 modes.
 
     python3 tools/bench_table.py [--shares] <summary.txt> …      폴더를 주면 그 안의 summary.txt 를 모두 찾는다
 
-칸은 '4초 동안 끊긴 번 (늦은 블록 %)'. --shares 면 트랙 수마다 누가 얼마나 일했는지도 적는다."""
+칸은 '끊긴 번 (늦은 블록 %, 가장 오래 걸린 블록 ms)'. 같은 방식을 여러 번 쟀으면 (소란한 때를 고루 나누려고 번갈아 잰다) 더한 것이다.
+--shares 면 트랙 수마다 누가 얼마나 일했는지도 적는다."""
 import argparse, os, re
 
-LINE = re.compile(r"BENCH (\d+) tracks (\w+): (\d+) dropouts in 4 s, load ([\d.]+)% \(worst block ([\d.]+)%, (\d+) of (\d+) late\), buffer (\d+), late samples (\d+)")
+LINE = re.compile(r"BENCH (\d+) tracks (\w+): (\d+) dropouts in ([\d.]+) s, load ([\d.]+)% \(worst block ([\d.]+)%, (\d+) of (\d+) late\), buffer (\d+), late samples (\d+)")
 SHARES = re.compile(r"BENCH shares, (\d+) (\w+): (.*)")
 
 
@@ -35,8 +36,11 @@ def main():
         text = open(path, encoding="utf-8", errors="replace").read()
         rows, modes, shares = {}, [], []
         for m in LINE.finditer(text):
-            n, mode = int(m[1]), m[2]
-            rows.setdefault(n, {})[mode] = dict(drop=int(m[3]), load=float(m[4]), worst=float(m[5]), late=int(m[6]) * 100.0 / max(1, int(m[7])), buffer=int(m[8]), samples=int(m[9]))
+            n, mode, seconds, blocks = int(m[1]), m[2], float(m[4]), int(m[8])
+            c = rows.setdefault(n, {}).setdefault(mode, dict(drop=0, load=0.0, worst=0.0, lateblocks=0, blocks=0, samples=0))
+            c["drop"] += int(m[3]); c["load"] += float(m[5]) * blocks; c["lateblocks"] += int(m[7]); c["blocks"] += blocks; c["samples"] += int(m[10])
+            c["worst"] = max(c["worst"], float(m[6]) / 100.0 * seconds * 1000.0 / max(1, blocks))
+            c["late"] = c["lateblocks"] * 100.0 / max(1, c["blocks"])
             if mode not in modes:
                 modes.append(mode)
         if not rows:
@@ -44,7 +48,9 @@ def main():
         print(f"\n== {path}")
         for key in ("BENCH audio buffer", "BENCH audio threads", "BENCH stream", "BENCH most tracks", "BENCH automatic buffer", "BENCH orchestra"):
             print("\n".join("   " + l[l.index("BENCH ") + 6:][:200] for l in text.splitlines() if key in l))
-        print(table(rows, modes, lambda c: f"{c['drop']} ({c['late']:.0f}%)"))
+        print(table(rows, modes, lambda c: f"{c['drop']} ({c['late']:.0f}%, {c['worst']:.0f})"))
+        print("\n   평균 부하 (%)")
+        print(table(rows, modes, lambda c: f"{c['load'] / max(1, c['blocks']):.0f}"))
         for n in rows:
             for mode, c in rows[n].items():
                 t = totals.setdefault(mode, {}).setdefault(path, [0, 0.0])
@@ -55,7 +61,7 @@ def main():
     if totals:
         print("\n== 모든 트랙 수를 더한 끊김 (기기마다)")
         for mode, by in totals.items():
-            print(f"   {mode:6s} " + "  ".join(f"{d:4d}" for d, _ in by.values()) + f"   모두 {sum(d for d, _ in by.values())}")
+            print(f"   {mode:12s} " + "  ".join(f"{d:4d}" for d, _ in by.values()) + f"   모두 {sum(d for d, _ in by.values())}")
 
 
 if __name__ == "__main__":
