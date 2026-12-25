@@ -445,6 +445,15 @@ void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, 
     g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (dot));
 }
 
+juce::Slider::SliderLayout LookAndFeel::getSliderLayout (juce::Slider& s)
+{
+    static const juce::Identifier left ("gutterLeft"), right ("gutterRight");
+    auto layout = LookAndFeel_V4::getSliderLayout (s);
+    const auto& p = s.getProperties();
+    layout.sliderBounds = layout.sliderBounds.withTrimmedLeft (p.getWithDefault (left, 0)).withTrimmedRight (p.getWithDefault (right, 0));
+    return layout;
+}
+
 juce::Label* LookAndFeel::createSliderTextBox (juce::Slider& s)
 {
     auto* l = LookAndFeel_V4::createSliderTextBox (s);

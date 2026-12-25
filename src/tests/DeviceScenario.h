@@ -56,7 +56,9 @@ private:
     std::future<std::pair<int, juce::String>> chord_; // 뒤에서 치는 첫 화음: 끊긴 음의 수와 자세한 것
     int lateSounds() const;
     juce::int64 soundMemoryMb() const;
-    static constexpr int numBenchModes = 8;
+    void benchTracks (int wanted);
+    void benchModes (int wanted, bool early);
+    static constexpr int numBenchModes = 6;
     bool benchStopped_[numBenchModes] {}; // 견주는 방식마다 (DeviceScenarioBench.cpp 의 modes)
     int benchBest_[numBenchModes] {}, benchDrops_[numBenchModes] {}, benchLate_ = 0, benchBuffer0_ = 0;
     std::shared_ptr<juce::Thread> calmProbe_;

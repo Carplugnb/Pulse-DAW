@@ -86,10 +86,43 @@ private:
     int others_ = 0;
 };
 
+/** 채널의 페이더. 양옆을 비워 두고 (setGutters) 그 자리에 단추와 미터를 놓을 수 있다: 값은 폭을 다 써서 아래에 적는다. */
+class ChannelFader final : public juce::Slider
+{
+public:
+    void setGutters (int left, int right)
+    {
+        if (left == left_ && right == right_)
+            return;
+        left_ = left;
+        right_ = right;
+        getProperties().set ("gutterLeft", left);
+        getProperties().set ("gutterRight", right);
+        resized();
+    }
+    bool hitTest (int x, int y) override { return x >= left_ || y >= getHeight() - getTextBoxHeight(); }
+    /** 손잡이가 손가락을 따라간다 (끄는 길이 = 움직이는 길이). 아주 짧은 페이더에서는 더 천천히: 조금만 끌어도 크게 바뀌지 않게 */
+    void resized() override
+    {
+        juce::Slider::resized();
+        const auto t = travel();
+        setMouseDragSensitivity (juce::jlimit (140, 600, isVertical() ? t.getHeight() : t.getWidth()));
+    }
+    /** 손잡이가 다니는 자리 (이 컴포넌트 기준) */
+    juce::Rectangle<int> travel() { return getLookAndFeel().getSliderLayout (*this).sliderBounds; }
+
+private:
+    int left_ = 0, right_ = 0;
+};
+
 /** 채널 스트립 하나. track이 없으면 마스터. */
 class ChannelStrip : public juce::Component, private juce::Timer
 {
 public:
+    /** 이보다 낮으면 (폰 가로) 팬 · M · S 를 페이더 왼쪽에 쌓는다: 위에서부터 한 줄씩 놓으면 페이더가 움직일 자리가 8px 밖에 남지 않는다 */
+    static constexpr int lowBelow = 240;
+    static int lowWidth (bool narrow) { return narrow ? 96 : 116; }
+    bool isLow() const { return ! horizontal_ && getHeight() < lowBelow; }
     ChannelStrip (Session&, te::AudioTrack* track);
     /** 이름 칸을 길게 누르거나 오른쪽 클릭: 트랙 메뉴 (이름·색·악기·복제·삭제…, 트랙 화면 헤더와 같은 메뉴). */
     std::function<void (te::AudioTrack&, juce::Component& target)> onTrackMenu;
@@ -115,7 +148,7 @@ public:
     /** known: 이미 찾아 둔 이 채널의 트랙 (없거나 다르면 ID 로 찾는다). */
     void updateMeter (te::AudioTrack* known = nullptr);
 
-    juce::Slider& fader() { return fader_; }
+    ChannelFader& fader() { return fader_; }
     juce::Slider& panKnob() { return pan_; }
     /** 센드 슬라이더 (0 = 리버브, 1 = 딜레이). 버스·마스터 스트립에는 없다. */
     juce::Slider& sendSlider (int bus) { return sends_[bus]; }
@@ -133,13 +166,15 @@ public:
 
 private:
     void timerCallback() override;
+    void layOutLow();
     bool menuShown_ = false;
     juce::Point<float> downAt_;
     juce::String lastState_;
     Session& session_;
     const te::EditItemID id_;
     const bool master_;
-    juce::Slider fader_, pan_;
+    ChannelFader fader_;
+    juce::Slider pan_;
     juce::TextButton mastering_ { juce::String::fromUTF8 ("마스터링") };
     // 센드: 리버브·딜레이 버스로 보내는 양 (트랙 스트립만). 스트립이 충분히 높을 때 팬 아래에 보인다
     juce::Slider sends_[2];

@@ -275,12 +275,105 @@ void uiTestMixScreens (Session& session, MainComponent& main, test::Checker& che
         check (session.effectsOf (*track).size() == 1 && builtInIdOf (*session.effectsOf (*track)[0]) == "pulse-eq", "and a tap puts one in and opens it");
         main.backPressed();
     }
+
+    // 낮은 믹서 (폰 가로): 페이더가 움직일 자리가 넉넉하고, 팬 · M · S 는 그 옆에 쌓인다
+    for (const auto narrow : { false, true })
+    {
+        main.setSize (780, 360);
+        main.showPanel (MainComponent::Panel::mixer);
+        main.mixer().setNarrow (narrow);
+        pump (300);
+        auto* low = main.mixer().strip (0);
+        const auto where = String (narrow ? "narrow " : "") + "mixer of a phone held sideways";
+        if (! check (low != nullptr && low->isLow(), "the " + where + " is a low one"))
+            continue;
+        const auto travel = low->fader().travel() + low->fader().getPosition();
+        check (travel.getHeight() >= 72 && travel.getWidth() >= (narrow ? 16 : 24), "in the " + where + " a fader has room to move (" + travel.toString() + ")");
+        juce::Array<juce::Component*> beside { &low->panKnob(), &low->muteButton() };
+        for (auto* c : low->getChildren())
+            if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->isVisible() && b != &low->muteButton())
+                beside.add (b);
+        auto apart = beside.size() == 3, inside = true, reachable = low->getComponentAt (travel.getCentre()) == &low->fader();
+        for (int i = 0; i < beside.size(); ++i)
+        {
+            const auto b = beside[i]->getBounds();
+            inside = inside && b.getHeight() >= 28 && b.getWidth() >= 32 && b.getBottom() <= low->nameArea().getBottom() - 24 && b.getX() >= 4;
+            apart = apart && ! b.intersects (travel);
+            for (int k = 0; k < i; ++k)
+                apart = apart && ! b.intersects (beside[k]->getBounds());
+            const auto* hit = low->getComponentAt (b.getCentre());
+            reachable = reachable && (hit == beside[i] || beside[i]->isParentOf (hit));
+        }
+        check (apart && inside && reachable, "and pan, M and S sit beside it, each under its own finger");
+        // 끌면 그만큼 움직인다: 자리의 반쯤 내리면 크게 줄어든다
+        const auto drag = [low] (juce::Point<float> from, juce::Point<float> to, bool down, bool up)
+        {
+            auto& f = low->fader();
+            const auto e = [&f] (juce::Point<float> p, juce::Point<float> start) { return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &f, &f, juce::Time::getCurrentTime(), start, juce::Time::getCurrentTime(), 1, true); };
+            if (down)
+                f.mouseDown (e (from, from));
+            f.mouseDrag (e (to, from));
+            if (up)
+                f.mouseUp (e (to, from));
+        };
+        low->fader().setValue (0.0, juce::sendNotificationSync);
+        const auto from = (travel.getCentre() - low->fader().getPosition()).toFloat();
+        drag (from, from.translated (0.0f, (float) travel.getHeight() * 0.5f), true, true);
+        const auto dragged = low->fader().getValue();
+        check (dragged < -8.0 && dragged > -40.0, "dragging it down half its way turns the track down (" + String (dragged, 1) + " dB)");
+        check (low->getBottom() <= low->getParentComponent()->getParentComponent()->getHeight(), "and nothing of the channel is cut off at the bottom");
+        low->fader().setValue (0.0, juce::sendNotificationSync);
+        const auto& master = main.mixer().masterStrip();
+        check (main.mixer().masterStrip().fader().travel().getHeight() >= 32 && ! master.getBounds().isEmpty() && main.mixer().masterStrip().masteringButton().getHeight() >= 30, "the master too ("
+                   + main.mixer().masterStrip().fader().travel().toString() + ")");
+        snapshot (narrow ? "mix-mixer-low-narrow" : "mix-mixer-low");
+    }
+    main.mixer().setNarrow (false);
+
+    // 눕힌 휴대폰의 피아노 롤은 처음부터 화면을 다 쓴다. 손잡이를 톡 하면 트랙과 나눠 보고, 다시 열면 다시 크다
+    {
+        main.setSize (780, 360);
+        main.showPanel (MainComponent::Panel::none);
+        pump (300);
+        session.select (track, track->getClips().getFirst());
+        main.showPanel (MainComponent::Panel::editor);
+        pump (400);
+        auto& roll = main.pianoRoll();
+        const auto big = roll.getHeight();
+        check (main.isMaximized() && big >= 180, "on a phone held sideways the piano roll opens as big as it can be (" + String (big) + " px)");
+        snapshot ("mix-roll-phone");
+        main.toggleMaximized();
+        pump (300);
+        const auto small = roll.getHeight();
+        check (small < big - 60 && main.tracksArea().getHeight() > 100, "a tap on the handle shares the screen with the tracks (" + String (small) + " px)");
+        main.showPanel (MainComponent::Panel::none);
+        pump (300);
+        main.showPanel (MainComponent::Panel::editor);
+        pump (300);
+        check (main.isMaximized(), "and the next time it is big again");
+        main.setSize (360, 780);
+        pump (200);
+        const auto upright = ! main.isMaximized() && main.tracksArea().getHeight() > 150;
+        main.setSize (780, 360);
+        pump (200);
+        check (upright && main.isMaximized() && roll.getHeight() >= 180, "turning the phone upright shares the screen again, and turning it back gives it to the piano roll");
+        main.setSize (1280, 800);
+        pump (100);
+        check (! main.isMaximized(), "a window that grows shares it too");
+        main.showPanel (MainComponent::Panel::none);
+        pump (300);
+        main.showPanel (MainComponent::Panel::editor);
+        pump (300);
+        check (! main.isMaximized(), "on a tablet it shares from the start");
+    }
+
     main.setSize (412, 880);
     main.showPanel (MainComponent::Panel::mixer);
     pump (400);
     snapshot ("mix-mixer-upright");
     main.setSize (1280, 800);
     pump (150);
+    check (! main.mixer().strip (0)->isLow() && main.mixer().strip (0)->fader().hitTest (2, 2), "in a tall mixer the fader has the whole width again");
 
     session.togglePlay();
     session.setLoopEnabled (false);

@@ -392,8 +392,8 @@ jobs:
         if: steps.key.outputs.ok == '1'
         run: |
           gcloud firebase test android models list --format=json > models.json || echo '[]' > models.json
-          echo "== 쓸 수 있는 실기기 (id · 이름 · 형태 · 안드로이드 API) =="
-          jq -r '.[] | select(.form=="PHYSICAL") | "\(.id)\t\(.brand) \(.name)\t\(.formFactor)\t\((.supportedVersionIds // []) | join(","))"' models.json || true
+          echo "== 쓸 수 있는 실기기 (id · 이름 · 형태 · 안드로이드 API · 64비트 앱이 깔리는지) =="
+          jq -r '.[] | select(.form=="PHYSICAL") | "\(.id)\t\(.brand) \(.name)\t\(.formFactor)\t\((.supportedVersionIds // []) | join(","))\t\(if ((.supportedAbis // []) | index("arm64-v8a")) != null then "arm64" else "32비트뿐" end)"' models.json || true
           list="$FTL_DEVICES"
           if [ -z "$list" ]; then
             list=$(jq -r '[.[] | select(.form=="PHYSICAL" and .formFactor=="TABLET" and (((.supportedAbis // []) | index("arm64-v8a")) != null))
@@ -401,6 +401,15 @@ jobs:
                      | sort_by(-.v) | .[:2] | map("model=\(.id),version=\(.v)") | join(";")' models.json)
           fi
           [ -n "$list" ] || list="model=MediumPhone.arm,version=34"
+          # 앱은 arm64 뿐이다. 32비트 앱만 도는 기기에는 깔리지 않는데, Test Lab 은 그런 기기를 말없이 건너뛰고 나머지만 통과했다고 한다
+          IFS=';' read -ra asked <<< "$list"
+          for d in "${asked[@]}"; do
+            id=$(sed -E 's/.*model=([^,]+).*/\1/' <<< "$d")
+            if [ "$(jq -r --arg id "$id" '[.[] | select(.id==$id) | ((.supportedAbis // []) | index("arm64-v8a")) == null] | any' models.json)" = true ]; then
+              echo "::error title=Test Lab::$id 에는 64비트 앱이 깔리지 않아요. 다른 기기를 골라 주세요"
+              exit 1
+            fi
+          done
           echo "고른 기기: $list"
           echo "devices=$list" >> "$GITHUB_OUTPUT"
 
@@ -508,6 +517,12 @@ jobs:
               got=$(grep -acE "PulseScenario: SCENARIO (PASSED|FAILED)" "$f" || true)
               [ "$got" -ge "$want" ] || echo "$(basename "$(dirname "$f")") $got/$want"
             done > unfinished.txt
+            # 결과를 하나도 남기지 않은 기기 (깔리지 않았거나 차례가 오지 않았다)
+            IFS=';' read -ra asked <<< "${{ steps.dev.outputs.devices }}"
+            for d in "${asked[@]}"; do
+              id=$(sed -E 's/.*model=([^,]+).*/\1/' <<< "$d")
+              [ -n "$(find ftl-results -path "*/$id-*" -name logcat | head -1)" ] || echo "$id 결과 없음" >> unfinished.txt
+            done
             if [ -s unfinished.txt ]; then
               echo "::error title=Test Lab::끝까지 돌지 않은 시나리오가 있어요: $(tr '\n' ' ' < unfinished.txt)"
               exit 1

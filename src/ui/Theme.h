@@ -199,6 +199,8 @@ public:
     void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height, float sliderPosProportional,
                            float rotaryStartAngle, float rotaryEndAngle, juce::Slider&) override;
     juce::Label* createSliderTextBox (juce::Slider&) override;
+    /** 속성 gutterLeft · gutterRight 만큼 손잡이가 다니는 자리를 좁힌다 (그 자리에는 다른 것이 놓인다. 값은 폭을 다 쓴다) */
+    juce::Slider::SliderLayout getSliderLayout (juce::Slider&) override;
     juce::Font getLabelFont (juce::Label&) override;
     /** 속성 "singleLine" 이 켜진 라벨은 한 줄로, 넘치면 끝을 … 로 (단어 중간에서 줄을 바꾸지 않게) */
     void drawLabel (juce::Graphics&, juce::Label&) override;

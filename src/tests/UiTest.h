@@ -3053,6 +3053,13 @@ inline int runUiTest (const juce::File& outDir)
             for (auto* c : main->editorPanel().getChildren())
                 if (c->isVisible() && c != &main->pianoRoll())
                     menuOk = menuOk && main->editorPanel().getLocalBounds().contains (c->getBounds());
+            if (main->isMaximized()) // 눕힌 휴대폰: 피아노 롤이 화면을 다 쓰고, 손잡이를 톡 하면 나눠 본다
+            {
+                check (s.h < 420 && main->pianoRoll().getHeight() >= 180, juce::String (s.name) + ": the editor fills the screen of a phone held sideways (" + juce::String (main->pianoRoll().getHeight()) + ")");
+                snapshot (juce::String (s.name) + "-roll");
+                main->toggleMaximized();
+                pump (120);
+            }
             check (menuOk && main->arrange().getHeight() >= 90 && main->pianoRoll().getHeight() >= 100,
                    juce::String (s.name) + ": tracks and editor both get usable space (tracks " + juce::String (main->arrange().getHeight())
                        + ", editor " + juce::String (main->pianoRoll().getHeight()) + ")");
@@ -3114,7 +3121,11 @@ inline int runUiTest (const juce::File& outDir)
                     bad.add ("control bar overlaps");
                 if (! fitsWithoutOverlap (main->viewBar()))
                     bad.add ("view bar overlaps");
-                if (main->arrange().getHeight() < 60)
+                // 낮은 화면의 피아노 롤은 화면을 다 쓴다 (손잡이를 톡 하면 트랙과 나눈다)
+                const auto filled = panel == MainComponent::Panel::editor && main->isMaximized() && r.h < 420;
+                if (filled && main->pianoRoll().getHeight() < 150)
+                    bad.add ("piano roll only " + juce::String (main->pianoRoll().getHeight()) + "px");
+                if (! filled && main->arrange().getHeight() < 60)
                     bad.add ("tracks only " + juce::String (main->arrange().getHeight()) + "px");
                 if (bad.size() > 0)
                     problems.add (juce::String (panelNames[panelIndex]) + ": " + bad.joinIntoString ("; ").substring (0, 300));
@@ -5311,6 +5322,9 @@ inline int runUiTest (const juce::File& outDir)
         main->setSize (914, 411);
         main->showPanel (MainComponent::Panel::editor);
         pump (200);
+        if (main->isMaximized())
+            main->toggleMaximized(); // 손잡이를 톡: 트랙과 나눠 본다
+        pump (100);
         arr.addTrackSoon ("Keys", [&session] { session.addInstrumentTrack (InstrumentPreset::keys); });
         pump (300);
         const auto row = arr.numHeaders() - 1;

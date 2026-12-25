@@ -43,7 +43,7 @@ std::atomic<int> audioId { 0 };            // 콜백 스레드의 번호
 std::atomic<bool> threadsChanged { false };
 cpu_set_t fastCores, slowCores, anyCore;
 std::vector<int> fastOnes, slowOnes;  // 같은 것을 차례대로: 빠른 코어는 빠른 것부터, 느린 코어는 번호가 큰 것부터 (0번에는 시스템의 일이 몰린다)
-bool choosy = false; // 코어가 서로 달라서 자리를 가린다
+bool choosy = false; // 자리를 가린다
 float speedOf[CPU_SETSIZE] {};
 int ticks = 0, restsSeen = 0;
 
@@ -112,8 +112,8 @@ struct CallbackSeat
 CallbackSeat callbackSeat;
 
 /** 일꾼의 자리 (AudioBoost.h 의 Seating). 시스템이 고르게 두면 기기에 따라 둘이 한 코어에 몰리고, 콜백(실시간)이 앉은 코어로 깨어난 일꾼은
-    콜백이 쉴 때까지 한 발짝도 못 간다 (갤럭시 A35: 큰 일꾼이 블록의 절반에는 끝날 때까지 오지 않았다). 시나리오 4 로 재어 보고 켠다. */
-std::atomic<Seating> seating { Seating::together };
+    콜백이 쉴 때까지 한 발짝도 못 간다. */
+std::atomic<Seating> seating { Seating::chairs };
 std::atomic<bool> slowApart { false }; // 작은 일꾼도 저마다 제 코어에
 std::atomic<bool> seatAgain { false };
 std::atomic<int> hops { 0 };           // 콜백이 코어를 옮긴 횟수 (옮길 때마다 비켜 앉히는 데 값이 든다)
@@ -130,6 +130,17 @@ int freeChair()
         if (c != callbackCpu && c != callbackSeat.own.load (std::memory_order_relaxed) && std::none_of (std::begin (chairs), std::end (chairs), [c] (int taken) { return taken == c + 1; }))
             return c;
     return -1;
+}
+
+/** 큰 일꾼을 빈 의자에 앉힌다. 의자가 없거나 앉힐 수 없으면 (시스템이 식히느라 그 코어를 잠깐 껐다) 그 밖의 코어 아무 데나.
+    끝난 스레드면 자리를 잡아 두지 않는다. */
+void giveChair (int worker, int id, const cpu_set_t& otherwise)
+{
+    chairs[worker] = 0;
+    if (const auto chair = freeChair(); chair >= 0 && seat (id, only (chair)))
+        chairs[worker] = chair + 1;
+    else
+        seat (id, otherwise);
 }
 
 void seatEverybody()
@@ -149,11 +160,13 @@ void seatEverybody()
     for (int i = 0; i < maxThreads; ++i)
     {
         const auto id = workerIds[i].load (std::memory_order_relaxed);
-        if (id > 0)
+        if (id > 0 && (how == Seating::chairs || how == Seating::fixed))
         {
-            const auto chair = how == Seating::chairs || how == Seating::fixed ? freeChair() : -1;
-            if (seat (id, chair >= 0 ? only (chair) : others)) // 이미 끝난 스레드가 자리를 차지하지 않게
-                chairs[i] = chair + 1;
+            giveChair (i, id, others);
+        }
+        else if (id > 0)
+        {
+            seat (id, others);
         }
         else if (id < 0)
         {
@@ -190,12 +203,7 @@ void blockStarts()
             // 콜백이 앉은 자리의 주인은 콜백이 비운 자리로 옮겨 앉는다
             for (int i = 0; i < maxThreads; ++i)
                 if (const auto id = workerIds[i].load (std::memory_order_relaxed); id > 0 && chairs[i] == cpu + 1)
-                {
-                    chairs[i] = 0;
-                    const auto chair = freeChair();
-                    chairs[i] = chair + 1;
-                    seat (id, chair >= 0 ? only (chair) : fastCores);
-                }
+                    giveChair (i, id, fastCores);
             break;
     }
 }
@@ -322,7 +330,8 @@ void install()
     fastOnes = seats.fast;
     std::sort (fastOnes.begin(), fastOnes.end(), [] (int a, int b) { return speedOf[a] > speedOf[b] || (! (speedOf[a] < speedOf[b]) && a > b); });
     slowOnes.assign (seats.slow.rbegin(), seats.slow.rend());
-    choosy = ! seats.slow.empty();
+    // 모두 빠른 코어인 칩(스냅드래곤 8 Elite)은 시스템이 알아서 잘 나눈다. 작은 코어만 여덟인 칩(엑시노스 850)은 저마다 제 코어에
+    choosy = ! seats.slow.empty() || seats.alike;
     cores.speedNow = speedNow;
     if (choosy)
         cores.blockStarts = blockStarts;
@@ -506,5 +515,14 @@ void expectLoad()
 }
 
 bool isEnabled() { return enabled.load(); }
+
+bool seatsWorkers()
+{
+   #if JUCE_ANDROID
+    return choosy;
+   #else
+    return false;
+   #endif
+}
 
 } // namespace pd::audioboost

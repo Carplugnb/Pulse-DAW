@@ -86,6 +86,7 @@ struct Seats
     int slowThreads = 0;
     float fastSpeed = 1.0f, slowSpeed = 1.0f; // 그 코어들의 평균
     bool slowFirst = false;           // 빠른 코어가 둘뿐이면 하나는 화면 몫으로 두고 느린 코어부터 부른다
+    bool alike = false;               // 알아보니 모두 같은 코어다 (작은 코어만 여덟인 보급형. 알 수 없는 것과는 다르다)
 
     int threads() const { return fastThreads + slowThreads; }
     juce::String describe() const
@@ -121,6 +122,10 @@ inline Seats planSeats (const std::vector<Core>& cores)
     }
 
     const auto numFast = (int) s.fast.size(), numSlow = (int) s.slow.size();
+    s.alike = total > 2 && std::all_of (cores.begin(), cores.end(), [&cores] (const Core& c)
+    {
+        return (c.capacity > 0 || c.maxFreq > 0) && c.capacity == cores.front().capacity && c.maxFreq == cores.front().maxFreq && c.part == cores.front().part;
+    });
     s.fastSpeed = fastSum / (float) numFast;
     // 느린 코어가 없고 코어가 많으면 하나는 화면과 시스템 몫으로 남긴다
     s.fastThreads = juce::jlimit (1, 8, numSlow == 0 && numFast >= 6 ? numFast - 1 : numFast);

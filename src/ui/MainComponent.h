@@ -368,6 +368,10 @@ private:
     float panelFraction_ = 0.46f;
     float fractionBeforeDetail_ = 0.0f;
     bool maximized_ = false, autoMaximized_ = false;
+    /** 휴대폰을 눕혔다: 높이가 모자라서 음을 다듬는 화면은 처음부터 화면을 다 쓴다 (손잡이를 톡 하면 트랙과 나눠 본다) */
+    bool phoneSideways() const { return getHeight() < 420 && getWidth() > getHeight(); }
+    bool wasSideways_ = false, rollFills_ = false; // rollFills_: 눕혀서 저절로 커졌다 (사람이 손잡이로 키운 것과 다르다)
+    void fitRollToPhone();
     float dragStartFraction_ = 0.0f;
     bool draggingHandle_ = false;
     enum class Area { arrange, editor } lastArea_ = Area::arrange;

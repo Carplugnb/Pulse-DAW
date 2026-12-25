@@ -494,6 +494,8 @@ void DeviceScenario::openAddTrack (const juce::String& what, std::function<void 
     {
         tracksBefore_ = session_.tracks().size();
         menus_ = 0;
+        if (main_.isMaximized()) // 눕힌 휴대폰에서는 피아노 롤이 트랙을 다 덮는다: 손잡이를 톡 해서 나눠 보는 것과 같다
+            main_.toggleMaximized();
         auto& add = main_.tracksArea().addButton();
         if (! add.isShowing())
             log ("+ is not showing: " + add.getScreenBounds().toString() + ", overlay " + juce::String (main_.overlay() != nullptr ? "open" : "none"));

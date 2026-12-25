@@ -56,14 +56,16 @@ void expectLoad();
 /** 누가 언제 얼마나 일했는지 센다 (기기를 재는 시나리오 4). watched(): 센 것을 한 줄로 */
 void watch (bool);
 juce::String watched();
-/** 큰 일꾼이 앉는 자리 (기기에서 견주어 보고 고른다. 시나리오 4):
-    - together: 빠른 코어 아무 데나, 시스템이 고른다
+/** 큰 일꾼이 앉는 자리 (시나리오 4 로 견준다):
+    - chairs (지금 방식): 저마다 제 코어에. 콜백이 누군가의 코어로 옮겨 오면 그 일꾼이 콜백이 비운 코어로 간다
+    - together: 빠른 코어 아무 데나, 시스템이 고른다. 갤럭시 A35 에서 재니 가벼운 곡에서 일꾼의 60% 가 남이 쓰는 코어로 깨어나 절반도 돕지 못했다
     - apart: 콜백이 앉은 코어만 비켜서
-    - chairs: 저마다 제 코어에. 콜백이 누군가의 코어로 옮겨 오면 그 일꾼이 콜백이 비운 코어로 간다
-    - fixed: chairs 에 더해 콜백도 가장 빠른 코어에 붙박는다
+    - fixed: chairs 에 더해 콜백도 가장 빠른 코어에 붙박는다 (클럭이 덜 올라서 chairs 보다 못했다)
     eachSlowWorkerApart: 작은 일꾼도 저마다 제 코어에 */
 enum class Seating { together, apart, chairs, fixed };
 void setSeating (Seating, bool eachSlowWorkerApart);
+/** 이 칩에서 자리를 가리는지 (코어가 서로 다르거나, 작은 코어만 여럿이다) */
+bool seatsWorkers();
 /** 할 일이 많을 때 큰 일꾼은 다음 블록까지 1ms 까지 깨어 기다린다: 잠든 코어는 깨어나 제 클럭이 되는 데 시간이 걸린다 (꺼져 있다) */
 void setAwake (bool);
 

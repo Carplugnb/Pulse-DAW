@@ -362,7 +362,8 @@ inline void selfTestCores (Checker& check)
         const auto byClock = tuning::planSeats (old);
         check (byClock.fast.size() == 2 && byClock.slowThreads == 4, "and with nothing but the clocks, those (" + byClock.describe() + ")");
         const auto unknown = tuning::planSeats (std::vector<Core> (4));
-        check (unknown.fastThreads == 4 && unknown.slowThreads == 0, "cores that tell nothing are all used alike");
+        check (unknown.fastThreads == 4 && unknown.slowThreads == 0 && ! unknown.alike && tuning::planSeats (std::vector<Core> (8, Core { 1024, 2000000, 0x41d05 })).alike,
+               "cores that tell nothing are all used alike, which is not the same as knowing that they are");
         const auto lonely = tuning::planSeats ({ { 300, 0, 0 }, { 300, 0, 0 }, { 300, 0, 0 }, { 480, 0, 0 }, { 480, 0, 0 }, { 1024, 0, 0 } });
         check (lonely.fast.size() >= 3, "one very fast core does not work alone (" + lonely.describe() + ")");
         check (tuning::seats().threads() >= 1 && tuning::audioThreadCount() == tuning::seats().threads(), "this machine has seats too (" + tuning::seats().describe() + ")");

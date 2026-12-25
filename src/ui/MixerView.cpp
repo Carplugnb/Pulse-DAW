@@ -444,6 +444,38 @@ void ChannelStrip::paint (juce::Graphics& g)
     }
 }
 
+void ChannelStrip::layOutLow()
+{
+    // 이름표 위: 왼쪽에 팬 · M · S, 오른쪽에 위에서 아래까지 페이더와 미터, 맨 아래에 값
+    auto r = getLocalBounds().reduced (4).withTrimmedRight (4).withTrimmedBottom (4).reduced (6, 5).withTrimmedBottom (23);
+    if (master_)
+    {
+        mastering_.setBounds (r.removeFromTop (34));
+        r.removeFromTop (4);
+    }
+    eq_.setVisible (false);
+    for (auto& sl : sends_)
+        sl.setVisible (false);
+
+    auto above = r.withTrimmedBottom (fader_.getTextBoxHeight());
+    auto left = above.removeFromLeft (juce::jlimit (32, 44, r.getWidth() / 2 - 4));
+    const auto gutterLeft = left.getWidth() + 2;
+    constexpr int gap = 3;
+    const auto each = (left.getHeight() - 2 * gap) / 3;
+    const auto knob = juce::jmin (left.getWidth(), master_ ? left.getHeight() : each);
+    pan_.setBounds (left.removeFromTop (master_ ? left.getHeight() : each).withSizeKeepingCentre (knob, knob));
+    left.removeFromTop (gap);
+    mute_.setBounds (left.removeFromTop (each));
+    left.removeFromTop (gap);
+    solo_.setBounds (left);
+
+    meter_.setBounds (above.removeFromRight (8));
+    above.removeFromRight (2);
+    reductionArea_ = above.removeFromRight (3);
+    fader_.setBounds (r);
+    fader_.setGutters (gutterLeft, r.getRight() - reductionArea_.getX());
+}
+
 void ChannelStrip::resized()
 {
     if (horizontal_)
@@ -470,6 +502,7 @@ void ChannelStrip::resized()
         }
         nameArea_ = top;
         r.removeFromTop (2);
+        fader_.setGutters (0, 0);
         meter_.setBounds (r.removeFromBottom (4).withTrimmedRight (64));
         fader_.setBounds (r);
         return;
@@ -480,6 +513,9 @@ void ChannelStrip::resized()
         const auto card = getLocalBounds().toFloat().reduced (4.0f).withTrimmedRight (4.0f).withTrimmedBottom (4.0f);
         nameArea_ = card.withTop (card.getBottom() - 30.0f).toNearestInt();
     }
+    if (isLow())
+        return layOutLow();
+    fader_.setGutters (0, 0);
     auto r = getLocalBounds().reduced (4).withTrimmedRight (4).withTrimmedBottom (4).reduced (6).withTrimmedTop (10).withTrimmedBottom (24);
 
     {
@@ -711,7 +747,7 @@ void MixerView::paint (juce::Graphics& g)
     if (rows_)
         return;
     g.setColour (theme::separator);
-    g.fillRect (getWidth() - stripWidth() - 4 - gapWidth / 2, narrowButton_.getBottom() + 6, 1, getHeight() - narrowButton_.getBottom() - 12);
+    g.fillRect (getWidth() - (master_ != nullptr ? master_->getWidth() : stripWidth()) - 4 - gapWidth / 2, narrowButton_.getBottom() + 6, 1, getHeight() - narrowButton_.getBottom() - 12);
 }
 
 void MixerView::resized()
@@ -744,23 +780,24 @@ void MixerView::resized()
         return;
     }
     viewport_.setScrollBarsShown (false, true, false, true);
+    const auto h = juce::jmax (150, r.getHeight() - viewport_.getScrollBarThickness());
+    const auto low = h < ChannelStrip::lowBelow;
+    const auto wide = low ? ChannelStrip::lowWidth (false) : stripWidth(), cw = low ? ChannelStrip::lowWidth (narrow_) : channelWidth();
     if (master_ != nullptr)
-        master_->setBounds (r.removeFromRight (stripWidth()));
+        master_->setBounds (r.removeFromRight (wide));
     // 채널과 마스터 사이: 맨 위에 좁게·넓게 꺾쇠
     auto gap = r.removeFromRight (gapWidth);
     narrowButton_.setIcon (narrow_ ? icons::Kind::chevronRight : icons::Kind::chevronLeft);
     narrowButton_.setBounds (gap.removeFromTop (gapWidth).reduced (1));
 
     viewport_.setBounds (r);
-    const auto h = juce::jmax (180, r.getHeight() - (viewport_.getScrollBarThickness()));
-    const auto cw = channelWidth();
     const auto busGap = buses_.isEmpty() ? 0 : 10; // 트랙과 버스 사이 틈
-    content_.setSize (juce::jmax (r.getWidth(), strips_.size() * cw + busGap + buses_.size() * stripWidth()), h);
+    content_.setSize (juce::jmax (r.getWidth(), strips_.size() * cw + busGap + buses_.size() * wide), h);
 
     for (int i = 0; i < strips_.size(); ++i)
         strips_[i]->setBounds (i * cw, 0, cw, h);
     for (int i = 0; i < buses_.size(); ++i)
-        buses_[i]->setBounds (strips_.size() * cw + busGap + i * stripWidth(), 0, stripWidth(), h);
+        buses_[i]->setBounds (strips_.size() * cw + busGap + i * wide, 0, wide, h);
 }
 
 } // namespace pd

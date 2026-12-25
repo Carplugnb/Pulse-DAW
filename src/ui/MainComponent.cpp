@@ -1586,9 +1586,22 @@ void MainComponent::updateCovering()
     }
 }
 
+/** 눕히면 피아노 롤이 화면을 다 쓰고, 세우면 (또는 창이 커지면) 다시 트랙과 나눈다 */
+void MainComponent::fitRollToPhone()
+{
+    const auto sideways = phoneSideways();
+    if (std::exchange (wasSideways_, sideways) == sideways || panel_ != Panel::editor)
+        return;
+    if (sideways && ! maximized_)
+        maximized_ = rollFills_ = true;
+    else if (! sideways && std::exchange (rollFills_, false))
+        maximized_ = false;
+}
+
 void MainComponent::setMaximized (bool m)
 {
     maximized_ = m;
+    rollFills_ = false;
     plugins_.setMaximized (m);
     resized();
     repaint();
@@ -1604,7 +1617,7 @@ void MainComponent::showPanel (Panel p)
 {
     PD_PERF ("main.showPanel");
     if (p != panel_)
-        maximized_ = false;
+        maximized_ = rollFills_ = p == Panel::editor && phoneSideways();
 
     panel_ = p;
     updateVisibility();
@@ -1748,11 +1761,11 @@ juce::Rectangle<int> MainComponent::handleArea() const
     const auto fraction = maximized_ ? 0.86f : (getHeight() < 520 ? juce::jmax (panelFraction_, 0.5f) : panelFraction_);
     const auto minPanel = getHeight() < 520 ? 140 : 180;
     // 플러그인 하나를 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다).
-    // 화면 · 간단히 · 파라미터를 오가도 높이는 그대로다
-    const auto fullPlugin = maximized_ && panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr;
-    auto panelHeight = fullPlugin ? juce::jmax (minPanel, available - handleHeight())
-                                  : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
-                                                  (int) (available * fraction));
+    // 화면 · 간단히 · 파라미터를 오가도 높이는 그대로다. 눕힌 휴대폰의 피아노 롤도 그렇게 한다: 나눠 보면 음이 네 줄밖에 안 보인다
+    const auto full = maximized_ && ((panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr) || (panel_ == Panel::editor && phoneSideways()));
+    auto panelHeight = full ? juce::jmax (minPanel, available - handleHeight())
+                            : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
+                                            (int) (available * fraction));
     // 믹서는 페이더가 움직일 길이가 있어야 한다 (8인치 태블릿 가로에서 페이더가 손가락 한 마디만 했다)
     if ((panel_ == Panel::mixer || panel_ == Panel::plugins) && ! maximized_)
         panelHeight = juce::jmax (panelHeight, juce::jmin (330, available - 130));
@@ -1765,6 +1778,7 @@ void MainComponent::resized()
 {
     PD_PERF ("main.resized");
     theme::density::update (getWidth(), getHeight()); // 큰 화면이면 촘촘하게 (아래 크기 계산이 모두 이것을 본다)
+    fitRollToPhone();
     const auto solo = soloPlugin();
     for (juce::Component* c : { (juce::Component*) &controlBar_, (juce::Component*) &viewBar_, (juce::Component*) &tracks_ })
         c->setVisible (! solo);
@@ -2032,7 +2046,8 @@ void MainComponent::mouseDown (const juce::MouseEvent& e)
     if (e.eventComponent == this)
     {
         draggingHandle_ = handleArea().expanded (0, 10).contains (e.getPosition());
-        dragStartFraction_ = maximized_ ? 0.86f : panelFraction_;
+        // 지금 보이는 높이에서부터 (화면이 낮거나 믹서면 정한 몫보다 크게 떠 있다)
+        dragStartFraction_ = (float) (middleArea().getBottom() - handleArea().getBottom()) / (float) juce::jmax (1, middleArea().getHeight());
         return;
     }
 
