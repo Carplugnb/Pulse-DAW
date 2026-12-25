@@ -215,8 +215,16 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
             swipe (middle (*plus), { 0.0f, -90.0f }, 110);
             check (view->getViewPositionY() != top && page->bpmStepperForTest (0).value() == bpm,
                    "scrolling slowly with the finger on a + button does not count up (" + String (bpm) + " -> " + String (page->bpmStepperForTest (0).value()) + ")");
-            view->setViewPosition (0, 0);
-            pump (60);
+            for (int still = 0, i = 0; still < 4 && i < 40; ++i) // 미끄러지던 것이 다 멎을 때까지 (아직이면 제자리로 다시 밀려 간다)
+            {
+                view->setViewPosition (0, 0);
+                pump (60);
+                still = view->getViewPositionY() == 0 ? still + 1 : 0;
+            }
+            // 앞의 밀기에서 옮긴 포인터의 신호는 창에서 다른 신호(그리기가 끝났다는 것)가 올 때에야 읽힌다. 누르고 있는 중에 읽히면 옛 자리까지 민 것이 된다
+            juce::Desktop::setMousePosition (main.localPointToGlobal (middle (*plus).roundToInt()));
+            main.repaint();
+            pump (200);
             send (middle (*plus), true);
             pump (900);
             send (middle (*plus), false);
