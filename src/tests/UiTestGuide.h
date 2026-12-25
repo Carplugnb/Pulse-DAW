@@ -185,6 +185,39 @@ void uiTestGuide (Session& session, MainComponent& main, test::Checker& check, c
     }
     check (bad.isEmpty(), "every step fits on a tablet and on a phone, both ways up" + (bad.isEmpty() ? juce::String() : ": " + bad.joinIntoString (" | ")));
 
+    // 세워 든 휴대폰의 스텝 칸은 한 쪽에 8칸: 안내가 그것에 맞게 말하고, 시키는 대로 누르면 된다. 돌리면 말도 바뀐다
+    {
+        main.setSize (412, 880);
+        main.startGuide ("beat");
+        until ([&] { return main.guideOverlay() != nullptr && ! main.guideOverlay()->target().isEmpty(); });
+        auto* o = main.guideOverlay();
+        auto& grid = main.editorPanel().stepGrid();
+        if (check (o != nullptr && step() == 0 && grid.stepsPerPage() == 8, "(the beat guide on a phone held upright)"))
+        {
+            check (o->stepText().contains (">") && o->target().getWidth() > main.getWidth() / 2, "it says to turn the page for the second half and points at the whole row (" + o->target().toString() + ")");
+            snapshot ("88-guide-upright-beat");
+            const auto row = 36 - grid.basePitch();
+            for (const auto page : { 0, 1 })
+            {
+                grid.setPage (page);
+                for (const auto cell : { page * 8, page * 8 + 4 })
+                {
+                    grid.pressAt (grid.cellBounds (row, cell).getCentre());
+                    grid.release();
+                }
+            }
+            until ([&] { return step() == 1; });
+            check (step() == 1, "doing just that finishes the step");
+            main.setSize (880, 412);
+            pump (300);
+            check (grid.stepsPerPage() == 16 && ! o->stepText().contains (juce::String::fromUTF8 ("쪽을 넘겨")) && grid.page() == 0, "turned sideways, a page holds the whole bar and the words follow");
+            main.setSize (412, 880);
+            pump (300);
+            check (grid.page() == 1, "and turned back, the page is the one that was open");
+        }
+        main.endGuide();
+    }
+
     // 플러그인 설치가 끝나면 새 트랙에 저절로
     {
         main.setSize (1280, 800);

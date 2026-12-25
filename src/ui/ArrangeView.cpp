@@ -273,14 +273,19 @@ void ArrangeView::resized()
         scrollY_ = 0.0;
     clampView();
     lastViewHeight_ = getHeight() - (double) rulerHeight;
-    if (keep && lastViewHeight_ >= trackHeight_)
-        if (const auto to = juce::jlimit (juce::jmax (0.0, (chosen + 1) * trackHeight_ - lastViewHeight_), chosen * trackHeight_, scrollY_); std::abs (to - scrollY_) > 0.5)
+    if (keep && lastViewHeight_ > 0.0)
+    {
+        // 한 줄도 다 안 들어가면 (눕힌 휴대폰에서 플러그인 칸이 올라왔을 때) 그 줄의 이름이 보이게 위를 맞춘다
+        const auto rowTop = chosen * trackHeight_;
+        const auto to = lastViewHeight_ >= trackHeight_ ? juce::jlimit (juce::jmax (0.0, rowTop + trackHeight_ - lastViewHeight_), rowTop, scrollY_) : rowTop;
+        if (std::abs (to - scrollY_) > 0.5)
         {
             pushedFrom_ = scrollY_;
             scrollY_ = to;
             clampView();
             pushedTo_ = scrollY_;
         }
+    }
     layoutHeaders();
     updateAutoTools();
 }

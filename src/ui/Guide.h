@@ -27,6 +27,8 @@ struct Step
     /** 대신 해 주기. 없으면 단추가 없다. */
     std::function<void (MainComponent&)> doIt;
     const char* doItText = "대신 해 줘";
+    /** 스텝 칸이 한 쪽에 8칸뿐일 때 (세워 든 휴대폰) 대신 하는 말 */
+    const char* textIfNarrow = nullptr;
 };
 
 struct Lesson
@@ -53,6 +55,8 @@ class GuideOverlay : public juce::Component, private juce::Timer
 public:
     GuideOverlay (MainComponent&, const guide::Lesson&);
 
+    /** 지금 걸음의 설명 */
+    juce::String stepText() const;
     /** 끝나거나 그만뒀을 때. completed = 끝까지 했는지 */
     std::function<void (bool completed)> onEnd;
 
@@ -81,6 +85,7 @@ private:
     void go (int step);
     void advance();
     void layoutCard();
+
 
     MainComponent& main_;
     const guide::Lesson& lesson_;

@@ -104,7 +104,9 @@ juce::Rectangle<int> stepRow (MainComponent& m, int pitch)
     const auto row = pitch - grid.basePitch();
     if (rectOf (m, &grid).isEmpty() || row < 0 || row >= grid.visibleRows())
         return {};
-    const auto r = grid.cellBounds (row, 0).getUnion (grid.cellBounds (row, 15));
+    juce::Rectangle<float> r; // 지금 보이는 쪽에서 첫 마디의 칸들
+    for (int step = 0; step < 16; ++step)
+        r = r.getUnion (grid.cellBounds (row, step));
     return m.getLocalArea (&grid, r.getSmallestIntegerContainer()).getIntersection (rectOf (m, &grid));
 }
 void showRow (MainComponent& m, int pitch)
@@ -246,7 +248,7 @@ std::vector<Lesson> make()
                 m.perform (Action::captureFlashback);
                 writeMelody (m); // 담을 것이 없었으면 예시로
             } },
-          { "크기를 맞춰요", "믹서예요. 첫 줄 드럼의 페이더를 위아래로 끌어, 멜로디가 잘 들릴 만큼 줄여 보세요.",
+          { "크기를 맞춰요", "믹서예요. 첫 줄 드럼의 페이더를 끌어, 멜로디가 잘 들릴 만큼 줄여 보세요.",
             [] (MainComponent& m)
             {
                 m.showPanel (MainComponent::Panel::mixer);
@@ -276,10 +278,12 @@ std::vector<Lesson> make()
         },
         { { "킥을 놓아요", "칸 하나가 16분음 하나예요. 맨 아래 '킥' 줄에서 1 · 5 · 9 · 13번째 칸을 누르면 쿵 · 쿵 · 쿵 · 쿵이 돼요.",
             [] (MainComponent& m) { showRow (m, 36); }, [] (MainComponent& m) { return stepRow (m, 36); },
-            [] (MainComponent& m) { return notesAt (m, { 36 }) >= 4; }, [] (MainComponent& m) { addNotes (m, 36, { 0.0, 1.0, 2.0, 3.0 }, 112); } },
+            [] (MainComponent& m) { return notesAt (m, { 36 }) >= 4; }, [] (MainComponent& m) { addNotes (m, 36, { 0.0, 1.0, 2.0, 3.0 }, 112); }, "대신 해 줘",
+            "칸 하나가 16분음 하나예요. 맨 아래 '킥' 줄에서 1 · 5번째 칸을 누르고, 오른쪽 > 로 넘겨 또 1 · 5번째 칸을 누르면 쿵 · 쿵 · 쿵 · 쿵이 돼요." },
           { "스네어를 놓아요", "'스네어' 줄의 5번째와 13번째 칸을 누르세요. 둘째와 넷째 박에 짝 하고 들어가요.",
             [] (MainComponent& m) { showRow (m, 38); }, [] (MainComponent& m) { return stepRow (m, 38); },
-            [] (MainComponent& m) { return notesAt (m, { 38, 39, 40 }) >= 2; }, [] (MainComponent& m) { addNotes (m, 38, { 1.0, 3.0 }, 112); } },
+            [] (MainComponent& m) { return notesAt (m, { 38, 39, 40 }) >= 2; }, [] (MainComponent& m) { addNotes (m, 38, { 1.0, 3.0 }, 112); }, "대신 해 줘",
+            "'스네어' 줄의 5번째 칸을 누르고, 쪽을 넘겨 또 5번째 칸을 누르세요. 둘째와 넷째 박에 짝 하고 들어가요." },
           { "하이햇은 그어 보세요", "'하이햇' 줄은 하나씩 누르지 말고 왼쪽에서 오른쪽으로 죽 그으면 한 번에 채워져요.",
             [] (MainComponent& m) { showRow (m, 42); }, [] (MainComponent& m) { return stepRow (m, 42); },
             [] (MainComponent& m) { return notesAt (m, { 42 }) >= 6; }, [] (MainComponent& m) { addNotes (m, 42, { 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5 }, 88); } },
@@ -629,15 +633,20 @@ void GuideOverlay::check()
         toFront (false);
 }
 
+juce::String GuideOverlay::stepText() const
+{
+    const auto& s = lesson_.steps[(size_t) step_];
+    return ui::u8 (s.textIfNarrow != nullptr && main_.editorPanel().stepGrid().stepsPerPage() < 16 ? s.textIfNarrow : s.text);
+}
+
 void GuideOverlay::layoutCard()
 {
     using namespace theme;
     if (getWidth() < 50 || step_ < 0)
         return;
-    const auto& s = lesson_.steps[(size_t) step_];
     const auto low = getHeight() < 420;
     const auto w = juce::jmin (getWidth() - space::l * 2, low ? juce::jmin (440, getWidth() / 2) : 420);
-    juce::AttributedString text (ui::u8 (s.text));
+    juce::AttributedString text (stepText());
     text.setFont (font (type::body));
     juce::TextLayout layout;
     layout.createLayout (text, (float) (w - space::l * 2));
@@ -732,7 +741,7 @@ void GuideOverlay::paint (juce::Graphics& g)
     g.setFont (theme::font (theme::type::title, true));
     g.drawText (done ? ui::u8 ("잘했어요") : ui::u8 (s.title), head.removeFromTop (26), juce::Justification::centredLeft, true);
 
-    juce::AttributedString text (ui::u8 (s.text));
+    juce::AttributedString text (stepText());
     text.setFont (theme::font (theme::type::body));
     text.setColour (theme::textDim);
     text.draw (g, textArea_.toFloat());

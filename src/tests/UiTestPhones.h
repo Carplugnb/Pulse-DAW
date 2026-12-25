@@ -244,13 +244,14 @@ void uiTestPhones (Session& session, MainComponent& main, test::Checker& check, 
         const auto before = whole();
         main.showPanel (Panel::plugins);
         pump (500);
-        const auto during = whole();
         const auto header = view();
+        const auto seen = juce::jmin (header.getEnd(), (float) arr.getHeight()) - juce::jmax (header.getStart(), arr.rulerHeightForTest());
+        const auto room = (float) arr.getHeight() - arr.rulerHeightForTest();
         main.showPanel (Panel::none);
         pump (500);
-        check (before && during && std::abs (arr.trackTopForTest (0) - top) < 1.0f,
-               "on a phone held sideways the chosen track stays in view when a panel comes up, and the tracks go back where they were (row at " + String (header.getStart(), 0) + "-"
-                   + String (header.getEnd(), 0) + " of " + String (arr.getHeight()) + ")");
+        check (before && seen >= juce::jmin (room, header.getLength()) - 1.0f && std::abs (arr.trackTopForTest (0) - top) < 1.0f,
+               "on a phone held sideways the chosen track stays in view when a panel comes up, and the tracks go back where they were (" + String (seen, 0) + " px of it, room for "
+                   + String (room, 0) + ")");
         main.setSize (upright[0].w, upright[0].h);
         pump (300);
         main.setSize (lying[0].w, lying[0].h);
