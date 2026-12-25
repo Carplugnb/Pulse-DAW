@@ -58,6 +58,12 @@ jobs:
           open=$(realpath "$(find open -name '*.apk' | head -1)")
           [ -f "$open" ] || { echo "::error::APK가 없어요"; exit 1; }
           cd src
+          # 이 워크플로를 고친 것이 main 에 들어오면 바로 한 번 도는데, 그때 고르는 것은 그 앞의 빌드다. 두 판으로 나누기 전의 빌드면 올릴 것이 없다
+          if [ ! -f tools/publish_android.sh ]; then
+            echo "::notice::두 판으로 나누기 전의 빌드라 건너뛰어요. 새 빌드가 끝나면 다시 돌아요"
+            cp "$open" ../Pulse-android-arm64.apk
+            exit 0
+          fi
           version=$(grep -oP 'project\(PocketDAW VERSION \K[0-9.]+' CMakeLists.txt)
           closed=$(find ../closed -name '*.apk' 2>/dev/null | head -1)
           if [ -n "$closed" ]; then
