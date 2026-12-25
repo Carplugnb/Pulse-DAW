@@ -329,7 +329,9 @@ private:
     void timerCallback() override;
     /** 시스템이 메모리를 줄여 달라고 할 때 (onTrimMemory). level: 안드로이드 TRIM_MEMORY_* 값. */
     void releaseMemory (int level);
+    ui::ScrollGuard scrollGuard_;
     InspectorPanel inspector_;
+    InspectorView inspectorView_ { inspector_ };
     std::unique_ptr<juce::Component> overlay_;
     std::unique_ptr<GuideOverlay> guide_;
     std::unique_ptr<HomeScreen> home_;

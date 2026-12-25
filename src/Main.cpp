@@ -6,11 +6,8 @@
 #include "engine/LinkSync.h"
 #include "engine/StallTrace.h"
 #include "engine/Session.h"
-#include "tests/PaintBench.h"
 #include "tests/ClockedAudioDevice.h"
-#include "tests/PerfBench.h"
-#include "tests/SelfTest.h"
-#include "tests/UiTest.h"
+#include "tests/TestRuns.h"
 #include "tests/DeviceScenario.h"
 #include "ui/AppSettings.h"
 #include "ui/MainComponent.h"
@@ -221,7 +218,7 @@ public:
 
         if (commandLine.contains ("--selftest"))
         {
-            setApplicationReturnValue (runSelfTest());
+            setApplicationReturnValue (selfTestMain());
             quit();
             return;
         }
@@ -229,14 +226,14 @@ public:
        #if JUCE_MODAL_LOOPS_PERMITTED
         if (commandLine.contains ("--paintbench"))
         {
-            setApplicationReturnValue (runPaintBench());
+            setApplicationReturnValue (benchMain (true));
             quit();
             return;
         }
 
         if (commandLine.contains ("--perfbench"))
         {
-            setApplicationReturnValue (runPerfBench());
+            setApplicationReturnValue (benchMain (false));
             quit();
             return;
         }
@@ -244,7 +241,7 @@ public:
         if (commandLine.contains ("--uitest"))
         {
             const auto outDir = juce::File::getCurrentWorkingDirectory().getChildFile ("uitest-output");
-            setApplicationReturnValue (runUiTest (outDir));
+            setApplicationReturnValue (uiTestMain (outDir));
             quit();
             return;
         }

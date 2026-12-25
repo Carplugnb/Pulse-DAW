@@ -186,7 +186,12 @@ public:
     }
     /** 한 번에 보이는 줄 수: 손가락이 들어갈 높이(28)를 지키고, 나머지 음은 왼쪽 위 -/+ 로 넘긴다. */
     int visibleRows() const { return juce::jlimit (4, rows, gridArea().getHeight() / 28); }
-    int stepsPerPage() const { return gridArea().getWidth() >= 32 * 26 ? 32 : 16; }
+    /** 한 쪽의 칸 수: 한 칸이 손가락으로 고르기 좋은 폭(26) 밑으로 내려가지 않게. 세워 든 휴대폰은 두 박씩 */
+    int stepsPerPage() const
+    {
+        const auto w = gridArea().getWidth();
+        return w >= 32 * 26 ? 32 : w >= 16 * 26 ? 16 : 8;
+    }
     int numPages() const { return juce::jmax (1, (totalSteps() + stepsPerPage() - 1) / stepsPerPage()); }
     void setPage (int p)
     {
@@ -395,8 +400,10 @@ public:
             if (step >= total)
                 break;
             const auto label = juce::String (step / perBar + 1) + "." + juce::String ((step % perBar) / 4 + 1);
-            g.drawText (label, juce::Rectangle<float> (grid.getX() + (float) local * grid.getWidth() / (float) per + 3.0f, (float) toolsH(), 60.0f, grid.getY() - (float) toolsH()),
-                        juce::Justification::centredLeft);
+            const auto x = grid.getX() + (float) local * grid.getWidth() / (float) per + 3.0f;
+            if (numPages() > 1 && x + 22.0f > (float) prev_.getX())
+                break; // 쪽 넘기기 단추 밑이다
+            g.drawText (label, juce::Rectangle<float> (x, (float) toolsH(), 60.0f, grid.getY() - (float) toolsH()), juce::Justification::centredLeft);
         }
         if (numPages() > 1)
             g.drawText (juce::String (page_ + 1) + " / " + juce::String (numPages()), pageLabel_, juce::Justification::centred);
@@ -419,7 +426,7 @@ public:
             tools.removeFromRight (6);
         }
         modes_.setBounds (tools.removeFromLeft (juce::jmin (tools.getWidth(), 420)));
-        auto corner = getLocalBounds().withTrimmedTop (toolsH()).removeFromTop (headerHeight).removeFromLeft (labelWidth());
+        auto corner = getLocalBounds().withTrimmedTop (toolsH()).removeFromTop (headerHeight()).removeFromLeft (labelWidth());
         // 왼쪽 위: 음역 올리고 내리기
         down_.setBounds (corner.removeFromLeft (corner.getWidth() / 2).reduced (2));
         up_.setBounds (corner.reduced (2));
@@ -428,9 +435,9 @@ public:
         const auto many = numPages() > 1;
         prev_.setVisible (many);
         next_.setVisible (many);
-        auto top = getLocalBounds().withTrimmedTop (toolsH()).removeFromTop (headerHeight);
+        auto top = getLocalBounds().withTrimmedTop (toolsH()).removeFromTop (headerHeight());
         next_.setBounds (top.removeFromRight (40).reduced (2));
-        pageLabel_ = top.removeFromRight (52);
+        pageLabel_ = top.removeFromRight (getWidth() < 420 ? 40 : 52);
         prev_.setBounds (top.removeFromRight (40).reduced (2));
         page_ = juce::jlimit (0, numPages() - 1, page_);
     }
@@ -522,11 +529,12 @@ public:
     void longPress (int row, int step) { cycleVelocity (row, step); }
 
 private:
-    static constexpr int headerHeight = 24;
+    /** 음역 · 쪽 단추가 있는 줄: 자리가 있으면 손가락 크기로, 낮은 화면에서는 칸에 양보한다 */
+    int headerHeight() const { return getHeight() >= 380 ? 40 : getHeight() >= 300 ? 32 : 28; }
     /** 모드 줄: 낮은 화면(폰 가로 · 커버 화면)에서는 칸 높이를 지키려고 접는다 (켜기 모드만) */
     int toolsH() const { return getHeight() < 300 ? 0 : 40; }
-    int labelWidth() const { return getWidth() < 700 ? 62 : 84; }
-    juce::Rectangle<int> gridArea() const { return getLocalBounds().withTrimmedTop (toolsH() + headerHeight).withTrimmedLeft (labelWidth()).reduced (2, 2); }
+    int labelWidth() const { return getWidth() < 700 ? 72 : 84; }
+    juce::Rectangle<int> gridArea() const { return getLocalBounds().withTrimmedTop (toolsH() + headerHeight()).withTrimmedLeft (labelWidth()).reduced (2, 2); }
 
     std::pair<int, int> cellAt (juce::Point<float> p) const
     {

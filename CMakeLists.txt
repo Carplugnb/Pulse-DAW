@@ -124,6 +124,9 @@ target_sources(PocketDAW PRIVATE
     src/engine/StallTrace.cpp
     src/engine/LinkSync.cpp
     src/tests/LinkPeer.cpp
+    src/tests/SelfTestMain.cpp
+    src/tests/UiTestMain.cpp
+    src/tests/BenchMain.cpp
     src/tests/StandInsTest.cpp
     src/tests/OrchestraTest.cpp
     src/tests/ExportTest.cpp

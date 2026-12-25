@@ -321,7 +321,7 @@ private:
             g.setFont (theme::font (11.0f, used));
             g.drawFittedText (getTitle(), r.toNearestInt(), juce::Justification::centred, 1, 0.5f);
         }
-        void mouseUp (const juce::MouseEvent& e) override { if (getLocalBounds().contains (e.getPosition()) && onPress) onPress(); }
+        void mouseUp (const juce::MouseEvent& e) override { if (getLocalBounds().contains (e.getPosition()) && ! ui::ScrollGuard::scrolling (e) && onPress) onPress(); }
         std::function<void()> onPress;
         const int note;
         bool used = false, sung = false;

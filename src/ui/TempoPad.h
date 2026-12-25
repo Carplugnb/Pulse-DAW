@@ -111,6 +111,7 @@ public:
 
     int preferredWidth() override { return 400; }
     int preferredHeight (int) override { return 64 + gap + 72 + gap + theme::size::control + theme::space::l + theme::space::s; }
+    int fixedHeight (int width) override { return preferredHeight (width); }
 
     void paint (juce::Graphics& g) override
     {

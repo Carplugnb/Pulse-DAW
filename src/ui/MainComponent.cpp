@@ -60,7 +60,7 @@ MainComponent::MainComponent (Session& s)
     addChildComponent (thumbBar_);
     addAndMakeVisible (tracks_);
     for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_,
-                                (juce::Component*) &keyboard_, (juce::Component*) &browser_, (juce::Component*) &inspector_ })
+                                (juce::Component*) &keyboard_, (juce::Component*) &browser_, (juce::Component*) &inspectorView_ })
         addChildComponent (c);
 
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
@@ -1682,7 +1682,7 @@ void MainComponent::applyShown()
     keyboard_.setVisible (panel == Panel::keyboard);
     const auto side = side_ != Side::none || sideOpen_.get() > 0.0f ? shownSide_ : Side::none;
     browser_.setVisible (side == Side::browser);
-    inspector_.setVisible (side == Side::inspector);
+    inspectorView_.setVisible (side == Side::inspector);
 
     const auto fade = panelFade_.get();
     for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_, (juce::Component*) &keyboard_ })
@@ -1839,7 +1839,7 @@ void MainComponent::resized()
         const auto full = fullSideWidth();
         const auto sideBounds = r.withWidth (full).translated (side - full, 0);
         browser_.setBounds (sideBounds);
-        inspector_.setBounds (sideBounds);
+        inspectorView_.setBounds (sideBounds);
         if (getWidth() >= 700)
             r.removeFromLeft (side);
     }
@@ -1859,7 +1859,7 @@ void MainComponent::resized()
         // 밀려 들어오는 칸이 가장자리 막대 위로 지나가지 않게 막대를 그 위에 둔다. 아래 것부터 위로:
         // 옆 칸 → 막대 → 뜬 창 → 첫 화면 → 시트 → 물결.
         // 앞으로 꺼낼 때마다 그 부품 전체를 다시 그리므로, 순서가 이미 맞으면 건드리지 않는다
-        std::vector<juce::Component*> order { &browser_, &inspector_, &thumbBar_, &thumbStrip_ };
+        std::vector<juce::Component*> order { &browser_, &inspectorView_, &thumbBar_, &thumbStrip_ };
         if (expressionStrip_.isVisible())
             order.push_back (&expressionStrip_);
         order.push_back (&controlBar_.bottomRow());

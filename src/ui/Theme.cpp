@@ -1,4 +1,5 @@
 #include "Theme.h"
+#include "Components.h"
 #include "Motion.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "BinaryData.h"
@@ -359,8 +360,9 @@ void LookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, 
     auto area = b.getLocalBounds();
 
     g.setFont (getTextButtonFont (b, b.getHeight()));
-    g.setColour (b.findColour (b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
-                     .withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.38f));
+    // M3: 꺼진 단추는 바탕도 글자도 회색 (채운 단추의 어두운 글자를 옅게만 하면 회색 바탕에서 안 보인다)
+    g.setColour (b.isEnabled() ? b.findColour (b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
+                               : text.withAlpha (0.38f));
     g.drawFittedText (b.getButtonText(), area.reduced (6, 1), juce::Justification::centred, 1, 0.7f);
 }
 
@@ -574,14 +576,18 @@ void LookAndFeel::drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int
     const auto thumb = vertical ? juce::Rectangle<int> (x, thumbStart, width, thumbSize)
                                 : juce::Rectangle<int> (thumbStart, y, thumbSize, height);
     g.setColour ((over || down ? outline : outlineVariant));
-    g.fillRoundedRectangle (thumb.toFloat().reduced (3.0f), 3.0f);
+    // 얇은 막대(6)도 보이게: 3 씩 들이면 남는 것이 없어서, 시트가 밀린다는 것을 알 수 없었다
+    const auto inset = juce::jmin (3.0f, (float) (vertical ? width : height) * 0.2f);
+    g.fillRoundedRectangle (thumb.toFloat().reduced (inset), 3.0f);
 }
 
-void LookAndFeel::fillTextEditorBackground (juce::Graphics& g, int width, int height, juce::TextEditor&)
+/** 한 줄은 구글 앱의 검색 막대처럼 알약, 여러 줄은 글자가 모서리에 걸리지 않게 조금만 둥글게 */
+static float editorCorner (const juce::TextEditor& e, int height) { return e.isMultiLine() ? juce::jmin (16.0f, (float) height * 0.5f) : (float) height * 0.5f; }
+
+void LookAndFeel::fillTextEditorBackground (juce::Graphics& g, int width, int height, juce::TextEditor& e)
 {
-    // 구글 앱의 검색 막대처럼 알약 모양 surface container high
-    g.setColour (surfaceHigh);
-    g.fillRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height), (float) height * 0.5f);
+    g.setColour (e.findParentComponentOfClass<ui::Sheet>() != nullptr ? surfaceHighest : surfaceHigh); // 대화상자는 바탕이 surfaceHigh 라 칸이 안 보였다
+    g.fillRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height), editorCorner (e, height));
 }
 
 void LookAndFeel::drawTextEditorOutline (juce::Graphics& g, int width, int height, juce::TextEditor& e)
@@ -589,8 +595,7 @@ void LookAndFeel::drawTextEditorOutline (juce::Graphics& g, int width, int heigh
     if (e.hasKeyboardFocus (true))
     {
         g.setColour (primary);
-        g.drawRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height).reduced (1.0f),
-                                (float) height * 0.5f - 1.0f, 2.0f);
+        g.drawRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height).reduced (1.0f), editorCorner (e, height) - 1.0f, 2.0f);
     }
 }
 

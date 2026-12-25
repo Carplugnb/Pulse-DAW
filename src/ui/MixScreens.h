@@ -684,7 +684,7 @@ private:
         }
         void mouseUp (const juce::MouseEvent& e) override
         {
-            if (! getLocalBounds().contains (e.getPosition()))
+            if (! getLocalBounds().contains (e.getPosition()) || ui::ScrollGuard::scrolling (e))
                 return;
             haptics::tick();
             // 고른 것을 다시 톡 하면 켜고 끈다
