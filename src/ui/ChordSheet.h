@@ -97,6 +97,7 @@ public:
         const auto l = layoutFor (width);
         return l.total;
     }
+    int fixedHeight (int width) override { return preferredHeight (width); }
 
     void resized() override
     {

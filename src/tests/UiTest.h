@@ -5,8 +5,12 @@
 #include "UiTestPluginZoom.h"
 #include "UiTestGuide.h"
 #include "UiTestSounds.h"
+#include "LayoutCheck.h"
 #include "UiTestMix.h"
 #include "UiTestMoving.h"
+#include "UiTestPhones.h"
+#include "UiTestTouch.h"
+#include "UiTestTyping.h"
 #include "UiTestOwn.h"
 #include "../Edition.h"
 #include "UiTestFlows.h"
@@ -118,7 +122,9 @@ inline int runUiTest (const juce::File& outDir)
     {
         pump (80);
         scanNumbers (name, *main);
-        const auto image = main->createComponentSnapshot (main->getLocalBounds(), true, 1.0f);
+        juce::Image image (juce::Image::RGB, juce::jmax (1, main->getWidth()), juce::jmax (1, main->getHeight()), true, juce::SoftwareImageType());
+        for (const auto& cut : test::drawAndFindCutText (*main, image))
+            check.note ("cut text in " + name + ": " + cut);
         const auto file = outDir.getChildFile (name + ".png");
         file.deleteFile();
         juce::FileOutputStream out (file);
@@ -164,6 +170,30 @@ inline int runUiTest (const juce::File& outDir)
         main.reset();
         folder.deleteRecursively();
         return check.finish ("UITEST(mix)");
+    }
+
+    if (const auto only = juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}); only == "upright" || only == "sideways")
+    {
+        uiTestPhones (session, *main, check, snapshot, pump, only == "sideways", true);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(phones)");
+    }
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "touch")
+    {
+        uiTestTouch (session, *main, check, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(touch)");
+    }
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "typing")
+    {
+        uiTestTyping (session, *main, check, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(typing)");
     }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "flows")
@@ -3116,38 +3146,8 @@ inline int runUiTest (const juce::File& outDir)
                                                 MainComponent::Panel::mixer, MainComponent::Panel::keyboard };
         const char* panelNames[] = { "editor", "plugins", "mixer", "keyboard" };
 
-        // 보이는 컴포넌트가 부모 밖으로 삐져나가는지 (스크롤 영역 안쪽과 자체 화면은 뺀다)
-        std::function<void (juce::Component&, juce::StringArray&)> outside = [&] (juce::Component& parent, juce::StringArray& bad)
-        {
-            if (dynamic_cast<juce::Viewport*> (&parent) != nullptr || dynamic_cast<EmbeddedEditorHolder*> (&parent) != nullptr
-                || dynamic_cast<ArrangeView*> (&parent) != nullptr) // 트랙 헤더는 스크롤로 위아래로 나간다
-                return;
-            for (auto* c : parent.getChildren())
-            {
-                if (! c->isVisible() || c->getWidth() <= 0 || dynamic_cast<ui::TouchMargin*> (c) != nullptr)
-                    continue;
-                if (! parent.getLocalBounds().expanded (1).contains (c->getBounds()))
-                    bad.add (juce::String (typeid (*c).name()).fromLastOccurrenceOf ("pd", false, false).substring (0, 24) + "/"
-                             + (c->getName().isNotEmpty() ? c->getName() : juce::String()) + " " + c->getBounds().toString());
-                outside (*c, bad);
-            }
-        };
-
-        // 자리가 모자라 몇 픽셀로 눌린 단추 (누를 수도 알아볼 수도 없다)
-        std::function<void (juce::Component&, juce::StringArray&)> squeezed = [&] (juce::Component& parent, juce::StringArray& bad)
-        {
-            if (dynamic_cast<EmbeddedEditorHolder*> (&parent) != nullptr || parent.getLocalBounds().isEmpty()) // 다 덮인 영역 (피아노 롤이 화면을 다 쓸 때의 트랙)
-                return;
-            for (auto* c : parent.getChildren())
-            {
-                if (! c->isVisible())
-                    continue;
-                if (auto* b = dynamic_cast<juce::Button*> (c); b != nullptr && (b->getWidth() < 28 || b->getHeight() < 24))
-                    bad.add ("squeezed " + (b->getName().isNotEmpty() ? b->getName() : b->getButtonText()) + " " + juce::String (b->getWidth()) + "x" + juce::String (b->getHeight()));
-                squeezed (*c, bad);
-            }
-        };
-
+        const auto outside = [] (juce::Component& c, juce::StringArray& bad) { test::outside (c, bad); };
+        const auto squeezed = [] (juce::Component& c, juce::StringArray& bad) { test::squeezed (c, bad); };
         const auto tablet = [] (const Ratio& r) { return juce::jmin (r.w, r.h) >= 740; };
         for (const auto& r : ratios)
         {
@@ -5469,6 +5469,10 @@ inline int runUiTest (const juce::File& outDir)
     uiTestMixScreens (session, *main, check, snapshot, pump);
     uiTestMoving (session, *main, check, snapshot, pump);
     uiTestFlows (session, *main, check, snapshot, pump);
+    for (const auto sideways : { true, false })
+        uiTestPhones (session, *main, check, snapshot, pump, sideways, true);
+    uiTestTouch (session, *main, check, pump);
+    uiTestTyping (session, *main, check, pump);
 
     // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)
     {

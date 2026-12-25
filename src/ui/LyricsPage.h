@@ -18,6 +18,7 @@ public:
         text_.setMultiLine (true);
         text_.setReturnKeyStartsNewLine (true);
         text_.setFont (theme::font (theme::type::title));
+        text_.setIndents (theme::space::m, theme::space::s);
         text_.setTextToShowWhenEmpty (ui::u8 ("さくら さくら · 사랑해 · sakura"), theme::textDim);
         text_.setText (voicescore::join (targets()), false);
         text_.onTextChange = [this] { startTimer (250); };
@@ -40,6 +41,7 @@ public:
     }
 
     int preferredHeight (int) override { return 280; }
+    int fixedHeight (int) override { return 200; }
     void resized() override
     {
         auto r = getLocalBounds().reduced (theme::space::l, theme::space::m);

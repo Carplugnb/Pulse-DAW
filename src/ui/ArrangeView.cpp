@@ -247,17 +247,40 @@ void ArrangeView::setHeadersFolded (bool f)
 
 void ArrangeView::resized()
 {
+    // 고른 트랙이 보이고 있었으면, 아래 칸이 올라오거나 기기를 돌려 좁아져도 보이게 밀어 둔다. 다시 넓어지면 밀기 전 자리로
+    const auto chosen = rows().indexOf (session_.selectedTrack());
+    const auto pushed = pushedFrom_ >= 0.0 && juce::approximatelyEqual (scrollY_, pushedTo_); // 그 뒤로 사람이 밀지 않았다
+    const auto middle = (chosen + 0.5) * trackHeight_;
+    const auto keep = chosen >= 0 && (pushed || (middle > scrollY_ && middle < scrollY_ + lastViewHeight_));
+    if (pushed)
+        scrollY_ = pushedFrom_;
+    pushedFrom_ = -1.0;
+
     // 사용자가 핀치로 바꾸기 전에는 화면 밀도에 맞춘 기본 높이 (큰 화면은 트랙이 더 많이 보이게)
     if (! trackHeightChosen_)
-        {
+    {
         // 8인치 태블릿 가로처럼 낮은 화면은 트랙이 한 줄이라도 더 보이게 (M·S 단추는 그대로 손가락 크기)
         auto* top = getTopLevelComponent();
         const auto screenH = top != nullptr && top != this ? top->getHeight() : 800;
-        trackHeight_ = screenH < 700 ? 60.0 : theme::density::pick (76.0, 64.0);
+        const auto wanted = screenH < 700 ? 60.0 : theme::density::pick (76.0, 64.0);
+        scrollY_ *= wanted / trackHeight_; // 기기를 돌려 줄 높이가 바뀌어도 맨 위에 보던 트랙은 그대로
+        trackHeight_ = wanted;
     }
     rulerBand_ = theme::density::pick (44.0f, 36.0f);
     rulerHeight = rulerBand_ + chordLaneHeightNow();
+    // 트랙이 다 들어갈 만큼 커지면 맨 위부터 (첫 트랙이 반쯤 가려진 채로 남지 않게)
+    if (headers_.size() * trackHeight_ <= getHeight() - rulerHeight)
+        scrollY_ = 0.0;
     clampView();
+    lastViewHeight_ = getHeight() - (double) rulerHeight;
+    if (keep && lastViewHeight_ >= trackHeight_)
+        if (const auto to = juce::jlimit (juce::jmax (0.0, (chosen + 1) * trackHeight_ - lastViewHeight_), chosen * trackHeight_, scrollY_); std::abs (to - scrollY_) > 0.5)
+        {
+            pushedFrom_ = scrollY_;
+            scrollY_ = to;
+            clampView();
+            pushedTo_ = scrollY_;
+        }
     layoutHeaders();
     updateAutoTools();
 }

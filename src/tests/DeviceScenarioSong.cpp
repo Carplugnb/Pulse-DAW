@@ -387,7 +387,9 @@ void DeviceScenario::buildSong()
         snap ("s5-played");
     });
 
-    // 7. 오디오로 굳히기 (바운스): 리드 첫 리전 → 오디오 리전
+    turnSteps();
+
+    // 9. 오디오로 굳히기 (바운스): 리드 첫 리전 → 오디오 리전
     then (300, [this]
     {
         auto* lead = session_.tracks().getFirst();
@@ -399,7 +401,7 @@ void DeviceScenario::buildSong()
             session_.undo();
     });
 
-    // 8. 저장 · 다시 열기: 트랙 · 노트가 그대로
+    // 10. 저장 · 다시 열기: 트랙 · 노트가 그대로
     then (300, [this]
     {
         juce::StringArray before;
@@ -424,7 +426,7 @@ void DeviceScenario::buildSong()
             log ("before " + menuText_ + "\nafter  " + after.joinIntoString ("|"));
     });
 
-    // 9. 내보내기 (WAV): 파일 길이 · 소리
+    // 11. 내보내기 (WAV): 파일 길이 · 소리
     then (300, [this]
     {
         const auto wav = out_.getChildFile ("scenario-export.wav");
@@ -449,7 +451,7 @@ void DeviceScenario::buildSong()
                                                                   + juce::String (expected, 1) + ", peak " + juce::String (peak, 2) + ", took " + juce::String (took, 1) + " s)");
     });
 
-    // 10. 되돌리기 · 다시 하기
+    // 12. 되돌리기 · 다시 하기
     then (300, [this]
     {
         const auto before = session_.tracks().size();

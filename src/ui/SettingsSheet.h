@@ -138,6 +138,13 @@ public:
         preview_.setToggleState (settings::browserPreview(), juce::dontSendNotification);
         preview_.onClick = [this] { settings::setBrowserPreview (preview_.getToggleState()); };
         addRow (ui::u8 ("브라우저 미리듣기"), preview_, 60, ui::u8 ("악기 · 프리셋을 고르면 도-미-솔-도로 짧게 들려줘요 (재생 중에는 조용히)"));
+        turn_.setSelected (settings::turn() == "wide" ? 1 : settings::turn() == "tall" ? 2 : 0);
+        turn_.onChange = [] (int i)
+        {
+            settings::setTurn (i == 1 ? "wide" : i == 2 ? "tall" : "auto");
+            settings::applyTurn();
+        };
+        addRow (ui::u8 ("화면 방향"), turn_, 260, ui::u8 ("자동: 기기를 돌리는 대로. 기기의 자동 회전이 꺼져 있으면 기기가 정한 방향으로 떠요"));
         immersive_.setToggleState (settings::immersive(), juce::dontSendNotification);
         immersive_.onClick = [this]
         {
@@ -302,6 +309,7 @@ private:
     ui::Segmented countIn_ { juce::StringArray { juce::String::fromUTF8 ("없음"), juce::String::fromUTF8 ("1마디"), juce::String::fromUTF8 ("2마디") } };
     ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
     juce::TextButton signature_;
+    ui::Segmented turn_ { juce::StringArray { juce::String::fromUTF8 ("자동"), juce::String::fromUTF8 ("가로"), juce::String::fromUTF8 ("세로") } };
     ui::Segmented density_ { juce::StringArray { juce::String::fromUTF8 ("자동"), juce::String::fromUTF8 ("촘촘"), juce::String::fromUTF8 ("넉넉") } };
     ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
     juce::TextButton battery_, appInfo_ { juce::String::fromUTF8 ("열기") };

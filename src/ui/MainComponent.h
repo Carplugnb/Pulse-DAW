@@ -329,7 +329,9 @@ private:
     void timerCallback() override;
     /** 시스템이 메모리를 줄여 달라고 할 때 (onTrimMemory). level: 안드로이드 TRIM_MEMORY_* 값. */
     void releaseMemory (int level);
+    ui::ScrollGuard scrollGuard_;
     InspectorPanel inspector_;
+    InspectorView inspectorView_ { inspector_ };
     std::unique_ptr<juce::Component> overlay_;
     std::unique_ptr<GuideOverlay> guide_;
     std::unique_ptr<HomeScreen> home_;
@@ -372,6 +374,8 @@ private:
         플러그인 목록은 나눈 채로 둔다: 트랙을 골라 가며 보는 화면이다 */
     bool phoneSideways() const { return getHeight() < 420 && getWidth() > getHeight(); }
     static bool wantsWholePhone (Panel p) { return p == Panel::editor || p == Panel::mixer; }
+    bool wasWide_ = true;
+    bool splitSideways_ = false; // 눕힌 휴대폰에서 사람이 트랙과 나눠 놓았다 (돌렸다 와도 그대로)
     bool wasSideways_ = false, fillsPhone_ = false; // fillsPhone_: 눕혀서 저절로 커졌다 (사람이 손잡이로 키운 것과 다르다)
     void fitPanelToPhone();
     float dragStartFraction_ = 0.0f;

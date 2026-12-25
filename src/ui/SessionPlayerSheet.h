@@ -86,6 +86,7 @@ public:
     }
 
     int preferredHeight (int) override { return kind_ == Session::PlayerKind::drums ? 570 : 480; }
+    int fixedHeight (int width) override { return preferredHeight (width); }
 
     void resized() override
     {

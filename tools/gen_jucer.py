@@ -242,7 +242,7 @@ target_sdk = 36 if store else 28
 x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPORTFORMATS>\n'
       '    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="' + str(target_sdk) + '"\n'
       '                   extraCompilerFlags="-fno-char8_t -include AppConfig.h -fno-math-errno -ffp-contract=fast-honor-pragmas"\n'
-      '                   androidScreenOrientation="landscape" androidInternetNeeded="1"\n'
+      '                   androidScreenOrientation="unspecified" androidInternetNeeded="1"\n'
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="1"\n'
       '                   androidVibratePermissionNeeded="1" androidExternalReadNeeded="' + ("0" if store else "1") + '"\n'
       f'                   androidOtherPermissions="{" ".join(permissions)}"\n'

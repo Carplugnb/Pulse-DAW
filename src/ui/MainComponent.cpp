@@ -60,7 +60,7 @@ MainComponent::MainComponent (Session& s)
     addChildComponent (thumbBar_);
     addAndMakeVisible (tracks_);
     for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_,
-                                (juce::Component*) &keyboard_, (juce::Component*) &browser_, (juce::Component*) &inspector_ })
+                                (juce::Component*) &keyboard_, (juce::Component*) &browser_, (juce::Component*) &inspectorView_ })
         addChildComponent (c);
 
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
@@ -1601,7 +1601,7 @@ void MainComponent::fitPanelToPhone()
     const auto sideways = phoneSideways();
     if (std::exchange (wasSideways_, sideways) == sideways || ! wantsWholePhone (panel_))
         return;
-    if (sideways && ! maximized_)
+    if (sideways && ! maximized_ && ! splitSideways_)
         maximized_ = fillsPhone_ = true;
     else if (! sideways && std::exchange (fillsPhone_, false))
         maximized_ = false;
@@ -1611,6 +1611,7 @@ void MainComponent::setMaximized (bool m)
 {
     maximized_ = m;
     fillsPhone_ = false;
+    splitSideways_ = ! m && phoneSideways() && wantsWholePhone (panel_);
     plugins_.setMaximized (m);
     resized();
     repaint();
@@ -1626,7 +1627,10 @@ void MainComponent::showPanel (Panel p)
 {
     PD_PERF ("main.showPanel");
     if (p != panel_)
+    {
         maximized_ = fillsPhone_ = wantsWholePhone (p) && phoneSideways();
+        splitSideways_ = false;
+    }
 
     panel_ = p;
     updateVisibility();
@@ -1682,7 +1686,7 @@ void MainComponent::applyShown()
     keyboard_.setVisible (panel == Panel::keyboard);
     const auto side = side_ != Side::none || sideOpen_.get() > 0.0f ? shownSide_ : Side::none;
     browser_.setVisible (side == Side::browser);
-    inspector_.setVisible (side == Side::inspector);
+    inspectorView_.setVisible (side == Side::inspector);
 
     const auto fade = panelFade_.get();
     for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_, (juce::Component*) &keyboard_ })
@@ -1787,6 +1791,9 @@ void MainComponent::resized()
 {
     PD_PERF ("main.resized");
     theme::density::update (getWidth(), getHeight()); // 큰 화면이면 촘촘하게 (아래 크기 계산이 모두 이것을 본다)
+    // 기기를 돌리면 열려 있던 메뉴는 엉뚱한 자리(화면 밖)에 남으므로 닫는다
+    if (const auto wide = getWidth() > getHeight(); std::exchange (wasWide_, wide) != wide && isShowing())
+        juce::PopupMenu::dismissAllActiveMenus();
     fitPanelToPhone();
     const auto solo = soloPlugin();
     for (juce::Component* c : { (juce::Component*) &controlBar_, (juce::Component*) &viewBar_, (juce::Component*) &tracks_ })
@@ -1839,7 +1846,7 @@ void MainComponent::resized()
         const auto full = fullSideWidth();
         const auto sideBounds = r.withWidth (full).translated (side - full, 0);
         browser_.setBounds (sideBounds);
-        inspector_.setBounds (sideBounds);
+        inspectorView_.setBounds (sideBounds);
         if (getWidth() >= 700)
             r.removeFromLeft (side);
     }
@@ -1859,7 +1866,7 @@ void MainComponent::resized()
         // 밀려 들어오는 칸이 가장자리 막대 위로 지나가지 않게 막대를 그 위에 둔다. 아래 것부터 위로:
         // 옆 칸 → 막대 → 뜬 창 → 첫 화면 → 시트 → 물결.
         // 앞으로 꺼낼 때마다 그 부품 전체를 다시 그리므로, 순서가 이미 맞으면 건드리지 않는다
-        std::vector<juce::Component*> order { &browser_, &inspector_, &thumbBar_, &thumbStrip_ };
+        std::vector<juce::Component*> order { &browser_, &inspectorView_, &thumbBar_, &thumbStrip_ };
         if (expressionStrip_.isVisible())
             order.push_back (&expressionStrip_);
         order.push_back (&controlBar_.bottomRow());

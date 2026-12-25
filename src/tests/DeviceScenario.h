@@ -66,6 +66,11 @@ private:
     std::map<std::string, double> benchThreads0_;
     juce::Array<int> benchBuffers_;
     void handleSteps(); // 1 가운데 길이 손잡이 부분 (DeviceScenarioMore.cpp)
+    void turnSteps();   // 3 가운데: 곡을 트는 채로 기기를 돌린다 · 화면 자판 (DeviceScenarioTurn.cpp)
+    void turnDevice (bool upright);
+    bool tall() const;
+    bool wasTall_ = false;
+    juce::Component::SafePointer<juce::TextEditor> typing_;
     void buildTempo();  // 1 의 끝: 빠르기 창 · Link (DeviceScenarioTempo.cpp)
     std::vector<double> tapTimes_;
     std::unique_ptr<test::LinkPeer> linkPeer_;

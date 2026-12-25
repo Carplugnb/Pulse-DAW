@@ -32,6 +32,7 @@ public:
     std::function<void (Session::Bus)> onOpenBus;
 
     int preferredHeight (int) override { return 90 + (int) rows_.size() * rowHeight; }
+    int fixedHeight (int width) override { return preferredHeight (width); }
 
     void resized() override
     {
@@ -140,8 +141,7 @@ private:
         add_.setEnabled ((int) session_.buses().size() < Session::maxBuses);
         resized();
         repaint();
-        if (auto* parent = getParentComponent())
-            parent->resized();
+        ui::sheetContentChanged (*this);
     }
 
     void timerCallback() override

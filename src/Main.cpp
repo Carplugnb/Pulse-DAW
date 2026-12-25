@@ -6,13 +6,11 @@
 #include "engine/LinkSync.h"
 #include "engine/StallTrace.h"
 #include "engine/Session.h"
-#include "tests/PaintBench.h"
 #include "tests/ClockedAudioDevice.h"
-#include "tests/PerfBench.h"
-#include "tests/SelfTest.h"
-#include "tests/UiTest.h"
+#include "tests/TestRuns.h"
 #include "tests/DeviceScenario.h"
 #include "ui/AppSettings.h"
+#include "ui/KeyboardRoom.h"
 #include "ui/MainComponent.h"
 #include "ui/SystemInfo.h"
 #include "bridge/RuntimeSetup.h"
@@ -22,7 +20,7 @@
 namespace pd
 {
 
-class MainWindow : public juce::DocumentWindow, private juce::Timer
+class MainWindow : public juce::DocumentWindow, private juce::Timer, private juce::FocusChangeListener
 {
 public:
     MainWindow (const juce::String& name, Session& session)
@@ -39,6 +37,7 @@ public:
         settings::onImmersiveChanged() = [this] { applyImmersive(); };
         // 상태 막대·내비게이션 막대·카메라 구멍 밑으로 화면이 들어가지 않게 (회전·막대 숨김 때 다시 잰다)
         startTimer (400);
+        juce::Desktop::getInstance().addFocusChangeListener (this);
        #else
         setResizable (true, true);
         setResizeLimits (360, 480, 10000, 10000);
@@ -51,6 +50,7 @@ public:
 
     ~MainWindow() override
     {
+        juce::Desktop::getInstance().removeFocusChangeListener (this);
         settings::onImmersiveChanged() = nullptr;
         if (juce::Desktop::getInstance().getKioskModeComponent() == this)
             juce::Desktop::getInstance().setKioskModeComponent (nullptr);
@@ -97,8 +97,8 @@ public:
         // 가로 화면의 노치·펀치홀은 왼쪽·오른쪽 띠로 오므로 그것은 그대로 지킨다.
         if (settings::immersive() && getWidth() > getHeight() && ins.getTop() <= 48)
             ins.setTop (0);
-        border = { border.getTop() + ins.getTop(), border.getLeft() + ins.getLeft(),
-                   border.getBottom() + ins.getBottom(), border.getRight() + ins.getRight() };
+        border = { border.getTop() + ins.getTop() - lift_, border.getLeft() + ins.getLeft(),
+                   border.getBottom() + ins.getBottom() + lift_, border.getRight() + ins.getRight() };
        #endif
         return border;
     }
@@ -123,6 +123,40 @@ public:
             lastInsets_ = now;
             resized();
         }
+        makeRoomForKeyboard();
+    }
+
+    /** 기기를 돌렸거나 자판 · 시스템 막대가 드나들었다: 다음 타이머를 기다리지 않고 바로 맞춘다 */
+    void parentSizeChanged() override
+    {
+        DocumentWindow::parentSizeChanged();
+       #if JUCE_ANDROID || JUCE_IOS
+        if (getContentComponent() != nullptr)
+            timerCallback();
+       #endif
+    }
+
+    void globalFocusChanged (juce::Component*) override { makeRoomForKeyboard(); }
+
+    /** 화면 자판이 올라와 있으면 글자를 적는 칸이 그 위에 보이게 화면을 밀어 올린다. 따로 뜬 알림창에서 적는 중이면 그 창을 올린다. */
+    void makeRoomForKeyboard()
+    {
+        auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
+        auto* content = getContentComponent();
+        if (display == nullptr || content == nullptr)
+            return;
+        const auto cover = display->keyboardInsets.getBottom();
+        auto* field = juce::Component::getCurrentlyFocusedComponent();
+        if (auto* top = field != nullptr ? field->getTopLevelComponent() : nullptr; cover > 0 && top != nullptr && top != this)
+        {
+            const auto edge = getScreenBounds().getBottom() - safeInsets().getBottom() - cover - 8;
+            if (top->getBottom() > edge)
+                top->setTopLeftPosition (top->getX(), juce::jmax (safeInsets().getTop() + 8, edge - top->getHeight()));
+            return;
+        }
+        const auto lift = cover > 0 ? ui::liftForKeyboard (*content, field, content->getHeight() - cover) : 0;
+        if (std::exchange (lift_, lift) != lift)
+            resized();
     }
 
     MainComponent* makeContent()
@@ -137,6 +171,7 @@ public:
 private:
     Session& session_;
     juce::BorderSize<int> lastInsets_;
+    int lift_ = 0; // 화면 자판 때문에 밀어 올린 만큼
 };
 
 /** --runtime-setup: Windows 플러그인 런타임을 받아 깔고 준비하는 것만 (UI 없이). 단계가 바뀔 때마다 한 줄씩 찍는다.
@@ -221,7 +256,7 @@ public:
 
         if (commandLine.contains ("--selftest"))
         {
-            setApplicationReturnValue (runSelfTest());
+            setApplicationReturnValue (selfTestMain());
             quit();
             return;
         }
@@ -229,14 +264,14 @@ public:
        #if JUCE_MODAL_LOOPS_PERMITTED
         if (commandLine.contains ("--paintbench"))
         {
-            setApplicationReturnValue (runPaintBench());
+            setApplicationReturnValue (benchMain (true));
             quit();
             return;
         }
 
         if (commandLine.contains ("--perfbench"))
         {
-            setApplicationReturnValue (runPerfBench());
+            setApplicationReturnValue (benchMain (false));
             quit();
             return;
         }
@@ -244,7 +279,7 @@ public:
         if (commandLine.contains ("--uitest"))
         {
             const auto outDir = juce::File::getCurrentWorkingDirectory().getChildFile ("uitest-output");
-            setApplicationReturnValue (runUiTest (outDir));
+            setApplicationReturnValue (uiTestMain (outDir));
             quit();
             return;
         }
@@ -261,6 +296,7 @@ public:
         settings::usedBefore(); // 설정을 적기 전에 봐 둔다
         theme::setUseDynamicColour (settings::dynamicColour());
         settings::applyDensity();
+        settings::applyTurn(); // 창을 만들기 전에
         theme::apply();
         lookAndFeel_.refresh();
 
