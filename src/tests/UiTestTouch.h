@@ -182,6 +182,28 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
     }
     main.showOverlay (nullptr);
 
+    // 막 뜬 알림: 그 밑을 누르려던 손가락과 길게 누른 손가락은 알림의 동작을 일으키지 않는다. 보고 나서 톡 하면 된다
+    {
+        int done = 0;
+        auto& notice = main.snackbar();
+        notice.show (ui::u8 ("이 소리는 약 120 BPM 이에요"), ui::u8 ("프로젝트를 맞추기"), [&done] { ++done; });
+        const auto action = [&] { return main.getLocalArea (&notice, notice.getLocalBounds()).toFloat().removeFromRight (90.0f).getCentre(); };
+        pump (30);
+        send (action(), true);
+        pump (60);
+        send (action(), false);
+        const auto early = done;
+        pump (400);
+        send (action(), true);
+        pump (650);
+        send (action(), false);
+        const auto longPress = done;
+        const auto stays = notice.isVisible();
+        tap (action());
+        check (early == 0 && longPress == 0 && stays && done == 1 && ! notice.isVisible(),
+               "a finger already on its way to something underneath does not press a notice's button; a tap a moment later does (" + String (early) + " " + String (longPress) + " " + String (done) + ")");
+    }
+
     // 슬라이더를 끄는 동안에는 밀리지 않는다
     if (auto* track = session.addBuiltInTrack ("pulse-wave", "Touch"))
     {

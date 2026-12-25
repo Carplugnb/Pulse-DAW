@@ -573,7 +573,7 @@ public:
 
     int numTiles() const { return tiles_.size(); }
     PluginTile* tile (int i) { return tiles_[i]; }
-    PluginDetailView* detail() { return detail_.get(); }
+    PluginDetailView* detail() const { return detail_.get(); }
 
     /** 붙여 띄운 플러그인 자체 화면이 OpenGL로 그리는지 (보이든 안 보이든). */
     bool hasOpenGLEditor() { return detail_ != nullptr && detail_->editorUsesOpenGL(); }

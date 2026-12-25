@@ -9,6 +9,7 @@
 #include "UiTestMix.h"
 #include "UiTestMoving.h"
 #include "UiTestPhones.h"
+#include "UiTestScreens.h"
 #include "UiTestTouch.h"
 #include "UiTestOwn.h"
 #include "../Edition.h"
@@ -177,6 +178,14 @@ inline int runUiTest (const juce::File& outDir)
         main.reset();
         folder.deleteRecursively();
         return check.finish ("UITEST(phones)");
+    }
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "screens")
+    {
+        uiTestScreens (session, *main, check, snapshot, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(screens)");
     }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "touch")
@@ -5462,6 +5471,7 @@ inline int runUiTest (const juce::File& outDir)
     uiTestFlows (session, *main, check, snapshot, pump);
     for (const auto sideways : { true, false })
         uiTestPhones (session, *main, check, snapshot, pump, sideways, false); // 앱은 아직 가로로만 뜬다
+    uiTestScreens (session, *main, check, snapshot, pump);
     uiTestTouch (session, *main, check, pump);
 
     // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)

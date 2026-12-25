@@ -569,7 +569,6 @@ public:
         setOpaque (true);
         addAndMakeVisible (viewport_);
         viewport_.setViewedComponent (&content_, false);
-        viewport_.setScrollBarsShown (true, true);
         viewport_.setScrollBarThickness (8);
         viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
         pages_ = std::make_unique<ui::Segmented> (pageNames);
@@ -798,6 +797,9 @@ protected:
         const auto upright = area.getWidth() < 540 && area.getHeight() > area.getWidth() * 3 / 4;
         for (auto* s : all)
             s->setAcross (upright);
+        // 한쪽으로만 밀린다: 세우면 위아래, 눕히면 옆
+        viewport_.setScrollBarsShown (upright, ! upright);
+        const auto barSize = viewport_.getScrollBarThickness();
         if (upright)
         {
             // 칸이 몇 없으면 쪽을 나누지 않고 한 줄로 잇는다
@@ -829,7 +831,9 @@ protected:
                 y += h + gap;
                 ++rows_;
             }
-            content_.setSize (area.getWidth(), juce::jmax (area.getHeight(), y - gap + margin));
+            // 막대는 칸 오른쪽의 빈 자리(margin)에 선다
+            const auto tall = juce::jmax (area.getHeight(), y - gap + margin);
+            content_.setSize (area.getWidth() - (tall > area.getHeight() ? barSize : 0), tall);
             return;
         }
 
@@ -846,6 +850,8 @@ protected:
                 if (pageOf_[i] == pages_->selected())
                     shown.push_back (sections_[i].get());
             chosen = plan (shown, area.getWidth(), area.getHeight(), true);
+            if (! chosen.fits) // 옆으로 밀어야 하면 막대가 설 자리를 뺀 높이로
+                chosen = plan (shown, area.getWidth(), area.getHeight() - barSize, true);
         }
         else
             pages_->setVisible (false);
@@ -865,7 +871,7 @@ protected:
         // 줄마다 남는 폭은 칸에 나눠 준다 (너무 늘이지는 않고 가운데로)
         const auto vw = area.getWidth();
         const auto contentW = juce::jmax (vw, chosen.width);
-        const auto scroll = chosen.width > vw ? viewport_.getScrollBarThickness() : 0;
+        const auto scroll = chosen.width > vw ? barSize : 0;
         content_.setSize (contentW, juce::jmax (area.getHeight() - scroll, chosen.rows * chosen.rowH + (chosen.rows - 1) * gap + 2 * margin));
         for (int r = 0; r < chosen.rows; ++r)
         {

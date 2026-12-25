@@ -370,10 +370,11 @@ private:
     float panelFraction_ = 0.46f;
     float fractionBeforeDetail_ = 0.0f;
     bool maximized_ = false, autoMaximized_ = false;
-    /** 휴대폰을 눕혔다: 높이가 모자라서 음을 다듬는 화면과 믹서는 처음부터 화면을 다 쓴다 (손잡이를 톡 하면 트랙과 나눠 본다).
+    /** 휴대폰을 눕혔다: 높이가 모자라서 음을 다듬는 화면, 믹서, 열어 둔 악기 · 이펙트 하나는 처음부터 화면을 다 쓴다 (손잡이를 톡 하면 트랙과 나눠 본다).
         플러그인 목록은 나눈 채로 둔다: 트랙을 골라 가며 보는 화면이다 */
     bool phoneSideways() const { return getHeight() < 420 && getWidth() > getHeight(); }
-    static bool wantsWholePhone (Panel p) { return p == Panel::editor || p == Panel::mixer; }
+    bool wantsWholePhone (Panel p) const { return p == Panel::editor || p == Panel::mixer || (p == Panel::plugins && plugins_.detail() != nullptr); }
+    bool splitSideways_ = false; // 눕힌 휴대폰에서 사람이 트랙과 나눠 놓았다 (돌렸다 와도 그대로)
     bool wasSideways_ = false, fillsPhone_ = false; // fillsPhone_: 눕혀서 저절로 커졌다 (사람이 손잡이로 키운 것과 다르다)
     void fitPanelToPhone();
     float dragStartFraction_ = 0.0f;

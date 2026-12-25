@@ -34,6 +34,7 @@ void uiTestPhones (Session& session, MainComponent& main, test::Checker& check, 
         juce::StringArray bad;
         test::outside (main, bad);
         test::squeezed (main, bad);
+        test::barelyScrolls (main, bad);
         return bad.joinIntoString ("; ").substring (0, 400);
     };
     /** 보이는 부품마다 어디에 있는지 */

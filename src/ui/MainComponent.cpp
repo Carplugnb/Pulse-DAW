@@ -184,6 +184,14 @@ MainComponent::MainComponent (Session& s)
             if (maximized_)
                 setMaximized (false);
         }
+        // 눕힌 휴대폰: 트랙과 나누면 손잡이 한 줄도 안 들어간다. 다 쓰고, 닫으면 다시 나눠서 목록으로
+        if (const auto fills = opened && phoneSideways() && ! splitSideways_; panel_ == Panel::plugins && (fills ? ! maximized_ : ! opened && fillsPhone_))
+        {
+            maximized_ = fillsPhone_ = fills;
+            plugins_.setMaximized (fills);
+            resized();
+            repaint();
+        }
         // 플러그인 화면을 열면 아래 영역을 넉넉하게
         if (opened && ! maximized_ && panelFraction_ < 0.56f)
         {
@@ -607,10 +615,10 @@ MainComponent::MainComponent (Session& s)
     {
         if (homeShown())
             return 0;
-        // 플러그인 화면 아래의 소리 잡기 건반도 비워 둔다
+        // 플러그인 화면 아래의 건반도 비워 둔다
         if (auto* detail = panel_ == Panel::plugins ? plugins_.detail() : nullptr)
-            if (auto* bar = detail->auditionBar(); bar != nullptr && bar->isVisible() && bar->getHeight() > ui::FoldStrip::thickness)
-                return getLocalArea (bar, bar->getLocalBounds()).getY();
+            if (auto* keys = detail->keysShown())
+                return getLocalArea (keys, keys->getLocalBounds()).getY();
         const auto h = handleArea();
         // 휴대폰 가로처럼 트랙이 한두 줄만 보일 때 그 위에 뜨면 방금 넣은 리전을 가린다: 그때는 화면 맨 아래에.
         // 건반과 패드는 언제나 비워 둔다 (치려던 음이 안 눌린다)
@@ -1601,16 +1609,22 @@ void MainComponent::fitPanelToPhone()
     const auto sideways = phoneSideways();
     if (std::exchange (wasSideways_, sideways) == sideways || ! wantsWholePhone (panel_))
         return;
-    if (sideways && ! maximized_)
+    if (sideways && ! maximized_ && ! splitSideways_)
         maximized_ = fillsPhone_ = true;
     else if (! sideways && std::exchange (fillsPhone_, false))
-        maximized_ = false;
+    {
+        // 악기 자체 화면은 세워도 크게 (세운 채로 열 때와 같다)
+        maximized_ = panel_ == Panel::plugins && plugins_.detail()->isOwnScreen();
+        autoMaximized_ = autoMaximized_ || maximized_;
+    }
+    plugins_.setMaximized (maximized_);
 }
 
 void MainComponent::setMaximized (bool m)
 {
     maximized_ = m;
     fillsPhone_ = false;
+    splitSideways_ = ! m && phoneSideways() && wantsWholePhone (panel_);
     plugins_.setMaximized (m);
     resized();
     repaint();
@@ -1626,7 +1640,10 @@ void MainComponent::showPanel (Panel p)
 {
     PD_PERF ("main.showPanel");
     if (p != panel_)
+    {
         maximized_ = fillsPhone_ = wantsWholePhone (p) && phoneSideways();
+        splitSideways_ = false;
+    }
 
     panel_ = p;
     updateVisibility();
@@ -1750,7 +1767,7 @@ juce::Rectangle<int> MainComponent::middleArea() const
 
 bool MainComponent::soloPlugin() const
 {
-    auto* detail = const_cast<PluginsArea&> (plugins_).detail();
+    auto* detail = plugins_.detail();
     return maximized_ && panel_ == Panel::plugins && side_ == Side::none && getHeight() < 520 && getWidth() > getHeight()
            && detail != nullptr && detail->isOwnScreen();
 }
@@ -1771,7 +1788,7 @@ juce::Rectangle<int> MainComponent::handleArea() const
     const auto minPanel = getHeight() < 520 ? 140 : 180;
     // 플러그인 하나를 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다).
     // 화면 · 간단히 · 파라미터를 오가도 높이는 그대로다. 눕힌 휴대폰의 피아노 롤과 믹서도 그렇게 한다: 나눠 보면 음은 네 줄, 페이더는 손톱만큼만 보인다
-    const auto full = maximized_ && ((panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr) || (wantsWholePhone (panel_) && phoneSideways()));
+    const auto full = maximized_ && ((panel_ == Panel::plugins && plugins_.detail() != nullptr) || (wantsWholePhone (panel_) && phoneSideways()));
     auto panelHeight = full ? juce::jmax (minPanel, available - handleHeight())
                             : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
                                             (int) (available * fraction));
@@ -1786,6 +1803,7 @@ juce::Rectangle<int> MainComponent::handleArea() const
 void MainComponent::resized()
 {
     PD_PERF ("main.resized");
+    const juce::ScopeGuard placeNotice { [this] { snackbar_.place(); } }; // 아래 영역이 열리고 닫히거나 기기를 돌리면 알림 자리도 따라간다
     theme::density::update (getWidth(), getHeight()); // 큰 화면이면 촘촘하게 (아래 크기 계산이 모두 이것을 본다)
     fitPanelToPhone();
     const auto solo = soloPlugin();
@@ -1923,7 +1941,6 @@ void MainComponent::resized()
 
     // 좁은 화면에서 옆 칸은 맨 위에 덮는다.
     raiseBars();
-    snackbar_.place(); // 아래 영역이 열리고 닫히면 알림 자리도 따라간다
 }
 
 bool MainComponent::checkFirstUseNotices()
