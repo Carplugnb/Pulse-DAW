@@ -1012,6 +1012,7 @@ void DeviceScenario::build()
         auto& arrange = main_.arrange();
         const auto row = session_.visibleTracks().indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
         arrange.setScrollBeatsForTest (0.0);
+        arrange.trackAdded(); // 파일을 가져올 때처럼: 줄을 만들고, 알림이 뜰 자리를 비우고 보여 준다
         arrange.scrollToTrackForTest (row);
         arrange.finishMotionForTest();
         menus_ = 0;

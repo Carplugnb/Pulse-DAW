@@ -264,6 +264,18 @@ public:
     }
 
     AuditionBar* auditionBar() { return audition_.get(); }
+    /** 이 화면 아래에 펴 놓은 건반 (없거나 접혀 있으면 nullptr). 알림이 이 위로 비켜 뜬다 */
+    const juce::Component* keysShown()
+    {
+        if (audition_ != nullptr)
+            return audition_->isVisible() && audition_->getHeight() > ui::FoldStrip::thickness ? audition_.get() : nullptr;
+        const juce::Component* keys = nullptr;
+        if (auto* quick = quickView())
+            keys = &quick->keys();
+        else if (auto* sounds = soundsView())
+            keys = &sounds->keyboard();
+        return keys != nullptr && keys->isVisible() ? keys : nullptr;
+    }
     juce::TextButton& sidechainButton() { return sidechain_; }
 
     void refreshSidechain()

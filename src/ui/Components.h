@@ -553,6 +553,7 @@ public:
     void show (const juce::String& text)
     {
         a11y::announce (text);
+        shownAt_ = juce::Time::getMillisecondCounter();
         text_ = text;
         actionLabel_.clear();
         action_ = nullptr;
@@ -630,6 +631,11 @@ public:
 
     void mouseUp (const juce::MouseEvent& e) override
     {
+        // 밑에 있던 리전이나 음을 누르려던 손가락 밑에 막 뜨기도 한다. 뜨자마자 누른 것과 길게 누른 것은 이 알림을 누른 것이 아니다
+        // (리전을 길게 눌렀는데 '프로젝트를 맞추기' 가 눌려 곡의 빠르기가 바뀌었다)
+        const auto held = e.getLengthOfMousePress();
+        if (held > 500 || (int) (juce::Time::getMillisecondCounter() - shownAt_) - held < 350)
+            return;
         auto action = actionArea().contains (e.getPosition()) ? action_ : nullptr;
         setVisible (false);
         if (action)
@@ -648,6 +654,7 @@ private:
     }
     int actionWidth() const { return juce::jmax (96, (int) actionLabel_.length() * 14 + 32); }
     void timerCallback() override { stopTimer(); setVisible (false); }
+    juce::uint32 shownAt_ = 0;
     juce::String text_, actionLabel_;
     std::function<void()> action_;
 };

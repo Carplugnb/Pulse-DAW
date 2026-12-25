@@ -646,12 +646,13 @@ void ArrangeView::timerCallback()
         bool scrolled = false;
 
         // 재생 중에 재생 위치가 화면 밖으로 나가면 한 페이지 넘긴다.
-        if (session_.isPlaying() && drag_ == Drag::none && settings::catchPlayhead())
+        if (session_.isPlaying() && drag_ == Drag::none && ! pointer_.held() && settings::catchPlayhead())
         {
             const auto x = beatToX (pos);
             if (x > getWidth() - 24.0f || x < lanesLeft())
             {
-                scrollBeats_ = juce::jmax (0.0, pos - 2.0);
+                // 지나온 두 박을 남긴다. 많이 벌렸거나 폭이 좁으면 두 박이 화면의 거의 다라, 넘기자마자 또 넘어갔다
+                scrollBeats_ = juce::jmax (0.0, pos - juce::jmin (2.0, (getWidth() - headerWidth_) / pixelsPerBeat_ * 0.1));
                 clampView();
                 scrolled = true;
             }

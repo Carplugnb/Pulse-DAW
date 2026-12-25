@@ -11,6 +11,8 @@ sounds::PulseSoundsProcessor* soundsOf (te::Plugin*);
 
 /** 화면에 보일 파라미터 이름. 순정 소리의 손잡이는 고른 소리에 따라 이름이 바뀐다. */
 juce::String parameterName (te::AutomatableParameter&);
+/** 엔진이 플러그인마다 덧붙이는 손잡이(원래 소리 · 거친 소리)인지: 플러그인 자신의 것보다 뒤에 보인다 */
+bool isEngineLevel (te::AutomatableParameter&);
 /** 지금 소리에는 없는 손잡이 (목록에 보이지 않게) */
 bool isUnusedParameter (te::AutomatableParameter&);
 

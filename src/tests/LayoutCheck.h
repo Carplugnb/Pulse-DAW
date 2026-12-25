@@ -135,4 +135,24 @@ inline void squeezed (juce::Component& parent, juce::StringArray& bad)
     }
 }
 
+/** 몇 픽셀만 밀리는 방향이 있는 영역: 스크롤 막대가 자리를 먹은 만큼 내용이 넘쳐 다른 쪽 막대까지 뜨고, 밀 때 옆으로도 흔들린다 */
+inline void barelyScrolls (juce::Component& parent, juce::StringArray& bad)
+{
+    if (dynamic_cast<EmbeddedEditorHolder*> (&parent) != nullptr || dynamic_cast<juce::TextEditor*> (&parent) != nullptr)
+        return;
+    for (auto* c : parent.getChildren())
+    {
+        if (! c->isVisible())
+            continue;
+        if (auto* v = dynamic_cast<juce::Viewport*> (c); v != nullptr && v->getViewedComponent() != nullptr && ! v->getBounds().isEmpty())
+        {
+            const auto x = v->getViewedComponent()->getWidth() - v->getMaximumVisibleWidth(), y = v->getViewedComponent()->getHeight() - v->getMaximumVisibleHeight();
+            const auto hair = [] (int over) { return over > 0 && over <= 16; };
+            if ((hair (x) && v->isVerticalScrollBarShown()) || (hair (y) && v->isHorizontalScrollBarShown()))
+                bad.addIfNotAlreadyThere ("scrolls by a hair " + typeName (*v->getViewedComponent()).substring (0, 40) + " " + juce::String (x) + "," + juce::String (y));
+        }
+        barelyScrolls (*c, bad);
+    }
+}
+
 } // namespace pd::test

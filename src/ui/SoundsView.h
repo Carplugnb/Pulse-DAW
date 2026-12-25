@@ -42,6 +42,7 @@ public:
         keyboard_.setOctaveForMiddleC (3);
         keyboard_.setAvailableRange (21, 108);
         keyboard_.setScrollButtonsVisible (true);
+        keyboard_.setScrollButtonWidth (28); // 손가락으로 (처음 값은 12)
         keyboard_.setWantsKeyboardFocus (false);
         addAndMakeVisible (keyboard_);
         state_.addListener (this);
@@ -165,7 +166,7 @@ public:
         constexpr auto gap = theme::space::xs;
         const auto low = r.getHeight() < 200; // 눕힌 폰의 아래 칸
         const auto tight = r.getHeight() < 330;
-        stacked_ = ! low && r.getWidth() < 560;
+        stacked_ = ! low && r.getWidth() < 560 && (r.getWidth() < 420 || r.getHeight() >= 300); // 눕힌 작은 폰을 다 쓸 때는 쌓을 높이가 없다
         if (oneList_ != low)
         {
             oneList_ = low;

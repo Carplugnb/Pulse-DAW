@@ -34,6 +34,7 @@ void uiTestPhones (Session& session, MainComponent& main, test::Checker& check, 
         juce::StringArray bad;
         test::outside (main, bad);
         test::squeezed (main, bad);
+        test::barelyScrolls (main, bad);
         return bad.joinIntoString ("; ").substring (0, 400);
     };
     /** 보이는 부품마다 어디에 있는지 */
@@ -264,6 +265,7 @@ void uiTestPhones (Session& session, MainComponent& main, test::Checker& check, 
     main.showSide (Side::inspector);
     look ("inspector");
     main.showSide (Side::browser);
+    main.browser().showInstruments (true); // 앞에서 보던 쪽을 기억한다
     look ("browser-sounds");
     for (const auto& [name, tab] : { std::pair ("effects", "이펙트"), std::pair ("presets", "프리셋"), std::pair ("samples", "샘플") })
         if (check (press (main, tab), String ("(the browser's ") + name + " tab)"))

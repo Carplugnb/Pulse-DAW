@@ -9,6 +9,7 @@
 #include "UiTestMix.h"
 #include "UiTestMoving.h"
 #include "UiTestPhones.h"
+#include "UiTestScreens.h"
 #include "UiTestTouch.h"
 #include "UiTestTyping.h"
 #include "UiTestOwn.h"
@@ -178,6 +179,14 @@ inline int runUiTest (const juce::File& outDir)
         main.reset();
         folder.deleteRecursively();
         return check.finish ("UITEST(phones)");
+    }
+
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "screens")
+    {
+        uiTestScreens (session, *main, check, snapshot, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(screens)");
     }
 
     if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "touch")
@@ -5471,6 +5480,7 @@ inline int runUiTest (const juce::File& outDir)
     uiTestFlows (session, *main, check, snapshot, pump);
     for (const auto sideways : { true, false })
         uiTestPhones (session, *main, check, snapshot, pump, sideways, true);
+    uiTestScreens (session, *main, check, snapshot, pump);
     uiTestTouch (session, *main, check, pump);
     uiTestTyping (session, *main, check, pump);
 

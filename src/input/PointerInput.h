@@ -270,6 +270,15 @@ private:
     }
 
 public:
+    /** 손가락이 지금 닿아 있는지. 재생 위치를 따라 쪽을 넘기면 누르고 있던 것이 손가락 밑에서 바뀐다.
+        (떼는 신호를 못 받고 남은 손가락은 세지 않는다) */
+    bool held() const
+    {
+        for (const auto& t : touches_)
+            if (auto* src = juce::Desktop::getInstance().getMouseSource (t.first); src != nullptr && src->isDragging())
+                return true;
+        return false;
+    }
     /** 시험용: 길게 누르기가 걸려 있는지 (뗄 때 메뉴). */
     bool longPressArmed() const { return longArmed_; }
     /** 시험용: 기억하고 있는 손가락 수. */

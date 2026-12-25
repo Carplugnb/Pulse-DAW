@@ -1350,12 +1350,12 @@ void PianoRoll::timerCallback()
     if (! juce::approximatelyEqual (pos, lastPlayhead_))
     {
         // 재생 위치 따라가기: 재생 중 화면 밖으로 나가면 한 쪽 넘긴다 (손으로 만지는 중이면 두지 않는다)
-        if (session_.isPlaying() && settings::catchPlayhead() && drag_ == Drag::none && pos >= clipFrom() && pos <= clipEndBeats() + 1.0e-6)
+        if (session_.isPlaying() && settings::catchPlayhead() && drag_ == Drag::none && ! pointer_.held() && pos >= clipFrom() && pos <= clipEndBeats() + 1.0e-6)
         {
             const auto x = beatToX (pos);
             if (x > (float) getWidth() - 24.0f || x < (float) keyWidth)
             {
-                scrollBeats_ = juce::jmax (0.0, pos - 1.0);
+                scrollBeats_ = juce::jmax (0.0, pos - juce::jmin (1.0, (getWidth() - keyWidth) / pixelsPerBeat_ * 0.1));
                 clampView();
                 lastPlayhead_ = pos;
                 repaint();
