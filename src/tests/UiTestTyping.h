@@ -37,6 +37,7 @@ void uiTestTyping (Session& session, MainComponent& main, test::Checker& check, 
         main.showOverlay (nullptr);
         pump (60);
         main.showSide (MainComponent::Side::browser);
+        main.browser().showInstruments (true); // 찾기 칸이 있는 쪽 (앞의 시험이 샘플 쪽에 두고 갔을 수 있다)
         pump (300);
         auto& find = main.browser().searchBox();
         const auto bottom = main.getLocalArea (&find, find.getLocalBounds()).getBottom();
