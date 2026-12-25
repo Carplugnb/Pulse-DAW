@@ -304,7 +304,7 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
                 pump (100);
                 session.seek (page - 1.0);
                 session.togglePlay();
-                const auto hold = main.getLocalPoint (&arrange, arrange.pointFor (arrange.scrollBeats() + page * 0.4, 0)).toFloat();
+                const auto hold = main.getLocalPoint (&arrange, arrange.pointFor (arrange.scrollBeats() + page * 0.4, 0).withY (((float) arrange.getHeight() + arrange.rulerHeightForTest()) * 0.5f)).toFloat();
                 if (holding)
                     send (hold, true);
                 test::pumpUntil ([&] { return holding ? session.positionBeats() > page + 0.3 : arrange.scrollBeats() > 0.0; }, 4000);

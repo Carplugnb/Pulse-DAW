@@ -925,9 +925,42 @@ void DeviceScenario::pluginSteps()
         juce::PNGImageFormat png;
         if (auto out = out_.getChildFile ("x5-back.png").createOutputStream())
             png.writeImageToStream (after, *out);
-        main_.pluginsArea().closeDetail();
     });
-    then (1500, [] {});
+
+    // 7c. 플러그인 화면을 연 채 기기를 세웠다 눕혀도 그림이 남아 있고, 누른 자리가 그림과 맞는지
+    then (100, [this] { wasTall_ = tall(); });
+    for (const auto upright : { true, false })
+    {
+        then (300, [this, upright] { if (remoteView() != nullptr) turnDevice (upright); });
+        waitUntil ("turning the device with the plug-in's screen open", 6000, [this, upright] { return remoteView() == nullptr || tall() == upright; }, 20);
+        then (2500, [this, upright]
+        {
+            auto* view = remoteView();
+            if (extraName_.isEmpty() || view == nullptr || ! view->usesScreen())
+                return;
+            const juce::String way (upright ? "upright" : "sideways");
+            const auto img = screenImage (true);
+            const auto colours = colourCount (img), gpuColours = colourCount (topPart (img, 0.5f));
+            log ("held " + way + ": " + view->describeScreen());
+            check (tall() == upright && colours > 20 && (extraName_ != "PDTestSynth" || noRealGpu() || gpuColours > 60),
+                   extraName_ + "'s screen is still there when the device is held " + way + " (" + juce::String (colours) + " colours, GPU part " + juce::String (gpuColours) + ", "
+                       + juce::String (main_.getWidth()) + "x" + juce::String (main_.getHeight()) + ")");
+            const auto r = view->touchForTest ({ 0.5f, 0.5f });
+            check (r.size() == 7 && std::abs (r[0] - r[4] / 2) <= 3 && std::abs (r[1] - r[5] / 2) <= 3,
+                   "and a tap in the middle lands in the middle (" + (r.size() == 7 ? juce::String (r[0]) + ", " + juce::String (r[1]) + " of " + juce::String (r[4]) + "x" + juce::String (r[5]) : juce::String ("no screen")) + ")");
+            snap ("x6-" + way);
+            juce::PNGImageFormat png;
+            if (auto out = out_.getChildFile ("x6-" + way + "-raw.png").createOutputStream())
+                png.writeImageToStream (img, *out);
+        });
+    }
+    then (100, [this]
+    {
+        main_.pluginsArea().closeDetail();
+        turnDevice (wasTall_);
+    });
+    waitUntil ("turning the device back", 5000, [this] { return tall() == wasTall_; }, 20);
+    then (1500, [] { settings::applyTurn(); });
 }
 
 //==============================================================================

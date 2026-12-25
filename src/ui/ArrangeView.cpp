@@ -248,10 +248,18 @@ void ArrangeView::setHeadersFolded (bool f)
 void ArrangeView::resized()
 {
     // 고른 트랙이 보이고 있었으면, 아래 칸이 올라오거나 기기를 돌려 좁아져도 보이게 밀어 둔다. 다시 넓어지면 밀기 전 자리로
-    const auto chosen = rows().indexOf (session_.selectedTrack());
+    auto* track = session_.selectedTrack();
+    const auto chosen = rows().indexOf (track);
     const auto pushed = pushedFrom_ >= 0.0 && juce::approximatelyEqual (scrollY_, pushedTo_); // 그 뒤로 사람이 밀지 않았다
     const auto middle = (chosen + 0.5) * trackHeight_;
-    const auto keep = chosen >= 0 && (pushed || (middle > scrollY_ && middle < scrollY_ + lastViewHeight_));
+    // 눕힌 휴대폰에서 피아노 롤이 다 덮은 동안에는 덮이기 전에 보이던 것을 기억한다. 그동안 다른 트랙을 골랐으면 그 트랙을 보여 준다
+    const auto covered = lastViewHeight_ < trackHeight_ * 0.5;
+    if (! covered)
+        chosenSeen_ = pushed || (middle > scrollY_ && middle < scrollY_ + lastViewHeight_);
+    else if (track != nullptr && track->itemID != lastChosen_)
+        chosenSeen_ = true;
+    lastChosen_ = track != nullptr ? track->itemID : te::EditItemID();
+    const auto keep = chosen >= 0 && chosenSeen_;
     if (pushed)
         scrollY_ = pushedFrom_;
     pushedFrom_ = -1.0;
@@ -273,7 +281,7 @@ void ArrangeView::resized()
         scrollY_ = 0.0;
     clampView();
     lastViewHeight_ = getHeight() - (double) rulerHeight;
-    if (keep && lastViewHeight_ > 0.0)
+    if (keep && lastViewHeight_ >= trackHeight_ * 0.25)
     {
         // 한 줄도 다 안 들어가면 (눕힌 휴대폰에서 플러그인 칸이 올라왔을 때) 그 줄의 이름이 보이게 위를 맞춘다
         const auto rowTop = chosen * trackHeight_;

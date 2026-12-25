@@ -73,10 +73,17 @@ public:
         // 두 번째 손가락(핀치)으로 잘못 세어져 그 터치가 통째로 씹힌다. 실제로 눌려 있지 않은 것은 지운다.
         if (kindOf (e) == PointerKind::touch)
             pruneStaleTouches (e.source.getIndex());
+        else
+            pressedBy_ = e.source.getIndex();
         down (e.source.getIndex(), toEvent (e));
     }
     void mouseDrag (const juce::MouseEvent& e)  { drag (e.source.getIndex(), toEvent (e)); }
-    void mouseUp (const juce::MouseEvent& e)    { up (e.source.getIndex(), toEvent (e)); }
+    void mouseUp (const juce::MouseEvent& e)
+    {
+        if (kindOf (e) != PointerKind::touch)
+            pressedBy_ = -1;
+        up (e.source.getIndex(), toEvent (e));
+    }
 
     void mouseMove (const juce::MouseEvent& e)
     {
@@ -254,6 +261,7 @@ private:
     static constexpr float armedSlop = 24.0f;
     bool longArmed_ = false;
     bool menuOnUp_ = false;
+    int pressedBy_ = -1; // 손가락이 아닌 것(마우스 · 펜)이 이 화면을 누르고 있으면 그 번호
 
     void pruneStaleTouches (int except)
     {
@@ -270,14 +278,15 @@ private:
     }
 
 public:
-    /** 손가락이 지금 닿아 있는지. 재생 위치를 따라 쪽을 넘기면 누르고 있던 것이 손가락 밑에서 바뀐다.
-        (떼는 신호를 못 받고 남은 손가락은 세지 않는다) */
+    /** 손가락(또는 마우스 단추 · 펜)으로 지금 누르고 있는지. 재생 위치를 따라 쪽을 넘기면 누르고 있던 것이 손가락 밑에서 바뀐다.
+        (떼는 신호를 못 받고 남은 것은 세지 않는다) */
     bool held() const
     {
+        const auto isDown = [] (int index) { auto* src = juce::Desktop::getInstance().getMouseSource (index); return src != nullptr && src->isDragging(); };
         for (const auto& t : touches_)
-            if (auto* src = juce::Desktop::getInstance().getMouseSource (t.first); src != nullptr && src->isDragging())
+            if (isDown (t.first))
                 return true;
-        return false;
+        return pressedBy_ >= 0 && isDown (pressedBy_);
     }
     /** 시험용: 길게 누르기가 걸려 있는지 (뗄 때 메뉴). */
     bool longPressArmed() const { return longArmed_; }

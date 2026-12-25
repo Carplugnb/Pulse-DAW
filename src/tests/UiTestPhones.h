@@ -258,6 +258,25 @@ void uiTestPhones (Session& session, MainComponent& main, test::Checker& check, 
         main.setSize (lying[0].w, lying[0].h);
         pump (300);
         check (whole(), "and when the phone is turned");
+
+        // 피아노 롤이 휴대폰을 다 쓰다가 트랙과 나누는 칸으로 옮기면, 고른 트랙이 보인다. 사람이 밀어 내보낸 것은 그대로 둔다
+        const auto partly = [&] { return view().getEnd() > arr.rulerHeightForTest() + 12.0f && view().getStart() < (float) arr.getHeight() - 12.0f; };
+        main.showPanel (Panel::editor);
+        pump (500);
+        const auto covered = (float) arr.getHeight() - arr.rulerHeightForTest() < 20.0f;
+        main.showPanel (Panel::keyboard);
+        pump (500);
+        const auto shown = partly();
+        arr.scrollToTrackForTest (0);
+        pump (60);
+        const auto away = ! partly();
+        main.showPanel (Panel::editor);
+        pump (500);
+        main.showPanel (Panel::keyboard);
+        pump (500);
+        check (covered && shown && away && ! partly(), "coming from the piano roll that filled the phone, the chosen track is in view, unless it was scrolled away before (" + String ((int) covered) + String ((int) shown) + String ((int) away) + String ((int) partly()) + ")");
+        main.showPanel (Panel::none);
+        pump (300);
     }
 
     // 옆 칸

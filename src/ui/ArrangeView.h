@@ -538,6 +538,8 @@ private:
     double scrollBeats_ = 0.0;
     double scrollY_ = 0.0;
     double lastViewHeight_ = 0.0;               // 지난번에 놓을 때 트랙이 보이던 높이
+    bool chosenSeen_ = false;                   // 그때 고른 트랙(lastChosen_)이 보이고 있었는지 (트랙이 다 덮여 있으면 덮이기 전)
+    te::EditItemID lastChosen_;
     double pushedFrom_ = -1.0, pushedTo_ = 0.0; // 고른 트랙이 보이게 밀어 두었으면: 밀기 전 자리 (-1 = 안 밀었다), 민 자리
     double trackHeight_ = 76.0; // 손가락으로 M·S를 누르기 좋은 높이 (큰 화면은 60)
     bool trackHeightChosen_ = false; // 핀치로 직접 바꿨으면 밀도 기본값을 덮어쓰지 않는다
