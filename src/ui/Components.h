@@ -254,8 +254,8 @@ public:
             style (*b, Variant::secondary);
             addAndMakeVisible (*b);
         }
-        minus_.onClick = [this] { setValue (value_ - 1, juce::sendNotification); };
-        plus_.onClick = [this] { setValue (value_ + 1, juce::sendNotification); };
+        minus_.onClick = [this] { step (-1); };
+        plus_.onClick = [this] { step (1); };
         minus_.setRepeatSpeed (400, 80);
         plus_.setRepeatSpeed (400, 80);
         updateTitles();
@@ -292,6 +292,12 @@ public:
     }
 
 private:
+    void step (int by)
+    {
+        if (! ScrollGuard::scrollingNow())
+            setValue (value_ + by, juce::sendNotification);
+    }
+
     /** TalkBack: − · + 단추가 지금 값을 함께 읽는다 ("줄이기, 지금 2초"). */
     void updateTitles()
     {

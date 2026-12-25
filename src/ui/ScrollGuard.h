@@ -22,6 +22,8 @@ public:
 
     /** 이 손가락이 무엇인가를 밀고 있었는지 */
     static bool scrolling (const juce::MouseEvent& e) { return (fingers() & bit (e)) != 0; }
+    /** 지금 어느 손가락이든 밀고 있는지. 누르고 있으면 되풀이되는 단추(− · +)는 미는 동안에도 저절로 불린다 */
+    static bool scrollingNow() { return fingers() != 0; }
 
 private:
     static constexpr int slop = 8;
@@ -29,6 +31,7 @@ private:
     static juce::uint32 bit (const juce::MouseEvent& e) { return 1u << (e.source.getIndex() & 31); }
 
     void mouseDown (const juce::MouseEvent& e) override { fingers() &= ~bit (e); }
+    void mouseUp (const juce::MouseEvent& e) override { fingers() &= ~bit (e); } // 부품의 mouseUp 이 먼저 불린 다음이다
     void mouseDrag (const juce::MouseEvent& e) override
     {
         if (! scrolling (e) && ! scrolls (e))

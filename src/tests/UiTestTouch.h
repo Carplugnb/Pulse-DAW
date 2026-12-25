@@ -3,6 +3,7 @@
 #include "TestUtils.h"
 #include "../ui/ChordSheet.h"
 #include "../ui/RegionParamsSheet.h"
+#include "../ui/TempoSheet.h"
 
 namespace pd
 {
@@ -56,11 +57,14 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
         }
         return nullptr;
     };
-    const auto swipe = [&] (juce::Point<float> from, juce::Point<float> by)
+    const auto swipe = [&] (juce::Point<float> from, juce::Point<float> by, int msEach = 0)
     {
         send (from, true);
         for (int i = 1; i <= 8; ++i)
+        {
             send (from + by * ((float) i / 8.0f), true);
+            pump (juce::jmax (1, msEach));
+        }
         send (from + by, false);
         // 미끄러지다 멈출 때까지
         auto* view = dynamic_cast<ui::Sheet*> (main.overlay()) != nullptr ? findView (*main.overlay()) : nullptr;
@@ -178,6 +182,33 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
                 swipe (view->localAreaToGlobal (view->getLocalBounds()).getCentre().toFloat() - main.getScreenPosition().toFloat(), { 0.0f, -140.0f });
             auto* page = view->getViewedComponent();
             check (view->getViewPositionY() + view->getViewHeight() >= page->getHeight() - 1, "and gets to its last buttons");
+        }
+    }
+    main.showOverlay (nullptr);
+
+    // 누르고 있으면 되풀이되는 − · + 단추: 그 위에서 천천히 밀어도 값이 달라지지 않고, 누르고 있으면 여전히 되풀이된다
+    main.showTempoTrack();
+    pump (400);
+    if (auto* sheet = dynamic_cast<ui::Sheet*> (main.overlay()); check (sheet != nullptr, "(the tempo sheet)"))
+    {
+        auto* page = dynamic_cast<TempoPage*> (sheet->content());
+        juce::TextButton* plus = nullptr;
+        for (auto* c : page->bpmStepperForTest (0).getChildren())
+            if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->getButtonText() == "+")
+                plus = b;
+        if (check (plus != nullptr, "(its + button)"))
+        {
+            auto* view = plus->findParentComponentOfClass<juce::Viewport>();
+            const auto bpm = page->bpmStepperForTest (0).value(), top = view->getViewPositionY();
+            swipe (middle (*plus), { 0.0f, -90.0f }, 110);
+            check (view->getViewPositionY() != top && page->bpmStepperForTest (0).value() == bpm,
+                   "scrolling slowly with the finger on a + button does not count up (" + String (bpm) + " -> " + String (page->bpmStepperForTest (0).value()) + ")");
+            view->setViewPosition (0, 0);
+            pump (60);
+            send (middle (*plus), true);
+            pump (900);
+            send (middle (*plus), false);
+            check (page->bpmStepperForTest (0).value() >= bpm + 3, "and holding it still does (" + String (page->bpmStepperForTest (0).value()) + ")");
         }
     }
     main.showOverlay (nullptr);
