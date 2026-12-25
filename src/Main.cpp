@@ -131,8 +131,12 @@ public:
     {
         DocumentWindow::parentSizeChanged();
        #if JUCE_ANDROID || JUCE_IOS
-        if (getContentComponent() != nullptr)
-            timerCallback();
+        // 이것이 먼저 불리고 창의 크기는 그 다음에 바뀐다: 바뀐 뒤에 잰다 (옛 크기로 재면 돌린 만큼을 막대가 덮은 줄 안다)
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainWindow> (this)]
+        {
+            if (safe != nullptr && safe->getContentComponent() != nullptr)
+                safe->timerCallback();
+        });
        #endif
     }
 
