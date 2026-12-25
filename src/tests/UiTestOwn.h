@@ -63,6 +63,14 @@ void uiTestOwnScreens (Session& session, MainComponent& main, test::Checker& che
             pump (250);
             layoutOk (screen, "95-" + name + "-" + size);
         }
+        // 세워 든 휴대폰: 알림은 소리 잡기 건반을 덮지 않는다
+        if (auto* detail = main.pluginsArea().detail(); detail != nullptr && detail->auditionBar() != nullptr && detail->auditionBar()->getHeight() > ui::FoldStrip::thickness)
+        {
+            main.snackbar().show ("test");
+            const auto notice = main.snackbar().getBounds(), keys = main.getLocalArea (detail->auditionBar(), detail->auditionBar()->getLocalBounds());
+            check (! notice.intersects (keys) && notice.getY() > main.getHeight() / 2, name + ": a notice stays off the keys under the plug-in's screen (" + notice.toString() + " / " + keys.toString() + ")");
+            main.snackbar().setVisible (false);
+        }
         main.setSize (1280, 800);
         pump (200);
     };

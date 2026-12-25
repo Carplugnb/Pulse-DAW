@@ -660,7 +660,22 @@ private:
                 g.setColour (colourOf (band));
                 g.drawRoundedRectangle (r.reduced (1.0f), 12.0f, 1.6f);
             }
-            g.setColour (on ? colourOf (band) : theme::textDim.withAlpha (0.4f));
+            const auto colour = on ? colourOf (band) : theme::textDim.withAlpha (0.4f);
+            if (r.getWidth() < 62.0f)
+            {
+                // 세워 든 휴대폰: 주파수를 적을 자리가 없다. 그림 위의 점처럼 색 동그라미 안에 번호를 적는다
+                const auto dot = r.withSizeKeepingCentre (22.0f, 22.0f);
+                g.setColour (colour);
+                if (chosen)
+                    g.fillEllipse (dot);
+                else
+                    g.drawEllipse (dot.reduced (0.9f), 1.8f);
+                g.setColour (chosen && on ? theme::background : on ? theme::text : theme::textDim);
+                g.setFont (theme::font (12.0f, true));
+                g.drawText (juce::String (band + 1), dot, juce::Justification::centred, false);
+                return;
+            }
+            g.setColour (colour);
             g.fillEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre ({ r.getX() + 16.0f, r.getCentreY() }));
             g.setColour (on ? theme::text : theme::textDim);
             g.setFont (theme::font (12.0f, chosen));

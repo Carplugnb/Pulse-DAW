@@ -607,6 +607,10 @@ MainComponent::MainComponent (Session& s)
     {
         if (homeShown())
             return 0;
+        // 플러그인 화면 아래의 소리 잡기 건반도 비워 둔다
+        if (auto* detail = panel_ == Panel::plugins ? plugins_.detail() : nullptr)
+            if (auto* bar = detail->auditionBar(); bar != nullptr && bar->isVisible() && bar->getHeight() > ui::FoldStrip::thickness)
+                return getLocalArea (bar, bar->getLocalBounds()).getY();
         const auto h = handleArea();
         // 휴대폰 가로처럼 트랙이 한두 줄만 보일 때 그 위에 뜨면 방금 넣은 리전을 가린다: 그때는 화면 맨 아래에.
         // 건반과 패드는 언제나 비워 둔다 (치려던 음이 안 눌린다)
@@ -1425,6 +1429,7 @@ void MainComponent::startGuide (const juce::String& id)
         return;
     if (session_.hasUnsavedChanges())
         session_.save(); // 새 곡으로 하는 것도 있다: 하던 곡은 그대로 남는다
+    snackbar_.setVisible (false); // 앞의 알림이 가리킬 단추를 덮지 않게
     guide_ = std::make_unique<GuideOverlay> (*this, *lesson);
     guide_->onEnd = [this, name = ui::u8 (lesson->title)] (bool completed)
     {

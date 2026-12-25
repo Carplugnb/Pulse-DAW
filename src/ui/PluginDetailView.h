@@ -59,7 +59,8 @@ public:
                              [safe = juce::Component::SafePointer<PluginDetailView> (this)] { if (safe != nullptr) safe->updateProgram(); });
         };
         updateProgram();
-        if (! session_.programNames (plugin).isEmpty())
+        hasPrograms_ = ! session_.programNames (plugin).isEmpty();
+        if (hasPrograms_)
         {
             for (auto* b : { (juce::Component*) &prev_, (juce::Component*) &next_ })
                 addAndMakeVisible (b);
@@ -228,20 +229,27 @@ public:
             header.removeFromRight (8);
         }
 
-        if (program_.isVisible())
         {
-            // 좁으면 이름 칸을 줄이고 프리셋을 넓게
-            const auto programWidth = narrow() ? header.getWidth() : juce::jlimit (150, 380, header.getWidth() - juce::jmin (220, header.getWidth() / 3));
-            auto programArea = header.removeFromRight (programWidth);
-            if (next_.isVisible())
+            // 좁으면 이름 칸을 줄이고 프리셋을 넓게. 그래도 모자라면 ◀ ▶ 를 빼고, 이름이 읽힐 자리도 없으면 다 숨긴다 (◀ ▶ 만 남으면 무엇을 넘기는지 모른다)
+            const auto shown = header.getWidth() >= 70;
+            const auto arrows = hasPrograms_ && header.getWidth() >= 2 * (button + 4) + 64;
+            program_.setVisible (shown);
+            prev_.setVisible (arrows);
+            next_.setVisible (arrows);
+            if (shown)
             {
-                next_.setBounds (programArea.removeFromRight (button));
-                programArea.removeFromRight (4);
-                prev_.setBounds (programArea.removeFromLeft (button));
-                programArea.removeFromLeft (4);
+                const auto programWidth = narrow() ? header.getWidth() : juce::jlimit (150, 380, header.getWidth() - juce::jmin (220, header.getWidth() / 3));
+                auto programArea = header.removeFromRight (programWidth);
+                if (arrows)
+                {
+                    next_.setBounds (programArea.removeFromRight (button));
+                    programArea.removeFromRight (4);
+                    prev_.setBounds (programArea.removeFromLeft (button));
+                    programArea.removeFromLeft (4);
+                }
+                program_.setBounds (programArea);
+                header.removeFromRight (8);
             }
-            program_.setBounds (programArea);
-            header.removeFromRight (8);
         }
 
         nameArea_ = narrow() ? first : header;
@@ -283,7 +291,8 @@ public:
     }
 
     static constexpr int headerHeight = 52;
-    bool narrow() const { return getWidth() < 480 && getHeight() > 480; }
+    /** 세워 든 휴대폰: 머리줄을 둘로 (트랙과 나눠 볼 때도. 아주 낮을 때만 한 줄) */
+    bool narrow() const { return getWidth() < 480 && getHeight() > 340; }
 
 private:
     static juce::AudioPluginInstance* instanceOf (te::Plugin& p)
@@ -359,6 +368,7 @@ private:
     juce::Colour colour_;
     juce::String name_;
     bool native_ = false, canShowNative_ = false, usesGL_ = false, isInstrument_ = false, pulseScreen_ = false;
+    bool hasPrograms_ = false; // 플러그인이 가진 프리셋 (◀ ▶)
     View view_ = View::params;
     bool screenWhenReady_ = false;
     juce::Array<View> views_;
