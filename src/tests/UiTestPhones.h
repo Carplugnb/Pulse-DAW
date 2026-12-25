@@ -236,7 +236,7 @@ void uiTestPhones (Session& session, MainComponent& main, test::Checker& check, 
         pump (60);
         const auto row = 3;
         const auto view = [&] { return juce::Range<float> (arr.trackTopForTest (row), arr.trackTopForTest (row + 1)); };
-        const auto whole = [&] { return view().getStart() >= arr.trackTopForTest (0) - 0.5f && view().getEnd() <= (float) arr.getHeight() + 0.5f; };
+        const auto whole = [&] { return view().getStart() >= arr.rulerHeightForTest() - 0.5f && view().getEnd() <= (float) arr.getHeight() + 0.5f; };
         const auto top = arr.trackTopForTest (0);
         auto* chosen = session.tracks()[row];
         session.select (chosen, nullptr);
