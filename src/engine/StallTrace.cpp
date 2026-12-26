@@ -5,6 +5,8 @@
  #include <csignal>
  #include <dlfcn.h>
  #include <pthread.h>
+ #include <sys/syscall.h>
+ #include <sys/uio.h>
  #include <ucontext.h>
  #include <unistd.h>
  #if JUCE_LINUX
@@ -44,6 +46,21 @@ struct Shot
 };
 Shot shot;
 uintptr_t stackEnd = 0;
+int mainTid = 0;
+
+/** 스택의 두 칸을 읽는다. 다른 스레드는 스택의 끝을 모르므로, 읽을 수 없는 자리여도 죽지 않게 커널에 부탁한다 */
+[[maybe_unused]] bool readPair (uintptr_t at, uintptr_t (&pair)[2], bool safe)
+{
+    if (safe)
+    {
+        const auto* there = reinterpret_cast<const uintptr_t*> (at);
+        pair[0] = there[0];
+        pair[1] = there[1];
+        return true;
+    }
+    const iovec mine { pair, sizeof (pair) }, there { reinterpret_cast<void*> (at), sizeof (pair) };
+    return syscall (SYS_process_vm_readv, (long) getpid(), &mine, 1L, &there, 1L, 0L) == (long) sizeof (pair);
+}
 
 void onSignal (int, siginfo_t*, void* context)
 {
@@ -57,9 +74,11 @@ void onSignal (int, siginfo_t*, void* context)
     shot.at[n++] = m.regs[30] & address;
     auto frame = (uintptr_t) m.regs[29];
     const auto low = (uintptr_t) m.sp;
-    while (n < maxFrames && frame >= low && frame + 16 <= stackEnd && (frame & 15) == 0)
+    const auto isMain = (int) syscall (SYS_gettid) == mainTid;
+    const auto end = isMain ? stackEnd : low + (1 << 20);
+    uintptr_t pair[2] {};
+    while (n < maxFrames && frame >= low && frame + 16 <= end && (frame & 15) == 0 && readPair (frame, pair, isMain))
     {
-        const auto* pair = reinterpret_cast<const uintptr_t*> (frame);
         const auto back = pair[1] & address;
         if (back == 0)
             break;
@@ -84,6 +103,7 @@ class Watcher : public juce::Thread
 public:
     explicit Watcher (const juce::File& f) : juce::Thread ("Stall trace"), file_ (f), main_ (pthread_self())
     {
+        mainTid = (int) syscall (SYS_gettid);
         file_.deleteFile();
         file_.getParentDirectory().createDirectory();
         pthread_attr_t attr;
@@ -116,6 +136,11 @@ public:
     }
 
     void beat() { lastBeat_ = juce::Time::getMillisecondCounterHiRes(); }
+    void expectQuick (int ms)
+    {
+        beat(); // 여기부터 잰다
+        quickMs_ = ms;
+    }
     void mark (const char* what) { write ("MARK " + juce::String (juce::roundToInt (offset_ + juce::Time::getMillisecondCounterHiRes())) + " " + what); }
 
 private:
@@ -124,6 +149,7 @@ private:
         juce::StringArray lines;
         auto from = 0.0;
         auto shots = 0;
+        auto told = false;
         while (! threadShouldExit())
         {
             wait (5);
@@ -139,8 +165,19 @@ private:
                 if (javaStack != nullptr && shots % 10 == 5)
                     lines.add ("J " + javaStack());
                 ++shots;
+                if (const auto quick = quickMs_.load(); quick > 0 && beat > 0.0 && now - beat > quick)
+                {
+                    if (! std::exchange (told, true))
+                        reportStuck (now - beat, lines);
+                    else if (now - beat > quick + 20000)
+                    {
+                        juce::Logger::writeToLog ("PulseScenario: SCENARIO FAILED (the app was stuck)");
+                        _exit (3);
+                    }
+                }
                 continue;
             }
+            told = false;
             if (! lines.isEmpty())
             {
                 write ("STALL " + whole (offset_ + from) + " " + whole (beat - from) + "ms\n" + lines.joinIntoString ("\n"));
@@ -151,6 +188,41 @@ private:
     }
 
     static juce::String whole (double ms) { return juce::String (juce::roundToInt (ms)); }
+
+    /** 굳은 채로 있다: 누가 누구를 기다리는지 보이게 모든 스레드의 자리를 적는다 (logcat 에도: 앱이 끝내 닫히지 않으면 파일은 가져가지 못할 수 있다) */
+    void reportStuck (double ms, const juce::StringArray& lines)
+    {
+        juce::StringArray out;
+        out.add ("STUCK " + whole (ms) + "ms");
+        out.add (lines[0]);
+        for (int i = juce::jmax (1, lines.size() - 3); i < lines.size(); ++i)
+            out.add (lines[i]);
+        if (javaStack != nullptr)
+            out.add ("J " + javaStack());
+        const auto me = (int) syscall (SYS_gettid);
+        for (const auto& task : juce::File ("/proc/self/task").findChildFiles (juce::File::findDirectories, false))
+        {
+            const auto tid = task.getFileName().getIntValue();
+            if (tid == me)
+                continue;
+            const auto stat = task.getChildFile ("stat").loadFileAsString();
+            auto line = "T " + juce::String (tid) + " " + task.getChildFile ("comm").loadFileAsString().trim().replaceCharacter (' ', '_') + " " + stat.fromLastOccurrenceOf (")", false, false).trim().substring (0, 1);
+            shot.done = false;
+            if (syscall (SYS_tgkill, (long) getpid(), (long) tid, (long) SIGPROF) == 0)
+                for (int i = 0; i < 40 && ! shot.done; ++i)
+                    juce::Thread::sleep (1);
+            if (! shot.done)
+                line << " (no answer)";
+            else
+                for (int i = 0; i < shot.count; ++i)
+                    line << " " << place (shot.at[i]);
+            out.add (line);
+        }
+        write (out.joinIntoString ("\n"));
+        for (const auto& line : out)
+            for (int at = 0; at < line.length(); at += 900) // logcat 의 한 줄은 4 KB 까지다
+                juce::Logger::writeToLog ("PulseStuck: " + juce::String (at > 0 ? "+ " : "") + line.substring (at, at + 900));
+    }
 
     /** 화면 스레드의 지금 자리 한 줄: "시각 라이브러리+자리 라이브러리+자리 …" */
     juce::String sample (double at)
@@ -192,6 +264,7 @@ private:
     const pthread_t main_;
     struct sigaction before_ {};
     std::atomic<double> lastBeat_ { 0.0 };
+    std::atomic<int> quickMs_ { 0 };
     double startMs_ = 0.0, offset_ = 0.0;
     juce::CriticalSection lock_;
 };
@@ -220,6 +293,12 @@ void mark (const char* what)
         watcher->mark (what);
 }
 
+void expectQuick (int ms)
+{
+    if (watcher != nullptr)
+        watcher->expectQuick (ms);
+}
+
 #else
 
 void start (const juce::File&) {}
@@ -227,6 +306,7 @@ void stop() {}
 bool running() { return false; }
 void beat() {}
 void mark (const char*) {}
+void expectQuick (int) {}
 
 #endif
 

@@ -1579,7 +1579,15 @@ bool MainComponent::wantsGpu()
         return false;
 
     const auto pluginGLVisible = panel_ == Panel::plugins && plugins_.hasOpenGLEditor() && ! coveredNow();
-    return settings::gpuRendering() && ! pluginGLVisible && ! probeForceSoftware_;
+    return settings::gpuRendering() && ! pluginGLVisible && ! probeForceSoftware_ && ! (away_ && ! keepGpuWhenAway);
+}
+
+bool MainComponent::keepGpuWhenAway = false;
+
+void MainComponent::setAway (bool away)
+{
+    if (std::exchange (away_, away) != away)
+        updateCovering();
 }
 
 void MainComponent::dropGpuIfNeeded()

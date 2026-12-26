@@ -158,6 +158,7 @@ target_sources(PocketDAW PRIVATE
     src/tests/DeviceScenarioTempo.cpp
     src/tests/DeviceScenarioBench.cpp
     src/tests/DeviceScenarioStudio.cpp
+    src/tests/DeviceScenarioAway.cpp
     src/plugins/BuiltIns.cpp
     src/bridge/Bridge.cpp
     src/bridge/RuntimeSetup.cpp

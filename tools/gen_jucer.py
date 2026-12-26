@@ -47,8 +47,8 @@ manifest_xml = quoteattr(f'<manifest><application android:label="{"Pulse 공개�
                          + ('' if store else '<receiver android:name="com.pocketdaw.app.PocketUpdate$Receiver" android:exported="false"/>')
                          # 다른 앱의 부탁으로 Windows 플러그인을 돌려 주는 서비스 (HostService.java: 허락한 앱만)
                          + ('<service android:name="com.pocketdaw.app.HostService" android:exported="true"><intent-filter><action android:name="com.pocketdaw.winhost.HOST"/></intent-filter></service>' if windows_here else '') +
-                         # 게임 루프 시나리오 수: 1 조작성 · 2 Windows 플러그인(Wine+Box64) · 3 곡 하나 끝까지 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 · 6 다른 앱에 플러그인 빌려주기 · 7 빌려 쓰기
-                         '<meta-data android:name="com.google.test.loops" android:value="7"/>'
+                         # 게임 루프 시나리오 수: 1 조작성 · 2 Windows 플러그인(Wine+Box64) · 3 곡 하나 끝까지 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 · 6 다른 앱에 플러그인 빌려주기 · 7 빌려 쓰기 · 8 뒤로 갔다 오기 · 10~39 켜고 닫기
+                         '<meta-data android:name="com.google.test.loops" android:value="39"/>'
                          '<activity><intent-filter><action android:name="android.intent.action.MAIN"/>'
                          '<category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
                          '<intent-filter><action android:name="com.google.intent.action.TEST_LOOP"/>'

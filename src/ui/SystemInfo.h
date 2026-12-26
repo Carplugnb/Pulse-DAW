@@ -42,6 +42,9 @@ juce::String mimeOf (const juce::String& fileName);
 /** 시험용: 다른 앱에서 넘어온 것처럼. */
 void pretendShared (const juce::String& url);
 
+/** 액티비티가 닫히는 중인지 (뒤로 간 것이 아니라 끝나는 것). 안드로이드가 아니면 false. */
+bool isClosing();
+
 /** 시험용: 다른 화면을 앱 위에 띄운다 / 닫는다 (앱이 뒤로 갔다 온다). 안드로이드가 아니면 false. */
 bool coverForTest (bool cover);
 

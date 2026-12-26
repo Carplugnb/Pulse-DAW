@@ -254,6 +254,10 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         buildLend();
     else if (number_ == 7)
         buildBorrow();
+    else if (number_ == 8)
+        buildAway();
+    else if (number_ >= 10)
+        buildLeave();
     else
         build();
     log ("start scenario " + juce::String (number_) + ", output " + out_.getFullPathName());
@@ -270,7 +274,7 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
             juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle ("Test notice").withMessage ("hello").withButton ("OK", 1),
                                           juce::ModalCallbackFunction::create ([] (int) {}));
         });
-    startTimer (4000); // 앱이 다 뜰 때까지
+    startTimer (number_ >= 10 ? 1500 : 4000); // 앱이 다 뜰 때까지
 }
 
 DeviceScenario::~DeviceScenario()

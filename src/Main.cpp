@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Edition.h"
 #include "engine/AudioBoost.h"
+#include "engine/Leaving.h"
 #include "engine/LinkSync.h"
 #include "engine/StallTrace.h"
 #include "engine/Session.h"
@@ -293,6 +294,8 @@ public:
                     scenario_.reset();
                     if (session_ != nullptr)
                         session_->save();
+                    stalltrace::expectQuick (5000);
+                    stalltrace::mark ("leaving");
                     DeviceScenario::finishActivity();
                     quit();
                 });
@@ -301,14 +304,18 @@ public:
 
     void shutdown() override
     {
-        stalltrace::stop();
+        leaving::guard (10000);
+        stalltrace::mark ("closing");
         runtimeCheck_.reset();
         bridge::setup::stop();
         scenario_.reset();
         window_.reset();
+        stalltrace::mark ("the window is gone");
         session_.reset(); // 바뀐 게 있으면 여기서 저장된다
+        stalltrace::mark ("the session is gone");
         bridge::waitForLeavingHosts (2500); // 지운 플러그인의 프로세스를 남겨 두고 끝나지 않는다
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+        stalltrace::stop();
     }
 
     /** 안드로이드에서 앱이 뒤로 가거나 다른 앱으로 넘어갈 때. 언제 꺼질지 모르니 바로 저장한다. */
@@ -330,10 +337,16 @@ public:
             const bridge::StatePatience patience (2500);
             session_->save();
         }
+        if (window_ != nullptr)
+            window_->main().setAway (true);
+        if (systeminfo::isClosing())
+            leaving::guard (10000);
     }
 
     void resumed() override
     {
+        if (window_ != nullptr)
+            window_->main().setAway (false);
         if (session_ != nullptr && std::exchange (linkPaused_, false))
             session_->link().setEnabled (true);
     }
