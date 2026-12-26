@@ -109,8 +109,15 @@ Clocks clocks;
 
 /** 트랙 수마다 견주는 방식들: 예전 방식 · 지금 방식(큰 일꾼이 저마다 제 코어에) · 자리를 시스템에 맡기는 것 · 작은 일꾼도 제 코어에 · 깨어 기다리는 것 ·
     지금 방식에 버퍼까지 저절로 (AudioBoost.h 의 Seating). seats: 자리를 가리는 칩에서만 뜻이 있다 */
-struct BenchMode { const char* name; bool boost; audioboost::Seating seating; bool ownSlow, awake, autoBuffer, seats; };
 using audioboost::Seating;
+struct BenchMode
+{
+    const char* name;
+    bool boost;
+    Seating seating;
+    bool ownSlow, awake, autoBuffer, seats;
+    bool likeTheApp() const { return boost && seating == Seating::chairs && ! ownSlow && ! awake; } // 앱이 곡을 틀 때 쓰는 방식
+};
 const BenchMode modes[] = { { "old", false, Seating::together, false, false, false, false },
                             { "new", true, Seating::chairs, false, false, false, false },
                             { "together", true, Seating::together, false, false, false, true },
@@ -275,7 +282,8 @@ void DeviceScenario::benchModes (int wanted, bool early)
             // 이만큼 멈추는 것은 벅차서가 아니라 어딘가에 걸린 것이다 (tools/patch_tracktion.sh 의 13 · 15). S24 가 2초씩 두 번 멈췄는데 표를 보고서야 알았다
             if (load.worstMs > 150.0)
             {
-                stoodStill_ = juce::jmax (stoodStill_, load.worstMs);
+                if (modes[mode].likeTheApp())
+                    stoodStill_ = juce::jmax (stoodStill_, load.worstMs);
                 log ("BENCH the sound stood still for " + juce::String (juce::roundToInt (load.worstMs)) + " ms: " + juce::String (wanted) + " tracks " + name);
             }
             log ("BENCH shares, " + juce::String (wanted) + " " + name + ": " + audioboost::watched() + " | clocks " + clocks.describe());
@@ -369,7 +377,15 @@ void DeviceScenario::buildBench()
         });
     }
 
-    for (const auto wanted : { 16, 24, 32, 48, 64, 80, 96 })
+    // 트랙 수들. 컴퓨터에서 짧게 돌릴 때는 PD_BENCH_TRACKS=16,32 처럼
+    std::vector<int> counts { 16, 24, 32, 48, 64, 80, 96 };
+    if (const auto some = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("PD_BENCH_TRACKS", {}), ",", {}); ! some.isEmpty())
+    {
+        counts.clear();
+        for (const auto& t : some)
+            counts.push_back (t.getIntValue());
+    }
+    for (const auto wanted : counts)
     {
         benchTracks (wanted);
         benchModes (wanted, false);
