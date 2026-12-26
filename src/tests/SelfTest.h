@@ -3927,8 +3927,8 @@ inline int runSelfTest()
                 session.setProgram (*inst, 5);
                 check (session.currentProgram (*inst) == 5, "change Dexed program");
                 const auto b = test::renderToBuffer (session, sr, true);
-                check (test::rms (b) > 0.002f && std::abs (test::rms (a) - test::rms (b)) > 1.0e-4f,
-                       "another program sounds different (" + programs[5].trim() + ")");
+                check (test::rms (b) > 0.002f && test::colourDifference (a, b, sr) > 1.0f,
+                       "another program sounds different (" + programs[5].trim() + ", by " + juce::String (test::colourDifference (a, b, sr), 1) + " dB)");
 
                 if (auto* wrapped = dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (inst)->getAudioPluginInstance()))
                 {
@@ -4149,8 +4149,8 @@ inline int runSelfTest()
                 session.setProgram (*inst, target);
                 check (session.currentProgram (*inst) == target, "load an OB-Xf patch (" + programs[target] + ")");
                 const auto b = test::renderToBuffer (session, sr, true);
-                check (test::rms (b) > 0.002f && std::abs (test::rms (a) - test::rms (b)) > 1.0e-4f,
-                       "another OB-Xf patch sounds different (rms " + juce::String (test::rms (a), 4) + " → " + juce::String (test::rms (b), 4) + ")");
+                check (test::rms (b) > 0.002f && test::colourDifference (a, b, sr) > 1.0f,
+                       "another OB-Xf patch sounds different (by " + juce::String (test::colourDifference (a, b, sr), 1) + " dB)");
 
                 if (auto* wrapped = dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (inst)->getAudioPluginInstance()))
                 {
@@ -4616,8 +4616,8 @@ inline int runSelfTest()
                     const auto b = test::renderToBuffer (session, sr, true);
                     const auto peakB = b.getNumSamples() > 0 ? b.getMagnitude (0, b.getNumSamples()) : 0.0f;
                     check (session.currentProgram (*inst) == p && std::isfinite (peakB) && test::rms (b) > 0.001f && peakB < 2.0f
-                               && std::abs (test::rms (a) - test::rms (b)) > 1.0e-4f,
-                           "Vial preset " + programs[p] + " sounds (rms " + juce::String (test::rms (b), 4) + ")");
+                               && test::colourDifference (a, b, sr) > 1.0f,
+                           "Vial preset " + programs[p] + " sounds (rms " + juce::String (test::rms (b), 4) + ", " + juce::String (test::colourDifference (a, b, sr), 1) + " dB from the first)");
                 }
 
                 // 상태(프리셋 이름 포함)가 플러그인 상태로 저장되고 되돌아오는지

@@ -3,7 +3,9 @@
 #include "../bridge/Bridge.h"
 
 #include "../engine/Session.h"
+#include <array>
 #include <iostream>
+#include <numeric>
 
 namespace pd::test
 {
@@ -119,6 +121,38 @@ inline float rms (const juce::AudioBuffer<float>& b, int start = 0, int num = -1
         return 0.0f;
 
     return b.getRMSLevel (0, start, num);
+}
+
+/** 두 소리의 음색이 얼마나 다른지 (dB): 대역 여섯의 몫을 견줘 가장 크게 다른 것. 크기만 다르면 0 이다.
+    크기(rms)를 견주면, 처음 위상이 제멋대로인 신스에서는 다른 소리가 우연히 같은 크기일 때가 있다. */
+inline float colourDifference (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, double rate)
+{
+    const auto shares = [rate] (const juce::AudioBuffer<float>& sound)
+    {
+        constexpr double splits[] = { 150.0, 400.0, 1000.0, 2500.0, 6000.0 };
+        std::array<double, std::size (splits)> low {};
+        std::array<double, std::size (splits) + 1> energy {};
+        for (int i = 0; i < sound.getNumSamples(); ++i)
+        {
+            auto rest = (double) sound.getSample (0, i);
+            for (size_t k = 0; k < low.size(); ++k)
+            {
+                low[k] += (1.0 - std::exp (-juce::MathConstants<double>::twoPi * splits[k] / rate)) * (rest - low[k]);
+                energy[k] += low[k] * low[k];
+                rest -= low[k];
+            }
+            energy.back() += rest * rest;
+        }
+        const auto all = std::accumulate (energy.begin(), energy.end(), 1.0e-12);
+        for (auto& e : energy)
+            e = 10.0 * std::log10 (e / all + 1.0e-6);
+        return energy;
+    };
+    const auto x = shares (a), y = shares (b);
+    auto most = 0.0;
+    for (size_t k = 0; k < x.size(); ++k)
+        most = juce::jmax (most, std::abs (x[k] - y[k]));
+    return (float) most;
 }
 
 } // namespace pd::test
