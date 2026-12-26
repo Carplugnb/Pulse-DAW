@@ -410,6 +410,7 @@ Load takeLoad()
     l.average = length > 0 ? (double) busy / (double) length : 0.0;
     l.worst = (double) worstPerMille.exchange (0) / 1000.0;
     l.blocks = blocks.exchange (0);
+    l.worstMs = l.blocks > 0 ? l.worst * (double) length * 1.0e-6 / l.blocks : 0.0;
     l.late = lateBlocks.exchange (0);
     return l;
 }

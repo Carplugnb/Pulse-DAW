@@ -1,11 +1,40 @@
 #pragma once
 
 #include "../engine/Session.h"
+#include <tracktion_graph/tracktion_graph.h>
 
 #if ! JUCE_ANDROID
 
+namespace tracktion::inline graph { extern std::atomic<void (*) (int index)> pulseWorkerStarted; }
+
 namespace pd::test
 {
+
+/** 안드로이드처럼: 오디오 콜백만 실시간이고 일꾼은 보통 스레드로 저마다 제 코어에 앉는다 (PD_REALTIME=1. 루트이거나 CAP_SYS_NICE 가 있어야 한다).
+    소리 스레드가 무엇이든 돌며 기다리는 곳이 남아 있으면 소리가 1초 넘게 멈춘다 (tools/patch_tracktion.sh 의 13 · 15). */
+inline bool likeAndroid() { return juce::SystemStats::getEnvironmentVariable ("PD_REALTIME", {}).isNotEmpty(); }
+
+inline void beRealtime ([[maybe_unused]] bool should)
+{
+   #if JUCE_LINUX
+    sched_param how {};
+    how.sched_priority = should ? 2 : 0;
+    if (pthread_setschedparam (pthread_self(), should ? SCHED_FIFO : SCHED_OTHER, &how) != 0)
+        std::cout << "PD_REALTIME: not allowed here" << std::endl;
+   #endif
+}
+
+inline void seatWorker ([[maybe_unused]] int index)
+{
+   #if JUCE_LINUX
+    juce::Thread::sleep (30); // 엔진이 이 스레드를 만들자마자 우선순위를 올린다. 그다음에
+    beRealtime (false);
+    cpu_set_t seat;
+    CPU_ZERO (&seat);
+    CPU_SET (index % juce::jmax (1, juce::SystemStats::getNumCpus()), &seat);
+    sched_setaffinity (0, sizeof (seat), &seat);
+   #endif
+}
 
 /** 스피커가 없는 기계(개발 서버 · CI)에서 소리 장치 노릇을 한다: 실제 시간에 맞춰 블록을 달라고 하고, 받은 소리는 버린다.
     장치가 없으면 엔진이 재생 그래프를 만들지 않아서, 재생 · 끊김 · 그래프를 만드는 시간을 실기기에서만 볼 수 있었다. */
@@ -69,6 +98,8 @@ public:
 private:
     void run() override
     {
+        if (likeAndroid())
+            beRealtime (true);
         juce::AudioBuffer<float> out (2, block_);
         const auto period = 1000.0 * block_ / rate_ * clockScale();
         auto due = juce::Time::getMillisecondCounterHiRes() + period;
@@ -125,6 +156,8 @@ inline bool useClockedAudio (Session& session, int blockSize = 0)
     const auto block = blockSize > 0 ? blockSize : juce::SystemStats::getEnvironmentVariable ("PD_CLOCKED_AUDIO", {}).getIntValue();
     if (block <= 0)
         return false;
+    if (likeAndroid())
+        tracktion::graph::pulseWorkerStarted = seatWorker;
     auto& dm = session.deviceManager();
     dm.addAudioDeviceType (std::make_unique<ClockedAudioDeviceType> (block));
     dm.setCurrentAudioDeviceType (ClockedAudioDeviceType::name(), true);

@@ -37,6 +37,7 @@ struct Load
 {
     double average = 0.0; // 0..1 (1 을 넘으면 밀린다)
     double worst = 0.0;   // 가장 오래 걸린 블록
+    double worstMs = 0.0; // 그것을 시간으로 (블록의 길이가 그동안 그대로였다고 보고)
     int blocks = 0;       // 잰 블록 수
     int late = 0;         // 블록 길이를 넘긴 수
 };
