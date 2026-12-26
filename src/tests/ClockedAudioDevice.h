@@ -3,6 +3,12 @@
 #include "../engine/Session.h"
 #include <tracktion_graph/tracktion_graph.h>
 
+#if JUCE_LINUX
+ #include <sched.h>
+ #include <sys/syscall.h>
+ #include <unistd.h>
+#endif
+
 #if ! JUCE_ANDROID
 
 namespace tracktion::inline graph { extern std::atomic<void (*) (int index)> pulseWorkerStarted; }
@@ -14,12 +20,12 @@ namespace pd::test
     소리 스레드가 무엇이든 돌며 기다리는 곳이 남아 있으면 소리가 1초 넘게 멈춘다 (tools/patch_tracktion.sh 의 13 · 15). */
 inline bool likeAndroid() { return juce::SystemStats::getEnvironmentVariable ("PD_REALTIME", {}).isNotEmpty(); }
 
-inline void beRealtime ([[maybe_unused]] bool should)
+inline void beRealtime ([[maybe_unused]] int priority)
 {
    #if JUCE_LINUX
     sched_param how {};
-    how.sched_priority = should ? 2 : 0;
-    if (pthread_setschedparam (pthread_self(), should ? SCHED_FIFO : SCHED_OTHER, &how) != 0)
+    how.sched_priority = priority;
+    if (pthread_setschedparam (pthread_self(), priority > 0 ? SCHED_FIFO : SCHED_OTHER, &how) != 0)
         std::cout << "PD_REALTIME: not allowed here" << std::endl;
    #endif
 }
@@ -28,13 +34,53 @@ inline void seatWorker ([[maybe_unused]] int index)
 {
    #if JUCE_LINUX
     juce::Thread::sleep (30); // 엔진이 이 스레드를 만들자마자 우선순위를 올린다. 그다음에
-    beRealtime (false);
+    beRealtime (0);
     cpu_set_t seat;
     CPU_ZERO (&seat);
     CPU_SET (index % juce::jmax (1, juce::SystemStats::getNumCpus()), &seat);
     sched_setaffinity (0, sizeof (seat), &seat);
    #endif
 }
+
+/** 휴대폰에서는 더 급한 스레드(화면 · 무선)가 블록 한가운데에 소리 스레드를 다른 코어로 밀어내고, 소리 스레드는 거기서 일하던 일꾼을 밀어낸다.
+    여기서도 블록마다 한 번, 아무 때나 아무 코어로 옮긴다. 블록이 끝나지 않으면 더 옮기지 않는다: 옮긴 덕분에 풀려 버리면 멈춤이 보이지 않는다 */
+class Shover final : private juce::Thread
+{
+public:
+    Shover (const std::atomic<juce::int64>& blocksStarted, [[maybe_unused]] int blockMicroseconds)
+        : juce::Thread ("Shover"), blocks_ (blocksStarted), length_ (blockMicroseconds)
+    {
+       #if JUCE_LINUX
+        victim_ = (int) syscall (SYS_gettid);
+        startThread();
+       #endif
+    }
+    ~Shover() override { stopThread (1000); }
+
+private:
+    void run() override
+    {
+       #if JUCE_LINUX
+        beRealtime (3);
+        juce::Random random;
+        for (juce::int64 seen = 0; ! threadShouldExit();)
+        {
+            const auto now = blocks_.load();
+            usleep ((useconds_t) (now == seen ? 200 : random.nextInt (length_)));
+            if (std::exchange (seen, now) == now)
+                continue;
+            cpu_set_t there;
+            CPU_ZERO (&there);
+            CPU_SET (random.nextInt (juce::SystemStats::getNumCpus()), &there);
+            sched_setaffinity (victim_, sizeof (there), &there);
+        }
+       #endif
+    }
+
+    const std::atomic<juce::int64>& blocks_;
+    const int length_;
+    int victim_ = 0;
+};
 
 /** 스피커가 없는 기계(개발 서버 · CI)에서 소리 장치 노릇을 한다: 실제 시간에 맞춰 블록을 달라고 하고, 받은 소리는 버린다.
     장치가 없으면 엔진이 재생 그래프를 만들지 않아서, 재생 · 끊김 · 그래프를 만드는 시간을 실기기에서만 볼 수 있었다. */
@@ -98,14 +144,20 @@ public:
 private:
     void run() override
     {
-        if (likeAndroid())
-            beRealtime (true);
         juce::AudioBuffer<float> out (2, block_);
         const auto period = 1000.0 * block_ / rate_ * clockScale();
+        std::atomic<juce::int64> started { 0 };
+        std::unique_ptr<Shover> shover;
+        if (likeAndroid())
+        {
+            beRealtime (2);
+            shover = std::make_unique<Shover> (started, juce::roundToInt (period * 1000.0));
+        }
         auto due = juce::Time::getMillisecondCounterHiRes() + period;
         while (! threadShouldExit())
         {
             out.clear();
+            ++started;
             callback_->audioDeviceIOCallbackWithContext (nullptr, 0, out.getArrayOfWritePointers(), juce::jmin (2, active_.countNumberOfSetBits()), block_, {});
             if (tap() != nullptr)
                 tap() (out, due - period + 2000.0 * block_ / rate_, rate_);
