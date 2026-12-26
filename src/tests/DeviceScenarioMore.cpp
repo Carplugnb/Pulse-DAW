@@ -942,7 +942,7 @@ void DeviceScenario::pluginSteps()
             const auto img = screenImage (true);
             const auto colours = colourCount (img), gpuColours = colourCount (topPart (img, 0.5f));
             log ("held " + way + ": " + view->describeScreen());
-            check (tall() == upright && colours > 20 && (extraName_ != "PDTestSynth" || noRealGpu() || gpuColours > 60),
+            check (tall() == upright && fillsWindow() && colours > 20 && (extraName_ != "PDTestSynth" || noRealGpu() || gpuColours > 60),
                    extraName_ + "'s screen is still there when the device is held " + way + " (" + juce::String (colours) + " colours, GPU part " + juce::String (gpuColours) + ", "
                        + juce::String (main_.getWidth()) + "x" + juce::String (main_.getHeight()) + ")");
             const auto r = view->touchForTest ({ 0.5f, 0.5f });

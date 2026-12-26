@@ -69,6 +69,8 @@ private:
     void turnSteps();   // 3 가운데: 곡을 트는 채로 기기를 돌린다 · 화면 자판 (DeviceScenarioTurn.cpp)
     void turnDevice (bool upright);
     bool tall() const;
+    /** 앱이 창을 다 쓰고 있는지 (상태 막대 · 카메라 구멍의 자리는 빼고) */
+    bool fillsWindow() const;
     bool wasTall_ = false;
     juce::Component::SafePointer<juce::TextEditor> typing_;
     void buildTempo();  // 1 의 끝: 빠르기 창 · Link (DeviceScenarioTempo.cpp)

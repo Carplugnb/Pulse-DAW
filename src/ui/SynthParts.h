@@ -793,8 +793,8 @@ protected:
         for (auto& s : sections_)
             all.push_back (s.get());
 
-        // 세워 든 폰: 칸마다 한 줄을 다 쓰고 위아래로 민다
-        const auto upright = area.getWidth() < 540 && area.getHeight() > area.getWidth() * 3 / 4;
+        // 세워 든 폰: 칸마다 한 줄을 다 쓰고 위아래로 민다 (눕힌 폰은 아무리 작아도 640 이다)
+        const auto upright = area.getWidth() < 540;
         for (auto* s : all)
             s->setAcross (upright);
         // 한쪽으로만 밀린다: 세우면 위아래, 눕히면 옆

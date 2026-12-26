@@ -1,5 +1,6 @@
 // 실기기 시나리오 3 의 가운데: 곡을 트는 채로 기기를 세웠다 눕혔다 한다.
-// 화면이 새 모양에 맞게 다시 놓이는지, 소리가 끊기지 않는지, 화면 자판이 올라와도 적는 칸이 보이는지.
+// 화면이 새 모양에 맞게 다시 놓이는지, 소리가 끊기지 않는지, 화면 자판이 올라와도 적는 칸이 보이는지, 기기의 언어가 바뀌어도 앱이 닫히지 않는지.
+#define JUCE_CORE_INCLUDE_JNI_HELPERS 1
 #include "DeviceScenario.h"
 #include "LayoutCheck.h"
 #include "../ui/LyricsPage.h"
@@ -14,9 +15,37 @@ namespace
         auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
         return d != nullptr ? d->keyboardInsets.getBottom() : 0;
     }
+
+    /** 안드로이드가 이 앱에 알리는 언어를 바꾼다 (13 부터). 빈 글이면 기기의 언어로 되돌린다.
+        설정에서 언어를 바꾼 것과 같은 일이 벌어진다: 받겠다고 적어 두지 않은 앱은 액티비티가 새로 만들어진다. */
+    bool changeLanguage ([[maybe_unused]] const juce::String& tag)
+    {
+       #if JUCE_ANDROID
+        if (juce::getAndroidSDKVersion() < 33)
+            return false;
+        auto* env = juce::getEnv();
+        const juce::LocalRef<jobject> manager { env->CallObjectMethod (juce::getAppContext().get(), juce::AndroidContext.getSystemService, juce::javaString ("locale").get()) };
+        if (manager == nullptr)
+            return false;
+        const juce::LocalRef<jclass> managerClass { env->GetObjectClass (manager) };
+        const juce::LocalRef<jclass> listClass { env->FindClass ("android/os/LocaleList") };
+        const auto parse = env->GetStaticMethodID (listClass, "forLanguageTags", "(Ljava/lang/String;)Landroid/os/LocaleList;");
+        const auto set = env->GetMethodID (managerClass, "setApplicationLocales", "(Landroid/os/LocaleList;)V");
+        if (parse != nullptr && set != nullptr)
+        {
+            const juce::LocalRef<jobject> list { env->CallStaticObjectMethod (listClass, parse, juce::javaString (tag).get()) };
+            env->CallVoidMethod (manager, set, list.get());
+        }
+        return ! juce::jniCheckHasExceptionOccurredAndClear() && parse != nullptr && set != nullptr;
+       #else
+        return false;
+       #endif
+    }
 }
 
 bool DeviceScenario::tall() const { return main_.getHeight() > main_.getWidth(); }
+
+bool DeviceScenario::fillsWindow() const { return top().getWidth() - main_.getWidth() <= 120 && top().getHeight() - main_.getHeight() <= 120; }
 
 void DeviceScenario::turnDevice (bool upright)
 {
@@ -43,7 +72,7 @@ void DeviceScenario::turnSteps()
             test::outside (main_, bad);
             test::squeezed (main_, bad);
             const auto size = juce::String (main_.getWidth()) + "x" + juce::String (main_.getHeight());
-            check (tall() == upright && bad.isEmpty(), juce::String (upright ? "held upright" : "held sideways") + " with " + what + " open, everything is in its place (" + size
+            check (tall() == upright && fillsWindow() && bad.isEmpty(), juce::String (upright ? "held upright" : "held sideways") + " with " + what + " open, everything is in its place (" + size
                                                            + ", " + juce::String (juce::roundToInt (took)) + " ms" + (bad.isEmpty() ? juce::String() : "; " + bad.joinIntoString ("; ").substring (0, 300)) + ")");
             check (session_.isPlaying(), "(the song goes on playing)");
             snap ("t-" + what.replaceCharacter (' ', '-') + (upright ? "-upright" : "-sideways"));
@@ -131,6 +160,21 @@ void DeviceScenario::turnSteps()
         waitUntil ("the keyboard to go away", 3000, [] { return keyboardHeight() <= 0; });
         then (400, [this] { check (main_.getY() >= 0, "(the screen comes back down when the keyboard goes away)"); });
     }
+
+    // 9. 곡이 열려 있을 때 기기의 언어가 바뀌어도(오른쪽에서 왼쪽으로 쓰는 언어로도) 앱은 그대로 있다. 닫혔으면 시나리오가 끝나지 못한다
+    then (100, [this]
+    {
+        if (! changeLanguage ("ar-EG"))
+            log ("the language can't be changed from here");
+    });
+    then (2000, [this]
+    {
+        juce::StringArray bad;
+        test::outside (main_, bad);
+        check (session_.tracks().size() > 0 && fillsWindow() && bad.isEmpty(), "changing the phone's language leaves the song open" + (bad.isEmpty() ? juce::String() : " (" + bad.joinIntoString ("; ").substring (0, 300) + ")"));
+        changeLanguage ({});
+    });
+    then (1500, [this] { check (fillsWindow(), "(and changing it back)"); });
 
     // 처음 들고 있던 방향으로
     then (100, [this] { turnDevice (wasTall_); });

@@ -49,7 +49,12 @@ manifest_xml = quoteattr(f'<manifest><application android:label="{"Pulse 공개�
                          + ('<service android:name="com.pocketdaw.app.HostService" android:exported="true"><intent-filter><action android:name="com.pocketdaw.winhost.HOST"/></intent-filter></service>' if windows_here else '') +
                          # 게임 루프 시나리오 수: 1 조작성 · 2 Windows 플러그인(Wine+Box64) · 3 곡 하나 끝까지 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 · 6 다른 앱에 플러그인 빌려주기 · 7 빌려 쓰기
                          '<meta-data android:name="com.google.test.loops" android:value="7"/>'
-                         '<activity><intent-filter><action android:name="android.intent.action.MAIN"/>'
+                         # 여기 적지 않은 것이 바뀌면 안드로이드가 액티비티를 새로 만들고, JUCE 앱은 그대로 끝난다: 폴드를 펴거나 외부 화면(DeX)에 꽂아
+                         # 화소 밀도가 바뀔 때, 글자 크기 · 언어를 바꿨을 때, 배경화면이 바뀌어 시스템 색이 달라졌을 때(assetsPaths: 안드로이드 16 부터 듣는다)도
+                         # 곡이 닫히지 않게 모두 받는다 (화면은 src/Main.cpp 가 다시 놓는다)
+                         '<activity android:configChanges="keyboard|keyboardHidden|orientation|screenSize|navigation|smallestScreenSize|screenLayout|uiMode'
+                         '|density|fontScale|fontWeightAdjustment|locale|layoutDirection|grammaticalGender|colorMode|assetsPaths|touchscreen|mcc|mnc">'
+                         '<intent-filter><action android:name="android.intent.action.MAIN"/>'
                          '<category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
                          '<intent-filter><action android:name="com.google.intent.action.TEST_LOOP"/>'
                          '<category android:name="android.intent.category.DEFAULT"/>'

@@ -255,7 +255,7 @@ public:
         nameArea_ = narrow() ? first : header;
         if (audition_ != nullptr)
         {
-            audition_->setForcedFold (getHeight() < 400);
+            audition_->setForcedFold (getHeight() < (getWidth() < 540 ? 480 : 400)); // 세운 작은 폰은 머리줄이 둘이라 더 모자라다
             audition_->setBounds (r.removeFromBottom (audition_->preferredHeight()));
         }
         if (screenTools() != nullptr)

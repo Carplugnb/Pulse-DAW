@@ -135,6 +135,19 @@ inline void squeezed (juce::Component& parent, juce::StringArray& bad)
     }
 }
 
+/** 글자가 줄임표로 잘린 고르기 칸 (세운 휴대폰에서 '오실레이터' 가 '오…' 로 보였다) */
+inline void cutChoices (juce::Component& parent, juce::StringArray& bad)
+{
+    for (auto* c : parent.getChildren())
+    {
+        if (! c->isVisible() || c->getBounds().isEmpty())
+            continue;
+        if (auto* s = dynamic_cast<ui::Segmented*> (c); s != nullptr && s->cutText().isNotEmpty())
+            bad.addIfNotAlreadyThere ("cut choice '" + s->cutText() + "' in " + juce::String (s->getWidth()) + "x" + juce::String (s->getHeight()));
+        cutChoices (*c, bad);
+    }
+}
+
 /** 몇 픽셀만 밀리는 방향이 있는 영역: 스크롤 막대가 자리를 먹은 만큼 내용이 넘쳐 다른 쪽 막대까지 뜨고, 밀 때 옆으로도 흔들린다 */
 inline void barelyScrolls (juce::Component& parent, juce::StringArray& bad)
 {

@@ -109,14 +109,50 @@ public:
         auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (screen);
         if (display == nullptr || screen.isEmpty())
             return {};
+        // 화면 크기를 아직 옛것으로 알고 있다 (refreshDisplay): 자리로 셈하면 돌린 만큼을 막대가 덮은 줄 안다
+        if (! coveredBy (*display, screen))
+            return display->safeAreaInsets;
 
         const auto safe = display->safeAreaInsets.subtractedFrom (display->logicalBounds.getSmallestIntegerContainer());
         return { juce::jmax (0, safe.getY() - screen.getY()), juce::jmax (0, safe.getX() - screen.getX()),
                  juce::jmax (0, screen.getBottom() - safe.getBottom()), juce::jmax (0, screen.getRight() - safe.getRight()) };
     }
 
+    static bool coveredBy (const juce::Displays::Display& display, juce::Rectangle<int> window)
+    {
+        return display.logicalBounds.getSmallestIntegerContainer().expanded (2).contains (window);
+    }
+
+    /** 화면의 크기와 화소 밀도를 안드로이드에 다시 묻는다. 달라졌으면 JUCE 가 창을 다시 놓는다. */
+    static void askDisplayAgain()
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        const_cast<juce::Displays&> (juce::Desktop::getInstance().getDisplays()).refresh();
+       #endif
+    }
+
+    /** 기기를 돌린 바로 그때는 안드로이드가 화면 크기를 옛것으로 알려 줄 때가 있고, JUCE 는 그 뒤로 다시 묻지 않는다.
+        (Windows 플러그인을 띄워 바쁜 휴대폰을 눕혔더니 앱이 왼쪽 절반에만 그려졌다) 창이 화면 밖으로 나가 있으면 다시 묻는다.
+        본래 화면 밖에 걸쳐 있는 창(DeX)일 수도 있으니 같은 자리에서는 몇 번만 묻는다. */
+    void refreshDisplay()
+    {
+       #if JUCE_ANDROID || JUCE_IOS
+        const auto screen = getScreenBounds();
+        auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (screen);
+        if (display == nullptr || screen.isEmpty() || coveredBy (*display, screen))
+            timesAsked_ = 0;
+        else if (askedAt_ != screen || timesAsked_ < 20)
+        {
+            timesAsked_ = askedAt_ == screen ? timesAsked_ + 1 : 1;
+            askedAt_ = screen;
+            askDisplayAgain();
+        }
+       #endif
+    }
+
     void timerCallback() override
     {
+        refreshDisplay();
         const auto now = safeInsets();
         if (now != lastInsets_)
         {
@@ -176,6 +212,8 @@ private:
     Session& session_;
     juce::BorderSize<int> lastInsets_;
     int lift_ = 0; // 화면 자판 때문에 밀어 올린 만큼
+    juce::Rectangle<int> askedAt_; // refreshDisplay: 어느 자리에서
+    int timesAsked_ = 0;           // 몇 번 물었는지
 };
 
 /** --runtime-setup: Windows 플러그인 런타임을 받아 깔고 준비하는 것만 (UI 없이). 단계가 바뀔 때마다 한 줄씩 찍는다.
@@ -379,6 +417,9 @@ public:
     {
         if (session_ != nullptr && std::exchange (linkPaused_, false))
             session_->link().setEnabled (true);
+        // 설정에서 화면 크게 보기를 바꾸고 돌아왔으면 창 크기는 그대로라 JUCE 가 모른다
+        if (window_ != nullptr)
+            MainWindow::askDisplayAgain();
     }
 
     bool backButtonPressed() override

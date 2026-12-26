@@ -128,7 +128,7 @@ private:
 };
 
 //==============================================================================
-/** 몇 개 중 하나 고르기. */
+/** 몇 개 중 하나 고르기. 칸은 고르게 나누고, 그래서 글자가 잘릴 만큼 좁으면 글자 길이에 맞춰 나눈다. */
 class Segmented : public juce::Component
 {
 public:
@@ -143,15 +143,36 @@ public:
             p->isChecked = [this, i] { return selected_ == i; };
             addAndMakeVisible (p);
         }
+        divide();
     }
 
     std::function<void (int)> onChange;
     a11y::Proxy* optionProxy (int i) { return proxies_[i]; }
     void resized() override
     {
-        const auto w = (float) getWidth() / (float) juce::jmax (1, options_.size());
+        divide();
         for (int i = 0; i < proxies_.size(); ++i)
-            proxies_[i]->setBounds (juce::Rectangle<float> (w * (float) i, 0.0f, w, (float) getHeight()).toNearestInt());
+            proxies_[i]->setBounds (cellAt ((float) i).toNearestInt());
+    }
+
+    /** i 번째 칸의 자리. 사이 값이면 두 칸 사이 (고른 칸의 바탕이 미끄러지는 동안). */
+    juce::Rectangle<float> cellAt (float i) const
+    {
+        const auto last = options_.size() - 1;
+        if (last < 0)
+            return {};
+        const auto a = (size_t) juce::jlimit (0, last, (int) std::floor (i)), b = juce::jmin ((size_t) last, a + 1);
+        const auto t = juce::jlimit (0.0f, 1.0f, i - (float) a);
+        const auto left = edges_[a] + (edges_[b] - edges_[a]) * t, right = edges_[a + 1] + (edges_[b + 1] - edges_[a + 1]) * t;
+        return { left, 0.0f, right - left, (float) getHeight() };
+    }
+    /** 검사용: 글자가 줄임표로 잘리는 칸 (없으면 빈 글) */
+    juce::String cutText() const
+    {
+        for (int i = 0; i < options_.size(); ++i)
+            if (textNeed (options_[i]) * squeeze > cellAt ((float) i).getWidth() - 2.0f * textMargin + 1.0f)
+                return options_[i];
+        return {};
     }
 
     void setSelected (int i, juce::NotificationType n = juce::dontSendNotification)
@@ -177,7 +198,6 @@ public:
         const auto box = r.reduced (0.5f);
         const auto rad = box.getHeight() * 0.5f;
         const auto alpha = isEnabled() ? 1.0f : 0.38f;
-        const auto w = box.getWidth() / (float) juce::jmax (1, options_.size());
         g.setFont (theme::font (theme::type::label, true));
         {
             // 고른 칸 바탕 (움직이는 중이면 두 칸 사이). 알약 테두리 안으로 잘라 양 끝 칸도 둥글게
@@ -186,16 +206,16 @@ public:
             outline.addRoundedRectangle (box, rad);
             g.reduceClipRegion (outline);
             g.setColour (theme::secondaryContainer.withMultipliedAlpha (alpha));
-            g.fillRect (juce::Rectangle<float> (box.getX() + w * slide_.get(), box.getY(), w, box.getHeight()));
+            g.fillRect (cellAt (slide_.get()));
         }
         for (int i = 0; i < options_.size(); ++i)
         {
-            auto cell = juce::Rectangle<float> (box.getX() + w * (float) i, box.getY(), w, box.getHeight());
+            const auto cell = cellAt ((float) i);
             // 글자색은 바탕이 그 칸에 얼마나 와 있는지에 따라
             const auto cover = juce::jlimit (0.0f, 1.0f, 1.0f - std::abs (slide_.get() - (float) i));
             g.setColour (theme::text.interpolatedWith (theme::onSecondaryContainer, cover).withMultipliedAlpha (alpha));
-            auto label = cell.reduced (6.0f, 0.0f);
-            const auto textW = juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label, true), options_[i]);
+            auto label = cell.reduced (textMargin, 0.0f);
+            const auto textW = textWidth (options_[i]);
             if (i == selected_ && ! slide_.running() && textW + 22.0f < label.getWidth())
             {
                 // 체크 + 글자를 가운데로
@@ -208,15 +228,15 @@ public:
                 g.strokePath (tick, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 label = juce::Rectangle<float> (tickBox.getRight() + 6.0f, cell.getY(), textW + 2.0f, cell.getHeight());
             }
-            if (textW > label.getWidth() && cell.getHeight() >= 36.0f && options_[i].containsChar (' '))
+            if (textW > label.getWidth() && mayTakeTwoLines (options_[i]))
             {
                 // 좁으면 두 줄로, 띄어 쓴 자리에서 나눈다 ("1/16 / 셋잇단")
                 auto two = label.withSizeKeepingCentre (label.getWidth(), 32.0f).toNearestInt();
-                g.drawFittedText (options_[i].upToLastOccurrenceOf (" ", false, false), two.removeFromTop (16), juce::Justification::centred, 1, 0.8f);
-                g.drawFittedText (options_[i].fromLastOccurrenceOf (" ", false, false), two, juce::Justification::centred, 1, 0.8f);
+                g.drawFittedText (options_[i].upToLastOccurrenceOf (" ", false, false), two.removeFromTop (16), juce::Justification::centred, 1, squeeze);
+                g.drawFittedText (options_[i].fromLastOccurrenceOf (" ", false, false), two, juce::Justification::centred, 1, squeeze);
             }
             else
-                g.drawFittedText (options_[i], label.toNearestInt(), juce::Justification::centred, 1, 0.8f);
+                g.drawFittedText (options_[i], label.toNearestInt(), juce::Justification::centred, 1, squeeze);
             if (i > 0)
             {
                 g.setColour (theme::outline.withMultipliedAlpha (alpha));
@@ -231,11 +251,43 @@ public:
     {
         if (options_.isEmpty() || ! getLocalBounds().contains (e.getPosition()) || ScrollGuard::scrolling (e))
             return;
-        setSelected ((int) ((float) e.x / ((float) getWidth() / (float) options_.size())), juce::sendNotification);
+        auto i = 0;
+        while (i < options_.size() - 1 && (float) e.x >= edges_[(size_t) i + 1])
+            ++i;
+        setSelected (i, juce::sendNotification);
     }
 
 private:
+    static constexpr float textMargin = 6.0f, squeeze = 0.8f; // 글자는 여기까지 좁혀 적고, 더 좁으면 줄임표가 된다
+
+    static float textWidth (const juce::String& s) { return juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label, true), s); }
+    bool mayTakeTwoLines (const juce::String& s) const { return getHeight() >= 36 && s.containsChar (' '); }
+    float textNeed (const juce::String& s) const
+    {
+        return mayTakeTwoLines (s) ? juce::jmax (textWidth (s.upToLastOccurrenceOf (" ", false, false)), textWidth (s.fromLastOccurrenceOf (" ", false, false))) : textWidth (s);
+    }
+
+    /** 칸을 나눈다 (edges_: 칸마다 왼쪽 끝, 맨 뒤는 오른쪽 끝) */
+    void divide()
+    {
+        const auto n = (size_t) options_.size();
+        const auto all = (float) getWidth(), even = all / (float) juce::jmax ((size_t) 1, n);
+        edges_.assign (n + 1, 0.0f);
+        std::vector<float> widths (n, even);
+        auto need = 0.0f;
+        auto tight = false;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const auto text = textNeed (options_[(int) i]);
+            tight = tight || text * 0.9f > even - 2.0f * textMargin;
+            need += widths[i] = text + 2.0f * textMargin;
+        }
+        for (size_t i = 0; i < n; ++i)
+            edges_[i + 1] = edges_[i] + (! tight ? even : need < all ? widths[i] + (all - need) / (float) n : widths[i] * all / need);
+    }
+
     juce::StringArray options_;
+    std::vector<float> edges_;
     int selected_ = 0;
     Glide slide_ { *this, 0.0f };
     juce::OwnedArray<a11y::Proxy> proxies_;

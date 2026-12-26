@@ -326,9 +326,9 @@ protected:
     {
         auto r = getLocalBounds();
         auto row = r.removeFromTop (48).reduced (8, 2);
-        // 낮은 화면(눕힌 폰)에서는 쪽 단추와 한 줄에
+        // 낮은 화면(눕힌 폰)에서는 쪽 단추와 한 줄에. 세운 폰은 너비가 모자라다
         beside_ = {};
-        if (getHeight() < 340)
+        if (getHeight() < 340 && getWidth() >= 540)
         {
             beside_ = row.removeFromLeft (juce::jmin (430, row.getWidth() * 11 / 20));
             row.removeFromLeft (8);

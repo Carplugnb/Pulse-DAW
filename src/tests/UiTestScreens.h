@@ -60,7 +60,7 @@ void uiTestScreens (Session& session, MainComponent& main, test::Checker& check,
             if (main.pluginsArea().detail() == nullptr || main.pluginsArea().detail()->view() != view)
                 continue; // 자기 화면이 없는 것
             ++opened;
-            for (const auto& [name, w, h] : { std::tuple<const char*, int, int> { "up", 412, 880 }, { "side", 832, 384 }, { "small", 360, 700 } })
+            for (const auto& [name, w, h] : { std::tuple<const char*, int, int> { "up", 412, 880 }, { "side", 832, 384 }, { "small", 360, 700 }, { "tiny", 360, 640 } })
             {
                 main.setSize (w, h);
                 pump (160);
@@ -70,6 +70,7 @@ void uiTestScreens (Session& session, MainComponent& main, test::Checker& check,
                 test::outside (main, here);
                 test::squeezed (main, here);
                 test::barelyScrolls (main, here);
+                test::cutChoices (main, here);
                 // 간단히: 손잡이는 손가락 크기, 건반은 알림이 덮지 않는다
                 if (auto* quick = main.pluginsArea().detail() != nullptr ? main.pluginsArea().detail()->quickView() : nullptr)
                 {
@@ -88,7 +89,7 @@ void uiTestScreens (Session& session, MainComponent& main, test::Checker& check,
                 }
                 for (const auto& line : here)
                     bad.add (String (viewName) + " " + name + ": " + line);
-                if (String (name) != "small" && (view != View::native || b.ours())) // 남이 그린 화면의 글자는 우리가 고를 수 없다
+                if (String (name) != "tiny" && (view != View::native || b.ours())) // 남이 그린 화면의 글자는 우리가 고를 수 없다
                     snapshot ("scr-" + b.id + "-" + viewName + "-" + name);
             }
         }
@@ -101,6 +102,27 @@ void uiTestScreens (Session& session, MainComponent& main, test::Checker& check,
         pump (40);
     }
     check (opened > 40, "(" + String (opened) + " screens of built-in instruments and effects)");
+
+    // 플러그인 목록이 열려 있을 때 뜬 알림은 타일의 단추를 덮지 않는다 (세운 작은 폰에서 '화면' 을 눌렀는데 알림이 눌렸다)
+    {
+        session.select (host, nullptr);
+        main.pluginsArea().closeDetail();
+        main.showPanel (MainComponent::Panel::plugins);
+        juce::StringArray covered;
+        for (const auto& [w, h] : { std::pair (412, 880), std::pair (360, 640), std::pair (832, 384), std::pair (640, 360), std::pair (1205, 753) })
+        {
+            main.setSize (w, h);
+            pump (200);
+            main.snackbar().show ("test");
+            const auto notice = main.snackbar().getBounds();
+            for (int i = 0; i < main.pluginsArea().numTiles(); ++i)
+                for (auto* child : main.pluginsArea().tile (i)->getChildren())
+                    if (auto* button = dynamic_cast<juce::Button*> (child); button != nullptr && button->isShowing() && main.getLocalArea (button, button->getLocalBounds()).intersects (notice))
+                        covered.add (String (w) + "x" + String (h) + " " + (button->getTitle().isNotEmpty() ? button->getTitle() : button->getButtonText()));
+            main.snackbar().setVisible (false);
+        }
+        check (main.pluginsArea().numTiles() > 0 && covered.isEmpty(), "a notice leaves the buttons of the plug-in tiles free (" + covered.joinIntoString (", ") + ")");
+    }
 
     // 눕힌 휴대폰에서 악기를 열면 화면을 다 쓰고, 세우면 트랙과 나누고, 닫으면 목록이 트랙과 나란하다. 사람이 나눠 놓은 것은 그대로 둔다
     {
