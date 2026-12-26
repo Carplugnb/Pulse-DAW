@@ -29,7 +29,7 @@ on:
         options: [robo, gameloop, return]
         default: robo
       scenario:
-        description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지 · 4 한계 재기(트랙 수 · 지연 · 켜지는 시간) · 5 노래하는 트랙과 직접 만든 악기 · 6 함께 깐 닫힌 판에 Windows 플러그인 빌려주기 (2,6 과 addon_run)'
+        description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지 · 4 한계 재기(트랙 수 · 지연 · 켜지는 시간) · 5 노래하는 트랙과 직접 만든 악기 · 6 함께 깐 닫힌 판에 Windows 플러그인 빌려주기 (2,6 과 addon_run) · 8 뒤로 갔다 오기 · 10~39 켜고 닫기 (10,11,12 …)'
         type: string
         default: '1'
       edition:
@@ -351,7 +351,7 @@ jobs:
       # 시나리오 2: 가장 최근에 성공한 Windows 브리지 빌드의 런타임 묶음 · 시험 신스를 기기 Download 폴더에 넣는다
       - name: Wine 런타임 묶음 받기 (시나리오 2)
         id: wine
-        if: steps.key.outputs.ok == '1' && contains(inputs.scenario, '2')
+        if: steps.key.outputs.ok == '1' && contains(format(',{0},', inputs.scenario), ',2,')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

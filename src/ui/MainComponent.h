@@ -171,6 +171,11 @@ public:
     /** 작은 화면에서 플러그인 화면이 창 전체를 혼자 쓰는 중 */
     bool pluginHasWholeWindow() const { return soloPlugin(); }
     bool isRenderingWithGpu() const { return gl_.isAttached(); }
+    /** 앱이 뒤로 갔다 / 돌아왔다. 화면이 사라지기 전에 GPU 로 그리기를 놓는다 (App::suspended). */
+    void setAway (bool away);
+    bool isAway() const { return away_; }
+    /** 시험: 뒤로 가도 GPU 그리기를 그대로 둔다 (0.21 까지처럼. 시나리오 8 이 둘을 견준다) */
+    static bool keepGpuWhenAway;
     void toggleMaximized() { setMaximized (! maximized_); }
     /** 위 트랙과 아래 영역 사이 손잡이 (시험에서도 쓴다). */
     juce::Rectangle<int> handleArea() const;
@@ -352,6 +357,7 @@ private:
     void renderProbeTick();
     int probePhase_ = 0, probeStep_ = 0;
     bool probeForceSoftware_ = false;
+    bool away_ = false;
     double probeSum_[2] {}, probeMax_[2] {}, probeFrame_[2] {};
     double hapticLatencyMs_ = -1.0;
     juce::String shownRecordError_;
