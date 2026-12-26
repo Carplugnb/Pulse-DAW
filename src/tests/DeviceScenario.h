@@ -25,7 +25,7 @@ public:
 
     /** 안드로이드: 게임 루프로 켜졌는지 (TEST_LOOP 인텐트). */
     static bool launchedAsTestLoop();
-    /** 몇 번 시나리오인지 (게임 루프 인텐트의 scenario, PC 는 PD_SCENARIO): 1 조작성 · 2 Windows 플러그인 · 3 곡 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 · 8 뒤로 갔다 오기 · 10~39 켜고 닫기 */
+    /** 몇 번 시나리오인지 (게임 루프 인텐트의 scenario, PC 는 PD_SCENARIO): 1 조작성 · 2 Windows 플러그인 · 3 곡 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 · 8 뒤로 갔다 오기 · 9 멈춤 기록 · 10~39 켜고 닫기 */
     static int scenarioNumber();
     /** 결과 폴더: 안드로이드는 /sdcard/Android/data/<패키지>/files/scenario (Test Lab 이 가져간다). */
     static juce::File defaultOutputFolder();
@@ -54,6 +54,7 @@ private:
     void buildBench(); // 4: 한계 재기 (DeviceScenarioBench.cpp)
     void buildStudio(); // 5: 노래하는 트랙 · 직접 만든 신스와 이펙트 (DeviceScenarioStudio.cpp)
     void buildAway();   // 8: 뒤로 갔다 오기 (DeviceScenarioAway.cpp)
+    void buildStuck();  // 9: 멈춘 화면을 적는지
     void buildLeave();  // 10 부터 39: 켜고 바로 닫기
     void busySong();
     int rounds_ = 0;

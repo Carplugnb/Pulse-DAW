@@ -3263,7 +3263,7 @@ void BridgedInstance::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const auto until = juce::Time::getMillisecondCounter() + 2000;
         while (s->responseSeq.load (std::memory_order_acquire) != s->requestSeq.load (std::memory_order_relaxed)
                && juce::Time::getMillisecondCounter() < until && isAlive())
-            std::this_thread::yield();
+            std::this_thread::sleep_for (std::chrono::microseconds (100));
         pipePending_ = false;
     }
 
@@ -3584,12 +3584,14 @@ bool BridgedInstance::processChunk (juce::AudioBuffer<float>& buffer, int start,
     int spins = 0;
     while (s->responseSeq.load (std::memory_order_acquire) != seq)
     {
-        if (++spins < 4000)
-            cpuPause();
+        // 처음 잠깐만 돌고, 그 뒤로는 잔다: 우리가 실시간 오디오 스레드면, 답을 만들 프로세스가 이 코어를 기다리고 있을 때 비켜 주지 않는다 (yield 로는 안 된다)
+        const auto resting = ++spins >= 4000;
+        if (resting)
+            std::this_thread::sleep_for (std::chrono::microseconds (50));
         else
-            std::this_thread::yield();
+            cpuPause();
 
-        if ((spins & 63) == 0 && (juce::Time::getHighResolutionTicks() > deadline || ! isAlive()))
+        if ((resting || (spins & 63) == 0) && (juce::Time::getHighResolutionTicks() > deadline || ! isAlive()))
         {
             buffer.clear (start, num);
             ++lateBlocks_;

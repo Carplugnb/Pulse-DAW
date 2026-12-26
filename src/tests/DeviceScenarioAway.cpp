@@ -6,10 +6,12 @@ namespace pd
 {
 
 /** 8: 앱이 뒤로 갔다 돌아오기를 거듭하고, GPU 그리기를 떼었다 붙이기를 거듭한다.
+    9: 화면 스레드를 일부러 3.5초 세워, 멈춘 동안 모든 스레드의 자리가 적히는지 본다 (기록하는 쪽의 시험).
     10 부터 39: 곡을 틀어 놓은 채 켜고 바로 닫는다 (한 번에 여럿을 돌린다: 10,11,12 …).
 
-    픽셀 8 에서 앱을 닫다가 화면 스레드가 멈춘 채로 남은 적이 있다 (2026-12-26, 일흔여섯 번 닫은 가운데 한 번). 되풀이해서 그 자리를 잡고,
-    고친 것이 듣는지 본다. 멈추면 StallTrace 가 모든 스레드의 자리를 logcat 의 PulseStuck 줄로 적는다.
+    픽셀 8 에서 앱을 닫다가 화면 스레드가 멈춘 채로 남은 적이 있다 (2026-12-26, 일흔여섯 번 닫은 가운데 한 번). 같은 날 갤럭시 S24 에서 2초씩
+    멈춘 까닭(tools/patch_tracktion.sh 의 15)과 같은 것으로 보이지만 그 자리를 본 것은 아니다. 되풀이해서 잡고, 고친 것이 듣는지 본다.
+    멈추면 StallTrace 가 모든 스레드의 자리를 logcat 의 PulseStuck 줄로 적는다.
     GPU 그리기를 두는 방식 둘을 견준다: 화면이 사라질 때까지 두기(예전) · 뒤로 갈 때 먼저 놓기(지금). 켜고 닫기는 짝수가 예전 방식이다. */
 void DeviceScenario::busySong()
 {
@@ -92,6 +94,27 @@ void DeviceScenario::buildAway()
     {
         MainComponent::keepGpuWhenAway = false;
         stalltrace::expectQuick (0);
+        if (session_.isPlaying())
+            session_.togglePlay();
+    });
+}
+
+void DeviceScenario::buildStuck()
+{
+    busySong();
+    then (1000, [] { stalltrace::expectQuick (2000); });
+    then (300, [] { juce::Thread::sleep (3500); });
+    then (500, [this]
+    {
+        stalltrace::expectQuick (0);
+        int threads = 0, answered = 0, reports = 0;
+        for (const auto& line : juce::StringArray::fromLines (stallFile().loadFileAsString()))
+        {
+            reports += line.startsWith ("STUCK") ? 1 : 0;
+            threads += line.startsWith ("T ") ? 1 : 0;
+            answered += line.startsWith ("T ") && ! line.contains ("(no answer)") ? 1 : 0;
+        }
+        check (reports == 1 && threads > 5 && answered >= threads - 3, "a stuck screen is written down while it is stuck, with where every thread is (" + juce::String (reports) + " report, " + juce::String (answered) + " of " + juce::String (threads) + " threads)");
         if (session_.isPlaying())
             session_.togglePlay();
     });

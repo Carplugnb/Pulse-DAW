@@ -3,6 +3,7 @@
 #include "TestUtils.h"
 #include "../engine/DeviceTuning.h"
 #include <tracktion_graph/tracktion_graph.h>
+#include <3rd_party/crill/spin_mutex.h>
 #include <numeric>
 #include <random>
 #include <thread>
@@ -11,11 +12,12 @@ namespace tracktion::inline graph { extern std::atomic<void (*) (int index)> pul
 
 /** 휴대폰마다 다른 코어 구성 (src/engine/Cores.h, tools/patches/tracktion-cores.patch). PD_SELFTEST_ONLY=cores
 
-    기기 없이 보는 네 가지:
+    기기 없이 보는 다섯 가지:
     1. 칩마다 자리가 맞게 정해지는지 (2019년부터의 흔한 칩 스물여섯)
     2. 같은 곡을 예전 방식과 지금 방식으로 나눠 만드는 것을 흉내 내어, 어느 칩에서도 나빠지지 않는지
     3. 뒤에서 앱을 설치하느라 작은 코어가 바쁜 휴대폰에서도 나빠지지 않는지 (갤럭시 A35 에서 나온 일)
-    4. 진짜 스레드로: 느린 코어의 일꾼을 흉내 내어 (같은 일에 세 배 오래 쉰다) 노드마다 꼭 한 번씩 돌고, 버스와 마스터는 빠른 쪽이 맡고, 더 빨리 끝나는지 */
+    4. 진짜 스레드로: 느린 코어의 일꾼을 흉내 내어 (같은 일에 세 배 오래 쉰다) 노드마다 꼭 한 번씩 돌고, 버스와 마스터는 빠른 쪽이 맡고, 더 빨리 끝나는지
+    5. 오디오 콜백(안드로이드에서 혼자 실시간이다)이 자물쇠를 기다리느라, 그것을 쥔 채 같은 코어에서 밀려난 스레드를 굶기지 않는지 */
 namespace pd::test
 {
 namespace corestest
@@ -333,6 +335,56 @@ struct Phone
 };
 } // namespace corestest
 
+#if JUCE_LINUX || JUCE_ANDROID
+namespace corestest
+{
+/** 보통 스레드가 자물쇠를 쥐고 3 ms 어치 일을 하는 동안, 같은 코어에 앉은 실시간 스레드가 그 자물쇠를 기다린 시간 (ms).
+    돌며 기다리면 쥔 쪽은 커널이 끼어들 때까지(1초에 한 번, 0.05초) 돌지 못한다. 실시간으로 올릴 수 없는 기계면 음수. */
+template <typename Take, typename Give>
+double realtimeWait (Take take, Give give)
+{
+    cpu_set_t seat;
+    CPU_ZERO (&seat);
+    if (sched_getaffinity (0, sizeof (seat), &seat) != 0)
+        return -1.0;
+    int core = 0;
+    while (core < CPU_SETSIZE && ! CPU_ISSET (core, &seat))
+        ++core;
+    CPU_ZERO (&seat);
+    CPU_SET (core, &seat);
+
+    std::atomic<bool> held { false };
+    std::atomic<double> waited { -1.0 };
+    std::thread owner ([&]
+    {
+        sched_setaffinity (0, sizeof (seat), &seat);
+        const auto worked = [] { timespec t {}; clock_gettime (CLOCK_THREAD_CPUTIME_ID, &t); return (double) t.tv_sec * 1000.0 + (double) t.tv_nsec / 1.0e6; };
+        take();
+        held = true;
+        for (const auto from = worked(); worked() - from < 3.0;) {}
+        give();
+    });
+    std::thread audio ([&]
+    {
+        sched_setaffinity (0, sizeof (seat), &seat);
+        sched_param how {};
+        how.sched_priority = 2;
+        if (pthread_setschedparam (pthread_self(), SCHED_FIFO, &how) != 0)
+            return;
+        while (! held)
+            std::this_thread::sleep_for (std::chrono::microseconds (100));
+        const auto from = juce::Time::getMillisecondCounterHiRes();
+        take();
+        waited = juce::Time::getMillisecondCounterHiRes() - from;
+        give();
+    });
+    owner.join();
+    audio.join();
+    return waited;
+}
+}
+#endif
+
 inline void selfTestCores (Checker& check)
 {
     using namespace corestest;
@@ -538,6 +590,25 @@ inline void selfTestCores (Checker& check)
             check (ok, "twenty thousand blocks fought over by eight threads all add up");
         }
     }
+
+   #if JUCE_LINUX || JUCE_ANDROID
+    // 5. 자물쇠: 갤럭시 S24 에서 소리와 화면이 2초 넘게 멈췄다 (tools/patch_tracktion.sh 의 15)
+    {
+        const auto see = [&check] (const char* name, double ms)
+        {
+            if (ms < 0.0)
+                std::cout << "       (no real-time threads here: " << name << " not tried)" << std::endl;
+            else
+                check (ms < 60.0, String ("a real-time thread waiting for ") + name + " lets its owner finish (" + String (ms, 1) + " ms for 3 ms of work)");
+        };
+        juce::SpinLock a;
+        see ("juce::SpinLock", realtimeWait ([&a] { a.enter(); }, [&a] { a.exit(); }));
+        tg::RealTimeSpinLock b;
+        see ("RealTimeSpinLock", realtimeWait ([&b] { b.lock(); }, [&b] { b.unlock(); }));
+        crill::spin_mutex c;
+        see ("crill::spin_mutex", realtimeWait ([&c] { c.lock(); }, [&c] { c.unlock(); }));
+    }
+   #endif
 }
 
 } // namespace pd::test
