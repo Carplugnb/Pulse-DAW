@@ -272,6 +272,12 @@ void DeviceScenario::benchModes (int wanted, bool early)
                  + "% (worst block " + juce::String (juce::roundToInt (load.worst * 100.0)) + "%, " + juce::String (load.late) + " of " + juce::String (load.blocks) + " late), buffer "
                  + juce::String (session_.audioStream().buffer) + ", late samples " + juce::String (late) + ", worst screen stall " + juce::String (juce::roundToInt (worstGapMs_)) + " ms, memory "
                  + juce::String (peakMemoryKb() / 1024) + " MB, decoded sounds " + juce::String (soundMemoryMb()) + " MB");
+            // 이만큼 멈추는 것은 벅차서가 아니라 어딘가에 걸린 것이다 (tools/patch_tracktion.sh 의 13 · 15). S24 가 2초씩 두 번 멈췄는데 표를 보고서야 알았다
+            if (load.worstMs > 150.0)
+            {
+                stoodStill_ = juce::jmax (stoodStill_, load.worstMs);
+                log ("BENCH the sound stood still for " + juce::String (juce::roundToInt (load.worstMs)) + " ms: " + juce::String (wanted) + " tracks " + name);
+            }
             log ("BENCH shares, " + juce::String (wanted) + " " + name + ": " + audioboost::watched() + " | clocks " + clocks.describe());
             audioboost::watch (false);
             if (modes[mode].autoBuffer)
@@ -399,6 +405,7 @@ void DeviceScenario::buildBench()
         log ("BENCH afterwards: " + audioboost::describe());
         const auto best = *std::max_element (std::begin (benchBest_) + 1, std::end (benchBest_));
         check (best >= 16, "at least 16 instrument tracks play without a dropout (" + juce::String (best) + ")");
+        check (stoodStill_ <= 0.0, "the sound never stands still, however many tracks there are (" + juce::String (juce::roundToInt (stoodStill_)) + " ms at worst)");
         // 큰 프로젝트 저장 · 다시 열기
         auto t = juce::Time::getMillisecondCounterHiRes();
         session_.save();

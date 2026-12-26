@@ -66,6 +66,7 @@ private:
     static constexpr int numBenchModes = 6;
     bool benchStopped_[numBenchModes] {}; // 견주는 방식마다 (DeviceScenarioBench.cpp 의 modes)
     int benchBest_[numBenchModes] {}, benchDrops_[numBenchModes] {}, benchLate_ = 0, benchBuffer0_ = 0;
+    double stoodStill_ = 0.0; // 소리가 0.15초 넘게 멈춘 가운데 가장 긴 것 (ms)
     std::shared_ptr<juce::Thread> calmProbe_;
     double benchCpu0_ = 0.0;
     std::map<std::string, double> benchThreads0_;
