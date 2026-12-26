@@ -256,6 +256,8 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         buildBorrow();
     else if (number_ == 8)
         buildAway();
+    else if (number_ == 9)
+        buildStuck();
     else if (number_ >= 10)
         buildLeave();
     else

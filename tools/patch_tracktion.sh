@@ -1238,3 +1238,142 @@ if 'pulseFreshStart' not in s:
 PY
 grep -q "pulseFreshStart" "$T/tracktion_engine/model/export/tracktion_Renderer.cpp"
 echo "Tracktion 렌더 시작 패치 완료"
+
+# 15) 소리 스레드가 자물쇠를 돌며 기다리다가 쥔 스레드를 영영 굶기지 않게. 표시: pulseSpinRest · pulseNoCrashTracer
+#     - 13) 과 같은 일이 자물쇠에서도 났다. 안드로이드에서 오디오 콜백은 실시간이고 나머지는 아니다. 자물쇠를 쥔 일꾼을 콜백이 밀어내고
+#       그 코어에서 돌며 기다리면 (sched_yield 는 실시간끼리만 비켜 준다) 일꾼은 커널이 끼어들 때까지 1~3초 동안 놓지 못한다. 일꾼을 저마다
+#       제 코어에 앉힌 뒤로는 다른 코어로 옮겨 갈 수도 없다. 갤럭시 S24 에서 소리와 화면이 2.0초 · 2.3초 멈췄고(2026-12-26), 리눅스에서
+#       실시간 스레드로 흉내 내면 3초까지 걸린다. → 몇 μs 만 돌고, 그 뒤로는 50 μs 씩 잔다. RealTimeSpinLock · crill 의 자물쇠와 seqlock ·
+#       파일 캐시를 기다리는 곳. JUCE 의 SpinLock 은 tools/patch_juce_caches.sh, sfizz 의 것은 third_party/sfizz 에서 같은 까닭으로 고쳤다.
+#     - 가장 자주 걸리던 것은 CRASH_TRACER 다: 앱이 죽으면 어디였는지 적으려고, 플러그인마다 · 블록마다 모든 스레드가 자물쇠 하나를 다툰다.
+#       Pulse 는 그 기록을 쓰지 않는다. → 아무것도 하지 않게 한다.
+cat > "$T/tracktion_core/utilities/tracktion_PulseRest.h.new" <<'H'
+#pragma once
+
+#include <chrono>
+#include <thread>
+
+/*  pulseSpinRest: spinning on a lock is only safe while its owner can run. On Android the audio callback is a real-time
+    thread and nobody else is: if it wakes up on the core of the thread that holds the lock and spins there (sched_yield()
+    only lets other real-time threads in), the owner never gets to release it until the kernel steps in, a second or
+    more later. A few microseconds are plenty for an owner on another core. After that: sleep, so an owner on this core
+    can finish.
+*/
+namespace pulse
+{
+    inline void restFromSpinning (int attempt) noexcept
+    {
+        if (attempt >= 200)
+        {
+            std::this_thread::sleep_for (std::chrono::microseconds (50));
+            return;
+        }
+
+       #if defined (__aarch64__)
+        __asm__ __volatile__ ("yield");
+       #elif defined (__x86_64__) || defined (__i386__)
+        __builtin_ia32_pause();
+       #endif
+    }
+}
+H
+if cmp -s "$T/tracktion_core/utilities/tracktion_PulseRest.h.new" "$T/tracktion_core/utilities/tracktion_PulseRest.h"; then
+  rm -f "$T/tracktion_core/utilities/tracktion_PulseRest.h.new"
+else
+  mv "$T/tracktion_core/utilities/tracktion_PulseRest.h.new" "$T/tracktion_core/utilities/tracktion_PulseRest.h"
+fi
+python3 - "$T" <<'PY'
+import sys
+root = sys.argv[1]
+
+def patch(path, marker, pairs):
+    p = root + '/' + path
+    s = open(p, encoding='utf-8').read()
+    if marker in s:
+        return
+    for a, b in pairs:
+        assert s.count(a) == 1, (path, s.count(a), a[:80])
+        s = s.replace(a, b)
+    assert marker in s, path
+    open(p, 'w', encoding='utf-8').write(s)
+
+patch('tracktion_graph/utilities/tracktion_RealTimeSpinLock.h', 'restFromSpinning', [
+    ("""#include "../../tracktion_core/utilities/tracktion_CPU.h"
+""", """#include "../../tracktion_core/utilities/tracktion_CPU.h"
+#include "../../tracktion_core/utilities/tracktion_PulseRest.h"
+"""),
+    ("""        for (;;)
+        {
+            for (int i = 0; i < 5; ++i)
+                if (try_lock())
+                    return;
+
+            for (int i = 0; i < 10; ++i)
+            {
+                tracktion::core::pause();
+
+                if (try_lock())
+                    return;
+            }
+        }
+""", """        for (int attempt = 0; ! try_lock(); ++attempt)
+            pulse::restFromSpinning (attempt);
+"""),
+])
+patch('3rd_party/crill/seqlock_object.h', 'restFromSpinning', [
+    ("""#define CRILL_SEQLOCK_OBJECT_H
+""", """#define CRILL_SEQLOCK_OBJECT_H
+
+#include "../../tracktion_core/utilities/tracktion_PulseRest.h"
+"""),
+    ("""        while (!try_load(t)) /* keep trying */;
+""", """        for (int attempt = 0; !try_load(t); ++attempt)
+            pulse::restFromSpinning(attempt);
+"""),
+])
+patch('3rd_party/crill/progressive_backoff_wait.h', 'restFromSpinning', [
+    ("""#include "impl/progressive_backoff_wait_impl.h"
+""", """#include "impl/progressive_backoff_wait_impl.h"
+#include "../../tracktion_core/utilities/tracktion_PulseRest.h"
+"""),
+    ("""void progressive_backoff_wait(Predicate&& pred)
+{
+""", """void progressive_backoff_wait(Predicate&& pred)
+{
+    for (int attempt = 0; !pred(); ++attempt)
+        pulse::restFromSpinning(attempt);
+}
+
+template <typename Predicate>
+void original_progressive_backoff_wait(Predicate&& pred)
+{
+"""),
+])
+patch('tracktion_engine/audio_files/tracktion_AudioFileCache.cpp', 'pulseSpinRest', [
+    ("""                if (elapsed > 0)
+                    juce::Thread::yield();
+""", """                if (elapsed > 0)
+                    std::this_thread::sleep_for (std::chrono::microseconds (100)); // pulseSpinRest: the thread that maps the file may be waiting for this core
+"""),
+])
+patch('tracktion_engine/audio_files/tracktion_BufferedFileReader.cpp', 'pulseSpinRest', [
+    ("""            // Otherwise wait and try again
+            juce::Thread::yield();
+""", """            // Otherwise wait and try again
+            std::this_thread::sleep_for (std::chrono::microseconds (100)); // pulseSpinRest: the thread that reads the file may be waiting for this core
+"""),
+])
+patch('tracktion_engine/utilities/tracktion_CrashTracer.h', 'pulseNoCrashTracer', [
+    ("""#define CRASH_TRACER            const CrashStackTracer JUCE_JOIN_MACRO (__crashTrace, __LINE__) (__FILE__, __FUNCTION__, __LINE__, nullptr);
+""", """#define CRASH_TRACER            // pulseNoCrashTracer: every audio thread fought over one lock for this, once per plugin per block
+"""),
+    ("""#define CRASH_TRACER_PLUGIN(p)  const CrashStackTracer JUCE_JOIN_MACRO (__crashTrace, __LINE__) (__FILE__, __FUNCTION__, __LINE__, p);
+""", """#define CRASH_TRACER_PLUGIN(p)
+"""),
+])
+PY
+grep -q "restFromSpinning" "$T/tracktion_graph/utilities/tracktion_RealTimeSpinLock.h"
+grep -q "restFromSpinning" "$T/3rd_party/crill/seqlock_object.h"
+grep -q "restFromSpinning" "$T/3rd_party/crill/progressive_backoff_wait.h"
+grep -q "pulseNoCrashTracer" "$T/tracktion_engine/utilities/tracktion_CrashTracer.h"
+echo "Tracktion 자물쇠 기다리기 패치 완료"

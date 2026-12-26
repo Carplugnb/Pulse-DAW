@@ -183,6 +183,36 @@ PY
 grep -q "pulseThreadEnd" "$J/juce_core/threads/juce_Thread.cpp"
 echo "JUCE 스레드 끝내기 패치 완료"
 
+# SpinLock 을 기다리는 스레드가 쥔 스레드를 굶기지 않게 한다 (까닭은 tools/patch_tracktion.sh 의 15). 표시: pulseSpinRest
+#   쥔 스레드가 다른 코어에서 돌고 있으면 스무 번 안에 놓는다. 그래도 안 놓으면 밀려나 있는 것이다: 오디오 콜백(실시간)이 sched_yield 로 돌면
+#   그 코어의 보통 스레드는 다시 돌 차례가 오지 않는다. 잔다.
+python3 - "$J/juce_core/threads/juce_Thread.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseSpinRest' not in s:
+    a = """        while (! tryEnter())
+            Thread::yield();
+    }
+}
+"""
+    assert s.count(a) == 1, 'SpinLock::enter'
+    s = s.replace(a, """        // [Pulse] pulseSpinRest: yielding never lets the owner run if we're real-time and it was running on this core
+        for (int attempt = 0; ! tryEnter(); ++attempt)
+        {
+            if (attempt < 10)
+                Thread::yield();
+            else
+                std::this_thread::sleep_for (std::chrono::microseconds (50));
+        }
+    }
+}
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseSpinRest" "$J/juce_core/threads/juce_Thread.cpp"
+echo "JUCE 자물쇠 기다리기 패치 완료"
+
 # JUCE 가 tracktion_engine/modules/juce 안에 있으면 (안드로이드 빌드·TRACKTION_DIR) 엔진 패치도 같이
 if [ -d "$J/../../tracktion_engine/playback" ]; then
     bash "$(dirname "$0")/patch_tracktion.sh" "$J/../.."

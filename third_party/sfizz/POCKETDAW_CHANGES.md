@@ -36,6 +36,8 @@ Pulse Orchestra(`src/plugins/orchestra/`)의 SFZ 엔진으로 앱 안에 직접 
   돌아가며 읽고, 가장 먼저 바닥날 음의 파일이 먼저 감(`Loader`). 이미 읽은 파일은 다시 열지 않음.
   `waitForBackgroundLoading()` 은 막 부탁해 아직 줄에 있는 것까지 맡기고 기다림: 원래는 나눠 주는 스레드가 꺼낸 것만 기다려서,
   실시간보다 훨씬 빠른 내보내기에서 음이 앞부분만 나고 끊겼음
+- `src/sfizz/utility/spin_mutex/SpinMutex.cpp`: 자물쇠를 오래 못 얻으면 yield 대신 잔다. 안드로이드의 오디오 스레드는 실시간이라, 쥔 스레드를
+  밀어낸 코어에서 돌며 기다리면 그 스레드가 다시 돌지 못한다 (`tools/patch_tracktion.sh` 의 15)
 - `src/sfizz/Voice.cpp`: 다 읽지 못한 데까지 다 친 음은 끝내지 않고 그 자리에서 기다렸다가 이어 감 (길어야 5초)
 - `src/sfizz/Wavetables.cpp`(`getSilenceWavetable`), `src/sfizz/SIMDHelpers.cpp`(`initializeSIMDDispatchers`): 온 악기가 함께 쓰는 표를
   한 번만 만듦. 원래는 악기를 여럿 한꺼번에 읽을 때(곡을 열 때) 두 스레드가 같은 표를 동시에 만들 수 있었음
