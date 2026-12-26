@@ -1,7 +1,9 @@
 #pragma once
 
 #include "../engine/PerfLog.h"
+#include "../engine/TrackSets.h"
 #include "PluginDetailView.h"
+#include "SetMenu.h"
 
 namespace pd
 {
@@ -19,7 +21,7 @@ public:
         else if (dynamic_cast<te::FourOscPlugin*> (&p) != nullptr)
             source_ = "Tracktion 4OSC";
         else if (auto id = builtInIdOf (p); id.isNotEmpty())
-            source_ = findBuiltIn (id)->licence + juce::String::fromUTF8 (" · ") + findBuiltIn (id)->manufacturer;
+            source_ = findBuiltIn (id)->manufacturer;
         else if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&p))
             source_ = (ext->desc.pluginFormatName == bridge::formatName ? juce::String::fromUTF8 ("VST3 브리지") : ext->desc.pluginFormatName)
                       + juce::String::fromUTF8 (" · ") + ext->desc.manufacturerName;
@@ -104,9 +106,11 @@ public:
         g.setFont (theme::font (14.0f, true));
         g.drawFittedText (name_, card.toNearestInt().withHeight ((int) headerHeight).reduced (10, 0).withTrimmedRight (82),
                           juce::Justification::centredLeft, 1, 0.7f);
+        if (isLow())
+            return;
         g.setColour (theme::textDim);
         g.setFont (theme::small (10.5f));
-        g.drawText (instrument_ ? juce::String::fromUTF8 ("INSTRUMENT · ") + source_ : source_.toUpperCase(),
+        g.drawText (juce::String::fromUTF8 (instrument_ ? "악기 · " : "이펙트 · ") + source_,
                     card.toNearestInt().withTop ((int) card.getY() + (int) headerHeight + 4).withHeight (14).reduced (10, 0),
                     juce::Justification::centredLeft, true);
     }
@@ -117,8 +121,8 @@ public:
         power_.setBounds (card.getRight() - 42, card.getY() + 4, 38, (int) headerHeight - 6);
         more_.setBounds (power_.getX() - 40, card.getY() + 4, 38, (int) headerHeight - 6);
 
-        auto body = card.withTrimmedTop ((int) headerHeight + 20).reduced (8, 4);
-        auto footer = body.removeFromBottom (40);
+        auto body = card.withTrimmedTop ((int) headerHeight + (isLow() ? 2 : 20)).reduced (8, isLow() ? 1 : 4);
+        auto footer = body.removeFromBottom (isLow() ? 36 : 40);
         edit_.setBounds (footer.removeFromRight (native_.isVisible() ? 52 : 64));
         if (native_.isVisible())
         {
@@ -127,17 +131,30 @@ public:
         }
         if (! instrument_)
         {
-            left_.setBounds (footer.removeFromLeft (36));
-            footer.removeFromLeft (3);
-            right_.setBounds (footer.removeFromLeft (36));
-            // 빼기는 옮기기와 떼어 둔다 (잘못 누르지 않게). 눌러도 알림의 "되돌리기"로 바로 살린다
-            footer.removeFromLeft (juce::jmin (14, juce::jmax (3, footer.getWidth() - 36 - 64)));
-            remove_.setBounds (footer.removeFromLeft (36));
+            // 자리가 모자라면 눌린 단추 대신 아예 숨긴다: 옮기기와 빼기는 위의 ⋯ 에도 있다
+            const auto movable = footer.getWidth() >= 36 + 3 + 36;
+            left_.setVisible (movable);
+            right_.setVisible (movable);
+            if (movable)
+            {
+                left_.setBounds (footer.removeFromLeft (36));
+                footer.removeFromLeft (3);
+                right_.setBounds (footer.removeFromLeft (36));
+            }
+            const auto removable = movable && footer.getWidth() >= 3 + 36;
+            remove_.setVisible (removable);
+            if (removable)
+            {
+                // 빼기는 옮기기와 떼어 둔다 (잘못 누르지 않게). 눌러도 알림의 "되돌리기"로 바로 살린다
+                footer.removeFromLeft (juce::jmin (14, juce::jmax (3, footer.getWidth() - 36 - 64)));
+                remove_.setBounds (footer.removeFromLeft (36));
+            }
         }
         // 자체 프로그램이 있으면 이름을 보이는 넓은 줄, 없으면 아래 줄 빈자리에 작은 "프리셋" 버튼 (노브 자리를 줄이지 않게)
         if (hasPrograms_ || footer.getWidth() < 64)
         {
-            auto row = body.removeFromBottom (38);
+            body.removeFromBottom (isLow() ? 2 : 0);
+            auto row = body.removeFromBottom (isLow() ? 34 : 38);
             body.removeFromBottom (4);
             program_.setBounds (row);
         }
@@ -148,10 +165,11 @@ public:
             program_.setBounds (footer.removeFromRight (juce::jmin (96, footer.getWidth())));
         }
 
-        // 낮은 칸에서는 노브가 점처럼 줄어들었다: 한 칸이 64px 아래로 줄면 옆으로 칸을 늘리고, 그래도 모자라면 앞쪽 노브만
+        // 낮은 칸에서는 노브가 점처럼 줄어들었다: 한 칸이 64px 아래로 줄면 옆으로 칸을 늘리고, 그래도 모자라면 앞쪽 노브만.
+        // 한 줄도 못 들어가면 노브를 숨긴다 (누를 것은 '화면' · '편집' 에 있다)
         constexpr int minCell = 64;
-        const auto maxRows = juce::jmax (1, body.getHeight() / minCell);
-        const auto columns = juce::jlimit (2, 3, (knobs_.size() + maxRows - 1) / maxRows);
+        const auto maxRows = body.getHeight() < 54 ? 0 : juce::jmax (1, body.getHeight() / minCell);
+        const auto columns = juce::jlimit (2, 3, (knobs_.size() + maxRows - 1) / juce::jmax (1, maxRows));
         const auto shown = juce::jmin (knobs_.size(), maxRows * columns);
         for (int i = 0; i < knobs_.size(); ++i)
             knobs_[i]->setVisible (i < shown);
@@ -166,6 +184,9 @@ public:
     }
 
     static constexpr float headerHeight = 42.0f;
+    /** 가장 낮은 타일: 머리줄 · 프리셋 · 아래 단추만 (작은 휴대폰을 눕혔을 때). 그 위로는 만든 곳과 손잡이도 */
+    static constexpr int lowest = 127;
+    bool isLow() const { return getHeight() < 150; }
 
 private:
     void updateProgramText()
@@ -399,6 +420,10 @@ public:
         viewport_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
         content_.addAndMakeVisible (add_);
         add_.onClick = [this] { showAddMenu(); };
+        content_.addAndMakeVisible (sets_);
+        ui::style (sets_, ui::Variant::secondary);
+        sets_.setTooltip (juce::String::fromUTF8 ("쓰임새를 고르면 이펙트 몇 개와 울림이 한 번에 맞춰져요 (보컬 · 킥 · 통기타 …)"));
+        sets_.onClick = [this] { showSets(); };
         session_.addListener (this);
         rebuild();
         startTimerHz (4);
@@ -500,20 +525,24 @@ public:
         }
 
         std::map<juce::String, juce::PopupMenu> byCategory;
+        menu.addSectionHeader (juce::String::fromUTF8 ("Pulse 이펙트"));
+        for (const auto* b : ourEffects())
+            menu.addItem (b->name + juce::String::fromUTF8 (" · ") + b->description.upToFirstOccurrenceOf (juce::String::fromUTF8 (" · "), false, false), [addBuiltIn, id = b->id] { addBuiltIn (id); });
+        menu.addSectionHeader (juce::String::fromUTF8 ("더 많은 이펙트"));
         juce::StringArray order;
         for (const auto& e : builtInEffects())
         {
             const auto cat = juce::String::fromUTF8 (e.category);
             order.addIfNotAlreadyThere (cat);
-            byCategory[cat].addItem (juce::String (e.name) + "  (" + e.source + ")", [addType, type = juce::String (e.type)] { addType (type); });
+            byCategory[cat].addItem (juce::String (e.name), [addType, type = juce::String (e.type)] { addType (type); });
         }
         for (const auto& b : builtInPlugins())
         {
-            if (b.isInstrument)
+            if (b.isInstrument || b.ours())
                 continue;
             const auto cat = b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
             order.addIfNotAlreadyThere (cat);
-            byCategory[cat].addItem (b.name + "  (" + b.licence + ")", [addBuiltIn, id = b.id] { addBuiltIn (id); });
+            byCategory[cat].addItem (b.name, [addBuiltIn, id = b.id] { addBuiltIn (id); });
         }
         for (const auto& cat : order)
             menu.addSubMenu (cat, byCategory[cat]);
@@ -521,9 +550,30 @@ public:
         ui::showMenu (menu, juce::PopupMenu::Options().withTargetComponent (&add_).withStandardItemHeight (40));
     }
 
+    /** 세트: 쓰임새를 고르면 이펙트를 한 번에 바꾼다 */
+    void showSets()
+    {
+        juce::PopupMenu menu;
+        fillSetMenu (menu, [this] (const sets::Set& s) { applySet (s); });
+        ui::showMenu (menu, juce::PopupMenu::Options().withTargetComponent (&sets_).withStandardItemHeight (44));
+    }
+    void applySet (const sets::Set& s)
+    {
+        auto* t = session_.selectedTrack();
+        if (t == nullptr)
+            return;
+        closeDetail();
+        const auto had = ! session_.effectsOf (*t).isEmpty();
+        sets::apply (session_, *t, s);
+        rebuild();
+        if (session_.onRemoved) // '되돌리기' 가 붙은 알림
+            session_.onRemoved (juce::String::fromUTF8 ("‘") + juce::String::fromUTF8 (s.name) + juce::String::fromUTF8 (had ? "’ 세트로 바꿨어요" : "’ 세트를 넣었어요"));
+    }
+    juce::TextButton& setsButton() { return sets_; }
+
     int numTiles() const { return tiles_.size(); }
     PluginTile* tile (int i) { return tiles_[i]; }
-    PluginDetailView* detail() { return detail_.get(); }
+    PluginDetailView* detail() const { return detail_.get(); }
 
     /** 붙여 띄운 플러그인 자체 화면이 OpenGL로 그리는지 (보이든 안 보이든). */
     bool hasOpenGLEditor() { return detail_ != nullptr && detail_->editorUsesOpenGL(); }
@@ -707,7 +757,7 @@ private:
 
     void layoutTiles()
     {
-        const auto h = juce::jmax (150, viewport_.getHeight() - viewport_.getScrollBarThickness());
+        const auto h = juce::jmax (PluginTile::lowest, viewport_.getHeight() - viewport_.getScrollBarThickness());
         const auto w = tileWidth (h);
         int x = 0;
         for (auto* t : tiles_)
@@ -717,7 +767,10 @@ private:
         }
         // 알약 단추 (예전 큰 동그라미는 자리만 차지했다)
         add_.setBounds (x + 4, 8, 112, theme::density::pick (48, 40));
-        content_.setSize (juce::jmax (viewport_.getWidth(), x + 124), h);
+        sets_.setBounds (add_.getBounds().translated (0, add_.getHeight() + 8));
+        if (sets_.getBottom() > h) // 낮은 화면: 옆에
+            sets_.setBounds (add_.getBounds().translated (add_.getWidth() + 8, 0));
+        content_.setSize (juce::jmax (viewport_.getWidth(), sets_.getRight() + 8), h);
     }
 
     static int tileWidth (int height) { return juce::jlimit (190, 250, height); }
@@ -816,6 +869,7 @@ private:
         }
 
         add_.setVisible (session_.selectedTrack() != nullptr);
+        sets_.setVisible (add_.isVisible());
         layoutTiles();
         repaint();
     }
@@ -824,7 +878,7 @@ private:
     juce::Viewport viewport_;
     juce::Component content_;
     juce::OwnedArray<PluginTile> tiles_;
-    juce::TextButton add_ { juce::String::fromUTF8 ("+ 이펙트") };
+    juce::TextButton add_ { juce::String::fromUTF8 ("+ 이펙트") }, sets_ { juce::String::fromUTF8 ("세트") };
     juce::Array<te::EditItemID> shownIds_;
     std::unique_ptr<PluginDetailView> detail_;
     std::map<te::EditItemID, EmbeddedEditorHolder::View> lastViews_; // 플러그인마다 마지막으로 키워 보던 자리

@@ -13,8 +13,16 @@
        계속 돌아 배터리와 열을 먹었고, 한 번 밀리면 따라잡을 시간이 20%밖에 없었다. → 끈다.
     3. 그 대신 시스템의 성능 힌트(ADPF, Android 13+)에 콜백 스레드와 일꾼을 함께 넣고 실제로 걸린 시간을 알려 준다.
        일이 늘면 그 스레드가 도는 코어의 클럭이 바로 오르고, 한가하면 내려간다.
+    4. 콜백 스레드는 실시간(SCHED_FIFO)이고 일꾼은 아니다. 콜백 스레드가 일꾼이 일하던 코어로 밀려나 거기서 돌며 기다리면 일꾼은
+       한 발짝도 못 가고, 커널이 끼어들 때까지 1초 가까이 소리가 멈췄다 (0.19.0 까지, 갤럭시 S24 · 탭 S10+ 에서 잡았다).
+       → 잠깐(40 µs)만 돌고 잔다. 노드를 끝낸 쪽이 깨운다.
+    5. 블록마다 (1초에 500번) 일꾼을 모두 깨우느라 멈춰 있어도 코어 하나의 절반을 썼다. → 요즘 블록에 든 일의 양만큼만 깨운다.
+       가벼운 곡은 콜백 스레드 혼자 만든다.
+    6. 휴대폰의 코어는 서로 다른데 빠른 코어만 썼다. 가장 흔한 2 + 6 구성에서는 칩이 할 수 있는 일의 절반을 버리는 셈이었다.
+       → 느린 코어에도 일꾼을 앉히고 가벼운 트랙을 준다. 무거운 트랙부터 만들고, 모두가 기다리는 버스 · 마스터는 빠른 코어가 맡는다.
+       자리는 Cores.h 의 planSeats 가 정한다. 멈춰 있거나 가벼울 때는 콜백 스레드도 느린 코어로 갈 수 있게 풀어 준다.
 
-    엔진 쪽 갈고리는 tools/patch_tracktion.sh 의 pulseAudioThreads. */
+    엔진 쪽 갈고리는 tools/patch_tracktion.sh 의 pulseAudioThreads(1~3) · pulseNoStarve(4) · pulseLazyWorkers(5) · pulseCores(6). */
 namespace pd::audioboost
 {
 
@@ -29,6 +37,7 @@ struct Load
 {
     double average = 0.0; // 0..1 (1 을 넘으면 밀린다)
     double worst = 0.0;   // 가장 오래 걸린 블록
+    double worstMs = 0.0; // 그것을 시간으로 (블록의 길이가 그동안 그대로였다고 보고)
     int blocks = 0;       // 잰 블록 수
     int late = 0;         // 블록 길이를 넘긴 수
 };
@@ -38,8 +47,27 @@ Load takeLoad();
 /** 기록 · 시험용: 지금 상태 한 줄 ("5 workers at nice -19 on 6 big cores, hint session on 6 threads"). */
 juce::String describe();
 
-/** 시험용(기기에서 앞뒤를 비교할 때): 예전 방식으로 되돌리거나 다시 켠다. 새로 만들어지는 일꾼부터 듣는다. */
+/** 시험용(기기에서 앞뒤를 비교할 때): false 면 0.19 처럼 빠른 코어만, 트랙은 놓인 차례대로. */
 void setEnabled (bool);
 bool isEnabled();
+
+/** 재생을 누르기 직전에 (메시지 스레드): 콜백 스레드를 미리 빠른 코어로 옮긴다. */
+void expectLoad();
+
+/** 누가 언제 얼마나 일했는지 센다 (기기를 재는 시나리오 4). watched(): 센 것을 한 줄로 */
+void watch (bool);
+juce::String watched();
+/** 큰 일꾼이 앉는 자리 (시나리오 4 로 견준다):
+    - chairs (지금 방식): 저마다 제 코어에. 콜백이 누군가의 코어로 옮겨 오면 그 일꾼이 콜백이 비운 코어로 간다
+    - together: 빠른 코어 아무 데나, 시스템이 고른다. 갤럭시 A35 에서 재니 가벼운 곡에서 일꾼의 60% 가 남이 쓰는 코어로 깨어나 절반도 돕지 못했다
+    - apart: 콜백이 앉은 코어만 비켜서
+    - fixed: chairs 에 더해 콜백도 가장 빠른 코어에 붙박는다 (클럭이 덜 올라서 chairs 보다 못했다)
+    eachSlowWorkerApart: 작은 일꾼도 저마다 제 코어에 */
+enum class Seating { together, apart, chairs, fixed };
+void setSeating (Seating, bool eachSlowWorkerApart);
+/** 이 칩에서 자리를 가리는지 (코어가 서로 다르거나, 작은 코어만 여럿이다) */
+bool seatsWorkers();
+/** 할 일이 많을 때 큰 일꾼은 다음 블록까지 1ms 까지 깨어 기다린다: 잠든 코어는 깨어나 제 클럭이 되는 데 시간이 걸린다 (꺼져 있다) */
+void setAwake (bool);
 
 } // namespace pd::audioboost

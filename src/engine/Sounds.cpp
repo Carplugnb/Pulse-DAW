@@ -3,6 +3,7 @@
 #include "PerfLog.h"
 #include "SessionInternal.h"
 #include "../plugins/BuiltIns.h"
+#include "../plugins/wave/PulseWave.h"
 
 namespace pd
 {
@@ -12,10 +13,7 @@ static const juce::Identifier soundState ("pdSound");
 
 sounds::PulseSoundsProcessor* soundsOf (te::Plugin* plugin)
 {
-    if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin))
-        if (auto* wrapped = dynamic_cast<WrappedProcessor*> (ext->getAudioPluginInstance()))
-            return dynamic_cast<sounds::PulseSoundsProcessor*> (&wrapped->inner());
-    return nullptr;
+    return innerOf<sounds::PulseSoundsProcessor> (plugin);
 }
 
 /** 순정 소리의 몇 번째 손잡이인지 (아니면 -1) */
@@ -30,6 +28,11 @@ juce::String parameterName (te::AutomatableParameter& p)
     if (const auto i = macroIndex (p); i >= 0)
         if (const auto now = soundsOf (p.getPlugin())->macroName (i); now.isNotEmpty())
             return now;
+    // 신스의 매크로: 프리셋이 붙인 이름 ("밝게", "공간" …)
+    if (const auto name = p.getParameterName(); name.startsWith (juce::String::fromUTF8 ("매크로 ")))
+        if (const auto* wave = innerOf<wave::PulseWaveProcessor> (p.getPlugin()))
+            if (const auto now = wave->macroName (juce::jlimit (0, 3, name.getTrailingIntValue() - 1)); now.isNotEmpty())
+                return now;
     return p.getParameterName();
 }
 
@@ -149,7 +152,10 @@ void Session::restoreSounds (const std::map<te::EditItemID, juce::String>& befor
             continue; // 이번 되돌리기가 건드리지 않은 소리
         juce::MemoryBlock then;
         if (then.fromBase64Encoding (wanted))
+        {
             s->setStateInformation (then.getData(), (int) then.getSize());
+            flushQuietly (*plugin); // 이 트랙까지 지웠다 살려도 이 소리로
+        }
     }
 }
 

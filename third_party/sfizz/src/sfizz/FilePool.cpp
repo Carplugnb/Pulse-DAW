@@ -32,12 +32,14 @@
 #include "utility/SwapAndPop.h"
 #include "utility/Debug.h"
 #include "utility/U8Strings.h"
-#include <ThreadPool.h>
 #include <absl/types/span.h>
 #include <absl/strings/match.h>
 #include <absl/memory/memory.h>
 #include <algorithm>
+#include <condition_variable>
+#include <list>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <system_error>
 #include <atomic_queue/defs.h>
@@ -53,28 +55,148 @@
 #endif
 using namespace std::placeholders;
 
-static std::weak_ptr<ThreadPool> globalThreadPoolWeakPtr;
-static std::mutex globalThreadPoolMutex;
-
-static std::shared_ptr<ThreadPool> globalThreadPool()
+// PocketDAW: a file that is being read, a part at a time
+struct sfz::FilePool::Load
 {
-    std::shared_ptr<ThreadPool> threadPool;
+    FilePool* pool { nullptr };
+    std::shared_ptr<FileId> id;
+    FileData* data { nullptr };
+    std::chrono::steady_clock::time_point asked { std::chrono::steady_clock::now() };
+    AudioReaderPtr reader {};
+    size_t frames { 0 }; // read so far
 
-    threadPool = globalThreadPoolWeakPtr.lock();
-    if (threadPool)
-        return threadPool;
+    /** When the note that asked for the file has played all there is of it */
+    std::chrono::steady_clock::time_point dry() const noexcept
+    {
+        const double rate = reader ? max(1.0, static_cast<double>(reader->sampleRate())) : config::defaultSampleRate;
+        return asked + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>(static_cast<double>(frames) / rate));
+    }
+};
 
-    std::lock_guard<std::mutex> lock(globalThreadPoolMutex);
-    threadPool = globalThreadPoolWeakPtr.lock();
-    if (threadPool)
-        return threadPool;
+/**
+ * PocketDAW: the threads that read the files of every pool.
+ *
+ * Upstream reads whole files in the order in which they were asked for. The first chord of a song asks for dozens of
+ * long samples at once, and decoding those takes longer than their preloaded parts last: the notes at the back of the
+ * queue ended there. Here a file gets a short turn at a time, and the one whose note would run dry first goes first.
+ * Files that no note uses any more are finished when there is nothing else to do.
+ */
+class sfz::FilePool::Loader
+{
+public:
+    static std::shared_ptr<Loader> shared()
+    {
+        static std::mutex creation;
+        static std::weak_ptr<Loader> current;
+        std::lock_guard<std::mutex> guard { creation };
+        std::shared_ptr<Loader> loader = current.lock();
+        if (!loader) {
+            loader = std::make_shared<Loader>();
+            current = loader;
+        }
+        return loader;
+    }
 
-    unsigned numThreads = std::thread::hardware_concurrency();
-    numThreads = (numThreads > 2) ? (numThreads - 2) : 1;
-    threadPool.reset(new ThreadPool(numThreads));
-    globalThreadPoolWeakPtr = threadPool;
-    return threadPool;
-}
+    Loader()
+    {
+        const unsigned cores = std::thread::hardware_concurrency();
+        for (unsigned i = 0, n = (cores > 2) ? (cores - 2) : 1; i < n; ++i)
+            threads.emplace_back([this] { run(); });
+    }
+
+    ~Loader()
+    {
+        {
+            std::lock_guard<std::mutex> guard { mutex };
+            stopping = true;
+        }
+        work.notify_all();
+        for (std::thread& thread : threads)
+            thread.join();
+    }
+
+    void add(std::unique_ptr<Load> load)
+    {
+        {
+            std::lock_guard<std::mutex> guard { mutex };
+            waiting.push_back(std::move(load));
+        }
+        work.notify_one();
+    }
+
+    /** Wait until all that the pool asked for has been read */
+    void waitFor(const FilePool* pool)
+    {
+        std::unique_lock<std::mutex> lock { mutex };
+        done.wait(lock, [&] { return !has(pool); });
+    }
+
+    /** Drop what the pool asked for. Nobody touches its files after this */
+    void forget(const FilePool* pool)
+    {
+        std::unique_lock<std::mutex> lock { mutex };
+        waiting.erase(std::remove_if(waiting.begin(), waiting.end(),
+            [pool](const std::unique_ptr<Load>& load) { return load->pool == pool; }), waiting.end());
+        for (Turn& turn : turns)
+            turn.dropped = turn.dropped || turn.pool == pool;
+        done.wait(lock, [&] { return !has(pool); });
+    }
+
+private:
+    struct Turn { const FilePool* pool; bool dropped; };
+
+    bool has(const FilePool* pool) const
+    {
+        return absl::c_any_of(waiting, [pool](const std::unique_ptr<Load>& load) { return load->pool == pool; })
+            || absl::c_any_of(turns, [pool](const Turn& turn) { return turn.pool == pool; });
+    }
+
+    std::unique_ptr<Load> takeMostUrgent()
+    {
+        const auto isBefore = [](const std::unique_ptr<Load>& a, const std::unique_ptr<Load>& b) {
+            const bool heardA = a->data->readerCount > 0, heardB = b->data->readerCount > 0;
+            return heardA != heardB ? heardA : a->dry() < b->dry();
+        };
+        const auto it = absl::c_min_element(waiting, isBefore);
+        std::unique_ptr<Load> load = std::move(*it);
+        waiting.erase(it);
+        return load;
+    }
+
+    void run()
+    {
+        raiseCurrentThreadPriority();
+        std::unique_lock<std::mutex> lock { mutex };
+        while (true) {
+            work.wait(lock, [this] { return stopping || !waiting.empty(); });
+            if (stopping)
+                return;
+
+            std::unique_ptr<Load> load = takeMostUrgent();
+            const auto turn = turns.insert(turns.end(), Turn { load->pool, false });
+            lock.unlock();
+            const bool more = load->pool->loadPart(*load);
+            if (!more)
+                load->reader.reset(); // closes the file
+            lock.lock();
+
+            const bool again = more && !turn->dropped;
+            turns.erase(turn);
+            if (again)
+                waiting.push_back(std::move(load));
+            else
+                done.notify_all();
+        }
+    }
+
+    std::mutex mutex;
+    std::condition_variable work, done;
+    std::vector<std::unique_ptr<Load>> waiting;
+    std::list<Turn> turns; // in progress, one for each busy thread
+    bool stopping { false };
+    std::vector<std::thread> threads;
+};
 
 void readBaseFile(sfz::AudioReader& reader, sfz::FileAudioBuffer& output, uint32_t numFrames)
 {
@@ -104,54 +226,10 @@ sfz::FileAudioBuffer readFromFile(sfz::AudioReader& reader, uint32_t numFrames)
     return baseBuffer;
 }
 
-void streamFromFile(sfz::AudioReader& reader, sfz::FileAudioBuffer& output, std::atomic<size_t>* filledFrames = nullptr)
-{
-    const auto numFrames = static_cast<size_t>(reader.frames());
-    const auto numChannels = reader.channels();
-    const auto chunkSize = static_cast<size_t>(sfz::config::fileChunkSize);
-
-    output.reset();
-    output.addChannels(reader.channels());
-    output.resize(numFrames);
-    output.clear();
-
-    sfz::Buffer<float> fileBlock { chunkSize * numChannels };
-    size_t inputFrameCounter { 0 };
-    size_t outputFrameCounter { 0 };
-    bool inputEof = false;
-
-    while (!inputEof && inputFrameCounter < numFrames)
-    {
-        auto thisChunkSize = std::min(chunkSize, numFrames - inputFrameCounter);
-        const auto numFramesRead = static_cast<size_t>(
-            reader.readNextBlock(fileBlock.data(), thisChunkSize));
-        if (numFramesRead == 0)
-            break;
-
-        if (numFramesRead < thisChunkSize) {
-            inputEof = true;
-            thisChunkSize = numFramesRead;
-        }
-        const auto outputChunkSize = thisChunkSize;
-
-        for (size_t chanIdx = 0; chanIdx < numChannels; chanIdx++) {
-            const auto outputChunk = output.getSpan(chanIdx).subspan(outputFrameCounter, outputChunkSize);
-            for (size_t i = 0; i < thisChunkSize; ++i)
-                outputChunk[i] = fileBlock[i * numChannels + chanIdx];
-        }
-        inputFrameCounter += thisChunkSize;
-        outputFrameCounter += outputChunkSize;
-
-        if (filledFrames != nullptr)
-            filledFrames->fetch_add(outputChunkSize);
-    }
-}
-
 sfz::FilePool::FilePool()
     : filesToLoad(alignedNew<FileQueue>()),
-      threadPool(globalThreadPool())
+      loader(Loader::shared())
 {
-    loadingJobs.reserve(config::maxVoices);
     lastUsedFiles.reserve(config::maxVoices);
     garbageToCollect.reserve(config::maxVoices);
 }
@@ -168,8 +246,7 @@ sfz::FilePool::~FilePool()
     dispatchBarrier.post(ec);
     dispatchThread.join();
 
-    for (auto& job : loadingJobs)
-        job.wait();
+    loader->forget(this);
 }
 
 fs::path sfz::FilePool::samplePath(const std::string& filename) const
@@ -482,66 +559,67 @@ void sfz::FilePool::setPreloadSize(uint32_t preloadSize) noexcept
     }
 }
 
-void sfz::FilePool::loadingJob(const QueuedFileData& data) noexcept
+// PocketDAW: reads the next part of a file. True while there is more
+bool sfz::FilePool::loadPart(Load& load) noexcept
 {
-    raiseCurrentThreadPriority();
+    constexpr size_t firstPart { 24576 }; // beyond the preloaded part: half a second
+    constexpr size_t nextPart { 65536 };
+    constexpr size_t chunkSize { static_cast<size_t>(config::fileChunkSize) };
+    FileData& data = *load.data;
 
-    std::shared_ptr<FileId> id = data.id.lock();
-    if (!id) {
-        // file ID was nulled, it means the region was deleted, ignore
-        return;
-    }
+    const auto finish = [&] {
+        data.status = FileData::Status::Done;
+        std::lock_guard<SpinMutex> guard { garbageAndLastUsedMutex };
+        if (absl::c_find(lastUsedFiles, *load.id) == lastUsedFiles.end())
+            lastUsedFiles.push_back(*load.id);
+        return false;
+    };
 
-    const fs::path file { samplePath(id->filename()) };
-    std::error_code readError;
-    AudioReaderPtr reader = createAudioReader(file, id->isReverse(), &readError);
-
-    if (readError) {
-        DBG("[sfizz] reading the file errored for " << *id << " with code " << readError << ": " << readError.message());
-        return;
-    }
-
-    FileData::Status currentStatus;
-
-    unsigned spinCounter { 0 };
-
-    while (1) {
-        currentStatus = data.data->status.load();
-        while (currentStatus == FileData::Status::Invalid) {
-            // Spin until the state changes
-            if (spinCounter > 1024) {
-                DBG("[sfizz] " << *id << " is stuck on Invalid? Leaving the load");
-                return;
-            }
-
-            std::this_thread::sleep_for(std::chrono::microseconds(100));
-            currentStatus = data.data->status.load();
-            spinCounter += 1;
+    if (!load.reader) {
+        // The first one to get here reads the file; for the others it is on its way or there already
+        FileData::Status status = FileData::Status::Preloaded;
+        while (!data.status.compare_exchange_weak(status, FileData::Status::Streaming)) {
+            if (status == FileData::Status::GarbageCollecting)
+                atomic_queue::spin_loop_pause(); // being put away: a moment
+            else if (status != FileData::Status::Preloaded)
+                return false;
+            status = FileData::Status::Preloaded;
         }
-        // wait for garbage collection
-        if (currentStatus == FileData::Status::GarbageCollecting) {
-            atomic_queue::spin_loop_pause();
-            atomic_queue::spin_loop_pause();
-            atomic_queue::spin_loop_pause();
-            atomic_queue::spin_loop_pause();
-            continue;
-        }
-        // Already loading or loaded
-        if (currentStatus != FileData::Status::Preloaded)
-            return;
 
-        // go outside loop if this gets token
-        if (data.data->status.compare_exchange_strong(currentStatus, FileData::Status::Streaming))
-            break;
+        std::error_code readError;
+        load.reader = createAudioReader(samplePath(load.id->filename()), load.id->isReverse(), &readError);
+        if (readError) {
+            DBG("[sfizz] reading the file errored for " << *load.id << " with code " << readError << ": " << readError.message());
+            return finish(); // the preloaded part is all there is
+        }
+
+        data.fileData.reset();
+        data.fileData.addChannels(load.reader->channels());
+        data.fileData.resize(static_cast<size_t>(load.reader->frames()));
+        data.fileData.clear();
     }
 
-    streamFromFile(*reader, data.data->fileData, &data.data->availableFrames);
+    const size_t numFrames = static_cast<size_t>(load.reader->frames());
+    const size_t numChannels = load.reader->channels();
+    const size_t until = min(numFrames,
+        load.frames == 0 ? data.preloadedData.getNumFrames() + firstPart : load.frames + nextPart);
+    Buffer<float> fileBlock { chunkSize * numChannels };
 
-    data.data->status = FileData::Status::Done;
+    while (load.frames < until) {
+        const size_t wanted = min(chunkSize, until - load.frames);
+        const size_t numRead = static_cast<size_t>(load.reader->readNextBlock(fileBlock.data(), wanted));
+        for (size_t chanIdx = 0; chanIdx < numChannels; chanIdx++) {
+            const auto output = data.fileData.getSpan(chanIdx).subspan(load.frames, numRead);
+            for (size_t i = 0; i < numRead; ++i)
+                output[i] = fileBlock[i * numChannels + chanIdx];
+        }
+        load.frames += numRead;
+        data.availableFrames.fetch_add(numRead);
+        if (numRead < wanted)
+            return finish(); // the file is shorter than it says
+    }
 
-    std::lock_guard<SpinMutex> guard { garbageAndLastUsedMutex };
-    if (absl::c_find(lastUsedFiles, *id) == lastUsedFiles.end())
-        lastUsedFiles.push_back(*id);
+    return load.frames < numFrames ? true : finish();
 }
 
 void sfz::FilePool::clear()
@@ -559,32 +637,29 @@ uint32_t sfz::FilePool::getPreloadSize() const noexcept
     return preloadSize;
 }
 
-template <typename R>
-bool is_ready(std::future<R> const& f)
+// PocketDAW: hands over what has been asked for. Under the lock, so that nothing is ever between the queue and the loader
+void sfz::FilePool::startQueuedLoads() noexcept
 {
-    return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    std::lock_guard<std::mutex> guard { startingMutex };
+
+    QueuedFileData queuedData;
+    while (filesToLoad->try_pop(queuedData)) {
+        std::shared_ptr<FileId> id = queuedData.id.lock();
+        if (!id)
+            continue; // file ID was nulled, it means the region was deleted, ignore
+
+        std::unique_ptr<Load> load { new Load() };
+        load->pool = this;
+        load->id = std::move(id);
+        load->data = queuedData.data;
+        loader->add(std::move(load));
+    }
 }
 
 void sfz::FilePool::dispatchingJob() noexcept
 {
-    while (dispatchBarrier.wait(), dispatchFlag) {
-        std::lock_guard<std::mutex> guard { loadingJobsMutex };
-
-        QueuedFileData queuedData;
-        if (filesToLoad->try_pop(queuedData)) {
-            if (queuedData.id.expired()) {
-                // file ID was nulled, it means the region was deleted, ignore
-            }
-            else
-                loadingJobs.push_back(
-                    threadPool->enqueue([this](const QueuedFileData& data) { loadingJob(data); }, std::move(queuedData)));
-        }
-
-        // Clear finished jobs
-        swapAndPopAll(loadingJobs, [](std::future<void>& future) {
-            return is_ready(future);
-        });
-    }
+    while (dispatchBarrier.wait(), dispatchFlag)
+        startQueuedLoads();
 }
 
 void sfz::FilePool::garbageJob() noexcept
@@ -597,12 +672,10 @@ void sfz::FilePool::garbageJob() noexcept
 
 void sfz::FilePool::waitForBackgroundLoading() noexcept
 {
-    std::lock_guard<std::mutex> guard { loadingJobsMutex };
-
-    for (auto& job : loadingJobs)
-        job.wait();
-
-    loadingJobs.clear();
+    // PocketDAW: what was asked for a moment ago may still be in the queue, because the dispatching thread has not run yet.
+    // An offline render is over long before that: notes ended where their preloaded part did
+    startQueuedLoads();
+    loader->waitFor(this);
 }
 
 void sfz::FilePool::raiseCurrentThreadPriority() noexcept

@@ -15,8 +15,11 @@
 #include "../engine/Presets.h"
 #include "../engine/PresetCatalog.h"
 #include "../engine/Session.h"
+#include "../engine/TrackSets.h"
 #include "../plugins/BuiltIns.h"
+#include "../bridge/AddOn.h"
 #include "../bridge/Bridge.h"
+#include "../Edition.h"
 #include "Widgets.h"
 
 namespace pd
@@ -349,7 +352,7 @@ public:
         list_.setBounds (r);
     }
 
-    /** 다른 프로젝트를 열었다: 프리셋 목록의 줄은 플러그인을 붙들고 있으므로, 옛 프로젝트가 아직 있을 때 새로 만든다. */
+    /** 다른 프로젝트를 열었다: 프리셋 목록은 그 프로젝트의 플러그인 것이다 */
     void projectReplaced()
     {
         if (presetsTab_.getToggleState())
@@ -357,6 +360,33 @@ public:
     }
 
 private:
+    /** 세트: 쓰임새를 고르면 이펙트를 한 번에 */
+    void addSetRows()
+    {
+        juce::String last;
+        for (const auto& set : sets::all())
+        {
+            const auto group = juce::String::fromUTF8 ("세트 · ") + juce::String::fromUTF8 (set.group);
+            if (group != last)
+                rows_.push_back ({ true, last = group, {}, {}, {} });
+            rows_.push_back ({ false, juce::String::fromUTF8 (set.name), juce::String::fromUTF8 (set.what),
+                               [this, &set]
+                               {
+                                   auto* t = session_.selectedTrack();
+                                   if (t == nullptr)
+                                       return;
+                                   sets::apply (session_, *t, set);
+                                   if (onEffectAdded)
+                                       onEffectAdded();
+                                   if (session_.onRemoved) // '되돌리기' 가 붙은 알림
+                                       session_.onRemoved (juce::String::fromUTF8 ("‘") + juce::String::fromUTF8 (set.name) + juce::String::fromUTF8 ("’ 세트를 넣었어요"));
+                               },
+                               {} });
+            rows_.back().tags = juce::StringArray { juce::String::fromUTF8 ("세트"), juce::String::fromUTF8 (set.group) };
+            rows_.back().key = "set:" + juce::String::fromUTF8 (set.name);
+        }
+    }
+
     void rebuildRows()
     {
     PD_PERF ("browser.rebuildRows");
@@ -383,22 +413,25 @@ private:
                 rows_.back().preview = true;
             }
 
-            rows_.push_back ({ true, juce::String::fromUTF8 ("오픈소스 신스"), {}, {}, {} });
-            for (auto& b : builtInPlugins())
+            for (const auto ours : { true, false })
             {
-                if (! b.isInstrument)
-                    continue;
+                rows_.push_back ({ true, juce::String::fromUTF8 (ours ? "Pulse 악기" : "다른 곳에서 만든 신스 (오픈소스)"), {}, {}, {} });
+                for (auto& b : builtInPlugins())
+                {
+                    if (! b.isInstrument || b.ours() != ours)
+                        continue;
 
-                rows_.push_back ({ false, b.name, b.description + juce::String::fromUTF8 (" · ") + b.licence,
-                                   [this, id = b.id]
-                                   {
-                                       if (auto* t = session_.selectedTrack())
-                                           session_.setBuiltInInstrument (*t, id);
-                                   },
-                                   [this, id = b.id] { session_.addBuiltInTrack (id); } });
-                rows_.back().tags = tags::tagsFor (b.id);
-                rows_.back().key = "builtin:" + b.id;
-                rows_.back().preview = true;
+                    rows_.push_back ({ false, b.name, b.line(),
+                                       [this, id = b.id]
+                                       {
+                                           if (auto* t = session_.selectedTrack())
+                                               session_.setBuiltInInstrument (*t, id);
+                                       },
+                                       [this, id = b.id] { session_.addBuiltInTrack (id); } });
+                    rows_.back().tags = tags::tagsFor (b.id);
+                    rows_.back().key = "builtin:" + b.id;
+                    rows_.back().preview = true;
+                }
             }
 
             addBridgeRows (true);
@@ -409,8 +442,9 @@ private:
         }
         else
         {
-            // 분류별로: 엔진 이펙트(Tracktion·Airwindows) 다음에 같은 분류의 내장 오픈소스 이펙트(mda 등)
-            juce::StringArray categories;
+            // 우리 것을 먼저, 그 다음은 분류별로: 엔진 이펙트(Tracktion·Airwindows)와 같은 분류의 내장 오픈소스 이펙트(mda 등)
+            const auto pulse = juce::String::fromUTF8 ("Pulse 이펙트");
+            juce::StringArray categories { pulse };
             std::map<juce::String, std::vector<Row>> byCategory;
             for (const auto& e : builtInEffects())
             {
@@ -431,13 +465,16 @@ private:
                 byCategory[cat].back().tags = tags::tagsFor (e.type);
                 byCategory[cat].back().key = "type:" + juce::String (e.type);
             }
+            auto all = ourEffects();
             for (const auto& b : builtInPlugins())
+                if (! b.isInstrument && std::find (all.begin(), all.end(), &b) == all.end())
+                    all.push_back (&b);
+            for (const auto* p : all)
             {
-                if (b.isInstrument)
-                    continue;
-                const auto cat = b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
+                const auto& b = *p;
+                const auto cat = b.ours() ? pulse : b.category.isNotEmpty() ? b.category : juce::String::fromUTF8 ("기타");
                 categories.addIfNotAlreadyThere (cat);
-                byCategory[cat].push_back ({ false, b.name, b.description + juce::String::fromUTF8 (" · ") + b.licence,
+                byCategory[cat].push_back ({ false, b.name, b.line(),
                                              [this, desc = describe (b), id = b.id]
                                              {
                                                  if (auto* t = session_.selectedTrack())
@@ -461,6 +498,8 @@ private:
                 rows_.push_back ({ true, cat, {}, {}, {} });
                 for (auto& r : byCategory[cat])
                     rows_.push_back (r);
+                if (cat == pulse)
+                    addSetRows();
             }
 
             addBridgeRows (false);
@@ -621,7 +660,7 @@ private:
         rows_.push_back ({ true, instruments ? juce::String::fromUTF8 ("VST3 (브리지)") : juce::String::fromUTF8 ("VST3 이펙트 (브리지)"), {}, {}, {} });
 
        #if JUCE_ANDROID
-        if (instruments)
+        if (instruments && edition::windowsHere)
         {
             // Windows 플러그인용 런타임은 앱이 뒤에서 받아 미리 깔아 둔다 (RuntimeSetup). 여기서 상태를 보고, 멈췄으면 다시 시킨다
             using bridge::setup::Stage;
@@ -730,6 +769,11 @@ private:
 
         rows_.push_back ({ false, juce::String::fromUTF8 ("PC 브리지 연결…"), juce::String::fromUTF8 ("같은 Wi-Fi의 PC에서 플러그인 돌리기 (iLok·NI·Waves 등)"),
                            [this] { if (onPcBridge) onPcBridge(); }, {} });
+        if (! edition::windowsHere)
+        {
+            addAddOnRows();
+            return;
+        }
         rows_.push_back ({ false, juce::String::fromUTF8 ("플러그인 추가…"), juce::String::fromUTF8 (".vst3 · .zip · .dll 파일을 앱 안으로 받기"),
                            [this] { if (onAddPlugins) onAddPlugins(); }, {} });
         rows_.push_back ({ false, installing_ ? juce::String::fromUTF8 ("런타임 설치 중…") : juce::String::fromUTF8 ("런타임 묶음 설치…"),
@@ -737,9 +781,48 @@ private:
                            [this] { chooseRuntimePack(); }, {} });
     }
 
+    /** Windows 플러그인을 돌려 주는 따로 까는 앱: 상태 한 줄, 누르면 그 앱이 열린다 (설치 · 허락은 거기서). */
+    void addAddOnRows()
+    {
+        using bridge::addon::Stage;
+        const auto s = bridge::addon::status();
+        if (s.stage == Stage::missing)
+        {
+            // 스토어에서 받은 앱은 다른 곳의 앱을 깔게 하지 않는다 (스토어의 규칙): 받는 곳은 앱의 안내 페이지에 있다
+            if (edition::selfUpdate)
+                rows_.push_back ({ false, juce::String::fromUTF8 ("Windows 플러그인 쓰기…"), juce::String::fromUTF8 ("플러그인을 돌려 주는 앱을 받아요"),
+                                   [this] { if (onGetPluginApp) onGetPluginApp(); }, {} });
+            return;
+        }
+        const auto title = s.stage == Stage::ready ? juce::String::fromUTF8 ("Windows 플러그인 앱") : juce::String::fromUTF8 ("Windows 플러그인 앱 열기");
+        const auto text = s.stage == Stage::notAllowed ? juce::String::fromUTF8 ("이 앱이 플러그인을 쓰게 허락해 주세요")
+                        : s.stage == Stage::ready ? juce::String::fromUTF8 ("플러그인 설치 · 목록은 그 앱에서 해요")
+                        : s.text.isNotEmpty() ? s.text : juce::String::fromUTF8 ("연결하는 중…");
+        rows_.push_back ({ false, title, text, [] { bridge::addon::openApp(); }, {} });
+        // 거기서 새로 깐 것이 있으면 목록을 받아 온다 (뒤에서)
+        if (s.stage == Stage::ready && s.listVersion.isNotEmpty() && s.listVersion != addOnList_)
+        {
+            addOnList_ = s.listVersion;
+            juce::Thread::launch ([safe = juce::Component::SafePointer<BrowserPanel> (this)]
+            {
+                const auto xml = bridge::addon::plugins();
+                juce::MessageManager::callAsync ([safe, xml]
+                {
+                    if (safe == nullptr)
+                        return;
+                    bridge::registerAddOnPlugins (safe->session_.engine(), xml);
+                    safe->rebuildRows();
+                });
+            });
+        }
+    }
+    juce::String addOnList_;
+
 public:
     /** PC 브리지 설정 열기 */
     std::function<void()> onPcBridge;
+    /** Windows 플러그인을 돌려 주는 앱을 받는 화면 (닫힌 판) */
+    std::function<void()> onGetPluginApp;
     /** PC의 플러그인 목록을 받아 엔진 목록에 넣는다 (뒤에서). */
     void fetchPcPlugins()
     {
@@ -1049,13 +1132,14 @@ private:
             return;
         }
 
-        const auto ptr = te::Plugin::Ptr (p);
+        // 줄은 플러그인을 붙들지 않는다: 붙들고 있으면, 다른 프로젝트를 연 뒤 이 줄이 지워질 때 없어진 프로젝트를 건드려 꺼진다
+        const te::SafeSelectable<te::Plugin> which (p);
         const auto loaded = presets::loadedName (*p);
         rows_.push_back ({ true, p->getName() + juce::String::fromUTF8 (" · 내 프리셋"), {}, {}, {} });
         rows_.push_back ({ false, juce::String::fromUTF8 ("지금 소리를 저장…"), juce::String::fromUTF8 ("앱의 프리셋 폴더에"),
-                           [this, ptr] { preset_ui_saveAs (*ptr); }, {} });
+                           [this, which] { if (auto* q = which.get()) preset_ui_saveAs (*q); }, {} });
         rows_.push_back ({ false, juce::String::fromUTF8 ("파일에서 가져오기…"), presets::patternsFor (*p).replace ("*", "") + juce::String::fromUTF8 (" · 프리셋 팩 zip"),
-                           [this, ptr] { preset_ui_import (*ptr); }, {} });
+                           [this, which] { if (auto* q = which.get()) preset_ui_import (*q); }, {} });
 
         // 무료 프리셋 받는 곳: 만든 이의 페이지를 열고, 받은 zip을 위 '파일에서 가져오기'로 고르면 한 번에 들어간다
         if (auto* inst = presets::instanceOf (*p))
@@ -1080,7 +1164,7 @@ private:
                     }
                     rows_.push_back ({ false, have ? d.name.replace (juce::String::fromUTF8 ("받기"), juce::String::fromUTF8 ("다시 받기")) : d.name,
                                        download_ != nullptr ? juce::String::fromUTF8 ("받는 중…") : d.terms,
-                                       [this, ptr, d] { startPresetDownload (*ptr, d); }, {} });
+                                       [this, which, d] { if (auto* q = which.get()) startPresetDownload (*q, d); }, {} });
                     rows_.back().ticked = have;
                 }
                 for (const auto& src : sources)
@@ -1092,10 +1176,13 @@ private:
             const auto name = f.getFileNameWithoutExtension();
             const auto folder = f.getParentDirectory() == presets::folderFor (*p) ? juce::String() : f.getParentDirectory().getFileName() + juce::String::fromUTF8 (" · ");
             rows_.push_back ({ false, name, folder + f.getFileExtension().substring (1),
-                               [this, ptr, f]
+                               [this, which, f]
                                {
                                    juce::String error;
-                                   if (! presets::load (*ptr, f, error) && onNotice)
+                                   auto ok = true;
+                                   if (auto* q = which.get())
+                                       session_.changePlugin (*q, "Load a preset", [&] { ok = presets::load (*q, f, error); });
+                                   if (! ok && onNotice)
                                        onNotice (error);
                                    rebuildRows();
                                }, {} });
@@ -1117,7 +1204,12 @@ private:
                 lastFolder = folder;
             }
             rows_.push_back ({ false, name.contains (" / ") ? name.fromFirstOccurrenceOf (" / ", false, false) : name, p->getName(),
-                               [this, ptr, i] { session_.setProgram (*ptr, i); rebuildRows(); }, {} });
+                               [this, which, i]
+                               {
+                                   if (auto* q = which.get())
+                                       session_.setProgram (*q, i);
+                                   rebuildRows();
+                               }, {} });
             rows_.back().ticked = loaded.isEmpty() && i == current;
             rows_.back().preview = p->isSynth();
         }

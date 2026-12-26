@@ -16,9 +16,9 @@ namespace pd
 struct BusSpec { const char* key; const char* name; const char* plugin; const char* wetParam; float wetValue; juce::uint32 colour; };
 static const BusSpec& busSpec (Session::Bus b)
 {
-    // 리버브: 홀 리버브에서 원음을 0으로. 딜레이: 스테레오 딜레이를 효과음만(FX Mix 100%)으로.
-    static const BusSpec specs[] = { { "reverb", "Reverb", "dragonfly-hall", "Dry Level", 0.0f, 0xff8fa3b8 },
-                                     { "delay", "Delay", "mda-delay", "FX Mix", 1.0f, 0xffb89f8f } };
+    // 울림 · 메아리만 낸다 (섞기 100%)
+    static const BusSpec specs[] = { { "reverb", "Reverb", "pulse-reverb", "섞기", 1.0f, 0xff8fa3b8 },
+                                     { "delay", "Delay", "pulse-delay", "섞기", 1.0f, 0xffb89f8f } };
     return specs[(int) b];
 }
 
@@ -166,6 +166,23 @@ te::AuxSendPlugin* Session::busSendPlugin (te::AudioTrack& t, Bus which) const
         if (auto* send = dynamic_cast<te::AuxSendPlugin*> (p); send != nullptr && send->getBusNumber() == (int) which)
             return send;
     return nullptr;
+}
+
+std::vector<std::pair<Session::Bus, te::AudioTrack*>> Session::usedBuses() const
+{
+    auto all = busTracks();
+    const auto senders = tracks();
+    std::erase_if (all, [&] (const auto& b)
+    {
+        return std::none_of (senders.begin(), senders.end(), [this, to = b.first] (te::AudioTrack* t) { return ! t->isMuted (true) && sendsTo (*t, to); });
+    });
+    return all;
+}
+
+bool Session::sendsTo (te::AudioTrack& t, Bus which) const
+{
+    auto* send = busSendPlugin (t, which);
+    return send != nullptr && send->isEnabled() && (busSend (t, which) > 0.0f || send->gain->isAutomationActive());
 }
 
 float Session::busSend (te::AudioTrack& t, Bus which) const

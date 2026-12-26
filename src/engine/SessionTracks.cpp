@@ -83,6 +83,7 @@ static void setReverb (te::FourOscPlugin& s, float mix, float size)
 
 void Session::applyPreset (te::AudioTrack& track, InstrumentPreset preset)
 {
+    newTransaction ("Change instrument");
     auto* synth = synthOf (track);
     if (synth == nullptr)
     {
@@ -193,6 +194,7 @@ te::Plugin::Ptr Session::createExternal (const juce::PluginDescription& desc)
         return {};
     }
 
+    noteFreshPlugin (*ext);
     return created;
 }
 
@@ -379,8 +381,11 @@ void Session::setProgram (te::Plugin& p, int index)
         return;
     }
 
-    ext->setCurrentProgram (index, true);
-    p.state.removeProperty ("pdPresetName", nullptr); // 불러왔던 프리셋 파일 이름 (presets::loadedName) 대신 프로그램을 보인다
+    changePlugin (p, "Choose a preset", [&]
+    {
+        ext->setCurrentProgram (index, true);
+        p.state.removeProperty ("pdPresetName", nullptr); // 불러왔던 프리셋 파일 이름 (presets::loadedName) 대신 프로그램을 보인다
+    });
     edit_->markAsChanged();
 }
 
@@ -424,7 +429,10 @@ te::AudioTrack* Session::addInstrumentTrack (InstrumentPreset preset, const juce
 
     track->setName (name.isNotEmpty() ? name : presetName (preset));
     track->setColour (trackPaletteColour (existing.size()));
-    applyPreset (*track, preset);
+    {
+        const juce::ScopedValueSetter<int> svs (batchDepth_, batchDepth_ + 1); // 같은 되돌리기 단위로
+        applyPreset (*track, preset);
+    }
     select (track.get(), nullptr);
     return track.get();
 }
@@ -623,6 +631,7 @@ void Session::removePlugin (te::Plugin& p)
 {
     newTransaction ("Remove plug-in");
     const auto name = p.getName();
+    flushQuietly (p); // 되돌리면 막 돌린 손잡이까지 그대로 돌아오게
     p.deleteFromParent();
     if (onRemoved)
         onRemoved (name + juce::String::fromUTF8 (" 플러그인을 뺐어요"));

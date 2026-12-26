@@ -18,6 +18,7 @@
 #include "MainComponent.h"
 #include "../engine/DeviceTuning.h"
 #include "SystemInfo.h"
+#include "PluginAppPage.h"
 #include "SettingsSheet.h"
 #include "PluginImport.h"
 #include "../bridge/RemoteEditor.h"
@@ -47,6 +48,7 @@ MainComponent::MainComponent (Session& s)
         else
             session_.endParamGesture (&p);
     };
+    knobTurnedHook() = [this] (te::AutomatableParameter& p, float before) { session_.knobTurned (p, before); };
     addAndMakeVisible (ripple_);
     const auto relayout = [this] { applyShown(); resized(); repaint(); };
     panelOpen_.onUpdate = relayout;
@@ -58,7 +60,7 @@ MainComponent::MainComponent (Session& s)
     addChildComponent (thumbBar_);
     addAndMakeVisible (tracks_);
     for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_,
-                                (juce::Component*) &keyboard_, (juce::Component*) &browser_, (juce::Component*) &inspector_ })
+                                (juce::Component*) &keyboard_, (juce::Component*) &browser_, (juce::Component*) &inspectorView_ })
         addChildComponent (c);
 
     tracks_.arrange().onOpenEditor = [this] { showPanel (Panel::editor); };
@@ -66,6 +68,40 @@ MainComponent::MainComponent (Session& s)
     tracks_.arrange().onEditChord = [this] (double beat, int index) { showChordSheet (beat, index); };
     inspector_.onShowSends = [this] { if (auto* t = session_.selectedTrack()) showBusSends (*t); };
     mixer_.onMastering = [this] { showMastering(); };
+    // 채널의 작은 EQ 곡선을 톡: 그 화면. 길게: 이 채널의 이펙트들
+    mixer_.onOpenEffect = [this] (te::AudioTrack& t, const juce::String& id) { openEffect (t, id); };
+    mixer_.onEffectMenu = [this] (te::AudioTrack& t, juce::Component& target)
+    {
+        juce::PopupMenu m;
+        const auto trackId = t.itemID;
+        const auto onTrack = [this, trackId] (std::function<void (te::AudioTrack&)> go)
+        {
+            return [this, trackId, go = std::move (go)] { if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId))) go (*track); };
+        };
+        for (auto* p : session_.effectsOf (t))
+            m.addItem (p->getName() + (p->isEnabled() ? juce::String() : ui::u8 (" (꺼짐)")), onTrack ([this, id = p->itemID] (te::AudioTrack& track)
+            {
+                session_.select (&track, nullptr);
+                showPanel (Panel::plugins);
+                if (auto plugin = te::findPluginForID (session_.edit(), id))
+                    plugins_.openEditor (track.itemID, id, hasPulseScreen (*plugin) || hasNativeEditor (*plugin));
+            }));
+        m.addSeparator();
+        for (const auto* id : { "pulse-eq", "pulse-comp" })
+            m.addItem (ui::u8 ("+ ") + findBuiltIn (id)->name, onTrack ([this, id = juce::String (id)] (te::AudioTrack& track) { openEffect (track, id); }));
+        juce::PopupMenu picks;
+        fillSetMenu (picks, [this, trackId] (const sets::Set& s)
+        {
+            if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId)))
+            {
+                sets::apply (session_, *track, s);
+                if (session_.onRemoved)
+                    session_.onRemoved (ui::u8 ("‘") + ui::u8 (s.name) + ui::u8 ("’ 세트를 넣었어요"));
+            }
+        });
+        m.addSubMenu (ui::u8 ("세트 넣기 (이펙트 한 번에)"), picks);
+        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&target).withStandardItemHeight (44));
+    };
     // 믹서 스트립을 길게: 트랙 화면 헤더와 같은 트랙 메뉴를 그 스트립 자리에
     mixer_.onTrackMenu = [this] (te::AudioTrack& t, juce::Component& target)
     {
@@ -148,6 +184,14 @@ MainComponent::MainComponent (Session& s)
             if (maximized_)
                 setMaximized (false);
         }
+        // 눕힌 휴대폰: 트랙과 나누면 손잡이 한 줄도 안 들어간다. 다 쓰고, 닫으면 다시 나눠서 목록으로
+        if (const auto fills = opened && phoneSideways() && ! splitSideways_; panel_ == Panel::plugins && (fills ? ! maximized_ : ! opened && fillsPhone_))
+        {
+            maximized_ = fillsPhone_ = fills;
+            plugins_.setMaximized (fills);
+            resized();
+            repaint();
+        }
         // 플러그인 화면을 열면 아래 영역을 넉넉하게
         if (opened && ! maximized_ && panelFraction_ < 0.56f)
         {
@@ -226,6 +270,10 @@ MainComponent::MainComponent (Session& s)
     };
     arrange().describeSample = [this] (const juce::File& f) { return browser_.splicePane().describe (f); };
     browser_.onPcBridge = [this] { showPcBridge(); };
+    browser_.onGetPluginApp = [this]
+    {
+        showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("Windows 플러그인"), std::make_unique<ui::Scroller> (std::make_unique<PluginAppPage> ([this] { browser_.rescanAfterImport(); }))));
+    };
     // 프리셋 탭: 열린 플러그인 화면이 있으면 그 플러그인, 없으면 고른 트랙의 악기
     browser_.focusedPlugin = [this]() -> te::Plugin*
     {
@@ -373,7 +421,8 @@ MainComponent::MainComponent (Session& s)
             safe->notify (t);
     };
     // 다른 기기와 맞추기: 연결되고 끊긴 것, 이 곡의 빠르기가 상대를 따라 바뀐 것을 알린다
-    controlBar_.lcd().onSync = [this] { showSync(); };
+    if (edition::link)
+        controlBar_.lcd().onSync = [this] { showSync(); };
     controlBar_.lcd().onTempo = [this] { showTempoPad(); };
     session_.link().onChange = [safe = juce::Component::SafePointer<MainComponent> (this), before = 0]() mutable
     {
@@ -438,16 +487,26 @@ MainComponent::MainComponent (Session& s)
 
    #if JUCE_ANDROID
     // 자체 업데이트: 켤 때 하루 한 번, 뒤에서 확인하고 새 버전이면 알린다 (받기·설치는 설정 → 정보)
-    if (updater::dueForAutoCheck())
+    // 공개판은 새 앱(본판)이 나왔는지도 함께 본다: 이 판을 처음 켰을 때는 하루를 기다리지 않는다
+    const auto firstRunOfThis = edition::gplParts && settings::file().getValue ("newAppAskedBy") != appVersion;
+    if (edition::selfUpdate && (updater::dueForAutoCheck() || firstRunOfThis))
         juce::Timer::callAfterDelay (4000, [safe = juce::Component::SafePointer<MainComponent> (this)]
         {
             juce::Thread::launch ([safe]
             {
                 juce::String error;
                 auto info = updater::fetch (error);
-                juce::MessageManager::callAsync ([safe, info]
+                const auto newApp = edition::gplParts && updater::fetch (error, updater::other).has_value();
+                juce::MessageManager::callAsync ([safe, info, newApp]
                 {
                     updater::markChecked();
+                    settings::file().setValue ("newAppAskedBy", appVersion);
+                    if (newApp && ! updater::installed (updater::other))
+                    {
+                        settings::setFlag ("newAppOut", true);
+                        if (safe != nullptr && safe->home_ != nullptr)
+                            safe->home_->offerNewApp();
+                    }
                     if (safe != nullptr && info && updater::isNewer (*info))
                         safe->notify (juce::String::fromUTF8 ("새 버전 ") + info->version + juce::String::fromUTF8 ("이 있어요 · 설정 → 정보 → 업데이트"));
                 });
@@ -531,6 +590,10 @@ MainComponent::MainComponent (Session& s)
             });
         });
     };
+    tracks_.arrange().onScoreItems = [this] (juce::PopupMenu& m, te::EditItemID track)
+    {
+        transfer_.addScoreItems (m, track, [this] (bool ok, const juce::String& text) { report (ok, text); });
+    };
     tracks_.arrange().onExportClipMidi = [this]
     {
         if (auto* clip = session_.selectedClip())
@@ -547,12 +610,20 @@ MainComponent::MainComponent (Session& s)
     updateTouchDiagnostics();
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe) safe->updateRenderer(); });
 
-    // 아래 영역 위로 비켜 뜬다. 첫 화면은 아래 영역을 덮으므로 비킬 것이 없다 (홈 가운데에 알림이 뜨던 것)
+    // 아래 영역 위로, 아래 영역이 닫혔으면 아래 막대 위로 비켜 뜬다. 첫 화면은 둘 다 덮으므로 비킬 것이 없다 (홈 가운데에 알림이 뜨던 것)
     snackbar_.avoidBelow = [this]
     {
+        if (homeShown())
+            return 0;
+        // 플러그인 화면 아래의 건반도 비워 둔다
+        if (auto* detail = panel_ == Panel::plugins ? plugins_.detail() : nullptr)
+            if (auto* keys = detail->keysShown())
+                return getLocalArea (keys, keys->getLocalBounds()).getY();
         const auto h = handleArea();
-        // 휴대폰 가로처럼 트랙이 한두 줄만 보일 때 그 위에 뜨면 방금 넣은 리전을 가린다: 그때는 화면 맨 아래에
-        return homeShown() || h.isEmpty() || arrange().getHeight() < 220 ? 0 : h.getY();
+        // 휴대폰 가로처럼 트랙이 한두 줄만 보일 때 그 위에 뜨면 방금 넣은 리전을 가린다: 그때는 화면 맨 아래에.
+        // 건반과 패드는 언제나 비워 둔다 (치려던 음이 안 눌린다)
+        const auto overTracks = ! h.isEmpty() && (arrange().getHeight() >= 220 || panel_ == Panel::keyboard);
+        return overTracks ? h.getY() : middleArea().getBottom();
     };
 
     // 브리지 플러그인(Wine · Box64 · PC)은 뒤에서 띄운다: 다 뜨거나 실패하면 알린다
@@ -597,6 +668,7 @@ MainComponent::~MainComponent()
     bridge::BridgeFormat::onLoaded = nullptr;
     snackbar_.avoidBelow = nullptr;
     paramGestureHook() = nullptr;
+    knobTurnedHook() = nullptr;
     session_.onAudioNotice = nullptr;
     session_.link().onChange = nullptr;
     session_.link().onTempoFollowed = nullptr;
@@ -905,6 +977,27 @@ void MainComponent::openBus (Session::Bus which)
     }
 }
 
+/** 이 트랙의 이펙트 하나를 연다. 없으면 넣고 연다 (EQ 는 맨 앞에, 나머지는 끝에) */
+void MainComponent::openEffect (te::AudioTrack& t, const juce::String& id)
+{
+    te::Plugin* found = nullptr;
+    for (auto* p : session_.effectsOf (t))
+        if (found == nullptr && builtInIdOf (*p) == id)
+            found = p;
+    if (found == nullptr)
+        session_.batch ("Add effect", [&]
+        {
+            found = session_.addEffectPlugin (t, describe (*findBuiltIn (id)));
+            if (found != nullptr && id == "pulse-eq")
+                for (auto i = session_.effectsOf (t).indexOf (found); i > 0; --i)
+                    session_.movePlugin (*found, -1);
+        });
+    session_.select (&t, nullptr);
+    showPanel (Panel::plugins);
+    if (found != nullptr)
+        plugins_.openEditor (t.itemID, found->itemID, true);
+}
+
 void MainComponent::showSettingsMenu()
 {
     auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("설정"), nullptr);
@@ -1138,7 +1231,12 @@ void MainComponent::openShared (const juce::StringArray& shared)
     if (! sounds.isEmpty())
         importSharedSounds (sounds);
     if (! others.isEmpty())
-        showPluginImport (others); // 플러그인 파일 (설치 프로그램 · .vst3 · .zip · 라이선스)
+    {
+        if (edition::windowsHere)
+            showPluginImport (others); // 플러그인 파일 (설치 프로그램 · .vst3 · .zip · 라이선스)
+        else
+            snackbar_.show (ui::u8 ("이 앱은 소리 · MIDI · 곡 파일을 열 수 있어요"));
+    }
 }
 
 void MainComponent::importSharedSounds (const juce::StringArray& uris)
@@ -1167,7 +1265,7 @@ void MainComponent::importSharedSounds (const juce::StringArray& uris)
                 continue;
             }
             const auto kind = FileTransfer::kindOf (f.getFileName(), f);
-            if (asSong || kind == FileTransfer::Kind::dawproject || kind == FileTransfer::Kind::lmms)
+            if (asSong || kind == FileTransfer::Kind::dawproject || kind == FileTransfer::Kind::lmms || kind == FileTransfer::Kind::score)
             {
                 songs.add (f);
                 continue;
@@ -1339,6 +1437,7 @@ void MainComponent::startGuide (const juce::String& id)
         return;
     if (session_.hasUnsavedChanges())
         session_.save(); // 새 곡으로 하는 것도 있다: 하던 곡은 그대로 남는다
+    snackbar_.setVisible (false); // 앞의 알림이 가리킬 단추를 덮지 않게
     guide_ = std::make_unique<GuideOverlay> (*this, *lesson);
     guide_->onEnd = [this, name = ui::u8 (lesson->title)] (bool completed)
     {
@@ -1361,6 +1460,8 @@ void MainComponent::endGuide()
 
 void MainComponent::showProjects()
 {
+    if (session_.currentFile() != juce::File() && ! session_.currentFile().existsAsFile() && ! session_.edit().isSaveInhibited())
+        session_.save(); // 막 만든 프로젝트는 아직 파일이 없다: 지금 하는 곡이 목록에 없으면 이상하다
     auto sheet = std::make_unique<ui::Sheet> (ui::u8 ("프로젝트"), nullptr);
     auto browser = std::make_unique<ProjectBrowser> (session_);
     browser->sheet = sheet.get();
@@ -1405,6 +1506,9 @@ void MainComponent::showHome()
         home_->onFirstSong = [this] { startGuide ("song"); };
         home_->showSheet = [this] (std::unique_ptr<ui::Sheet> sheet) { showOverlay (std::move (sheet)); };
         home_->notify = [this] (const juce::String& text) { notify (text); };
+        // 공개판: 새 앱(닫힌 판)이 나와 있고 아직 안 깔았으면 카드로 알린다
+        if (edition::gplParts && edition::selfUpdate && settings::flag ("newAppOut") && ! updater::installed (updater::other))
+            home_->offerNewApp();
         addChildComponent (*home_);
     }
     if (overlay_ != nullptr)
@@ -1475,7 +1579,15 @@ bool MainComponent::wantsGpu()
         return false;
 
     const auto pluginGLVisible = panel_ == Panel::plugins && plugins_.hasOpenGLEditor() && ! coveredNow();
-    return settings::gpuRendering() && ! pluginGLVisible && ! probeForceSoftware_;
+    return settings::gpuRendering() && ! pluginGLVisible && ! probeForceSoftware_ && ! (away_ && ! keepGpuWhenAway);
+}
+
+bool MainComponent::keepGpuWhenAway = false;
+
+void MainComponent::setAway (bool away)
+{
+    if (std::exchange (away_, away) != away)
+        updateCovering();
 }
 
 void MainComponent::dropGpuIfNeeded()
@@ -1499,9 +1611,28 @@ void MainComponent::updateCovering()
     }
 }
 
+/** 눕히면 피아노 롤과 믹서가 화면을 다 쓰고, 세우면 (또는 창이 커지면) 다시 트랙과 나눈다 */
+void MainComponent::fitPanelToPhone()
+{
+    const auto sideways = phoneSideways();
+    if (std::exchange (wasSideways_, sideways) == sideways || ! wantsWholePhone (panel_))
+        return;
+    if (sideways && ! maximized_ && ! splitSideways_)
+        maximized_ = fillsPhone_ = true;
+    else if (! sideways && std::exchange (fillsPhone_, false))
+    {
+        // 악기 자체 화면은 세워도 크게 (세운 채로 열 때와 같다)
+        maximized_ = panel_ == Panel::plugins && plugins_.detail()->isOwnScreen();
+        autoMaximized_ = autoMaximized_ || maximized_;
+    }
+    plugins_.setMaximized (maximized_);
+}
+
 void MainComponent::setMaximized (bool m)
 {
     maximized_ = m;
+    fillsPhone_ = false;
+    splitSideways_ = ! m && phoneSideways() && wantsWholePhone (panel_);
     plugins_.setMaximized (m);
     resized();
     repaint();
@@ -1517,7 +1648,10 @@ void MainComponent::showPanel (Panel p)
 {
     PD_PERF ("main.showPanel");
     if (p != panel_)
-        maximized_ = false;
+    {
+        maximized_ = fillsPhone_ = wantsWholePhone (p) && phoneSideways();
+        splitSideways_ = false;
+    }
 
     panel_ = p;
     updateVisibility();
@@ -1573,7 +1707,7 @@ void MainComponent::applyShown()
     keyboard_.setVisible (panel == Panel::keyboard);
     const auto side = side_ != Side::none || sideOpen_.get() > 0.0f ? shownSide_ : Side::none;
     browser_.setVisible (side == Side::browser);
-    inspector_.setVisible (side == Side::inspector);
+    inspectorView_.setVisible (side == Side::inspector);
 
     const auto fade = panelFade_.get();
     for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_, (juce::Component*) &keyboard_ })
@@ -1641,7 +1775,7 @@ juce::Rectangle<int> MainComponent::middleArea() const
 
 bool MainComponent::soloPlugin() const
 {
-    auto* detail = const_cast<PluginsArea&> (plugins_).detail();
+    auto* detail = plugins_.detail();
     return maximized_ && panel_ == Panel::plugins && side_ == Side::none && getHeight() < 520 && getWidth() > getHeight()
            && detail != nullptr && detail->isOwnScreen();
 }
@@ -1661,11 +1795,11 @@ juce::Rectangle<int> MainComponent::handleArea() const
     const auto fraction = maximized_ ? 0.86f : (getHeight() < 520 ? juce::jmax (panelFraction_, 0.5f) : panelFraction_);
     const auto minPanel = getHeight() < 520 ? 140 : 180;
     // 플러그인 하나를 크게 보면 트랙을 다 덮는다 (VitaRM 같은 큰 화면은 칸이 작으면 글자·노브가 너무 작다).
-    // 화면 · 간단히 · 파라미터를 오가도 높이는 그대로다
-    const auto fullPlugin = maximized_ && panel_ == Panel::plugins && const_cast<PluginsArea&> (plugins_).detail() != nullptr;
-    auto panelHeight = fullPlugin ? juce::jmax (minPanel, available - handleHeight())
-                                  : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
-                                                  (int) (available * fraction));
+    // 화면 · 간단히 · 파라미터를 오가도 높이는 그대로다. 눕힌 휴대폰의 피아노 롤과 믹서도 그렇게 한다: 나눠 보면 음은 네 줄, 페이더는 손톱만큼만 보인다
+    const auto full = maximized_ && ((panel_ == Panel::plugins && plugins_.detail() != nullptr) || (wantsWholePhone (panel_) && phoneSideways()));
+    auto panelHeight = full ? juce::jmax (minPanel, available - handleHeight())
+                            : juce::jlimit (juce::jmin (minPanel, available - 60), juce::jmax (minPanel, available - 70),
+                                            (int) (available * fraction));
     // 믹서는 페이더가 움직일 길이가 있어야 한다 (8인치 태블릿 가로에서 페이더가 손가락 한 마디만 했다)
     if ((panel_ == Panel::mixer || panel_ == Panel::plugins) && ! maximized_)
         panelHeight = juce::jmax (panelHeight, juce::jmin (330, available - 130));
@@ -1677,7 +1811,9 @@ juce::Rectangle<int> MainComponent::handleArea() const
 void MainComponent::resized()
 {
     PD_PERF ("main.resized");
+    const juce::ScopeGuard placeNotice { [this] { snackbar_.place(); } }; // 아래 영역이 열리고 닫히거나 기기를 돌리면 알림 자리도 따라간다
     theme::density::update (getWidth(), getHeight()); // 큰 화면이면 촘촘하게 (아래 크기 계산이 모두 이것을 본다)
+    fitPanelToPhone();
     const auto solo = soloPlugin();
     for (juce::Component* c : { (juce::Component*) &controlBar_, (juce::Component*) &viewBar_, (juce::Component*) &tracks_ })
         c->setVisible (! solo);
@@ -1729,7 +1865,7 @@ void MainComponent::resized()
         const auto full = fullSideWidth();
         const auto sideBounds = r.withWidth (full).translated (side - full, 0);
         browser_.setBounds (sideBounds);
-        inspector_.setBounds (sideBounds);
+        inspectorView_.setBounds (sideBounds);
         if (getWidth() >= 700)
             r.removeFromLeft (side);
     }
@@ -1749,7 +1885,7 @@ void MainComponent::resized()
         // 밀려 들어오는 칸이 가장자리 막대 위로 지나가지 않게 막대를 그 위에 둔다. 아래 것부터 위로:
         // 옆 칸 → 막대 → 뜬 창 → 첫 화면 → 시트 → 물결.
         // 앞으로 꺼낼 때마다 그 부품 전체를 다시 그리므로, 순서가 이미 맞으면 건드리지 않는다
-        std::vector<juce::Component*> order { &browser_, &inspector_, &thumbBar_, &thumbStrip_ };
+        std::vector<juce::Component*> order { &browser_, &inspectorView_, &thumbBar_, &thumbStrip_ };
         if (expressionStrip_.isVisible())
             order.push_back (&expressionStrip_);
         order.push_back (&controlBar_.bottomRow());
@@ -1813,7 +1949,6 @@ void MainComponent::resized()
 
     // 좁은 화면에서 옆 칸은 맨 위에 덮는다.
     raiseBars();
-    snackbar_.place(); // 아래 영역이 열리고 닫히면 알림 자리도 따라간다
 }
 
 bool MainComponent::checkFirstUseNotices()
@@ -1945,7 +2080,8 @@ void MainComponent::mouseDown (const juce::MouseEvent& e)
     if (e.eventComponent == this)
     {
         draggingHandle_ = handleArea().expanded (0, 10).contains (e.getPosition());
-        dragStartFraction_ = maximized_ ? 0.86f : panelFraction_;
+        // 지금 보이는 높이에서부터 (화면이 낮거나 믹서면 정한 몫보다 크게 떠 있다)
+        dragStartFraction_ = (float) (middleArea().getBottom() - handleArea().getBottom()) / (float) juce::jmax (1, middleArea().getHeight());
         return;
     }
 

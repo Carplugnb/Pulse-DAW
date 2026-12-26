@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../engine/ScoreFiles.h"
+#include "../engine/ScoreWrite.h"
 #include "ExportCards.h"
 #include "SystemInfo.h"
 #include "UrlStream.h"
@@ -28,7 +30,7 @@ public:
     /** 파일을 베끼고 푸는 동안 알릴 한 줄 (끝나면 빈 글자) */
     std::function<void (const juce::String&)> onWorking;
 
-    enum class Kind { audio, midi, lmms, dawproject };
+    enum class Kind { audio, midi, lmms, dawproject, score };
     /** 이름으로, 이름에 확장자가 없으면(안드로이드의 어떤 주소들) 내용으로 */
     static Kind kindOf (const juce::String& name, const juce::File& file)
     {
@@ -39,6 +41,8 @@ public:
             return Kind::lmms;
         if (ext == ".dawproject")
             return Kind::dawproject;
+        if (scorefile::canRead (ext))
+            return Kind::score;
         char head[4] {};
         juce::FileInputStream in (file);
         if (in.openedOk() && in.read (head, 4) == 4)
@@ -51,7 +55,7 @@ public:
         return Kind::audio;
     }
 
-    /** 무엇이든 한 번에, 여러 개도: 오디오 · 휴대폰 녹음 · 동영상의 소리 · MIDI · DAWproject · LMMS. 종류는 파일을 보고 안다.
+    /** 무엇이든 한 번에, 여러 개도: 오디오 · 휴대폰 녹음 · 동영상의 소리 · MIDI · DAWproject · LMMS · 노래와 악보(ScoreFiles.h). 종류는 파일을 보고 안다.
         베끼고 푸는 일은 뒤에서 하므로 화면이 멈추지 않는다. 오디오 여러 개(스템)는 저마다 새 트랙에, 같은 자리에서 시작한다. */
     void importFiles (double atBeat, Done done)
     {
@@ -102,6 +106,8 @@ public:
                     }
                     else if (r.kind == Kind::dawproject)
                         r.song = dawproject::unpack (r.file, folder.getChildFile ("song"), r.error);
+                    else if (r.kind == Kind::score)
+                        r.score = scorefile::read (r.file, r.error);
                 }
                 ready.push_back (std::move (r));
             }
@@ -127,6 +133,33 @@ public:
             auto* clip = clipId.isValid() ? dynamic_cast<te::MidiClip*> (te::findClipForID (session_.edit(), clipId)) : nullptr;
             return session_.exportMidi (out, clip);
         }, done, u8 ("MIDI 파일로 내보냈어요."));
+    }
+
+    /** 노래 파일: 노래하는 트랙들의 음과 가사를 다른 노래 프로그램이 여는 꼴로. only 를 주면 그 트랙만 */
+    void exportScore (const juce::String& extension, te::AudioTrack* only, Done done)
+    {
+        auto song = scorefile::scoreOf (session_, only);
+        if (song.tracks.empty())
+        {
+            done (false, only != nullptr ? u8 ("이 트랙에는 음이 없어요.") : u8 ("노래하는 트랙이 없어요. + → 노래하는 목소리로 만들어요."));
+            return;
+        }
+        auto one = false;
+        for (const auto& f : scorefile::writable())
+            one = one || (extension == f.extension && f.oneTrack);
+        const auto left = one ? (int) song.tracks.size() - 1 : 0;
+        const auto name = (only != nullptr || one ? session_.projectName() + " - " + song.tracks.front().name : session_.projectName()) + extension;
+        save (name, [song = std::move (song), extension, title = session_.projectName()] (juce::OutputStream& out) { return scorefile::write (song, extension, title, out); },
+              done, u8 ("노래 파일로 내보냈어요.") + (left > 0 ? u8 (" 이 형식은 트랙 하나만 담아서 첫 트랙만 넣었어요.") : juce::String()));
+    }
+    /** 어느 프로그램으로 보낼지 고르는 항목들 */
+    void addScoreItems (juce::PopupMenu& m, te::EditItemID only, Done done)
+    {
+        for (const auto& f : scorefile::writable())
+            m.addItem (u8 (f.programs) + " (" + f.extension + ")", [this, extension = juce::String (f.extension), only, done]
+            {
+                exportScore (extension, only.isValid() ? dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), only)) : nullptr, done);
+            });
     }
 
     /** 다른 DAW용 프로젝트 (DAWproject 또는 Reaper zip). */
@@ -185,6 +218,7 @@ private:
         juce::String name, error;
         Kind kind = Kind::audio;
         std::optional<dawproject::Bundle> song; // DAWproject 이면 풀어 둔 곡
+        std::optional<scorefile::Song> score;   // 보컬로이드 · UTAU · Synthesizer V · MusicXML 이면 읽어 둔 음과 가사
     };
 
     /** 풀어 둔 파일을 곡에 넣는다 (메시지 스레드) */
@@ -227,6 +261,14 @@ private:
                     midi += n;
                 else
                     bad.addIfNotAlreadyThere (u8 ("MIDI 파일을 읽지 못했어요."));
+            }
+            else if (r.score.has_value())
+            {
+                juce::String text;
+                if (session_.importScore (*r.score, 0.0, text) > 0)
+                    lmms = text;
+                else
+                    bad.addIfNotAlreadyThere (u8 ("이 파일에는 음이 없어요"));
             }
             else
             {

@@ -41,6 +41,8 @@ struct Runtime
     juce::String remoteHost, remoteCode;
     int remotePort = 0, remoteLatencyMs = 40;
     bool isRemote() const { return remotePort > 0; }
+    // 따로 까는 앱이 돌린다 (id "addon", AddOn.h): 호스트를 띄우고 메모리를 만드는 일만 그 앱에 부탁하고, 나머지는 여기서 돌릴 때와 같다
+    bool addOn = false;
 
     bool isAvailable() const { return problem.isEmpty(); }
     /** 이 런타임의 호스트가 보는 경로로 바꾼다. */
@@ -100,6 +102,9 @@ juce::String installRuntime (juce::InputStream& zipData, const juce::String& fol
 /** 들고 있는 동안 그 런타임을 갈아 끼우지 않게 한다. */
 std::shared_ptr<void> holdRuntime (const Runtime&);
 
+/** 지운 플러그인의 프로세스가 모두 끝날 때까지 기다린다 (앱을 끌 때 · 시험). 그 안에 안 끝나면 false. */
+bool waitForLeavingHosts (int timeoutMs);
+
 /** 이 기기에서 쓸 수 있는(또는 왜 못 쓰는지 알려 줄) 런타임들. */
 std::vector<Runtime> findRuntimes();
 std::optional<Runtime> findRuntime (const juce::String& id);
@@ -134,6 +139,22 @@ juce::Array<juce::PluginDescription> pcList (const PcConfig&, bool& scanning, ju
 int registerPcPlugins (te::Engine&, const juce::Array<juce::PluginDescription>&);
 /** PC 플러그인 식별자: "bridge:pc|<원래 형식>|<PC 쪽 식별자>" */
 bool parsePcIdentifier (const juce::String& id, juce::String& format, juce::String& pcIdentifier);
+
+//==============================================================================
+// 따로 까는 앱 (AddOn.h)
+/** 그 앱에 깔린 플러그인을 엔진 목록에 넣는다 (예전 것은 뺀다). 넣은 수. 뒤 스레드에서 목록을 받아 넘겨준다. */
+int registerAddOnPlugins (te::Engine&, const juce::String& xml);
+/** 거꾸로, 이 앱이 다른 앱의 부탁을 받는 쪽 (HostSide.cpp): 이 포트로 붙을 호스트를 띄운다. 번호 (0 = 못 띄웠다) */
+int startHostForOthers (int port, juce::String& error);
+/** 돌고 있으면 비어 있고, 끝났으면 끝난 코드. */
+std::optional<int> hostForOthersExit (int id);
+void killHostForOthers (int id);
+/** 다른 앱에 빌려준 호스트: 지금 도는 수, 켠 뒤로 띄운 수 */
+struct Lending { int running = 0, started = 0; };
+Lending lending();
+/** 검사로 찾은 Windows 플러그인을 적어 두는 파일 (다른 앱에 알려 줄 목록). */
+juce::File knownPluginsFile();
+void writeKnownPlugins (te::Engine&);
 
 constexpr const char* formatName = "Bridge";
 juce::String makeIdentifier (const juce::String& runtimeId, const juce::File& pluginFile);

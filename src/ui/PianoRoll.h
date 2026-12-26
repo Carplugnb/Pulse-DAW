@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <array>
 #include <set>
 #include "../engine/Session.h"
 #include "../input/Actions.h"
@@ -66,6 +67,11 @@ public:
     int commonArticulation (const std::set<te::MidiNote*>&) const;
     /** 지금 클립 트랙의 악기가 주법을 내놓으면 그것 (Pulse Orchestra 등). */
     ArticulationSource* articulationSource() const;
+    /** 지금 열린 리전이 노래하는 트랙의 것인가 (음에 가사를 보인다) */
+    bool isSinging() const;
+    /** 가사 쓰는 창을 연다: 고른 음에, 없으면 리전 전체에 */
+    void editLyrics();
+    std::function<void (te::MidiClip&, std::vector<te::MidiNote*>)> onLyrics;
     /** 지금 열린 리전이 드럼 트랙의 것인가 (건반 자리에 드럼 이름을 보인다) */
     bool isDrumTrack() const;
 
@@ -119,6 +125,7 @@ public:
     static constexpr float keyWidth = 56.0f;
 
 private:
+    static void copyExtras (const te::MidiNote& from, te::MidiNote& to, juce::UndoManager*);
     enum class Drag { none, done, ruler, audition, move, trimEnd, trimStart, brush, velocity, marquee, touchPending, touchPan, openClip, clipEnd };
     enum class Edge { none, start, end };
 
@@ -160,6 +167,7 @@ private:
     /** 리전이 시작하는 자리 (리전 안의 박). 보통 0, 앞을 잘라 냈으면 그만큼. */
     double clipFrom() const;
     double localPlayhead() const;
+    void placeClip();
     void scrollToNotes();
     void fitClipWidth();
 
@@ -194,7 +202,10 @@ private:
     double topPitch_ = 74.0;
     double grid_ = 0.25;
     double lastLength_ = 0.25;
-    bool sizedOnce_ = false;
+    double wantedRowHeight_ = 20.0; // 사람이 벌려서 정한 줄 높이. 낮은 화면에서는 이보다 낮게 보일 수 있다 (scrollToNotes)
+    /** 지금 보는 자리. 마지막으로 저절로 맞춘 자리(placed_)와 같으면 아직 사람이 옮기지 않은 것이다 */
+    std::array<double, 4> view() const { return { pixelsPerBeat_, rowHeight_, scrollBeats_, topPitch_ }; }
+    std::array<double, 4> placed_ = view();
     te::EditItemID shownClip_;
 
     // 편집 상태

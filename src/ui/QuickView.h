@@ -17,6 +17,13 @@ inline std::function<void (te::AutomatableParameter&, bool)>& paramGestureHook()
     return hook;
 }
 
+/** 잡고 놓는 것 없이 돌린 것(단추 · 고르개)을 알리는 곳: 손잡이와 그 앞의 값. 되돌리기에 적힌다 (Session::knobTurned) */
+inline std::function<void (te::AutomatableParameter&, float)>& knobTurnedHook()
+{
+    static std::function<void (te::AutomatableParameter&, float)> hook;
+    return hook;
+}
+
 /** 악기 '간단히' 화면에 올릴 핵심 파라미터. 악기마다 쓸 만한 것 8개를 한국어 이름으로. */
 struct SmartParam
 {
@@ -44,7 +51,13 @@ inline juce::Array<SmartParam> smartParameters (te::Plugin& p, int maxCount = 8)
     using Map = std::vector<std::pair<const char*, const char*>>;
     Map map;
     const auto id = builtInIdOf (p);
-    if (id == "vial")
+    if (id == "pulse-wave")
+        map = { { "매크로 1", "매크로 1" }, { "매크로 2", "매크로 2" }, { "매크로 3", "매크로 3" }, { "매크로 4", "매크로 4" },
+                { "필터 1 밝기", "밝기" }, { "필터 1 울림", "울림" }, { "음량 어택", "어택" }, { "음량 릴리즈", "릴리즈" } };
+    else if (id == "pulse-voice")
+        map = { { "굵게 ↔ 어리게", "굵기" }, { "숨", "숨" }, { "부드럽게 ↔ 힘주어", "힘" }, { "꺾기", "꺾기" },
+                { "음 잇기", "음 잇기" }, { "떨림", "떨림" }, { "겹쳐 부르기", "겹치기" }, { "음량", "음량" } };
+    else if (id == "vial")
         map = { { "Macro 1", "매크로 1" }, { "Macro 2", "매크로 2" }, { "Macro 3", "매크로 3" }, { "Macro 4", "매크로 4" },
                 { "Filter 1 Cutoff", "밝기" }, { "Filter 1 Resonance", "울림" }, { "Envelope 1 Attack", "어택" }, { "Envelope 1 Release", "릴리즈" } };
     else if (id == "dexed")
@@ -56,8 +69,11 @@ inline juce::Array<SmartParam> smartParameters (te::Plugin& p, int maxCount = 8)
 
     for (auto& [name, label] : map)
         for (auto* param : p.getAutomatableParameters())
-            if (param->getParameterName() == name && result.size() < maxCount)
-                result.add ({ param, u8 (label) });
+            if (param->getParameterName() == u8 (name) && result.size() < maxCount)
+            {
+                const auto own = parameterName (*param); // 프리셋이 이름을 붙인 매크로
+                result.add ({ param, own != param->getParameterName() ? own : u8 (label) });
+            }
 
     if (result.isEmpty())
     {
@@ -100,21 +116,26 @@ public:
     juce::Slider& slider() { return slider_; }
     const juce::String& label() const { return label_; }
 
+    /** 이름과 값, 두 줄의 높이. 칸이 낮으면 줄 사이를 줄여 손잡이에 준다 */
+    static int textHeight (int cellHeight) { return cellHeight < 84 ? 30 : 36; }
+    /** 이 크기의 칸에서 손잡이의 지름 */
+    static int sideIn (int width, int height) { return juce::jmin (width, height - textHeight (height)); }
+
     void paint (juce::Graphics& g) override
     {
-        auto r = getLocalBounds();
+        auto text = getLocalBounds().removeFromBottom (textHeight (getHeight()));
+        const auto line = text.getHeight() / 2;
         g.setColour (theme::text);
         g.setFont (theme::font (theme::type::label, true));
-        g.drawFittedText (label_, r.removeFromBottom (36).removeFromTop (18), juce::Justification::centred, 1, 0.7f);
+        g.drawFittedText (label_, text.removeFromTop (line), juce::Justification::centred, 1, 0.7f);
         g.setColour (theme::textDim);
         g.setFont (theme::small (theme::type::caption));
-        g.drawFittedText (param_ != nullptr ? param_->getCurrentValueAsString() : juce::String(), getLocalBounds().removeFromBottom (18),
-                          juce::Justification::centred, 1, 0.6f);
+        g.drawFittedText (param_ != nullptr ? param_->getCurrentValueAsString() : juce::String(), text, juce::Justification::centred, 1, 0.6f);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().withTrimmedBottom (36);
+        const auto r = getLocalBounds().withTrimmedBottom (textHeight (getHeight()));
         const auto side = juce::jmin (r.getWidth(), r.getHeight());
         slider_.setBounds (r.withSizeKeepingCentre (side, side));
     }
@@ -133,7 +154,7 @@ private:
         }
     }
 
-    te::AutomatableParameter::Ptr param_;
+    ParamRef param_;
     juce::String label_;
     juce::Slider slider_;
 };
@@ -165,6 +186,7 @@ public:
         keyboard_.setAvailableRange (24, 108);
         keyboard_.setLowestVisibleKey (48);
         keyboard_.setScrollButtonsVisible (true);
+        keyboard_.setScrollButtonWidth (28); // 손가락으로 (처음 값은 12)
         keyboard_.setWantsKeyboardFocus (false);
         addAndMakeVisible (keyboard_);
         state_.addListener (this);
@@ -181,10 +203,13 @@ public:
     QuickKnob* knob (int i) const { return knobs_[i]; }
     juce::ListBox& presetList() { return list_; }
 
+    /** 아래의 건반 (낮은 화면을 트랙과 나눠 보면 없다) */
+    const juce::Component& keys() const { return keyboard_; }
+
     void paint (juce::Graphics& g) override
     {
         g.fillAll (theme::background);
-        if (! programs_.isEmpty())
+        if (! listArea_.isEmpty())
         {
             g.setColour (theme::separator);
             g.fillRect (listArea_.getRight(), listArea_.getY(), 1, listArea_.getHeight());
@@ -193,30 +218,81 @@ public:
 
     void resized() override
     {
-        auto r = getLocalBounds();
-        const auto keysH = juce::jlimit (64, 120, getHeight() / 4);
-        keyboard_.setBounds (r.removeFromBottom (keysH));
-        keyboard_.setKeyWidth (juce::jlimit (26.0f, 44.0f, (float) getWidth() / 22.0f));
-
-        if (! programs_.isEmpty())
+        const auto best = choosePlan();
+        keyboard_.setVisible (best.keys);
+        if (best.keys)
         {
-            listArea_ = r.removeFromLeft (juce::jlimit (160, 300, getWidth() / 4));
-            list_.setBounds (listArea_);
+            keyboard_.setBounds (getLocalBounds().removeFromBottom (keysHeight()));
+            keyboard_.setKeyWidth (juce::jlimit (26.0f, 44.0f, (float) getWidth() / 22.0f));
         }
-
-        // 노브 8개: 넓으면 4 x 2, 좁으면 2 x 4 (손가락 하나 크기보다 작아지지 않게)
-        auto knobs = r.reduced (theme::space::l, theme::space::m);
-        const auto n = knobs_.size();
-        if (n == 0)
-            return;
-        const auto cols = knobs.getWidth() >= 4 * 96 ? juce::jmin (4, n) : juce::jmin (2, n);
-        const auto rows = (n + cols - 1) / cols;
-        const auto cw = knobs.getWidth() / cols, ch = juce::jmin (knobs.getHeight() / rows, cw + 36);
-        for (int i = 0; i < n; ++i)
-            knobs_[i]->setBounds (knobs.getX() + (i % cols) * cw, knobs.getY() + (i / cols) * ch, cw, ch);
+        listArea_ = best.list;
+        list_.setVisible (! listArea_.isEmpty());
+        list_.setBounds (listArea_);
+        for (int i = 0; i < knobs_.size(); ++i)
+            knobs_[i]->setBounds (best.knobs.getX() + (i % best.cols) * best.cw, best.knobs.getY() + (i / best.cols) * best.ch, best.cw, best.ch);
+        repaint();
     }
 
 private:
+    struct Plan
+    {
+        bool keys = true;
+        juce::Rectangle<int> list, knobs;
+        int cols = 1, cw = 0, ch = 0;
+        int side() const { return QuickKnob::sideIn (cw, ch); }
+        bool usable() const { return side() >= 44 && cw >= 64; } // 손가락 크기, 이름이 읽히는 폭
+    };
+    int keysHeight() const { return juce::jlimit (64, 120, getHeight() / 4); }
+
+    /** 손잡이가 손가락 크기는 되게. 자리가 모자라면 목록을 빼고 (머리줄의 ◀ ▶ 와 이름으로도 고른다), 그래도 모자라면 건반을 뺀다.
+        (휴대폰에서 목록과 건반을 다 두고 남는 자리에 놓았더니 손잡이가 점만 하거나 아예 안 보였다) */
+    Plan choosePlan() const
+    {
+        Plan best;
+        for (const auto keys : { true, false })
+            for (const auto list : { true, false })
+            {
+                if (list && programs_.isEmpty())
+                    continue;
+                Plan p;
+                p.keys = keys;
+                auto r = getLocalBounds();
+                if (keys)
+                    r.removeFromBottom (keysHeight());
+                if (list)
+                    p.list = r.removeFromLeft (juce::jlimit (160, 300, getWidth() / 4));
+                p.knobs = r.reduced (theme::space::l, theme::space::m);
+                if (knobs_.isEmpty())
+                    return p;
+                grid (p);
+                if (p.usable())
+                    return p;
+                if (best.cw == 0 || p.side() > best.side())
+                    best = p;
+            }
+        return best;
+    }
+    /** 손잡이 8개: 넓으면 4 x 2, 좁으면 2 x 4. 그래서 손가락보다 작아지면 가장 커지는 줄 수로 */
+    void grid (Plan& p) const
+    {
+        const auto n = knobs_.size();
+        const auto with = [&] (int cols)
+        {
+            auto q = p;
+            q.cols = juce::jlimit (1, n, cols);
+            const auto rows = (n + q.cols - 1) / q.cols;
+            q.cw = p.knobs.getWidth() / q.cols;
+            q.ch = juce::jmin (p.knobs.getHeight() / rows, q.cw + 36);
+            return q;
+        };
+        auto best = with (p.knobs.getWidth() >= 4 * 96 ? 4 : 2);
+        if (! best.usable())
+            for (int cols = 1; cols <= n; ++cols)
+                if (const auto q = with (cols); q.usable() == best.usable() ? q.side() > best.side() : q.usable())
+                    best = q;
+        p = best;
+    }
+
     int getNumRows() override { return programs_.size(); }
 
     void paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected) override

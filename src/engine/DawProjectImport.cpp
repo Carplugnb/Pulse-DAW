@@ -5,6 +5,7 @@
 #include "Session.h"
 #include "SessionInternal.h"
 #include "Sounds.h"
+#include "../plugins/BuiltIns.h"
 
 namespace pd
 {
@@ -13,11 +14,12 @@ namespace
 {
     juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
 
-    /** 우리 안에도 있는 신스: 상태를 그대로 넣으면 같은 소리가 난다 */
+    /** 우리 안에도 있는 신스: 상태를 그대로 넣으면 같은 소리가 난다 (이 판에 들어 있을 때만) */
     juce::String ownSynth (const juce::String& device)
     {
         const auto name = device.toLowerCase().trim();
-        return name == "vital" || name == "vitalium" || name == "vial" ? "vial" : name == "dexed" ? "dexed" : name == "ob-xf" ? "obxf" : juce::String();
+        const juce::String id = name == "vital" || name == "vitalium" || name == "vial" ? "vial" : name == "dexed" ? "dexed" : name == "ob-xf" ? "obxf" : "";
+        return findBuiltIn (id) != nullptr ? id : juce::String();
     }
 
     bool looksLikeDrums (const juce::String& name)
@@ -105,20 +107,28 @@ int Session::importDawProject (const dawproject::Bundle& bundle, const juce::Str
     juce::StringArray replaced, dropped = song.dropped, taken;
     std::vector<juce::Array<te::AudioTrack*>> members (song.groups.size());
     int index = 0;
+    auto shared = false;
+    const auto applyStrip = [&] (te::AudioTrack& track, const dawproject::Strip& s)
+    {
+        setVolumeDb (track, s.volumeDb, false);
+        setPan (track, s.pan, false);
+        track.setMute (s.mute);
+        track.setSolo (s.solo);
+        setBusSend (track, Bus::reverb, s.room, false);
+        setBusSend (track, Bus::delay, s.echo, false);
+        shared = shared || s.room > 0.0f || s.echo > 0.0f;
+        if (auto* fader = track.getVolumePlugin())
+            for (const auto& [curve, volume] : { std::pair { &s.volume, true }, std::pair { &s.panning, false } })
+                if (curve->size() > 1)
+                    writeAutomationRangeFor ((volume ? fader->volParam : fader->panParam).get(), 0.0, curve->back().beat, curveOf (*curve, volume), false);
+    };
     batch ("Import song", [&]
     {
         const auto finish = [&] (te::AudioTrack& track, const dawproject::Track& t)
         {
             track.setColour (t.colour.isTransparent() ? trackPaletteColour (index) : t.colour);
             ++index;
-            setVolumeDb (track, t.volumeDb, false);
-            setPan (track, t.pan, false);
-            track.setMute (t.mute);
-            track.setSolo (t.solo);
-            if (auto* fader = track.getVolumePlugin())
-                for (const auto& [curve, volume] : { std::pair { &t.volume, true }, std::pair { &t.panning, false } })
-                    if (curve->size() > 1)
-                        writeAutomationRangeFor ((volume ? fader->volParam : fader->panParam).get(), 0.0, curve->back().beat, curveOf (*curve, volume), false);
+            applyStrip (track, t);
             if (juce::isPositiveAndBelow (t.groupIndex, (int) members.size()))
                 members[(size_t) t.groupIndex].add (&track);
         };
@@ -202,8 +212,7 @@ int Session::importDawProject (const dawproject::Bundle& bundle, const juce::Str
             {
                 if (! song.groups[i].colour.isTransparent())
                     stack->setColour (song.groups[i].colour);
-                setVolumeDb (*stack, song.groups[i].volumeDb, false);
-                stack->setMute (song.groups[i].mute);
+                applyStrip (*stack, song.groups[i]);
             }
 
     select (tracks().getFirst(), nullptr);
@@ -215,6 +224,8 @@ int Session::importDawProject (const dawproject::Bundle& bundle, const juce::Str
         report << u8 (" 이 기기에 없는 악기(") << replaced.joinIntoString (", ") << u8 (")는 비슷한 순정 소리로 바꿨어요.");
     if (! dropped.isEmpty())
         report << u8 (" 이펙트(") << dropped.joinIntoString (", ") << u8 (")는 가져오지 못했어요.");
+    if (shared)
+        report << u8 (" 함께 쓰던 울림은 Pulse 의 리버브 · 딜레이로 이었어요.");
     if (bundle.missingSounds > 0)
         report << u8 (" 소리 파일 ") << bundle.missingSounds << u8 ("개는 묶음 안에 없어서 빠졌어요.");
     if (song.averagedWarps > 0)

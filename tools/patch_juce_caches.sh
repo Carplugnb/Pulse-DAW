@@ -6,9 +6,11 @@
 # 쓰는 법: tools/patch_juce_caches.sh <JUCE modules 폴더>   (여러 번 돌려도 된다)
 set -euo pipefail
 J="$1"
-sed -i 's|LruCache<Key, std::vector<GlyphLayer>> cache;|LruCache<Key, std::vector<GlyphLayer>, 8192> cache;|' "$J/juce_graphics/native/juce_RenderingHelpers.h"
-sed -i 's|LruCache<ArrangementArgs, GlyphArrangement> cache;|LruCache<ArrangementArgs, GlyphArrangement, 2048> cache;|' "$J/juce_graphics/contexts/juce_GraphicsContext.cpp"
-sed -i 's|thread_local LruCache<Key, Array<Unicode::Codepoint>> cache;|thread_local LruCache<Key, Array<Unicode::Codepoint>, 2048> cache;|' "$J/juce_graphics/unicode/juce_Unicode.cpp"
+# 고칠 것이 있을 때만 쓴다: 파일의 시각이 바뀌면 빌드할 때마다 juce_graphics 를 다시 컴파일하게 된다
+swap() { if grep -qF "$2" "$1"; then sed -i "s|$2|$3|" "$1"; fi; }
+swap "$J/juce_graphics/native/juce_RenderingHelpers.h" 'LruCache<Key, std::vector<GlyphLayer>> cache;' 'LruCache<Key, std::vector<GlyphLayer>, 8192> cache;'
+swap "$J/juce_graphics/contexts/juce_GraphicsContext.cpp" 'LruCache<ArrangementArgs, GlyphArrangement> cache;' 'LruCache<ArrangementArgs, GlyphArrangement, 2048> cache;'
+swap "$J/juce_graphics/unicode/juce_Unicode.cpp" 'thread_local LruCache<Key, Array<Unicode::Codepoint>> cache;' 'thread_local LruCache<Key, Array<Unicode::Codepoint>, 2048> cache;'
 grep -q "GlyphLayer>, 8192> cache" "$J/juce_graphics/native/juce_RenderingHelpers.h"
 grep -q "GlyphArrangement, 2048> cache" "$J/juce_graphics/contexts/juce_GraphicsContext.cpp"
 grep -q "Codepoint>, 2048> cache" "$J/juce_graphics/unicode/juce_Unicode.cpp"
@@ -154,6 +156,62 @@ if 'pulseNoColours' not in s:
 PY
 grep -q "pulseNoColours" "$J/juce_gui_basics/components/juce_Component.cpp"
 echo "JUCE 부품 색 패치 완료"
+
+# Thread::launch 로 띄운 스레드는 일이 끝나면 저를 지운다. 일이 금방 끝나면 띄운 쪽이 아직 startThread() 의 잠금을 놓는 중이라, 지워진
+# 잠금을 만질 수 있었다 (스레드 검사기가 찾았다). 잠금을 한 번 잡아 보고 지운다.
+python3 - "$J/juce_core/threads/juce_Thread.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseThreadEnd' not in s:
+    a = """    if (shouldDeleteThis)
+        delete this;
+"""
+    assert s.count(a) == 1, 'threadEntryPoint'
+    s = s.replace(a, """    if (shouldDeleteThis)
+    {
+        // [Pulse] pulseThreadEnd: the thread that called startThread() may still be letting go of this lock
+        {
+            const ScopedLock sl (startStopLock);
+        }
+
+        delete this;
+    }
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseThreadEnd" "$J/juce_core/threads/juce_Thread.cpp"
+echo "JUCE 스레드 끝내기 패치 완료"
+
+# SpinLock 을 기다리는 스레드가 쥔 스레드를 굶기지 않게 한다 (까닭은 tools/patch_tracktion.sh 의 15). 표시: pulseSpinRest
+#   쥔 스레드가 다른 코어에서 돌고 있으면 스무 번 안에 놓는다. 그래도 안 놓으면 밀려나 있는 것이다: 오디오 콜백(실시간)이 sched_yield 로 돌면
+#   그 코어의 보통 스레드는 다시 돌 차례가 오지 않는다. 잔다.
+python3 - "$J/juce_core/threads/juce_Thread.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseSpinRest' not in s:
+    a = """        while (! tryEnter())
+            Thread::yield();
+    }
+}
+"""
+    assert s.count(a) == 1, 'SpinLock::enter'
+    s = s.replace(a, """        // [Pulse] pulseSpinRest: yielding never lets the owner run if we're real-time and it was running on this core
+        for (int attempt = 0; ! tryEnter(); ++attempt)
+        {
+            if (attempt < 10)
+                Thread::yield();
+            else
+                std::this_thread::sleep_for (std::chrono::microseconds (50));
+        }
+    }
+}
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseSpinRest" "$J/juce_core/threads/juce_Thread.cpp"
+echo "JUCE 자물쇠 기다리기 패치 완료"
 
 # JUCE 가 tracktion_engine/modules/juce 안에 있으면 (안드로이드 빌드·TRACKTION_DIR) 엔진 패치도 같이
 if [ -d "$J/../../tracktion_engine/playback" ]; then

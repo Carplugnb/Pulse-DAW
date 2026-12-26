@@ -30,6 +30,7 @@ public:
     }
 
     int preferredHeight (int) override { return 150 + juce::jmax (1, (int) rows_.size()) * rowHeight; }
+    int fixedHeight (int width) override { return preferredHeight (width); }
 
     void resized() override
     {
@@ -108,6 +109,7 @@ private:
         clear_.setEnabled (! maps.empty());
         resized();
         repaint();
+        ui::sheetContentChanged (*this);
     }
 
     void timerCallback() override

@@ -171,7 +171,7 @@ private:
         auto* device = session_.deviceManager().getCurrentAudioDevice();
         juce::String t;
         if (device != nullptr && device->getCurrentSampleRate() > 0.0)
-            t << juce::String (session_.outputLatencyMs(), 0) << " ms" << ui::u8 ("  (버퍼 ")
+            t << juce::String (juce::roundToInt (session_.outputLatencyMs())) << " ms" << ui::u8 ("  (버퍼 ")
               << juce::String (1000.0 * session_.audioStream().buffer / device->getCurrentSampleRate(), 1) << " ms)";
         else
             t = ui::u8 ("오디오 장치가 열려 있지 않아요");

@@ -76,8 +76,10 @@ struct BarMap
                 segments.erase (segments.begin() + (long) i);
     }
 
-    /** 그 박이 든 구간. 곡 처음보다 앞(카운트인)은 첫 박자표가 거꾸로 이어진다. */
-    const Segment& segmentAt (double beat) const
+    /** 그 박이 든 구간. 곡 처음보다 앞(카운트인)은 첫 박자표가 거꾸로 이어진다. 금방 사라질 지도에는 값으로 돌려준다
+        (barMap().segmentAt (…) 를 붙잡아 두면 지워진 자리를 읽었다). */
+    Segment segmentAt (double beat) const&& { return static_cast<const BarMap&> (*this).segmentAt (beat); }
+    const Segment& segmentAt (double beat) const&
     {
         for (size_t i = segments.size(); --i > 0;)
             if (beat >= segments[i].beat - 1.0e-9)
@@ -85,7 +87,8 @@ struct BarMap
         return segments.front();
     }
 
-    const Segment& segmentForBar (int bar) const
+    Segment segmentForBar (int bar) const&& { return static_cast<const BarMap&> (*this).segmentForBar (bar); }
+    const Segment& segmentForBar (int bar) const&
     {
         for (size_t i = segments.size(); --i > 0;)
             if (bar >= segments[i].bar)

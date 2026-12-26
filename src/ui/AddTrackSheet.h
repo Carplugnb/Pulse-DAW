@@ -7,20 +7,21 @@
 #include "../engine/Session.h"
 #include "../plugins/drums/PulseDrums.h"
 #include "../plugins/sounds/Patch.h"
+#include "SoundMenu.h"
 
 namespace pd
 {
 
 /** 새 트랙 (+ 를 손가락으로 눌렀을 때의 창). 위: 큰 칸 넷 (녹음 · 드럼 · 파일 · 밴드). 아래: 소리 고르기 — 갈래 칩과 목록.
     소리를 톡 하면 그 소리로 트랙이 생기고 짧게 들려준다. 처음 보이는 갈래는 '최근' 이라, 자주 쓰는 소리는 + 다음 한 번이면 된다.
-    자주 쓰지 않는 것(오픈소스 신스 · 묶음 · 코드 트랙)은 '더 보기' 의 메뉴에 있다. */
+    자주 쓰지 않는 것(다른 신스 · 묶음 · 코드 트랙)은 '더 보기' 의 메뉴에 있다. */
 class AddTrackPage : public juce::Component, public ui::SheetContent, private juce::ListBoxModel
 {
 public:
     struct Actions
     {
         std::function<void()> record, drums, files, band, more;
-        std::function<void (const juce::String& id, const juce::String& name)> sound; // 드럼 킷은 "kit:<킷>"
+        std::function<void (const juce::String& id, const juce::String& name)> sound; // 드럼 킷은 "kit:<킷>", 노래하는 목소리는 "voice:…"
     };
 
     explicit AddTrackPage (Actions a) : actions_ (std::move (a))
@@ -35,6 +36,7 @@ public:
         for (const auto& c : sounds::PatchBank::get().categories())
             addGroup (c.id, c.name);
         addGroup ("kits", u8 ("드럼 킷"));
+        addGroup ("voices", u8 ("노래하는 목소리"));
         chipsView_.setViewedComponent (&chipsContent_, false);
         chipsView_.setScrollBarsShown (false, false, false, true);
         chipsView_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
@@ -73,6 +75,11 @@ public:
                 if (const auto kit = juce::String::fromUTF8 (k.id); ! kit.startsWith ("synth"))
                     rows_.push_back ({ "kit:" + kit, kitName (kit), drums::PulseDrumsProcessor::isRecorded (kit) ? ui::u8 ("녹음한 진짜 드럼") : ui::u8 ("전자 드럼") });
         }
+        else if (id == "voices")
+        {
+            for (const auto& v : voiceItems())
+                rows_.push_back ({ v.id, v.name, v.about });
+        }
         else if (id == "recent")
         {
             auto ids = settings::recentSounds();
@@ -86,6 +93,12 @@ public:
                 {
                     if (const auto name = kitName (s.substring (4)); name.isNotEmpty())
                         rows_.push_back ({ s, name, ui::u8 ("드럼 킷") });
+                }
+                else if (s.startsWith ("voice:"))
+                {
+                    const auto what = s.fromFirstOccurrenceOf (":", false, false);
+                    if (what.isEmpty() || what.startsWith ("#") || folders::voices().getChildFile (what).isDirectory())
+                        rows_.push_back ({ s, what.isEmpty() ? ui::u8 ("로봇 목소리") : what.startsWith ("#") ? what.substring (1) : what.fromLastOccurrenceOf ("/", false, false), ui::u8 ("노래하는 목소리") });
                 }
                 else if (const auto* p = bank.find (s))
                     rows_.push_back ({ s, p->name, p->about });
@@ -163,9 +176,17 @@ private:
             g.setColour (theme::raised.interpolatedWith (theme::text, down ? 0.12f : over ? 0.06f : 0.0f));
             g.fillRoundedRectangle (r, 16.0f);
             r = r.reduced (12.0f, 8.0f);
-            const auto box = r.removeFromLeft (28.0f).withSizeKeepingCentre (24.0f, 24.0f);
-            icons::drawTrack (g, box, kind, colour);
-            r.removeFromLeft (10.0f);
+            if (r.getWidth() < 110.0f && r.getHeight() >= 66.0f)
+            {
+                // 좁은 칸은 그림을 위에, 글자를 그 아래에 (옆에 두면 '목소리 · …' 처럼 잘린다)
+                icons::drawTrack (g, r.removeFromTop (24.0f).withWidth (24.0f), kind, colour);
+                r = r.withTrimmedTop (2.0f).withHeight (juce::jmin (40.0f, r.getHeight() - 2.0f));
+            }
+            else
+            {
+                icons::drawTrack (g, r.removeFromLeft (28.0f).withSizeKeepingCentre (24.0f, 24.0f), kind, colour);
+                r.removeFromLeft (10.0f);
+            }
             g.setColour (theme::text);
             g.setFont (theme::font (theme::type::body, true));
             g.drawText (getButtonText(), r.removeFromTop (r.getHeight() * 0.55f), juce::Justification::bottomLeft, true);
@@ -238,7 +259,7 @@ private:
     juce::String group_;
     std::vector<Row> rows_;
     juce::ListBox list_;
-    juce::TextButton more_ { ui::u8 ("더 보기 · 오픈소스 신스 · 묶음 · 코드 트랙") };
+    juce::TextButton more_ { ui::u8 ("더 보기 · 다른 신스 · 묶음 · 코드 트랙") };
 };
 
 } // namespace pd

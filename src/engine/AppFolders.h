@@ -41,6 +41,7 @@ inline juce::File root()
 inline juce::File projects()   { return root().getChildFile ("Projects"); }
 inline juce::File samples()    { return root().getChildFile ("Samples"); }
 inline juce::File presets()    { return root().getChildFile ("Presets"); }
+inline juce::File voices()     { return root().getChildFile ("Voices"); } // 노래하는 목소리 (사용자가 가져온 UTAU 형식)
 inline juce::File runtimes()   { return root().getChildFile ("Runtimes"); }
 inline juce::File exports()    { return root().getChildFile ("Exports"); }
 inline juce::File recordings() { return root().getChildFile ("Recordings"); }

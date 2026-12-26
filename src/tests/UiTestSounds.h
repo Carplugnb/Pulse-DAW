@@ -193,7 +193,7 @@ void uiTestSounds (Session& session, MainComponent& main, test::Checker& check, 
                     k.getItem().action();
             }
         }
-    check (subs == (int) bank.categories().size() + 1 && items == (int) bank.patches().size() + 7 && chosen == "kit:jazz", "the new-track menu has every sound by group (" + juce::String (items) + ")");
+    check (subs == (int) bank.categories().size() + 2 && items == (int) bank.patches().size() + 7 + (int) voiceItems().size() && chosen == "kit:jazz", "the new-track menu has every sound by group (" + juce::String (items) + ")");
     if (auto* t = addTrackWithSound (session, "kit:jazz", u8 ("재즈 킷")))
         check (session.drumKit (*t) == "jazz" && t->getName() == u8 ("재즈 킷"), "a kit makes a drum track");
 }

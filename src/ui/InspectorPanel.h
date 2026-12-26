@@ -43,6 +43,7 @@ public:
         for (auto* sl : { &volume_, &pan_, &reverb_, &delay_ })
         {
             addAndMakeVisible (*sl);
+            sl->setViewportIgnoreDragFlag (true); // 값을 끄는 동안 칸이 같이 밀리지 않게
             sl->setSliderStyle (juce::Slider::LinearHorizontal);
             sl->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
             sl->setWantsKeyboardFocus (false);
@@ -187,11 +188,23 @@ public:
         g.drawText (isAudioClip() ? juce::String::fromUTF8 ("피치 (반음) · 뒤집기") : juce::String::fromUTF8 ("퀀타이즈 · 스윙 · 세기"), extraLabel_, juce::Justification::centredLeft);
     }
 
-    void resized() override
+    /** 스크롤하는 칸에 맞춘다: 적어도 그 칸만큼, 다 안 들어가면 내용만큼 길게 (낮은 휴대폰에서는 아래 단추가 눌려 없어졌다) */
+    void fit (juce::Viewport& view)
     {
-        auto r = getLocalBounds().withTrimmedRight (2).reduced (14, 0);
+        layout (view.getWidth());
+        const auto scrolls = contentHeight_ > view.getHeight();
+        setSize (view.getWidth() - (scrolls ? view.getScrollBarThickness() : 0), juce::jmax (contentHeight_, view.getHeight()));
+        layout (getWidth());
+    }
+
+    void resized() override { layout (getWidth()); }
+
+private:
+    void layout (int width)
+    {
+        auto r = juce::Rectangle<int> (width, 4000).withTrimmedRight (2).reduced (14, 0);
         r.removeFromTop (42);
-        trackLabel_ = r.removeFromTop (30);
+        trackLabel_ = r.removeFromTop (30).withTrimmedBottom (4);
         for (juce::Component* c : { (juce::Component*) &trackName_, (juce::Component*) &volume_, (juce::Component*) &pan_ })
             c->setVisible (! trackFolded_);
         {
@@ -209,9 +222,10 @@ public:
         if (trackFolded_)
         {
             r.removeFromTop (6);
-            clipLabel_ = r.removeFromTop (30);
+            clipLabel_ = r.removeFromTop (30).withTrimmedBottom (4);
             if (! clipFolded_)
                 layoutClip (r);
+            contentHeight_ = r.getY() + theme::space::l;
             return;
         }
         trackName_.setBounds (r.removeFromTop (40));
@@ -239,11 +253,13 @@ public:
         moreSends_.setBounds (r.removeFromTop (36).withTrimmedLeft (44));
 
         r.removeFromTop (14);
-        clipLabel_ = r.removeFromTop (30);
+        clipLabel_ = r.removeFromTop (30).withTrimmedBottom (4);
         if (! clipFolded_)
             layoutClip (r);
+        contentHeight_ = r.getY() + theme::space::l;
     }
 
+public:
     /** 섹션 머리 톡 = 접기 ↔ 펴기. */
     void mouseUp (const juce::MouseEvent& e) override
     {
@@ -260,13 +276,17 @@ public:
         (trackSection ? trackFolded_ : clipFolded_) = folded;
         settings::setFolded (trackSection ? "inspector.track" : "inspector.clip", folded);
         haptics::tick();
+        if (auto* view = findParentComponentOfClass<juce::Viewport>())
+            fit (*view);
         resized();
         repaint();
     }
     bool sectionFolded (bool trackSection) const { return trackSection ? trackFolded_ : clipFolded_; }
 
 private:
-    void layoutClip (juce::Rectangle<int> r)
+    int contentHeight_ = 0;
+
+    void layoutClip (juce::Rectangle<int>& r)
     {
         clipInfo_ = r.removeFromTop (44);
         transposeLabel_ = r.removeFromTop (22);
@@ -522,7 +542,7 @@ private:
 
     /** 슬라이더를 잡았다·놓았다를 Session 에 알린다 (오토메이션 쓰기용). 잡을 때의 트랙을 기억해 두고 그 트랙으로 놓는다. */
     enum class Target { volume, pan, reverb, delay };
-    te::AutomatableParameter::Ptr gestureParams_[4];
+    ParamRef gestureParams_[4];
     void gesture (Target which, bool begin)
     {
         auto& held = gestureParams_[(int) which];
@@ -555,6 +575,29 @@ private:
     juce::TextButton shorter_ { juce::String::fromUTF8 ("- 1마디") }, longer_ { juce::String::fromUTF8 ("+ 1마디") };
     juce::Rectangle<int> trackLabel_, clipLabel_, clipInfo_, transposeLabel_, lengthLabel_;
     juce::String lastState_ = "-";
+};
+
+/** 인스펙터를 담는 칸: 낮은 화면(휴대폰)에서는 위아래로 민다 */
+class InspectorView : public juce::Viewport
+{
+public:
+    explicit InspectorView (InspectorPanel& p) : panel_ (p)
+    {
+        setViewedComponent (&panel_, false);
+        setScrollBarsShown (true, false);
+        setScrollBarThickness (6);
+        setScrollOnDragMode (ScrollOnDragMode::all);
+    }
+
+    void paint (juce::Graphics& g) override { g.fillAll (theme::surface); }
+    void resized() override
+    {
+        panel_.fit (*this);
+        juce::Viewport::resized();
+    }
+
+private:
+    InspectorPanel& panel_;
 };
 
 } // namespace pd

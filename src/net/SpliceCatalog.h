@@ -1,4 +1,5 @@
 #pragma once
+#include "../Edition.h"
 #include "Mcp.h"
 #include <map>
 #include <vector>
@@ -83,7 +84,7 @@ class Catalog
 public:
     static constexpr const char* serverAddress = "https://mcp.splice.com/mcp";
     /** 안드로이드에서 브라우저가 앱으로 돌아올 주소 (tools/gen_jucer.py 의 intent-filter 와 같아야 한다). */
-    static constexpr const char* appRedirect = "com.pocketdaw.app:/splice";
+    static constexpr const char* appRedirect = PULSE_APP_ID ":/splice";
 
     explicit Catalog (juce::File accountFile, juce::String address = serverAddress);
     ~Catalog();

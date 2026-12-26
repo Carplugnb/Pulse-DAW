@@ -2,7 +2,7 @@
 
 #include "PluginControls.h"
 #include "ScreenTools.h"
-#include "FourOscScreen.h"
+#include "PulseScreens.h"
 #include "SoundsView.h"
 
 namespace pd
@@ -23,7 +23,7 @@ public:
         // 이 플러그인 화면(자체 GUI 포함)에서 손잡이를 잡고 놓는 것을 오토메이션 쓰기가 알 수 있게
         session_.watchPluginGestures (plugin);
         native_ = nativeEditor != nullptr;
-        // 자체 화면이 없는 4OSC 는 Pulse 가 그린 화면을 '화면' 으로 쓴다
+        // 자체 화면이 없는 4OSC 와 우리 악기 · 이펙트는 Pulse 가 그린 화면을 '화면' 으로 쓴다
         const auto pulseScreen = hasPulseScreen (plugin);
         canShowNative_ = pulseScreen || hasNativeEditor (plugin); // Wine 너머 플러그인도 (앱 안 그림 화면)
         isInstrument_ = s.instrumentOf (track) == &plugin;
@@ -33,7 +33,7 @@ public:
         if (native_)
             body_ = std::make_unique<EmbeddedEditorHolder> (std::move (nativeEditor));
         else if (pulseScreen_)
-            body_ = std::make_unique<FourOscScreen> (s, *dynamic_cast<te::FourOscPlugin*> (&plugin));
+            body_ = makePulseScreen (s, plugin);
         else if (view_ == View::quick && soundsOf (&plugin) != nullptr)
             body_ = std::make_unique<SoundsView> (s, plugin);
         else if (view_ == View::quick)
@@ -59,7 +59,8 @@ public:
                              [safe = juce::Component::SafePointer<PluginDetailView> (this)] { if (safe != nullptr) safe->updateProgram(); });
         };
         updateProgram();
-        if (! session_.programNames (plugin).isEmpty())
+        hasPrograms_ = ! session_.programNames (plugin).isEmpty();
+        if (hasPrograms_)
         {
             for (auto* b : { (juce::Component*) &prev_, (juce::Component*) &next_ })
                 addAndMakeVisible (b);
@@ -137,7 +138,12 @@ public:
     bool isNative() const { return native_; }
     /** 플러그인 화면 (자체 화면이거나 Pulse 가 그린 신스 화면): 크게 연다. */
     bool isOwnScreen() const { return native_ || pulseScreen_; }
-    FourOscScreen* fourOscScreen() { return pulseScreen_ ? static_cast<FourOscScreen*> (body_.get()) : nullptr; }
+    FourOscScreen* fourOscScreen() { return dynamic_cast<FourOscScreen*> (body_.get()); }
+    WaveScreen* waveScreen() { return dynamic_cast<WaveScreen*> (body_.get()); }
+    ReverbScreen* reverbScreen() { return dynamic_cast<ReverbScreen*> (body_.get()); }
+    TuneScreen* tuneScreen() { return dynamic_cast<TuneScreen*> (body_.get()); }
+    VoiceScreen* voiceScreen() { return dynamic_cast<VoiceScreen*> (body_.get()); }
+    GraphScreen* graphScreen() { return dynamic_cast<GraphScreen*> (body_.get()); }
     bool pluginStillExists() const { return plugin_->getOwnerTrack() != nullptr; }
 
     EmbeddedEditorHolder* nativeHolder() { return native_ ? static_cast<EmbeddedEditorHolder*> (body_.get()) : nullptr; }
@@ -187,7 +193,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.fillAll (theme::background);
-        auto header = getLocalBounds().removeFromTop (headerHeight);
+        auto header = getLocalBounds().removeFromTop (narrow() ? 2 * headerHeight - 6 : headerHeight);
         paintMenuBarLike (g, header);
 
         g.setColour (colour_);
@@ -209,6 +215,9 @@ public:
         header.removeFromRight (6);
         power_.setBounds (header.removeFromRight (button + 4));
         header.removeFromRight (6);
+        const auto first = header;
+        if (narrow()) // 세워 든 폰: 이름 · 켜기는 위에, 프리셋 · 보기는 아래 줄에
+            header = r.removeFromTop (headerHeight - 6).reduced (8, 2);
         if (mode_ != nullptr)
         {
             mode_->setBounds (header.removeFromRight ((getWidth() < 760 ? 62 : 80) * views_.size()).reduced (0, 2));
@@ -220,23 +229,30 @@ public:
             header.removeFromRight (8);
         }
 
-        if (program_.isVisible())
         {
-            // 좁으면 이름 칸을 줄이고 프리셋을 넓게
-            const auto programWidth = juce::jlimit (150, 380, header.getWidth() - juce::jmin (220, header.getWidth() / 3));
-            auto programArea = header.removeFromRight (programWidth);
-            if (next_.isVisible())
+            // 좁으면 이름 칸을 줄이고 프리셋을 넓게. 그래도 모자라면 ◀ ▶ 를 빼고, 이름이 읽힐 자리도 없으면 다 숨긴다 (◀ ▶ 만 남으면 무엇을 넘기는지 모른다)
+            const auto shown = header.getWidth() >= 70;
+            const auto arrows = hasPrograms_ && header.getWidth() >= 2 * (button + 4) + 64;
+            program_.setVisible (shown);
+            prev_.setVisible (arrows);
+            next_.setVisible (arrows);
+            if (shown)
             {
-                next_.setBounds (programArea.removeFromRight (button));
-                programArea.removeFromRight (4);
-                prev_.setBounds (programArea.removeFromLeft (button));
-                programArea.removeFromLeft (4);
+                const auto programWidth = narrow() ? header.getWidth() : juce::jlimit (150, 380, header.getWidth() - juce::jmin (220, header.getWidth() / 3));
+                auto programArea = header.removeFromRight (programWidth);
+                if (arrows)
+                {
+                    next_.setBounds (programArea.removeFromRight (button));
+                    programArea.removeFromRight (4);
+                    prev_.setBounds (programArea.removeFromLeft (button));
+                    programArea.removeFromLeft (4);
+                }
+                program_.setBounds (programArea);
+                header.removeFromRight (8);
             }
-            program_.setBounds (programArea);
-            header.removeFromRight (8);
         }
 
-        nameArea_ = header;
+        nameArea_ = narrow() ? first : header;
         if (audition_ != nullptr)
         {
             audition_->setForcedFold (getHeight() < 400);
@@ -248,6 +264,18 @@ public:
     }
 
     AuditionBar* auditionBar() { return audition_.get(); }
+    /** 이 화면 아래에 펴 놓은 건반 (없거나 접혀 있으면 nullptr). 알림이 이 위로 비켜 뜬다 */
+    const juce::Component* keysShown()
+    {
+        if (audition_ != nullptr)
+            return audition_->isVisible() && audition_->getHeight() > ui::FoldStrip::thickness ? audition_.get() : nullptr;
+        const juce::Component* keys = nullptr;
+        if (auto* quick = quickView())
+            keys = &quick->keys();
+        else if (auto* sounds = soundsView())
+            keys = &sounds->keyboard();
+        return keys != nullptr && keys->isVisible() ? keys : nullptr;
+    }
     juce::TextButton& sidechainButton() { return sidechain_; }
 
     void refreshSidechain()
@@ -275,6 +303,8 @@ public:
     }
 
     static constexpr int headerHeight = 52;
+    /** 세워 든 휴대폰: 머리줄을 둘로 (트랙과 나눠 볼 때도. 아주 낮을 때만 한 줄) */
+    bool narrow() const { return getWidth() < 480 && getHeight() > 340; }
 
 private:
     static juce::AudioPluginInstance* instanceOf (te::Plugin& p)
@@ -350,6 +380,7 @@ private:
     juce::Colour colour_;
     juce::String name_;
     bool native_ = false, canShowNative_ = false, usesGL_ = false, isInstrument_ = false, pulseScreen_ = false;
+    bool hasPrograms_ = false; // 플러그인이 가진 프리셋 (◀ ▶)
     View view_ = View::params;
     bool screenWhenReady_ = false;
     juce::Array<View> views_;

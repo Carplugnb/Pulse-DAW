@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "AudioBoost.h"
 
 namespace pd
 {
@@ -302,6 +303,7 @@ bool Session::launchCell (te::AudioTrack& track, int scene)
         handle->play (std::nullopt);
         notePerformance (track, clip, std::nullopt);
         prepareDrumKits();
+        audioboost::expectLoad();
         transport.play (false);
     }
     else
@@ -369,8 +371,11 @@ void Session::launchScene (int scene)
             }
     }
     if (! wasPlaying)
+    {
         prepareDrumKits();
+        audioboost::expectLoad();
         transport.play (false);
+    }
     notifySelection();
 }
 

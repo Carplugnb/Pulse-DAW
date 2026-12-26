@@ -71,7 +71,7 @@ public:
         rebuild();
     }
 
-    int preferredHeight (int) override { return contentHeight(); }
+    int preferredHeight (int width) override { return contentHeight (contentWidth (width)); }
 
     void resized() override
     {
@@ -129,13 +129,21 @@ private:
         int sigTitleY = 0, keyTitleY = 0;
     };
 
-    static constexpr int rowH = 52;
+    static constexpr int rowH = 52, lineH = rowH - 4;
 
-    int contentHeight() const
+    static int contentWidth (int viewWidth) { return juce::jmax (200, viewWidth - 6); }
+    /** 곡 중간의 변화는 '몇 마디부터 · 값 · 단추들' 이라 세워 든 휴대폰에서는 두 줄로 나눈다 (곡 처음은 늘 한 줄) */
+    static bool twoLines (int row, int width) { return row > 0 && width < 540; }
+    static int rowHeight (int row, int width) { return twoLines (row, width) ? rowH + lineH : rowH; }
+
+    int contentHeight (int width) const
     {
-        return 32 + (int) rows_.size() * rowH + rowH + 8      // 템포
-               + 28 + (int) sigRows_.size() * rowH + rowH + 8 // 박자
-               + 28 + rowH + 16;                              // 조
+        int h = 32 + rowH + 8 + 28 + rowH + 8 + 28 + rowH + 16; // 제목 셋 · 더하기 단추 둘 · 조
+        for (int i = 0; i < (int) rows_.size(); ++i)
+            h += rowHeight (i, width);
+        for (int i = 0; i < (int) sigRows_.size(); ++i)
+            h += rowHeight (i, width);
+        return h;
     }
 
     void refreshKey()
@@ -292,8 +300,7 @@ private:
 
         refreshKey();
         layout();
-        if (auto* p = getParentComponent())
-            p->resized();
+        ui::sheetContentChanged (*this);
     }
 
     /** 박자가 바뀌면 마디 번호가 달라진다: 템포 줄의 "몇 마디부터"를 다시 읽는다 (템포 변화의 박 자리는 그대로다). */
@@ -306,39 +313,69 @@ private:
 
     void layout()
     {
-        const auto w = juce::jmax (200, view_.getWidth() - 6);
-        content_.setBounds (0, 0, w, contentHeight());
+        const auto w = contentWidth (view_.getWidth());
+        content_.setBounds (0, 0, w, contentHeight (w));
         int y = 32;
-        for (auto& r : rows_)
+        const auto line = [&] (int top) { return juce::Rectangle<int> (16, top, w - 32, rowH).reduced (0, 6); };
+        for (int i = 0; i < (int) rows_.size(); ++i)
         {
-            auto area = juce::Rectangle<int> (16, y, w - 32, rowH).reduced (0, 6);
-            r->remove.setBounds (area.removeFromRight (72));
-            area.removeFromRight (8);
-            r->ramp.setBounds (area.removeFromRight (76));
-            area.removeFromRight (8);
-            r->bpm->setBounds (area.removeFromRight (juce::jmin (170, area.getWidth() / 2)));
-            area.removeFromRight (8);
-            r->bar.setBounds (area);
-            r->first.setBounds (area);
-            y += rowH;
+            auto& r = *rows_[(size_t) i];
+            auto area = line (y);
+            const auto two = twoLines (i, w);
+            if (i > 0 || w >= 540) // 줄이 넉넉하면 곡 처음도 다른 줄과 칸을 맞춘다
+            {
+                r.remove.setBounds (area.removeFromRight (72));
+                area.removeFromRight (8);
+            }
+            if (two)
+            {
+                r.bar.setBounds (area);
+                area = line (y + lineH);
+            }
+            if (r.ramp.getParentComponent() != nullptr || w >= 540)
+            {
+                r.ramp.setBounds (area.removeFromRight (76));
+                area.removeFromRight (8);
+            }
+            r.bpm->setBounds (two ? area : area.removeFromRight (juce::jmin (170, area.getWidth() - 84)));
+            if (! two)
+            {
+                area.removeFromRight (8);
+                r.bar.setBounds (area);
+                r.first.setBounds (area);
+            }
+            y += rowHeight (i, w);
         }
         add_.setBounds (juce::Rectangle<int> (16, y, w - 32, rowH).reduced (0, 6));
         y += rowH + 8;
 
         content_.sigTitleY = y;
         y += 28;
-        for (auto& r : sigRows_)
+        for (int i = 0; i < (int) sigRows_.size(); ++i)
         {
-            auto area = juce::Rectangle<int> (16, y, w - 32, rowH).reduced (0, 6);
-            r->remove.setBounds (area.removeFromRight (72));
-            area.removeFromRight (8);
-            r->denominator.setBounds (area.removeFromRight (64));
+            auto& r = *sigRows_[(size_t) i];
+            auto area = line (y);
+            const auto two = twoLines (i, w);
+            if (i > 0 || w >= 540)
+            {
+                r.remove.setBounds (area.removeFromRight (72));
+                area.removeFromRight (8);
+            }
+            if (two)
+            {
+                r.bar.setBounds (area);
+                area = line (y + lineH);
+            }
+            r.denominator.setBounds (area.removeFromRight (64));
             area.removeFromRight (6);
-            r->numerator.setBounds (area.removeFromRight (juce::jmin (130, area.getWidth() / 2)));
-            area.removeFromRight (8);
-            r->bar.setBounds (area);
-            r->first.setBounds (area);
-            y += rowH;
+            r.numerator.setBounds (two ? area : area.removeFromRight (juce::jmin (130, area.getWidth() - 84)));
+            if (! two)
+            {
+                area.removeFromRight (8);
+                r.bar.setBounds (area);
+                r.first.setBounds (area);
+            }
+            y += rowHeight (i, w);
         }
         addSig_.setBounds (juce::Rectangle<int> (16, y, w - 32, rowH).reduced (0, 6));
         y += rowH + 8;

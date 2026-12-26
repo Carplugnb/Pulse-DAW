@@ -48,4 +48,4 @@ Pulse 는 Windows 플러그인(Wine + Box64)의 자체 화면을 앱 안에 띄�
 - Winlator 액티비티 · 설정 창 · androidx 대신 작은 대역 (`XServerDisplayActivity`, `contentdialog`, `androidx/...`).
 - 새 NDK 에서 빠진 헤더 포함 (`time.h`, `string.h`), 쓰지 않는 `wine_registry_editor.c` 는 뺐다.
 
-앱 쪽 연결: `android/java/com/pocketdaw/app/WinScreen.java`, `src/bridge/WinScreen.{h,cpp}`, `src/bridge/RemoteEditor.h`.
+앱 쪽 연결: `android/java-windows/com/pocketdaw/app/WinScreen.java`, `src/bridge/WinScreen.{h,cpp}`, `src/bridge/RemoteEditor.h`.

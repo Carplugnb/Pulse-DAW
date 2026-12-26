@@ -48,20 +48,26 @@ struct Device
     juce::String state;               // 소리를 저장한 파일 (.vstpreset · .fxp). unpack 뒤에는 푼 파일의 경로
 };
 
-struct Track
+/** 채널 하나 (트랙과 묶음에 같다) */
+struct Strip
+{
+    float volumeDb = 0.0f, pan = 0.0f;  // pan: -1..1
+    bool mute = false, solo = false;
+    float room = 0.0f, echo = 0.0f;     // 함께 쓰는 울림 · 메아리로 보내는 양 (0..1). 저쪽의 리턴이 메아리인지는 이름으로 가린다
+    std::vector<Point> volume, panning; // 오토메이션: dB, -1..1
+};
+
+struct Track : Strip
 {
     juce::String name, group;         // group: 가장 바깥 폴더의 이름 (없으면 빈 글자)
     int groupIndex = -1;              // 이름이 같은 폴더를 가르려고
     juce::Colour colour;
-    float volumeDb = 0.0f, pan = 0.0f; // pan: -1..1
-    bool mute = false, solo = false;
     std::vector<Device> devices;
     std::vector<MidiPart> midi;
     std::vector<AudioPart> audio;
-    std::vector<Point> volume, panning; // 오토메이션: dB, -1..1
 };
 
-struct Group { juce::String name; juce::Colour colour; float volumeDb = 0.0f; bool mute = false; };
+struct Group : Strip { juce::String name; juce::Colour colour; };
 
 struct Signature { double beat = 0.0; int numerator = 4, denominator = 4; };
 struct Marker { double beat = 0.0; juce::String name; };

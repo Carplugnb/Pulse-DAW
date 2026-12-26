@@ -8,6 +8,7 @@
 #include "AudioStream.h"
 #include "BarMap.h"
 #include "Chords.h"
+#include "ParamRef.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include "AppFolders.h"
 #include "TempoDetect.h"
@@ -18,6 +19,8 @@ namespace pd
 
 namespace te = tracktion;
 namespace articulations { class Sync; }
+namespace voicescore { class Feeder; }
+namespace scorefile { struct Song; }
 class LinkSync;
 namespace dawproject { struct Bundle; struct AudioPart; }
 
@@ -583,6 +586,7 @@ public:
     AutoWriteMode automationWriteMode() const { return autoWriteMode_; }
     void setAutomationWriteMode (AutoWriteMode);
     /** 손잡이를 잡았다 / 놓았다. 화면이 끌기 시작과 끝에 짝을 맞춰 부른다 (쓰기 모드가 아니거나 멈춰 있으면 아무 일도 없다). */
+    // 순정 악기와 이펙트의 손잡이는 잡았다 놓을 때까지가 되돌리기 한 번이다 (PluginUndo.cpp)
     void beginParamGesture (te::AutomatableParameter*);
     void endParamGesture (te::AutomatableParameter*);
     bool isWritingAutomation (const te::AutomatableParameter*) const;
@@ -618,6 +622,15 @@ public:
     juce::StringArray programNames (te::Plugin&) const;
     int currentProgram (te::Plugin&) const;
     void setProgram (te::Plugin&, int index);
+    /** 순정 악기 · 이펙트의 소리를 통째로 바꾸는 일(프리셋 파일 · 파형 표 …)을 되돌릴 수 있게 한다: 하기 전과 한 뒤의 상태를 적는다. */
+    void changePlugin (te::Plugin&, const char* name, const std::function<void()>& change);
+    /** 끌어서 그리는 것처럼 시작과 끝이 떨어져 있을 때. 바뀐 것이 없으면 적지 않는다. */
+    void beginPluginChange (te::Plugin&);
+    void endPluginChange (te::Plugin&, const char* name);
+    /** 화면의 단추 · 고르개가 손잡이를 방금 돌렸다 (잡고 놓는 것이 없는 것). 한 메시지 안에서 돌린 것은 되돌리기 한 번. */
+    void knobTurned (te::AutomatableParameter&, float before01);
+    /** 손잡이 하나를 지금 되돌리기 단위 안에서 돌린다 (되돌리면 함께 돌아온다). */
+    void turnKnob (te::AutomatableParameter&, float value01);
 
     /** 순정 소리(Pulse Sounds) 트랙이 쓰는 소리 id ("grand", "finger" …). 다른 악기면 빈 글자. (Sounds.cpp) */
     juce::String sound (te::AudioTrack&) const;
@@ -651,9 +664,12 @@ public:
     /** MIDI 파일을 가져온다: 노트가 있는 트랙(타입 0이면 채널)마다 새 악기 트랙 + 클립. 비어 있는 프로젝트면 템포도 따른다.
         만든 트랙 수 (0이면 실패). */
     int importMidi (juce::InputStream&, const juce::String& fileName, double atBeat = 0.0);
-    /** LMMS 프로젝트 (.mmp · .mmpz): 음표 · 비트 패턴 · 음량 · 팬을 트랙으로 (신스는 VitaRM, 샘플 드럼은 Pulse Drums).
+    /** LMMS 프로젝트 (.mmp · .mmpz): 음표 · 비트 패턴 · 음량 · 팬을 트랙으로 (신스는 Pulse Wave, 샘플 드럼은 Pulse Drums).
         넣은 트랙 수. report 에 결과와 옮기지 못한 것. */
     int importLmms (juce::InputStream&, const juce::String& fileName, juce::String& report);
+    /** 보컬로이드 · UTAU · Synthesizer V · MusicXML 에서 읽은 음과 가사 (ScoreFiles.h). 가사가 있으면 노래하는 트랙으로.
+        비어 있는 곡이면 템포와 박자표도 따른다. 만든 트랙 수. */
+    int importScore (const scorefile::Song&, double atBeat, juce::String& report);
     /** 샘플 목록 · Splice에서 온 .mid 파일: 그 박 자리에 새 MIDI 트랙(들)로. 만든 트랙 수. */
     int importMidiFile (const juce::File&, double atBeat);
     /** 곡 전체(onlyClip이 있으면 그 클립만)를 표준 MIDI 파일(타입 1, 960 tpq)로 쓴다. */
@@ -790,6 +806,8 @@ public:
     double limitClipStart (const te::Clip&, double wantedBeat) const;
     /** 클립들이 끝나는 지점을 마디 단위로 올림한 값. 최소 4마디. */
     double songLengthBeats() const;
+    /** 아직 아무것도 적지 않은 곡 (새 프로젝트의 빈 리전만 있다): 파일을 들이면 그 템포와 박자표를 따른다 */
+    bool isBlank() const;
 
     //==============================================================================
     // 트랜스포트
@@ -799,6 +817,8 @@ public:
     void seek (double beat);
     /** 같은 Wi-Fi 의 다른 앱과 빠르기 · 박자 맞추기 (Ableton Link, LinkSync.h) */
     LinkSync& link() { return *link_; }
+    /** 음에 적은 가사를 노래하는 악기에 넘기는 일 (VoiceScore.h) */
+    voicescore::Feeder& voiceFeeder() { return *voiceFeeder_; }
     /** 상대가 바꾼 빠르기를 따라간다. newStep 이면 되돌릴 수 있는 한 단계로, 아니면 바로 앞의 같은 단계에 잇는다 */
     void followTempo (double bpm, bool newStep);
     double positionBeats() const;
@@ -1020,6 +1040,8 @@ public:
     bool anyFreezing() const { return ! freezeJobs_.empty(); }
     /** 뒤에서 얼리기가 끝났을 때 (성공·실패·취소 후 다시 시작 등 알림용). */
     std::function<void (te::AudioTrack&, bool ok, const juce::String& message)> onFreezeFinished;
+    /** 얼릴 수 없는 트랙이면 그 까닭 (얼릴 수 있으면 빈 글). */
+    juce::String whyNotFreeze (te::AudioTrack&) const;
     /** 끝난 얼리기를 마무리한다 (타이머가 1초마다 부른다, 시험에서도 부른다). 마무리한 수. */
     int pollFreezeJobs();
     bool isTrackFrozen (te::AudioTrack&) const;
@@ -1146,7 +1168,7 @@ private:
     void installEdit (std::unique_ptr<te::Edit>, const juce::File&);
     void configureNewEdit();
     void seedDemo();
-    /** VitaRM 데모: 파헬벨 캐논 (1680년대, 퍼블릭 도메인) 진행을 VitaRM 퓨처베이스로 편곡한 16마디. */
+    /** 신스 데모: 파헬벨 캐논 (1680년대, 퍼블릭 도메인) 진행을 Pulse Wave 로 편곡한 16마디. */
     void seedCanonDemo();
     void routeMidiInputsToSelectedTrack();
     juce::File uniqueProjectFile (const juce::String& baseName) const;
@@ -1194,6 +1216,30 @@ private:
     te::AudioTrack* duplicateStack (te::AudioTrack& stack);
     te::AutomatableParameter* autoParam (te::AudioTrack&, AutoParam) const;
     te::AuxSendPlugin* busSendPlugin (te::AudioTrack&, Bus) const;
+    // 손잡이 되돌리기 (PluginUndo.cpp)
+    struct HeldKnob { te::EditItemID plugin; juce::String id; float before = 0.0f; int hands = 0; juce::uint32 since = 0; };
+    struct TurnedKnob { te::EditItemID plugin; juce::String id; float before = 0.0f, after = 0.0f; };
+    std::vector<HeldKnob> heldKnobs_;     // 지금 잡고 있는 것
+    std::vector<TurnedKnob> turnedKnobs_; // 막 놓은 것 (한꺼번에 놓은 것을 모은다)
+    struct PluginMoment;
+    struct SoundChange;
+    std::shared_ptr<PluginMoment> pluginBefore_; // 바꾸는 중인 플러그인의 앞선 소리 (shared_ptr: 모양은 PluginUndo.cpp 안에만 있다)
+    te::EditItemID freshPlugin_;                 // 이번 메시지에서 만든 플러그인: 이어서 고르는 소리(킷 · 프리셋)는 만든 것과 되돌리기 한 번이다
+    void noteFreshPlugin (const te::Plugin&);
+    bool knobsCanBeUndone (te::Plugin*) const;
+    void holdKnob (te::AutomatableParameter&);
+    void releaseKnob (te::AutomatableParameter&, bool written);
+    void recordTurnedKnobs();
+    /** 이 트랙의 소리가 그 버스로 가는지 (크기를 0 으로 되돌린 센드는 남아 있어도 아니다). */
+    bool sendsTo (te::AudioTrack&, Bus) const;
+    /** 들리는 트랙이 하나라도 보내는 버스만. */
+    std::vector<std::pair<Bus, te::AudioTrack*>> usedBuses() const;
+    /** 몇 트랙만 골라 렌더할 때 (r.tracksToDo = 들려야 할 트랙): 그 소리를 움직이는 다른 트랙들 — 이펙트가 듣는 트랙(사이드체인),
+        버스로 보내는 트랙 — 도 그래프에 넣되 그 소리는 파일에 담지 않는다. */
+    void addUnheardSources (te::Renderer::Parameters& r) const;
+    /** 얼림 지점: 이 자리 앞의 플러그인까지만 소리로 굳힌다. 볼륨 앞이고, 다른 트랙을 듣는 이펙트가 있으면 그 앞이다
+        (굳혀 버리면 그 트랙을 고쳐도 따라오지 못한다). 굳힐 것이 없으면 -1. */
+    int freezeIndex (te::AudioTrack&) const;
     te::AudioTrack* ensureBus (Bus);
     void removeInstruments (te::AudioTrack&);
     te::Plugin::Ptr createExternal (const juce::PluginDescription&);
@@ -1213,7 +1259,7 @@ private:
 
     // MIDI 배우기
     bool midiLearn_ = false;
-    te::AutomatableParameter::Ptr learnTarget_;
+    ParamRef learnTarget_;
     struct LearnWatcher;
     std::unique_ptr<LearnWatcher> learnWatcher_;
     std::deque<FlashEvent> flashback_;
@@ -1224,7 +1270,7 @@ private:
     void attachMidiTap();
     void detachMidiTap();
     /** (채널·CC) → 조절기. 매핑이나 되돌리기가 바뀌면 다시 만든다. */
-    std::map<std::pair<int, int>, std::vector<te::AutomatableParameter::Ptr>> mappingCache_;
+    std::map<std::pair<int, int>, std::vector<ParamRef>> mappingCache_;
     bool mappingCacheDirty_ = true;
     std::map<juce::String, std::vector<double>> transientCache_;
     std::map<juce::String, std::vector<pitch::Note>> pitchCache_;
@@ -1256,6 +1302,7 @@ private:
     juce::ListenerList<Listener> listeners_;
     std::unique_ptr<LinkSync> link_;
     std::unique_ptr<articulations::Sync> articulationSync_; // 노트 주법 → 숨은 폴리 애프터터치 (Articulations.h)
+    std::unique_ptr<voicescore::Feeder> voiceFeeder_;       // 음에 적은 가사 → 노래하는 악기 (VoiceScore.h)
     int lastMidiDeviceCount_ = -1;
 
     // 녹음
@@ -1354,7 +1401,7 @@ private:
     // 오토메이션 실시간 쓰기
     struct AutoWriter
     {
-        te::AutomatableParameter::Ptr param;
+        ParamRef param;
         std::vector<AutoPoint> original;   // 이 구간을 쓰기 시작할 때의 곡선 (놓으면 여기로 돌아간다)
         float originalValue = 0.0f;        // 곡선이 없던 파라미터의 원래 값 (0..1)
         double lastBeat = 0.0;             // 마지막으로 본 재생 위치

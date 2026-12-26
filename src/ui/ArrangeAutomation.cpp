@@ -35,6 +35,15 @@ te::AutomatableParameter* ArrangeView::autoParamFor (te::AudioTrack& t) const
     return session_.volumeOrPanParam (t, autoParam_);
 }
 
+void ArrangeView::dropGoneAutoTargets()
+{
+    for (auto it = autoTargets_.begin(); it != autoTargets_.end();)
+    {
+        auto* plugin = it->second != nullptr ? it->second->getPlugin() : nullptr;
+        it = plugin != nullptr && plugin->getOwnerTrack() == nullptr ? autoTargets_.erase (it) : std::next (it);
+    }
+}
+
 void ArrangeView::setAutomationTarget (te::AudioTrack& t, te::AutomatableParameter* param)
 {
     if (param == nullptr)

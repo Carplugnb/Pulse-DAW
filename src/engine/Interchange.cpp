@@ -1,5 +1,7 @@
 // 파일 주고받기: MIDI 파일 가져오기·내보내기, 오디오 파일 가져오기 (오디오 트랙)
 #include "Session.h"
+#include "ScoreFiles.h"
+#include "VoiceScore.h"
 #include "SessionInternal.h"
 #include "AudioDecode.h"
 #include "PerfLog.h"
@@ -33,6 +35,15 @@ int Session::importMidiFile (const juce::File& f, double atBeat)
     return importMidi (in, f.getFileName(), juce::jmax (0.0, atBeat));
 }
 
+bool Session::isBlank() const
+{
+    for (auto* t : tracks())
+        for (auto* c : t->getClips())
+            if (auto* midi = dynamic_cast<te::MidiClip*> (c); midi == nullptr || midi->getSequence().getNumNotes() > 0)
+                return false;
+    return true;
+}
+
 int Session::importMidi (juce::InputStream& in, const juce::String& fileName, double atBeat)
 {
     const ScopedNotifyOnce once (*this); // 트랙이 여럿이어도 화면은 끝에 한 번만 고친다
@@ -46,9 +57,7 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
         return 0;
 
     // 비어 있는 프로젝트면 파일의 첫 템포를 따른다
-    bool emptyProject = true;
-    for (auto* t : tracks())
-        emptyProject = emptyProject && t->getClips().isEmpty();
+    const auto emptyProject = isBlank();
 
     juce::MidiMessageSequence tempos;
     file.findAllTempoEvents (tempos);
@@ -118,6 +127,7 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
             juce::String label;
             juce::MidiMessageSequence notes, controllers;
             int channel = 1, program = -1; // program: 파일이 정한 악기 (표준 MIDI 악기 번호, 없으면 -1)
+            std::map<int, juce::String> lyrics; // 가사 (FF 05): 그 음이 시작하는 틱 → 글자
         };
         std::vector<Part> parts;
         for (int t = 0; t < file.getNumTracks(); ++t)
@@ -126,6 +136,7 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
             const auto name = trackNameOf (seq);
             std::map<int, juce::MidiMessageSequence> byChannel, controllersByChannel;
             std::map<int, int> programs;
+            std::map<int, juce::String> lyrics;
             for (auto* e : seq)
             {
                 if (e->message.isNoteOnOrOff())
@@ -133,6 +144,8 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                 // 컨트롤러·피치 벤드·채널 압력도 같이 가져온다 (같은 채널의 노트 클립에 붙는다)
                 else if (e->message.isController() || e->message.isPitchWheel() || e->message.isChannelPressure())
                     controllersByChannel[e->message.getChannel()].addEvent (e->message);
+                else if (e->message.isMetaEvent() && e->message.getMetaEventType() == 5)
+                    lyrics[(int) e->message.getTimeStamp()] = scorefile::lyricFrom (voice::readText (e->message.getMetaEventData(), (size_t) e->message.getMetaEventLength()));
                 else if (e->message.isProgramChange())
                     programs.try_emplace (e->message.getChannel(), e->message.getProgramChangeNumber()); // 처음 것
             }
@@ -145,7 +158,7 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                                            : (name.isNotEmpty() ? name : fileName.upToLastOccurrenceOf (".", false, false)))
                             + (byChannel.size() > 1 && channel != 10 ? " " + juce::String (channel) : juce::String());
                 const auto program = programs.find (channel);
-                parts.push_back ({ label, notes, controllersByChannel[channel], channel, program != programs.end() ? program->second : -1 });
+                parts.push_back ({ label, notes, controllersByChannel[channel], channel, program != programs.end() ? program->second : -1, channel != 10 ? lyrics : std::map<int, juce::String>() });
             }
         }
 
@@ -184,6 +197,8 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                 if (track != nullptr)
                     setDrumKit (*track, drumKitForProgram (juce::jmax (0, part.program)));
             }
+            else if (! part.lyrics.empty()) // 가사가 적힌 트랙은 노래하는 목소리로
+                track = addBuiltInTrack ("pulse-voice", name);
             else
                 track = addSoundTrack (part.program >= 0 ? soundForProgram (part.program) : soundForName (label, lowest), name);
             if (track == nullptr)
@@ -213,8 +228,10 @@ int Session::importMidi (juce::InputStream& in, const juce::String& fileName, do
                 {
                     const auto on = e->message.getTimeStamp() / tpq;
                     const auto off = e->noteOffObject != nullptr ? e->noteOffObject->message.getTimeStamp() / tpq : on + 0.25;
-                    seq.addNote (e->message.getNoteNumber(), beatPos (atBeat + on - from), beatLen (juce::jmax (1.0 / 64.0, off - on)),
-                                 e->message.getVelocity(), 0, &undoManager());
+                    auto* added = seq.addNote (e->message.getNoteNumber(), beatPos (atBeat + on - from), beatLen (juce::jmax (1.0 / 64.0, off - on)),
+                                               e->message.getVelocity(), 0, &undoManager());
+                    if (const auto word = part.lyrics.lower_bound ((int) e->message.getTimeStamp() - 2); added != nullptr && word != part.lyrics.end() && word->first <= (int) e->message.getTimeStamp() + 2)
+                        voicescore::set (*added, word->second, &undoManager());
                 }
 
             // 컨트롤러: 클립 범위 안의 것만. 클립이 시작하기 전의 값은 클립 처음으로 당겨 둔다 (재생하면 그 값에서 시작하게)
@@ -258,7 +275,7 @@ bool Session::exportMidi (juce::OutputStream& out, te::MidiClip* onlyClip)
         // 박자표와 박자 변화 (리전 하나만 내보낼 때는 그 리전 자리의 박자표 하나)
         if (onlyClip != nullptr)
         {
-            const auto& here = barMap().segmentAt (clipStartBeat (*onlyClip));
+            const auto here = barMap().segmentAt (clipStartBeat (*onlyClip)); // 값으로: 마디 지도는 이 줄에서 사라진다
             auto sig = juce::MidiMessage::timeSignatureMetaEvent (here.numerator, here.denominator);
             sig.setTimeStamp (0);
             conductor.addEvent (sig);
@@ -289,6 +306,12 @@ bool Session::exportMidi (juce::OutputStream& out, te::MidiClip* onlyClip)
             auto on = juce::MidiMessage::noteOn (channel, n->getNoteNumber(), (juce::uint8) juce::jlimit (1, 127, n->getVelocity()));
             auto off = juce::MidiMessage::noteOff (channel, n->getNoteNumber());
             on.setTimeStamp (std::round ((start - offsetBeats) * ticksPerQuarter));
+            if (const auto word = voicescore::get (*n); word.isNotEmpty()) // 가사도 (FF 05): 다른 노래 프로그램이 읽는다
+            {
+                auto lyric = juce::MidiMessage::textMetaEvent (5, word);
+                lyric.setTimeStamp (on.getTimeStamp());
+                seq.addEvent (lyric);
+            }
             off.setTimeStamp (std::round ((end - offsetBeats) * ticksPerQuarter));
             seq.addEvent (on);
             seq.addEvent (off);
@@ -756,6 +779,43 @@ bool Session::exportDawProject (juce::OutputStream& out)
         return own;
     };
 
+    // 함께 쓰는 울림 · 메아리 (버스) 는 이펙트 채널로, 보내는 양은 트랙마다의 Sends 로 (울림 자체는 여는 쪽의 것을 넣어야 한다)
+    const auto returns = usedBuses();
+    std::map<const te::AudioTrack*, juce::String> channels; // 다른 채널이 가리키는 채널 (묶음 · 버스)
+    for (const auto& [which, bus] : returns)
+        channels[bus] = id();
+    const auto addChannel = [&] (juce::XmlElement& track, te::AudioTrack& t, const char* role)
+    {
+        auto& own = channels[&t];
+        if (own.isEmpty())
+            own = id();
+        const auto* group = stackOf (t);
+        auto* ch = track.createNewChildElement ("Channel");
+        ch->setAttribute ("id", own);
+        ch->setAttribute ("role", role);
+        ch->setAttribute ("audioChannels", 2);
+        ch->setAttribute ("destination", group != nullptr && channels.count (group) > 0 ? channels[group] : juce::String (masterChannelId));
+        ch->setAttribute ("solo", t.isSolo (false) ? "true" : "false");
+        auto* mute = ch->createNewChildElement ("Mute");
+        mute->setAttribute ("id", id());
+        mute->setAttribute ("name", "Mute");
+        mute->setAttribute ("value", t.isMuted (false) ? "true" : "false");
+        const auto panId = addParam (*ch, "Pan", "normalized", 0.5 + 0.5 * pan (t), 0.0, 1.0);
+        juce::XmlElement* sends = nullptr; // 차례는 규격대로: Mute · Pan · Sends · Volume
+        for (const auto& [which, bus] : returns)
+            if (sendsTo (t, which))
+            {
+                if (sends == nullptr)
+                    sends = ch->createNewChildElement ("Sends");
+                auto* send = sends->createNewChildElement ("Send");
+                send->setAttribute ("id", id());
+                send->setAttribute ("destination", channels[bus]);
+                send->setAttribute ("type", "post");
+                addParam (*send, "Volume", "linear", busSend (t, which), 0.0, 1.0);
+            }
+        return std::pair { addParam (*ch, "Volume", "linear", juce::Decibels::decibelsToGain (volumeDb (t)), 0.0, 2.0), panId };
+    };
+
     std::map<te::AudioTrack*, juce::XmlElement*> folders; // 묶음은 폴더 트랙으로, 구성원은 그 안에
     for (auto* t : tracks())
     {
@@ -772,19 +832,18 @@ bool Session::exportDawProject (juce::OutputStream& out)
             folders[t] = track;
         else
             track->setAttribute ("comment", isAudioTrack (*t) ? juce::String ("Audio") : "PocketDAW instrument: " + instrumentLabel (*t));
-        auto* ch = track->createNewChildElement ("Channel");
-        ch->setAttribute ("id", id());
-        ch->setAttribute ("role", "regular");
-        ch->setAttribute ("audioChannels", 2);
-        ch->setAttribute ("destination", masterChannelId);
-        ch->setAttribute ("solo", t->isSolo (false) ? "true" : "false");
-        auto* mute = ch->createNewChildElement ("Mute");
-        mute->setAttribute ("id", id());
-        mute->setAttribute ("name", "Mute");
-        mute->setAttribute ("value", t->isMuted (false) ? "true" : "false");
-        const auto panId = addParam (*ch, "Pan", "normalized", 0.5 + 0.5 * pan (*t), 0.0, 1.0);
-        const auto volumeId = addParam (*ch, "Volume", "linear", juce::Decibels::decibelsToGain (volumeDb (*t)), 0.0, 2.0);
+        const auto [volumeId, panId] = addChannel (*track, *t, "regular");
         written.push_back ({ t, tid, volumeId, panId });
+    }
+    for (const auto& [which, bus] : returns)
+    {
+        auto* track = structure->createNewChildElement ("Track");
+        track->setAttribute ("id", id());
+        track->setAttribute ("name", bus->getName());
+        track->setAttribute ("color", hexColour (bus->getColour()));
+        track->setAttribute ("contentType", "audio");
+        track->setAttribute ("loaded", "true");
+        addChannel (*track, *bus, "effect");
     }
 
     {
@@ -980,16 +1039,26 @@ bool Session::exportReaperProject (juce::OutputStream& out)
     rpp << "  TEMPO " << num (bpm()) << " " << barMap().segments.front().numerator << " " << barMap().segments.front().denominator << nl;
     rpp << "  SAMPLERATE 48000 0 0" << nl;
 
-    for (auto* t : tracks())
+    const auto all = tracks();
+    const auto header = [&] (te::AudioTrack& t)
     {
-        const auto c = t->getColour();
+        const auto c = t.getColour();
         // Reaper 색: 0x01000000 | (B<<16) | (G<<8) | R
         const auto peak = 0x01000000 | ((int) c.getBlue() << 16) | ((int) c.getGreen() << 8) | (int) c.getRed();
         rpp << "  <TRACK" << nl;
-        rpp << "    NAME " << q (t->getName()) << nl;
+        rpp << "    NAME " << q (t.getName()) << nl;
         rpp << "    PEAKCOL " << peak << nl;
-        rpp << "    VOLPAN " << num (juce::Decibels::decibelsToGain (volumeDb (*t))) << " " << num (pan (*t)) << " -1 -1 1" << nl;
-        rpp << "    MUTESOLO " << (t->isMuted (false) ? 1 : 0) << " " << (t->isSolo (false) ? 2 : 0) << " 0" << nl;
+        rpp << "    VOLPAN " << num (juce::Decibels::decibelsToGain (volumeDb (t))) << " " << num (pan (t)) << " -1 -1 1" << nl;
+        rpp << "    MUTESOLO " << (t.isMuted (false) ? 1 : 0) << " " << (t.isSolo (false) ? 2 : 0) << " 0" << nl;
+    };
+    for (auto* t : all)
+    {
+        header (*t);
+        // 묶음은 폴더로: 1 = 여기서 연다, 2 -1 = 여기서 닫는다 (구성원은 묶음 바로 아래에 줄지어 있다)
+        if (isStack (*t) && ! stackMembers (*t).isEmpty())
+            rpp << "    ISBUS 1 1" << nl;
+        else if (auto* group = stackOf (*t); group != nullptr && stackMembers (*group).getLast() == t)
+            rpp << "    ISBUS 2 -1" << nl;
 
         for (auto* clip : t->getClips())
         {
@@ -1042,6 +1111,14 @@ bool Session::exportReaperProject (juce::OutputStream& out)
             }
             rpp << "    >" << nl;
         }
+        rpp << "  >" << nl;
+    }
+    for (const auto& [which, bus] : usedBuses()) // 함께 쓰는 울림: 트랙들이 보낸 것을 받는 트랙
+    {
+        header (*bus);
+        for (int i = 0; i < all.size(); ++i)
+            if (sendsTo (*all[i], which)) // 몇 번째 트랙에서, 0 = 페이더 뒤, 크기, 가운데 …
+                rpp << "    AUXRECV " << i << " 0 " << num (busSend (*all[i], which)) << " 0 0 0 0 0 0 -1:U 0 -1 ''" << nl;
         rpp << "  >" << nl;
     }
     rpp << ">" << nl;

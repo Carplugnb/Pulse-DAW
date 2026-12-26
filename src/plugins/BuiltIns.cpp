@@ -1,12 +1,25 @@
 #include "BuiltIns.h"
+#include "BlockLock.h"
+#include "../Edition.h"
 #include "orchestra/OrchestraProcessor.h"
 #include "drums/PulseDrums.h"
 #include "sounds/PulseSounds.h"
+#include "voice/PulseVoice.h"
+#include "wave/PresetImport.h"
+#include "wave/PulseWave.h"
+#include "reverb/PulseReverb.h"
 #include "tune/PulseTune.h"
 #include "loudness/PulseLoudness.h"
 #include "master/PulseMaster.h"
+#include "mix/PulseComp.h"
+#include "mix/PulseDelay.h"
+#include "mix/PulseDrive.h"
+#include "mix/PulseEq.h"
+#include "mix/PulseMotion.h"
+#include "mix/PulseShape.h"
 
 // 헤더를 섞지 않으려고 생성·연결 함수만 선언해서 쓴다.
+#if PULSE_GPL_PARTS
 juce::AudioProcessor* JUCE_CALLTYPE pocketdaw_createDexed(); // third_party/dexed (GPLv3)
 
 namespace pocketdaw_vial // third_party/vital/pocketdaw/VialAdapter.cpp (GPLv3)
@@ -31,6 +44,7 @@ namespace pocketdaw_obxf // third_party/obxf/pocketdaw/ObxfAdapter.cpp (GPLv3)
     int currentProgram (juce::AudioProcessor&);
     void loadProgram (juce::AudioProcessor&, int);
 }
+#endif
 
 // mda 플러그인들 (MIT, Paul Kellett · JUCE 이식 M.I. Hollemans): third_party/mda/pocketdaw/Mda*.cpp
 juce::AudioProcessor* pocketdaw_mda_create_EPiano(); // third_party/mda (MIT)
@@ -58,11 +72,13 @@ std::unique_ptr<juce::AudioProcessor> create();
 bool loadPresetFile (juce::AudioProcessor&, const juce::File&, juce::String&);
 }
 
+#if PULSE_GPL_PARTS
 // Dragonfly 리버브 (GPLv3): third_party/dragonfly/pocketdaw/Dragonfly*.cpp
 juce::AudioProcessor* pocketdaw_create_dragonfly_hall();
 juce::AudioProcessor* pocketdaw_create_dragonfly_room();
 juce::AudioProcessor* pocketdaw_create_dragonfly_plate();
 juce::AudioProcessor* pocketdaw_create_dragonfly_early();
+#endif
 
 #if JUCE_INTEL
  #include <immintrin.h>
@@ -73,6 +89,9 @@ namespace pd
 
 namespace
 {
+    /** 우리가 만든 것의 라이선스: 공개판은 앱과 같은 GPLv3, 소스를 닫은 판은 앱의 사용 조건 */
+    constexpr const char* ourLicence = edition::gplParts ? "GPLv3" : "Pulse";
+
     /** mda 플러그인 하나 (자체 프로그램은 JUCE 프로그램 그대로, 화면은 파라미터 보기). */
     BuiltInPlugin mda (const char* id, const char* name, const char* description, bool instrument,
                        juce::AudioProcessor* (*create)(), const char* category = "")
@@ -98,8 +117,17 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         std::vector<BuiltInPlugin> l {
         // 순정 소리: 녹음한 악기 · 합성기 · 톤휠 오르간 (목록은 resources/sounds/patches.json)
         { "sounds", "Pulse Sounds", juce::String::fromUTF8 ("피아노 · 기타 · 베이스 · 현악 · 관악 · 신스 ") + juce::String (sounds::PatchBank::get().patches().size()) + juce::String::fromUTF8 ("가지"),
-          "Semanti Labs", "GPLv3", true, 2,
+          "Semanti Labs", ourLicence, true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<sounds::PulseSoundsProcessor>()); }, {}, {}, {} },
+        // 웨이브테이블 신스 (프리셋은 resources/sounds/wave.json)
+        { "pulse-wave", "Pulse Wave", juce::String::fromUTF8 ("웨이브테이블 신스 · 비틀기 · FM · 필터 둘 · 프리셋 ") + juce::String (wave::factoryPresets().size()) + juce::String::fromUTF8 ("개"),
+          "Semanti Labs", ourLicence, true, 2,
+          [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<wave::PulseWaveProcessor>()); }, {}, {}, {},
+          { "vital" }, wave::loadVitalFile },
+        // 노래하는 악기: 음마다 적은 가사를 부른다. 목소리는 로봇 하나만 들어 있고, 나머지는 사용자가 가져온다.
+        { "pulse-voice", "Pulse Voice", juce::String::fromUTF8 ("가사를 적으면 불러요 · 가나 · 로마자 · 한글 · UTAU 형식의 목소리"), "Semanti Labs", ourLicence, true, 2,
+          [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<voice::PulseVoiceProcessor>()); }, {}, {}, {} },
+       #if PULSE_GPL_PARTS
         { "dexed", "Dexed", juce::String::fromUTF8 ("DX7 FM 신스 · 프리셋 32개"), "Digital Suburban", "GPLv3", true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (pocketdaw_createDexed()); }, {}, {}, {},
           { "syx" }, pocketdaw_dexed::loadPresetFile },
@@ -112,12 +140,13 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
           [] { return pocketdaw_vial::create(); },
           pocketdaw_vial::programNames, pocketdaw_vial::currentProgram, pocketdaw_vial::loadProgram,
           { "vital" }, pocketdaw_vial::loadPresetFile },
+       #endif
         // SFZ 오케스트라 라이브러리(VSCO 2 CE · VPO)를 sfizz(BSD-2)로 연주. 라이브러리는 앱에 넣지 않고 받거나 가져온다.
         { "orchestra", "Pulse Orchestra", juce::String::fromUTF8 ("현악·관악 오케스트라 (VSCO 2 CE · VPO) · 노트마다 주법"), "Semanti Labs",
-          "GPLv3 (sfizz BSD-2)", true, 2,
+          edition::gplParts ? "GPLv3 (sfizz BSD-2)" : "sfizz BSD-2", true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<orchestra::OrchestraProcessor>()); }, {}, {}, {} },
         // 녹음한 드럼 킷 · 전자 킷. C1부터 16음이 드럼 패드 16개와 맞는다.
-        { "drums", "Pulse Drums", juce::String::fromUTF8 ("진짜 드럼 킷 3가지 · 전자 킷 4가지 · 타악기 27가지 · 방 울림"), "Semanti Labs", "GPLv3", true, 2,
+        { "drums", "Pulse Drums", juce::String::fromUTF8 ("진짜 드럼 킷 3가지 · 전자 킷 4가지 · 타악기 27가지 · 방 울림"), "Semanti Labs", ourLicence, true, 2,
           [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<drums::PulseDrumsProcessor>()); }, {}, {}, {} },
         };
         l.push_back (mda ("mda-epiano", "mda EPiano", "로즈 계열 일렉트릭 피아노 · 프리셋 8개", true, pocketdaw_mda_create_EPiano));
@@ -139,6 +168,7 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         l.push_back (mda ("mda-subsynth", "mda SubSynth", "서브 베이스 더하기", false, pocketdaw_mda_create_SubSynth, "기타"));
         l.push_back (mda ("mda-dither", "mda Dither", "비트 줄일 때 디더 (마스터링)", false, pocketdaw_mda_create_Dither, "콘솔"));
 
+       #if PULSE_GPL_PARTS
         auto dragonfly = [&l] (const char* id, const char* name, const char* description, juce::AudioProcessor* (*create)())
         {
             auto p = mda (id, name, description, false, create, "공간");
@@ -149,6 +179,8 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         dragonfly ("dragonfly-hall", "Dragonfly Hall", "홀 리버브 · 방·스튜디오·홀 프리셋 25개", pocketdaw_create_dragonfly_hall);
         dragonfly ("dragonfly-room", "Dragonfly Room", "작은 방 리버브 · 프리셋 25개", pocketdaw_create_dragonfly_room);
         dragonfly ("dragonfly-plate", "Dragonfly Plate", "플레이트 리버브 (보컬·스네어) · 프리셋 8개", pocketdaw_create_dragonfly_plate);
+        dragonfly ("dragonfly-early", "Dragonfly Early Reflections", "초기 반사음만 (공간 위치감) · 8가지", pocketdaw_create_dragonfly_early);
+       #endif
         {
             // Neural Amp Modeler: 기타 앰프 캡처(.nam)와 캐비닛 IR(.wav)을 불러 쓰는 앰프 (arm64 네이티브, 지연 0)
             BuiltInPlugin nam;
@@ -164,15 +196,55 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
             nam.category = juce::String::fromUTF8 ("드라이브");
             l.push_back (nam);
         }
-        dragonfly ("dragonfly-early", "Dragonfly Early Reflections", "초기 반사음만 (공간 위치감) · 8가지", pocketdaw_create_dragonfly_early);
         {
-            // 음정 보정: x42 Fat1 / zita-AT1 의 Retuner 를 옮겨 넣었다 (FFTW 대신 juce::dsp::FFT)
+            // 공간 울림 (reverb/Space.h). 리버브 버스가 이것을 쓴다
+            BuiltInPlugin r;
+            r.id = "pulse-reverb";
+            r.name = "Pulse Reverb";
+            r.description = juce::String::fromUTF8 ("리버브 · 방 · 홀 · 대성당 · 플레이트 · 용수철 · 끊기는 울림 · 반짝임 · 비키기 · 프리셋 ")
+                          + juce::String (reverb::PulseReverbProcessor::presets().size()) + juce::String::fromUTF8 ("개");
+            r.manufacturer = "Semanti Labs";
+            r.licence = ourLicence;
+            r.isInstrument = false;
+            r.create = [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<reverb::PulseReverbProcessor>()); };
+            r.category = juce::String::fromUTF8 ("공간");
+            l.push_back (r);
+        }
+        // 믹스에 쓰는 것들 (mix/)
+        const auto ours = [&l] (const char* id, const char* name, const char* category, const juce::String& description, std::function<std::unique_ptr<juce::AudioProcessor>()> create)
+        {
+            BuiltInPlugin p;
+            p.id = id;
+            p.name = name;
+            p.description = description;
+            p.manufacturer = "Semanti Labs";
+            p.licence = ourLicence;
+            p.isInstrument = false;
+            p.create = std::move (create);
+            p.category = juce::String::fromUTF8 (category);
+            l.push_back (p);
+        };
+        const auto u8 = [] (const char* t) { return juce::String::fromUTF8 (t); };
+        ours ("pulse-eq", "Pulse EQ", "EQ·필터", u8 ("이퀄라이저 · 대역 8개 · 소리가 커질 때만 움직이기 · 가운데/양옆 · 프리셋 ") + juce::String (mix::PulseEqProcessor::presets().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseEqProcessor>(); });
+        ours ("pulse-comp", "Pulse Comp", "다이내믹", u8 ("컴프레서 네 가지 · 치찰음 누르기 · 소리 없는 틈 지우기 · 다른 트랙에 맞춰 비키기 · 프리셋 ") + juce::String (mix::PulseCompProcessor::presets().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseCompProcessor>(); });
+        ours ("pulse-shape", "Pulse Shape", "다이내믹", u8 ("박자마다 되풀이되는 곡선 · 펌핑 · 끊기 · 필터 · 좌우 · 프리셋 ") + juce::String (mix::PulseShapeProcessor::shapes().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseShapeProcessor>(); });
+        ours ("pulse-delay", "Pulse Delay", "공간", u8 ("딜레이 · 박자 · 좌우로 튀기 · 테이프 · 거꾸로 · 번지기 · 비키기 · 프리셋 ") + juce::String (mix::PulseDelayProcessor::presets().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseDelayProcessor>(); });
+        ours ("pulse-motion", "Pulse Motion", "모듈레이션", u8 ("코러스 · 합주기 · 플랜저 · 페이저 · 도는 스피커 · 비브라토 · 프리셋 ") + juce::String (mix::PulseMotionProcessor::presets().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseMotionProcessor>(); });
+        ours ("pulse-drive", "Pulse Drive", "드라이브", u8 ("따뜻한 포화 · 진공관 · 퍼즈 · 기타 앰프 셋 · 베이스 앰프 · 테이프 · 프리셋 ") + juce::String (mix::PulseDriveProcessor::presets().size()) + u8 ("개"),
+              [] { return std::make_unique<mix::PulseDriveProcessor>(); });
+        {
+            // 음정 보정 (tune/Retune.h): 목소리의 굵기는 그대로 두고 음만 옮긴다
             BuiltInPlugin tune;
             tune.id = "pulse-tune";
             tune.name = "Pulse Tune";
-            tune.description = juce::String::fromUTF8 ("음정 보정 · 키·스케일의 가장 가까운 음으로 (x42 Fat1 · zita-AT1 기반)");
+            tune.description = juce::String::fromUTF8 ("음정 보정 · 키·스케일의 가장 가까운 음으로 · 음 옮기기 · 목소리 굵기");
             tune.manufacturer = "Semanti Labs";
-            tune.licence = "GPLv2+";
+            tune.licence = ourLicence;
             tune.isInstrument = false;
             tune.create = [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<tune::PulseTuneProcessor>()); };
             tune.category = juce::String::fromUTF8 ("음정");
@@ -184,7 +256,7 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
             meter.name = "Pulse Loudness";
             meter.description = juce::String::fromUTF8 ("라우드니스 미터 · LUFS (순간·짧은·통합) · LRA · 트루 피크 · 목표 -14/-16/-23");
             meter.manufacturer = "Semanti Labs";
-            meter.licence = "GPLv3";
+            meter.licence = ourLicence;
             meter.isInstrument = false;
             meter.create = [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<loudness::PulseLoudnessProcessor>()); };
             meter.category = juce::String::fromUTF8 ("미터");
@@ -196,7 +268,7 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
             m.name = "Pulse Master";
             m.description = juce::String::fromUTF8 ("마스터링 체인 · 톤 4밴드 · 글루 컴프 · 넓이 · 앞보기 리미터 (마스터링 도우미가 값을 정함)");
             m.manufacturer = "Semanti Labs";
-            m.licence = "GPLv3";
+            m.licence = ourLicence;
             m.isInstrument = false;
             m.create = [] { return std::unique_ptr<juce::AudioProcessor> (std::make_unique<master::PulseMasterProcessor>()); };
             m.category = juce::String::fromUTF8 ("다이내믹");
@@ -205,6 +277,15 @@ const std::vector<BuiltInPlugin>& builtInPlugins()
         return l;
     }();
     return list;
+}
+
+std::vector<const BuiltInPlugin*> ourEffects()
+{
+    std::vector<const BuiltInPlugin*> out;
+    for (const auto* id : { "pulse-eq", "pulse-comp", "pulse-reverb", "pulse-delay", "pulse-shape", "pulse-drive", "pulse-motion", "pulse-tune", "pulse-master", "pulse-loudness" })
+        if (const auto* p = findBuiltIn (id))
+            out.push_back (p);
+    return out;
 }
 
 const BuiltInPlugin* findBuiltIn (const juce::String& id)
@@ -343,6 +424,11 @@ juce::AudioProcessor::BusesProperties WrappedProcessor::busesOf (juce::AudioProc
 WrappedProcessor::WrappedProcessor (std::unique_ptr<juce::AudioProcessor> p, juce::PluginDescription d, const BuiltInPlugin* info)
     : juce::AudioPluginInstance (busesOf (*p)), inner_ (std::move (p)), desc_ (std::move (d)), info_ (info)
 {
+    own_ = dynamic_cast<own::Processor*> (inner_.get());
+    if (const auto id = info_ != nullptr ? info_->id : juce::String(); id == "pulse-master")
+        restsAfter_ = 1.0;
+    else if (id.startsWith ("dragonfly-"))
+        restsAfter_ = 3.0;
     if (info_ != nullptr && info_->programNames != nullptr)
         programNames_ = info_->programNames (*inner_);
 
@@ -397,6 +483,8 @@ void WrappedProcessor::prepareToPlay (double sampleRate, int blockSize)
     inner_->setBusesLayout (getBusesLayout());
     inner_->setRateAndBufferSizeDetails (sampleRate, blockSize);
     inner_->prepareToPlay (sampleRate, blockSize);
+    rate_ = sampleRate;
+    quietFor_ = 0;
     setLatencySamples (inner_->getLatencySamples());
 }
 
@@ -409,22 +497,40 @@ static inline void clearMmxState() noexcept
    #endif
 }
 
+/** 이만큼(초) 조용하면 쉰다. 0 = 쉬지 않는다 */
+double WrappedProcessor::restsAfter() const
+{
+    return own_ != nullptr ? own_->sleepsAfter() : restsAfter_;
+}
+
+bool WrappedProcessor::sleeping() const
+{
+    const auto after = restsAfter();
+    return after > 0.0 && quietFor_ > after * rate_;
+}
+
 void WrappedProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     const juce::ScopedNoDenormals noDenormals;
     // 플러그인은 프리셋을 바꾸거나 제 엔진을 따로 돌리는 동안 소리를 멈춰 달라고 한다 (getCallbackLock · suspendProcessing).
     // 지키는 것은 부르는 쪽의 일인데 빠져 있어서, 재생 중에 VitaRM 프리셋을 바꾸면 소리 스레드가 반쯤 바뀐 엔진을 돌릴 수 있었다.
     // 재생 중에는 기다리지 않고 그 블록만 조용히 지나간다. 렌더할 때는 기다린다.
-    const auto& lock = inner_->getCallbackLock();
-    if (isNonRealtime())
-        lock.enter();
-    else if (! lock.tryEnter())
+    const BlockLock lock (inner_->getCallbackLock(), isNonRealtime());
+    if (! lock.held() || inner_->isSuspended())
     {
         buffer.clear();
         return;
     }
-    const juce::ScopeGuard unlock { [&lock] { lock.exit(); } };
-    if (inner_->isSuspended())
+    // 들어오는 것도 나가는 것도 한참 조용한 이펙트는 다음 소리가 올 때까지 쉰다 (멈춰 있을 때, 노래에서 그 악기가 쉴 때)
+    const auto quiet = [&buffer] (int channels)
+    {
+        for (int c = 0; c < juce::jmin (channels, buffer.getNumChannels()); ++c)
+            if (buffer.getMagnitude (c, 0, buffer.getNumSamples()) > 1.0e-6f)
+                return false;
+        return true;
+    };
+    const auto mayRest = restsAfter() > 0.0 && quiet (getTotalNumInputChannels());
+    if (mayRest && sleeping())
     {
         buffer.clear();
         return;
@@ -433,6 +539,7 @@ void WrappedProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     inner_->setNonRealtime (isNonRealtime());
     inner_->processBlock (buffer, midi);
     clearMmxState();
+    quietFor_ = mayRest && quiet (getTotalNumOutputChannels()) ? quietFor_ + buffer.getNumSamples() : 0;
 }
 
 void WrappedProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)

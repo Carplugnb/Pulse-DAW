@@ -3,6 +3,8 @@
 #include "../ui/MainComponent.h"
 #include <atomic>
 #include <deque>
+#include <future>
+#include <map>
 #include <thread>
 
 namespace pd::bridge { class RemoteEditorView; }
@@ -23,7 +25,7 @@ public:
 
     /** 안드로이드: 게임 루프로 켜졌는지 (TEST_LOOP 인텐트). */
     static bool launchedAsTestLoop();
-    /** 몇 번 시나리오인지 (게임 루프 인텐트의 scenario, PC 는 PD_SCENARIO): 1 조작성 · 2 Windows 플러그인 · 3 곡 만들기 */
+    /** 몇 번 시나리오인지 (게임 루프 인텐트의 scenario, PC 는 PD_SCENARIO): 1 조작성 · 2 Windows 플러그인 · 3 곡 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 · 8 뒤로 갔다 오기 · 9 멈춤 기록 · 10~39 켜고 닫기 */
     static int scenarioNumber();
     /** 결과 폴더: 안드로이드는 /sdcard/Android/data/<패키지>/files/scenario (Test Lab 이 가져간다). */
     static juce::File defaultOutputFolder();
@@ -44,17 +46,30 @@ private:
         juce::String name;
     };
     void then (int delayMs, std::function<void()> fn) { steps_.push_back ({ delayMs, std::move (fn), {}, 0, {} }); }
-    void waitUntil (const juce::String& name, int timeoutMs, std::function<bool()> cond) { steps_.push_back ({ 100, {}, std::move (cond), timeoutMs, name }); }
+    void waitUntil (const juce::String& name, int timeoutMs, std::function<bool()> cond, int everyMs = 100) { steps_.push_back ({ everyMs, {}, std::move (cond), timeoutMs, name }); }
     void timerCallback() override;
     void build();
     void buildWine();  // 2: Wine + Box64 런타임 설치 · 접두 · 검사 · 플러그인 띄우기 · 소리 · 화면 멈춤
     void buildSong();  // 3: 곡 하나를 처음부터 끝까지 (DeviceScenarioSong.cpp)
     void buildBench(); // 4: 한계 재기 (DeviceScenarioBench.cpp)
+    void buildStudio(); // 5: 노래하는 트랙 · 직접 만든 신스와 이펙트 (DeviceScenarioStudio.cpp)
+    void buildAway();   // 8: 뒤로 갔다 오기 (DeviceScenarioAway.cpp)
+    void buildStuck();  // 9: 멈춘 화면을 적는지
+    void buildLeave();  // 10 부터 39: 켜고 바로 닫기
+    void busySong();
+    int rounds_ = 0;
+    std::future<std::pair<int, juce::String>> chord_; // 뒤에서 치는 첫 화음: 끊긴 음의 수와 자세한 것
     int lateSounds() const;
     juce::int64 soundMemoryMb() const;
-    bool benchStopped_[3] {}; // 예전 방식 · 고친 것 · 버퍼까지 저절로 (DeviceScenarioBench.cpp 의 modes)
-    int benchBest_[3] {}, benchLate_ = 0, benchBuffer0_ = 0;
+    void benchTracks (int wanted);
+    void benchModes (int wanted, bool early);
+    static constexpr int numBenchModes = 6;
+    bool benchStopped_[numBenchModes] {}; // 견주는 방식마다 (DeviceScenarioBench.cpp 의 modes)
+    int benchBest_[numBenchModes] {}, benchDrops_[numBenchModes] {}, benchLate_ = 0, benchBuffer0_ = 0;
+    double stoodStill_ = 0.0; // 소리가 0.15초 넘게 멈춘 가운데 가장 긴 것 (ms)
+    std::shared_ptr<juce::Thread> calmProbe_;
     double benchCpu0_ = 0.0;
+    std::map<std::string, double> benchThreads0_;
     juce::Array<int> benchBuffers_;
     void handleSteps(); // 1 가운데 길이 손잡이 부분 (DeviceScenarioMore.cpp)
     void buildTempo();  // 1 의 끝: 빠르기 창 · Link (DeviceScenarioTempo.cpp)
@@ -62,8 +77,15 @@ private:
     std::unique_ptr<test::LinkPeer> linkPeer_;
     /** 기다리는 동안 화면 스레드가 얼마나 멈췄는지 · 메모리 · 자식 프로세스를 재서 남긴다 */
     void watchHealth (const juce::String& phase);
+    void pluginSteps(); // 2 · 7: 플러그인 하나를 넣고 소리와 화면을 본다
+    void buildLend();   // 6 공개판: 닫힌 판에 플러그인을 빌려준다
+    void buildBorrow(); // 7 닫힌 판: 공개판이 돌리는 플러그인을 쓴다
+    /** 함께 깔아 둔 다른 앱의 시나리오를 띄운다 */
+    static bool launchScenario (const juce::String& package, int scenario, juce::String& error);
+    double lastBusy_ = 0.0;
     int number_ = 1;
     double lastPoll_ = 0.0, worstGapMs_ = 0.0;
+    juce::String watchedPhase_;
     juce::uint32 lastHealthLog_ = 0;
     std::atomic<bool> bgDone_ { false };
     juce::String bgResult_;

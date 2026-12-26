@@ -7,6 +7,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "NAM/dsp.h"
 #include "NAM/get_dsp.h"
+#include "../../../src/plugins/BlockLock.h"
 
 namespace pocketdaw_nam
 {
@@ -155,8 +156,8 @@ namespace
             }
 
             {
-                const juce::SpinLock::ScopedTryLockType sl (swapLock_);
-                if (sl.isLocked() && model_ != nullptr)
+                const pd::BlockLock lock (swapLock_, isNonRealtime());
+                if (lock.held() && model_ != nullptr)
                 {
                     if (namOut_.getNumSamples() < n)
                         namOut_.setSize (1, n, false, false, true);

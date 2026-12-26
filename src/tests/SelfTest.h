@@ -9,9 +9,20 @@
 #include "SpliceTest.h"
 #include "DrumTest.h"
 #include "AudioPathTest.h"
+#include "CoresTest.h"
 #include "DawProjectTest.h"
 #include "SoundTest.h"
 #include "SynthVoicesTest.h"
+#include "MixTest.h"
+#include "OwnSoundsTest.h"
+#include "StandInsTest.h"
+#include "OrchestraTest.h"
+#include "ExportTest.h"
+#include "LifetimeTest.h"
+#include "RoundTripTest.h"
+#include "VoiceTest.h"
+#include "ScoreTest.h"
+#include "../Edition.h"
 #include "LinkTest.h"
 #include "MidiDevicesTest.h"
 #include "TestUtils.h"
@@ -721,6 +732,121 @@ inline void selfTestMidiLearn (test::Checker& check)
     folder.deleteRecursively();
 }
 
+/** 오디오 리전 편집과 그 자리에서 오디오로 (따로 연 프로젝트에서). PD_SELFTEST_ONLY=audioedit */
+inline void selfTestAudioEdit (test::Checker& check)
+{
+    const auto editFolder = test::freshFolder ("audio-edit");
+    Session session (editFolder, false);
+    session.newProject (true);
+    auto& um = session.undoManager();
+    session.setBpm (120.0);
+    session.setLoopEnabled (false);
+    const auto wav = editFolder.getChildFile ("sine.wav");
+    test::writeSineWav (wav, 2.0, 440.0); // 진폭 0.5 (16비트)
+    juce::FileInputStream in (wav);
+    auto* clip = session.importAudio (in, "sine.wav", 4.0);
+    if (check (clip != nullptr, "an audio region to edit"))
+    {
+        const auto clipId = clip->itemID;
+        const auto beats = session.clipLengthBeats (*clip);
+        check (std::abs (beats - 4.0) < 0.01, "2 s at 120 BPM is 4 beats (" + juce::String (beats, 3) + ")");
+
+        // 노멀라이즈: 0.5 → -0.3 dB 가 되게 게인 +5.72 dB
+        const auto gain = session.normaliseClip (*clip);
+        const auto expected = -0.3f - juce::Decibels::gainToDecibels (0.5f);
+        check (gain.has_value() && std::abs (*gain - expected) < 0.05f && std::abs (clip->getGainDB() - expected) < 0.05f,
+               "normalise sets the region gain so the peak is -0.3 dB (" + juce::String (gain.value_or (0.0f), 2) + " dB)");
+        um.undo();
+        check (std::abs (clip->getGainDB()) < 0.01f, "undo puts the gain back");
+
+        // 뒤집기 · 음높이
+        session.setClipReversed (*clip, true);
+        session.setClipPitch (*clip, 3.0f);
+        check (clip->getIsReversed() && std::abs (clip->getPitchChange() - 3.0f) < 1.0e-6 && clip->getTimeStretchMode() != te::TimeStretcher::disabled
+                   && std::abs (session.clipLengthBeats (*clip) - beats) < 1.0e-6,
+               "reverse and pitch keep the region length");
+        um.undo();
+        um.undo();
+        check (! clip->getIsReversed() && std::abs (clip->getPitchChange()) < 1.0e-6, "undo both");
+
+        // 속도: 반 속도면 리전이 두 배로 길어지고 음높이는 그대로
+        session.setClipSpeed (*clip, 0.5);
+        check (std::abs (session.clipSpeed (*clip) - 0.5) < 1.0e-6 && std::abs (session.clipLengthBeats (*clip) - 2.0 * beats) < 0.01
+                   && std::abs (session.clipStartBeat (*clip) - 4.0) < 1.0e-6 && clip->getTimeStretchMode() != te::TimeStretcher::disabled,
+               "half speed doubles the region from its start (" + juce::String (session.clipLengthBeats (*clip), 2) + " beats)");
+        session.setClipSpeed (*clip, 2.0);
+        check (std::abs (session.clipLengthBeats (*clip) - 0.5 * beats) < 0.01, "double speed halves it");
+        um.undo();
+        um.undo();
+        check (std::abs (session.clipSpeed (*clip) - 1.0) < 1.0e-6 && std::abs (session.clipLengthBeats (*clip) - beats) < 0.01, "undo returns to normal speed");
+
+        // 템포 따라가기: 켜면 템포를 바꿔도 박 길이를 지킨다 (끄면 초 길이를 지킨다)
+        session.setClipFollowsTempo (*clip, true);
+        check (session.clipFollowsTempo (*clip) && std::abs (session.clipLengthBeats (*clip) - beats) < 0.01, "follow tempo on: same beats");
+        um.beginNewTransaction ("Tempo"); // 되돌리기 단계는 화면이 연다
+        session.setBpm (60.0);
+        check (std::abs (session.clipLengthBeats (*clip) - beats) < 0.02 && std::abs (session.clipStartBeat (*clip) - 4.0) < 0.01,
+               "at half the tempo the region keeps its beats (" + juce::String (session.clipLengthBeats (*clip), 2) + ")");
+        um.undo(); // 템포
+        um.undo(); // 따라가기
+        check (! session.clipFollowsTempo (*clip) && std::abs (session.bpm() - 120.0) < 0.01, "undo both");
+
+        // 그 자리에서 오디오로: MIDI 리전 (악기 소리) → 바로 아래 새 오디오 트랙의 같은 자리, 원래 리전은 음소거
+        auto* keys = session.tracks()[1];
+        auto* midi = keys->getClips().getFirst();
+        const auto tracksBefore = session.tracks().size();
+        const auto midiStart = session.clipStartBeat (*midi), midiLength = session.clipLengthBeats (*midi);
+        auto* bounced = session.bounceInPlace (*midi);
+        if (check (bounced != nullptr && session.tracks().size() == tracksBefore + 1, "bounce in place makes an audio region on a new track"))
+        {
+            auto* newTrack = dynamic_cast<te::AudioTrack*> (bounced->getTrack());
+            check (newTrack != nullptr && session.tracks().indexOf (newTrack) == 2 && session.isAudioTrack (*newTrack)
+                       && newTrack->getName().startsWith (keys->getName()),
+                   "the new track sits right below (" + (newTrack != nullptr ? newTrack->getName() : juce::String()) + ")");
+            check (std::abs (session.clipStartBeat (*bounced) - midiStart) < 0.01 && std::abs (session.clipLengthBeats (*bounced) - midiLength) < 0.01
+                       && session.isClipMuted (*keys->getClips().getFirst()),
+                   "same place and length, and the MIDI region is muted");
+            // 바운스한 소리가 들린다: 그 트랙만 솔로로 렌더
+            double sr = 44100.0;
+            session.setLoopRange (midiStart, midiStart + midiLength);
+            session.setSolo (*newTrack, true);
+            const auto level = test::rms (test::renderToBuffer (session, sr, true));
+            session.setSolo (*newTrack, false); // 솔로는 되돌리기에 들지 않는다
+            check (level > 0.003f, "the bounced audio plays (" + juce::String (level, 4) + ")");
+            um.undo();
+            check (session.tracks().size() == tracksBefore && ! session.isClipMuted (*keys->getClips().getFirst()), "one undo takes the whole bounce back");
+        }
+
+        // 함께 쓰는 울림으로 보내던 트랙이면 만든 오디오도 그만큼 보낸다 (마른 소리로 바뀌지 않게)
+        session.setBusSend (*keys, Session::Bus::reverb, 0.5f, true);
+        {
+            auto* wet = session.bounceInPlace (*keys->getClips().getFirst());
+            auto* newTrack = wet != nullptr ? dynamic_cast<te::AudioTrack*> (wet->getTrack()) : nullptr;
+            const auto sent = newTrack != nullptr ? session.busSend (*newTrack, Session::Bus::reverb) : 0.0f;
+            check (sent > 0.4f && std::abs (sent - session.busSend (*keys, Session::Bus::reverb)) < 0.01f, "the bounced track is sent to the shared reverb as before (" + juce::String (sent, 2) + ")");
+            um.undo(); // 바운스
+            um.undo(); // 보내기
+            check (session.tracks().size() == tracksBefore && session.busSend (*keys, Session::Bus::reverb) < 0.01f, "(both undone)");
+        }
+
+        // 묶음 안의 트랙을 바운스하면 새 트랙도 그 묶음에 든다
+        auto* pad = session.tracks()[2];
+        auto* stack = session.createStack ({ keys, pad });
+        if (check (stack != nullptr, "(stack for the bounce test)"))
+        {
+            auto* inStack = session.bounceInPlace (*pad->getClips().getFirst());
+            auto* newTrack = inStack != nullptr ? dynamic_cast<te::AudioTrack*> (inStack->getTrack()) : nullptr;
+            check (newTrack != nullptr && session.stackOf (*newTrack) == stack && newTrack->getOutput().getDestinationTrack() == stack
+                       && pad->getOutput().getDestinationTrack() == stack,
+                   "bouncing inside a stack keeps the new track in the stack");
+            um.undo();
+            um.undo();
+        }
+        juce::ignoreUnused (clipId);
+    }
+    editFolder.deleteRecursively();
+}
+
 /** 사이드체인: 킥(뮤트한 트랙)이 칠 때만 패드가 눌린다 (진짜 소리로).
     `PD_SELFTEST_ONLY=sidechain PocketDAW --selftest` 로 이것만 돌릴 수 있다. */
 inline void selfTestSidechain (test::Checker& check)
@@ -773,6 +899,7 @@ inline void selfTestSidechain (test::Checker& check)
     check (session.sidechainSource (*comp) == kick && comp->useSidechainTrigger.get(), "the kick drives the pad's compressor");
     kick->setMute (true); // 킥은 들리지 않아도 사이드체인으로는 보낸다
 
+    auto justHit = 0.0; // 킥이 친 바로 뒤
     const auto measure = [&] (double& onLevel, double& offLevel)
     {
         te::test_utilities::EnginePlayer player (session.engine(), { .sampleRate = rate, .blockSize = 512, .inputChannels = 0, .outputChannels = 2,
@@ -799,6 +926,7 @@ inline void selfTestSidechain (test::Checker& check)
                 sum += out.getSample (0, (choc::buffer::FrameCount) i) * out.getSample (0, (choc::buffer::FrameCount) i);
             return std::sqrt (sum / (double) juce::jmax ((juce::int64) 1, b - a));
         };
+        justHit = rms (2.04, 2.16);
         onLevel = rms (2.2, 2.9);  // 킥이 울리는 동안
         offLevel = rms (3.2, 3.9); // 킥이 쉬는 동안
     };
@@ -812,6 +940,98 @@ inline void selfTestSidechain (test::Checker& check)
     double on2 = 0, off2 = 0;
     measure (on2, off2);
     check (std::abs (on2 - off2) < off2 * 0.15, "without it the compressor only hears the pad (" + juce::String (on2, 3) + " vs " + juce::String (off2, 3) + ")");
+    session.removePlugin (*comp);
+
+    // 트랙 하나만 소리로 만들 때 (얼리기 · 리전을 오디오로 · 트랙별 내보내기) 도 다른 트랙을 듣는다
+    const auto levelsOf = [&] (const juce::File& f, double& onLevel, double& offLevel)
+    {
+        juce::WavAudioFormat format;
+        juce::AudioBuffer<float> b (2, (int) (rate * 4.0));
+        b.clear();
+        if (std::unique_ptr<juce::AudioFormatReader> r { format.createReaderFor (f.createInputStream().release(), true) })
+            r->read (&b, 0, juce::jmin (b.getNumSamples(), (int) r->lengthInSamples), 0, true, true);
+        const auto rms = [&] (double from, double to) { return (double) b.getRMSLevel (0, (int) (from * rate), (int) ((to - from) * rate)); };
+        justHit = rms (2.04, 2.16);
+        onLevel = rms (2.2, 2.9);
+        offLevel = rms (3.2, 3.9);
+    };
+    const auto waitFreeze = [&]
+    {
+        for (int i = 0; i < 600 && session.isFreezing (*pad); ++i)
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            session.pollFreezeJobs();
+        }
+        return session.isTrackFrozen (*pad);
+    };
+    auto* eq = session.addEffectPlugin (*pad, describe (*findBuiltIn ("pulse-eq"))); // 얼릴 것 (다른 트랙을 듣는 것 앞)
+
+    // 우리 컴프와 Shape 도 같은 배선으로 듣는다
+    for (const auto* id : { "pulse-comp", "pulse-shape" })
+    {
+        auto* fx = session.addEffectPlugin (*pad, describe (*findBuiltIn (id)));
+        if (! check (fx != nullptr && session.canSidechain (*fx), juce::String (id) + " can take a sidechain"))
+            continue;
+        const auto names = session.programNames (*fx);
+        for (int i = 0; i < names.size(); ++i)
+            if (names[i].contains (juce::String::fromUTF8 (juce::String (id) == "pulse-comp" ? "킥에 맞춰" : "킥 트랙이")))
+                session.setProgram (*fx, i);
+        session.setSidechainSource (*fx, kick);
+        auto* own = innerOf<own::Processor> (fx);
+        const auto key = own != nullptr ? own->indexOf ("key") : -1;
+        check (key >= 0 && own->get (key) > 0.5f, "choosing a track turns on listening to it");
+        double a = 0, b = 0;
+        measure (a, b);
+        if (juce::String (id) == "pulse-shape")
+            a = justHit; // 칠 때마다 한 번 비켰다 돌아온다
+        check (b > 0.05 && a < b * 0.5, juce::String (id) + " ducks the pad under the kick (" + juce::String (a, 3) + " vs " + juce::String (b, 3) + ")");
+        const auto ducks = [&] (double on, double off, const juce::String& what)
+        {
+            if (juce::String (id) == "pulse-shape")
+                on = justHit;
+            check (off > 0.05 && on < off * 0.5, juce::String (id) + " still ducks it " + what + " (" + juce::String (on, 3) + " vs " + juce::String (off, 3) + ")");
+        };
+        const auto before = session.effectsOf (*pad);
+        const auto froze = session.startFreeze (*pad);
+        if (check (froze.wasOk() && waitFreeze(), "(the pad is frozen " + froze.getErrorMessage() + ")"))
+        {
+            measure (a, b);
+            ducks (a, b, "when the track is frozen");
+            check (eq->isFrozen() && ! fx->isFrozen(), "only what comes before it is frozen");
+            session.setTrackFrozen (*pad, false);
+        }
+        check (session.effectsOf (*pad) == before && pad->pluginList.getPluginsOfType<te::FreezePointPlugin>().isEmpty(), "thawing leaves the effects as they were");
+        const auto bounced = session.renderClipToTempFile (*padClip, true, 0.0);
+        levelsOf (bounced, a, b);
+        ducks (a, b, "when the region is made into audio");
+        bounced.deleteFile();
+        Session::ExportOptions o;
+        o.sampleRate = rate;
+        const auto stems = session.exportStems (folder.getChildFile ("stems"), o);
+        const auto number = juce::String (session.tracks().indexOf (pad) + 1).paddedLeft ('0', 2) + " ";
+        for (const auto& f : stems)
+            if (f.getFileName().startsWith (number))
+                levelsOf (f, a, b);
+        ducks (a, b, "when the tracks are exported one by one");
+        session.setSidechainSource (*fx, nullptr);
+        check (key >= 0 && own->get (key) < 0.5f, "and taking it away turns that off");
+        session.removePlugin (*fx);
+    }
+
+    // 맨 앞 이펙트가 다른 트랙을 들으면 얼릴 것이 없다: 까닭을 알려 주고, 알아서 얼리기는 다음으로 무거운 트랙을 고른다
+    if (auto* fx = eq != nullptr ? session.addEffectPlugin (*pad, describe (*findBuiltIn ("pulse-comp"))) : nullptr)
+    {
+        session.removePlugin (*eq);
+        session.setSidechainSource (*fx, kick);
+        const auto refused = session.startFreeze (*pad);
+        check (refused.failed() && ! session.isFreezing (*pad), "a track whose first effect listens to another track is not frozen (" + refused.getErrorMessage() + ")");
+        session.select (nullptr, nullptr);
+        session.setMeasuredTrackCpuForTesting (*pad, 0.4);
+        session.setMeasuredTrackCpuForTesting (*kick, 0.3);
+        session.ageTimersForTesting (300.0);
+        check (session.autoFreezeTick (120.0) == kick, "and it does not keep other heavy tracks from being frozen");
+        session.cancelFreeze (*kick);
+    }
     folder.deleteRecursively();
    #else
     juce::ignoreUnused (check);
@@ -2305,61 +2525,6 @@ inline void selfTestEdits (test::Checker& check)
     folder.deleteRecursively();
 }
 
-/** Pulse Tune (음정 보정, x42 Fat1 / zita-AT1 기반): 455 Hz 사인을 반음 전부면 A#(466), C 장조면 A(440)로. PD_SELFTEST_ONLY=tune */
-inline void selfTestTune (test::Checker& check)
-{
-    const auto measure = [] (int root, int scale, float amount, double inputHz)
-    {
-        tune::PulseTuneProcessor p;
-        p.setPlayConfigDetails (2, 2, 48000.0, 512);
-        p.prepareToPlay (48000.0, 512);
-        p.setKey (root, scale);
-        if (auto* a = dynamic_cast<juce::AudioParameterFloat*> (p.getParameters()[2]))
-            *a = amount;
-        juce::AudioBuffer<float> block (2, 512);
-        juce::MidiBuffer midi;
-        std::vector<float> out;
-        double phase = 0.0;
-        for (int b = 0; b < 48000 * 3 / 512; ++b)
-        {
-            for (int i = 0; i < 512; ++i)
-            {
-                const auto v = (float) (0.4 * std::sin (phase) + 0.15 * std::sin (2.0 * phase) + 0.08 * std::sin (3.0 * phase)); // 배음 조금 (목소리처럼)
-                phase += juce::MathConstants<double>::twoPi * inputHz / 48000.0;
-                block.setSample (0, i, v);
-                block.setSample (1, i, v);
-            }
-            p.processBlock (block, midi);
-            out.insert (out.end(), block.getReadPointer (0), block.getReadPointer (0) + 512);
-        }
-        // 마지막 1초: 올라가는 영점 사이 간격 (보간)
-        std::vector<double> crossings;
-        for (size_t i = out.size() - 48000; i + 1 < out.size(); ++i)
-            if (out[i] <= 0.0f && out[i + 1] > 0.0f)
-                crossings.push_back ((double) i + out[i] / (out[i] - out[i + 1]));
-        if (crossings.size() < 10)
-            return 0.0;
-        return 48000.0 * (double) (crossings.size() - 1) / (crossings.back() - crossings.front());
-    };
-    const auto chromatic = measure (0, 0, 1.0f, 455.0);
-    const auto major = measure (0, 1, 1.0f, 455.0);
-    const auto off = measure (0, 1, 0.0f, 455.0);
-    check (std::abs (chromatic - 466.16) < 3.0, "chromatic: 455 Hz is pulled to A# 466 Hz (" + juce::String (chromatic, 1) + ")");
-    check (std::abs (major - 440.0) < 3.0, "C major: 455 Hz is pulled to A 440 Hz (" + juce::String (major, 1) + ")");
-    check (std::abs (off - 455.0) < 3.0, "amount 0 leaves the pitch alone (" + juce::String (off, 1) + ")");
-
-    tune::PulseTuneProcessor p;
-    p.setKey (9, 2);
-    juce::MemoryBlock state;
-    p.getStateInformation (state);
-    tune::PulseTuneProcessor q;
-    q.setStateInformation (state.getData(), (int) state.getSize());
-    juce::MemoryBlock again;
-    q.getStateInformation (again);
-    check (state == again, "settings survive save and load");
-    check (findBuiltIn ("pulse-tune") != nullptr && ! findBuiltIn ("pulse-tune")->isInstrument, "Pulse Tune is listed as a built-in effect");
-}
-
 /** Pulse Loudness (BS.1770 · R128): -20 dBFS 1 kHz 사인 스테레오 = -20 LUFS, 피크 -20 dBTP, 범위 0.
     10초 -20 + 10초 -30 → 통합 ≈ -22.6 (에너지 평균), 범위 ≈ 10 LU. PD_SELFTEST_ONLY=tune */
 inline void selfTestLoudness (test::Checker& check)
@@ -2599,6 +2764,11 @@ inline int runSelfTest()
         test::selfTestSounds (check);
         return check.finish ("SELFTEST(sounds)");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "cores")
+    {
+        test::selfTestCores (check);
+        return check.finish ("SELFTEST(cores)");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "stream")
     {
         test::selfTestStream (check);
@@ -2700,9 +2870,91 @@ inline int runSelfTest()
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "mix")
+    {
+        selfTestMixEffects (check);
+        selfTestMixInSession (check);
+        selfTestSidechain (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "orchestra")
+    {
+        selfTestOrchestraRepeat (check);
+        selfTestOrchestraChord (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(orchestra)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "audioedit")
+    {
+        selfTestAudioEdit (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(audioedit)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "undo")
+    {
+        selfTestUndoExact (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(undo)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "roundtrip")
+    {
+        selfTestSavedSong (check);
+        selfTestFrozenPlayback (check);
+        selfTestHearWhatYouExport (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(roundtrip)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "lifetime")
+    {
+        selfTestParamLifetime (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(lifetime)");
+    }
+    if (const auto one = juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}); one == "reset" || one == "after")
+    {
+        one == "reset" ? selfTestResetForgets (check) : selfTestExportAfterAnything (check);
+        folder.deleteRecursively();
+        return check.finish (one == "reset" ? "SELFTEST(reset)" : "SELFTEST(after)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "export")
+    {
+        selfTestColdExport (check);
+        selfTestResetForgets (check);
+        selfTestSameExport (check);
+        selfTestStemsAddUp (check);
+        selfTestExportAfterAnything (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(export)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "standins")
+    {
+        selfTestStandIns (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "own")
+    {
+        selfTestOwnSounds (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "score_files")
+    {
+        selfTestScoreFiles (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "voice")
+    {
+        selfTestVoice (check);
+        selfTestVoiceInSession (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "tune")
     {
-        selfTestTune (check);
+        selfTestPulseTune (check);
         selfTestLoudness (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
@@ -2710,8 +2962,6 @@ inline int runSelfTest()
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "edits")
     {
         selfTestEdits (check);
-    selfTestTune (check);
-    selfTestLoudness (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
     }
@@ -2805,7 +3055,7 @@ inline int runSelfTest()
     if (juce::SystemStats::getEnvironmentVariable ("PD_DUMP_PARAMS", {}) == "1")
     {
         Session dump (test::freshFolder ("dump"), false);
-        for (auto* id : { "dexed", "obxf", "vial" })
+        for (auto* id : { "pulse-wave", "dexed", "obxf", "vial" })
             if (auto* t = dump.addBuiltInTrack (id))
                 if (auto* inst = dump.instrumentOf (*t))
                 {
@@ -2860,10 +3110,11 @@ inline int runSelfTest()
         juce::Array<bridge::Arch> found;
         check (bridge::archOfPlugin (bundle, &found) == bridge::Arch::windowsArm64 && found.size() == 2, "a fat VST3 bundle prefers its ARM64 binary");
 
-        // 실제로 빌드한 시험용 VST3 (이 컴퓨터의 Linux 바이너리)
+        // 실제로 빌드한 시험용 VST3 (이 컴퓨터의 Linux 바이너리). 플러그인을 스스로 돌리지 않는 판에는 없다
         const auto real = bridge::archOfPlugin (test::bridgeTestPlugin());
        #if JUCE_LINUX && (defined (__x86_64__) || defined (_M_X64))
-        check (real == bridge::Arch::linuxX64, "the test synth bundle reads as Linux x64 (" + bridge::archLabel (real) + ")");
+        if constexpr (edition::windowsHere)
+            check (real == bridge::Arch::linuxX64, "the test synth bundle reads as Linux x64 (" + bridge::archLabel (real) + ")");
        #else
         check.note ("test synth arch: " + bridge::archLabel (real));
        #endif
@@ -2976,6 +3227,7 @@ inline int runSelfTest()
 
     //==========================================================================
     // 설치 프로그램(.exe·.msi)에서 플러그인 꺼내기 (src/bridge/Installer.h)
+    if constexpr (edition::windowsHere)
     {
         using installer::Kind;
         const auto fx = test::installerFixtures();
@@ -3091,28 +3343,6 @@ inline int runSelfTest()
     //==========================================================================
     // 모바일 SoC 맞춤 (DeviceTuning.h)
     {
-        using tuning::Core;
-        // 스냅드래곤 8 Gen 2: X3 1 + A715/A710 4 + A510 3
-        const std::vector<Core> gen2 { { 280, 2016000 }, { 280, 2016000 }, { 280, 2016000 },
-                                       { 870, 2803200 }, { 870, 2803200 }, { 870, 2803200 }, { 870, 2803200 },
-                                       { 1024, 3187200 } };
-        // 스냅드래곤 8 Elite: 큰 코어만 8개 (Oryon 6 + 2)
-        const std::vector<Core> elite { { 870, 3532800 }, { 870, 3532800 }, { 870, 3532800 }, { 870, 3532800 },
-                                        { 870, 3532800 }, { 870, 3532800 }, { 1024, 4320000 }, { 1024, 4320000 } };
-        // 스냅드래곤 6 Gen 1: A78 4 + A55 4. 주파수는 비슷해도 capacity로 가른다
-        const std::vector<Core> six { { 372, 1804800 }, { 372, 1804800 }, { 372, 1804800 }, { 372, 1804800 },
-                                      { 1024, 2208000 }, { 1024, 2208000 }, { 1024, 2208000 }, { 1024, 2208000 } };
-        // capacity가 없는 커널: 주파수 차가 크면 작은 코어를 뺀다 (7+ Gen 2: 1.8 / 2.49 / 2.91 GHz)
-        const std::vector<Core> freqOnly { { 0, 1804800 }, { 0, 1804800 }, { 0, 1804800 }, { 0, 1804800 },
-                                           { 0, 2496000 }, { 0, 2496000 }, { 0, 2496000 }, { 0, 2918400 } };
-        // 정보가 없는 기기 (에뮬레이터 등)
-        const std::vector<Core> unknown (4);
-
-        check (tuning::pickAudioCores (gen2) == 5, "8 Gen 2: little cores are left out (5 audio threads)");
-        check (tuning::pickAudioCores (elite) == 6, "8 Elite: all big cores, capped at 6");
-        check (tuning::pickAudioCores (six) == 4, "6 Gen 1: only the 4 A78 cores");
-        check (tuning::pickAudioCores (freqOnly) == 4, "no capacity info: frequency alone leaves out the 1.8 GHz cores");
-        check (tuning::pickAudioCores (unknown) == 4, "unknown device keeps every core");
         check (tuning::pickSampleRate ({ 44100.0, 48000.0 }, 44100.0) == 48000.0, "48 kHz (Android native) is preferred");
         check (tuning::pickSampleRate ({ 44100.0 }, 44100.0) == 44100.0, "keeps current rate when 48 kHz is missing");
         check (tuning::pickBufferSize ({ 192, 384, 576, 768, 1920 }, 48000.0) == 576, "buffer: smallest burst multiple >= 10 ms");
@@ -3121,6 +3351,8 @@ inline int runSelfTest()
         check (tuning::classify (12000, 4320000, 6) == DeviceClass::recommended     // 스냅드래곤 8 Elite급
                    && tuning::classify (8000, 2850000, 4) == DeviceClass::capable  // 한두 세대 전 플래그십
                    && tuning::classify (4000, 2000000, 2) == DeviceClass::low      // 보급형
+                   && tuning::classify (8000, 2400000, 4, 4.8) == DeviceClass::low  // 클럭은 높아도 옛 코어 (스냅드래곤 680, A73)
+                   && tuning::classify (8000, 2200000, 2, 6.6) == DeviceClass::capable // 헬리오 G99 (A76)
                    && tuning::classify (0, 0, 0) == DeviceClass::recommended       // 모르면 막지 않는다 (데스크톱)
                    && tuning::adviceFor (DeviceClass::low).size() > tuning::adviceFor (DeviceClass::capable).size()
                    && tuning::adviceFor (DeviceClass::recommended).isEmpty()
@@ -3129,16 +3361,9 @@ inline int runSelfTest()
                    && tuning::classify (12000, 3400000, 8) == DeviceClass::recommended
                    && tuning::classify (8000, 2400000, 4) == DeviceClass::capable,
                "device classes: Snapdragon 8 Elite class is recommended, budget phones get bigger buffers and advice");
-        {
-            std::vector<tuning::Core> dimensity9300;
-            for (auto cap : { 1024, 930, 930, 930, 600, 600, 600, 600 })
-                dimensity9300.push_back ({ cap, 0 });
-            check (tuning::pickAudioCores (dimensity9300) == 6
-                       && systeminfo::chipFamily ("MediaTek MT6989") == "Dimensity" && systeminfo::chipFamily ("Qualcomm SM8750") == "Snapdragon"
-                       && systeminfo::chipFamily ("Samsung s5e9945") == "Exynos",
-                   "all-big-core Dimensity chips use six audio threads; chip families are recognised");
-        }
-        check (tuning::audioThreadCount() >= 1, "audio thread count is positive");
+        check (systeminfo::chipFamily ("MediaTek MT6989") == "Dimensity" && systeminfo::chipFamily ("Qualcomm SM8750") == "Snapdragon"
+                   && systeminfo::chipFamily ("Samsung s5e9945") == "Exynos",
+               "chip families are recognised");
     }
 
     {
@@ -3672,12 +3897,15 @@ inline int runSelfTest()
         }
 
         //======================================================================
-        // 내장 오픈소스 신스 (Dexed): 트랙 만들기, 소리, 프로그램, 악기 바꾸기 + 되돌리기
+        // 내장 오픈소스 신스 (Dexed, 공개판에만): 트랙 만들기, 소리, 프로그램, 악기 바꾸기 + 되돌리기
+        // 아래에서 '다른 내장 악기로 바꾸기' 에 쓰는 것
+        const juce::String swapId = edition::gplParts ? "dexed" : "pulse-wave";
+        const auto swapName = findBuiltIn (swapId)->name;
         {
-            auto* t = session.addBuiltInTrack ("dexed");
+            auto* t = edition::gplParts ? session.addBuiltInTrack ("dexed") : nullptr;
             auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
-            if (check (inst != nullptr && builtInIdOf (*inst) == "dexed" && session.instrumentLabel (*t) == "Dexed",
-                       "Dexed track is created with the built-in plug-in"))
+            if (edition::gplParts && check (inst != nullptr && builtInIdOf (*inst) == "dexed" && session.instrumentLabel (*t) == "Dexed",
+                                            "Dexed track is created with the built-in plug-in"))
             {
                 check (juce::Logger::getCurrentLogger() == nullptr, "Dexed does not take over the app's log");
                 const auto programs = session.programNames (*inst);
@@ -3858,15 +4086,15 @@ inline int runSelfTest()
 
             {
                 const auto before = session.tracks().size();
-                session.addBuiltInTrack ("dexed");
+                session.addBuiltInTrack (swapId);
                 session.undoManager().undo();
-                check (session.tracks().size() == before, "undo removes a new Dexed track in one step");
+                check (session.tracks().size() == before, "undo removes a new " + swapName + " track in one step");
             }
 
             auto* keys = session.addInstrumentTrack (InstrumentPreset::keys, "Swap test");
-            check (session.setBuiltInInstrument (*keys, "dexed") && session.synthOf (*keys) == nullptr
-                       && session.instrumentLabel (*keys) == "Dexed" && ! session.presetOf (*keys).has_value(),
-                   "swap a 4OSC track to Dexed");
+            check (session.setBuiltInInstrument (*keys, swapId) && session.synthOf (*keys) == nullptr
+                       && session.instrumentLabel (*keys) == swapName && ! session.presetOf (*keys).has_value(),
+                   "swap a 4OSC track to " + swapName);
             session.undoManager().undo();
             int synths = 0;
             for (auto* p : keys->pluginList.getPlugins())
@@ -3878,7 +4106,7 @@ inline int runSelfTest()
             synths = 0;
             for (auto* p : keys->pluginList.getPlugins())
                 synths += p->isSynth() ? 1 : 0;
-            check (session.synthOf (*keys) != nullptr && synths == 1, "choosing a 4OSC preset replaces Dexed");
+            check (session.synthOf (*keys) != nullptr && synths == 1, "choosing a 4OSC preset replaces " + swapName);
             check (! session.setBuiltInInstrument (*keys, "nope"), "unknown built-in id is refused");
             session.deleteTrack (*keys);
             session.setLoopRange (0.0, 16.0);
@@ -3887,6 +4115,7 @@ inline int runSelfTest()
 
         //======================================================================
         // 내장 오픈소스 신스 OB-Xf: 공장 패치, 소리, 패치 바꾸기, 자체 화면
+        if (edition::gplParts)
         {
             auto* t = session.addBuiltInTrack ("obxf");
             auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
@@ -3963,18 +4192,20 @@ inline int runSelfTest()
                    "the old Vial preset folder moves to VitaRM once");
             folders::presets ("VitaRM").deleteRecursively();
 
-            auto* t = session.addBuiltInTrack ("dexed");
+            const juce::String presetId = edition::gplParts ? "dexed" : "pulse-wave";
+            const auto presetName = findBuiltIn (presetId)->name;
+            auto* t = session.addBuiltInTrack (presetId);
             auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
-            if (check (inst != nullptr, "a Dexed track for the preset test"))
+            if (check (inst != nullptr, "a " + presetName + " track for the preset test"))
             {
-                check (presets::folderFor (*inst) == folders::presets().getChildFile ("Dexed")
-                           && presets::extensionsFor (*inst).contains ("pdpreset") && presets::extensionsFor (*inst).contains ("syx"),
-                       "Dexed presets live in Presets/Dexed and .syx cartridges can be loaded (" + presets::patternsFor (*inst) + ")");
+                check (presets::folderFor (*inst) == folders::presets().getChildFile (presetName)
+                           && presets::extensionsFor (*inst).contains ("pdpreset") && presets::extensionsFor (*inst).contains ("syx") == edition::gplParts,
+                       presetName + " presets live in their own folder, and Dexed takes .syx cartridges (" + presets::patternsFor (*inst) + ")");
 
                 // 파라미터 하나를 바꿔 저장 → 다르게 바꿈 → 불러오면 저장한 값
                 auto params = inst->getAutomatableParameters();
                 auto* param = params.size() > 10 ? params[10] : nullptr;
-                if (check (param != nullptr, "Dexed has a parameter to change"))
+                if (check (param != nullptr, presetName + " has a parameter to change"))
                 {
                     param->setParameter (0.2f, juce::sendNotificationSync);
                     juce::String error;
@@ -4015,6 +4246,7 @@ inline int runSelfTest()
                 }
 
                 // DX7 카트리지(.syx) 가져오기: 프리셋 폴더에 복사되고 32개 음색이 프로그램이 된다
+                if (edition::gplParts)
                 {
                     juce::MemoryBlock syx;
                     const juce::uint8 head[] = { 0xF0, 0x43, 0x00, 0x09, 0x20, 0x00 };
@@ -4078,7 +4310,7 @@ inline int runSelfTest()
                 {
                     juce::MemoryBlock out;
                     const auto ext = presets::write (*inst, out, false);
-                    auto* t2 = session.addBuiltInTrack ("dexed");
+                    auto* t2 = session.addBuiltInTrack (presetId);
                     auto* inst2 = t2 != nullptr ? session.instrumentOf (*t2) : nullptr;
                     juce::String error;
                     check (ext == "pdpreset" && inst2 != nullptr && presets::loadData (*inst2, "Shared.pdpreset", out, {}, error),
@@ -4134,7 +4366,7 @@ inline int runSelfTest()
                 const auto dry = test::rms (test::renderToBuffer (session, sr, true));
                 for (const auto& b : builtInPlugins())
                 {
-                    if (! (b.id.startsWith ("mda-") || b.id.startsWith ("dragonfly-")) || b.isInstrument)
+                    if (! (b.id.startsWith ("mda-") || b.id.startsWith ("dragonfly-") || b.id == "pulse-reverb") || b.isInstrument)
                         continue;
                     ++effects;
                     auto* fx = session.addEffectPlugin (*t, describe (b));
@@ -4149,8 +4381,8 @@ inline int runSelfTest()
                         quiet.add (b.name + " rms " + juce::String (test::rms (out), 4));
                     session.removePlugin (*fx);
                 }
-                check (effects == 18 && quiet.isEmpty() && dry > 0.001f,
-                       "mda and Dragonfly effects process sound without blowing up (" + juce::String (effects) + ") " + quiet.joinIntoString (", "));
+                check (effects == (edition::gplParts ? 19 : 15) && quiet.isEmpty() && dry > 0.001f,
+                       "the built-in effects process sound without blowing up (" + juce::String (effects) + ") " + quiet.joinIntoString (", "));
                 session.deleteTrack (*t);
             }
 
@@ -4353,6 +4585,7 @@ inline int runSelfTest()
         }
 
         // 내장 웨이브테이블 신스 Vial: 기본 프리셋, 소리, 프리셋마다 다른 소리, 상태 저장, 자체 화면
+        if (edition::gplParts)
         {
             auto* t = session.addBuiltInTrack ("vial");
             auto* inst = t != nullptr ? session.instrumentOf (*t) : nullptr;
@@ -4800,6 +5033,24 @@ inline int runSelfTest()
                     ::setenv ("PD_BRIDGE_SHARE_ALL", "0", 1);
                    #endif
                 }
+
+                    // 지울 때 화면은 그 프로세스가 끝나기를 기다리지 않는다 (0.7초 뒤에야 말을 듣는 프로세스로 본다)
+                    {
+                        juce::String error;
+                        auto alone = session.engine().getPluginManager().pluginFormatManager.createPluginInstance (scanned.found[0], 44100.0, 512, error);
+                        auto* bridged = dynamic_cast<bridge::BridgedInstance*> (alone.get());
+                        bridge::waitForLeavingHosts (3000);
+                        if (bridged != nullptr)
+                            bridged->holdHostForTesting (700);
+                        juce::Thread::sleep (50);
+                        const auto from = juce::Time::getMillisecondCounterHiRes();
+                        alone.reset();
+                        const auto took = juce::Time::getMillisecondCounterHiRes() - from;
+                        const auto leaving = ! bridge::waitForLeavingHosts (0), gone = bridge::waitForLeavingHosts (3000);
+                        check (bridged != nullptr && took < 300.0 && leaving && gone,
+                               "removing a bridged plug-in does not hold up the screen until its process ends (" + juce::String (took, 0) + " ms, ended after "
+                                   + juce::String (juce::Time::getMillisecondCounterHiRes() - from, 0) + " ms) " + error);
+                    }
 
                     check (inst->showRemoteEditor(), "plug-in window opens in the bridge process");
                     check (inst->numLateBlocks() == 0, "offline render never waited too long ("
@@ -6499,7 +6750,8 @@ inline int runSelfTest()
         session.setTrackName (*session.tracks()[0], juce::String::fromUTF8 ("뽕짝 베이스"));
         session.setBpm (128.0);
         session.setMetronomeEnabled (true);
-        if (session.setBuiltInInstrument (*session.tracks()[1], "dexed"))
+        const juce::String savedSynth = edition::gplParts ? "dexed" : "pulse-wave";
+        if (session.setBuiltInInstrument (*session.tracks()[1], savedSynth))
             session.setProgram (*session.instrumentOf (*session.tracks()[1]), 7);
         check (session.save(), "save project");
         const auto saved = session.currentFile();
@@ -6556,8 +6808,8 @@ inline int runSelfTest()
             auto* clip = dynamic_cast<te::MidiClip*> (reopened[1]->getClips().getFirst());
             check (clip != nullptr && clip->getSequence().getNumNotes() == 48, "notes survive save/load");
             auto* keysInst = session.instrumentOf (*reopened[1]);
-            check (keysInst != nullptr && builtInIdOf (*keysInst) == "dexed" && session.currentProgram (*keysInst) == 7,
-                   "Dexed and its program survive save/load");
+            check (keysInst != nullptr && builtInIdOf (*keysInst) == savedSynth && session.currentProgram (*keysInst) == 7,
+                   savedSynth + " and its program survive save/load");
         }
         check (std::abs (session.bpm() - 128.0) < 0.01, "tempo survives save/load");
         check (session.metronomeEnabled(), "metronome setting survives save/load");
@@ -6710,29 +6962,29 @@ inline int runSelfTest()
     }
 
     //==========================================================================
-    // VitaRM 데모 (캐논): 드럼 + VitaRM 넷, 프리셋이 맞게 들어가고 소리가 난다
+    // 신스 데모 (캐논): 드럼 + Pulse Wave 넷, 프리셋이 맞게 들어가고 소리가 난다
     {
         const auto canonFolder = test::freshFolder ("canon");
         Session session (canonFolder, false);
         session.newProject (Session::ProjectTemplate::canon);
         const auto all = session.tracks();
-        int vitals = 0;
+        int synths = 0;
         juce::StringArray programs;
         for (auto* t : all)
-            if (auto* inst = session.instrumentOf (*t); inst != nullptr && session.instrumentLabel (*t) == "VitaRM")
+            if (auto* inst = session.instrumentOf (*t); inst != nullptr && session.instrumentLabel (*t) == "Pulse Wave")
             {
-                ++vitals;
+                ++synths;
                 programs.add (session.programNames (*inst)[session.currentProgram (*inst)]);
             }
-        check (all.size() == 5 && vitals == 4 && std::abs (session.bpm() - 90.0) < 0.01,
-               "the VitaRM demo has drums and four VitaRM tracks (" + programs.joinIntoString (", ") + ")");
-        check (programs.joinIntoString ("|") == "Pulse / Sub Bass|Pulse / Warm Pad|Pulse / Pluck|Pulse / Supersaw Lead",
-               "each VitaRM track gets its preset");
+        check (all.size() == 5 && synths == 4 && std::abs (session.bpm() - 90.0) < 0.01,
+               "the synth demo has drums and four Pulse Wave tracks (" + programs.joinIntoString (", ") + ")");
+        check (programs.joinIntoString ("|") == juce::String::fromUTF8 ("베이스 / 퓨처 베이스 저음|패드 / 넓은 소우 패드|플럭 / 퓨처 플럭|리드 / 슈퍼소우 리드"),
+               "each of them gets its preset");
         session.setLoopRange (32.0, 36.0); // 뒤 8마디 (모든 트랙이 연주)
         double canonRate = 44100.0;
         const auto heard = test::renderToBuffer (session, canonRate, true);
         check (heard.getNumSamples() > 0 && heard.getMagnitude (0, heard.getNumSamples()) > 0.05f && test::rms (heard) > 0.01f,
-               "the VitaRM demo plays (peak " + juce::String (heard.getMagnitude (0, juce::jmax (1, heard.getNumSamples())), 3) + ")");
+               "the synth demo plays (peak " + juce::String (heard.getMagnitude (0, juce::jmax (1, heard.getNumSamples())), 3) + ")");
     }
 
     //==========================================================================
@@ -6891,8 +7143,11 @@ inline int runSelfTest()
                 um.undo();
                 check (session.tracks().size() == 5 && order() == "a S b' c' d", "undo the stack copy (" + order() + ")");
 
-                // 출력 이름이 어긋나면 (되돌리기가 트랙 순서와 따로 되돌린 경우) 묶음 정보대로 바로잡는다
-                b->state.getChildWithName (te::IDs::OUTPUTDEVICES).getChildWithName (te::IDs::DEVICE).setProperty (te::IDs::name, "track 1", nullptr);
+                // 출력이 어긋나면 묶음 정보대로 바로잡는다. 이름만 어긋난 것은 (트랙의 자리가 바뀌었을 때) 나가는 곳을 바꾸지 않는다
+                auto device = b->state.getChildWithName (te::IDs::OUTPUTDEVICES).getChildWithName (te::IDs::DEVICE);
+                device.setProperty (te::IDs::name, "track 1", nullptr);
+                check (b->getOutput().getDestinationTrack() == stack, "a stale name does not send a member elsewhere");
+                device.setProperty ("pulseDest", a->itemID.toVar(), nullptr);
                 check (b->getOutput().getDestinationTrack() == a, "(a wrong output is in place)");
                 session.repairStackRouting();
                 check (b->getOutput().getDestinationTrack() == stack, "a member's output is repaired from the stack information");
@@ -6952,112 +7207,19 @@ inline int runSelfTest()
     }
 
     //==========================================================================
-    // 오디오 리전 편집과 그 자리에서 오디오로 (따로 연 프로젝트에서)
-    {
-        const auto editFolder = test::freshFolder ("audio-edit");
-        Session session (editFolder, false);
-        session.newProject (true);
-        auto& um = session.undoManager();
-        session.setBpm (120.0);
-        session.setLoopEnabled (false);
-        const auto wav = editFolder.getChildFile ("sine.wav");
-        test::writeSineWav (wav, 2.0, 440.0); // 진폭 0.5 (16비트)
-        juce::FileInputStream in (wav);
-        auto* clip = session.importAudio (in, "sine.wav", 4.0);
-        if (check (clip != nullptr, "an audio region to edit"))
-        {
-            const auto clipId = clip->itemID;
-            const auto beats = session.clipLengthBeats (*clip);
-            check (std::abs (beats - 4.0) < 0.01, "2 s at 120 BPM is 4 beats (" + juce::String (beats, 3) + ")");
-
-            // 노멀라이즈: 0.5 → -0.3 dB 가 되게 게인 +5.72 dB
-            const auto gain = session.normaliseClip (*clip);
-            const auto expected = -0.3f - juce::Decibels::gainToDecibels (0.5f);
-            check (gain.has_value() && std::abs (*gain - expected) < 0.05f && std::abs (clip->getGainDB() - expected) < 0.05f,
-                   "normalise sets the region gain so the peak is -0.3 dB (" + juce::String (gain.value_or (0.0f), 2) + " dB)");
-            um.undo();
-            check (std::abs (clip->getGainDB()) < 0.01f, "undo puts the gain back");
-
-            // 뒤집기 · 음높이
-            session.setClipReversed (*clip, true);
-            session.setClipPitch (*clip, 3.0f);
-            check (clip->getIsReversed() && std::abs (clip->getPitchChange() - 3.0f) < 1.0e-6 && clip->getTimeStretchMode() != te::TimeStretcher::disabled
-                       && std::abs (session.clipLengthBeats (*clip) - beats) < 1.0e-6,
-                   "reverse and pitch keep the region length");
-            um.undo();
-            um.undo();
-            check (! clip->getIsReversed() && std::abs (clip->getPitchChange()) < 1.0e-6, "undo both");
-
-            // 속도: 반 속도면 리전이 두 배로 길어지고 음높이는 그대로
-            session.setClipSpeed (*clip, 0.5);
-            check (std::abs (session.clipSpeed (*clip) - 0.5) < 1.0e-6 && std::abs (session.clipLengthBeats (*clip) - 2.0 * beats) < 0.01
-                       && std::abs (session.clipStartBeat (*clip) - 4.0) < 1.0e-6 && clip->getTimeStretchMode() != te::TimeStretcher::disabled,
-                   "half speed doubles the region from its start (" + juce::String (session.clipLengthBeats (*clip), 2) + " beats)");
-            session.setClipSpeed (*clip, 2.0);
-            check (std::abs (session.clipLengthBeats (*clip) - 0.5 * beats) < 0.01, "double speed halves it");
-            um.undo();
-            um.undo();
-            check (std::abs (session.clipSpeed (*clip) - 1.0) < 1.0e-6 && std::abs (session.clipLengthBeats (*clip) - beats) < 0.01, "undo returns to normal speed");
-
-            // 템포 따라가기: 켜면 템포를 바꿔도 박 길이를 지킨다 (끄면 초 길이를 지킨다)
-            session.setClipFollowsTempo (*clip, true);
-            check (session.clipFollowsTempo (*clip) && std::abs (session.clipLengthBeats (*clip) - beats) < 0.01, "follow tempo on: same beats");
-            session.setBpm (60.0);
-            check (std::abs (session.clipLengthBeats (*clip) - beats) < 0.02 && std::abs (session.clipStartBeat (*clip) - 4.0) < 0.01,
-                   "at half the tempo the region keeps its beats (" + juce::String (session.clipLengthBeats (*clip), 2) + ")");
-            um.undo(); // 템포
-            um.undo(); // 따라가기
-            check (! session.clipFollowsTempo (*clip) && std::abs (session.bpm() - 120.0) < 0.01, "undo both");
-
-            // 그 자리에서 오디오로: MIDI 리전 (악기 소리) → 바로 아래 새 오디오 트랙의 같은 자리, 원래 리전은 음소거
-            auto* keys = session.tracks()[1];
-            auto* midi = keys->getClips().getFirst();
-            const auto tracksBefore = session.tracks().size();
-            const auto midiStart = session.clipStartBeat (*midi), midiLength = session.clipLengthBeats (*midi);
-            auto* bounced = session.bounceInPlace (*midi);
-            if (check (bounced != nullptr && session.tracks().size() == tracksBefore + 1, "bounce in place makes an audio region on a new track"))
-            {
-                auto* newTrack = dynamic_cast<te::AudioTrack*> (bounced->getTrack());
-                check (newTrack != nullptr && session.tracks().indexOf (newTrack) == 2 && session.isAudioTrack (*newTrack)
-                           && newTrack->getName().startsWith (keys->getName()),
-                       "the new track sits right below (" + (newTrack != nullptr ? newTrack->getName() : juce::String()) + ")");
-                check (std::abs (session.clipStartBeat (*bounced) - midiStart) < 0.01 && std::abs (session.clipLengthBeats (*bounced) - midiLength) < 0.01
-                           && session.isClipMuted (*keys->getClips().getFirst()),
-                       "same place and length, and the MIDI region is muted");
-                // 바운스한 소리가 들린다: 그 트랙만 솔로로 렌더
-                double sr = 44100.0;
-                session.setLoopRange (midiStart, midiStart + midiLength);
-                session.setSolo (*newTrack, true);
-                const auto level = test::rms (test::renderToBuffer (session, sr, true));
-                session.setSolo (*newTrack, false);
-                um.undo();
-                check (level > 0.003f, "the bounced audio plays (" + juce::String (level, 4) + ")");
-                um.undo(); // 바운스
-                check (session.tracks().size() == tracksBefore && ! session.isClipMuted (*keys->getClips().getFirst()), "one undo takes the whole bounce back");
-            }
-
-            // 묶음 안의 트랙을 바운스하면 새 트랙도 그 묶음에 든다
-            auto* pad = session.tracks()[2];
-            auto* stack = session.createStack ({ keys, pad });
-            if (check (stack != nullptr, "(stack for the bounce test)"))
-            {
-                auto* inStack = session.bounceInPlace (*pad->getClips().getFirst());
-                auto* newTrack = inStack != nullptr ? dynamic_cast<te::AudioTrack*> (inStack->getTrack()) : nullptr;
-                check (newTrack != nullptr && session.stackOf (*newTrack) == stack && newTrack->getOutput().getDestinationTrack() == stack
-                           && pad->getOutput().getDestinationTrack() == stack,
-                       "bouncing inside a stack keeps the new track in the stack");
-                um.undo();
-                um.undo();
-            }
-            juce::ignoreUnused (clipId);
-        }
-        editFolder.deleteRecursively();
-    }
+    selfTestAudioEdit (check);
 
     //==========================================================================
     // 리전 합치기 · 표현 덧입히기
     selfTestJoin (check);
     selfTestEdits (check);
+    selfTestMixEffects (check);
+    selfTestMixInSession (check);
+    selfTestOwnSounds (check);
+    selfTestLoudness (check);
+    selfTestVoice (check);
+    selfTestVoiceInSession (check);
+    selfTestScoreFiles (check);
     selfTestTempo (check);
     selfTestMaster (check);
     selfTestScore (check);
@@ -7126,6 +7288,20 @@ inline int runSelfTest()
     test::selfTestSounds (check);
     test::selfTestApkDelta (check);
     test::selfTestStream (check);
+    test::selfTestCores (check);
+    selfTestStandIns (check);
+    selfTestOrchestraRepeat (check);
+    selfTestOrchestraChord (check);
+    selfTestColdExport (check);
+    selfTestResetForgets (check);
+    selfTestSameExport (check);
+    selfTestStemsAddUp (check);
+    selfTestExportAfterAnything (check);
+    selfTestParamLifetime (check);
+    selfTestSavedSong (check);
+    selfTestFrozenPlayback (check);
+    selfTestHearWhatYouExport (check);
+    selfTestUndoExact (check);
     test::selfTestFiles (check);
     test::selfTestDawProject (check);
     test::selfTestSynthVoices (check);

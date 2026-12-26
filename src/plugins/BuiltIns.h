@@ -2,6 +2,8 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+namespace pd::own { class Processor; }
+
 namespace pd
 {
 
@@ -35,9 +37,15 @@ struct BuiltInPlugin
 
     // 이펙트일 때 브라우저 분류 (PluginCatalog.h의 분류와 같은 이름이면 그 아래에 함께 보인다)
     juce::String category = {};
+
+    bool ours() const { return manufacturer == "Semanti Labs"; }
+    /** 목록에 보이는 한 줄. 남이 만든 것에는 만든 이를 붙인다 (라이선스는 설정 → 정보에 하나하나 있다) */
+    juce::String line() const { return ours() ? description : description + juce::String::fromUTF8 (" · ") + manufacturer; }
 };
 
 const std::vector<BuiltInPlugin>& builtInPlugins();
+/** 우리가 만든 이펙트, 자주 쓰는 차례로 (목록과 메뉴의 맨 위) */
+std::vector<const BuiltInPlugin*> ourEffects();
 const BuiltInPlugin* findBuiltIn (const juce::String& id);
 
 constexpr const char* builtInFormatName = "PocketDAW";
@@ -74,6 +82,8 @@ public:
 
     juce::AudioProcessor& inner() { return *inner_; }
     const BuiltInPlugin* info() const { return info_; }
+    /** 조용해서 셈을 쉬는 중인지 (시험용) */
+    bool sleeping() const;
 
     /** 플러그인 자체 화면. 호출한 쪽이 소유하고, 지우면 플러그인에도 알려진다. 한 번에 하나만. */
     EditorPtr createInnerEditor();
@@ -83,7 +93,7 @@ public:
     const juce::String getName() const override { return desc_.name; }
     void prepareToPlay (double sampleRate, int blockSize) override;
     void releaseResources() override { inner_->releaseResources(); }
-    void reset() override { inner_->reset(); }
+    void reset() override { quietFor_ = 0; inner_->reset(); }
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     double getTailLengthSeconds() const override { return inner_->getTailLengthSeconds(); }
@@ -113,12 +123,27 @@ private:
     struct Parameter;
     static BusesProperties busesOf (juce::AudioProcessor&);
     std::unique_ptr<juce::AudioProcessor> inner_;
+    own::Processor* own_ = nullptr;  // 우리가 만든 것이면 그것
+    double restsAfter() const;
+    double restsAfter_ = 0.0;        // 남이 만든 것이 쉬기까지 (초, 0 = 쉬지 않는다)
+    int quietFor_ = 0;               // 들어오고 나가는 것이 모두 조용한 지 (표본)
+    double rate_ = 48000.0;
     juce::PluginDescription desc_;
     const BuiltInPlugin* info_ = nullptr;
     juce::StringArray programNames_; // info_->programNames가 있을 때 한 번 읽어 둔다
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WrappedProcessor)
 };
+
+/** 이 플러그인이 앱 안에 넣은 것이고 그 속이 Type 이면 그것 (아니면 nullptr) */
+template <typename Type>
+Type* innerOf (te::Plugin* plugin)
+{
+    if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin))
+        if (auto* wrapped = dynamic_cast<WrappedProcessor*> (ext->getAudioPluginInstance()))
+            return dynamic_cast<Type*> (&wrapped->inner());
+    return nullptr;
+}
 
 //==============================================================================
 class BuiltInFormat : public juce::AudioPluginFormat

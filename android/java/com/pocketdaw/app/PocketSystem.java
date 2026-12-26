@@ -277,7 +277,8 @@ public final class PocketSystem
     /** 이름만 보고: 소리 · 동영상 · MIDI · 다른 DAW 의 곡인지. 메신저나 파일 앱은 종류를 "application/octet-stream" 으로만 알려 주기도 한다. */
     private static final java.util.Set<String> songNames = new java.util.HashSet<> (java.util.Arrays.asList (
         "wav", "wave", "aif", "aiff", "flac", "ogg", "oga", "opus", "mp3", "m4a", "aac", "amr", "3ga", "3gp", "mp4", "m4v", "mov", "mkv", "webm",
-        "mid", "midi", "smf", "dawproject", "mmp", "mmpz"));
+        "mid", "midi", "smf", "dawproject", "mmp", "mmpz",
+        "ust", "ustx", "vsqx", "vpr", "svp", "tssln", "ccs", "musicxml", "mxl"));
 
     private static boolean namedLikeSong (Context context, Uri uri)
     {
