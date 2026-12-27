@@ -206,9 +206,9 @@ void Bank::readCharacter()
     if (! picture_.existsAsFile())
         picture_ = juce::File();
     for (const auto& f : folder_.findChildFiles (juce::File::findFiles, false, juce::String::fromUTF8 ("readme*.txt;*規約*.txt;*利用*.txt;*license*.txt")))
-        if (f.loadFileAsData (data))
+        if (juce::MemoryBlock text; f.loadFileAsData (text)) // 읽은 것은 통의 뒤에 붙는다: character.txt 를 읽은 통을 다시 쓰지 않는다
         {
-            note_ = readText (data.getData(), juce::jmin (data.getSize(), (size_t) 16384)).trim();
+            note_ = readText (text.getData(), juce::jmin (text.getSize(), (size_t) 16384)).trim();
             break;
         }
 }
