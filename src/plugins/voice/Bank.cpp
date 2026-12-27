@@ -205,7 +205,7 @@ void Bank::readCharacter()
         }
     if (! picture_.existsAsFile())
         picture_ = juce::File();
-    for (const auto& f : folder_.findChildFiles (juce::File::findFiles, false, "readme*.txt;*規約*.txt;*利用*.txt;*license*.txt"))
+    for (const auto& f : folder_.findChildFiles (juce::File::findFiles, false, juce::String::fromUTF8 ("readme*.txt;*規約*.txt;*利用*.txt;*license*.txt")))
         if (f.loadFileAsData (data))
         {
             note_ = readText (data.getData(), juce::jmin (data.getSize(), (size_t) 16384)).trim();

@@ -1579,7 +1579,8 @@ bool MainComponent::wantsGpu()
         return false;
 
     const auto pluginGLVisible = panel_ == Panel::plugins && plugins_.hasOpenGLEditor() && ! coveredNow();
-    return settings::gpuRendering() && ! pluginGLVisible && ! probeForceSoftware_ && ! (away_ && ! keepGpuWhenAway);
+    return settings::gpuRendering() && ! pluginGLVisible && ! probeForceSoftware_ && ! (away_ && ! keepGpuWhenAway)
+           && ! juce::OpenGLContext::pulseClosingIsStuck(); // 드라이버가 닫다가 돌아오지 않는 동안 (tools/patch_juce_opengl.py)
 }
 
 bool MainComponent::keepGpuWhenAway = false;

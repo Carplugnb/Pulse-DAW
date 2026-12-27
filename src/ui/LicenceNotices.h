@@ -33,6 +33,15 @@ inline juce::String gplText (const BuiltInPlugin& b)
                                    "소스 코드는 Pulse 저장소의 third_party 폴더에 있고, 앱 정보의 오픈소스 목록에서 볼 수 있어요.");
 }
 
+/** 앱에 든 녹음으로 만든 곡에 붙는 조건. CC BY 는 녹음을 나눌 때 만든 이를 적으라는 라이선스인데, 그 녹음으로 만든 곡에도 적어야 하는지는 보는 이마다 다르다.
+    적어 두면 어느 쪽이든 걱정이 없으므로 적을 말을 알려 준다 (docs/SOUNDS.md). */
+inline juce::String songTerms (const juce::String& licence, const juce::String& credit)
+{
+    if (! licence.startsWith ("CC BY"))
+        return juce::String::fromUTF8 ("이 소리로 만든 곡은 어떤 조건도 없이 내 것이에요.");
+    return juce::String::fromUTF8 ("이 소리로 만든 곡은 내 것이에요. 곡을 공개할 때는 소개 글에 만든 이를 적어 두면 안전해요: ") + credit + " (" + licence + ")";
+}
+
 /** 플러그인 하나가 쓰는 고지 (내장 악기만. 외부 플러그인은 각자 설치할 때 동의한 조건을 따른다). */
 inline std::vector<Item> forPlugin (te::Plugin& p)
 {
@@ -62,16 +71,18 @@ inline std::vector<Item> forPlugin (te::Plugin& p)
                          recorded ? pack->licence : b.licence,
                          (recorded ? juce::String::fromUTF8 ("녹음: ") + pack->credit + "\n" + pack->url + "\n" + juce::String::fromUTF8 ("골라서 다듬고 이어지게 만들어 줄였어요. ")
                                    : juce::String::fromUTF8 ("앱이 그 자리에서 만들어 내는 소리예요. "))
-                             + juce::String::fromUTF8 ("이 소리로 만든 곡은 어떤 조건도 없이 내 것이에요."),
+                             + songTerms (recorded ? pack->licence : juce::String(), recorded ? pack->credit : juce::String()),
                          false, true });
         return out;
     }
     if (const auto* drums = dynamic_cast<drums::PulseDrumsProcessor*> (&wrapped->inner()))
     {
-        juce::ignoreUnused (drums);
-        out.push_back ({ "sounds:drums", b.name, "CC0 1.0 · CC BY 4.0",
+        const auto studio = drums->kitId() == "studio"; // 이 킷만 CC BY 다
+        const juce::String licence (studio ? "CC BY 4.0" : "CC0 1.0");
+        out.push_back ({ studio ? "sounds:drums:studio" : "sounds:drums", b.name, licence,
                          juce::String::fromUTF8 ("녹음: Naked Drums (CC BY 4.0, Wilkinson Audio) · Big Rusty Drums (CC0, Karoryfer Samples) · Virtuosity Drums (CC0, Versilian Studios · Karoryfer Samples) · "
-                                                 "body_percussion (CC0). 여러 마이크를 섞고 다듬어 줄였어요. 이 소리로 만든 곡은 어떤 조건도 없이 내 것이에요."),
+                                                 "body_percussion (CC0). 여러 마이크를 섞고 다듬어 줄였어요. ")
+                             + songTerms (licence, juce::String::fromUTF8 ("Naked Drums — Wilkinson Audio")),
                          false, true });
         return out;
     }

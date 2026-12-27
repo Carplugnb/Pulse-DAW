@@ -29,7 +29,7 @@ on:
         options: [robo, gameloop, return]
         default: robo
       scenario:
-        description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지 · 4 한계 재기(트랙 수 · 지연 · 켜지는 시간) · 5 노래하는 트랙과 직접 만든 악기 · 6 함께 깐 닫힌 판에 Windows 플러그인 빌려주기 (2,6 과 addon_run) · 8 뒤로 갔다 오기 · 10~39 켜고 닫기 (10,11,12 …)'
+        description: '게임 루프 시나리오 번호 (여럿이면 쉼표: 2,3): 1 조작성 · 2 Windows 플러그인(Wine+Box64, 런타임 묶음을 기기에 넣음) · 3 곡 하나 끝까지 · 4 한계 재기(트랙 수 · 지연 · 켜지는 시간) · 5 노래하는 트랙과 직접 만든 악기 · 6 함께 깐 닫힌 판에 Windows 플러그인 빌려주기 (2,6 과 addon_run) · 8 뒤로 갔다 오기 · 10~99 켜고 닫기 (10,11,12 …)'
         type: string
         default: '1'
       edition:
@@ -440,7 +440,7 @@ jobs:
             timeout=10m
             if [ -n "${{ steps.wine.outputs.files }}" ]; then extra+=(--other-files "${{ steps.wine.outputs.files }}"); timeout=30m; fi
             case ",$scenario," in *,3,*) [ "$timeout" = "10m" ] && timeout=20m ;; esac
-            # 여럿을 이어 돌리면 (10~39: 켜고 닫기) 실기기에서 쓸 수 있는 만큼 다 준다. 다 돌면 그때 끝난다
+            # 여럿을 이어 돌리면 (10~99: 켜고 닫기) 실기기에서 쓸 수 있는 만큼 다 준다. 다 돌면 그때 끝난다
             [ "$(tr ',' '\n' <<< "$scenario" | grep -c .)" -gt 3 ] && timeout=45m
             # 다른 판을 함께 깔았으면 그 앱이 남긴 결과도 가져온다
             other=$(find addon -name '*.apk' 2>/dev/null | head -1)

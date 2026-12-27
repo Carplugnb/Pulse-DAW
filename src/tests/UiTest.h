@@ -2062,6 +2062,9 @@ inline int runUiTest (const juce::File& outDir)
                 pump (50);
                 auto* noticePage = dynamic_cast<notices::NoticePage*> (projectsSheet->content());
                 check (noticePage != nullptr && noticePage->text().contains (used.front().licence), "'고지 보기' opens the notices");
+                check (noticePage != nullptr && ! noticePage->text().containsChar ((juce::juce_wchar) 0xc2), "and none of its letters are broken");
+                check (notices::songTerms ("CC BY 4.0", "Naked Drums").contains ("Naked Drums (CC BY 4.0)") && ! notices::songTerms ("CC0 1.0", "VCSL").contains ("VCSL"),
+                       "a song made with a CC BY recording is told what to write, one with CC0 is not");
                 projectsSheet->back();
                 pump (50);
                 snapshot ("38-export-page");

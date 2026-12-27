@@ -256,6 +256,7 @@ inline void selfTestVoice (test::Checker& check)
         check (unpacked.isDirectory() && found.size() == 1 && found[0].getChildFile (juce::String::fromUTF8 ("さ.wav")).existsAsFile(), "a voice library packed on Japanese Windows unpacks with its names intact (" + error + ")");
         if (found.size() == 1)
         {
+            found[0].getChildFile (juce::String::fromUTF8 ("利用規約.txt")).replaceWithText ("Credit the singer.");
             P p;
             const auto notes = melody ({ { "さ", 69 }, { "く", 62 }, { "ら", 74 }, { "ら", 57 } });
             p.setScore (notes);
@@ -263,6 +264,7 @@ inline void selfTestVoice (test::Checker& check)
             ready (p);
             const auto bank = p.bank();
             check (bank != nullptr && bank->name() == "Test Singer" && bank->size() == 3 && p.missing() == 0 && p.problem().isEmpty(), "its syllables are found through oto.ini (" + juce::String (p.missing()) + " missing " + p.problem() + ")");
+            check (bank != nullptr && bank->note() == "Credit the singer.", "its terms are found in a file with a Japanese name");
             const auto out = sing (p, 0.0, 3.0);
             juce::StringArray off;
             for (const auto& n : notes)
