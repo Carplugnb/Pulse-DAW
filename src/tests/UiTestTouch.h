@@ -144,12 +144,23 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
         check (toggle.getToggleState() == was, "(and flips it back)");
     }
     ui::Segmented* choice = nullptr;
-    for (int i = 0; i < 30 && choice == nullptr; ++i)
+    std::function<void (juce::Component&)> findChoice = [&] (juce::Component& c)
     {
-        if (const auto all = shown ((ui::Segmented*) nullptr); ! all.empty())
-            choice = all.front();
-        else if (auto* sheet = main.overlay())
-            swipe (sheet->getLocalBounds().getCentre().toFloat().withX (300.0f), { 0.0f, -90.0f });
+        for (auto* child : c.getChildren())
+            if (choice != nullptr)
+                return;
+            else if (auto* found = dynamic_cast<ui::Segmented*> (child); found != nullptr && found->isShowing() && found->findParentComponentOfClass<juce::Viewport>() != nullptr)
+                choice = found;
+            else
+                findChoice (*child);
+    };
+    if (auto* overlay = main.overlay())
+        findChoice (*overlay);
+    if (choice != nullptr)
+    {
+        auto* view = choice->findParentComponentOfClass<juce::Viewport>();
+        view->setViewPosition (0, juce::jmax (0, view->getViewedComponent()->getLocalPoint (choice, juce::Point<int>()).y - view->getViewHeight() / 2));
+        pump (100);
     }
     if (check (choice != nullptr, "(a row of choices in the settings)"))
     {
