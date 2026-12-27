@@ -213,6 +213,11 @@ PY
 grep -q "pulseSpinRest" "$J/juce_core/threads/juce_Thread.cpp"
 echo "JUCE 자물쇠 기다리기 패치 완료"
 
+# OpenGL 을 닫는 일은 그리던 스레드에서 (까닭은 그 파일에). 표시: pulseClosing
+python3 "$(dirname "$0")/patch_juce_opengl.py" "$J"
+grep -q "pulseClosing" "$J/juce_opengl/opengl/juce_OpenGLContext.cpp" && grep -q "pulseClosing" "$J/juce_opengl/native/juce_OpenGL_android.h"
+echo "JUCE OpenGL 닫기 패치 완료"
+
 # JUCE 가 tracktion_engine/modules/juce 안에 있으면 (안드로이드 빌드·TRACKTION_DIR) 엔진 패치도 같이
 if [ -d "$J/../../tracktion_engine/playback" ]; then
     bash "$(dirname "$0")/patch_tracktion.sh" "$J/../.."

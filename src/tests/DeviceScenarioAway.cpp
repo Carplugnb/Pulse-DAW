@@ -7,12 +7,12 @@ namespace pd
 
 /** 8: 앱이 뒤로 갔다 돌아오기를 거듭하고, GPU 그리기를 떼었다 붙이기를 거듭한다.
     9: 화면 스레드를 일부러 3.5초 세워, 멈춘 동안 모든 스레드의 자리가 적히는지 본다 (기록하는 쪽의 시험).
-    10 부터 39: 곡을 틀어 놓은 채 켜고 바로 닫는다 (한 번에 여럿을 돌린다: 10,11,12 …).
+    10 부터 99: 곡을 틀어 놓은 채 켜고 바로 닫는다 (한 번에 여럿을 돌린다: 10,11,12 …).
 
-    픽셀 8 에서 앱을 닫다가 화면 스레드가 멈춘 채로 남은 적이 있다 (2026-12-26, 일흔여섯 번 닫은 가운데 한 번). 같은 날 갤럭시 S24 에서 2초씩
-    멈춘 까닭(tools/patch_tracktion.sh 의 15)과 같은 것으로 보이지만 그 자리를 본 것은 아니다. 되풀이해서 잡고, 고친 것이 듣는지 본다.
-    멈추면 StallTrace 가 모든 스레드의 자리를 logcat 의 PulseStuck 줄로 적는다.
-    GPU 그리기를 두는 방식 둘을 견준다: 화면이 사라질 때까지 두기(예전) · 뒤로 갈 때 먼저 놓기(지금). 켜고 닫기는 짝수가 예전 방식이다. */
+    픽셀 8 에서 앱을 닫다가 화면 스레드가 멈춘 채로 남거나 (2026-12-26 · 27) 드라이버 안에서 꺼졌다 (27). 까닭과 고친 것은 tools/patch_juce_opengl.py.
+    되풀이해서 잡고, 고친 것이 듣는지 본다. 멈추면 StallTrace 가 모든 스레드의 자리를 logcat 의 PulseStuck 줄로 적는다.
+    GPU 그리기를 두는 방식 둘을 견준다: 화면이 사라질 때까지 두기(예전) · 뒤로 갈 때 먼저 놓기(지금). 켜고 닫기는 짝수가 예전 방식이다:
+    픽셀 8 의 두 번이 모두 그쪽이었다 (열두 번 가운데). 앱이 쓰는 것은 홀수 쪽이지만, 까닭을 고쳤으면 짝수도 멀쩡해야 한다. */
 void DeviceScenario::busySong()
 {
     then (100, [this]
@@ -54,6 +54,33 @@ void DeviceScenario::buildAway()
     {
         log ("drawing let go of and taken back " + juce::String (rounds_) + " times");
         snap ("a1-again");
+    });
+    // 드라이버가 돌아오지 않는 척: 화면은 3초 넘게 붙잡히지 않고, 그동안은 GPU 없이 그리다가, 드라이버가 돌아오면 다시 GPU 로 그린다
+    then (300, [this]
+    {
+        covered_ = main_.isRenderingWithGpu();
+        if (! covered_)
+            return;
+        juce::OpenGLContext::pulseClosingTestDelayMs = 6000;
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        main_.setAway (true);
+        const auto held = juce::Time::getMillisecondCounterHiRes() - start;
+        main_.setAway (false);
+        check (held > 2500.0 && held < 4500.0 && juce::OpenGLContext::pulseClosingIsStuck() && ! main_.isRenderingWithGpu(),
+               "a driver that doesn't come back holds the screen for 3 seconds, not for ever (" + juce::String (held, 0) + " ms)");
+    });
+    then (1000, [this]
+    {
+        if (covered_)
+            check (! main_.isRenderingWithGpu() && session_.isPlaying(), "the app goes on without the GPU meanwhile");
+        snap ("a1b-without-the-gpu");
+    });
+    waitUntil ("the GPU to be back", 9000, [this] { return ! covered_ || main_.isRenderingWithGpu(); });
+    then (500, [this]
+    {
+        if (covered_)
+            check (main_.isRenderingWithGpu() && ! juce::OpenGLContext::pulseClosingIsStuck(), "and draws with it again once the driver is back");
+        snap ("a1c-with-the-gpu");
     });
     // 뒤로 갔다 오기: 파일 고르기 화면이 위에 떴다 사라진다. 지금 방식으로 스무 번, 예전 방식으로 스무 번
     for (const auto keep : { false, true })
