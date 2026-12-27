@@ -11,8 +11,8 @@ namespace pd
 
     픽셀 8 에서 앱을 닫다가 화면 스레드가 멈춘 채로 남거나 (2026-12-26 · 27) 드라이버 안에서 꺼졌다 (27). 까닭과 고친 것은 tools/patch_juce_opengl.py.
     되풀이해서 잡고, 고친 것이 듣는지 본다. 멈추면 StallTrace 가 모든 스레드의 자리를 logcat 의 PulseStuck 줄로 적는다.
-    GPU 그리기를 두는 방식 둘을 견준다: 화면이 사라질 때까지 두기(예전) · 뒤로 갈 때 먼저 놓기(지금). 켜고 닫기는 짝수가 예전 방식이다:
-    픽셀 8 의 두 번이 모두 그쪽이었다 (열두 번 가운데). 앱이 쓰는 것은 홀수 쪽이지만, 까닭을 고쳤으면 짝수도 멀쩡해야 한다. */
+    69 까지는 앱이 하는 그대로다 (뒤로 갈 때 GPU 그리기를 먼저 놓는다). 70 부터는 견주려고 예전처럼 화면이 사라질 때까지 둔다: 픽셀 8 의 두 번이 모두
+    그쪽이었다 (열두 번 가운데). 앱이 쓰지 않는 길이지만, 앱이 이미 뒤로 가 코어가 몇 개뿐일 때 닫으므로 까닭을 고쳤는지 보는 데는 더 모질다. */
 void DeviceScenario::busySong()
 {
     then (100, [this]
@@ -160,7 +160,7 @@ void DeviceScenario::buildLeave()
     busySong();
     then (700 + number_ * 37 % 500, [this]
     {
-        MainComponent::keepGpuWhenAway = number_ % 2 == 0;
+        MainComponent::keepGpuWhenAway = number_ >= 70;
         check (session_.isPlaying(), juce::String ("closing while the song plays, ") + (MainComponent::keepGpuWhenAway ? "drawing until the screen is gone" : "letting go of the GPU first") + (main_.isRenderingWithGpu() ? "" : " (no GPU here)"));
     });
 }

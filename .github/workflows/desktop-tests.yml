@@ -125,7 +125,7 @@ jobs:
             tail -2 scenario$n.log
           done
           # 앱 화면을 GPU 로 그리면서: 떼었다 붙이기 · 드라이버가 돌아오지 않는 척 · 틀어 놓은 채 켜고 닫기
-          for n in 8 10 11; do
+          for n in 8 10 70; do
             PD_SCENARIO=$n POCKETDAW_GPU_UI=1 timeout 900 xvfb-run -a -s "-screen 0 1920x1080x24" build/PocketDAW_artefacts/Release/PocketDAW --scenario > scenario$n.log 2>&1 || true
             tail -2 scenario$n.log
           done
@@ -148,7 +148,7 @@ jobs:
         if: always() && env.SANITIZE == 'none' && matrix.edition == 'closed'
         run: |
           export XDG_RUNTIME_DIR=/tmp/xdg POCKETDAW_GPU_UI=1 && mkdir -p $XDG_RUNTIME_DIR
-          for n in 8 10 11 12 13; do
+          for n in 8 10 11 70 71; do
             PD_SCENARIO=$n timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" build/PocketDAW_artefacts/Release/PocketDAW --scenario > scenario$n.log 2>&1 || true
             grep -E "drawing with the GPU|\[ok\]|\[FAIL\]|SCENARIO" scenario$n.log || true
             grep -q "SCENARIO PASSED" scenario$n.log

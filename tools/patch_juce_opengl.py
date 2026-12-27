@@ -11,7 +11,8 @@
 1. 그리던 스레드에서 치운다. GLSurfaceView 가 그렇게 한다: 드라이버가 늘 겪는 길이다. 치우는 차례도 같다 (놓기 → 화면 → 컨텍스트)
 2. 치우는 동안은 SCHED_BATCH: 깨어나면서 남의 코어를 빼앗지 않는다. 한 코어에서 재면 (리눅스 6.18, 2만 번) 깨운 쪽이 다음 명령을 하기 전에 기다리던
    쪽이 먼저 지나간 것이 nice −10 (화면 스레드) 은 99.8 %, SCHED_BATCH 는 0 % 다
-3. 그래도 드라이버가 돌아오지 않으면 화면 스레드는 3초만 기다리고 간다. 돌아올 때까지 앱은 GPU 없이 그린다 (OpenGLContext::pulseClosingIsStuck)
+3. 그래도 드라이버가 돌아오지 않으면 화면 스레드는 3초만 기다리고 간다. 돌아올 때까지 앱은 GPU 없이 그린다 (OpenGLContext::pulseClosingIsStuck).
+   그때는 logcat 에 "PulseClosing: the graphics driver didn't come back" 이 남고, 기기 시험은 그것을 실패로 친다
 """
 import sys
 root = sys.argv[1]
@@ -62,8 +63,11 @@ edit(root + '/juce_opengl/opengl/juce_OpenGLContext.cpp', [("""    void pause()
 
             letGo(); // the message thread may delete this object from here on
 
-            if (const auto ms = OpenGLContext::pulseClosingTestDelayMs.exchange (0); ms > 0)
+            if (const auto ms = OpenGLContext::pulseClosingTestDelayMs.load(); ms > 0)
+            {
                 Thread::sleep (ms);
+                OpenGLContext::pulseClosingTestDelayMs = 0;
+            }
 
            #if JUCE_ANDROID
             if (handles != nullptr)
@@ -135,6 +139,8 @@ edit(root + '/juce_opengl/opengl/juce_OpenGLContext.cpp', [("""    void pause()
 
                 givenUp = true;
                 ++stuck;
+                Logger::writeToLog (OpenGLContext::pulseClosingTestDelayMs > 0 ? "PulseClosing: a test, as if the graphics driver didn't come back"
+                                                                               : "PulseClosing: the graphics driver didn't come back in 3 s");
                 return false;
             }
 
