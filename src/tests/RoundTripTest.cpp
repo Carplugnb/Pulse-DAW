@@ -367,7 +367,7 @@ void selfTestUndoExact (test::Checker& check)
 {
     const auto folder = test::freshFolder ("undo-exact");
     juce::StringArray notUndone, notRedone, nothing;
-    int tried = 0;
+    int tried = 0, waited = 0;
     const auto only = juce::SystemStats::getEnvironmentVariable ("PD_DEED", {});
     {
         Session session (folder, false);
@@ -393,6 +393,17 @@ void selfTestUndoExact (test::Checker& check)
             session.setTrackName (track (session, 2), "Voice " + juce::String (++tried)); // 앞서 한 일: 되돌릴 때 딸려 가면 안 된다
             test::pumpMessages (30);
             const auto before = linesOf (session);
+            // 곡에서 빠진 플러그인을 엔진은 1초 안에 지운다 (PluginCache). 사람은 바뀐 것을 들어 보고 나서 되돌리거나 다시 하므로 지워진 뒤에 한다:
+            // 그때는 곡에 적힌 것만으로 다시 살아나야 한다
+            const auto pluginsNow = [&session] { return te::getAllPlugins (session.edit(), true).size(); };
+            const auto letGo = [&] (int had)
+            {
+                if (pluginsNow() >= had)
+                    return;
+                test::pumpMessages (1200);
+                ++waited;
+            };
+            const auto pluginsBefore = pluginsNow();
             deed.act (session);
             Watcher watcher (session);
             const auto steps = session.undoManager().getUndoDescriptions();
@@ -412,6 +423,8 @@ void selfTestUndoExact (test::Checker& check)
                 session.undo();
                 continue;
             }
+            letGo (pluginsBefore);
+            const auto pluginsAfter = pluginsNow();
             session.undo();
             test::pumpMessages (30);
             const auto settled = [&session] (const juce::StringArray& wanted) // 노래의 악보처럼 조금 뒤에 따라오는 것도 있다
@@ -431,6 +444,7 @@ void selfTestUndoExact (test::Checker& check)
                 notUndone.add (juce::String (deed.name) + difference (before, undone) + "\n      steps " + steps.joinIntoString (" | ").substring (0, 200)
                                + "\n      then  " + watcher.log.joinIntoString ("; ").substring (0, 1500)
                                + "\n      now   " + session.undoManager().getUndoDescriptions().joinIntoString (" | ").substring (0, 200) + " / " + session.undoManager().getRedoDescription());
+            letGo (pluginsAfter);
             const auto next = session.undoManager().getRedoDescription();
             session.redo();
             test::pumpMessages (30);
@@ -446,7 +460,7 @@ void selfTestUndoExact (test::Checker& check)
         }
         check (nothing.isEmpty(), "every deed of the undo test does something (" + juce::String (tried) + " deeds" + (nothing.isEmpty() ? juce::String() : ", nothing: " + nothing.joinIntoString (", ")) + ")");
         check (notUndone.isEmpty(), "one undo brings the song back exactly" + (notUndone.isEmpty() ? juce::String() : ":\n    " + notUndone.joinIntoString ("\n    ")));
-        check (notRedone.isEmpty(), "and redo does the same thing again" + (notRedone.isEmpty() ? juce::String() : ":\n    " + notRedone.joinIntoString ("\n    ")));
+        check (notRedone.isEmpty(), "and redo does the same thing again, even after the engine let go of the plug-ins (" + juce::String (waited) + " times)" + (notRedone.isEmpty() ? juce::String() : ":\n    " + notRedone.joinIntoString ("\n    ")));
         const auto apart = test::apartDb (sound, test::renderToBuffer (session, rate, true));
         check (apart < -100.0f, "after all that undoing the song still sounds the same (off by " + juce::String (apart, 1) + " dB)");
 

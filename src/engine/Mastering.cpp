@@ -335,8 +335,9 @@ Session::MasterPlan Session::masterAssist (float targetLufs, float ceilingDb)
     }
     setPlan (*proc, plan);
     proc->ceiling() = ceilingDb - juce::jmax (0.0f, postPeakDb);
-    list.insertPlugin (created, index, nullptr);
+    // 값을 먼저 적고 넣는다. 거꾸로 하면, 되돌리고 1초쯤 뒤에 다시 할 때 (엔진이 지운 플러그인을 새로 만들 때) 적힌 값이 아직 없어 기본값으로 살아난다
     static_cast<te::Plugin*> (created.get())->flushPluginStateToValueTree();
+    list.insertPlugin (created, index, nullptr);
     return plan;
 }
 
