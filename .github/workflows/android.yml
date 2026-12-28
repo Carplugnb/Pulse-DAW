@@ -331,13 +331,19 @@ jobs:
             echo "ok=1" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/download-artifact@v4
+      # main 의 빌드에는 두 판이 함께 있다: 본판은 -closed 쪽 (올라간 파일을 그대로 시험할 때)
+      - name: 시험할 APK
         if: steps.key.outputs.ok == '1'
-        with:
-          name: PocketDAW-android
-          path: apk
-          run-id: ${{ inputs.apk_run || github.run_id }}
-          github-token: ${{ github.token }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.apk_run || github.run_id }}
+          EDITION: ${{ inputs.edition }}
+        run: |
+          name=PocketDAW-android
+          if [ "$EDITION" = closed ] && gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts" --jq '.artifacts[].name' | grep -qx "$name-closed"; then name="$name-closed"; fi
+          echo "run $RUN, $name"
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n "$name" -D apk
+          sha256sum $(find apk -name '*.apk')
 
       - name: 함께 깔 다른 판
         uses: actions/download-artifact@v4
