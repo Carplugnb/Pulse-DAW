@@ -206,6 +206,7 @@ public:
         int bitDepth = 24;             // 16·24·32 (FLAC은 24까지, OGG는 무시)
         double sampleRate = 0;         // 0이면 지금 장치 값
         bool loopOnly = false;         // 루프 구간만
+        double fromBeat = -1.0, toBeat = -1.0; // 이 구간만 (toBeat 가 더 뒤일 때)
         double tailSeconds = -1;       // 끝 뒤 여유 (리버브 꼬리). -1이면 곡은 1마디, 루프는 0
         bool normalise = false;        // 최고 레벨을 -0.3dB로
         int kbps = 256;                // m4a 의 두 채널을 합친 비트레이트
@@ -400,7 +401,7 @@ public:
     // 마스터링 도우미: 믹스를 한 번 렌더해 듣고 (음량 · 톤 · 다이내믹 · 넓이), 마스터 끝의 Pulse Master 값을 정한다.
     struct MasterPlan
     {
-        bool ok = false;
+        bool ok = false, stopped = false; // stopped: 듣는 동안 사람이 멈췄다 (곡은 그대로다)
         juce::String error;
         float targetLufs = -14.0f, ceilingDb = -1.0f;
         float beforeLufs = -70.0f, beforePeakDb = -100.0f; // 듣기 전 (Pulse Master 없이)
@@ -410,8 +411,12 @@ public:
     };
     /** 소리 (스테레오)를 듣고 값을 정한다. 렌더 없이, 시험용으로도 쓴다. */
     static MasterPlan planMaster (const juce::AudioBuffer<float>&, double sampleRate, float targetLufs, float ceilingDb = -1.0f);
+    /** 옥타브(63 Hz … 16 kHz)마다 보통 팝 믹스보다 몇 dB 많은지 (전체 높낮이는 빼고). 소리가 거의 없는 칸은 nan */
+    static std::array<float, 9> toneAgainstPop (const juce::AudioBuffer<float>&, double sampleRate);
     /** 곡을 렌더해 듣고, 마스터에 Pulse Master 를 넣거나 (있으면) 값을 바꾼다. 되돌리기 한 번. 메시지 스레드에서 기다린다. */
     MasterPlan masterAssist (float targetLufs, float ceilingDb = -1.0f);
+    /** … 화면을 멈추지 않고: 렌더하고 재는 일은 뒤에서 한다. 그동안 이 곡은 만지면 안 된다 (startExport 와 같다). */
+    void startMasterAssist (float targetLufs, float ceilingDb, std::function<void (MasterPlan)> done);
     /** 마스터 체인의 Pulse Master (없으면 nullptr). */
     te::Plugin* masterChainPlugin() const;
 
@@ -988,6 +993,8 @@ public:
     void setPlayerSettings (te::MidiClip&, const PlayerSettings&);
     /** 리전 길이나 코드가 바뀐 뒤 같은 설정으로 다시 연주한다. */
     void regeneratePlayer (te::MidiClip&);
+    /** 연주자가 친 리전을 평범한 리전으로: 음은 그대로 두고 설정만 잊는다 (손으로 고친 음이 다시 연주하면서 사라지지 않게). */
+    void forgetPlayer (te::MidiClip&);
 
     /** 코드 트랙으로 리전을 만드는 방식 (Pulse Band 처럼 단순하게). */
     enum class ChordStyle { pad, rhythm, arpeggio, bass, bassFifth };
@@ -1164,6 +1171,8 @@ private:
     bool changeSound (te::Plugin&, const juce::String& id);
     void startSound (te::AudioTrack&, const juce::String& id);
     std::map<te::EditItemID, juce::String> soundMarks() const;
+    /** 재생 그래프를 만들 때만 읽는 값들(리전 · 트랙의 재생 설정)의 꼬리표: 되돌려서 바뀌었으면 그래프를 다시 만들어야 들린다 */
+    juce::int64 playParamsMark() const;
     void restoreSounds (const std::map<te::EditItemID, juce::String>& before);
     void installEdit (std::unique_ptr<te::Edit>, const juce::File&);
     void configureNewEdit();
@@ -1330,6 +1339,8 @@ private:
     int recordTestChannels_ = 1;
     juce::String lastRecordError_;
     std::unique_ptr<AudioRecorder> recorder_;
+    struct MasterBypass;
+    void useMasterPlan (MasterPlan&);
     struct ExportPlan;
     struct ExportJob;
     std::unique_ptr<ExportPlan> planExport (const juce::File&, const ExportOptions&);
@@ -1439,6 +1450,9 @@ private:
     std::map<te::EditItemID, std::unique_ptr<MeterClient>> meters_;
     void clearMeters();
 };
+
+/** 렌더한 파일을 스테레오로 읽는다 (길어야 20분). 어느 스레드에서나 */
+bool readRendered (const juce::File&, juce::AudioBuffer<float>&, double& rate);
 
 inline te::BeatPosition beatPos (double beats) { return te::BeatPosition::fromBeats (beats); }
 inline te::BeatDuration beatLen (double beats) { return te::BeatDuration::fromBeats (beats); }

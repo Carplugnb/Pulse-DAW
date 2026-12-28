@@ -55,6 +55,8 @@ public:
     }
 
     std::function<void (const juce::String&)> onMessage;
+    /** 듣는 동안 곡을 만지지 못하게 덮는다 (true) · 걷는다 */
+    std::function<void (bool)> onBusy;
     static constexpr int numKnobs = 7;
     juce::Slider& knob (int i) { return knobs_[(size_t) i]; }
 
@@ -72,13 +74,6 @@ public:
     juce::TextButton& runButton() { return run_; }
     const Session::MasterPlan& lastPlan() const { return plan_; }
     juce::String loudnessText() const { return loudness_.getText(); }
-
-    /** 기다리지 않고 바로 (시험용). */
-    void runNow()
-    {
-        plan_ = session_.masterAssist (targetLufs(), ceiling_.selected() == 0 ? -1.0f : ceiling_.selected() == 1 ? -0.3f : -2.0f);
-        show();
-    }
 
 private:
     /** 옥타브별: 보통 곡보다 많은(위) · 적은(아래) 정도. 고친 쪽은 주황 점선. */
@@ -132,12 +127,17 @@ private:
         run_.setEnabled (false);
         run_.setButtonText (ui::u8 ("곡을 듣는 중이에요…"));
         loudness_.setText (ui::u8 ("렌더하고 재는 중…"), juce::dontSendNotification);
-        repaint();
-        // 글자를 먼저 그리고 나서 (렌더는 메시지 스레드에서 끝날 때까지 기다린다)
-        juce::Timer::callAfterDelay (60, [safe = juce::Component::SafePointer<MasteringPage> (this)]
+        if (onBusy)
+            onBusy (true);
+        session_.startMasterAssist (targetLufs(), ceiling_.selected() == 0 ? -1.0f : ceiling_.selected() == 1 ? -0.3f : -2.0f,
+                                    [safe = juce::Component::SafePointer<MasteringPage> (this), busy = onBusy] (Session::MasterPlan plan)
         {
-            if (safe != nullptr)
-                safe->runNow();
+            if (busy)
+                busy (false);
+            if (safe == nullptr)
+                return;
+            safe->plan_ = plan;
+            safe->show();
         });
     }
 

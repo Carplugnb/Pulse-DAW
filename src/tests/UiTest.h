@@ -5214,7 +5214,26 @@ inline int runUiTest (const juce::File& outDir)
             {
                 check (! page->knob (1).isEnabled(), "before listening there is nothing to tweak");
                 snapshot ("mastering-before");
-                page->runNow();
+                // 멈추면 곡은 그대로다
+                const auto covered = [&]
+                {
+                    for (auto* c : main->getChildren())
+                        if (dynamic_cast<ProgressCard*> (c) != nullptr)
+                            return true;
+                    return false;
+                };
+                const auto untilDone = [&]
+                {
+                    for (int i = 0; i < 1200 && ! page->runButton().isEnabled(); ++i)
+                        pump (25);
+                };
+                page->runButton().onClick();
+                const auto coveredThen = covered();
+                main->backPressed();
+                untilDone();
+                check (coveredThen && ! covered() && page->lastPlan().stopped && session.masterChainPlugin() == nullptr && main->overlay() == sheet, "back stops the listening, and nothing is changed: " + page->loudnessText());
+                page->runButton().onClick();
+                untilDone();
                 pump (100);
                 const auto& plan = page->lastPlan();
                 check (plan.ok && std::abs (plan.afterLufs + 14.0f) < 0.8f && plan.afterPeakDb <= -0.8f,

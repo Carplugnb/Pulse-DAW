@@ -32,9 +32,10 @@ namespace
     /** 내보내기 공통: 범위·형식을 채운 렌더러 설정. */
     te::Renderer::Parameters exportParameters (Session& s, te::Engine& engine, const juce::File& file, const Session::ExportOptions& o)
     {
-        const auto start = o.loopOnly ? s.loopStartBeat() : 0.0;
-        const auto end = o.loopOnly ? s.loopEndBeat() : s.songLengthBeats();
-        const auto tail = o.tailSeconds >= 0.0 ? o.tailSeconds : (o.loopOnly ? 0.0 : s.beatsToSeconds (s.beatsPerBarAt (0.0)) - s.beatsToSeconds (0.0));
+        const auto part = o.toBeat > o.fromBeat && o.fromBeat >= 0.0;
+        const auto start = part ? o.fromBeat : o.loopOnly ? s.loopStartBeat() : 0.0;
+        const auto end = part ? o.toBeat : o.loopOnly ? s.loopEndBeat() : s.songLengthBeats();
+        const auto tail = o.tailSeconds >= 0.0 ? o.tailSeconds : (part || o.loopOnly ? 0.0 : s.beatsToSeconds (s.beatsPerBarAt (0.0)) - s.beatsToSeconds (0.0));
         const te::TimeRange range (te::TimePosition::fromSeconds (s.beatsToSeconds (start)),
                                    te::TimePosition::fromSeconds (s.beatsToSeconds (end) + juce::jmax (0.0, tail)));
 

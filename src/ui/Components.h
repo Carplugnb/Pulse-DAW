@@ -363,6 +363,33 @@ private:
 };
 
 //==============================================================================
+/** 여러 줄의 작은 설명 (FormList::addText). 줄 수는 너비를 따라간다. */
+class Paragraph : public juce::Component
+{
+public:
+    explicit Paragraph (const juce::String& text)
+    {
+        text_.append (text, theme::small (theme::type::caption), theme::textDim);
+        text_.setWordWrap (juce::AttributedString::byWord);
+        text_.setLineSpacing (3.0f);
+        setTitle (text);
+        setInterceptsMouseClicks (false, false);
+    }
+    int heightFor (int width) const { return (int) std::ceil (lines (width).getHeight()) + 2 * theme::space::s; }
+    void paint (juce::Graphics& g) override { lines (getWidth()).draw (g, getLocalBounds().toFloat().withTrimmedTop ((float) theme::space::s)); }
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override { return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::staticText); }
+
+private:
+    juce::TextLayout lines (int width) const
+    {
+        juce::TextLayout layout;
+        layout.createLayout (text_, (float) juce::jmax (40, width));
+        return layout;
+    }
+    juce::AttributedString text_;
+};
+
+//==============================================================================
 /** 설정 목록. 섹션 제목과 한 줄(라벨 + 오른쪽 컨트롤)을 쌓는다. 높이는 내용만큼. */
 class FormList : public juce::Component
 {
@@ -396,6 +423,14 @@ public:
     {
         addAndMakeVisible (control);
         rows_.push_back ({ {}, &control, false, {}, -1, height });
+    }
+
+    /** 여러 줄의 작은 설명. 줄 수는 너비에 따라 저절로 */
+    void addText (const juce::String& text)
+    {
+        auto* p = texts_.emplace_back (std::make_unique<Paragraph> (text)).get();
+        addAndMakeVisible (*p);
+        rows_.push_back ({ {}, p, false, {}, -1, 0, p });
     }
 
     int preferredHeight() const { return heightFor (getWidth()); }
@@ -450,7 +485,7 @@ public:
             if (r.control != nullptr)
             {
                 auto area = juce::Rectangle<int> (0, y, getWidth(), h).reduced (theme::space::l, 0);
-                if (r.height > 0)
+                if (r.height > 0 || r.text != nullptr)
                     r.control->setBounds (area);
                 else if (r.controlWidth < 0)
                     r.control->setBounds (area.withSizeKeepingCentre (area.getWidth(), theme::size::control + theme::space::xs));
@@ -475,6 +510,7 @@ private:
         juce::String hint;
         int controlWidth = 0;
         int height = 0;
+        const Paragraph* text = nullptr;
     };
 
     int labelWidth() const { return juce::jlimit (110, 220, getWidth() / 3); }
@@ -500,6 +536,8 @@ private:
     {
         if (r.height > 0)
             return r.height;
+        if (r.text != nullptr)
+            return r.text->heightFor (juce::jmax (1, width - 2 * theme::space::l));
         if (r.section)
             return theme::space::xxl + theme::space::s;
         if (r.hint.isEmpty())
@@ -508,6 +546,7 @@ private:
     }
 
     std::vector<Row> rows_;
+    std::vector<std::unique_ptr<Paragraph>> texts_;
 };
 
 //==============================================================================
