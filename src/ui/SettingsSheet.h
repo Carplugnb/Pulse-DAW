@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Licences.h"
 #include "../engine/PerfLog.h"
 #include "../engine/AppFolders.h"
 #include "../engine/Session.h"
@@ -9,209 +10,19 @@
 #include "MidiLearnUi.h"
 #include "ControlBar.h"
 #include "Haptics.h"
-#include "Updater.h"
+#include "UpdateButton.h"
+#include "MoveInButton.h"
 #include "Version.h"
+#include "../Edition.h"
 #include "SystemInfo.h"
 #include "SyncSheet.h"
 #include "WhatsNew.h"
 #include "../engine/DeviceTuning.h"
 #include "../bridge/RuntimeSetup.h"
+#include "../bridge/HostSide.h"
 
 namespace pd
 {
-
-/** 설정 → 정보 → 업데이트: 확인 → (새 버전이면) 받기 → 설치. 단추 글자가 지금 상태를 말한다. */
-class UpdateButton : public juce::TextButton, private juce::Timer
-{
-public:
-    UpdateButton()
-    {
-        ui::style (*this, ui::Variant::secondary);
-        setButtonText (ui::u8 ("확인"));
-        onClick = [this] { step(); };
-    }
-
-    ~UpdateButton() override { stop_->store (true); }
-
-    /** 마지막 상태 한 줄 (설정의 도움말 자리에 쓰거나 알림으로) */
-    std::function<void (const juce::String&)> onMessage;
-
-    enum class State { idle, checking, upToDate, available, downloading, ready, installing };
-    State state() const { return state_; }
-
-    void step()
-    {
-        switch (state_)
-        {
-            case State::idle: case State::upToDate: check(); break;
-            case State::available:                  downloadNow(); break;
-            case State::ready:                      installNow(); break;
-            case State::checking: case State::downloading: case State::installing: break;
-        }
-    }
-
-    void check()
-    {
-        set (State::checking, ui::u8 ("확인 중…"));
-        juce::Thread::launch ([safe = juce::Component::SafePointer<UpdateButton> (this)]
-        {
-            juce::String error;
-            auto info = updater::fetch (error);
-            juce::MessageManager::callAsync ([safe, info, error]
-            {
-                if (safe == nullptr)
-                    return;
-                updater::markChecked();
-                if (! info)
-                {
-                    safe->set (State::idle, ui::u8 ("다시 확인"));
-                    safe->say (error);
-                }
-                else if (! updater::isNewer (*info))
-                {
-                    safe->set (State::upToDate, ui::u8 ("최신이에요"));
-                    safe->say (ui::u8 ("최신 버전이에요 (") + info->version + ")");
-                }
-                else
-                {
-                    safe->info_ = *info;
-                    safe->set (State::available, info->version + ui::u8 (" 받기"));
-                    safe->say (ui::u8 ("새 버전 ") + info->version + ui::u8 ("이 있어요")
-                               + (info->toReceive() > 0 ? " (" + juce::File::descriptionOfSizeInBytes (info->toReceive()) + ")" : juce::String()) + (info->notes.isNotEmpty() ? " · " + info->notes.upToFirstOccurrenceOf ("\n", false, false) : juce::String()));
-                }
-            });
-        });
-    }
-
-private:
-    void downloadNow()
-    {
-       #if ! JUCE_ANDROID
-        updater::openReleasesPage();
-        return;
-       #endif
-        set (State::downloading, ui::u8 ("받는 중…"));
-        progress_->store (0.0f);
-        startTimerHz (4);
-        juce::Thread::launch ([safe = juce::Component::SafePointer<UpdateButton> (this), info = info_, progress = progress_, stop = stop_]
-        {
-            juce::String error;
-            const auto ok = updater::receive (info, updater::downloadFile(), [progress] (float p) { progress->store (p); },
-                                               [stop] { return stop->load(); }, error);
-            juce::MessageManager::callAsync ([safe, ok, error]
-            {
-                if (safe == nullptr)
-                    return;
-                safe->stopTimer();
-                if (! ok)
-                {
-                    safe->set (State::available, safe->info_.version + ui::u8 (" 다시 받기"));
-                    safe->say (error);
-                    return;
-                }
-                safe->set (State::ready, ui::u8 ("설치"));
-                safe->installNow();
-            });
-        });
-    }
-
-    void installNow()
-    {
-        if (! updater::installAllowed())
-        {
-            // 안드로이드 8+: 이 앱이 설치를 요청하도록 한 번 허용해야 한다
-            say (ui::u8 ("설정에서 'Pulse 앱 설치 허용'을 켠 뒤 다시 '설치'를 눌러 주세요"));
-            updater::openInstallPermissionSettings();
-            set (State::ready, ui::u8 ("설치"));
-            return;
-        }
-        set (State::installing, ui::u8 ("설치 중…"));
-        const auto error = updater::install (updater::downloadFile());
-        if (error.isNotEmpty())
-        {
-            set (State::ready, ui::u8 ("다시 설치"));
-            say (error);
-            return;
-        }
-        say (ui::u8 ("안드로이드 설치 창에서 '업데이트'를 눌러 주세요"));
-        startTimerHz (2); // 결과(거절·실패)를 본다
-    }
-
-    void timerCallback() override
-    {
-        if (state_ == State::downloading)
-        {
-            setButtonText (ui::u8 ("받는 중 ") + juce::String (juce::roundToInt (progress_->load() * 100.0f)) + "%");
-            return;
-        }
-        if (state_ == State::installing)
-        {
-            const auto s = updater::lastInstallStatus();
-            if (s.startsWith ("error"))
-            {
-                stopTimer();
-                set (State::ready, ui::u8 ("다시 설치"));
-                say (ui::u8 ("설치하지 못했어요: ") + s);
-            }
-        }
-    }
-
-    void set (State s, const juce::String& text) { state_ = s; setButtonText (text); }
-    void say (const juce::String& text) { if (onMessage) onMessage (text); }
-
-    State state_ = State::idle;
-    updater::Info info_;
-    std::shared_ptr<std::atomic<float>> progress_ = std::make_shared<std::atomic<float>> (0.0f);
-    std::shared_ptr<std::atomic<bool>> stop_ = std::make_shared<std::atomic<bool>> (false);
-};
-
-/** 오픈소스 고지 페이지. */
-class LicensesPage : public juce::Component, public ui::SheetContent
-{
-public:
-    LicensesPage()
-    {
-        text_.setMultiLine (true);
-        text_.setReadOnly (true);
-        text_.setScrollbarsShown (true);
-        text_.setCaretVisible (false);
-        text_.setFont (theme::font (theme::type::label));
-        text_.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
-        text_.setText (ui::u8 (
-            "Pulse (PocketDAW) — GPL-3.0-or-later\n\n"
-            "Tracktion Engine (GPLv3), JUCE (AGPLv3)\n"
-            "Dexed (GPLv3), OB-Xf (GPLv3, Surge Synth Team), VitaRM — Vital 소스 기반 포크 (GPLv3, Matt Tytel)\n"
-            "mda 플러그인 (MIT, Paul Kellett · M.I. Hollemans), Dragonfly 리버브 (GPLv3, Michael Willis) + freeverb3 (GPLv2+)\n"
-            "Pulse Tune 음정 보정: x42 Fat1 (GPLv2+, Robin Gareus) · zita-AT1 (Fons Adriaensen)\n"
-            "Neural Amp Modeler Core (MIT, Steven Atkinson) + Eigen (MPL-2.0) + nlohmann json (MIT)\n"
-            "Pulse Orchestra 엔진 sfizz (BSD-2) + Abseil (Apache-2.0) · pugixml · dr_libs · stb_vorbis 등\n"
-            "Airwindows 이펙트 (MIT, Chris Johnson), VST2 헤더 FST (GPLv3)\n"
-            "다른 기기와 맞추기: Ableton Link (GPLv2+, Ableton AG) + asio (Boost, Christopher Kohlhoff)\n"
-            "Stem Separator 모델: Spleeter 4stems (MIT, Deezer)\n"
-            "드럼 소리: Naked Drums (CC BY 4.0, Wilkinson Audio, creativecommons.org/licenses/by/4.0 · 마이크를 섞고 다듬어 줄였어요), "
-            "Big Rusty Drums (CC0, Karoryfer Samples), Virtuosity Drums (CC0, Versilian Studios · Karoryfer Samples), body_percussion (CC0)\n"
-            "악기 소리: Salamander Grand Piano V3 (CC BY 3.0, Alexander Holm), Greg Sullivan's E-Pianos (CC BY 3.0, Greg Sullivan), "
-            "MTG Solo Saxophones (CC BY 4.0, Music Technology Group UPF · kinwie), VSCO 2 CE · VCSL (CC0, Versilian Studios), "
-            "Meatbass · Fashionbass · Growlybass · Swagbass · Emilyguitar · Black And Green Guitars · Aliexpress Erhu (CC0, Karoryfer Lecolds), "
-            "Karoryfer x bigcat cello (CC0), jRhodes GM · GM Acoustic Guitar (CC0) · jSteelDrum (Unlicense, Jeff Learman), "
-            "Spanish Classical Guitar · Ukulele · Button Accordion (CC0, FreePats project). 골라서 다듬고 이어지게 만들어 줄였어요 "
-            "(creativecommons.org/licenses/by/3.0 · by/4.0)\n"
-            "글꼴: Google Sans Flex, Pretendard (SIL OFL 1.1)\n\n"
-            "샘플 라이브러리 (앱에 들어 있지 않고 받거나 가져와요): VSCO 2 CE (CC0, Versilian Studios), "
-            "Virtual Playing Orchestra (무료, Paul Battersby · 원본 샘플 출처는 Pulse Orchestra 화면의 '고지'). "
-            "쓰인 악기의 고지는 처음 불러올 때와 오디오 내보내기 화면에서도 보여 드려요.\n\n"
-            "Vital은 Matt Tytel의 상표이며 VitaRM은 Vital 소스로 만든 별도 빌드예요. "
-            "각 구성 요소의 라이선스 전문은 소스 저장소의 LICENSE 파일에 있어요."));
-        addAndMakeVisible (text_);
-    }
-
-    int preferredHeight (int) override { return 460; }
-    void setText (const juce::String& t) { text_.setText (t, false); }
-    void resized() override { text_.setBounds (getLocalBounds().reduced (theme::space::l, theme::space::m)); }
-
-private:
-    juce::TextEditor text_;
-};
 
 /** 앱 설정 (톱니). 항목은 바로 반영된다. 아직 안 만든 기능의 설정은 넣지 않는다. */
 class SettingsPage : public ui::FormList
@@ -223,7 +34,7 @@ public:
         addSection (ui::u8 ("도움말"));
         ui::style (guides_, ui::Variant::secondary);
         guides_.onClick = [this] { if (onGuides) onGuides(); };
-        addRow (ui::u8 ("따라 하기"), guides_, 100, ui::u8 ("화면의 단추를 가리키며 한 걸음씩 알려 줘요 (첫 곡 · 비트 · 녹음 · Windows 플러그인 · Splice)"));
+        addRow (ui::u8 ("따라 하기"), guides_, 100, ui::u8 (edition::windowsHere ? "화면의 단추를 가리키며 한 걸음씩 알려 줘요 (첫 곡 · 비트 · 녹음 · Windows 플러그인 · Splice)" : "화면의 단추를 가리키며 한 걸음씩 알려 줘요 (첫 곡 · 비트 · 녹음 · Splice)"));
 
         addSection (ui::u8 ("오디오"));
         ui::style (audio_, ui::Variant::secondary);
@@ -271,7 +82,8 @@ public:
         addRow (ui::u8 ("박자표"), signature_, 80, ui::u8 ("이 프로젝트 전체"));
         ui::style (sync_, ui::Variant::secondary);
         sync_.onClick = [this] { sheet_.push (ui::u8 ("다른 기기와 맞추기"), std::make_unique<SyncPage> (session_)); };
-        addRow (ui::u8 ("다른 기기와 맞추기"), sync_, 100, ui::u8 ("로직 · 라이브 · 다른 휴대폰의 앱과 빠르기와 박자를 맞춰요 (Ableton Link)"));
+        if (edition::link)
+            addRow (ui::u8 ("다른 기기와 맞추기"), sync_, 100, ui::u8 ("로직 · 라이브 · 다른 휴대폰의 앱과 빠르기와 박자를 맞춰요 (Ableton Link)"));
         const auto side = settings::thumbSide();
         thumb_.setSelected (side == "right" ? 1 : side == "off" ? 2 : 0);
         thumb_.onChange = [this] (int i)
@@ -369,9 +181,23 @@ public:
             if (runtimeAuto_.getToggleState())
                 bridge::setup::start (false);
         };
-        addRow (ui::u8 ("Windows 플러그인 미리 준비"), runtimeAuto_, 60,
-                ui::u8 ("Wi-Fi 에서 런타임(약 300 MB)을 받아 깔고 Windows 를 미리 준비해 둬요. 지금: ") + bridge::setup::describe (bridge::setup::status()));
+        if (edition::windowsHere)
+            addRow (ui::u8 ("Windows 플러그인 미리 준비"), runtimeAuto_, 60,
+                    ui::u8 ("Wi-Fi 에서 런타임(약 300 MB)을 받아 깔고 Windows 를 미리 준비해 둬요. 지금: ") + bridge::setup::describe (bridge::setup::status()));
        #endif
+
+        // 이 앱의 Windows 플러그인을 쓰겠다고 물어 온 다른 앱 (HostService). 허락은 여기서만 한다
+        if (const auto askers = edition::windowsHere ? bridge::hostside::askers() : juce::Array<bridge::hostside::Asker>(); ! askers.isEmpty())
+        {
+            addSection (ui::u8 ("Windows 플러그인을 쓰는 다른 앱"));
+            for (const auto& a : askers)
+            {
+                auto* on = askers_.add (new ui::Toggle());
+                on->setToggleState (a.allowed, juce::dontSendNotification);
+                on->onClick = [on, a] { bridge::hostside::setAllowed (a.package, a.signature, on->getToggleState()); };
+                addRow (a.package, *on, 60, ui::u8 ("켜면 그 앱에서도 여기 깔린 플러그인을 쓸 수 있어요"));
+            }
+        }
 
         addSection (ui::u8 ("문제 찾기"));
         diag_.setToggleState (settings::touchDiagnostics(), juce::dontSendNotification);
@@ -398,14 +224,32 @@ public:
             device_.setJustificationType (juce::Justification::centredRight);
             addRow (ui::u8 ("이 기기"), device_, 0, ui::u8 ("권장: 스냅드래곤 8 Elite급. 낮은 사양이면 버퍼를 넉넉하게 잡아요"));
         }
+        if (! edition::gplParts) // 재생 엔진을 만든 곳의 조건: 정보 화면에 적는다 (docs/EDITIONS.md)
+        {
+            engine_.setText ("Powered by Tracktion Engine", juce::dontSendNotification);
+            engine_.setFont (theme::small (theme::type::label));
+            engine_.setColour (juce::Label::textColourId, theme::textDim);
+            engine_.setJustificationType (juce::Justification::centredRight);
+            addRow (ui::u8 ("재생 엔진"), engine_);
+        }
         ui::style (licenses_, ui::Variant::secondary);
-        licenses_.onClick = [this] { sheet_.push (ui::u8 ("오픈소스 라이선스"), std::make_unique<LicensesPage>()); };
+        licenses_.onClick = [this] { sheet_.push (ui::u8 ("오픈소스 라이선스"), std::make_unique<LicensesPage> (sheet_)); };
         update_.onMessage = [this] (const juce::String& m) { updateMessage_.setText (m, juce::dontSendNotification); };
         updateMessage_.setFont (theme::small (theme::type::caption));
         updateMessage_.setColour (juce::Label::textColourId, theme::textDim);
         updateMessage_.setJustificationType (juce::Justification::centredRight);
-        addRow (ui::u8 ("업데이트"), update_, 150);
-        addWide (updateMessage_);
+        if (edition::selfUpdate) // 스토어에서 받은 앱은 스토어가 새로 한다
+        {
+            addRow (ui::u8 ("업데이트"), update_, 150);
+            addWide (updateMessage_);
+        }
+        // 닫힌 판: 옛 앱(공개판)이 깔려 있으면 거기 있는 곡을 언제든 가져온다
+        if (! edition::gplParts && bridge::addon::status().stage != bridge::addon::Stage::missing)
+        {
+            ui::style (moveIn_, ui::Variant::secondary);
+            moveIn_.onMessage = [this] (const juce::String& m) { updateMessage_.setText (m, juce::dontSendNotification); };
+            addRow (ui::u8 ("옛 Pulse 의 곡"), moveIn_, 120, ui::u8 ("새로 만들었거나 바뀐 것만 가져와요"));
+        }
         ui::style (news_, ui::Variant::secondary);
         news_.onClick = [this] { sheet_.push (ui::u8 ("새로워진 점"), std::make_unique<WhatsNewPage>()); };
         addRow (ui::u8 ("새로워진 점"), news_, 120, ui::u8 ("판마다 바뀐 것"));
@@ -418,9 +262,7 @@ public:
             juce::SystemClipboard::copyTextToClipboard (text);
             folders::exports().createDirectory();
             folders::exports().getChildFile ("pulse-perf.txt").replaceWithText (text);
-            auto page = std::make_unique<LicensesPage>();
-            page->setText (ui::u8 ("(클립보드에 복사했고 Exports/pulse-perf.txt로도 저장했어요)\n\n") + text);
-            sheet_.push (ui::u8 ("성능 기록"), std::move (page));
+            sheet_.push (ui::u8 ("성능 기록"), std::make_unique<TextPage> (ui::u8 ("(클립보드에 복사했고 Exports/pulse-perf.txt로도 저장했어요)\n\n") + text));
         };
         addRow (ui::u8 ("성능 기록"), perf_, 120, ui::u8 ("느리거나 끊길 때 열어서 붙여넣어 보내 주세요"));
     }
@@ -456,14 +298,16 @@ private:
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
     ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_, catch_, merge_, immersive_, preview_, runtimeAuto_;
+    juce::OwnedArray<ui::Toggle> askers_;
     ui::Segmented countIn_ { juce::StringArray { juce::String::fromUTF8 ("없음"), juce::String::fromUTF8 ("1마디"), juce::String::fromUTF8 ("2마디") } };
     ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
     juce::TextButton signature_;
     ui::Segmented density_ { juce::StringArray { juce::String::fromUTF8 ("자동"), juce::String::fromUTF8 ("촘촘"), juce::String::fromUTF8 ("넉넉") } };
     ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
     juce::TextButton battery_, appInfo_ { juce::String::fromUTF8 ("열기") };
-    juce::Label device_, version_, updateMessage_;
+    juce::Label device_, version_, updateMessage_, engine_;
     UpdateButton update_;
+    MoveInButton moveIn_;
 };
 
 } // namespace pd

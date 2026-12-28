@@ -39,8 +39,10 @@ double inputDelay (juce::AudioIODevice&);
 
     - 건반 · 패드 · MIDI 키보드를 치거나 녹음할 때는 '빠른 버퍼', 곡을 틀기만 할 때는 '넉넉한 버퍼'. 틀기만 할 때는 늦어도
       티가 나지 않으니 그만큼 무거운 곡이 끊기지 않는다.
-    - 끊기면 콜백이 그 자리에서 한 단계 늘린다. 한 번은 잠깐(20초)만 그렇게 두고, 1분 안에 또 끊기면 그 장치의 빠른 버퍼로 기억한다.
-    - 치면서 3분 동안 끊기지 않으면 한 묶음 낮춰 본다. 거기서 끊기면 되돌리고, 그 아래로는 일주일 동안 내려가지 않는다. */
+    - 끊기면 콜백이 그 자리에서 한 단계 늘린다. 한 번은 잠깐(20초)만 그렇게 두고, 1분 안에 또 끊기면 한 단계 큰 것을 그 장치의 빠른 버퍼로 기억한다.
+    - 한꺼번에 여러 단계가 늘었으면 버퍼가 작아서가 아니라 기기가 잠깐 멈춘 것이다: 기억하지 않고 곧 되돌린다.
+    - 치면서 끊기지 않으면 낮춰 본다. 10 ms 보다 크면 30초마다 5분의 1씩, 그 아래로는 2분마다 한 묶음씩. 끊겼던 크기로는 하루 동안 내려가지 않는다.
+    - 켤 때는 기억한 것이 커도 처음 크기의 두 배에서 시작한다: 무거운 곡 하나 때문에 다음 곡의 건반까지 늦지 않게. */
 class BufferRule
 {
 public:
@@ -80,7 +82,7 @@ private:
     int frames (double ms) const;
 
     Memory memory_;
-    int burst_ = 0, relaxed_ = 0, ceiling_ = 0, quickMin_ = 0, quickMax_ = 0;
+    int burst_ = 0, relaxed_ = 0, ceiling_ = 0, quickMin_ = 0, quickMax_ = 0, small_ = 0;
     double rate_ = 48000.0;
     int lastGrown_ = -1, boosted_ = 0;
     double boostLeft_ = 0.0, sinceGrowth_ = 1.0e9, clean_ = 0.0;

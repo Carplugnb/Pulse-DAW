@@ -4,6 +4,7 @@
 #include "PhoneMedia.h"
 #include "SessionInternal.h"
 #include "StretchNow.h"
+#include "VoiceScore.h"
 
 namespace pd
 {
@@ -83,7 +84,10 @@ struct Session::ExportPlan
         te::Renderer::Parameters params;
     };
 
-    ExportPlan (Session& s, const ExportOptions& opts) : session (s), options (opts), arrangementOnly (s.edit()) {}
+    ExportPlan (Session& s, const ExportOptions& opts) : session (s), options (opts), arrangementOnly (s.edit())
+    {
+        s.voiceFeeder().flush(); // 방금 적은 가사까지
+    }
     ~ExportPlan()
     {
         for (auto& [track, on] : soloed)
@@ -137,18 +141,25 @@ std::unique_ptr<Session::ExportPlan> Session::planStems (const juce::File& folde
 
     juce::StringArray taken;
     int number = 0;
-    for (auto* track : tracks())
+    const auto addFile = [&] (te::AudioTrack& track) -> te::Renderer::Parameters&
     {
-        ++number;
-        if (track->isMuted (true)) // 제 묶음이 뮤트돼 있어도 건너뛴다
-            continue;
-        auto name = juce::File::createLegalFileName (juce::String (number).paddedLeft ('0', 2) + " " + track->getName());
+        auto name = juce::File::createLegalFileName (juce::String (number).paddedLeft ('0', 2) + " " + track.getName());
         while (taken.contains (name))
             name << "_";
         taken.add (name);
 
         auto& r = plan->add (folder.getChildFile (name + extensionFor (o.format))).params;
-        r.tracksToDo.setBit (all.indexOf (track));
+        r.tracksToDo.setBit (all.indexOf (&track));
+        r.useMasterPlugins = false; // 스템은 마스터 효과 없이
+        r.shouldNormalise = false;  // 하나씩 키우면 트랙끼리의 크기가 어긋난다
+        return r;
+    };
+    for (auto* track : tracks())
+    {
+        ++number;
+        if (track->isMuted (true)) // 제 묶음이 뮤트돼 있어도 건너뛴다
+            continue;
+        auto& r = addFile (*track);
         // 묶음에 든 트랙은 묶음 트랙을 거쳐 나가고, 묶음 트랙의 스템은 구성원을 모두 모은 소리다
         if (auto* stack = stackOf (*track))
             r.tracksToDo.setBit (all.indexOf (stack));
@@ -158,9 +169,69 @@ std::unique_ptr<Session::ExportPlan> Session::planStems (const juce::File& folde
         // 폴더 트랙 안이면 부모도
         for (auto* p = track->getParentFolderTrack(); p != nullptr; p = p->getParentFolderTrack())
             r.tracksToDo.setBit (all.indexOf (p));
-        r.useMasterPlugins = false; // 스템은 마스터 효과 없이
+        addUnheardSources (r);
+    }
+
+    // 함께 쓰는 울림 · 메아리 (버스) 도 한 파일씩: 트랙 파일에는 보내기 전의 소리만 있으므로, 이것까지 더해야 곡이 된다
+    for (const auto& [which, bus] : usedBuses())
+    {
+        if (bus->isMuted (true))
+            continue;
+        ++number;
+        addUnheardSources (addFile (*bus));
     }
     return plan;
+}
+
+void Session::addUnheardSources (te::Renderer::Parameters& r) const
+{
+    const auto all = te::getAllTracks (*edit_);
+    juce::Array<te::AudioTrack*> heard, sources, through; // 들릴 트랙 · 그 소리를 움직이는 트랙 · 움직이는 트랙이 지나가는 묶음
+    for (int i = 0; i < all.size(); ++i)
+        if (auto* t = dynamic_cast<te::AudioTrack*> (all[i]); t != nullptr && r.tracksToDo[i])
+            heard.add (t);
+
+    const auto need = [&] (te::AudioTrack* t)
+    {
+        if (t != nullptr && ! heard.contains (t))
+            sources.addIfNotAlreadyThere (t);
+    };
+    const auto listensTo = [&] (te::AudioTrack& t)
+    {
+        for (auto* p : t.pluginList.getPlugins())
+        {
+            need (sidechainSource (*p));
+            if (auto* ret = dynamic_cast<te::AuxReturnPlugin*> (p))
+                for (auto* sender : te::getAudioTracks (*edit_))
+                    if (sendsTo (*sender, (Bus) ret->busNumber.get()))
+                        need (sender);
+        }
+    };
+    for (auto* t : heard)
+        listensTo (*t);
+    for (int i = 0; i < sources.size(); ++i) // 찾는 동안 늘어난다
+    {
+        auto& t = *sources.getUnchecked (i);
+        listensTo (t);
+        for (auto* m : stackMembers (t)) // 묶음의 소리는 구성원들의 소리
+            need (m);
+        if (auto* stack = stackOf (t); stack != nullptr && ! heard.contains (stack))
+            through.addIfNotAlreadyThere (stack);
+    }
+
+    for (auto* list : { &sources, &through })
+        for (auto* t : *list)
+        {
+            r.tracksToDo.setBit (all.indexOf (t));
+            // 들리지 않게: 뮤트한 트랙은 이미 들리지 않고(사이드체인으로는 그래도 보낸다), 들리지 않는 묶음으로 나가는 트랙은 묶음에서 막힌다
+            const auto* stack = stackOf (*t);
+            if (! t->isMuted (true) && (stack == nullptr || heard.contains (stackOf (*t))))
+                r.tracksToProcessWhileMuted.addIfNotAlreadyThere (t->itemID);
+        }
+    if (! r.allowedClips.isEmpty())
+        for (auto* t : sources)
+            for (auto* c : t->getClips())
+                r.allowedClips.addIfNotAlreadyThere (c);
 }
 
 juce::Array<juce::File> Session::runExport (ExportPlan& plan)

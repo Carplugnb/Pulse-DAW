@@ -1,4 +1,4 @@
-# Android 빌드가 성공하면 그 APK를 "android-latest" 릴리스에 올린다.
+# Android 빌드가 성공하면 그 APK 들을 릴리스에 올린다: 본판은 "pulse-latest", 공개판은 "android-latest" (tools/publish_android.sh).
 # (Actions 결과물은 zip이고 로그인해야 받을 수 있어서, 폰에서 바로 받기 쉽게 릴리스에 APK를 그대로 둔다.)
 name: Android publish
 
@@ -33,74 +33,44 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
-      - name: 성공한 최신 Android 빌드의 APK 받기
+      - name: 어느 빌드인지
         run: |
           if [ "${{ github.event_name }}" = "workflow_run" ]; then
             run_id="${{ github.event.workflow_run.id }}"
           else
             run_id=$(gh run list -R "$REPO" --workflow Android --branch main --status success --limit 1 --json databaseId -q '.[0].databaseId')
           fi
-          echo "run: $run_id"
-          gh run download "$run_id" -R "$REPO" -n PocketDAW-android -D apk
-          apk=$(find apk -name '*.apk' | head -1)
-          [ -n "$apk" ] || { echo "::error::APK가 없어요"; exit 1; }
           sha=$(gh run view "$run_id" -R "$REPO" --json headSha -q .headSha)
-          cp "$apk" Pulse-android-arm64.apk
-          echo "SHA=$sha" >> "$GITHUB_ENV"
-          ls -la Pulse-android-arm64.apk
+          echo "run $run_id, commit $sha"
+          { echo "RUN_ID=$run_id"; echo "SHA=$sha"; } >> "$GITHUB_ENV"
 
-      - name: 릴리스 android-latest 바꾸기 (앱 자체 업데이트가 여기서 받는다)
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+          path: src
+
+      # 판마다 릴리스가 따로다 (docs/EDITIONS.md): 본판(닫힌 판) pulse-latest, 공개판 android-latest.
+      # 본판을 먼저: 공개판의 앱이 그 릴리스를 보고 새 앱이 나왔다고 알린다
+      - name: 두 판의 릴리스 바꾸기 (앱 자체 업데이트가 여기서 받는다)
         run: |
-          # 앱이 읽는 latest.json (src/ui/Updater.h githubLatestJsonUrl). versionCode 는 CMakeLists 의 판에서: 0.14.2 → 1402
-          gh api "repos/$REPO/contents/CMakeLists.txt?ref=$SHA" -q .content | base64 -d > CMakeLists.txt
-          VERSION=$(grep -oP 'project\(PocketDAW VERSION \K[0-9.]+' CMakeLists.txt)
-          IFS=. read -r MA MI PA <<< "$VERSION"
-          CODE=$((MA * 10000 + MI * 100 + PA))
-          SIZE=$(stat -c %s Pulse-android-arm64.apk)
-          # 바뀐 점은 docs/RELEASE_NOTES.md 에서: 이 판의 것, 그리고 지금 올라가 있는 판과 이 판 사이에 건너뛴 판의 것까지 (없으면 커밋 첫 줄)
-          gh api "repos/$REPO/contents/docs/RELEASE_NOTES.md?ref=$SHA" -q .content 2>/dev/null | base64 -d > all-notes.md || true
-          PREV=$(gh release download android-latest -R "$REPO" -p latest.json -O - 2>/dev/null | jq -r '.version // empty' || true)
-          python3 - "$VERSION" "$PREV" <<'PY' > notes.md
-          import sys
-          version, before = sys.argv[1:3]
-          key = lambda v: [int(n) for n in v.split(".")] if v.replace(".", "").isdigit() else []
-          on, out = False, []
-          for line in open("all-notes.md", encoding="utf-8").read().splitlines():
-              if line.startswith("## "):
-                  number = line[3:].strip()
-                  on = number == version or bool(before and key(before) < key(number) < key(version))
-                  if on and number != version:
-                      out += ["", "### " + number, ""]
-              elif on:
-                  out.append(line)
-          text = "\n".join(out).strip()
-          sys.stdout.write(text + "\n" if text else "")
-          PY
-          [ -s notes.md ] || gh api "repos/$REPO/commits/$SHA" -q '.commit.message' | head -1 > notes.md
-          NOTES=$(head -1 notes.md)
-          BASE="https://github.com/$REPO/releases/download/android-latest"
-          # 조각 업데이트: 앞 판 APK 와 똑같은 큰 파일(소리 · 모델)을 뺀 '바뀐 부분'만 따로 올린다 (앱의 src/net/ApkDelta)
-          gh api "repos/$REPO/contents/tools/apk_delta.py?ref=$SHA" -q .content | base64 -d > apk_delta.py
-          mkdir -p before && gh release download android-latest -R "$REPO" -p Pulse-android-arm64.apk -D before || true
-          python3 apk_delta.py Pulse-android-arm64.apk "$([ -f before/Pulse-android-arm64.apk ] && echo before/Pulse-android-arm64.apk || echo -)" Pulse-android-arm64.delta > delta.json
-          jq -n --arg v "$VERSION" --argjson c "$CODE" --arg b "$BASE" --argjson s "$SIZE" --arg n "$NOTES" --slurpfile d delta.json \
-            '{version: $v, versionCode: $c, apk: ($b + "/Pulse-android-arm64.apk"), size: $s, notes: $n, sha256: $d[0].sha256}
-             + (if $d[0].delta then {delta: ($d[0].delta + {url: ($b + "/Pulse-android-arm64.delta")})} else {} end)' > latest.json
-          jq 'del(.delta.parts)' latest.json
-          { cat notes.md; printf '\n커밋 %s 에서 자동으로 빌드한 arm64 APK예요. 앱에서는 설정 → 정보 → 업데이트 확인으로 받을 수 있어요.\n' "${SHA:0:7}"; } > body.md
-          TITLE="Pulse $VERSION (안드로이드)"
-          # 지우고 새로 만들면 그사이(또는 중간에 실패하면 계속) 받을 곳이 없다: 있는 릴리스의 파일을 바꾼다.
-          # APK 먼저, 그다음 latest.json (앱이 새 판이라고 안 뒤에 옛 APK 를 받지 않게)
-          if gh release view android-latest -R "$REPO" > /dev/null 2>&1; then
-            gh release upload android-latest Pulse-android-arm64.apk -R "$REPO" --clobber
-            [ ! -f Pulse-android-arm64.delta ] || gh release upload android-latest Pulse-android-arm64.delta -R "$REPO" --clobber
-            gh release upload android-latest latest.json -R "$REPO" --clobber
-            gh api -X PATCH "repos/$REPO/git/refs/tags/android-latest" -f sha="$SHA" -F force=true > /dev/null || echo "::warning::태그를 옮기지 못했어요"
-            gh release edit android-latest -R "$REPO" --title "$TITLE" --notes-file body.md --prerelease
-          else
-            gh release create android-latest Pulse-android-arm64.apk latest.json -R "$REPO" \
-              --target "$SHA" --prerelease --title "$TITLE" --notes-file body.md
+          gh run download "$RUN_ID" -R "$REPO" -n PocketDAW-android -D open
+          gh run download "$RUN_ID" -R "$REPO" -n PocketDAW-android-closed -D closed || echo "::warning::이 빌드에는 본판이 없어요"
+          open=$(realpath "$(find open -name '*.apk' | head -1)")
+          [ -f "$open" ] || { echo "::error::APK가 없어요"; exit 1; }
+          cd src
+          # 이 워크플로를 고친 것이 main 에 들어오면 바로 한 번 도는데, 그때 고르는 것은 그 앞의 빌드다. 두 판으로 나누기 전의 빌드면 올릴 것이 없다
+          if [ ! -f tools/publish_android.sh ]; then
+            echo "::notice::두 판으로 나누기 전의 빌드라 건너뛰어요. 새 빌드가 끝나면 다시 돌아요"
+            cp "$open" ../Pulse-android-arm64.apk
+            exit 0
           fi
+          version=$(grep -oP 'project\(PocketDAW VERSION \K[0-9.]+' CMakeLists.txt)
+          closed=$(find ../closed -name '*.apk' 2>/dev/null | head -1)
+          if [ -n "$closed" ]; then
+            tools/publish_android.sh pulse-latest "$(realpath "$closed")" "Pulse $version (안드로이드)" "$open"
+          fi
+          tools/publish_android.sh android-latest "$open" "Pulse 공개판 $version (안드로이드)"
+          cp "$open" ../Pulse-android-arm64.apk
 
       # 자체 업데이트: Cloudflare R2 버킷에 APK와 latest.json을 올린다 (main만).
       # 비밀값: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (버킷에 쓰기 권한이 있는 R2 API 토큰). 없으면 건너뛴다.
@@ -125,12 +95,11 @@ jobs:
             echo "::notice::R2 비밀값이 없어 자체 업데이트용 올리기는 건너뛰어요"
             exit 0
           fi
-          gh api "repos/$REPO/contents/CMakeLists.txt?ref=$SHA" -q .content | base64 -d > CMakeLists.txt
-          VERSION=$(grep -oP 'project\(PocketDAW VERSION \K[0-9.]+' CMakeLists.txt)
+          VERSION=$(grep -oP 'project\(PocketDAW VERSION \K[0-9.]+' src/CMakeLists.txt)
           IFS=. read -r MA MI PA <<< "$VERSION"
           CODE=$((MA * 10000 + MI * 100 + PA))
           SIZE=$(stat -c %s Pulse-android-arm64.apk)
-          NOTES=$(head -1 notes.md)
+          NOTES=$(gh release download android-latest -R "$REPO" -p latest.json -O - | jq -r .notes)
           KEY="android/Pulse-$VERSION-arm64.apk"
           jq -n --arg v "$VERSION" --argjson c "$CODE" --arg a "$DOWNLOAD_BASE/$KEY" --argjson s "$SIZE" --arg n "$NOTES" \
             '{version: $v, versionCode: $c, apk: $a, size: $s, notes: $n}' > latest.json

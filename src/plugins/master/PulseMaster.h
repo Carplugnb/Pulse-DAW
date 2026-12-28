@@ -84,18 +84,26 @@ public:
         for (auto& d : delay_)
             d.assign ((size_t) lookahead_ * 2 + 4, 0.0f);
         // 붙잡기 창과 고르기 창은 같은 길이 L: 큰 소리가 지연 L 을 지나 나갈 때 고른 이득이 그 값 이하
-        window_.assign ((size_t) lookahead_, 1.0f);
-        box_.assign ((size_t) lookahead_, 1.0f);
-        boxSum_ = (double) lookahead_;
+        window_.resize ((size_t) lookahead_);
+        box_.resize ((size_t) lookahead_);
+        reset();
+        lastEq_ = { 1.0e9f, 1.0e9f, 1.0e9f, 1.0e9f };
+        updateEq();
+    }
+    /** 처음부터 다시: 앞에 튼 것의 끝이 지연에 남아 있다가 다음 곡의 첫머리에 나오지 않게 */
+    void reset() override
+    {
+        for (auto& d : delay_)
+            std::fill (d.begin(), d.end(), 0.0f);
+        std::fill (window_.begin(), window_.end(), 1.0f);
+        std::fill (box_.begin(), box_.end(), 1.0f);
+        boxSum_ = (double) box_.size();
         boxPos_ = windowPos_ = boxRefresh_ = 0;
         hist_ = {};
         writePos_ = 0;
         limiterGain_ = 1.0f;
         compEnv_ = 0.0f;
-        for (auto& s : eqState_)
-            s = {};
-        lastEq_ = { 1.0e9f, 1.0e9f, 1.0e9f, 1.0e9f };
-        updateEq();
+        eqState_ = {};
     }
     void releaseResources() override {}
 

@@ -1,6 +1,7 @@
 // 들어 볼 수 있는 데모 곡
 #include "PerfLog.h"
 #include "Session.h"
+#include "../plugins/wave/PulseWave.h"
 #include "SessionInternal.h"
 #include "MidiLearnParts.h"
 #include "DeviceTuning.h"
@@ -58,7 +59,7 @@ void Session::seedDemo()
 
 void Session::seedCanonDemo()
 {
-    // 파헬벨 캐논 D장조 (퍼블릭 도메인) 의 8화음 진행 · 베이스 · 첫 선율을 VitaRM 으로. 90 BPM 하프타임, 16마디.
+    // 파헬벨 캐논 D장조 (퍼블릭 도메인) 의 8화음 진행 · 베이스 · 첫 선율을 Pulse Wave 로. 90 BPM 하프타임, 16마디.
     // 앞 8마디: 패드 · 서브 베이스 · 긴 선율 (하이햇과 킥만), 뒤 8마디: 플럭 아르페지오 · 8분음 선율 · 드럼 전부.
     setBpm (90.0);
     setKey (2, false);
@@ -66,21 +67,20 @@ void Session::seedCanonDemo()
     const int bassLine[8] = { 50, 45, 47, 42, 43, 38, 43, 45 }; // D A B F# G D G A
     const int chords[8][3] = { { 62, 66, 69 }, { 61, 64, 69 }, { 62, 66, 71 }, { 61, 66, 69 },
                                { 62, 67, 71 }, { 62, 66, 69 }, { 62, 67, 71 }, { 61, 64, 69 } };
-    // VitaRM 기본 프리셋 번호: 1 Supersaw Lead · 2 Sub Bass · 3 Warm Pad · 4 Pluck
-    const auto vital = [this] (const char* name, int program) -> te::AudioTrack*
+    const auto synth = [this] (const char* name, const char* preset) -> te::AudioTrack*
     {
-        auto* t = addBuiltInTrack ("vial", name);
+        auto* t = addBuiltInTrack ("pulse-wave", name);
         if (t != nullptr)
             if (auto* inst = instrumentOf (*t))
-                setProgram (*inst, program);
+                setProgram (*inst, wave::presetNamed (preset));
         return t;
     };
 
     auto* drums = addBuiltInTrack ("drums", "Drums");
-    auto* bass = vital ("Sub Bass", 2);
-    auto* pad = vital ("Pad", 3);
-    auto* pluck = vital ("Pluck", 4);
-    auto* lead = vital ("Lead", 1);
+    auto* bass = synth ("Bass", "퓨처 베이스 저음");
+    auto* pad = synth ("Pad", "넓은 소우 패드");
+    auto* pluck = synth ("Pluck", "퓨처 플럭");
+    auto* lead = synth ("Lead", "슈퍼소우 리드");
     // 다 합쳐 꼭대기가 0 dBFS 에 붙지 않게 여유를 둔다 (전에는 -0.4 dB: 기기에서 소리마다 위상이 달라 넘치면 깨진다)
     if (drums != nullptr) setVolumeDb (*drums, -4.0f, false);
     if (bass != nullptr) setVolumeDb (*bass, -2.0f, false);

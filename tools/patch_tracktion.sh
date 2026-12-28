@@ -201,7 +201,7 @@ struct PulseBlockTimer
 """)
     open(devices, 'w').write(s)
 PY
-grep -q "pulseStarted();" "$T/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp"
+grep -q "pulseStarted" "$T/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp"
 grep -q "pulseTimer (numSamples" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"
 echo "Tracktion 오디오 스레드 패치 완료"
 
@@ -706,3 +706,674 @@ if 'pulseMidiScanOn' not in s:
     open(p, 'w').write(s)
 PY
 grep -q "pulseMidiScanOn" "$T/tracktion_engine/playback/tracktion_DeviceManager.cpp"
+
+# 12) SoundTouch (LGPL-2.1) 를 빼 놓는다. 템포 세기(TempoDetect) 하나 때문에 늘 함께 컴파일됐는데, 앱은 그 자리를 쓰지 않는다
+#     (템포는 src/engine/TempoDetect 가 센다, 늘이고 줄이기는 Signalsmith Stretch). 소스를 닫고 파는 판에 LGPL 코드가
+#     섞이지 않게 두 판 모두에서 뺀다 (tools/parts.py 가 본다). 표시: pulseNoSoundTouch
+python3 - "$T/tracktion_engine/timestretch/tracktion_TempoDetect.h" "$T/tracktion_engine/tracktion_engine_timestretch.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseNoSoundTouch' not in s:
+    for a, b in [
+        ('#include "../3rd_party/soundtouch/include/BPMDetect.h"\n', '// pulseNoSoundTouch: SoundTouch (LGPL) is not compiled in. Nothing in Pulse calls this class; the app has its own detector\n'),
+        ("    Uses the SoundTouch BPMDetect class to guess the tempo of some audio.\n", "    Kept so that the engine compiles: it never finds a tempo (see pulseNoSoundTouch above).\n"),
+        ("""        : numChannels (numChannels_),
+          bpmDetect (numChannels, (int) sampleRate)
+    {
+""", """        : numChannels (numChannels_)
+    {
+        juce::ignoreUnused (sampleRate);
+"""),
+        ("        return bpm = bpmDetect.getBpm();\n    }\n\n    /** Returns the last BPM", "        return bpm;\n    }\n\n    /** Returns the last BPM"),
+        ("        return bpm = bpmDetect.getBpm();\n", "        return bpm;\n"),
+        ("        bpmDetect.inputSamples (interleaved, numSamples);\n", ""),
+        ("    soundtouch::BPMDetect bpmDetect;\n", "")]:
+        assert s.count(a) == 1, (s.count(a), a)
+        s = s.replace(a, b)
+    open(p, 'w').write(s)
+p = sys.argv[2]
+s = open(p).read()
+if 'pulseNoSoundTouch' not in s:
+    a = '''    #include "3rd_party/soundtouch/source/SoundTouch/BPMDetect.cpp"
+    #undef max
+    #include "3rd_party/soundtouch/source/SoundTouch/PeakFinder.cpp"
+    #undef max
+    #include "3rd_party/soundtouch/source/SoundTouch/FIFOSampleBuffer.cpp"
+
+   #if TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH
+'''
+    assert s.count(a) == 1
+    s = s.replace(a, '''   #if TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH // pulseNoSoundTouch
+    #include "3rd_party/soundtouch/source/SoundTouch/BPMDetect.cpp"
+    #undef max
+    #include "3rd_party/soundtouch/source/SoundTouch/PeakFinder.cpp"
+    #undef max
+    #include "3rd_party/soundtouch/source/SoundTouch/FIFOSampleBuffer.cpp"
+''')
+    open(p, 'w').write(s)
+PY
+grep -q "pulseNoSoundTouch" "$T/tracktion_engine/timestretch/tracktion_TempoDetect.h"
+grep -q "pulseNoSoundTouch" "$T/tracktion_engine/tracktion_engine_timestretch.cpp"
+echo "SoundTouch 빼기 완료"
+
+# 13) 소리를 만드는 스레드들이 서로를 굶기지 않게, 그리고 가벼울 때는 일꾼을 깨우지 않게 한다 (src/engine/AudioBoost.h 에 까닭).
+#     - 오디오 스레드는 일꾼이 맡은 노드를 기다릴 때 계속 돌며 기다렸다. 안드로이드에서 오디오 스레드는 실시간이고 일꾼은 아니라서,
+#       오디오 스레드가 일꾼을 밀어낸 바로 그 코어에서 돌며 기다리면 일꾼은 영영 끝내지 못한다. 커널이 1초쯤 뒤에 끼어들 때까지
+#       소리가 멈췄다 (갤럭시 S24 · 탭 S10+ 에서 16트랙이 넘는 곡을 틀 때 4초에 한 번꼴). → 잠깐만 돌고, 그 뒤로는 잔다.
+#       노드를 끝낸 쪽이 깨운다. 표시: pulseNoStarve
+#     - 블록마다 (1초에 500번) 일꾼을 다섯씩 깨웠다. 가벼운 곡에서는 깨우는 값이 나눠 준 일보다 훨씬 커서, 멈춰 있어도 코어
+#       하나의 절반을 썼다. → 트는 동안에는 요즘 블록에 든 일의 양만큼만 깨운다. 가벼우면 하나도 깨우지 않고, 예상보다 오래
+#       걸리면 그 블록 안에서 모두 깨운다. 렌더(내보내기)는 전처럼 처음부터 모두 쓴다. 표시: pulseLazyWorkers
+python3 - "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp" "$T/tracktion_engine/playback/graph/tracktion_TracktionNodePlayer.h" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp" <<'PY'
+import sys
+def edit(p, marker, pairs):
+    s = open(p).read()
+    if marker in s:
+        return
+    for a, b in pairs:
+        assert s.count(a) == 1, (p, s.count(a), a)
+        s = s.replace(a, b)
+    open(p, 'w').write(s)
+
+header, source, engine, context = sys.argv[1:5]
+
+edit(header, 'pulseLazyWorkers', [
+("""    /// Enables or disables latency compensation - it is enabled by default.
+    void setLatencyCompensationEnabled (bool);
+
+private:
+""", """    /// Enables or disables latency compensation - it is enabled by default.
+    void setLatencyCompensationEnabled (bool);
+
+    /** pulseLazyWorkers: for a player that is driven by an audio device. Only as many worker threads are woken as the
+        blocks of the last moment needed, none at all for light ones; all of them when a block takes longer than expected.
+    */
+    void pulseSetLive (bool isLive)     { pulseLive = isLive; }
+
+private:
+"""),
+("""    std::atomic<size_t> numNodesQueued { 0 };
+
+""", """    std::atomic<size_t> numNodesQueued { 0 };
+
+    // pulseLazyWorkers: how much work the last blocks were (time spent in all Nodes / block length, falling slowly)
+    std::atomic<bool> pulseLive { false };
+    std::atomic<int64_t> pulseNodeTime { 0 };
+    double pulseShare = 0.0;
+
+    // pulseNoStarve: 1 while the thread that calls process() sleeps until a worker finishes something
+    std::atomic<int> pulseCallerSleeps { 0 };
+    void pulseWaitForWorkers (PreparedNode&);
+    void pulseWakeCaller();
+
+"""),
+("""    void resetProcessQueue (PreparedNode&);
+""", """    void resetProcessQueue (PreparedNode&, int maxThreadsToSignal);
+"""),
+])
+
+edit(source, 'pulseLazyWorkers', [
+("""#define RETURN_MID_NODES_OPTIMISATION 1
+
+namespace tracktion::inline graph {
+""", """#if JUCE_ANDROID || JUCE_LINUX
+ #include <linux/futex.h>
+ #include <sys/syscall.h>
+ #include <unistd.h>
+#endif
+
+#define RETURN_MID_NODES_OPTIMISATION 1
+
+namespace tracktion::inline graph {
+
+//==============================================================================
+namespace
+{
+    inline int64_t pulseNanoseconds() noexcept
+    {
+        return std::chrono::duration_cast<std::chrono::nanoseconds> (std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    // pulseLazyWorkers: a thread should not need more than this much of the block length
+    constexpr double pulseShareOfOneThread = 0.35;
+    // pulseNoStarve: how long the calling thread spins before it sleeps
+    constexpr int64_t pulseSpinNanoseconds = 40'000;
+}
+
+/*  pulseNoStarve: the thread that calls process() must not spin for long while a worker finishes the last Nodes. On Android
+    it is a real-time thread and the workers are not: when it had pushed a worker off the core on which it then waited, that
+    worker could not run at all, and both stood still until the kernel limited the real-time thread (about a second of
+    silence). Now it spins for a moment and then sleeps; whoever finishes a Node or queues one wakes it.
+*/
+void LockFreeMultiThreadedNodePlayer::pulseWaitForWorkers ([[maybe_unused]] PreparedNode& preparedNode)
+{
+   #if JUCE_ANDROID || JUCE_LINUX
+    static_assert (sizeof (std::atomic<int>) == sizeof (int) && std::atomic<int>::is_always_lock_free);
+    pulseCallerSleeps.store (1);
+    std::atomic_thread_fence (std::memory_order_seq_cst);
+
+    if (! preparedNode.graph->rootNode->hasProcessed() && numNodesQueued.load() == 0)
+    {
+        const timespec limit { 0, 500'000 }; // only a safety net
+        syscall (SYS_futex, reinterpret_cast<int*> (&pulseCallerSleeps), FUTEX_WAIT_PRIVATE, 1, &limit, nullptr, 0);
+    }
+
+    pulseCallerSleeps.store (0);
+   #endif
+}
+
+void LockFreeMultiThreadedNodePlayer::pulseWakeCaller()
+{
+   #if JUCE_ANDROID || JUCE_LINUX
+    std::atomic_thread_fence (std::memory_order_seq_cst);
+
+    if (pulseCallerSleeps.load (std::memory_order_relaxed) != 0 && pulseCallerSleeps.exchange (0) != 0)
+        syscall (SYS_futex, reinterpret_cast<int*> (&pulseCallerSleeps), FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
+   #endif
+}
+"""),
+("""        resetProcessQueue (*preparedNode);
+
+        // Try to process Nodes until the root is ready
+        for (;;)
+        {
+            if (preparedNode->graph->rootNode->hasProcessed())
+                break;
+
+            if (! processNextFreeNode (*preparedNode))
+                threadPool->waitForFinalNode();
+        }
+    }
+""", """
+        // pulseLazyWorkers: wake as many workers as the last blocks needed (all of them when this isn't live playback)
+        const auto live = pulseLive.load (std::memory_order_relaxed);
+        const auto started = pulseNanoseconds();
+        const auto blockLength = std::max (1.0, 1.0e9 * (double) numSamplesToProcess / std::max (1.0, getSampleRate()));
+        const auto workersWanted = live ? (int) std::ceil (pulseShare / pulseShareOfOneThread) - 1 : std::numeric_limits<int>::max();
+        auto allWorkersCalled = ! live;
+        pulseNodeTime.store (0, std::memory_order_relaxed);
+        resetProcessQueue (*preparedNode, workersWanted);
+
+        // Try to process Nodes until the root is ready
+        for (int64_t idleSince = 0;;)
+        {
+            if (preparedNode->graph->rootNode->hasProcessed())
+                break;
+
+            if (processNextFreeNode (*preparedNode))
+            {
+                idleSince = 0;
+
+                if (! allWorkersCalled && (double) (pulseNanoseconds() - started) > pulseShareOfOneThread * blockLength)
+                    if (const auto numQueued = (int) numNodesQueued.load(); numQueued > 0)
+                    {
+                        // This block takes longer than expected
+                        allWorkersCalled = true;
+                        threadPool->signal (numQueued);
+                    }
+
+                continue;
+            }
+
+            threadPool->waitForFinalNode();
+
+            if (const auto now = pulseNanoseconds(); idleSince == 0)
+                idleSince = now;
+            else if (now - idleSince > pulseSpinNanoseconds)
+                pulseWaitForWorkers (*preparedNode);
+        }
+
+        if (live)
+            pulseShare = std::max ((double) pulseNodeTime.load (std::memory_order_relaxed) / blockLength,
+                                   pulseShare * std::exp2 (blockLength / -100.0e6)); // halves in 0.1 s
+    }
+"""),
+("""void LockFreeMultiThreadedNodePlayer::resetProcessQueue (PreparedNode& preparedNode)
+{
+""", """void LockFreeMultiThreadedNodePlayer::resetProcessQueue (PreparedNode& preparedNode, int maxThreadsToSignal)
+{
+"""),
+("""    if (int numThreadsToSignal = (int) numNodesQueued.load(); numThreadsToSignal > 1)
+        threadPool->signal (numThreadsToSignal);
+""", """    if (int numThreadsToSignal = std::min ((int) numNodesQueued.load(), maxThreadsToSignal); numThreadsToSignal > 0 && numNodesQueued.load() > 1)
+        threadPool->signal (numThreadsToSignal);
+"""),
+("""                preparedNode.nodesReadyToBeProcessed->try_enqueue (&outputPlaybackNode->node);
+                numNodesQueued.fetch_add (1, std::memory_order_acq_rel);
+""", """                preparedNode.nodesReadyToBeProcessed->try_enqueue (&outputPlaybackNode->node);
+                numNodesQueued.fetch_add (1, std::memory_order_acq_rel);
+                pulseWakeCaller();
+"""),
+("""    auto* nodeToProcess = &node;
+
+""", """    auto* nodeToProcess = &node;
+    const auto pulseStarted = pulseLive.load (std::memory_order_relaxed) ? pulseNanoseconds() : 0;
+
+"""),
+("""        if (! nodeToProcess)
+            break;
+    }
+}
+""", """        if (! nodeToProcess)
+            break;
+    }
+
+    if (pulseStarted != 0)
+        pulseNodeTime.fetch_add (pulseNanoseconds() - pulseStarted, std::memory_order_relaxed);
+
+    pulseWakeCaller();
+}
+"""),
+])
+
+edit(engine, 'pulseSetLive', [
+("""    void enableNodeMemorySharing (bool enableNodeMemorySharing)
+""", """    void pulseSetLive (bool isLive)
+    {
+        nodePlayer.pulseSetLive (isLive);
+    }
+
+    void enableNodeMemorySharing (bool enableNodeMemorySharing)
+"""),
+])
+
+edit(context, 'pulseSetLive', [
+("""        setNumThreads (numThreads);
+        player.enablePooledMemoryAllocations (EditPlaybackContextInternal::getPooledMemoryFlag());
+""", """        player.pulseSetLive (true); // pulseLazyWorkers
+        setNumThreads (numThreads);
+        player.enablePooledMemoryAllocations (EditPlaybackContextInternal::getPooledMemoryFlag());
+"""),
+])
+PY
+grep -q "pulseWaitForWorkers (\*preparedNode)" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp"
+grep -q "pulseSetLive (true)" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp"
+echo "Tracktion 일꾼 깨우기 패치 완료"
+
+# 14) 서로 다른 코어를 다 쓴다 (src/engine/Cores.h 에 까닭과 자리 정하기). 표시: pulseCores
+#     - 트랙(악기 + 이펙트)을 그래프에 놓인 차례대로 나눠 주어서, 무거운 트랙이 맨 뒤에 있으면 모두가 그 하나를 기다렸다.
+#       → 트랙마다 걸리는 시간을 재서 무거운 것부터 준다.
+#     - 휴대폰의 느린 코어는 놀았다. 가장 흔한 2 + 6 구성에서는 칩이 할 수 있는 일의 절반쯤이다. → 느린 코어에도 일꾼을 앉히고,
+#       가벼운 트랙부터, 다른 코어들이 나머지를 끝내기 전에 마칠 수 있는 것만 준다. 버스와 마스터처럼 모두가 기다리는 것은 주지 않는다.
+#     - 빠른 코어가 셋이 넘으면 느린 코어는 그들이 벅찰 때만 부른다. 느린 코어가 다른 일로 바쁘면 (뒤에서 앱을 설치한다) 쉬게 하고,
+#       아무도 기다리지 않는 일로 시험해 본 뒤에 다시 부른다 (PulseSlowCores).
+#     - 일꾼을 빠른 쪽 · 느린 쪽 두 무리로 재우고, 필요한 수만큼 한 번에 깨운다 (PulsePool).
+if ! grep -q "pulseCores" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h"; then
+  patch -s -d "$T" -p1 < "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/patches/tracktion-cores.patch"
+fi
+grep -q "struct PulseSlowCores" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h" \
+  || { echo "옛 판의 코어 패치가 붙어 있다: 엔진 소스를 지우고 다시 받는다 ($T)"; exit 1; }
+python3 - "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseCores' not in s:
+    a = """                                                                     edit.engine.getEngineBehaviour().getNumberOfCPUsToUseForAudio(),
+"""
+    assert s.count(a) == 1, 'numThreads'
+    s = s.replace(a, """                                                                     (size_t) std::max (0, edit.engine.getEngineBehaviour().getNumberOfCPUsToUseForAudio() - 1), // pulseCores: like updateNumCPUs()
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "struct PulsePool" "$T/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp"
+grep -q "pulseTakeChain" "$T/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp"
+grep -q "pulseCores: like updateNumCPUs" "$T/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp"
+echo "Tracktion 코어 나눠 쓰기 패치 완료"
+
+# 트랙을 골라 렌더할 때 (트랙별 내보내기 · 리전을 오디오로). 표시: pulseStemSources
+#  - 다른 트랙으로 나가는 트랙(묶음의 구성원)은 고르지 않은 것까지 모두 딸려 나왔다. 구성원 가운데 고른 것이 있으면 그것만 넣는다.
+#  - 소리에 영향만 주는 트랙(사이드체인으로 듣는 트랙, 버스로 보내는 트랙)은 엔진이 곡의 뮤트를 켰다 끄며 가렸다.
+#    그동안 저장되면 뮤트된 곡이 남으므로, 그래프에서 소리만 버린다 (tracksToProcessWhileMuted 에 든 트랙).
+python3 - "$T/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseStemSources' not in s:
+    a = """        for (auto inputTrack : inputTracks)
+            if (auto n = createNodeForTrack (*inputTrack, params))
+                sumNode->addInput (std::move (n));
+"""
+    assert s.count(a) == 1, 'input tracks'
+    s = s.replace(a, """        // pulseStemSources: when some of the tracks feeding this one are picked for a render, only those are heard through it
+        const auto isPicked = [&params] (Track* t) { return params.allowedTracks != nullptr && params.allowedTracks->contains (t); };
+        const auto onlyPicked = std::any_of (inputTracks.begin(), inputTracks.end(), isPicked);
+
+        for (auto inputTrack : inputTracks)
+            if (! onlyPicked || isPicked (inputTrack))
+                if (auto n = createNodeForTrack (*inputTrack, params))
+                    sumNode->addInput (std::move (n));
+""")
+    b = """    node = createPluginNodeForTrack (at, *trackMuteState, std::move (node), playHeadState, params);
+
+    if (isSidechainSource (at))
+        node = makeNode<SendNode> (std::move (node), getSidechainBusID (at.itemID));
+
+    node = makeNode<TrackMutingNode> (std::move (trackMuteState), std::move (node), false);
+
+"""
+    assert s.count(b) == 1, 'end of the track'
+    s = s.replace(b, b + """    // pulseStemSources: only here to feed the rendered tracks (sidechains, aux sends), so not heard itself
+    if (params.forRendering && params.tracksToProcessWhileMuted.contains (at.itemID))
+        return makeNode<SinkNode> (std::move (node));
+
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseStemSources: only here" "$T/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp"
+echo "Tracktion 골라 렌더하기 패치 완료"
+
+# 트랙에서 트랙으로 나가는 출력(묶음의 구성원 → 묶음). 표시: pulseOutputByID
+#  - 엔진은 받는 트랙을 "track 5" 처럼 몇 번째인지로만 적는다. 되돌리기가 트랙의 차례와 이 이름을 따로따로 되돌리는 사이에 엉뚱한
+#    트랙을 가리켜서, 묶음의 구성원이 드럼 트랙으로 나가기도 했다. → 받는 트랙의 ID 를 함께 적고, 있으면 그것을 믿는다.
+#  - 저장할 때(flushState) 이 이름을 되돌리기 기록에 남기며 고쳤다: 자동 저장 뒤 첫 되돌리기가 보이지 않는 것을 되돌리고,
+#    되돌린 뒤의 자동 저장이 다시 하기를 지웠다. → 기록에 남기지 않고 적는다.
+python3 - "$T/tracktion_engine/model/tracks/tracktion_TrackOutput.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseOutputByID' not in s:
+    def swap(a, b):
+        global s
+        assert s.count(a) == 1, a[:60]
+        s = s.replace(a, b)
+    swap("""namespace tracktion::inline engine {
+
+TrackOutput::TrackOutput (Track& t)
+""", """namespace tracktion::inline engine {
+
+// pulseOutputByID: the ID of the track this one outputs to, kept beside its number ("track 5"). The number changes whenever tracks are
+// moved and undo restores the order and the number one after the other, so on its own it can end up pointing at the wrong track.
+static const juce::Identifier pulseDestID ("pulseDest");
+
+TrackOutput::TrackOutput (Track& t)
+""")
+    swap("""    if (auto at = findAudioTrackForID (owner.edit, destTrackID))
+        setOutputToTrack (at);
+}
+""", """    if (auto at = findAudioTrackForID (owner.edit, destTrackID))
+    {
+        // pulseOutputByID: saving must not add undo steps
+        auto device = state.getChildWithName (IDs::DEVICE);
+        device.setProperty (pulseDestID, at->itemID.toVar(), nullptr);
+        device.setProperty (IDs::name, juce::String ("track") + " " + juce::String (at->getAudioTrackNumber()), nullptr);
+    }
+}
+""")
+    swap("""        auto trackNum = outputDevice.get().upToFirstOccurrenceOf ("(", false, false).trim().getTrailingIntValue();
+
+        for (auto at : getAudioTracks (owner.edit))
+        {
+            if (at->getAudioTrackNumber() == trackNum)
+            {
+                if (! at->getOutput().feedsInto (&owner))  // check for recursion
+                    destTrackID = at->itemID;
+
+                break;
+            }
+        }
+""", """        // pulseOutputByID: the track may not be there yet, while an undo is still bringing the tracks back
+        if (auto wanted = EditItemID::fromVar (state.getChildWithName (IDs::DEVICE)[pulseDestID]); wanted.isValid())
+        {
+            if (auto at = findAudioTrackForID (owner.edit, wanted); at == nullptr || ! at->getOutput().feedsInto (&owner))
+                destTrackID = wanted;
+        }
+        else
+        {
+            auto trackNum = outputDevice.get().upToFirstOccurrenceOf ("(", false, false).trim().getTrailingIntValue();
+
+            for (auto at : getAudioTracks (owner.edit))
+            {
+                if (at->getAudioTrackNumber() == trackNum)
+                {
+                    if (! at->getOutput().feedsInto (&owner))  // check for recursion
+                        destTrackID = at->itemID;
+
+                    break;
+                }
+            }
+        }
+""")
+    swap("""void TrackOutput::setOutputToTrack (AudioTrack* track)
+{
+""", """void TrackOutput::setOutputToTrack (AudioTrack* track)
+{
+    if (auto device = state.getChildWithName (IDs::DEVICE); track != nullptr) // pulseOutputByID
+        device.setProperty (pulseDestID, track->itemID.toVar(), &owner.edit.getUndoManager());
+    else
+        device.removeProperty (pulseDestID, &owner.edit.getUndoManager());
+
+""")
+    swap("""    if (v.hasType (IDs::DEVICE) && ident == IDs::name)
+""", """    if (v.hasType (IDs::DEVICE) && (ident == IDs::name || ident == pulseDestID)) // pulseOutputByID
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseOutputByID: saving" "$T/tracktion_engine/model/tracks/tracktion_TrackOutput.cpp"
+echo "Tracktion 트랙 출력 패치 완료"
+
+# 되돌리기 단위를 끊는 시계. 표시: pulseUndoTimer
+#   엔진은 마지막으로 바꾼 뒤 0.35초가 지나면 되돌리기 단위를 새로 끊는다. 그런데 0.35초보다 오래 걸리는 일(오디오로 만들기 · 가져오기)을
+#   마친 바로 뒤에 시계가 먼저 울리면, 이어서 리전과 트랙을 차례대로 놓는 것(정렬)이 새 단위가 되었다: 되돌리기를 눌러도 처음 한 번은
+#   보이는 것이 없었다. → 아직 알리지 않은 바뀜이 있으면 시계를 다시 돌린다.
+python3 - "$T/tracktion_engine/model/edit/tracktion_Edit.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseUndoTimer' not in s:
+    a = """        if (! juce::Component::isMouseButtonDownAnywhere())
+        {
+            stopTimer();
+            edit.getUndoManager().beginNewTransaction();
+        }
+    }
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        edit.markAsChanged();
+        startTimer (350);
+    }
+"""
+    assert s.count(a) == 1, 'UndoTransactionTimer'
+    s = s.replace(a, """        if (! juce::Component::isMouseButtonDownAnywhere())
+        {
+            // pulseUndoTimer: an edit that has just been made but not announced yet is still settling (clips and tracks are put
+            // in order asynchronously), so it isn't time for a new transaction: announcing it starts this timer again
+            stopTimer();
+            edit.getUndoManager().dispatchPendingMessages();
+
+            if (! isTimerRunning())
+                edit.getUndoManager().beginNewTransaction();
+        }
+    }
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        edit.markAsChanged();
+        startTimer (350);
+    }
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseUndoTimer: an edit" "$T/tracktion_engine/model/edit/tracktion_Edit.cpp"
+echo "Tracktion 되돌리기 시계 패치 완료"
+
+# 저장할 때 되돌리기 기록을 건드리지 않는다 (위의 pulseFlushNoUndo 가 놓친 것). 표시: pulseQuietParameters
+#   자동화가 쥐고 있는 손잡이의 원래 값은 저장할 때마다 플러그인의 parameters 에 적히는데, 되돌릴 수 있는 일로 적혔다: 오토메이션이 있는
+#   곡에서 되돌리기를 누른 뒤 자동 저장이 되면 '다시 하기' 가 사라지고, 다음 되돌리기 한 번은 아무 일도 하지 않았다.
+python3 - "$T/tracktion_engine/model/automation/tracktion_AutomatableEditItem.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseQuietParameters' not in s:
+    a = """    stream.flush();
+    auto um = &edit.getUndoManager();
+"""
+    assert s.count(a) == 1, 'saveChangedParametersToState'
+    s = s.replace(a, """    stream.flush();
+    juce::UndoManager* um = nullptr; // pulseQuietParameters: a snapshot rewritten by every save, not something the user did
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseQuietParameters" "$T/tracktion_engine/model/automation/tracktion_AutomatableEditItem.cpp"
+echo "Tracktion 저장할 때 적는 손잡이 패치 완료"
+
+# 렌더를 시작하기 전에 플러그인을 비우고 나서 한 번 더 처음으로. 표시: pulseFreshStart
+#   엔진은 reset() 한 다음 꼬리가 사라질 때까지 조용한 블록을 돌린다. 그 블록은 아직 앞서 튼 자리의 빠르기로 돌아서, 빠르기가 바뀌는
+#   곡을 통째로 내보낸 뒤 처음 몇 마디를 뽑으면 박자에 맞춘 메아리가 옛 빠르기에서 미끄러져 왔고, 꼬리가 길수록 물결의 자리도 달라졌다.
+python3 - "$T/tracktion_engine/model/export/tracktion_Renderer.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if 'pulseFreshStart' not in s:
+    a = """                    if (isAudioDataAlmostSilent (buffer.getReadPointer (0), samplesPerBlock))
+                        break;
+                }
+"""
+    assert s.count(a) == 1, 'flushAllPlugins'
+    s = s.replace(a, a + """
+                ep->reset(); // pulseFreshStart: the silent blocks above ran at the previous position's tempo
+""")
+    open(p, 'w').write(s)
+PY
+grep -q "pulseFreshStart" "$T/tracktion_engine/model/export/tracktion_Renderer.cpp"
+echo "Tracktion 렌더 시작 패치 완료"
+
+# 15) 소리 스레드가 자물쇠를 돌며 기다리다가 쥔 스레드를 영영 굶기지 않게. 표시: pulseSpinRest · pulseNoCrashTracer
+#     - 13) 과 같은 일이 자물쇠에서도 났다. 안드로이드에서 오디오 콜백은 실시간이고 나머지는 아니다. 자물쇠를 쥔 일꾼을 콜백이 밀어내고
+#       그 코어에서 돌며 기다리면 (sched_yield 는 실시간끼리만 비켜 준다) 일꾼은 커널이 끼어들 때까지 1~3초 동안 놓지 못한다. 일꾼을 저마다
+#       제 코어에 앉힌 뒤로는 다른 코어로 옮겨 갈 수도 없다. 갤럭시 S24 에서 소리와 화면이 2.0초 · 2.3초 멈췄고(2026-12-26), 리눅스에서
+#       실시간 스레드로 흉내 내면 3초까지 걸린다. → 몇 μs 만 돌고, 그 뒤로는 50 μs 씩 잔다. RealTimeSpinLock · crill 의 자물쇠와 seqlock ·
+#       파일 캐시를 기다리는 곳. JUCE 의 SpinLock 은 tools/patch_juce_caches.sh, sfizz 의 것은 third_party/sfizz 에서 같은 까닭으로 고쳤다.
+#     - 가장 자주 걸리던 것은 CRASH_TRACER 다: 앱이 죽으면 어디였는지 적으려고, 플러그인마다 · 블록마다 모든 스레드가 자물쇠 하나를 다툰다.
+#       Pulse 는 그 기록을 쓰지 않는다. → 아무것도 하지 않게 한다.
+cat > "$T/tracktion_core/utilities/tracktion_PulseRest.h.new" <<'H'
+#pragma once
+
+#include <chrono>
+#include <thread>
+
+/*  pulseSpinRest: spinning on a lock is only safe while its owner can run. On Android the audio callback is a real-time
+    thread and nobody else is: if it wakes up on the core of the thread that holds the lock and spins there (sched_yield()
+    only lets other real-time threads in), the owner never gets to release it until the kernel steps in, a second or
+    more later. A few microseconds are plenty for an owner on another core. After that: sleep, so an owner on this core
+    can finish.
+*/
+namespace pulse
+{
+    inline void restFromSpinning (int attempt) noexcept
+    {
+        if (attempt >= 200)
+        {
+            std::this_thread::sleep_for (std::chrono::microseconds (50));
+            return;
+        }
+
+       #if defined (__aarch64__)
+        __asm__ __volatile__ ("yield");
+       #elif defined (__x86_64__) || defined (__i386__)
+        __builtin_ia32_pause();
+       #endif
+    }
+}
+H
+if cmp -s "$T/tracktion_core/utilities/tracktion_PulseRest.h.new" "$T/tracktion_core/utilities/tracktion_PulseRest.h"; then
+  rm -f "$T/tracktion_core/utilities/tracktion_PulseRest.h.new"
+else
+  mv "$T/tracktion_core/utilities/tracktion_PulseRest.h.new" "$T/tracktion_core/utilities/tracktion_PulseRest.h"
+fi
+python3 - "$T" <<'PY'
+import sys
+root = sys.argv[1]
+
+def patch(path, marker, pairs):
+    p = root + '/' + path
+    s = open(p, encoding='utf-8').read()
+    if marker in s:
+        return
+    for a, b in pairs:
+        assert s.count(a) == 1, (path, s.count(a), a[:80])
+        s = s.replace(a, b)
+    assert marker in s, path
+    open(p, 'w', encoding='utf-8').write(s)
+
+patch('tracktion_graph/utilities/tracktion_RealTimeSpinLock.h', 'restFromSpinning', [
+    ("""#include "../../tracktion_core/utilities/tracktion_CPU.h"
+""", """#include "../../tracktion_core/utilities/tracktion_CPU.h"
+#include "../../tracktion_core/utilities/tracktion_PulseRest.h"
+"""),
+    ("""        for (;;)
+        {
+            for (int i = 0; i < 5; ++i)
+                if (try_lock())
+                    return;
+
+            for (int i = 0; i < 10; ++i)
+            {
+                tracktion::core::pause();
+
+                if (try_lock())
+                    return;
+            }
+        }
+""", """        for (int attempt = 0; ! try_lock(); ++attempt)
+            pulse::restFromSpinning (attempt);
+"""),
+])
+patch('3rd_party/crill/seqlock_object.h', 'restFromSpinning', [
+    ("""#define CRILL_SEQLOCK_OBJECT_H
+""", """#define CRILL_SEQLOCK_OBJECT_H
+
+#include "../../tracktion_core/utilities/tracktion_PulseRest.h"
+"""),
+    ("""        while (!try_load(t)) /* keep trying */;
+""", """        for (int attempt = 0; !try_load(t); ++attempt)
+            pulse::restFromSpinning(attempt);
+"""),
+])
+patch('3rd_party/crill/progressive_backoff_wait.h', 'restFromSpinning', [
+    ("""#include "impl/progressive_backoff_wait_impl.h"
+""", """#include "impl/progressive_backoff_wait_impl.h"
+#include "../../tracktion_core/utilities/tracktion_PulseRest.h"
+"""),
+    ("""void progressive_backoff_wait(Predicate&& pred)
+{
+""", """void progressive_backoff_wait(Predicate&& pred)
+{
+    for (int attempt = 0; !pred(); ++attempt)
+        pulse::restFromSpinning(attempt);
+}
+
+template <typename Predicate>
+void original_progressive_backoff_wait(Predicate&& pred)
+{
+"""),
+])
+patch('tracktion_engine/audio_files/tracktion_AudioFileCache.cpp', 'pulseSpinRest', [
+    ("""                if (elapsed > 0)
+                    juce::Thread::yield();
+""", """                if (elapsed > 0)
+                    std::this_thread::sleep_for (std::chrono::microseconds (100)); // pulseSpinRest: the thread that maps the file may be waiting for this core
+"""),
+])
+patch('tracktion_engine/audio_files/tracktion_BufferedFileReader.cpp', 'pulseSpinRest', [
+    ("""            // Otherwise wait and try again
+            juce::Thread::yield();
+""", """            // Otherwise wait and try again
+            std::this_thread::sleep_for (std::chrono::microseconds (100)); // pulseSpinRest: the thread that reads the file may be waiting for this core
+"""),
+])
+patch('tracktion_engine/utilities/tracktion_CrashTracer.h', 'pulseNoCrashTracer', [
+    ("""#define CRASH_TRACER            const CrashStackTracer JUCE_JOIN_MACRO (__crashTrace, __LINE__) (__FILE__, __FUNCTION__, __LINE__, nullptr);
+""", """#define CRASH_TRACER            // pulseNoCrashTracer: every audio thread fought over one lock for this, once per plugin per block
+"""),
+    ("""#define CRASH_TRACER_PLUGIN(p)  const CrashStackTracer JUCE_JOIN_MACRO (__crashTrace, __LINE__) (__FILE__, __FUNCTION__, __LINE__, p);
+""", """#define CRASH_TRACER_PLUGIN(p)
+"""),
+])
+PY
+grep -q "restFromSpinning" "$T/tracktion_graph/utilities/tracktion_RealTimeSpinLock.h"
+grep -q "restFromSpinning" "$T/3rd_party/crill/seqlock_object.h"
+grep -q "restFromSpinning" "$T/3rd_party/crill/progressive_backoff_wait.h"
+grep -q "pulseNoCrashTracer" "$T/tracktion_engine/utilities/tracktion_CrashTracer.h"
+echo "Tracktion 자물쇠 기다리기 패치 완료"

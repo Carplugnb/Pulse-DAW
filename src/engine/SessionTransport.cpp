@@ -3,6 +3,7 @@
 #include "Session.h"
 #include "SessionInternal.h"
 #include "MidiLearnParts.h"
+#include "AudioBoost.h"
 #include "DeviceTuning.h"
 #include "Articulations.h"
 #include "InputMonitor.h"
@@ -137,6 +138,7 @@ void Session::togglePlay()
     else
     {
         prepareDrumKits();
+        audioboost::expectLoad();
         transport.play (false);
     }
 }

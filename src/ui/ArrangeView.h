@@ -226,6 +226,8 @@ public:
     std::function<void()> onShowTuner;
     /** 클립 메뉴의 'MIDI 파일로 내보내기'. */
     std::function<void()> onExportClipMidi;
+    /** 노래하는 트랙의 '노래 파일로 내보내기' 에 넣을 항목들 */
+    std::function<void (juce::PopupMenu&, te::EditItemID track)> onScoreItems;
     /** 파일 가져오기: 오디오 · MIDI · 휴대폰 녹음 · 동영상 소리 · 다른 DAW 의 곡 (여러 개도) */
     std::function<void()> onImportFiles;
     /** Pulse Band 리전의 설정 화면을 열 때 (만든 직후 · 리전 메뉴). */
@@ -411,7 +413,9 @@ private:
 
     // ---- 오토메이션 ----
     Session::AutoParam autoParam_ = Session::AutoParam::volume;
-    std::map<te::EditItemID, te::AutomatableParameter::Ptr> autoTargets_;
+    std::map<te::EditItemID, ParamRef> autoTargets_;
+    /** 트랙에서 뺀 플러그인의 조절기는 놓는다 (붙잡고 있는 동안 그 플러그인이 지워지지 못한다) */
+    void dropGoneAutoTargets();
     te::EditItemID autoTrackId_;
     int autoIndex_ = -1;
     AutoTool autoTool_ = AutoTool::point;

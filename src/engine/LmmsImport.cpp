@@ -1,7 +1,8 @@
 // LMMS 프로젝트 (.mmp · .mmpz) 가져오기: 음표 · 비트 패턴 · 트랙 음량 · 팬 · 음소거를 Pulse 트랙으로.
-// 신스 트랙은 VitaRM (이름으로 프리셋을 고른다), 샘플 드럼 트랙은 Pulse Drums 하나로 모은다 (샘플을 쓰지 않는다).
+// 신스 트랙은 Pulse Wave (이름으로 프리셋을 고른다), 샘플 드럼 트랙은 Pulse Drums 하나로 모은다 (샘플을 쓰지 않는다).
 // LMMS 의 이펙트 · 믹서 경로 · 악기 손잡이 오토메이션은 아직 옮기지 않고 보고에 센다.
 #include "Session.h"
+#include "../plugins/wave/PulseWave.h"
 #include <map>
 
 namespace pd
@@ -57,15 +58,17 @@ namespace
         return 37;
     }
 
-    /** 이름으로 VitaRM 프리셋 (1 Supersaw Lead · 2 Sub Bass · 3 Warm Pad · 4 Pluck · 5 Square Keys). */
-    int vitalProgramFor (const juce::String& name, const juce::String& instrument)
+    /** 이름에 어울리는 Pulse Wave 프리셋 */
+    const char* presetFor (const juce::String& name, const juce::String& instrument)
     {
         const auto n = name.toLowerCase();
-        if (n.contains ("bass") || instrument == "lb302") return 2;
-        if (n.contains ("pad") || n.contains ("chord") || n.contains ("string")) return 3;
-        if (n.contains ("arp") || n.contains ("pluck") || n.contains ("bell")) return 4;
-        if (n.contains ("lead") || n.contains ("saw") || n.contains ("hit")) return 1;
-        return 5;
+        if (instrument == "lb302") return "애시드";
+        if (n.contains ("bass")) return "퓨처 베이스 저음";
+        if (n.contains ("pad") || n.contains ("chord") || n.contains ("string")) return "넓은 소우 패드";
+        if (n.contains ("bell")) return "맑은 종";
+        if (n.contains ("arp") || n.contains ("pluck")) return "슈퍼소우 플럭";
+        if (n.contains ("lead") || n.contains ("saw") || n.contains ("hit")) return "슈퍼소우 리드";
+        return "네모 리드";
     }
 
     float gainFromPercent (const juce::XmlElement& e, const char* attr, float fallback)
@@ -209,7 +212,7 @@ int Session::importLmms (juce::InputStream& in, const juce::String& fileName, ju
                 skippedAutomation += ap->getNumChildElements() > 0 ? 1 : 0;
     }
 
-    // 드럼 샘플 트랙은 Pulse Drums 하나로, 나머지는 VitaRM 하나씩
+    // 드럼 샘플 트랙은 Pulse Drums 하나로, 나머지는 Pulse Wave 하나씩
     std::vector<Note> drumNotes;
     int added = 0;
     for (auto& p : parts)
@@ -254,11 +257,11 @@ int Session::importLmms (juce::InputStream& in, const juce::String& fileName, ju
     {
         if (p.notes.empty() || p.instrument == "audiofileprocessor" || p.name.containsIgnoreCase ("sidechain"))
             continue;
-        auto* t = addBuiltInTrack ("vial", p.name.isNotEmpty() ? p.name : p.instrument);
+        auto* t = addBuiltInTrack ("pulse-wave", p.name.isNotEmpty() ? p.name : p.instrument);
         if (t == nullptr)
             continue;
         if (auto* inst = instrumentOf (*t))
-            setProgram (*inst, vitalProgramFor (p.name, p.instrument));
+            setProgram (*inst, wave::presetNamed (presetFor (p.name, p.instrument)));
         // LMMS 음 번호 57 = A4 (MIDI 69). 악기 기준음을 옮겼으면 그만큼 (기본 57).
         fill (*t, p.notes, 12 + (57 - p.baseNote));
         const auto gain = p.gain * masterGain;

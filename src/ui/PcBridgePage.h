@@ -68,6 +68,7 @@ public:
     std::function<void()> onConnected;
 
     int preferredHeight (int) override { return 420; }
+    int fixedHeight (int) override { return 350; } // 상태 글이 두 줄은 보이게
 
     juce::TextEditor& hostField() { return host_; }
     juce::TextEditor& codeField() { return code_; }

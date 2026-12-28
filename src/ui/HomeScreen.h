@@ -3,6 +3,8 @@
 #include "ProjectBrowser.h"
 #include "Icons.h"
 #include "Guide.h"
+#include "MoveInButton.h"
+#include "UpdateButton.h"
 
 namespace pd
 {
@@ -168,46 +170,156 @@ private:
     IconButton more_ { "More", icons::Kind::more };
 };
 
-/** 처음 켠 사람에게: 5분 만에 첫 곡을 만들어 보는 따라 하기로 이끈다. 한 번 해 보거나 닫으면 다시 나오지 않는다. */
-class WelcomeCard : public juce::Component
+/** 첫 화면 위쪽의 알림 카드: 한 가지 일과 그 단추. X 로 닫으면 다시 나오지 않는다. */
+class NoticeCard : public juce::Component
 {
 public:
-    WelcomeCard()
+    /** closedFlag: 닫은 것을 적어 두는 설정의 이름 */
+    NoticeCard (juce::Button& action, const char* closedFlag, bool accent) : action_ (action), closedFlag_ (closedFlag), accent_ (accent)
     {
-        ui::style (start_, ui::Variant::primary);
-        addAndMakeVisible (start_);
         addAndMakeVisible (close_);
-        start_.onClick = [this] { if (onStart) onStart(); };
-        close_.onClick = [this] { settings::setFlag ("welcomeClosed", true); if (onClose) onClose(); };
+        close_.onClick = [this] { settings::setFlag (closedFlag_, true); if (onClose) onClose(); };
     }
 
-    std::function<void()> onStart, onClose;
-    juce::Button& startButton() { return start_; }
+    std::function<void()> onClose;
     juce::Button& closeButton() { return close_; }
-    static bool wanted() { return ! settings::flag ("welcomeClosed") && ! guide::finished ("song"); }
+    bool closed() const { return settings::flag (closedFlag_); }
+    void setTexts (const juce::String& title, const juce::String& text) { title_ = title; text_ = text; repaint(); }
+
+    /** 이 너비로 놓을 때의 높이. 글이 한 줄에 안 들어가면 줄을 바꾸고 단추를 아래로 내린다 (휴대폰에서 글이 잘리지 않게). */
+    int heightFor (int width) const { return fitsInRow (width) ? rowHeight : words (width).bottom + theme::size::control + theme::space::l; }
 
     void paint (juce::Graphics& g) override
     {
-        theme::drawCard (g, getLocalBounds().toFloat(), theme::primaryContainer, theme::corner::card);
-        auto r = getLocalBounds().reduced (theme::space::l, theme::space::m).withTrimmedRight (start_.getWidth() + close_.getWidth() + theme::space::m);
-        g.setColour (theme::onPrimaryContainer);
-        g.setFont (theme::font (theme::type::title, true));
-        r = r.withSizeKeepingCentre (r.getWidth(), 46);
-        g.drawText (ui::u8 ("처음이세요?"), r.removeFromTop (24), juce::Justification::centredLeft, true);
-        g.setFont (theme::font (theme::type::label));
-        g.drawText (ui::u8 ("단추를 하나씩 따라 누르면 5분 만에 첫 곡이 나와요"), r, juce::Justification::centredLeft, true);
+        theme::drawCard (g, getLocalBounds().toFloat(), accent_ ? theme::primaryContainer : theme::raised, theme::corner::card);
+        const auto w = words (getWidth());
+        w.title.draw (g, w.titleArea);
+        w.text.draw (g, w.textArea);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (theme::space::s, 0);
-        close_.setBounds (r.removeFromRight (theme::size::touch).withSizeKeepingCentre (theme::size::touch, theme::size::touch));
-        start_.setBounds (r.removeFromRight (getWidth() < 420 ? 84 : 104).withSizeKeepingCentre (getWidth() < 420 ? 84 : 104, theme::size::control));
+        auto r = getLocalBounds();
+        close_.setBounds (r.reduced (theme::space::s, 0).removeFromRight (theme::size::touch).withSizeKeepingCentre (theme::size::touch, theme::size::touch));
+        if (fitsInRow (getWidth()))
+        {
+            action_.setBounds (r.withTrimmedRight (theme::space::s + theme::size::touch).removeFromRight (actionWidth).withSizeKeepingCentre (actionWidth, theme::size::control));
+            return;
+        }
+        close_.setTopRightPosition (getWidth() - theme::space::xs, theme::space::xs);
+        action_.setBounds (r.reduced (theme::space::l).removeFromBottom (theme::size::control));
     }
 
 private:
-    juce::TextButton start_ { ui::u8 ("시작하기") };
+    static constexpr int rowHeight = 72, actionWidth = 104;
+
+    struct Words
+    {
+        juce::TextLayout title, text;
+        juce::Rectangle<float> titleArea, textArea;
+        int bottom = 0;
+    };
+
+    juce::TextLayout laidOut (const juce::String& s, float size, bool bold, float width) const
+    {
+        juce::AttributedString a;
+        a.append (s, theme::font (size, bold), accent_ ? theme::onPrimaryContainer : bold ? theme::text : theme::textDim);
+        a.setLineSpacing (2.0f);
+        juce::TextLayout l;
+        l.createLayout (a, width);
+        return l;
+    }
+
+    bool fitsInRow (int width) const
+    {
+        const auto room = (float) (width - theme::space::l - actionWidth - theme::size::touch - theme::space::s - theme::space::m);
+        const auto one = [room] (const juce::TextLayout& l) { return l.getNumLines() <= 1 && l.getWidth() <= room; };
+        return one (laidOut (title_, theme::type::title, true, room)) && one (laidOut (text_, theme::type::label, false, room));
+    }
+
+    Words words (int width) const
+    {
+        const auto row = fitsInRow (width);
+        const auto left = (float) theme::space::l, gap = 4.0f;
+        const auto titleWidth = (float) (width - theme::space::l - theme::size::touch - theme::space::xs - (row ? actionWidth : 0));
+        const auto textWidth = row ? titleWidth : (float) (width - theme::space::l * 2);
+        Words w;
+        w.title = laidOut (title_, theme::type::title, true, titleWidth);
+        w.text = laidOut (text_, theme::type::label, false, textWidth);
+        const auto total = w.title.getHeight() + gap + w.text.getHeight();
+        const auto top = row ? ((float) rowHeight - total) * 0.5f : (float) theme::space::l;
+        w.titleArea = { left, top, titleWidth, w.title.getHeight() };
+        w.textArea = { left, w.titleArea.getBottom() + gap, textWidth, w.text.getHeight() };
+        w.bottom = juce::roundToInt (w.textArea.getBottom()) + theme::space::m;
+        return w;
+    }
+
+    juce::Button& action_;
+    const juce::String closedFlag_;
+    const bool accent_;
+    juce::String title_, text_;
     IconButton close_ { ui::u8 ("닫기"), icons::Kind::close };
+};
+
+/** 처음 켠 사람에게: 5분 만에 첫 곡을 만들어 보는 따라 하기로 이끈다. 한 번 해 보거나 닫으면 다시 나오지 않는다. */
+class WelcomeCard : public NoticeCard
+{
+public:
+    WelcomeCard() : NoticeCard (start_, "welcomeClosed", true)
+    {
+        ui::style (start_, ui::Variant::primary);
+        addAndMakeVisible (start_);
+        start_.onClick = [this] { if (onStart) onStart(); };
+        setTexts (ui::u8 ("처음이세요?"), ui::u8 ("단추를 하나씩 따라 누르면 5분 만에 첫 곡이 나와요"));
+    }
+
+    std::function<void()> onStart;
+    juce::Button& startButton() { return start_; }
+    bool wanted() const { return ! closed() && ! guide::finished ("song"); }
+
+private:
+    juce::TextButton start_ { ui::u8 ("시작하기") };
+};
+
+/** 옛 Pulse 에 있는 곡을 가져온다: 가져올 곡이 있을 때만 나온다. */
+class MoveInCard : public NoticeCard
+{
+public:
+    MoveInCard() : NoticeCard (bring_, "moveInClosed", true)
+    {
+        addAndMakeVisible (bring_);
+    }
+
+    MoveInButton& button() { return bring_; }
+    bool wanted() const { return ! closed() && (bring_.offer().songs > 0 || bring_.state() == MoveInButton::State::bringing); }
+    void refresh()
+    {
+        if (const auto& o = bring_.offer(); o.songs > 0)
+            setTexts (ui::u8 ("옛 Pulse 에 있던 곡 ") + juce::String (o.songs) + ui::u8 ("개를 가져올까요?"),
+                      ui::u8 ("소리 · 프리셋 · 목소리도 함께 와요 (") + juce::File::descriptionOfSizeInBytes (o.bytes) + ")");
+    }
+
+private:
+    MoveInButton bring_;
+};
+
+/** 옛 Pulse(공개판)에서: 새 Pulse 를 받아 옮겨 가게 한다. 새 앱이 올라와 있고 아직 안 깔았을 때만 나온다. */
+class NewAppCard : public NoticeCard
+{
+public:
+    NewAppCard() : NoticeCard (get_, "newAppClosed", true)
+    {
+        addAndMakeVisible (get_);
+        setTexts (ui::u8 ("새 Pulse 가 나왔어요"), ui::u8 ("옆에 따로 깔려요. 곡은 새 앱이 그대로 가져가고, 깔아 둔 Windows 플러그인도 계속 써요"));
+        get_.onInstalled = [this] { offered = false; if (onClose) onClose(); updater::open (updater::other); };
+    }
+
+    UpdateButton& button() { return get_; }
+    bool offered = false;
+    bool wanted() const { return offered && ! closed(); }
+
+private:
+    UpdateButton get_ { updater::other };
 };
 
 /** 첫 화면: 앱을 켜면 여기서 시작한다.
@@ -230,8 +342,14 @@ public:
         guides_.setTooltip (ui::u8 ("화면의 단추를 가리키며 한 걸음씩 알려 줘요"));
         addAndMakeVisible (guides_);
         welcome_.onStart = [this] { if (onFirstSong) onFirstSong(); };
-        welcome_.onClose = [this] { layoutBody(); };
-        body_.addChildComponent (welcome_);
+        for (NoticeCard* card : { (NoticeCard*) &welcome_, (NoticeCard*) &moveIn_, (NoticeCard*) &newApp_ })
+        {
+            card->onClose = [this] { layoutBody(); };
+            body_.addChildComponent (*card);
+        }
+        moveIn_.button().onChange = [this] { moveIn_.refresh(); layoutBody(); };
+        moveIn_.button().onBrought = [this] { refresh(); };
+        moveIn_.button().onMessage = newApp_.button().onMessage = [this] (const juce::String& text) { say (text); };
         ui::style (audio_, ui::Variant::ghost);
         audio_.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
         settings_.onClick = [this] { if (onSettings) onSettings(); };
@@ -264,7 +382,7 @@ public:
         addTemplate (Session::ProjectTemplate::band, ui::u8 ("밴드 반주"), ui::u8 ("Pulse Band 드러머 · 베이스 · 건반이 알아서 연주"), { c (4), c (1), c (2) });
         addTemplate (Session::ProjectTemplate::recording, ui::u8 ("녹음"), ui::u8 ("목소리·악기를 받을 오디오 트랙 + 건반"), { c (6), c (0) });
         addTemplate (Session::ProjectTemplate::demo, ui::u8 ("데모 곡"), ui::u8 ("바로 들어 보는 4트랙 예제"), { c (1), c (0), c (2), c (3) });
-        addTemplate (Session::ProjectTemplate::canon, ui::u8 ("VitaRM 데모 · 캐논"), ui::u8 ("파헬벨 캐논을 VitaRM 신스로 편곡한 5트랙 16마디"), { c (4), c (1), c (2), c (3), c (0) });
+        addTemplate (Session::ProjectTemplate::canon, ui::u8 ("신스 데모 · 캐논"), ui::u8 ("파헬벨 캐논을 Pulse Wave 신스로 편곡한 5트랙 16마디"), { c (4), c (1), c (2), c (3), c (0) });
         {
             auto* t = tiles_.add (new TemplateTile (ui::u8 ("파일로 시작"), ui::u8 ("오디오 · 녹음 · 동영상 소리 · MIDI · DAWproject"), { c (5) }));
             t->onClick = [this] { startFromFile(); };
@@ -311,7 +429,18 @@ public:
             infos_.push_back (Session::readProjectInfo (f));
         continue_.setProject (session_.currentFile(), Session::readProjectInfo (session_.currentFile()));
         allLabel_.setText (ui::u8 ("모든 프로젝트 (") + juce::String (files_.size()) + ")", juce::dontSendNotification);
+        // 옛 Pulse 에 곡이 있는지: 앱을 켜고 한 번만 찾아본다 (그 뒤로는 설정에서)
+        if (! edition::gplParts && ! std::exchange (lookedForOld_, true) && ! moveIn_.closed())
+            moveIn_.button().look();
         rebuild();
+    }
+
+    /** 새 앱이 나와 있다 (공개판에서만): 카드를 보인다 */
+    void offerNewApp()
+    {
+        newApp_.offered = true;
+        if (getWidth() > 0)
+            layoutBody();
     }
 
     // ---- 시험용 ----
@@ -321,6 +450,8 @@ public:
     TemplateTile* templateTile (int i) const { return tiles_[i]; }
     ContinueCard& continueCard() { return continue_; }
     WelcomeCard& welcomeCard() { return welcome_; }
+    MoveInCard& moveInCard() { return moveIn_; }
+    NewAppCard& newAppCard() { return newApp_; }
     juce::Button& guidesButton() { return guides_; }
     juce::TextEditor& searchBox() { return search_; }
     ui::Segmented& sortControl() { return sort_; }
@@ -361,11 +492,19 @@ private:
         const auto inner = width - pad * 2;
         int y = space::s;
 
-        welcome_.setVisible (WelcomeCard::wanted());
-        if (welcome_.isVisible())
+        // 알림 카드는 한 번에 하나만: 옮길 곡이 있으면 그것부터
+        const std::pair<NoticeCard*, bool> cards[] = { { &moveIn_, moveIn_.wanted() }, { &newApp_, newApp_.wanted() }, { &welcome_, welcome_.wanted() } };
+        auto shown = false;
+        for (const auto& [card, wanted] : cards)
         {
-            welcome_.setBounds (pad, y, inner, 72);
-            y += 72 + space::m;
+            card->setVisible (wanted && ! shown);
+            if (! card->isVisible())
+                continue;
+            shown = true;
+            const auto h = card->heightFor (inner);
+            card->setBounds (pad, y, inner, h);
+            card->resized(); // 글만 바뀌어도 단추의 자리가 달라진다
+            y += h + space::m;
         }
 
         const auto continueH = narrow() ? 168 : 120;
@@ -473,7 +612,10 @@ private:
     void open (const juce::File& f)
     {
         if (f == session_.currentFile() || session_.open (f))
+        {
             enter();
+            say (session_.takeRecoveryMessage()); // 백업으로 되살렸거나, 이 앱에 없는 악기를 바꿨으면
+        }
         else
             say (ui::u8 ("파일을 열지 못했어요."));
     }
@@ -608,6 +750,9 @@ private:
         juce::PopupMenu m;
         m.addItem (ui::u8 ("오디오 (WAV · FLAC · OGG · 스템)…"), [this] { showExportPage(); });
         m.addItem (ui::u8 ("MIDI 파일 (모든 트랙)…"), [this] { transfer_.exportMidi (nullptr, [this] (bool, const juce::String& msg) { say (msg); }); });
+        juce::PopupMenu song;
+        transfer_.addScoreItems (song, {}, [this] (bool, const juce::String& msg) { say (msg); });
+        m.addSubMenu (ui::u8 ("노래 파일 (음과 가사)"), song);
         m.addSectionHeader (ui::u8 ("다른 DAW로"));
         m.addItem (ui::u8 ("DAWproject (Bitwig · Studio One · Cubase)…"), [this] { transfer_.exportForDaw (false, [this] (bool, const juce::String& msg) { say (msg); }); });
         m.addItem (ui::u8 ("Reaper 프로젝트 (.rpp + 오디오)…"), [this] { transfer_.exportForDaw (true, [this] (bool, const juce::String& msg) { say (msg); }); });
@@ -645,6 +790,9 @@ private:
     juce::Label title_;
     juce::TextButton audio_ { ui::u8 ("오디오") }, guides_ { ui::u8 ("따라 하기") };
     WelcomeCard welcome_;
+    MoveInCard moveIn_;
+    NewAppCard newApp_;
+    bool lookedForOld_ = false;
     IconButton settings_ { "Settings", icons::Kind::settings };
     juce::Viewport view_;
     juce::Component body_;

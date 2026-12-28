@@ -30,6 +30,7 @@ public:
     }
 
     int preferredHeight (int) override { return 82 + 4 * rowHeight + 70; }
+    int fixedHeight (int width) override { return preferredHeight (width); }
 
     void resized() override
     {

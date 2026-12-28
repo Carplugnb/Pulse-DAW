@@ -143,6 +143,7 @@ public:
     /** 오디오 리전의 빠르기를 찾아 맞추기 (프로젝트 템포 · 리전 따라가기). */
     void showClipTempo (te::AudioClipBase&);
     /** 버스의 이펙트를 플러그인 화면에 연다. */
+    void openEffect (te::AudioTrack&, const juce::String& id);
     void openBus (Session::Bus);
     /** 다른 앱에서 넘어온 것을 갈라 연다: 로그인하고 돌아온 주소 · 소리 · 플러그인 파일. */
     void openShared (const juce::StringArray&);
@@ -170,6 +171,11 @@ public:
     /** 작은 화면에서 플러그인 화면이 창 전체를 혼자 쓰는 중 */
     bool pluginHasWholeWindow() const { return soloPlugin(); }
     bool isRenderingWithGpu() const { return gl_.isAttached(); }
+    /** 앱이 뒤로 갔다 / 돌아왔다. 화면이 사라지기 전에 GPU 로 그리기를 놓는다 (App::suspended). */
+    void setAway (bool away);
+    bool isAway() const { return away_; }
+    /** 시험: 뒤로 가도 GPU 그리기를 그대로 둔다 (0.21 까지처럼. 시나리오 8 이 둘을 견준다) */
+    static bool keepGpuWhenAway;
     void toggleMaximized() { setMaximized (! maximized_); }
     /** 위 트랙과 아래 영역 사이 손잡이 (시험에서도 쓴다). */
     juce::Rectangle<int> handleArea() const;
@@ -328,7 +334,9 @@ private:
     void timerCallback() override;
     /** 시스템이 메모리를 줄여 달라고 할 때 (onTrimMemory). level: 안드로이드 TRIM_MEMORY_* 값. */
     void releaseMemory (int level);
+    ui::ScrollGuard scrollGuard_;
     InspectorPanel inspector_;
+    InspectorView inspectorView_ { inspector_ };
     std::unique_ptr<juce::Component> overlay_;
     std::unique_ptr<GuideOverlay> guide_;
     std::unique_ptr<HomeScreen> home_;
@@ -349,6 +357,7 @@ private:
     void renderProbeTick();
     int probePhase_ = 0, probeStep_ = 0;
     bool probeForceSoftware_ = false;
+    bool away_ = false;
     double probeSum_[2] {}, probeMax_[2] {}, probeFrame_[2] {};
     double hapticLatencyMs_ = -1.0;
     juce::String shownRecordError_;
@@ -367,6 +376,13 @@ private:
     float panelFraction_ = 0.46f;
     float fractionBeforeDetail_ = 0.0f;
     bool maximized_ = false, autoMaximized_ = false;
+    /** 휴대폰을 눕혔다: 높이가 모자라서 음을 다듬는 화면, 믹서, 열어 둔 악기 · 이펙트 하나는 처음부터 화면을 다 쓴다 (손잡이를 톡 하면 트랙과 나눠 본다).
+        플러그인 목록은 나눈 채로 둔다: 트랙을 골라 가며 보는 화면이다 */
+    bool phoneSideways() const { return getHeight() < 420 && getWidth() > getHeight(); }
+    bool wantsWholePhone (Panel p) const { return p == Panel::editor || p == Panel::mixer || (p == Panel::plugins && plugins_.detail() != nullptr); }
+    bool splitSideways_ = false; // 눕힌 휴대폰에서 사람이 트랙과 나눠 놓았다 (돌렸다 와도 그대로)
+    bool wasSideways_ = false, fillsPhone_ = false; // fillsPhone_: 눕혀서 저절로 커졌다 (사람이 손잡이로 키운 것과 다르다)
+    void fitPanelToPhone();
     float dragStartFraction_ = 0.0f;
     bool draggingHandle_ = false;
     enum class Area { arrange, editor } lastArea_ = Area::arrange;

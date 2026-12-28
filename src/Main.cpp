@@ -1,15 +1,14 @@
 #include <cstdlib>
 #include <iostream>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "Edition.h"
 #include "engine/AudioBoost.h"
+#include "engine/Leaving.h"
 #include "engine/LinkSync.h"
 #include "engine/StallTrace.h"
 #include "engine/Session.h"
-#include "tests/PaintBench.h"
 #include "tests/ClockedAudioDevice.h"
-#include "tests/PerfBench.h"
-#include "tests/SelfTest.h"
-#include "tests/UiTest.h"
+#include "tests/TestRuns.h"
 #include "tests/DeviceScenario.h"
 #include "ui/AppSettings.h"
 #include "ui/MainComponent.h"
@@ -220,7 +219,7 @@ public:
 
         if (commandLine.contains ("--selftest"))
         {
-            setApplicationReturnValue (runSelfTest());
+            setApplicationReturnValue (selfTestMain());
             quit();
             return;
         }
@@ -228,14 +227,14 @@ public:
        #if JUCE_MODAL_LOOPS_PERMITTED
         if (commandLine.contains ("--paintbench"))
         {
-            setApplicationReturnValue (runPaintBench());
+            setApplicationReturnValue (benchMain (true));
             quit();
             return;
         }
 
         if (commandLine.contains ("--perfbench"))
         {
-            setApplicationReturnValue (runPerfBench());
+            setApplicationReturnValue (benchMain (false));
             quit();
             return;
         }
@@ -243,7 +242,7 @@ public:
         if (commandLine.contains ("--uitest"))
         {
             const auto outDir = juce::File::getCurrentWorkingDirectory().getChildFile ("uitest-output");
-            setApplicationReturnValue (runUiTest (outDir));
+            setApplicationReturnValue (uiTestMain (outDir));
             quit();
             return;
         }
@@ -267,7 +266,8 @@ public:
         folders::ensureAll();
         folders::migrateOnce();
         folders::renameLegacyFolders();
-        bridge::setup::finishPending(); // 받아 둔 새 Windows 런타임이 있으면 프로젝트를 열기 전에 갈아 끼운다
+        if (edition::windowsHere)
+            bridge::setup::finishPending(); // 받아 둔 새 Windows 런타임이 있으면 프로젝트를 열기 전에 갈아 끼운다
 
         session_ = std::make_unique<Session> (Session::defaultProjectsFolder(), true);
         stalltrace::mark ("session ready");
@@ -279,7 +279,8 @@ public:
             window_->main().showHome(); // 켜면 프로젝트 목록부터
             window_->main().offerWhatsNew();
             // Windows 플러그인용 런타임을 뒤에서 미리 받아 깔아 둔다 (안드로이드, Wi-Fi 에서). 켜는 일을 방해하지 않게 조금 뒤에
-            juce::Timer::callAfterDelay (8000, [] { bridge::setup::startAtLaunch(); });
+            if (edition::windowsHere)
+                juce::Timer::callAfterDelay (8000, [] { bridge::setup::startAtLaunch(); });
         }
        #if ! JUCE_ANDROID
         if (scenario)
@@ -293,6 +294,8 @@ public:
                     scenario_.reset();
                     if (session_ != nullptr)
                         session_->save();
+                    stalltrace::expectQuick (5000);
+                    stalltrace::mark ("leaving");
                     DeviceScenario::finishActivity();
                     quit();
                 });
@@ -301,13 +304,18 @@ public:
 
     void shutdown() override
     {
-        stalltrace::stop();
+        leaving::guard (10000);
+        stalltrace::mark ("closing");
         runtimeCheck_.reset();
         bridge::setup::stop();
         scenario_.reset();
         window_.reset();
+        stalltrace::mark ("the window is gone");
         session_.reset(); // 바뀐 게 있으면 여기서 저장된다
+        stalltrace::mark ("the session is gone");
+        bridge::waitForLeavingHosts (2500); // 지운 플러그인의 프로세스를 남겨 두고 끝나지 않는다
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+        stalltrace::stop();
     }
 
     /** 안드로이드에서 앱이 뒤로 가거나 다른 앱으로 넘어갈 때. 언제 꺼질지 모르니 바로 저장한다. */
@@ -329,10 +337,16 @@ public:
             const bridge::StatePatience patience (2500);
             session_->save();
         }
+        if (window_ != nullptr)
+            window_->main().setAway (true);
+        if (systeminfo::isClosing())
+            leaving::guard (10000);
     }
 
     void resumed() override
     {
+        if (window_ != nullptr)
+            window_->main().setAway (false);
         if (session_ != nullptr && std::exchange (linkPaused_, false))
             session_->link().setEnabled (true);
     }

@@ -1,4 +1,5 @@
 #include "PulseSounds.h"
+#include "../BlockLock.h"
 
 namespace pd::sounds
 {
@@ -222,7 +223,7 @@ void PulseSoundsProcessor::prepareToPlay (double sampleRate, int blockSize)
 void PulseSoundsProcessor::reset()
 {
     const juce::SpinLock::ScopedLockType sl (lock_);
-    rack_.stop();
+    rack_.restart();
 }
 
 void PulseSoundsProcessor::handle (const juce::MidiMessage& m, int articulation)
@@ -260,8 +261,8 @@ void PulseSoundsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     if (isNonRealtime())
         waitUntilLoaded (60000); // 파일로 뽑을 때는 녹음을 다 읽고 나서
 
-    const juce::SpinLock::ScopedTryLockType tl (lock_);
-    if (! tl.isLocked() || buffer.getNumChannels() < 1)
+    const BlockLock lock (lock_, isNonRealtime());
+    if (! lock.held() || buffer.getNumChannels() < 1)
         return;
     rack_.setOffline (isNonRealtime());
     for (int i = 0; i < Patch::maxMacros; ++i)

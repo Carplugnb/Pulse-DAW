@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 #include <optional>
+#include "../Edition.h"
 #include "../engine/AppFolders.h"
 #include "../net/ApkDelta.h"
 
@@ -10,7 +11,7 @@ namespace pd
 
 /** 앱 자체 업데이트.
 
-    CI가 Cloudflare R2 버킷(공개 주소 downloadBase)에 APK와 latest.json을 올린다 (내보내는 트래픽 요금이 없다):
+    CI가 GitHub 릴리스(와 열쇠가 있으면 Cloudflare R2 버킷)에 APK와 latest.json을 올린다:
 
         android/latest.json
         { "version": "0.14.0", "versionCode": 1400, "apk": "https://…/android/PocketDAW-0.14.0-arm64.apk",
@@ -27,12 +28,22 @@ namespace updater
     // R2 버킷(pocketdaw-releases: 안에서만 쓰는 이름)에 붙인 공개 주소. 사람에게 보이는 이름은 Pulse.
     // 바꾸면 .github/workflows/android-publish.yml의 DOWNLOAD_BASE도 같이 바꾼다.
     #define POCKETDAW_DOWNLOAD_BASE "https://pulse.semanti-symptom.org"
-    inline constexpr const char* downloadBase  = POCKETDAW_DOWNLOAD_BASE;
-    inline constexpr const char* latestJsonUrl = POCKETDAW_DOWNLOAD_BASE "/android/latest.json";
-    // 먼저 보는 곳: GitHub 릴리스 (공개 저장소라 키가 필요 없다). CI 가 main 빌드마다 android-latest 릴리스에
-    // APK 와 latest.json 을 올린다. 거기서 못 받으면 R2 주소를 본다.
-    inline constexpr const char* githubLatestJsonUrl = "https://github.com/Carplugnb/Pulse-DAW/releases/download/android-latest/latest.json";
-    inline constexpr const char* releasesPage  = "https://github.com/Carplugnb/Pulse-DAW/releases/tag/android-latest";
+    #define PULSE_RELEASES "https://github.com/Carplugnb/Pulse-DAW/releases"
+
+    /** 앱 하나가 새 판을 받는 곳. 두 판(src/Edition.h)은 다른 앱이라 릴리스도 따로다: CI 가 main 빌드마다 둘 다 올린다.
+        먼저 GitHub 릴리스를 보고 (공개 저장소라 키가 필요 없다), 거기서 못 받으면 R2 주소를 본다. */
+    struct Channel
+    {
+        const char* json;     // 최신 정보
+        const char* mirror;   // 첫 곳에서 못 받을 때 (없으면 nullptr)
+        const char* page;     // 사람이 보는 곳
+        const char* app;      // 앱의 이름표 (applicationId)
+    };
+    inline constexpr Channel openChannel   { PULSE_RELEASES "/download/android-latest/latest.json", POCKETDAW_DOWNLOAD_BASE "/android/latest.json", PULSE_RELEASES "/tag/android-latest", "com.pocketdaw.app" };
+    inline constexpr Channel closedChannel { PULSE_RELEASES "/download/pulse-latest/latest.json", nullptr, PULSE_RELEASES "/tag/pulse-latest", "com.semantilabs.daw" };
+    /** 이 앱의 것과, 함께 쓰는 다른 앱의 것 */
+    inline constexpr const Channel& mine  = edition::gplParts ? openChannel : closedChannel;
+    inline constexpr const Channel& other = edition::gplParts ? closedChannel : openChannel;
 
     struct Info
     {
@@ -93,10 +104,12 @@ namespace updater
     void plan (Info&);
 
     /** latest.json을 받는다 (기다린다: 메시지 스레드가 아닌 곳에서). */
-    inline std::optional<Info> fetch (juce::String& error, int timeoutMs = 15000)
+    inline std::optional<Info> fetch (juce::String& error, const Channel& from = mine, int timeoutMs = 15000)
     {
-        for (auto* url : { githubLatestJsonUrl, latestJsonUrl })
+        for (auto* url : { from.json, from.mirror })
         {
+            if (url == nullptr)
+                continue;
             int status = 0;
             auto in = juce::URL (url).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
                                                              .withConnectionTimeoutMs (timeoutMs)
@@ -121,9 +134,9 @@ namespace updater
     bool isNewer (const Info&);
 
     /** 받은 APK를 둘 곳 (앱 캐시) */
-    inline juce::File downloadFile()
+    inline juce::File downloadFile (const Channel& of = mine)
     {
-        return folders::cache().getChildFile ("update.apk");
+        return folders::cache().getChildFile (&of == &mine ? "update.apk" : "other-app.apk");
     }
 
     /** APK를 받는다. progress는 0~1. */
@@ -202,11 +215,14 @@ namespace updater
     /** 그 설정 화면을 연다 */
     void openInstallPermissionSettings();
     /** 설치를 시작한다. ""이면 안드로이드 확인 창이 곧 뜬다. 아니면 오류. */
-    juce::String install (const juce::File& apk);
+    juce::String install (const juce::File& apk, const Channel& of = mine);
+    /** 그 앱이 깔려 있는지, 그 앱을 연다 (안드로이드) */
+    bool installed (const Channel&);
+    bool open (const Channel&);
     /** 마지막 설치 결과 ("ok", "pending", "error …", 아직 없으면 "") */
     juce::String lastInstallStatus();
     /** 최신 버전 정보 열기 (데스크톱) */
-    inline void openReleasesPage() { juce::URL (releasesPage).launchInDefaultBrowser(); }
+    inline void openReleasesPage (const Channel& of = mine) { juce::URL (of.page).launchInDefaultBrowser(); }
 
     /** 하루 한 번 자동 확인할 때인지, 확인한 시각 기록 */
     bool dueForAutoCheck();

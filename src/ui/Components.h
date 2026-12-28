@@ -4,6 +4,7 @@
 #include "Icons.h"
 #include "A11y.h"
 #include "Theme.h"
+#include "ScrollGuard.h"
 
 /** 공통 컴포넌트 (docs/DESIGN.md). 화면마다 따로 만들지 말고 여기 것을 쓴다. */
 namespace pd::ui
@@ -207,7 +208,15 @@ public:
                 g.strokePath (tick, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 label = juce::Rectangle<float> (tickBox.getRight() + 6.0f, cell.getY(), textW + 2.0f, cell.getHeight());
             }
-            g.drawFittedText (options_[i], label.toNearestInt(), juce::Justification::centred, 1, 0.8f);
+            if (textW > label.getWidth() && cell.getHeight() >= 36.0f && options_[i].containsChar (' '))
+            {
+                // 좁으면 두 줄로, 띄어 쓴 자리에서 나눈다 ("1/16 / 셋잇단")
+                auto two = label.withSizeKeepingCentre (label.getWidth(), 32.0f).toNearestInt();
+                g.drawFittedText (options_[i].upToLastOccurrenceOf (" ", false, false), two.removeFromTop (16), juce::Justification::centred, 1, 0.8f);
+                g.drawFittedText (options_[i].fromLastOccurrenceOf (" ", false, false), two, juce::Justification::centred, 1, 0.8f);
+            }
+            else
+                g.drawFittedText (options_[i], label.toNearestInt(), juce::Justification::centred, 1, 0.8f);
             if (i > 0)
             {
                 g.setColour (theme::outline.withMultipliedAlpha (alpha));
@@ -220,7 +229,7 @@ public:
 
     void mouseUp (const juce::MouseEvent& e) override
     {
-        if (options_.isEmpty() || ! getLocalBounds().contains (e.getPosition()))
+        if (options_.isEmpty() || ! getLocalBounds().contains (e.getPosition()) || ScrollGuard::scrolling (e))
             return;
         setSelected ((int) ((float) e.x / ((float) getWidth() / (float) options_.size())), juce::sendNotification);
     }
@@ -521,7 +530,7 @@ class Snackbar : public juce::Component, private juce::Timer
 public:
     // 옆 칸·아래 영역이 나중에 열려도 가려지지 않게 늘 위에
     Snackbar() { setInterceptsMouseClicks (true, false); setVisible (false); setAlwaysOnTop (true); }
-    /** 이 높이(부모 좌표) 아래는 덮지 않는다 (0 = 없음). 아래 영역의 위쪽 끝을 준다. */
+    /** 이 높이(부모 좌표) 아래는 덮지 않는다 (0 = 없음). 아래 영역이나 아래 막대의 위쪽 끝을 준다. */
     std::function<int()> avoidBelow;
 
     /** 알림 + 오른쪽 동작 단추 (예: "되돌리기"). 동작이 있으면 조금 더 오래 보인다. */
@@ -538,6 +547,7 @@ public:
     void show (const juce::String& text)
     {
         a11y::announce (text);
+        shownAt_ = juce::Time::getMillisecondCounter();
         text_ = text;
         actionLabel_.clear();
         action_ = nullptr;
@@ -574,7 +584,8 @@ public:
             bool overlayOpen = false;
             for (auto* c : p->getChildren())
                 overlayOpen = overlayOpen || (c != this && c->isVisible() && c->getProperties()["pdOverlay"]);
-            auto y = overlayOpen ? 12 : p->getHeight() - 48 - 88;
+            // 눕힌 휴대폰처럼 낮으면 맨 아래에: 88 을 띄우면 화면 한가운데, 피아노 롤의 음 위에 뜬다
+            auto y = overlayOpen ? 12 : p->getHeight() - 48 - (p->getHeight() < 520 ? 12 : 88);
             // 아래 영역(건반 · 피아노 롤)이 열려 있으면 그 위로: 알림이 건반을 덮어 첫 음이 안 눌렸다
             if (! overlayOpen && avoidBelow)
                 if (const auto limit = avoidBelow(); limit > 0)
@@ -614,6 +625,11 @@ public:
 
     void mouseUp (const juce::MouseEvent& e) override
     {
+        // 밑에 있던 리전이나 음을 누르려던 손가락 밑에 막 뜨기도 한다. 뜨자마자 누른 것과 길게 누른 것은 이 알림을 누른 것이 아니다
+        // (리전을 길게 눌렀는데 '프로젝트를 맞추기' 가 눌려 곡의 빠르기가 바뀌었다)
+        const auto held = e.getLengthOfMousePress();
+        if (held > 500 || (int) (juce::Time::getMillisecondCounter() - shownAt_) - held < 350)
+            return;
         auto action = actionArea().contains (e.getPosition()) ? action_ : nullptr;
         setVisible (false);
         if (action)
@@ -632,6 +648,7 @@ private:
     }
     int actionWidth() const { return juce::jmax (96, (int) actionLabel_.length() * 14 + 32); }
     void timerCallback() override { stopTimer(); setVisible (false); }
+    juce::uint32 shownAt_ = 0;
     juce::String text_, actionLabel_;
     std::function<void()> action_;
 };
@@ -692,9 +709,15 @@ struct SheetContent
 {
     virtual ~SheetContent() = default;
     virtual int preferredHeight (int width) = 0;
+    /** 스스로 줄거나 밀리지 않는 내용이 꼭 있어야 하는 높이. 시트가 이보다 낮으면 (눕힌 휴대폰) 시트가 대신 밀어 준다.
+        0 = 안에서 알아서 한다 (목록이나 스크롤이 있다) */
+    virtual int fixedHeight (int width) { juce::ignoreUnused (width); return 0; }
     /** 태블릿 대화상자일 때 원하는 너비 (0 이면 기본 너비). 짧은 메뉴가 큰 창에 덩그러니 뜨지 않게. */
     virtual int preferredWidth() { return 0; }
 };
+
+/** 줄이 늘거나 줄어 원하는 높이가 달라졌다: 담고 있는 시트를 다시 놓는다. */
+inline void sheetContentChanged (juce::Component& content);
 
 /** 모든 겹침 화면의 틀. 태블릿은 가운데 카드, 폰은 아래에서 올라오는 시트.
     페이지를 쌓을 수 있고, ×·바깥 톡·제목줄 아래로 끌기·뒤로 가기로 닫힌다. */
@@ -710,6 +733,10 @@ public:
         close_.onClick = [this] { close(); };
         back_.onClick = [this] { back(); };
         action_.onClick = [this] { if (! pages_.empty() && pages_.back().action) pages_.back().action(); };
+        addChildComponent (scroll_);
+        scroll_.setScrollBarsShown (true, false);
+        scroll_.setScrollBarThickness (6);
+        scroll_.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
         push (title, std::move (content));
         // 시트 자신이 포커스를 받는다. 받지 않으면 시트를 띄울 때 포커스가 안의 첫 글자 칸으로 넘어가
         // 안드로이드 화면 키보드가 저절로 올라와 화면을 가린다 (글자 칸은 직접 눌렀을 때만 키보드가 뜨게).
@@ -738,8 +765,8 @@ public:
     {
         if (pages_.empty())
             return;
-        if (auto* old = pages_.back().content.get())
-            removeChildComponent (old);
+        if (auto* old = pages_.back().content.get(); old != nullptr && old->getParentComponent() != nullptr)
+            old->getParentComponent()->removeChildComponent (old);
         pages_.back().content = std::move (c);
         if (auto* now = pages_.back().content.get())
             addAndMakeVisible (*now);
@@ -856,7 +883,7 @@ public:
             action_.setBounds (header.removeFromRight (juce::jmax (76, action_.getBestWidthForHeight (theme::size::control) + theme::space::l))
                                    .reduced (theme::space::s, (theme::size::header - theme::size::control) / 2));
         if (auto* c = content())
-            c->setBounds (panel);
+            place (*c, panel);
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -914,6 +941,47 @@ private:
         juce::String actionText;
         std::function<void()> action;
     };
+
+    /** 내용을 시트 안에 놓는다. 다 안 들어가면 밀어서 보게: 전에는 눕힌 휴대폰에서 아래쪽 단추가 눌려 없어지거나 화면 밖에 있었다 */
+    void place (juce::Component& c, juce::Rectangle<int> area)
+    {
+        const auto needs = [&c] (int width)
+        {
+            if (auto* form = dynamic_cast<FormList*> (&c))
+                return form->heightFor (width);
+            auto* sc = dynamic_cast<SheetContent*> (&c);
+            return sc != nullptr ? sc->fixedHeight (width) : 0;
+        };
+        const auto scrolls = needs (area.getWidth()) > area.getHeight();
+        scroll_.setVisible (scrolls);
+        if (! scrolls)
+        {
+            if (scroll_.getViewedComponent() == &c)
+            {
+                scroll_.setViewedComponent (nullptr, false);
+                addAndMakeVisible (c);
+            }
+            c.setBounds (area);
+            return;
+        }
+        const auto width = area.getWidth() - scroll_.getScrollBarThickness();
+        c.setSize (width, needs (width));
+        if (scroll_.getViewedComponent() != &c)
+        {
+            keepDragsOfSliders (c);
+            scroll_.setViewedComponent (&c, false);
+        }
+        scroll_.setBounds (area);
+    }
+
+    /** 슬라이더를 끄는 동안에는 밀리지 않게 */
+    static void keepDragsOfSliders (juce::Component& c)
+    {
+        if (dynamic_cast<juce::Slider*> (&c) != nullptr)
+            c.setViewportIgnoreDragFlag (true);
+        for (auto* child : c.getChildren())
+            keepDragsOfSliders (*child);
+    }
 
     int panelWidth() const
     {
@@ -987,6 +1055,7 @@ private:
     }
 
     std::vector<Page> pages_;
+    juce::Viewport scroll_; // 내용이 시트보다 길 때만
     IconButton close_ { u8 ("닫기"), icons::Kind::close }, back_ { u8 ("뒤로"), icons::Kind::back };
     juce::TextButton action_;
     float progress_ = 1.0f, progressStart_ = 1.0f;
@@ -994,6 +1063,15 @@ private:
     bool closing_ = false, wide_ = false;
     int dragStartY_ = -1, dragOffset_ = 0;
 };
+
+inline void sheetContentChanged (juce::Component& content)
+{
+    if (auto* sheet = content.findParentComponentOfClass<Sheet>())
+    {
+        sheet->resized();
+        sheet->repaint();
+    }
+}
 
 /** 내용을 위아래로 밀 수 있게 감싼다 (폼이 시트보다 길 때). */
 class Scroller : public juce::Component, public SheetContent

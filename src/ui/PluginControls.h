@@ -46,11 +46,23 @@ inline juce::Array<te::AutomatableParameter*> mainParameters (te::Plugin& p, int
     }
 
     // 내장 신스는 타일에 먼저 보일 파라미터를 고른다 (목록 앞쪽이 늘 쓸 만한 것은 아니므로)
-    if (builtInIdOf (p) == "vial")
+    static const std::map<juce::String, std::vector<const char*>> first {
+        { "vial", { "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Filter 1 Cutoff", "Volume" } },
+        { "pulse-wave", { "매크로 1", "매크로 2", "매크로 3", "매크로 4", "필터 1 밝기", "전체 음량" } },
+        { "pulse-voice", { "굵게 ↔ 어리게", "숨", "꺾기", "떨림", "겹쳐 부르기", "음량" } },
+        { "pulse-reverb", { "길이", "섞기", "크기", "처음 틈", "고음 길이", "비키기" } },
+        { "pulse-eq", { "2번 크기", "3번 크기", "4번 크기", "5번 크기", "6번 크기", "7번 크기" } },
+        { "pulse-comp", { "기준", "세기", "누르는 빠르기", "놓는 빠르기", "따뜻함", "섞기" } },
+        { "pulse-delay", { "왼쪽 박자", "되풀이", "섞기", "비키기", "고음 자르기", "좌우로 튀기" } },
+        { "pulse-shape", { "한 바퀴", "음량", "필터", "좌우", "부드럽게", "섞기" } },
+        { "pulse-motion", { "빠르기", "깊이", "울림", "섞기", "종류", "좌우 벌리기" } },
+        { "pulse-drive", { "거칠게", "밝기", "저음", "고음", "섞기", "내보내는 크기" } },
+    };
+    if (const auto names = first.find (builtInIdOf (p)); names != first.end())
     {
-        for (auto* name : { "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Filter 1 Cutoff", "Volume" })
+        for (auto* name : names->second)
             for (auto* param : p.getAutomatableParameters())
-                if (param->getParameterName() == name && result.size() < maxCount)
+                if (param->getParameterName() == juce::String::fromUTF8 (name) && result.size() < maxCount)
                     result.add (param);
         if (! result.isEmpty())
             return result;
@@ -159,7 +171,7 @@ private:
         }
     }
 
-    te::AutomatableParameter::Ptr param_;
+    ParamRef param_;
     juce::Slider slider_;
     juce::String name_;
     bool horizontal_ = false;
@@ -269,9 +281,10 @@ namespace preset_ui
         w->addTextEditor ("name", suggested);
         w->addButton (juce::String::fromUTF8 ("저장"), 1, juce::KeyPress (juce::KeyPress::returnKey));
         w->addButton (juce::String::fromUTF8 ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
-        w->enterModalState (true, juce::ModalCallbackFunction::create ([&session, ptr = te::Plugin::Ptr (&plugin), w, done] (int result)
+        // 창이 떠 있는 동안 플러그인을 붙들지 않는다 (그 사이 다른 프로젝트를 열 수 있다)
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([&session, ptr = te::SafeSelectable<te::Plugin> (&plugin), w, done] (int result)
         {
-            if (result != 1)
+            if (result != 1 || ptr == nullptr)
                 return;
             juce::String error;
             const auto file = presets::save (*ptr, w->getTextEditorContents ("name"), error);
@@ -286,10 +299,10 @@ namespace preset_ui
         chooser() = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("프리셋 가져오기 · ") + plugin.getName(),
                                                          juce::File(), presets::patternsFor (plugin) + ";*.zip");
         chooser()->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                [&session, ptr = te::Plugin::Ptr (&plugin), done] (const juce::FileChooser& fc)
+                                [&session, ptr = te::SafeSelectable<te::Plugin> (&plugin), done] (const juce::FileChooser& fc)
         {
             const auto url = fc.getURLResult();
-            if (url.isEmpty())
+            if (url.isEmpty() || ptr == nullptr)
                 return;
             const auto name = nameOf (url);
             auto in = ui::openUrlStream (url);
@@ -312,7 +325,9 @@ namespace preset_ui
                     done();
                 return;
             }
-            const auto stored = in != nullptr ? presets::importStream (*ptr, *in, name, error) : juce::File();
+            juce::File stored;
+            if (in != nullptr)
+                session.changePlugin (*ptr, "Load a preset", [&] { stored = presets::importStream (*ptr, *in, name, error); });
             if (in == nullptr)
                 error = juce::String::fromUTF8 ("파일을 열지 못했어요");
             tell (session, stored.existsAsFile() ? juce::String::fromUTF8 ("프리셋을 불러오고 프리셋 폴더에 넣었어요: ") + stored.getFileNameWithoutExtension()
@@ -361,15 +376,15 @@ inline juce::PopupMenu programMenu (Session& session, te::Plugin& p, juce::Compo
     const auto names = session.programNames (p);
     const auto current = session.currentProgram (p);
     const auto loaded = presets::loadedName (p);
-    const auto ptr = te::Plugin::Ptr (&p);
+    const te::SafeSelectable<te::Plugin> ptr (&p); // 메뉴가 플러그인을 붙들지 않게
     auto* near = target.getTopLevelComponent();
 
     juce::PopupMenu m;
-    m.addItem (juce::String::fromUTF8 ("현재 소리를 프리셋으로 저장…"), [&session, ptr, near, changed] { preset_ui::saveAs (session, *ptr, near, changed); });
-    m.addItem (juce::String::fromUTF8 ("파일에서 가져오기…"), [&session, ptr, changed] { preset_ui::importFile (session, *ptr, changed); });
+    m.addItem (juce::String::fromUTF8 ("현재 소리를 프리셋으로 저장…"), [&session, ptr, near, changed] { if (auto* q = ptr.get()) preset_ui::saveAs (session, *q, near, changed); });
+    m.addItem (juce::String::fromUTF8 ("파일에서 가져오기…"), [&session, ptr, changed] { if (auto* q = ptr.get()) preset_ui::importFile (session, *q, changed); });
     {
         juce::PopupMenu out;
-        out.addItem (juce::String::fromUTF8 ("Pulse 프리셋 (.pdpreset)"), [&session, ptr] { preset_ui::exportFile (session, *ptr, false); });
+        out.addItem (juce::String::fromUTF8 ("Pulse 프리셋 (.pdpreset)"), [&session, ptr] { if (auto* q = ptr.get()) preset_ui::exportFile (session, *q, false); });
         juce::StringArray native;
         if (auto* inst = presets::instanceOf (p); inst != nullptr && dynamic_cast<WrappedProcessor*> (inst) == nullptr)
         {
@@ -379,7 +394,7 @@ inline juce::PopupMenu programMenu (Session& session, te::Plugin& p, juce::Compo
                 native = pdbridge::presetfiles::extensionsFor (*inst);
         }
         if (! native.isEmpty())
-            out.addItem (juce::String::fromUTF8 ("플러그인 형식 (.") + native[0] + ")", [&session, ptr] { preset_ui::exportFile (session, *ptr, true); });
+            out.addItem (juce::String::fromUTF8 ("플러그인 형식 (.") + native[0] + ")", [&session, ptr] { if (auto* q = ptr.get()) preset_ui::exportFile (session, *q, true); });
         m.addSubMenu (juce::String::fromUTF8 ("내보내기"), out);
     }
 
@@ -396,7 +411,10 @@ inline juce::PopupMenu programMenu (Session& session, te::Plugin& p, juce::Compo
             auto pick = [&session, ptr, f, changed]
             {
                 juce::String error;
-                if (! presets::load (*ptr, f, error))
+                auto ok = true;
+                if (auto* q = ptr.get())
+                    session.changePlugin (*q, "Load a preset", [&] { ok = presets::load (*q, f, error); });
+                if (! ok)
                     preset_ui::tell (session, error);
                 if (changed)
                     changed();

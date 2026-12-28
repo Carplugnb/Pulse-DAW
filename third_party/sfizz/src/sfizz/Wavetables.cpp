@@ -409,10 +409,9 @@ WavetableMulti WavetableMulti::createForHarmonicProfile(
 
 const WavetableMulti* WavetableMulti::getSilenceWavetable()
 {
-    static WavetableMulti wm;
-    static bool initialized { false };
-
-    if (!initialized) {
+    // PocketDAW: made once, even when several instruments are loaded at the same time
+    static const WavetableMulti silence = [] {
+        WavetableMulti wm;
         constexpr unsigned numTables = WavetableMulti::numTables();
         wm.allocateStorage(1);
         for (unsigned m = 0; m < numTables; ++m) {
@@ -420,9 +419,9 @@ const WavetableMulti* WavetableMulti::getSilenceWavetable()
             *ptr = 0;
         }
         wm.fillExtra();
-        initialized = true;
-    }
-    return &wm;
+        return wm;
+    }();
+    return &silence;
 }
 
 void WavetableMulti::allocateStorage(unsigned tableSize)

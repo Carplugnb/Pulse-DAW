@@ -5,6 +5,7 @@
 #include "../plugins/BuiltIns.h"
 #include "../bridge/Bridge.h"
 #include "../../bridge/PresetFiles.h"
+#include "StandIns.h"
 
 /** 플러그인 프리셋 (앱 전용 폴더 Presets/<플러그인 이름>/).
 
@@ -76,17 +77,18 @@ inline bool canLoad (te::Plugin& p, const juce::File& f)
     return extensionsFor (p).contains (f.getFileExtension().trimCharactersAtStart (".").toLowerCase());
 }
 
-/** 프리셋 폴더의 파일 (하위 폴더 포함, 이름 순). */
+/** 프리셋 폴더의 파일 (하위 폴더 포함, 이름 순). 이 판에 없는 플러그인의 것(VitaRM 폴더의 .vital)은 대신하는 것(Pulse Wave) 아래에 보인다. */
 inline juce::Array<juce::File> list (te::Plugin& p)
 {
-    juce::Array<juce::File> files;
-    const auto folder = folderFor (p);
-    if (! folder.isDirectory())
-        return files;
+    juce::Array<juce::File> files, folders { folderFor (p) };
+    for (const auto& name : standins::foldersFor (builtInIdOf (p)))
+        folders.add (folders::presets (name));
 
-    for (auto& f : folder.findChildFiles (juce::File::findFiles, true))
-        if (! f.getFileName().startsWithChar ('.') && canLoad (p, f))
-            files.add (f);
+    for (const auto& folder : folders)
+        if (folder.isDirectory())
+            for (auto& f : folder.findChildFiles (juce::File::findFiles, true))
+                if (! f.getFileName().startsWithChar ('.') && canLoad (p, f))
+                    files.add (f);
 
     struct ByPath { static int compareElements (const juce::File& a, const juce::File& b)
                     { return a.getFullPathName().compareNatural (b.getFullPathName()); } } order;
@@ -121,6 +123,13 @@ inline bool applyXml (te::Plugin& p, const juce::XmlElement& xml, juce::String& 
     }
     if (xml.getStringAttribute ("plugin") != keyOf (p))
     {
+        // 다른 플러그인의 것이라도 이 플러그인이 대신하는 것(VitaRM → Pulse Wave)이면 옮겨서 쓴다
+        if (const auto* saved = xml.getFirstChildElement())
+            if (auto state = standins::converted (p.engine, juce::ValueTree::fromXml (*saved)); state.isValid() && state[te::IDs::filename].toString() == builtInIdentifier (builtInIdOf (p)))
+            {
+                p.restorePluginStateFromValueTree (state);
+                return true;
+            }
         error = juce::String::fromUTF8 ("다른 플러그인의 프리셋이에요 (") + xml.getStringAttribute ("pluginName") + ")";
         return false;
     }

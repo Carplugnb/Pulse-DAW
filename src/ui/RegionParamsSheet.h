@@ -35,6 +35,7 @@ public:
     }
 
     int preferredHeight (int) override { return midi_ ? 4 * rowH + 2 * 22 + 52 + 24 : rowH + 24; }
+    int fixedHeight (int width) override { return preferredHeight (width); }
 
     void resized() override
     {

@@ -379,6 +379,8 @@ void Session::writeAutoValue (AutoWriter& w, double now)
 
 void Session::beginParamGesture (te::AutomatableParameter* p)
 {
+    if (p != nullptr)
+        holdKnob (*p);
     if (p == nullptr || autoWriteMode_ == AutoWriteMode::read || ! isPlaying())
         return;
 
@@ -405,6 +407,8 @@ void Session::beginParamGesture (te::AutomatableParameter* p)
 
 void Session::endParamGesture (te::AutomatableParameter* p)
 {
+    if (p != nullptr)
+        releaseKnob (*p, isWritingAutomation (p)); // 오토메이션으로 쓴 것은 그 되돌리기에 든다
     for (size_t i = 0; i < autoWriters_.size(); ++i)
     {
         auto& w = autoWriters_[i];

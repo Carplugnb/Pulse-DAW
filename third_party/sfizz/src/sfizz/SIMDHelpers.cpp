@@ -206,7 +206,12 @@ bool getSIMDOpStatus<float>(SIMDOps op)
 
 void initializeSIMDDispatchers()
 {
-    simdDispatch<float>().resetStatus();
+    // PocketDAW: once. It ran for every instrument that was made, under the feet of those that were playing
+    static const bool once = [] {
+        simdDispatch<float>().resetStatus();
+        return true;
+    }();
+    (void) once;
 }
 
 ///

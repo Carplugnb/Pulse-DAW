@@ -190,6 +190,9 @@ public:
         sustain_ = false;
         held_ = 0;
         bend_ = bendGoal_ = mod_ = 0.0f;
+        turn_.fill (0); // 번갈아 쓰는 녹음도 처음부터: 같은 곡은 언제 뽑아도 같은 소리
+        noiseTurn_ = 0;
+        dice_ = {};
     }
     int sounding() const
     {

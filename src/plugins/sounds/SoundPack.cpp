@@ -140,15 +140,16 @@ private:
     {
         while (! threadShouldExit())
         {
-            bool busy = false;
+            bool busy = false, soon = false;
             {
                 const juce::ScopedLock sl (lock_);
                 collect();
                 busy = work();
                 tidy();
+                soon = ! jobs_.empty();
             }
             if (! busy)
-                bell_.wait (jobs_.empty() ? 500 : 15);
+                bell_.wait (soon ? 15 : 500);
         }
     }
 

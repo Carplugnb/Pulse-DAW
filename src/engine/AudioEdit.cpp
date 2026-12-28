@@ -174,6 +174,8 @@ juce::File Session::renderClipsToTempFile (const std::vector<te::Clip*>& clips, 
         r.usePlugins = usePlugins;
         r.useMasterPlugins = false;
         r.checkNodesForAudio = false;
+        if (usePlugins)
+            addUnheardSources (r); // 다른 트랙을 듣고 눌리는 소리는 눌린 채로
         temp.deleteFile();
         for (auto* c : clips)
             makeStretchedCopy (*c);
@@ -250,6 +252,10 @@ te::WaveAudioClip* Session::bounceInPlace (te::Clip& clip)
             // 리전 길이는 원래대로 (뒤에 받아 둔 울림은 리전 끝을 늘이면 들린다)
             result->setEnd (te::TimePosition::fromSeconds (beatsToSeconds (startBeat + lengthBeats)), true);
             result->setName (original->getName());
+            // 함께 쓰는 울림으로 보내던 만큼 그대로 보낸다 (볼륨 뒤에서 갈라지는 소리라 만든 오디오에는 담기지 않는다)
+            for (const auto which : buses())
+                if (const auto amount = busSend (*source, which); amount > 0.0f)
+                    setBusSend (*bounced, which, amount, false);
             original->setMuted (true);
             select (bounced, result);
         }

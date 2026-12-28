@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Edition.h"
 #include "TestUtils.h"
 #include "ClockedAudioDevice.h"
 #include "LinkPeer.h"
@@ -22,6 +23,13 @@ inline void selfTestLink (Checker& check)
         return done();
     };
 
+    if (! edition::link)
+    {
+        Session session (freshFolder ("link"), false);
+        session.link().setEnabled (true);
+        check (! session.link().isEnabled(), "this build has no Link, and switching it on does nothing");
+        return;
+    }
     Session session (freshFolder ("link"), false);
     session.newProject (true);
     session.setLoopEnabled (false);

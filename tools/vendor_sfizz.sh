@@ -22,7 +22,7 @@ copy_tree () { # <원본> <대상> : 소스·헤더·라이선스만
 copy_tree "$SFIZZ/src" "$DST/src"
 cp "$SFIZZ/LICENSE" "$DST/LICENSE"
 # tunings(Surge tuning-library)는 Dexed가 가진 새 헤더 전용 판을 같이 쓴다 (같은 이름공간이 두 벌 링크되지 않게)
-for d in atomic_queue cephes cpuid hiir jsl kiss_fft spline st_audiofile threadpool; do
+for d in atomic_queue cephes cpuid hiir jsl kiss_fft spline st_audiofile; do
     copy_tree "$SFIZZ/external/$d" "$DST/external/$d"
 done
 # jsl은 확장자 없는 헤더(allocator, memory)를 쓴다

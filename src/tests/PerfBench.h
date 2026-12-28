@@ -329,6 +329,34 @@ inline int runPerfBench()
             if (ms > 8.0 || mb > 3.0)
                 print ("make " + info.id, ms, juce::String (mb, 1) + " MB in use each");
         }
+        // 아무 소리도 없을 때 드는 셈 (배터리): 폰처럼 96 표본 블록, 소리 한 번 내고 여운이 끝난 뒤
+        for (const auto& info : builtInPlugins())
+        {
+            WrappedProcessor p (info.create(), describe (info), &info);
+            p.setPlayConfigDetails (p.getTotalNumInputChannels(), 2, 48000.0, 96);
+            p.prepareToPlay (48000.0, 96);
+            juce::AudioBuffer<float> buffer (juce::jmax (2, p.getTotalNumInputChannels()), 96);
+            const auto run = [&] (double seconds, bool sound)
+            {
+                for (int b = 0; b < (int) (seconds * 500.0); ++b)
+                {
+                    juce::MidiBuffer midi;
+                    buffer.clear();
+                    if (sound && b == 0 && info.isInstrument)
+                        midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+                    else if (sound && b == 50 && info.isInstrument)
+                        midi.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+                    else if (sound && b == 0)
+                        buffer.setSample (0, 0, 0.5f);
+                    p.processBlock (buffer, midi);
+                }
+            };
+            run (12.0, true);
+            const auto t = cpuMs();
+            run (2.0, false);
+            if (const auto share = (cpuMs() - t) / 2000.0 * 100.0; share > 0.02)
+                print ("silent " + info.id, share, "% of a core");
+        }
         for (const auto* id : { "vial", "obxf", "dexed" })
         {
             session.newProject (Session::ProjectTemplate::empty);

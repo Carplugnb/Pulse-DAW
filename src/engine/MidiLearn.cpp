@@ -108,7 +108,7 @@ void Session::rebuildMappingCache()
         if (item.hasType (mapId))
             if (auto plugin = te::findPluginForID (*edit_, te::EditItemID::fromVar (item[mapPluginId])))
                 if (auto param = plugin->getAutomatableParameterByID (item[mapParamId].toString()))
-                    mappingCache_[{ juce::jlimit (1, 16, (int) item[mapChannelId]), (int) item[mapCcId] }].push_back (param);
+                    mappingCache_[{ juce::jlimit (1, 16, (int) item[mapChannelId]), (int) item[mapCcId] }].push_back (param.get());
     mappingCacheDirty_ = false;
 }
 

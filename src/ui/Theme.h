@@ -199,6 +199,8 @@ public:
     void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height, float sliderPosProportional,
                            float rotaryStartAngle, float rotaryEndAngle, juce::Slider&) override;
     juce::Label* createSliderTextBox (juce::Slider&) override;
+    /** 속성 gutterLeft · gutterRight 만큼 손잡이가 다니는 자리를 좁힌다 (그 자리에는 다른 것이 놓인다. 값은 폭을 다 쓴다) */
+    juce::Slider::SliderLayout getSliderLayout (juce::Slider&) override;
     juce::Font getLabelFont (juce::Label&) override;
     /** 속성 "singleLine" 이 켜진 라벨은 한 줄로, 넘치면 끝을 … 로 (단어 중간에서 줄을 바꾸지 않게) */
     void drawLabel (juce::Graphics&, juce::Label&) override;
@@ -254,6 +256,14 @@ inline bool& animationsEnabled()
     static bool on = true;
     return on;
 }
+
+/** 화면에 떠 있는지: 안 보이는 그림은 셈하지 않는다. 자동 시험은 창을 띄우지 않아서 늘 떠 있는 것으로 친다. */
+inline bool& everythingOnScreen()
+{
+    static bool on = false;
+    return on;
+}
+inline bool onScreen (const juce::Component& c) { return everythingOnScreen() || c.isShowing(); }
 
 /** 부품 안의 작은 움직임 (스위치 손잡이, 버튼 바탕, 고른 칸): 0..1 값을 감속 곡선으로 옮기며 주인을 다시 그린다.
     움직임이 꺼져 있으면 바로 그 값이 된다. */

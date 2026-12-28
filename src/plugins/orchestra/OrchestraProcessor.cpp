@@ -1,5 +1,6 @@
 #include "OrchestraProcessor.h"
 #include "OrchestraEditor.h"
+#include "../BlockLock.h"
 #include <sfizz.hpp>
 
 namespace pd::orchestra
@@ -93,6 +94,7 @@ void OrchestraProcessor::startLoad (Instrument inst)
             const juce::SpinLock::ScopedLockType sl (engineLock_);
             std::swap (engine_, engine);
             noteArt_.fill (0);
+            freeWheeling_ = false; // 새 악기는 실시간 방식으로 시작한다: 렌더링이면 다음 블록에서 다시 켠다
         }
         engine.reset(); // 옛 인스턴스는 여기(읽기 스레드)에서 지운다
 
@@ -182,11 +184,12 @@ void OrchestraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     const auto numSamples = buffer.getNumSamples();
 
     // 렌더링(오프라인)에서는 읽는 중인 악기를 기다린다. 실시간 재생에서는 기다리지 않고 조용히 지나간다.
-    if (isNonRealtime() && loading_.load())
+    const auto offline = isNonRealtime();
+    if (offline && loading_.load())
         loaded_.wait (60000);
 
-    const juce::SpinLock::ScopedTryLockType tl (engineLock_);
-    if (! tl.isLocked() || engine_ == nullptr || engine_->synths.empty())
+    const BlockLock lock (engineLock_, offline);
+    if (! lock.held() || engine_ == nullptr || engine_->synths.empty())
         return;
 
     auto& synths = engine_->synths;

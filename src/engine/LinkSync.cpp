@@ -1,7 +1,9 @@
 #include "LinkSync.h"
 #include "AudioStream.h"
 #include "Session.h"
+#include "../Edition.h"
 
+#if PULSE_LINK
 #if JUCE_LINUX || JUCE_ANDROID
  #define LINK_PLATFORM_LINUX 1
 #elif JUCE_MAC
@@ -382,3 +384,28 @@ void LinkSync::timerCallback()
 }
 
 } // namespace pd
+
+#else // Link 없이 빌드한 판 (src/Edition.h): 화면에 이 기능이 나오지 않고, 불러도 아무 일도 하지 않는다
+
+namespace pd
+{
+std::function<void (bool)> LinkSync::holdNetwork;
+struct LinkSync::Impl {};
+LinkSync::LinkSync (Session& s) : session_ (s) { juce::ignoreUnused (session_); }
+LinkSync::~LinkSync() = default;
+void LinkSync::setEnabled (bool) {}
+bool LinkSync::isEnabled() const { return false; }
+int LinkSync::numPeers() const { return 0; }
+bool LinkSync::isFollowing() const { return false; }
+void LinkSync::setStartStopSync (bool on) { startStop_ = on; }
+bool LinkSync::startStopSync() const { return startStop_; }
+void LinkSync::setNudgeMs (int ms) { nudge_ = ms; }
+int LinkSync::nudgeMs() const { return nudge_; }
+bool LinkSync::isWaiting() const { return false; }
+double LinkSync::beatsUntilStart() const { return 0.0; }
+double LinkSync::errorMs() const { return 0.0; }
+double LinkSync::aligned (double beat) const { return beat; }
+void LinkSync::timerCallback() {}
+} // namespace pd
+
+#endif

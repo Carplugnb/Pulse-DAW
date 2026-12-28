@@ -41,7 +41,7 @@ public:
         reset_.onClick = [this] { if (auto* c = clip()) { session_.resetFlex (*c); repaint(); } };
         addAndMakeVisible (reset_);
         ui::style (fit_, ui::Variant::ghost);
-        fit_.onClick = [this] { zoom_ = 1.0; scroll_ = 0.0; repaint(); };
+        fit_.onClick = [this] { zoom_ = 1.0; scroll_ = 0.0; layoutBar(); repaint(); };
         addAndMakeVisible (fit_);
         // 음높이: 단선율 녹음의 음을 막대로 보고 위아래로 끌어 옮긴다 (원본은 그대로, 새 파일로)
         pitch_.setTooltip (ui::u8 ("음높이: 음(막대)을 위아래로 끌어 옮겨요. 두 번 톡 = 가장 가까운 반음에"));
@@ -203,20 +203,34 @@ public:
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override { pointer_.mouseWheelMove (e, w); }
     void mouseMagnify (const juce::MouseEvent& e, float s) override { pointer_.mouseMagnify (e, s); }
 
-    void resized() override
+    void resized() override { layoutBar(); }
+
+    /** 도구 줄. 세워 든 휴대폰에서는 지금 쓸 일이 있는 단추에만 자리를 준다. */
+    void layoutBar()
     {
         auto bar = getLocalBounds().removeFromTop ((int) barH).reduced (8, 6);
-        flex_.setBounds (bar.removeFromLeft (86));
-        bar.removeFromLeft (6);
-        pitch_.setBounds (bar.removeFromLeft (76));
-        bar.removeFromLeft (6);
-        takes_.setBounds (bar.removeFromLeft (76));
-        bar.removeFromLeft (6);
+        const auto narrow = bar.getWidth() < 480;
+        const auto gap = narrow ? 4 : 6;
+        const auto put = [&] (juce::TextButton& b, int width)
+        {
+            b.setBounds (bar.removeFromLeft (width));
+            bar.removeFromLeft (gap);
+        };
+        put (flex_, 86);
+        put (pitch_, narrow ? 64 : 76);
+        if (takes_.isVisible() || ! narrow)
+            put (takes_, narrow ? 64 : 76);
         // 모드에 맞는 보조 단추 하나 (TimeBend: 마커 지우기, 음높이: 음 맞추기)
-        reset_.setBounds (bar.removeFromLeft (120));
-        correct_.setBounds (reset_.getBounds());
-        fit_.setBounds (bar.removeFromRight (84));
-        titleArea_ = bar.reduced (8, 0);
+        auto& extra = pitchMode_ ? correct_ : reset_;
+        reset_.setVisible (! pitchMode_ && ! takeMode_ && (! narrow || reset_.isEnabled()));
+        correct_.setVisible (pitchMode_);
+        if (extra.isVisible() || ! narrow)
+            put (extra, narrow ? 104 : 120);
+        // 확대한 것을 되돌리는 단추: 좁으면 확대했을 때만 (오므려도 된다)
+        const auto fitWidth = narrow ? 76 : 84;
+        fit_.setVisible (! narrow || (zoom_ > 1.01 && bar.getWidth() >= fitWidth));
+        fit_.setBounds (bar.removeFromRight (fit_.isVisible() ? fitWidth : 0));
+        titleArea_ = bar.reduced (narrow ? 4 : 8, 0);
     }
 
     void paint (juce::Graphics& g) override
@@ -825,6 +839,7 @@ private:
         zoom_ = juce::jlimit (1.0, 64.0, zoom_ * scaleX);
         scroll_ = juce::jlimit (0.0, juce::jmax (0.0, zoom_ - 1.0), anchor * zoom_ - (double) (centre.x - a.getX()) / a.getWidth()
                                                                       - (double) delta.x / a.getWidth());
+        layoutBar();
         repaint();
     }
 
@@ -838,8 +853,6 @@ private:
         reset_.setEnabled (c != nullptr && on && session_.flexMarkers (*c).size() > 2);
         ui::style (pitch_, pitchMode_ ? ui::Variant::primary : ui::Variant::secondary);
         pitch_.setEnabled (c != nullptr);
-        reset_.setVisible (! pitchMode_ && ! takeMode_);
-        correct_.setVisible (pitchMode_);
         correct_.setEnabled (c != nullptr && notesReady() && ! notes_.empty());
         if (pitchMode_ && c != nullptr && currentFile() != notesFile_)
             requestNotes();
@@ -849,6 +862,7 @@ private:
             takeMode_ = false;
         ui::style (takes_, takeMode_ ? ui::Variant::primary : ui::Variant::secondary);
         flex_.setEnabled (c != nullptr && ! pitchMode_ && ! takeMode_);
+        layoutBar();
     }
 
     void selectionChanged() override

@@ -331,6 +331,18 @@ public:
             onChange (beats());
     }
 
+    juce::PopupMenu choicesMenu()
+    {
+        juce::PopupMenu m;
+        for (int i = 0; i < (int) choices_.size(); ++i)
+            m.addItem (choices_[(size_t) i].label, true, i == index_, [safe = juce::Component::SafePointer<SnapButton> (this), i]
+            {
+                if (safe != nullptr)
+                    safe->setIndex (i);
+            });
+        return m;
+    }
+
 private:
     // 자석 기호 + 값 ("1/16"). 꾹 누르면 설명
     void updateText() { setButtonText (choices_[(size_t) index_].label); }
@@ -352,13 +364,7 @@ public:
 private:
     HoldHint hint_ { *this };
 
-    void showMenu()
-    {
-        juce::PopupMenu m;
-        for (int i = 0; i < (int) choices_.size(); ++i)
-            m.addItem (choices_[(size_t) i].label, true, i == index_, [this, i] { setIndex (i); });
-        ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (this));
-    }
+    void showMenu() { ui::showMenu (choicesMenu(), juce::PopupMenu::Options().withTargetComponent (this)); }
 
     std::vector<Choice> choices_;
     int index_;

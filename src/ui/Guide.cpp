@@ -2,8 +2,10 @@
 #include "AppSettings.h"
 #include "MainComponent.h"
 #include "PluginImport.h"
+#include "../Edition.h"
 #include "SessionPlayerSheet.h"
 #include "../plugins/BuiltIns.h"
+#include "../engine/VoiceScore.h"
 
 namespace pd
 {
@@ -167,7 +169,12 @@ const Step listen { "들어 보세요", "재생 단추를 누르세요. 다시 �
                     [] (MainComponent& m) { work (m); }, playButton, [] (MainComponent& m) { return sessionOf (m).isPlaying(); }, playNow };
 
 const Step exportSong { "파일로 만들어요", "WAV · FLAC · OGG 파일이나 트랙별 파일로 내보내서 어디로든 보낼 수 있어요. 곡은 저절로 저장되니 나중에 여기를 눌러 언제든 다시 내보내면 돼요.",
-                        [] (MainComponent& m) { work (m); }, [] (MainComponent& m) { return rectOf (m, &m.controlBar().projectsButton()); }, {},
+                        [] (MainComponent& m)
+                        {
+                            work (m);
+                            if (rectOf (m, &m.controlBar().projectsButton()).isEmpty())
+                                m.showPanel (MainComponent::Panel::none); // 폰에서 플러그인이 화면을 다 쓰고 있었으면
+                        }, [] (MainComponent& m) { return rectOf (m, &m.controlBar().projectsButton()); }, {},
                         [] (MainComponent& m) { m.showExport(); }, "지금 내보내기" };
 
 std::vector<Lesson> make()
@@ -334,8 +341,93 @@ std::vector<Lesson> make()
             }, "Pulse Tune 넣기" },
           exportSong } });
 
-    // ---- Windows 플러그인 ----
-    list.push_back ({ "windows", "Windows 플러그인 쓰기", "Serum 같은 PC용 VST 를 파일 하나로 깔아요", icons::Kind::plus,
+    // ---- 노래시키기 ----
+    list.push_back ({ "sing", "가사로 노래시키기", "음에 가사를 적으면 목소리가 불러요 · 3분", icons::Kind::piano,
+        [] (MainComponent& m)
+        {
+            auto& s = sessionOf (m);
+            stopNow (m);
+            s.newProject (Session::ProjectTemplate::empty);
+            work (m);
+            s.setBpm (96.0);
+            if (auto* t = s.addBuiltInTrack ("pulse-voice", ui::u8 ("노래")))
+                if (auto* c = s.createClip (*t, 0.0, 16.0))
+                {
+                    static const struct { double beat, length; int pitch; } tune[] = { { 0, 1, 64 }, { 1, 1, 67 }, { 2, 1, 69 }, { 3, 1, 67 }, { 4, 1, 64 }, { 5, 1, 62 }, { 6, 2, 60 },
+                                                                                       { 8, 1, 62 }, { 9, 1, 64 }, { 10, 1, 67 }, { 11, 1, 64 }, { 12, 2, 62 }, { 14, 2, 60 } };
+                    for (const auto& n : tune)
+                        c->getSequence().addNote (n.pitch, te::BeatPosition::fromBeats (n.beat), te::BeatDuration::fromBeats (n.length), 100, 0, nullptr);
+                    s.select (t, c);
+                }
+            s.setLoopRange (0.0, 16.0);
+            s.setLoopEnabled (true);
+            s.undoManager().clearUndoHistory();
+            m.showPanel (MainComponent::Panel::editor);
+            m.editorPanel().setStepMode (false);
+        },
+        { { "들어 보세요", "가락만 적어 뒀고 가사는 아직 없어요. 재생하면 '라' 로 불러요.",
+            {}, playButton, [] (MainComponent& m) { return sessionOf (m).isPlaying(); }, playNow },
+          { "가사를 적어요", "'가사' 를 누르고 적으면 음마다 한 글자씩 들어가요. 한글 · 가나 · 로마자를 섞어도 되고, 틀어 둔 채로 고쳐도 바로 불러요.",
+            [] (MainComponent& m)
+            {
+                m.showPanel (MainComponent::Panel::editor);
+                m.editorPanel().setToolsFolded (false); // 단추가 있는 도구 줄이 보이게
+            },
+            [] (MainComponent& m) { return rectOf (m, &m.editorPanel().articulationButton()); },
+            [] (MainComponent& m)
+            {
+                auto* c = sessionOf (m).selectedClip();
+                if (c == nullptr)
+                    return false;
+                int words = 0;
+                for (auto* n : c->getSequence().getNotes())
+                    words += voicescore::get (*n).isNotEmpty() ? 1 : 0;
+                return words >= 4 && dynamic_cast<ui::Sheet*> (m.overlay()) == nullptr; // 다 적고 창을 닫으면
+            },
+            [] (MainComponent& m)
+            {
+                m.showOverlay (nullptr);
+                if (auto* c = sessionOf (m).selectedClip())
+                    sessionOf (m).batch ("Lyrics", [&]
+                    {
+                        const auto& all = c->getSequence().getNotes();
+                        const std::vector<te::MidiNote*> notes (all.begin(), all.end());
+                        voicescore::spread (notes, ui::u8 ("오늘 밤은 노래해 우리 둘이 여기"), &sessionOf (m).undoManager());
+                    });
+                m.editorPanel().repaint();
+            } },
+          { "부르는 법을 바꿔요", "목소리의 화면이에요. 위의 이름을 눌러 '트로트 꺾기' 나 '속삭임' 같은 부르는 법을 고르고, 손잡이로 꺾기 · 떨림 · 숨을 다듬어요.",
+            [] (MainComponent& m)
+            {
+                if (auto* t = sessionOf (m).selectedTrack())
+                    if (auto* inst = sessionOf (m).instrumentOf (*t))
+                    {
+                        memory.count = sessionOf (m).currentProgram (*inst);
+                        m.showPanel (MainComponent::Panel::plugins);
+                        m.pluginsArea().openEditor (t->itemID, inst->itemID, true);
+                    }
+            },
+            [] (MainComponent& m) { auto* d = m.pluginsArea().detail(); return d != nullptr ? rectOf (m, &d->programButton()) : juce::Rectangle<int>(); },
+            [] (MainComponent& m)
+            {
+                auto* t = sessionOf (m).selectedTrack();
+                auto* inst = t != nullptr ? sessionOf (m).instrumentOf (*t) : nullptr;
+                return inst != nullptr && sessionOf (m).currentProgram (*inst) != memory.count;
+            },
+            [] (MainComponent& m)
+            {
+                if (auto* t = sessionOf (m).selectedTrack())
+                    if (auto* inst = sessionOf (m).instrumentOf (*t))
+                        sessionOf (m).setProgram (*inst, juce::jmax (0, sessionOf (m).programNames (*inst).indexOf (ui::u8 ("트로트 꺾기"))));
+                playNow (m);
+            } },
+          { "다른 목소리도 돼요", "앱에 든 것은 로봇 목소리예요. UTAU 형식의 목소리 묶음(.zip)을 가지고 있으면 여기서 가져와 그 목소리로 부르게 할 수 있어요. 목소리마다 만든 이의 이용 규약이 있으니 읽어 보세요.",
+            {}, [] (MainComponent& m) { auto* d = m.pluginsArea().detail(); return d != nullptr && d->voiceScreen() != nullptr ? rectOf (m, &d->voiceScreen()->voiceButton()) : juce::Rectangle<int>(); } },
+          exportSong } });
+
+    // ---- Windows 플러그인 ---- (이 앱이 스스로 돌리는 판에서만)
+    if (edition::windowsHere)
+        list.push_back ({ "windows", "Windows 플러그인 쓰기", "Serum 같은 PC용 VST 를 파일 하나로 깔아요", icons::Kind::plus,
         [] (MainComponent& m) { work (m); },
         { { "설치 파일을 골라요", "플러그인을 산 사이트에서 Windows용 설치 파일을 받아 두고, 여기서 그 파일만 고르세요. 처음 한 번은 준비에 몇 분 걸려요.",
             [] (MainComponent& m) { m.showPluginImport(); },

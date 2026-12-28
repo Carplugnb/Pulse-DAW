@@ -57,7 +57,7 @@ juce::String engineNotice()
     return u8 ("샘플 재생 엔진: sfizz (BSD 2-Clause, sfizz contributors)\n"
                "sfizz가 쓰는 라이브러리: Abseil (Apache-2.0), pugixml (MIT), dr_libs (퍼블릭 도메인·MIT-0), stb_vorbis (퍼블릭 도메인·MIT), "
                "libaiff (MIT 계열, Marco Trillo), st_audiofile (BSD-2), atomic_queue (MIT), kiss_fft (BSD-3), spline (BSD-3), cpuid (BSD-3), "
-               "hiir (WTFPL), jsl (Boost 1.0), ThreadPool (zlib), cephes (Netlib)\n"
+               "hiir (WTFPL), jsl (Boost 1.0), cephes (Netlib)\n"
                "각 라이선스 전문은 소스의 third_party/sfizz 폴더에 있어요.");
 }
 

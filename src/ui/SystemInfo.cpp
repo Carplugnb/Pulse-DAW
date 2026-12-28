@@ -120,6 +120,22 @@ void pretendShared (const juce::String& address)
     }, false);
 }
 
+/** 액티비티에 묻는다: 인자 없이 예 · 아니오로 답하는 것 */
+static bool askActivity (const char* question)
+{
+    auto* env = juce::getEnv();
+    const auto activity = juce::getMainActivity();
+    if (env == nullptr || activity == nullptr)
+        return false;
+    const juce::LocalRef<jclass> cls { env->GetObjectClass (activity.get()) };
+    const auto m = env->GetMethodID (cls, question, "()Z");
+    const auto yes = m != nullptr && env->CallBooleanMethod (activity.get(), m);
+    return ! juce::jniCheckHasExceptionOccurredAndClear() && yes;
+}
+
+bool isClosing() { return askActivity ("isFinishing"); }
+bool isInFront() { return askActivity ("hasWindowFocus"); }
+
 bool coverForTest (bool cover)
 {
     return call ([cover] (JNIEnv* env, jclass cls) -> bool
@@ -290,6 +306,8 @@ int takeMemoryTrimLevel() { return 0; }
 static juce::StringArray& sharedForTest() { static juce::StringArray a; return a; }
 juce::StringArray takeSharedFiles() { auto out = sharedForTest(); sharedForTest().clear(); return out; }
 void pretendShared (const juce::String& url) { sharedForTest().add (url); }
+bool isClosing() { return false; }
+bool isInFront() { return true; }
 bool coverForTest (bool) { return false; }
 juce::File copyContentUri (const juce::String&, const juce::File&) { return {}; }
 juce::StringArray deviceAndChip()

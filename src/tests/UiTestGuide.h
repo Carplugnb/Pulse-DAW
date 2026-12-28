@@ -111,6 +111,38 @@ void uiTestGuide (Session& session, MainComponent& main, test::Checker& check, c
     if (session.isPlaying())
         session.togglePlay();
 
+    // 노래시키기: 가사가 음에 들어가고, 부르는 법이 바뀐다
+    main.startGuide ("sing");
+    pump (200);
+    for (int i = 0; i < 3 && main.guideOverlay() != nullptr; ++i)
+    {
+        const auto at = step();
+        until ([&] { return main.guideOverlay() == nullptr || ! main.guideOverlay()->target().isEmpty(); });
+        check (main.guideOverlay() != nullptr && ! main.guideOverlay()->target().isEmpty(), "singing step " + juce::String (at + 1) + " points at something");
+        snapshot ("88-guide-sing-" + juce::String (at + 1));
+        main.guideOverlay()->doItButton().triggerClick();
+        until ([&] { return step() != at; });
+        pump (60);
+    }
+    {
+        auto* t = session.tracks().isEmpty() ? nullptr : session.tracks().getLast();
+        auto* singer = t != nullptr ? voicescore::voiceOf (session, *t) : nullptr;
+        auto* c = t != nullptr ? dynamic_cast<te::MidiClip*> (t->getClips().getFirst()) : nullptr;
+        juce::String words;
+        if (c != nullptr)
+            for (auto* n : c->getSequence().getNotes())
+                words << voicescore::get (*n);
+        check (step() == 3 && words.length() == 13 && singer != nullptr && singer->getProgramName (singer->getCurrentProgram()).contains (juce::String::fromUTF8 ("트로트")), "'do it for me' writes the words and changes how they are sung (" + words + ")");
+    }
+    while (main.guideOverlay() != nullptr)
+    {
+        const auto at = step();
+        main.guideOverlay()->nextButton().triggerClick();
+        until ([&] { return main.guideOverlay() == nullptr || step() != at; });
+    }
+    if (session.isPlaying())
+        session.togglePlay();
+
     // 어느 크기에서나: 카드가 화면 안에 있고 글이 잘리지 않고 가리킨 자리를 덮지 않는다
     juce::StringArray bad;
     for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (800, 360), juce::Point<int> (412, 880) })
@@ -160,11 +192,11 @@ void uiTestGuide (Session& session, MainComponent& main, test::Checker& check, c
         pump (60);
         snapshot ("89-plugin-install");
         const auto before = session.tracks().size();
-        main.pluginsReady ({ describe (*findBuiltIn ("dexed")) });
+        main.pluginsReady ({ describe (*findBuiltIn ("mda-piano")) });
         pump (120);
         check (main.overlay() == nullptr && session.tracks().size() == before + 1 && main.currentPanel() == MainComponent::Panel::plugins,
                "an installed plug-in goes onto a new track by itself");
-        main.pluginsReady ({ describe (*findBuiltIn ("dexed")), describe (*findBuiltIn ("obxf")) });
+        main.pluginsReady ({ describe (*findBuiltIn ("mda-piano")), describe (*findBuiltIn ("mda-dx10")) });
         pump (60);
         check (session.tracks().size() == before + 1 && main.snackbar().isVisible() && main.snackbar().actionLabel() == ui::u8 ("보기"), "several at once are only announced");
         main.snackbar().setVisible (false);

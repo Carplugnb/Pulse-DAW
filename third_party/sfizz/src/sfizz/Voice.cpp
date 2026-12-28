@@ -242,6 +242,7 @@ struct Voice::Impl
 
     float floatPositionOffset_ { 0.0f };
     int sourcePosition_ { 0 };
+    float lateSeconds_ { 0.0f }; // PocketDAW: how long this note has been waiting for its file
     int initialDelay_ { 0 };
     int age_ { 0 };
     uint32_t count_ { 1 };
@@ -1078,6 +1079,7 @@ void Voice::Impl::fillWithData(AudioSpan<float> buffer) noexcept
         return;
     }
 
+    const bool incomplete = currentPromise_->isIncomplete(); // PocketDAW: looked at before the data, which may grow meanwhile
     auto source = currentPromise_->getData();
     if (source.getNumFrames() == 0) {
         DBG("[Voice] Empty source in promise");
@@ -1128,6 +1130,10 @@ void Voice::Impl::fillWithData(AudioSpan<float> buffer) noexcept
     const auto loop = this->loop_;
 
     const auto sampleEnd = max(0, min(int(sampleEnd_), int(currentPromise_->information.end), int(source.getNumFrames()) - 1));
+    // PocketDAW: this is only the end of what has been read so far. The note holds still until there is more, instead of
+    // ending there (but not for ever: the file may have gone away)
+    const bool late = incomplete && lateSeconds_ < 5.0f
+        && sampleEnd < min(int(sampleEnd_), int(currentPromise_->information.end));
     const int64_t basePos = max(int64_t { 0 }, static_cast<int64_t>(sourcePosition_));
 
     // An offset past the end of the sample mutes the voice (issue #1302)
@@ -1269,9 +1275,12 @@ void Voice::Impl::fillWithData(AudioSpan<float> buffer) noexcept
             }
 
             if (pos >= sampleEnd) {
-                off(int(i), true);
+                if (late)
+                    lateSeconds_ += static_cast<float>(numSamples - i) / sampleRate_;
+                else
+                    off(int(i), true);
                 fill<int>(indices->subspan(i), sampleEnd);
-                fill<float>(coeffs->subspan(i), 0x1.fffffep-1);
+                fill<float>(coeffs->subspan(i), late ? 0.0f : 0x1.fffffep-1f);
                 break;
             }
 
@@ -1761,6 +1770,7 @@ void Voice::reset() noexcept
     impl.age_ = 0;
     impl.count_ = 1;
     impl.floatPositionOffset_ = 0.0f;
+    impl.lateSeconds_ = 0.0f;
     impl.noteIsOff_ = false;
     impl.sostenutoState_ = Impl::SostenutoState::Up;
     impl.offed_ = false;

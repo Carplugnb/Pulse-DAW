@@ -1,7 +1,7 @@
 #pragma once
 #include "PluginControls.h"
 #include "../bridge/RemoteEditor.h"
-#include "../../third_party/vital/pocketdaw/ContentArea.h"
+#include "ContentArea.h"
 #include <map>
 
 namespace pd
