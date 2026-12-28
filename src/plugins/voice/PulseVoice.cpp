@@ -28,7 +28,7 @@ std::vector<own::Preset> PulseVoiceProcessor::presets()
     return {
         { "꾸밈없이", {} },
         { "또렷한 팝", { { "glide", 0.06f }, { "tension", 0.25f }, { "vibrato", 0.3f }, { "scoop", 0.4f }, { "double", 0.35f } } },
-        { "트로트 꺾기", { { "glide", 0.11f }, { "turn", 1.3f }, { "scoop", 1.2f }, { "vibrato", 0.75f }, { "vibrato_rate", 6.1f }, { "vibrato_from", 0.18f }, { "tension", 0.35f }, { "energy", 9 } } },
+        { "꺾어 부르기", { { "glide", 0.11f }, { "turn", 1.3f }, { "scoop", 1.2f }, { "vibrato", 0.75f }, { "vibrato_rate", 6.1f }, { "vibrato_from", 0.18f }, { "tension", 0.35f }, { "energy", 9 } } },
         { "발라드", { { "glide", 0.14f }, { "breath", 0.22f }, { "tension", -0.2f }, { "vibrato", 0.45f }, { "vibrato_rate", 5.2f }, { "vibrato_from", 0.5f }, { "scoop", 0.8f } } },
         { "보컬로이드처럼 곧게", { { "glide", 0.035f }, { "vibrato", 0.15f }, { "sway", 0.01f }, { "tension", 0.2f } } },
         { "딱딱한 로봇", { { "glide", 0.02f }, { "vibrato", 0 }, { "sway", 0 }, { "energy", 0 } } },

@@ -6747,7 +6747,7 @@ inline int runSelfTest()
         if (auto* pad = soundsOf (session.instrumentOf (*session.tracks()[2])))
             pad->getParameters()[0]->setValueNotifyingHost (0.31f);
         session.applyPreset (*session.tracks()[3], InstrumentPreset::pad);
-        session.setTrackName (*session.tracks()[0], juce::String::fromUTF8 ("뽕짝 베이스"));
+        session.setTrackName (*session.tracks()[0], juce::String::fromUTF8 ("둥근 베이스"));
         session.setBpm (128.0);
         session.setMetronomeEnabled (true);
         const juce::String savedSynth = edition::gplParts ? "dexed" : "pulse-wave";
@@ -6789,7 +6789,7 @@ inline int runSelfTest()
         check (reopened.size() == 4, "reopened project has 4 tracks (" + juce::String (reopened.size()) + ")");
         if (reopened.size() == 4)
         {
-            check (reopened[0]->getName() == juce::String::fromUTF8 ("뽕짝 베이스"), "Korean track name survives save/load");
+            check (reopened[0]->getName() == juce::String::fromUTF8 ("둥근 베이스"), "Korean track name survives save/load");
             check (std::abs (session.volumeDb (*reopened[2]) + 9.0f) < 0.1f, "track volume survives save/load");
             check (std::abs (session.pan (*reopened[3]) + 0.5f) < 0.01f, "track pan survives save/load");
             auto* padSounds = soundsOf (session.instrumentOf (*reopened[2]));

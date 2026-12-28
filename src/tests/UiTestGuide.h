@@ -132,7 +132,7 @@ void uiTestGuide (Session& session, MainComponent& main, test::Checker& check, c
         if (c != nullptr)
             for (auto* n : c->getSequence().getNotes())
                 words << voicescore::get (*n);
-        check (step() == 3 && words.length() == 13 && singer != nullptr && singer->getProgramName (singer->getCurrentProgram()).contains (juce::String::fromUTF8 ("트로트")), "'do it for me' writes the words and changes how they are sung (" + words + ")");
+        check (step() == 3 && words.length() == 13 && singer != nullptr && singer->getProgramName (singer->getCurrentProgram()).contains (juce::String::fromUTF8 ("발라드")), "'do it for me' writes the words and changes how they are sung (" + words + ")");
     }
     while (main.guideOverlay() != nullptr)
     {

@@ -400,7 +400,7 @@ std::vector<Lesson> make()
                     });
                 m.editorPanel().repaint();
             } },
-          { "부르는 법을 바꿔요", "목소리의 화면이에요. 위의 이름을 눌러 '트로트 꺾기' 나 '속삭임' 같은 부르는 법을 고르고, 손잡이로 꺾기 · 떨림 · 숨을 다듬어요.",
+          { "부르는 법을 바꿔요", "목소리의 화면이에요. 위의 이름을 눌러 '발라드' 나 '속삭임' 같은 부르는 법을 고르고, 손잡이로 꺾기 · 떨림 · 숨을 다듬어요.",
             [] (MainComponent& m)
             {
                 if (auto* t = sessionOf (m).selectedTrack())
@@ -422,7 +422,7 @@ std::vector<Lesson> make()
             {
                 if (auto* t = sessionOf (m).selectedTrack())
                     if (auto* inst = sessionOf (m).instrumentOf (*t))
-                        sessionOf (m).setProgram (*inst, juce::jmax (0, sessionOf (m).programNames (*inst).indexOf (ui::u8 ("트로트 꺾기"))));
+                        sessionOf (m).setProgram (*inst, juce::jmax (0, sessionOf (m).programNames (*inst).indexOf (ui::u8 ("발라드"))));
                 playNow (m);
             } },
           { "다른 목소리도 돼요", "앱에 든 것은 로봇 목소리예요. UTAU 형식의 목소리 묶음(.zip)을 가지고 있으면 여기서 가져와 그 목소리로 부르게 할 수 있어요. 목소리마다 만든 이의 이용 규약이 있으니 읽어 보세요.",
