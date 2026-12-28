@@ -1,0 +1,201 @@
+#pragma once
+
+#include "TestUtils.h"
+#include "../ui/ExportCards.h"
+#include "../ui/MainComponent.h"
+#include "../ui/SettingsSheet.h"
+
+namespace pd
+{
+
+/** AI 연결의 화면: 설정에서 켜기 · 주소 복사 · AI 가 한 일을 알리고 되돌리기 · 듣는 동안 덮기 · 뒤에 있다 돌아왔을 때. PD_UITEST_ONLY=ai */
+template <typename Snapshot, typename Pump>
+void uiTestAi (Session& session, MainComponent& main, test::Checker& check, const Snapshot& snapshot, const Pump& pump)
+{
+    const auto u8 = [] (const char* t) { return juce::String::fromUTF8 (t); };
+    main.setSize (1280, 800);
+    session.newProject (Session::ProjectTemplate::empty);
+    if (main.homeShown())
+        main.closeHome();
+    main.showSide (MainComponent::Side::none);
+    main.showPanel (MainComponent::Panel::none);
+    pump (120);
+    auto& link = main.aiLink();
+    const auto wasOn = link.isOn(), wasNearby = link.nearby();
+    const auto wasLevel = link.level();
+    link.setOn (false);
+    link.setNearby (false);
+    link.setLevel (ai::Level::change);
+
+    struct Asked { bool done = false, failed = true; juce::String text; int pictures = 0; };
+    const auto ask = [&] (const char* tool, const char* arguments)
+    {
+        auto asked = std::make_shared<Asked>();
+        link.endpoint().call (tool, juce::JSON::parse (juce::String::fromUTF8 (arguments)), "claude-ai", [asked] (juce::var r)
+        {
+            asked->done = true;
+            asked->failed = (bool) r["isError"];
+            asked->text = r["content"][0]["text"].toString();
+            asked->pictures = r["content"].size() - 1;
+        });
+        return asked;
+    };
+
+    // 설정 → AI 연결
+    main.showSettingsMenu();
+    pump (200);
+    auto* sheet = dynamic_cast<ui::Sheet*> (main.overlay());
+    SettingsPage* settingsPage = nullptr;
+    std::function<void (juce::Component&)> find = [&] (juce::Component& c)
+    {
+        if (auto* p = dynamic_cast<SettingsPage*> (&c))
+            settingsPage = p;
+        for (auto* child : c.getChildren())
+            find (*child);
+    };
+    if (sheet != nullptr)
+        find (*sheet);
+    if (! check (settingsPage != nullptr && settingsPage->aiButton().isVisible() && ! settingsPage->aiButton().getBounds().isEmpty(), "settings has a row for AI"))
+        return;
+    snapshot ("120-settings-ai");
+    settingsPage->aiButton().onClick();
+    pump (300);
+    auto* page = sheet != nullptr ? dynamic_cast<AiPage*> (sheet->content()) : nullptr;
+    if (! check (page != nullptr && ! link.isOn() && page->statusText() == u8 ("꺼짐") && ! page->copyButton().isEnabled(), "it leads to the AI page, where everything is off"))
+        return;
+    // 정말로 눈에 보이는지: 부모가 모두 보이고, 놓인 자리가 화면 안이다
+    const auto inView = [] (juce::Component& c, juce::Component& in)
+    {
+        for (auto* p = &c; p != &in; p = p->getParentComponent())
+            if (p == nullptr || ! p->isVisible() || p->getBounds().isEmpty())
+                return false;
+        return in.getLocalBounds().contains (in.getLocalArea (&c, c.getLocalBounds()));
+    };
+    check (inView (page->onSwitch(), *page) && inView (page->levelControl(), *page) && inView (page->copyButton(), *page) && page->copyButton().getWidth() > 100, "with its switches and buttons in view");
+    snapshot ("121-ai-off");
+
+    page->onSwitch().setToggleState (true, juce::sendNotificationSync);
+    pump (400);
+    check (link.isOn() && page->copyButton().isEnabled() && page->statusText().isNotEmpty() && page->statusText() != u8 ("꺼짐"), "one switch turns it on: " + page->statusText());
+    page->copyButton().onClick();
+    pump (60);
+    check (juce::SystemClipboard::getTextFromClipboard() == link.address() && page->copyButton().getButtonText() == u8 ("복사했어요"), "the address goes to the clipboard");
+    const auto first = link.address();
+    page->renewButton().onClick();
+    check (link.address() != first && link.address().startsWith ("https://"), "and can be made anew");
+    page->levelControl().onChange (0);
+    pump (350);
+    check (link.level() == ai::Level::look, "looking only");
+    page->nearbySwitch().setToggleState (true, juce::sendNotificationSync);
+    pump (400);
+    check (link.nearby(), "and the nearby way: " + link.nearbyAddress().upToFirstOccurrenceOf ("/mcp", false, false));
+    snapshot ("122-ai-on");
+
+    // 보기만: 거절한다
+    auto a = ask ("add_tracks", R"({"tracks":[{"sound":"warm pad"}]})");
+    pump (200);
+    check (a->done && a->failed && session.tracks().size() <= 1 && ! main.snackbar().isVisible(), "with looking only nothing changes, and nobody is told");
+    page->levelControl().onChange (1);
+
+    // AI 가 고치면 알리고, 되돌리기 단추가 있다
+    main.showOverlay (nullptr);
+    pump (300);
+    const auto before = session.tracks().size();
+    a = ask ("add_tracks", R"({"tracks":[{"sound":"studio drums","name":"드럼"},{"sound":"finger","name":"베이스"},{"sound":"warm pad","name":"패드"}]})");
+    pump (400);
+    check (a->done && ! a->failed && session.tracks().size() == before + 3 && main.snackbar().isVisible() && main.snackbar().text() == u8 ("Claude · 트랙 3개를 만들었어요") && main.snackbar().actionLabel() == u8 ("되돌리기"),
+           "what the AI does is told, with a way back: " + main.snackbar().text());
+    snapshot ("123-ai-told");
+    main.perform (Action::undo);
+    pump (200);
+    check (session.tracks().size() == before && ! main.snackbar().isVisible(), "undo takes all three back at once");
+    main.perform (Action::redo);
+    pump (200);
+    ask ("write_notes", R"({"track":"드럼","grid":"kick: x...x...x...x...\nclap: ....x.......x...\nhat: ..x...x...x...x.","times":4})");
+    ask ("write_notes", R"({"track":"베이스","phrase":"A1/1.5 A1/0.5 C2/1 E2/1 | F1/4 | C2/4 | G1/4 |"})");
+    a = ask ("show", R"({"what":"piano_roll","track":"드럼"})");
+    pump (500);
+    check (a->done && ! a->failed && main.currentPanel() == MainComponent::Panel::editor, "it can open the piano roll");
+    snapshot ("124-ai-piano-roll");
+    a = ask ("show", R"({"what":"mixer"})");
+    pump (300);
+    check (! a->failed && main.currentPanel() == MainComponent::Panel::mixer, "and the mixer");
+    a = ask ("look", "{}");
+    pump (400);
+    check (a->done && ! a->failed && a->pictures == 1 && a->text.contains ("1280 by 800"), "and sees the screen: " + a->text);
+
+    // 듣는 동안에는 곡을 덮고, 뒤로 가기로 멈출 수 있다
+    a = ask ("listen", R"({"from":"1","to":"5"})");
+    pump (60);
+    ProgressCard* card = nullptr;
+    for (auto* c : main.getChildren())
+        if (auto* p = dynamic_cast<ProgressCard*> (c); p != nullptr && p->isVisible())
+            card = p;
+    check (card != nullptr && card->getBounds() == main.getLocalBounds() && ! a->done, "while it listens the song is covered");
+    snapshot ("125-ai-listening");
+    for (int i = 0; i < 600 && ! a->done; ++i)
+        pump (50);
+    pump (100);
+    auto covered = false;
+    for (auto* c : main.getChildren())
+        covered = covered || dynamic_cast<ProgressCard*> (c) != nullptr;
+    check (a->done && ! a->failed && a->pictures == 1 && ! covered, "and uncovered when it is done");
+    a = ask ("listen", R"({"by_track":true})");
+    pump (40);
+    if (! a->done)
+        main.backPressed();
+    for (int i = 0; i < 600 && ! a->done; ++i)
+        pump (50);
+    check (a->done && a->failed && a->text.contains ("stopped"), "back stops it, and the AI is told so: " + a->text);
+
+    // 뒤에 있는 동안 한 일은 돌아왔을 때 한 줄로
+    main.snackbar().setVisible (false);
+    main.setAway (true);
+    ask ("set_song", R"({"bpm":95})");
+    ask ("change_tracks", R"({"tracks":[{"track":"베이스","volume_db":-6}]})");
+    pump (300);
+    check (! main.snackbar().isVisible(), "behind another app nothing is shown");
+    main.setAway (false);
+    pump (200);
+    check (main.snackbar().isVisible() && main.snackbar().text() == u8 ("그동안 AI 가 2가지를 바꿨어요") && main.snackbar().actionLabel() == u8 ("보기"), "and coming back one line tells: " + main.snackbar().text());
+    main.showAi();
+    pump (400);
+    sheet = dynamic_cast<ui::Sheet*> (main.overlay());
+    page = sheet != nullptr ? dynamic_cast<AiPage*> (sheet->content()) : nullptr;
+    if (check (page != nullptr, "the AI page opens by itself too"))
+    {
+        const auto lines = page->historyText();
+        check (lines.size() == 8 && lines[0].contains (u8 ("베이스")) && lines[1].contains ("95 BPM"), "with what the AI did, newest first: " + lines.joinIntoString (" / ", 0, 3));
+        page->viewport().setViewPosition (0, 100000);
+        pump (100);
+        snapshot ("126-ai-history");
+    }
+
+    // 휴대폰 크기 (눕힌 것과 세운 것)
+    for (const auto& [w, h, name] : { std::tuple (780, 360, "127-ai-phone"), std::tuple (384, 800, "128-ai-phone-upright") })
+    {
+        main.setSize (w, h);
+        main.showAi();
+        pump (400);
+        snapshot (name);
+        if (auto* s = dynamic_cast<ui::Sheet*> (main.overlay()))
+            if (auto* p = dynamic_cast<AiPage*> (s->content()))
+            {
+                check (inView (p->onSwitch(), *p) && inView (p->levelControl(), *p), juce::String (name) + ": the switches are in view");
+                p->viewport().setViewPosition (0, 260);
+                pump (80);
+                snapshot (juce::String (name) + "-steps");
+            }
+    }
+    main.setSize (1280, 800);
+    main.showOverlay (nullptr);
+    link.setOn (wasOn);
+    link.setNearby (wasNearby);
+    link.setLevel (wasLevel);
+    main.showPanel (MainComponent::Panel::none);
+    session.newProject (Session::ProjectTemplate::empty);
+    main.snackbar().setVisible (false);
+    pump (150);
+}
+
+} // namespace pd

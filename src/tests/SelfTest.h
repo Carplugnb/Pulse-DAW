@@ -20,6 +20,7 @@
 #include "ExportTest.h"
 #include "LifetimeTest.h"
 #include "RoundTripTest.h"
+#include "AiTest.h"
 #include "VoiceTest.h"
 #include "ScoreTest.h"
 #include "../Edition.h"
@@ -2890,6 +2891,16 @@ inline int runSelfTest()
         selfTestAudioEdit (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST(audioedit)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "ai")
+    {
+        selfTestAiText (check);
+        selfTestAiTools (check);
+        selfTestAiListening (check);
+        selfTestAiEndpoint (check);
+        selfTestAiLink (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(ai)");
     }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "undo")
     {
@@ -7302,6 +7313,11 @@ inline int runSelfTest()
     selfTestFrozenPlayback (check);
     selfTestHearWhatYouExport (check);
     selfTestUndoExact (check);
+    selfTestAiText (check);
+    selfTestAiTools (check);
+    selfTestAiListening (check);
+    selfTestAiEndpoint (check);
+    selfTestAiLink (check);
     test::selfTestFiles (check);
     test::selfTestDawProject (check);
     test::selfTestSynthVoices (check);

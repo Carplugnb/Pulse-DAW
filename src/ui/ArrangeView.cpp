@@ -338,6 +338,17 @@ void ArrangeView::revealRows (int first, int last)
     repaint();
 }
 
+void ArrangeView::revealBeat (double beat)
+{
+    const auto x = beatToX (beat), width = (float) getWidth() - lanesLeft();
+    if (x >= lanesLeft() && x <= lanesLeft() + width * 0.85f)
+        return;
+    scrollBeats_ = juce::jmax (0.0, beat - juce::jmin (session_.beatsPerBarAt (beat), width / pixelsPerBeat_ * 0.15)); // 앞의 한 마디쯤을 남긴다
+    clampView();
+    layoutHeaders();
+    repaint();
+}
+
 juce::Point<float> ArrangeView::pointFor (double beat, int trackIndex) const
 {
     return { beatToX (beat), trackTop (trackIndex) + (float) trackHeight_ * 0.5f };

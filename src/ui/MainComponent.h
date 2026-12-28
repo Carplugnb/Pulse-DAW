@@ -12,6 +12,7 @@
 #include "MixerView.h"
 #include "PluginsArea.h"
 #include "ProjectBrowser.h"
+#include "AiPage.h"
 #include "HomeScreen.h"
 #include "ThumbBar.h"
 #include "ExpressionStrip.h"
@@ -133,6 +134,8 @@ public:
     /** 새 판으로 바꾼 뒤 처음 켰으면 '새로워진 점' 을 권한다 (한 번) */
     void offerWhatsNew();
     void showSync(); // 다른 기기와 맞추기 (Ableton Link)
+    void showAi();   // AI 연결 (Claude 같은 AI 앱이 곡을 읽고 고친다)
+    ai::Link& aiLink() { return *ai_; }
     void showTempoPad(); // 빠르기: 적기 · 하나씩 · 탭해서 재기
     /** 코드 트랙의 코드 고르기 시트 (index -1 = 그 박에 새 코드). */
     void showChordSheet (double beat, int index);
@@ -340,6 +343,18 @@ private:
     std::unique_ptr<juce::Component> overlay_;
     std::unique_ptr<GuideOverlay> guide_;
     std::unique_ptr<HomeScreen> home_;
+
+    // ---- AI 연결 (ai/Link.h) ----
+    void setUpAi();
+    /** AI 가 부탁한 화면을 띄운다 */
+    bool showForAi (const juce::String& what, te::AudioTrack*, te::Clip*, double beat);
+    /** AI 가 한 일을 알린다: 앞에 있으면 바로, 뒤에 있었으면 돌아왔을 때 한 줄로 */
+    void tellAiDid (const ai::Link::Did&);
+    std::unique_ptr<ai::Link> ai_;
+    std::unique_ptr<juce::Component> songCover_;
+    /** 곡을 듣고 재는 동안 덮어서 만지지 못하게 한다 (빈 글자: 걷는다). 취소하거나 뒤로 가면 그 일을 멈춘다 */
+    void coverSong (const juce::String& title);
+    int aiChangesAway_ = 0;
     bool workSeen_ = false;
     std::unique_ptr<ui::FloatingWindow> spliceWindow_;
     void raiseFloating();

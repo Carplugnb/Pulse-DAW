@@ -14,6 +14,7 @@
 #include "UiTestTyping.h"
 #include "UiTestOwn.h"
 #include "../Edition.h"
+#include "UiTestAi.h"
 #include "UiTestFlows.h"
 #include "../ui/MainComponent.h"
 #include "../ui/MenuSheet.h"
@@ -211,6 +212,13 @@ inline int runUiTest (const juce::File& outDir)
         main.reset();
         folder.deleteRecursively();
         return check.finish ("UITEST(flows)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "ai")
+    {
+        uiTestAi (session, *main, check, snapshot, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(ai)");
     }
 
     /** 창이 화면에 올라가 있지 않아도 (시험) 보이는지: 자기와 조상이 모두 보이면 참. */
@@ -5506,6 +5514,7 @@ inline int runUiTest (const juce::File& outDir)
     uiTestMixScreens (session, *main, check, snapshot, pump);
     uiTestMoving (session, *main, check, snapshot, pump);
     uiTestFlows (session, *main, check, snapshot, pump);
+    uiTestAi (session, *main, check, snapshot, pump);
     for (const auto sideways : { true, false })
         uiTestPhones (session, *main, check, snapshot, pump, sideways, true);
     uiTestScreens (session, *main, check, snapshot, pump);

@@ -299,6 +299,8 @@ public:
     juce::RectangleList<int> playheadStripsForTest (double fromBeat, double toBeat) const { return playheadStrips (beatToX (fromBeat), beatToX (toBeat)); }
     /** 그 줄들(first..last)이 다 보이게 위아래로 스크롤한다 (이미 보이면 그대로). 새로 생긴 트랙을 보여 줄 때. */
     void revealRows (int first, int last);
+    /** 그 자리(박)가 보이게 옆으로 스크롤한다 (이미 보이면 그대로). */
+    void revealBeat (double beat);
     /** 이 줄이 보이게 (두 줄이 들어가면 한 줄 위부터). */
     void scrollToTrackForTest (int row)
     {

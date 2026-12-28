@@ -652,10 +652,12 @@ MainComponent::MainComponent (Session& s)
                 return;
             }
     };
+    setUpAi();
 }
 
 MainComponent::~MainComponent()
 {
+    ai_ = nullptr; // 여기 있는 것들을 부르므로 먼저
     ui::MenuRoute::sheet = nullptr;
     bridge::RemoteEditorView::onAddFile = nullptr;
     bridge::RemoteEditorView::onRestart = nullptr;
@@ -775,8 +777,8 @@ bool MainComponent::perform (Action action)
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
-    if (homeShown())
-        return false; // 첫 화면에서는 작업 단축키(재생 등)를 쓰지 않는다
+    if (homeShown() || songCover_ != nullptr)
+        return false; // 첫 화면에서는 작업 단축키(재생 등)를 쓰지 않는다. AI 가 곡을 듣고 재는 동안에도
 
     if (const auto action = keyMap_.lookup (key))
     {
@@ -791,6 +793,11 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
 bool MainComponent::backPressed()
 {
+    if (auto* listening = dynamic_cast<ProgressCard*> (songCover_.get()))
+    {
+        listening->cancel(); // AI 가 듣는 중: 멈추고 나서 스스로 닫힌다
+        return true;
+    }
     if (overlay_ != nullptr)
     {
         if (auto* sheet = dynamic_cast<ui::Sheet*> (overlay_.get()))
@@ -924,6 +931,81 @@ void MainComponent::showTempoPad()
     showOverlay (std::move (sheet));
 }
 
+void MainComponent::coverSong (const juce::String& title)
+{
+    songCover_ = nullptr;
+    if (title.isNotEmpty())
+    {
+        songCover_ = std::make_unique<ProgressCard> (title, [this] { return session_.exportProgress(); }, [this] { session_.cancelExport(); });
+        songCover_->setAlwaysOnTop (true);
+        addAndMakeVisible (*songCover_);
+        songCover_->setBounds (getLocalBounds());
+    }
+    updateCovering();
+}
+
+//==============================================================================
+// AI 연결
+
+void MainComponent::setUpAi()
+{
+    ai_ = std::make_unique<ai::Link> (session_, juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("PocketDAW/ai.json"));
+    auto& screen = ai_->tools().screen;
+    screen.picture = [this] { return createComponentSnapshot (getLocalBounds(), true, 1.0f); };
+    screen.songHidden = [this] { return homeShown(); };
+    screen.songOpened = [this] { closeHome(); };
+    screen.handsOn = [] { return juce::Desktop::getInstance().getNumDraggingMouseSources() > 0; };
+    screen.show = [this] (const juce::String& what, te::AudioTrack* t, te::Clip* c, double beat) { return showForAi (what, t, c, beat); };
+    screen.busy = [this] (bool on) { coverSong (on ? ui::u8 ("AI 가 곡을 듣고 재는 중…") : juce::String()); };
+    ai_->onDid = [this] (const ai::Link::Did& d) { tellAiDid (d); };
+}
+
+bool MainComponent::showForAi (const juce::String& what, te::AudioTrack* track, te::Clip* clip, double beat)
+{
+    if (overlay_ != nullptr)
+        showOverlay (nullptr);
+    closeHome();
+    if (what == "piano_roll")
+    {
+        if (dynamic_cast<te::MidiClip*> (clip) == nullptr)
+            return false;
+        showPanel (Panel::editor);
+    }
+    else
+        showPanel (what == "mixer" ? Panel::mixer : what == "devices" ? Panel::plugins : Panel::none);
+    const auto reveal = [safe = juce::Component::SafePointer<MainComponent> (this), id = track != nullptr ? track->itemID : te::EditItemID(), beat]
+    {
+        if (safe == nullptr)
+            return;
+        const auto rows = safe->session_.visibleTracks();
+        for (int row = 0; row < rows.size(); ++row)
+            if (rows[row]->itemID == id)
+                safe->tracks_.arrange().revealRows (row, row);
+        if (beat >= 0.0)
+            safe->tracks_.arrange().revealBeat (beat);
+    };
+    reveal();
+    juce::Timer::callAfterDelay (280, reveal); // 아래 패널이 다 열려 트랙 자리의 높이가 정해진 뒤에 한 번 더
+    return true;
+}
+
+void MainComponent::tellAiDid (const ai::Link::Did& d)
+{
+    if (! d.changed)
+        return;
+    if (away_)
+    {
+        ++aiChangesAway_;
+        return;
+    }
+    snackbar_.show (d.client + ui::u8 (" · ") + d.what, ui::u8 ("되돌리기"), [safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->perform (Action::undo); });
+}
+
+void MainComponent::showAi()
+{
+    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("AI 연결"), std::make_unique<AiPage> (*ai_)));
+}
+
 void MainComponent::showSync()
 {
     showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("다른 기기와 맞추기"), std::make_unique<SyncPage> (session_)));
@@ -1006,6 +1088,7 @@ void MainComponent::showSettingsMenu()
     page->onGuides = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->showGuides(); }); };
     page->onLayoutChanged = [this] { resized(); repaint(); };
     page->onDiagnosticsChanged = [this] { updateTouchDiagnostics(); };
+    page->onAi = [this, s = sheet.get()] { s->push (ui::u8 ("AI 연결"), std::make_unique<AiPage> (*ai_)); };
     sheet->setContent (std::make_unique<ui::Scroller> (std::move (page)));
     showOverlay (std::move (sheet));
 }
@@ -1087,7 +1170,7 @@ void MainComponent::timerCallback()
         PD_PERF ("timer.autofreeze");
         const auto lastTouch = juce::Desktop::getInstance().getMainMouseSource().getLastMouseDownTime();
         const auto idle = (juce::Time::getCurrentTime() - lastTouch).inSeconds();
-        if (auto* frozen = session_.autoFreezeTick (idle))
+        if (auto* frozen = away_ ? nullptr : session_.autoFreezeTick (idle)) // 뒤에서 AI 가 고치는 중에는 얼리지 않는다
         {
             juce::ignoreUnused (frozen); // 뒤에서 얼리는 중: 끝나면 onFreezeFinished가 알린다
             tracks_.repaint();
@@ -1388,6 +1471,11 @@ void MainComponent::showMastering()
 {
     auto page = std::make_unique<MasteringPage> (session_);
     page->onMessage = [this] (const juce::String& msg) { snackbar_.show (msg); };
+    page->onBusy = [safe = juce::Component::SafePointer<MainComponent> (this)] (bool on)
+    {
+        if (safe != nullptr)
+            safe->coverSong (on ? ui::u8 ("곡을 듣고 맞추는 중…") : juce::String());
+    };
     showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("마스터링 도우미"), std::make_unique<ui::Scroller> (std::move (page))));
 }
 
@@ -1543,7 +1631,7 @@ bool MainComponent::coveredNow() const
 {
     // 폰처럼 좁으면 옆 칸이 아래 영역을 덮는다
     const auto sideCovers = side_ != Side::none && getWidth() < 700;
-    return overlay_ != nullptr || sideCovers || homeShown();
+    return overlay_ != nullptr || songCover_ != nullptr || sideCovers || homeShown();
 }
 
 /** 안드로이드는 기본으로 GPU로 그린다. 데스크톱은 시험할 때만 (환경 변수 POCKETDAW_GPU_UI=1). */
@@ -1587,8 +1675,12 @@ bool MainComponent::keepGpuWhenAway = false;
 
 void MainComponent::setAway (bool away)
 {
-    if (std::exchange (away_, away) != away)
-        updateCovering();
+    if (std::exchange (away_, away) == away)
+        return;
+    updateCovering();
+    ai_->setAway (away);
+    if (const auto n = away ? 0 : std::exchange (aiChangesAway_, 0); n > 0)
+        snackbar_.show (ui::u8 ("그동안 AI 가 ") + juce::String (n) + ui::u8 ("가지를 바꿨어요"), ui::u8 ("보기"), [safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->showAi(); });
 }
 
 void MainComponent::dropGpuIfNeeded()
@@ -1826,6 +1918,8 @@ void MainComponent::resized()
     auto r = getLocalBounds();
     if (guide_ != nullptr)
         guide_->setBounds (r);
+    if (songCover_ != nullptr)
+        songCover_->setBounds (r);
     controlBar_.setBounds (r.removeFromTop (ControlBar::heightFor (getWidth(), getHeight())));
     learnBanner_.setBounds (juce::Rectangle<int> (juce::jmin (640, getWidth() - 24), 56).withCentre ({ getWidth() / 2, controlBar_.getBottom() + 40 }));
     // 엄지 막대는 맨 바깥 가장자리에, 위 막대 아래부터 화면 끝까지

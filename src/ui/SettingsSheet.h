@@ -36,6 +36,11 @@ public:
         guides_.onClick = [this] { if (onGuides) onGuides(); };
         addRow (ui::u8 ("따라 하기"), guides_, 100, ui::u8 (edition::windowsHere ? "화면의 단추를 가리키며 한 걸음씩 알려 줘요 (첫 곡 · 비트 · 녹음 · Windows 플러그인 · Splice)" : "화면의 단추를 가리키며 한 걸음씩 알려 줘요 (첫 곡 · 비트 · 녹음 · Splice)"));
 
+        addSection ("AI");
+        ui::style (ai_, ui::Variant::secondary);
+        ai_.onClick = [this] { if (onAi) onAi(); };
+        addRow (ui::u8 ("AI 연결"), ai_, 100, ui::u8 ("Claude 같은 AI 앱에 말로 부탁해서 열어 둔 곡을 함께 만들어요"));
+
         addSection (ui::u8 ("오디오"));
         ui::style (audio_, ui::Variant::secondary);
         audio_.onClick = [this] { sheet_.push (ui::u8 ("오디오"), std::make_unique<AudioSettingsPage> (session_)); };
@@ -276,11 +281,12 @@ public:
 
     UpdateButton& updateButton() { return update_; }
 
-    std::function<void()> onGuides;
+    std::function<void()> onGuides, onAi;
     std::function<void()> onRendererChanged;
     std::function<void()> onLayoutChanged, onDiagnosticsChanged;
     juce::Button& guidesButton() { return guides_; }
     juce::Button& syncButton() { return sync_; }
+    juce::Button& aiButton() { return ai_; }
     ui::Segmented& thumbControl() { return thumb_; }
     ui::Segmented& countInControl() { return countIn_; }
     ui::Stepper& clickVolumeControl() { return clickVolume_; }
@@ -301,7 +307,7 @@ private:
     Session& session_;
     ui::Sheet& sheet_;
     std::function<void()> restyle_;
-    juce::TextButton guides_ { ui::u8 ("열기") }, audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") }, sync_ { ui::u8 ("열기") }, news_ { ui::u8 ("보기") };
+    juce::TextButton guides_ { ui::u8 ("열기") }, audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") }, sync_ { ui::u8 ("열기") }, ai_ { ui::u8 ("열기") }, news_ { ui::u8 ("보기") };
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
     ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_, catch_, merge_, immersive_, preview_, runtimeAuto_;

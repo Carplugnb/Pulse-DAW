@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PocketDAW VERSION 0.23.0 LANGUAGES C CXX)
+project(PocketDAW VERSION 0.24.0 LANGUAGES C CXX)
 
 # JUCE 는 판 번호를 모든 파일의 정의에 넣어, 번호만 바꿔도 전부 다시 짓게 된다. 개발하는 동안에는 앞 번호로 이어 지을 수 있다:
 # cmake -DPULSE_DEFINED_VERSION=0.19.0 (앱이 보여 주는 번호는 src/ui/Version.h 라서 달라지지 않는다)
@@ -132,6 +132,8 @@ target_sources(PocketDAW PRIVATE
     src/tests/ExportTest.cpp
     src/tests/LifetimeTest.cpp
     src/tests/RoundTripTest.cpp
+    src/tests/AiTest.cpp
+    src/tests/AiLinkTest.cpp
     src/engine/Export.cpp
     src/engine/PhoneMedia.cpp
     src/engine/DrumKits.cpp
@@ -160,6 +162,7 @@ target_sources(PocketDAW PRIVATE
     src/tests/DeviceScenarioBench.cpp
     src/tests/DeviceScenarioStudio.cpp
     src/tests/DeviceScenarioAway.cpp
+    src/tests/DeviceScenarioAi.cpp
     src/plugins/BuiltIns.cpp
     src/bridge/Bridge.cpp
     src/bridge/RuntimeSetup.cpp
@@ -180,6 +183,24 @@ target_sources(PocketDAW PRIVATE
     src/ui/Updater.cpp
     src/ui/Guide.cpp
     src/ui/SystemInfo.cpp
+    src/ai/SongText.cpp
+    src/ai/SoundBook.cpp
+    src/ai/ToolList.cpp
+    src/ai/Tools.cpp
+    src/ai/Reading.cpp
+    src/ai/Notes.cpp
+    src/ai/Devices.cpp
+    src/ai/Arranging.cpp
+    src/ai/Ear.cpp
+    src/ai/Listening.cpp
+    src/ai/Endpoint.cpp
+    src/ai/Relay.cpp
+    src/ai/NearbyServer.cpp
+    src/ai/AiService.cpp
+    src/ai/Link.cpp
+    src/net/Secrets.cpp
+    src/net/Wire.cpp
+    src/net/WebSocketClient.cpp
     src/net/Mcp.cpp
     src/net/ApkDelta.cpp
     src/net/SpliceCatalog.cpp

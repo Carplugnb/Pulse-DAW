@@ -258,6 +258,8 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         buildAway();
     else if (number_ == 9)
         buildStuck();
+    else if (number_ == 100)
+        buildAi();
     else if (number_ >= 10)
         buildLeave();
     else
@@ -276,7 +278,7 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
             juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle ("Test notice").withMessage ("hello").withButton ("OK", 1),
                                           juce::ModalCallbackFunction::create ([] (int) {}));
         });
-    startTimer (number_ >= 10 ? 1500 : 4000); // 앱이 다 뜰 때까지
+    startTimer (number_ >= 10 && number_ < 100 ? 1500 : 4000); // 앱이 다 뜰 때까지
 }
 
 DeviceScenario::~DeviceScenario()

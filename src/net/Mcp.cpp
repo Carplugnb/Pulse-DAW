@@ -1,4 +1,5 @@
 #include "Mcp.h"
+#include "Secrets.h"
 #include "../ui/Version.h"
 #include <juce_cryptography/juce_cryptography.h>
 
@@ -107,29 +108,6 @@ static juce::String form (std::initializer_list<std::pair<const char*, juce::Str
         if (value.isNotEmpty())
             out.add (juce::String (name) + "=" + escape (value));
     return out.joinIntoString ("&");
-}
-
-static juce::String base64Url (const void* data, size_t size)
-{
-    return juce::Base64::toBase64 (data, size).replaceCharacters ("+/", "-_").removeCharacters ("=");
-}
-
-/** 짐작할 수 없는 글 (운영체제의 난수). */
-static juce::String secret()
-{
-    juce::uint8 bytes[32] = {};
-    juce::FileInputStream random (juce::File ("/dev/urandom"));
-    if (! random.openedOk() || random.read (bytes, sizeof bytes) != (int) sizeof bytes)
-    {
-        // 윈도우 등: 판마다 다른 값들을 섞어 해시한다
-        juce::MemoryOutputStream mix;
-        for (int i = 0; i < 4; ++i)
-            mix << juce::Uuid().toString();
-        mix << juce::Time::getHighResolutionTicks();
-        const auto hash = juce::SHA256 (mix.getData(), mix.getDataSize()).getRawData();
-        memcpy (bytes, hash.getData(), juce::jmin (sizeof bytes, hash.getSize()));
-    }
-    return base64Url (bytes, sizeof bytes);
 }
 
 static juce::String queryValue (const juce::String& address, const juce::String& name)
@@ -295,8 +273,8 @@ juce::String Account::begin (const juce::StringArray& redirects, juce::String& e
     if (clientId_.isEmpty() || ! redirects.contains (redirect_))
         if (! registerClient (redirects, error))
             return {};
-    verifier_ = secret();
-    state_ = secret();
+    verifier_ = randomSecret();
+    state_ = randomSecret();
     startedAt_ = juce::Time::currentTimeMillis();
     save();
     const auto hash = juce::SHA256 (verifier_.toRawUTF8(), verifier_.getNumBytesAsUTF8()).getRawData();
