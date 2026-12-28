@@ -1143,7 +1143,10 @@ inline int runUiTest (const juce::File& outDir)
             // 많이 고르면 손잡이는 마지막에 만진 것 하나에만 (노트를 다 가리지 않게)
             focusEditor();
             main->perform (Action::selectAll);
-            const auto lowest = roll.yToPitch ((float) roll.getHeight() - 1.0f) + 1, highest = (int) roll.topPitch() - 1;
+            const auto highest = (int) roll.topPitch() - 1;
+            auto lowest = highest;
+            while (lowest > 0 && roll.pointFor (0.0, lowest - 1).y < (float) roll.getHeight())
+                --lowest;
             roll.showPitchRange (36, 60); // 데모의 베이스가 보이는 자리로
             int shown = 0;
             for (auto* n : seq.getNotes())
