@@ -1143,10 +1143,13 @@ inline int runUiTest (const juce::File& outDir)
             // 많이 고르면 손잡이는 마지막에 만진 것 하나에만 (노트를 다 가리지 않게)
             focusEditor();
             main->perform (Action::selectAll);
+            const auto lowest = roll.yToPitch ((float) roll.getHeight() - 1.0f) + 1, highest = (int) roll.topPitch() - 1;
+            roll.showPitchRange (36, 60); // 데모의 베이스가 보이는 자리로
             int shown = 0;
             for (auto* n : seq.getNotes())
                 shown += roll.noteHandle (*n, E::end).isEmpty() ? 0 : 1;
             check (roll.selectedNotes().size() == (size_t) seq.getNumNotes() && shown > 0, "select-all works with handles around");
+            roll.showPitchRange (lowest, highest);
 
             const auto length = session.clipLengthBeats (*region);
             roll.panZoomFromLane ({ 400.0f, 0.0f }, (float) (-(length - 12.0) * roll.pixelsPerBeat()), 1.0f);
