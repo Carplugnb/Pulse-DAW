@@ -57,11 +57,12 @@ void OrchestraProcessor::configure (Engine& e) const
 
 void OrchestraProcessor::startLoad (Instrument inst)
 {
-    const auto serial = ++loadSerial_;
-    loading_ = true;
-    loaded_.reset();
+    int serial = 0;
     {
         const juce::ScopedLock sl (infoLock_);
+        serial = ++loadSerial_;
+        loading_ = true;
+        loaded_.reset();
         key_ = inst.key;
         instrument_ = inst;
         error_.clear();
@@ -88,22 +89,22 @@ void OrchestraProcessor::startLoad (Instrument inst)
         }
         configure (*engine);
 
-        if (serial != loadSerial_.load())
-            return;
         {
-            const juce::SpinLock::ScopedLockType sl (engineLock_);
-            std::swap (engine_, engine);
-            noteArt_.fill (0);
-            freeWheeling_ = false; // 새 악기는 실시간 방식으로 시작한다: 렌더링이면 다음 블록에서 다시 켠다
+            // 고른 것이 그대로인지 보고 넣고 '다 됐다' 고 하기까지 한 자물쇠로 (그 사이에 다른 악기를 고르면 앞의 것이 '다 됐다' 고 하지 않게)
+            const juce::ScopedLock sl (infoLock_);
+            if (serial != loadSerial_.load())
+                return;
+            {
+                const juce::SpinLock::ScopedLockType spin (engineLock_);
+                std::swap (engine_, engine);
+                noteArt_.fill (0);
+                freeWheeling_ = false; // 새 악기는 실시간 방식으로 시작한다: 렌더링이면 다음 블록에서 다시 켠다
+            }
+            error_ = failed.isEmpty() ? juce::String() : u8 ("읽지 못한 파일: ") + failed.joinIntoString (", ");
+            loading_ = false;
+            loaded_.signal();
         }
         engine.reset(); // 옛 인스턴스는 여기(읽기 스레드)에서 지운다
-
-        {
-            const juce::ScopedLock sl (infoLock_);
-            error_ = failed.isEmpty() ? juce::String() : u8 ("읽지 못한 파일: ") + failed.joinIntoString (", ");
-        }
-        loading_ = false;
-        loaded_.signal();
         triggerAsyncUpdate();
     });
 }
@@ -116,16 +117,21 @@ void OrchestraProcessor::loadInstrument (const juce::String& key)
         return;
     }
     // 라이브러리가 지워졌거나 아직 설치 전: 이름만 기억해 두고 소리는 비운다
+    std::unique_ptr<Engine> old;
     {
-        const juce::SpinLock::ScopedLockType sl (engineLock_);
-        engine_.reset();
+        const juce::ScopedLock sl (infoLock_);
+        ++loadSerial_; // 읽던 악기가 있으면 나중에 끼어들지 않게
+        {
+            const juce::SpinLock::ScopedLockType spin (engineLock_);
+            std::swap (old, engine_);
+        }
+        key_ = key;
+        instrument_ = {};
+        instrument_.key = key;
+        error_ = key.isEmpty() ? juce::String() : u8 ("악기를 찾지 못했어요. 라이브러리를 설치했는지 확인해 주세요: ") + key;
+        loading_ = false;
+        loaded_.signal();
     }
-    const juce::ScopedLock sl (infoLock_);
-    key_ = key;
-    instrument_ = {};
-    instrument_.key = key;
-    error_ = key.isEmpty() ? juce::String() : u8 ("악기를 찾지 못했어요. 라이브러리를 설치했는지 확인해 주세요: ") + key;
-    loaded_.signal();
     triggerAsyncUpdate();
 }
 

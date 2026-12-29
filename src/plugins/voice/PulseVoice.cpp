@@ -158,11 +158,15 @@ void PulseVoiceProcessor::work()
                 folder = folder_;
                 lyric = live_;
             }
+            else
+            {
+                // 같은 자물쇠 안에서 '다 됐다' 고 한다: 놓은 뒤에 하면 그 사이에 온 새 부탁을 덮어서, 내보내기가 앞 악보로(또는 조용히) 시작했다
+                busy_ = false;
+                done_.signal();
+            }
         }
         if (round == made_)
         {
-            busy_ = false;
-            done_.signal();
             wake_.wait (-1);
             continue;
         }
