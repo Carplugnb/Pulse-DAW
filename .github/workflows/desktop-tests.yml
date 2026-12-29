@@ -76,7 +76,8 @@ jobs:
                    -DCMAKE_C_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG")
           fi
           cmake -B build -G Ninja -DPULSE_EDITION=${{ matrix.edition }} -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache "${check[@]}"
-          cmake --build build
+          # 검사기를 넣으면 시험 파일 하나를 컴파일하는 데 몇 GB 가 든다: 넷을 한꺼번에 하면 러너가 메모리가 모자라 죽는다
+          cmake --build build $([ "$SANITIZE" = none ] || echo "-j 2")
           ccache -s | tail -5
 
       - name: Stem Separator 모델 캐시
