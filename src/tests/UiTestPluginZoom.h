@@ -66,9 +66,7 @@ void uiTestPluginZoom (MainComponent& main, test::Checker& check, const Snapshot
         for (int i = 0; i <= 9; ++i)
         {
             const auto at = from + by * ((float) juce::jmin (i, 8) / 8.0f);
-            peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, peer->globalToLocal (holder->localPointToGlobal (at)),
-                                    i <= 8 ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(), 1.0f,
-                                    juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+            test::finger (*peer, peer->globalToLocal (holder->localPointToGlobal (at)), i <= 8);
             pump (15);
         }
     };

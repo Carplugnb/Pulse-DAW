@@ -41,6 +41,15 @@ inline void pumpMessages (int ms)
    #endif
 }
 
+/** 창에 손가락 하나를 대거나(끌거나) 뗀다. 단추가 눌려 있다고 JUCE 에도 적어 둔다: 그러지 않으면 창 안의 창이 바뀔 때 X 가 보내는
+    포인터 소식(Enter · Leave)에 끌던 것이 한 번 끊겨서, 느린 기계에서 가끔 한 걸음이 빠졌다. */
+inline void finger (juce::ComponentPeer& peer, juce::Point<float> at, bool down)
+{
+    juce::ModifierKeys::currentModifiers = down ? juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier) : juce::ModifierKeys();
+    peer.handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys::currentModifiers, 1.0f,
+                           juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+}
+
 /** 테스트마다 비어 있는 임시 프로젝트 폴더. */
 inline juce::File freshFolder (const juce::String& name)
 {

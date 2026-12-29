@@ -39,9 +39,7 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
     const auto send = [&] (juce::Point<float> at, bool down)
     {
         juce::Desktop::setMousePosition (main.localPointToGlobal (at.roundToInt())); // 단추는 진짜 포인터가 제 위에 있는지도 본다
-        juce::ModifierKeys::currentModifiers = down ? juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier) : juce::ModifierKeys();
-        peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys::currentModifiers, 1.0f,
-                                juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+        test::finger (*peer, at, down);
         pump (12);
     };
     const auto middle = [&] (juce::Component& c) { return main.getLocalArea (&c, c.getLocalBounds()).getCentre().toFloat(); };

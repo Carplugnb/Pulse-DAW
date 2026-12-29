@@ -1795,9 +1795,7 @@ inline int runUiTest (const juce::File& outDir)
                         const auto send = [&] (juce::Point<float> p, bool down)
                         {
                             // 리눅스에는 터치 입력 소스가 없어서 마우스로 같은 입력 경로(피어 → 변환 → Vial)를 확인한다
-                            peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, p,
-                                                    down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(), 1.0f,
-                                                    juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+                            test::finger (*peer, p, down);
                             pump (30);
                         };
                         send (centre, true);
@@ -2221,11 +2219,9 @@ inline int runUiTest (const juce::File& outDir)
                 const auto gap = peer->globalToLocal (juce::Point<float> ((float) (a.getRight() + b.getX()) * 0.5f, (float) a.getCentreY()));
                 const auto press = [&] (juce::Point<float> at)
                 {
-                    peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys::leftButtonModifier, 1.0f,
-                                            juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+                    test::finger (*peer, at, true);
                     pump (20);
-                    peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys(), 1.0f,
-                                            juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+                    test::finger (*peer, at, false);
                     pump (30);
                 };
                 press (gap);
