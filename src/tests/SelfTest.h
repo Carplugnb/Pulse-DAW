@@ -4047,6 +4047,8 @@ inline int runSelfTest()
                                 beats.add (c->getBeatPosition().inBeats());
                         return beats;
                     };
+                    for (int i = 0; i < 100 && generated().size() < 2; ++i) // 메시지로 한 박자 늦게 만든다: 느린 기계에서는 더 늦다
+                        test::pumpMessages (20);
                     const auto g1 = generated();
                     check (g1.size() == 2 && g1.contains (0.0) && g1.contains (2.0), "each note with an articulation gets a hidden poly aftertouch at its start");
 
@@ -4061,7 +4063,8 @@ inline int runSelfTest()
 
                     // 노트를 옮기면 숨은 이벤트도 따라간다
                     loud->setStartAndLength (beatPos (3.0), beatLen (0.5), nullptr);
-                    pump();
+                    for (int i = 0; i < 100 && ! generated().contains (3.0); ++i)
+                        test::pumpMessages (20);
                     const auto g2 = generated();
                     check (g2.size() == 2 && g2.contains (3.0) && ! g2.contains (2.0), "moving a note moves its articulation event");
 
