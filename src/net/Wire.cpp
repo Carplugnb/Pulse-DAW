@@ -37,8 +37,8 @@ namespace
         }
         void close() override
         {
-            closed = true;
-            socket.close();
+            if (! closed.exchange (true)) // 멈추라고 한 쪽과 다 쓴 쪽이 함께 닫기도 한다: JUCE 의 소켓은 한 스레드에서만 닫을 수 있다
+                socket.close();
         }
         void setSilence (int ms) override { silence = ms; }
         int silence = 0;
