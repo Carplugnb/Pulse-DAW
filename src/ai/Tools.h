@@ -63,6 +63,11 @@ public:
     void call (const juce::String& name, const juce::var& arguments, bool mayChange, Done);
     bool isWorking() const;
 
+    /** 지금의 곡과, 사람이 보고 있는 자리 · 골라 둔 것 (영어, 대화창의 AI 에게). wholeSong: 길지 않으면 get_song 의 답을 통째로 */
+    juce::String here (bool wholeSong) const;
+    /** 되돌리기를 누르면 이만큼은 AI 가 고친 것이다 (사람이 고친 것이 나오면 거기까지) */
+    int undoable() const;
+
     Screen screen;
 
     struct Impl; // Hands.h

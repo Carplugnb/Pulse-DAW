@@ -134,6 +134,7 @@ target_sources(PocketDAW PRIVATE
     src/tests/RoundTripTest.cpp
     src/tests/AiTest.cpp
     src/tests/AiLinkTest.cpp
+    src/tests/ChatTest.cpp
     src/engine/Export.cpp
     src/engine/PhoneMedia.cpp
     src/engine/DrumKits.cpp
@@ -163,6 +164,7 @@ target_sources(PocketDAW PRIVATE
     src/tests/DeviceScenarioStudio.cpp
     src/tests/DeviceScenarioAway.cpp
     src/tests/DeviceScenarioAi.cpp
+    src/tests/DeviceScenarioChat.cpp
     src/plugins/BuiltIns.cpp
     src/bridge/Bridge.cpp
     src/bridge/RuntimeSetup.cpp
@@ -198,8 +200,15 @@ target_sources(PocketDAW PRIVATE
     src/ai/NearbyServer.cpp
     src/ai/AiService.cpp
     src/ai/Link.cpp
+    src/ai/Minds.cpp
+    src/ai/ChatGptPlan.cpp
+    src/ai/Accounts.cpp
+    src/ai/Chat.cpp
     src/net/Secrets.cpp
     src/net/Wire.cpp
+    src/net/Http.cpp
+    src/net/Vault.cpp
+    src/net/IdToken.cpp
     src/net/WebSocketClient.cpp
     src/net/Mcp.cpp
     src/net/ApkDelta.cpp

@@ -424,7 +424,7 @@ void selfTestAiLink (test::Checker& check)
                 const auto& h = link.history();
                 check (told == 3 && h.size() == 3 && ! h[0].changed && h[0].client == "AI" && h[1].changed && h[1].client == "Claude Code" && h[1].what.contains ("111 BPM") && h[2].failed && ! h[2].changed && h[2].client == "Claude" && std::abs (session.bpm() - 111.0) < 1.0e-6,
                        "what the AI did is kept, newest first: " + h[1].what);
-                check (linked == "Claude" && link.aiApp() == "Claude Code", "the first app that calls is told, and the last one is remembered: " + linked + ", " + link.aiApp());
+                check (linked == "ClaudeClaude Code" && link.aiApp() == "Claude Code" && link.hasApp ("Claude") && ! link.hasApp ("ChatGPT"), "each app is told once, when it first calls, and the last one is remembered: " + linked + ", " + link.aiApp());
                 link.setLevel (ai::Level::look);
             }
             {

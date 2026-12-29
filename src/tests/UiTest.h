@@ -15,6 +15,7 @@
 #include "UiTestOwn.h"
 #include "../Edition.h"
 #include "UiTestAi.h"
+#include "UiTestChat.h"
 #include "UiTestFlows.h"
 #include "../ui/MainComponent.h"
 #include "../ui/MenuSheet.h"
@@ -218,6 +219,7 @@ inline int runUiTest (const juce::File& outDir)
         if (only != "ai")
             uiTestFlows (session, *main, check, snapshot, pump); // 앞의 것이 남긴 것이 있어도 되는지
         uiTestAi (session, *main, check, snapshot, pump);
+        uiTestChat (session, *main, check, snapshot, pump, lastMenu);
         main.reset();
         folder.deleteRecursively();
         return check.finish ("UITEST(ai)");
@@ -5517,6 +5519,7 @@ inline int runUiTest (const juce::File& outDir)
     uiTestMoving (session, *main, check, snapshot, pump);
     uiTestFlows (session, *main, check, snapshot, pump);
     uiTestAi (session, *main, check, snapshot, pump);
+    uiTestChat (session, *main, check, snapshot, pump, lastMenu);
     for (const auto sideways : { true, false })
         uiTestPhones (session, *main, check, snapshot, pump, sideways, true);
     uiTestScreens (session, *main, check, snapshot, pump);

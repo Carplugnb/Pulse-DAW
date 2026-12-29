@@ -3,6 +3,7 @@ package com.pocketdaw.app;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import javax.net.ssl.SSLParameters;
@@ -24,12 +25,27 @@ public final class PulseSocket
         out = s.getOutputStream();
     }
 
+    /** 이름에 주소가 여럿이면 차례로 (IPv6 만 막힌 망이 있다). 모두 합쳐 timeoutMs 쯤 */
     public static PulseSocket open (String host, int port, int timeoutMs)
+    {
+        InetAddress[] places;
+        try { places = InetAddress.getAllByName (host); }
+        catch (IOException | RuntimeException e) { return null; }
+        // 갈래마다 하나씩은 써 보게: 첫 주소와, 다른 갈래(IPv4 ↔ IPv6)의 첫 주소
+        InetAddress other = null;
+        for (InetAddress a : places)
+            if (other == null && a.getAddress().length != places[0].getAddress().length)
+                other = a;
+        PulseSocket s = open (places[0], host, port, other != null ? timeoutMs / 2 : timeoutMs);
+        return s != null || other == null ? s : open (other, host, port, timeoutMs / 2);
+    }
+
+    private static PulseSocket open (InetAddress place, String host, int port, int timeoutMs)
     {
         Socket plain = new Socket();
         try
         {
-            plain.connect (new InetSocketAddress (host, port), timeoutMs);
+            plain.connect (new InetSocketAddress (place, port), timeoutMs);
             plain.setTcpNoDelay (true);
             plain.setSoTimeout (timeoutMs);
             SSLSocket s = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket (plain, host, port, true);
@@ -46,6 +62,13 @@ public final class PulseSocket
             try { plain.close(); } catch (IOException ignored) { }
             return null;
         }
+    }
+
+    /** 이만큼 아무것도 오지 않으면 read 가 -1 을 준다 (0: 언제까지나) */
+    public void silence (int ms)
+    {
+        try { socket.setSoTimeout (ms); }
+        catch (IOException | RuntimeException ignored) { }
     }
 
     public int read (byte[] to, int most)

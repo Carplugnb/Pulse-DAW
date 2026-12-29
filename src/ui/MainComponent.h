@@ -12,7 +12,7 @@
 #include "MixerView.h"
 #include "PluginsArea.h"
 #include "ProjectBrowser.h"
-#include "AiPage.h"
+#include "../ai/Link.h"
 #include "HomeScreen.h"
 #include "ThumbBar.h"
 #include "ExpressionStrip.h"
@@ -31,21 +31,23 @@
 
 namespace pd
 {
+namespace ai { class Accounts; class Chat; }
+class ChatView;
 
 /** 작업 화면의 배치.
 
       ┌ 컨트롤 막대 (프로젝트 · 되돌리기 · 트랜스포트 · LCD · 루프 · 메트로놈 · 설정) ┐
-      │ [브라우저/인스펙터] │ Tracks 영역 (메뉴 막대 + 트랙)                         │
-      │                     ├─ 손잡이 (끌어서 높이, 톡 = 최대화) ──────────────────┤
+      │ [브라우저/인스펙터  │ Tracks 영역 (메뉴 막대 + 트랙)                         │
+      │  /AI 대화]          ├─ 손잡이 (끌어서 높이, 톡 = 최대화) ──────────────────┤
       │                     │ 아래 영역: 에디터 · 플러그인 · 믹서 · 건반 중 하나       │
-      └ 보기 막대 (브라우저 · 인스펙터 | 에디터 · 플러그인 · 믹서 · 건반) ─────────┘
+      └ 보기 막대 (브라우저 · 인스펙터 · AI | 에디터 · 플러그인 · 믹서 · 건반) ─────────┘
 
     키보드 단축키는 여기서 Action으로 바꿔서, 마지막으로 만진 영역(트랙 또는 에디터)에 보낸다. */
 class MainComponent : public juce::Component, public juce::DragAndDropContainer, public ActionTarget, private Session::Listener, private juce::Timer
 {
 public:
     enum class Panel { none, editor, plugins, mixer, keyboard };
-    enum class Side { none, browser, inspector };
+    enum class Side { none, browser, inspector, chat };
 
     explicit MainComponent (Session&);
 
@@ -134,8 +136,13 @@ public:
     /** 새 판으로 바꾼 뒤 처음 켰으면 '새로워진 점' 을 권한다 (한 번) */
     void offerWhatsNew();
     void showSync(); // 다른 기기와 맞추기 (Ableton Link)
-    void showAi();   // AI 연결 (Claude 같은 AI 앱이 곡을 읽고 고친다)
+    void showAi();   // AI: 대화할 AI 잇기 · 다른 AI 앱에서 부르기
     ai::Link& aiLink() { return *ai_; }
+    ai::Accounts& aiAccounts() { return *accounts_; }
+    ai::Chat& aiChat() { return *chat_; }
+    ChatView& chatView() { return *chatView_; }
+    /** AI 와 대화하는 칸을 연다 */
+    void showChat();
     void showTempoPad(); // 빠르기: 적기 · 하나씩 · 탭해서 재기
     /** 코드 트랙의 코드 고르기 시트 (index -1 = 그 박에 새 코드). */
     void showChordSheet (double beat, int index);
@@ -350,7 +357,14 @@ private:
     bool showForAi (const juce::String& what, te::AudioTrack*, te::Clip*, double beat);
     /** AI 가 한 일을 알린다: 앞에 있으면 바로, 뒤에 있었으면 돌아왔을 때 한 줄로 */
     void tellAiDid (const ai::Link::Did&);
+    /** AI 화면을 이 시트에 (안쪽 페이지로 이어지는 것까지) */
+    std::unique_ptr<juce::Component> makeAiPage (ui::Sheet&);
+    /** 폰을 세운 화면에서 대화 칸은 옆이 아니라 아래에서 올라온다: 그때의 자리 (아니면 빈 것) */
+    juce::Rectangle<int> chatSheet() const;
     std::unique_ptr<ai::Link> ai_;
+    std::unique_ptr<ai::Accounts> accounts_;
+    std::unique_ptr<ai::Chat> chat_;
+    std::unique_ptr<ChatView> chatView_;
     std::unique_ptr<juce::Component> songCover_;
     /** 곡을 듣고 재는 동안 덮어서 만지지 못하게 한다 (빈 글자: 걷는다). 취소하거나 뒤로 가면 그 일을 멈춘다 */
     void coverSong (const juce::String& title);

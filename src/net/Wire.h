@@ -13,6 +13,8 @@ public:
     virtual int read (void* to, int most) = 0;
     virtual bool write (const void* data, int size) = 0;
     virtual void close() = 0;
+    /** 이만큼 아무것도 오지 않으면 끊긴 것으로 본다 (0: 언제까지나 기다린다). 읽기를 시작하기 전에 */
+    virtual void setSilence (int ms) = 0;
 
     /** 잇는다 (길어야 timeoutMs 쯤 기다린다). 못 이으면 nullptr */
     static std::shared_ptr<Wire> open (const juce::String& host, int port, bool secure, int timeoutMs);

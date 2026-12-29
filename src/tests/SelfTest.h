@@ -2899,8 +2899,15 @@ inline int runSelfTest()
         selfTestAiListening (check);
         selfTestAiEndpoint (check);
         selfTestAiLink (check);
+        selfTestAiChat (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST(ai)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "chat")
+    {
+        selfTestAiChat (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(chat)");
     }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "undo")
     {
@@ -7321,6 +7328,7 @@ inline int runSelfTest()
     selfTestAiListening (check);
     selfTestAiEndpoint (check);
     selfTestAiLink (check);
+    selfTestAiChat (check);
     test::selfTestFiles (check);
     test::selfTestDawProject (check);
     test::selfTestSynthVoices (check);

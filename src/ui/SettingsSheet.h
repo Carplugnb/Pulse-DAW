@@ -39,7 +39,7 @@ public:
         addSection ("AI");
         ui::style (ai_, ui::Variant::secondary);
         ai_.onClick = [this] { if (onAi) onAi(); };
-        addRow (ui::u8 ("AI 연결"), ai_, 100, ui::u8 ("Claude 같은 AI 앱에 말로 부탁해서 열어 둔 곡을 함께 만들어요"));
+        addRow (ui::u8 ("AI 와 만들기"), ai_, 100, ui::u8 ("ChatGPT · Gemini · Claude 에게 말로 부탁해서 열어 둔 곡을 함께 만들어요"));
 
         addSection (ui::u8 ("오디오"));
         ui::style (audio_, ui::Variant::secondary);

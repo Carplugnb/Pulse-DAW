@@ -19,4 +19,7 @@ void selfTestAiEndpoint (test::Checker&);
 /** 말이 오가는 길: WebSocket, 중계 서버와의 약속(끊겨도 꼭 한 번), 같은 Wi-Fi 의 서버, 켜고 끄기 */
 void selfTestAiLink (test::Checker&);
 
+/** Pulse 안의 대화창: 조금씩 오는 답 · 로그인과 키 · 세 서비스의 말 · 부탁하고 고치고 답하는 한 바퀴 (기기 안의 흉내 서버와). PD_SELFTEST_ONLY=chat */
+void selfTestAiChat (test::Checker&);
+
 } // namespace pd

@@ -932,7 +932,7 @@ Answer Tools::Impl::undo (const Args& a)
     out.failed = done.isEmpty();
     out.text = (done.isEmpty() ? juce::String() : (redo ? "Redid: " : "Took back: ") + done.joinIntoString (", ") + ".") + (stopped.isNotEmpty() ? (done.isEmpty() ? "" : " ") + stopped : juce::String());
     if (! done.isEmpty())
-        out.said = juce::String (done.size()) + u8 (redo ? "단계를 다시 했어요" : "단계를 되돌렸어요");
+        out.said = juce::String (done.size()) + u8 (redo ? "가지를 다시 했어요" : "가지를 되돌렸어요");
     return out;
 }
 

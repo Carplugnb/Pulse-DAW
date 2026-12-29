@@ -7,8 +7,6 @@
 namespace pd::ai
 {
 
-static juce::String u8 (const char* t) { return juce::String::fromUTF8 (t); }
-
 static juce::String minutes (double seconds)
 {
     const auto s = juce::roundToInt (seconds);
@@ -144,14 +142,9 @@ juce::String Tools::Impl::describeTrack (te::AudioTrack& t, bool everything) con
     return s;
 }
 
-Answer Tools::Impl::getSong (const Args& a)
+/** 첫머리: 무슨 곡이고, 지금 어디에 있고, 사람이 무엇을 골라 두었는지 */
+juce::String Tools::Impl::here() const
 {
-    Answer out;
-    if (a.has ("track"))
-    {
-        out.text = describeTrack (track (a.text ("track"), true), true);
-        return out;
-    }
     const auto bars = map();
     const auto end = songEnd();
     juce::String s;
@@ -169,7 +162,36 @@ Answer Tools::Impl::getSong (const Args& a)
         if (auto* c = session.selectedAnyClip())
             s << ", region " << id (*c);
     }
-    s << ".\n";
+    return s + ".\n";
+}
+
+juce::String Tools::here (bool wholeSong) const
+{
+    if (wholeSong)
+        if (const auto all = impl_->getSong (Args ({})).text; all.length() < 5000)
+            return all;
+    return impl_->here();
+}
+
+int Tools::undoable() const
+{
+    const auto names = impl_->session.undoManager().getUndoDescriptions(); // 새것부터
+    int n = 0;
+    while (n < names.size() && names[n].startsWith ("AI: "))
+        ++n;
+    return n;
+}
+
+Answer Tools::Impl::getSong (const Args& a)
+{
+    Answer out;
+    if (a.has ("track"))
+    {
+        out.text = describeTrack (track (a.text ("track"), true), true);
+        return out;
+    }
+    const auto bars = map();
+    auto s = here();
 
     if (const auto tempos = session.tempoPoints(); tempos.size() > 1)
     {

@@ -15,8 +15,8 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 
-/** AI 연결을 켜 둔 채 다른 앱(Claude …)으로 갔을 때 안드로이드가 Pulse 를 얼리지 않게 하는 서비스 (네이티브 src/ai/AiService.cpp).
-    켜져 있는 동안 알림이 보이고, 거기서 끌 수 있다. */
+/** AI 와 이어 둔 채, 또는 AI 가 일하는 중이거나 로그인하러 다른 앱(Claude · 브라우저 …)으로 갔을 때 안드로이드가 Pulse 를 얼리지 않게 하는 서비스
+    (네이티브 src/ai/AiService.cpp). 켜져 있는 동안 알림이 보이고, 거기서 끌 수 있다. */
 public final class AiService extends Service
 {
     private static final String CHANNEL = "ai", OFF = "com.pocketdaw.app.AI_OFF";
@@ -24,6 +24,7 @@ public final class AiService extends Service
     private static volatile boolean offAsked = false;
     // 시작을 부탁하고 알림을 띄우기 전에 멈추라고 하면 시스템이 앱을 닫는다: 알림을 띄운 뒤에 스스로 멈춘다
     private static volatile boolean shown = false, stopWanted = false;
+    private static volatile String title = "", offLabel = ""; // 알림에 적을 말
     private static PowerManager.WakeLock awake;
 
     /** 켰을 때 한 번: 알림 통로를 만들어 둔다. 안드로이드 13+ 는 이때 알림을 허락할지 묻는다 (거절해도 연결은 된다. 알림만 안 보인다) */
@@ -46,9 +47,11 @@ public final class AiService extends Service
         manager.createNotificationChannel (channel);
     }
 
-    /** 뒤에 오래 있던 앱은 서비스를 시작할 수 없다 (안드로이드 12+): 그때는 false */
-    public static boolean start (Context context)
+    /** 뒤에 오래 있던 앱은 서비스를 시작할 수 없다 (안드로이드 12+): 그때는 false. 이미 돌고 있으면 알림의 글만 바뀐다 */
+    public static boolean start (Context context, String heading, String off)
     {
+        title = heading;
+        offLabel = off;
         stopWanted = false;
         try
         {
@@ -110,11 +113,11 @@ public final class AiService extends Service
         int icon = getResources().getIdentifier ("ic_pulse_status", "drawable", getPackageName());
         Notification.Builder n = new Notification.Builder (this, CHANNEL)
             .setSmallIcon (icon != 0 ? icon : android.R.drawable.stat_notify_sync)
-            .setContentTitle ("AI 와 이어져 있어요")
+            .setContentTitle (title)
             .setContentText ("누르면 Pulse 로 돌아가요")
             .setOngoing (true)
             .setShowWhen (false)
-            .addAction (new Notification.Action.Builder (null, "연결 끄기", PendingIntent.getService (this, 1, new Intent (this, AiService.class).setAction (OFF), same)).build());
+            .addAction (new Notification.Action.Builder (null, offLabel, PendingIntent.getService (this, 1, new Intent (this, AiService.class).setAction (OFF), same)).build());
         if (open != null)
             n.setContentIntent (PendingIntent.getActivity (this, 0, open, same));
         show (n.build());

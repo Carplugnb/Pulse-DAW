@@ -1,4 +1,5 @@
 #include "Endpoint.h"
+#include "Json.h"
 #include "../ui/Version.h"
 
 namespace pd::ai
@@ -6,16 +7,6 @@ namespace pd::ai
 
 namespace
 {
-    /** {"a": 1, …} */
-    juce::var object (std::initializer_list<std::pair<const char*, juce::var>> fields)
-    {
-        auto* o = new juce::DynamicObject();
-        for (const auto& [name, value] : fields)
-            o->setProperty (name, value);
-        return o;
-    }
-    juce::var list (std::initializer_list<juce::var> items) { return juce::Array<juce::var> (items); }
-
     constexpr const char* versionKey = "io.modelcontextprotocol/protocolVersion";
     constexpr const char* clientKey = "io.modelcontextprotocol/clientInfo";
     constexpr const char* capabilitiesKey = "io.modelcontextprotocol/clientCapabilities";
@@ -33,7 +24,6 @@ namespace
     }
 
     juce::var property (const juce::var& v, const char* name) { return v.getProperty (name, {}); }
-    bool given (const juce::var& v) { return ! v.isVoid() && ! v.isUndefined(); }
 }
 
 const juce::StringArray& Endpoint::legacy()

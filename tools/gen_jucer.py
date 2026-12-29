@@ -50,7 +50,7 @@ manifest_xml = quoteattr(f'<manifest><application android:label="{"Pulse 공개�
                          # AI 연결을 켜 둔 채 다른 앱(Claude …)으로 갔을 때 얼지 않게 (AiService.java)
                          '<service android:name="com.pocketdaw.app.AiService" android:exported="false" android:foregroundServiceType="dataSync|mediaPlayback"/>'
                          # 게임 루프 시나리오 수: 1 조작성 · 2 Windows 플러그인(Wine+Box64) · 3 곡 하나 끝까지 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 · 6 다른 앱에 플러그인 빌려주기 · 7 빌려 쓰기 · 8 뒤로 갔다 오기 · 10~99 켜고 닫기 · 100 AI 연결
-                         '<meta-data android:name="com.google.test.loops" android:value="100"/>'
+                         '<meta-data android:name="com.google.test.loops" android:value="101"/>'
                          # 여기 적지 않은 것이 바뀌면 안드로이드가 액티비티를 새로 만들고, JUCE 앱은 그대로 끝난다: 폴드를 펴거나 외부 화면(DeX)에 꽂아
                          # 화소 밀도가 바뀔 때, 글자 크기 · 언어를 바꿨을 때, 배경화면이 바뀌어 시스템 색이 달라졌을 때(assetsPaths: 안드로이드 16 부터 듣는다)도
                          # 곡이 닫히지 않게 모두 받는다 (화면은 src/Main.cpp 가 다시 놓는다)

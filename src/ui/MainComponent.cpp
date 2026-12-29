@@ -16,6 +16,9 @@
  #include <android/log.h>
 #endif
 #include "MainComponent.h"
+#include "../ai/AiService.h"
+#include "AiPage.h"
+#include "ChatView.h"
 #include "../engine/DeviceTuning.h"
 #include "SystemInfo.h"
 #include "PluginAppPage.h"
@@ -623,8 +626,11 @@ MainComponent::MainComponent (Session& s)
         // 휴대폰 가로처럼 트랙이 한두 줄만 보일 때 그 위에 뜨면 방금 넣은 리전을 가린다: 그때는 화면 맨 아래에.
         // 건반과 패드는 언제나 비워 둔다 (치려던 음이 안 눌린다). 플러그인 목록도: 맨 아래 줄이 화면 · 편집 단추다
         const auto overTracks = ! h.isEmpty() && (arrange().getHeight() >= 220 || panel_ == Panel::keyboard || (panel_ == Panel::plugins && plugins_.detail() == nullptr));
-        return overTracks ? h.getY() : middleArea().getBottom();
+        const auto below = overTracks ? h.getY() : middleArea().getBottom();
+        const auto talk = side_ == Side::chat ? chatSheet() : juce::Rectangle<int>(); // 적는 칸도
+        return talk.isEmpty() ? below : juce::jmin (below, talk.getY());
     };
+    snackbar_.avoidLeftOf = [this] { return side_ == Side::chat && ! homeShown() && chatSheet().isEmpty() ? chatView_->getRight() : 0; };
 
     // 브리지 플러그인(Wine · Box64 · PC)은 뒤에서 띄운다: 다 뜨거나 실패하면 알린다
     bridge::BridgeFormat::onLoaded = [this] (const juce::String& name, const juce::String& error)
@@ -669,6 +675,7 @@ MainComponent::~MainComponent()
     FileTransfer::tell = nullptr;
     bridge::BridgeFormat::onLoaded = nullptr;
     snackbar_.avoidBelow = nullptr;
+    snackbar_.avoidLeftOf = nullptr;
     paramGestureHook() = nullptr;
     knobTurnedHook() = nullptr;
     session_.onAudioNotice = nullptr;
@@ -687,7 +694,17 @@ MainComponent::~MainComponent()
 //==============================================================================
 bool MainComponent::perform (Action action)
 {
-    const auto toggle = [this] (Panel p) { showPanel (panel_ == p ? Panel::none : p); };
+    const auto toggle = [this] (Panel p)
+    {
+        // 좁은 화면에서는 옆 칸이 아래 영역을 덮는다: 고른 것이 보이게 비킨다
+        if (side_ != Side::none && getWidth() < 700 && ! (side_ == Side::chat && chatView_->isShort()))
+        {
+            side_ == Side::chat ? chatView_->setShort (true) : showSide (Side::none);
+            showPanel (p);
+            return;
+        }
+        showPanel (panel_ == p ? Panel::none : p);
+    };
 
     switch (action)
     {
@@ -726,6 +743,11 @@ bool MainComponent::perform (Action action)
         case Action::togglePlugins:   toggle (Panel::plugins); return true;
         case Action::toggleBrowser:   showSide (side_ == Side::browser ? Side::none : Side::browser); return true;
         case Action::toggleInspector: showSide (side_ == Side::inspector ? Side::none : Side::inspector); return true;
+        case Action::toggleChat:
+            if (! accounts_->any())
+                return false;
+            side_ == Side::chat && ! chatView_->isShort() ? showSide (Side::none) : showChat(); // 접혀 있으면 편다
+            return true;
 
         case Action::captureFlashback:
             if (auto* made = session_.captureFlashback())
@@ -957,6 +979,38 @@ void MainComponent::setUpAi()
     screen.handsOn = [] { return juce::Desktop::getInstance().getNumDraggingMouseSources() > 0; };
     screen.show = [this] (const juce::String& what, te::AudioTrack* t, te::Clip* c, double beat) { return showForAi (what, t, c, beat); };
     screen.busy = [this] (bool on) { coverSong (on ? ui::u8 ("AI 가 곡을 듣고 재는 중…") : juce::String()); };
+    accounts_ = std::make_unique<ai::Accounts> (juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("PocketDAW"));
+    chat_ = std::make_unique<ai::Chat> (*ai_, *accounts_);
+    chatView_ = std::make_unique<ChatView> (*chat_, *accounts_, session_);
+    addChildComponent (*chatView_);
+    chat_->onChange = [this] { chatView_->refresh(); };
+    accounts_->onChange = [this]
+    {
+        viewBar_.showChat (accounts_->any());
+        chatView_->refresh();
+        accounts_->isWaitingForBrowser() ? ai::service::want (ai::service::Why::signIn, [this] { accounts_->cancel (ai::Who::chatgpt); }) : ai::service::enough (ai::service::Why::signIn);
+    };
+    accounts_->onBrowser = [this] (const juce::String& address)
+    {
+        ai::service::prepare(); // 브라우저에 가 있는 동안 돌아올 문을 열어 두려면 알림이 하나 뜬다
+        juce::URL::createWithoutParsing (address).launchInDefaultBrowser();
+    };
+    accounts_->onReady = [this] (ai::Who w)
+    {
+        // 키를 넣던 시트를 닫고 바로 대화로
+        if (overlay_ != nullptr)
+            showOverlay (nullptr);
+        closeHome();
+        showChat();
+        snackbar_.show (ai::nameOf (w) + (accounts_->of (w).plan ? ui::u8 (" 요금제로 대화해요. 쓴 만큼 요금제의 사용량에서 빠져요") : ui::u8 (" 와 이어졌어요")));
+    };
+    chatView_->onClose = [this] { showSide (Side::none); };
+    chatView_->onSettings = [this] { showAi(); };
+    chatView_->onKey = [this] (ai::Who w) { showOverlay (std::make_unique<ui::Sheet> (ai::nameOf (w) + ui::u8 (" 키 넣기"), std::make_unique<AiKeyPage> (*accounts_, w))); };
+    chatView_->hasKeyboard = [] { return systeminfo::hasKeyboard(); };
+    chatView_->onShortChanged = [this] { resized(); repaint(); updateCovering(); };
+    viewBar_.showChat (accounts_->any());
+
     ai_->onDid = [this] (const ai::Link::Did& d) { tellAiDid (d); };
     ai_->onLinked = [this] (const juce::String& app)
     {
@@ -980,6 +1034,8 @@ bool MainComponent::showForAi (const juce::String& what, te::AudioTrack* track, 
     }
     else
         showPanel (what == "mixer" ? Panel::mixer : what == "devices" ? Panel::plugins : Panel::none);
+    if (side_ == Side::chat && what != "tracks" && ! chatSheet().isEmpty())
+        chatView_->setShort (true); // 띄운 것이 대화에 가리지 않게
     const auto reveal = [safe = juce::Component::SafePointer<MainComponent> (this), id = track != nullptr ? track->itemID : te::EditItemID(), beat]
     {
         if (safe == nullptr)
@@ -1000,6 +1056,8 @@ void MainComponent::tellAiDid (const ai::Link::Did& d)
 {
     if (! d.changed)
         return;
+    if (d.talked && side_ == Side::chat && ! away_)
+        return; // 대화에 적혀 있다
     if (away_)
     {
         ++aiChangesAway_;
@@ -1010,7 +1068,37 @@ void MainComponent::tellAiDid (const ai::Link::Did& d)
 
 void MainComponent::showAi()
 {
-    showOverlay (std::make_unique<ui::Sheet> (ui::u8 ("AI 연결"), std::make_unique<AiPage> (*ai_)));
+    auto sheet = std::make_unique<ui::Sheet> ("AI", nullptr);
+    sheet->setContent (makeAiPage (*sheet));
+    showOverlay (std::move (sheet));
+}
+
+std::unique_ptr<juce::Component> MainComponent::makeAiPage (ui::Sheet& sheet)
+{
+    auto page = std::make_unique<AiPage> (*ai_, *accounts_);
+    page->onTalk = [this]
+    {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe == nullptr)
+                return;
+            safe->showOverlay (nullptr);
+            safe->closeHome();
+            safe->showChat();
+        });
+    };
+    page->onApps = [this, &sheet] { sheet.push (ui::u8 ("다른 AI 앱에서 부탁하기"), std::make_unique<AiAppsPage> (*ai_)); };
+    page->onKey = [this, &sheet] (ai::Who w) { sheet.push (ai::nameOf (w) + ui::u8 (" 키 넣기"), std::make_unique<AiKeyPage> (*accounts_, w)); };
+    return page;
+}
+
+void MainComponent::showChat()
+{
+    chatView_->setShort (false);
+    for (const auto w : ai::everyone)
+        accounts_->refresh (w);
+    if (side_ != Side::chat)
+        showSide (Side::chat);
 }
 
 void MainComponent::showSync()
@@ -1095,7 +1183,7 @@ void MainComponent::showSettingsMenu()
     page->onGuides = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->showGuides(); }); };
     page->onLayoutChanged = [this] { resized(); repaint(); };
     page->onDiagnosticsChanged = [this] { updateTouchDiagnostics(); };
-    page->onAi = [this, s = sheet.get()] { s->push (ui::u8 ("AI 연결"), std::make_unique<AiPage> (*ai_)); };
+    page->onAi = [this, s = sheet.get()] { s->push ("AI", makeAiPage (*s)); };
     sheet->setContent (std::make_unique<ui::Scroller> (std::move (page)));
     showOverlay (std::move (sheet));
 }
@@ -1315,6 +1403,8 @@ void MainComponent::openShared (const juce::StringArray& shared)
     {
         if (browser_.splicePane().search().catalog().handleRedirect (s))
             continue; // Splice 로그인을 마치고 돌아왔다
+        if (s.startsWith (PULSE_APP_ID ":/ai"))
+            continue; // ChatGPT 로그인을 마치고 돌아왔다 (답은 이미 받았다: net/Mcp.h 의 LoopbackListener)
         const auto isSound = s.startsWith (systeminfo::sharedSoundPrefix);
         (isSound ? sounds : others).add (isSound ? s.substring (juce::String (systeminfo::sharedSoundPrefix).length()) : s);
     }
@@ -1637,7 +1727,7 @@ void MainComponent::closeHome()
 bool MainComponent::coveredNow() const
 {
     // 폰처럼 좁으면 옆 칸이 아래 영역을 덮는다
-    const auto sideCovers = side_ != Side::none && getWidth() < 700;
+    const auto sideCovers = side_ != Side::none && getWidth() < 700 && ! (side_ == Side::chat && chatView_->isShort());
     return overlay_ != nullptr || songCover_ != nullptr || sideCovers || homeShown();
 }
 
@@ -1686,6 +1776,7 @@ void MainComponent::setAway (bool away)
         return;
     updateCovering();
     ai_->setAway (away);
+    ai::service::setAway (away);
     if (const auto n = away ? 0 : std::exchange (aiChangesAway_, 0); n > 0)
         snackbar_.show (ui::u8 ("그동안 AI 가 ") + juce::String (n) + ui::u8 ("가지를 바꿨어요"), ui::u8 ("보기"), [safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->showAi(); });
     else if (const auto app = away ? juce::String() : std::exchange (aiLinkedAway_, {}); app.isNotEmpty())
@@ -1792,7 +1883,7 @@ void MainComponent::updateVisibility()
     sideOpen_.set (side_ != Side::none ? 1.0f : 0.0f, side_ != Side::none ? 240 : 170);
     applyShown();
 
-    viewBar_.setState (side_ == Side::browser, side_ == Side::inspector, panel_ == Panel::editor,
+    viewBar_.setState (side_ == Side::browser, side_ == Side::inspector, side_ == Side::chat, panel_ == Panel::editor,
                        panel_ == Panel::plugins, panel_ == Panel::mixer, panel_ == Panel::keyboard);
     plugins_.setMaximized (maximized_);
     resized();
@@ -1810,6 +1901,8 @@ void MainComponent::applyShown()
     const auto side = side_ != Side::none || sideOpen_.get() > 0.0f ? shownSide_ : Side::none;
     browser_.setVisible (side == Side::browser);
     inspectorView_.setVisible (side == Side::inspector);
+    if (chatView_ != nullptr)
+        chatView_->setVisible (side == Side::chat);
 
     const auto fade = panelFade_.get();
     for (juce::Component* c : { (juce::Component*) &editor_, (juce::Component*) &plugins_, (juce::Component*) &mixer_, (juce::Component*) &keyboard_ })
@@ -1822,7 +1915,18 @@ int MainComponent::fullSideWidth() const
     // 폰 세로처럼 좁으면 트랙 위를 덮고, 넓으면 옆에 붙인다.
     if (getWidth() < 700)
         return middleArea().getWidth();
+    if ((side_ != Side::none ? side_ : shownSide_) == Side::chat)
+        return juce::jlimit (300, 380, getWidth() / 3); // 글을 읽고 적는 칸이라 조금 넓게
     return juce::jlimit (260, 320, getWidth() / 4);
+}
+
+juce::Rectangle<int> MainComponent::chatSheet() const
+{
+    if (chatView_ == nullptr || getWidth() >= 700 || (side_ != Side::none ? side_ : shownSide_) != Side::chat)
+        return {};
+    const auto r = middleArea();
+    // 위로 트랙이 몇 줄은 보이게. 화면 자판이 올라오면 이 판이 통째로 그 위에 놓인다
+    return r.withTop (r.getBottom() - (chatView_->isShort() ? ChatView::shortHeight : juce::jmax (r.getHeight() * 62 / 100, juce::jmin (300, r.getHeight()))));
 }
 
 int MainComponent::sideWidth() const
@@ -1891,6 +1995,8 @@ juce::Rectangle<int> MainComponent::handleArea() const
     auto r = middleArea();
     if (getWidth() >= 700)
         r.removeFromLeft (sideWidth());
+    else if (side_ == Side::chat && chatView_->isShort())
+        r.removeFromBottom (chatSheet().getHeight()); // 접어 둔 대화 칸은 그 위에 자리를 내준다
 
     const auto available = r.getHeight();
     // 낮은 화면(폰 가로)에서는 아래 영역을 조금 더 크게
@@ -1973,6 +2079,13 @@ void MainComponent::resized()
         const auto sideBounds = r.withWidth (full).translated (side - full, 0);
         browser_.setBounds (sideBounds);
         inspectorView_.setBounds (sideBounds);
+        if (const auto sheet = chatSheet(); chatView_ != nullptr)
+        {
+            chatView_->setSheet (! sheet.isEmpty(), sheet.getY() - r.getY() < 120);
+            chatView_->setBounds (sheet.isEmpty() ? sideBounds : sheet.translated (0, juce::roundToInt ((float) sheet.getHeight() * (1.0f - sideOpen_.get()))));
+            if (side_ == Side::chat && ! sheet.isEmpty() && chatView_->isShort())
+                r.removeFromBottom (sheet.getHeight());
+        }
         if (getWidth() >= 700)
             r.removeFromLeft (side);
     }
@@ -1992,7 +2105,10 @@ void MainComponent::resized()
         // 밀려 들어오는 칸이 가장자리 막대 위로 지나가지 않게 막대를 그 위에 둔다. 아래 것부터 위로:
         // 옆 칸 → 막대 → 뜬 창 → 첫 화면 → 시트 → 물결.
         // 앞으로 꺼낼 때마다 그 부품 전체를 다시 그리므로, 순서가 이미 맞으면 건드리지 않는다
-        std::vector<juce::Component*> order { &browser_, &inspectorView_, &thumbBar_, &thumbStrip_ };
+        std::vector<juce::Component*> order { &browser_, &inspectorView_ };
+        if (chatView_ != nullptr)
+            order.push_back (chatView_.get());
+        order.insert (order.end(), { &thumbBar_, &thumbStrip_ });
         if (expressionStrip_.isVisible())
             order.push_back (&expressionStrip_);
         order.push_back (&controlBar_.bottomRow());

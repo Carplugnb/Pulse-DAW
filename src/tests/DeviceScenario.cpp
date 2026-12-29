@@ -260,6 +260,8 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         buildStuck();
     else if (number_ == 100)
         buildAi();
+    else if (number_ == 101)
+        buildChat();
     else if (number_ >= 10)
         buildLeave();
     else

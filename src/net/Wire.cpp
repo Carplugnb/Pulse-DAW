@@ -1,6 +1,7 @@
 // 안드로이드는 PulseSocket.java (시스템의 TLS), 데스크톱은 평문 소켓
 #define JUCE_CORE_INCLUDE_JNI_HELPERS 1
 #include "Wire.h"
+#include <csignal>
 
 namespace pd::net
 {
@@ -13,7 +14,7 @@ namespace
         int read (void* to, int most) override
         {
             // waitUntilReady 는 닫힌 소켓에서 -1 을 준다. 긴 기다림도 close 로 깨어나게 짧게 끊어 잔다
-            for (;;)
+            for (int waited = 0; silence == 0 || waited < silence; waited += 200)
             {
                 const auto ready = socket.waitUntilReady (true, 200);
                 if (ready < 0 || closed)
@@ -21,6 +22,7 @@ namespace
                 if (ready > 0)
                     return socket.read (to, most, false);
             }
+            return -1;
         }
         bool write (const void* data, int size) override
         {
@@ -38,6 +40,8 @@ namespace
             closed = true;
             socket.close();
         }
+        void setSilence (int ms) override { silence = ms; }
+        int silence = 0;
         juce::StreamingSocket socket;
         std::atomic<bool> closed { false };
     };
@@ -46,7 +50,7 @@ namespace
     struct Java
     {
         jclass cls = nullptr;
-        jmethodID open = nullptr, read = nullptr, write = nullptr, close = nullptr;
+        jmethodID open = nullptr, read = nullptr, write = nullptr, close = nullptr, silence = nullptr;
     };
     Java& java()
     {
@@ -91,6 +95,11 @@ namespace
             juce::getEnv()->CallVoidMethod (socket, java().close);
             juce::jniCheckHasExceptionOccurredAndClear();
         }
+        void setSilence (int ms) override
+        {
+            juce::getEnv()->CallVoidMethod (socket, java().silence, (jint) ms);
+            juce::jniCheckHasExceptionOccurredAndClear();
+        }
 
         static constexpr int chunk = 16384;
         static jbyteArray make (JNIEnv* env)
@@ -126,10 +135,13 @@ void Wire::prepare()
         j.read = env->GetMethodID (c, "read", "([BI)I");
         j.write = env->GetMethodID (c, "write", "([BI)Z");
         j.close = env->GetMethodID (c, "close", "()V");
-        if (j.open != nullptr && j.read != nullptr && j.write != nullptr && j.close != nullptr)
+        j.silence = env->GetMethodID (c, "silence", "(I)V");
+        if (j.open != nullptr && j.read != nullptr && j.write != nullptr && j.close != nullptr && j.silence != nullptr)
             j.cls = (jclass) env->NewGlobalRef (c.get());
     }
     juce::jniCheckHasExceptionOccurredAndClear();
+   #elif ! JUCE_WINDOWS
+    signal (SIGPIPE, SIG_IGN); // 저쪽이 먼저 끊은 길에 쓰면 앱이 죽지 않고 '못 썼다' 를 받는다 (안드로이드는 처음부터 그렇다)
    #endif
 }
 

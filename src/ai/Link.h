@@ -35,8 +35,10 @@ public:
     Relay::State state() const { return pretended_ ? pretended_->state : relay_.state(); }
     /** 이 기기에서 중계 서버에 붙을 수 있는지 (데스크톱 시험판에서는 안 된다) */
     bool canReachRelay() const;
-    /** 이 주소로 말을 건 적이 있는 AI 앱 ("Claude"). 아직 없으면 빈 글자 */
+    /** 이 주소로 마지막에 말을 건 AI 앱 ("Claude"). 아직 없으면 빈 글자 */
     juce::String aiApp() const;
+    /** 이 이름의 앱이 이 주소로 말을 건 적이 있는지 */
+    bool hasApp (const juce::String& name) const;
     /** 화면 시험: 이렇게 이어진 것처럼 보인다 */
     void pretendForTest (Relay::State state, const juce::String& client) { pretended_ = Pretended { state, client }; changed(); }
 
@@ -46,6 +48,7 @@ public:
         juce::String what;   // "트랙 5개를 만들었어요" · 곡을 바꾸지 않았으면 도구의 이름
         juce::String client; // "Claude" …
         bool changed = false, failed = false;
+        bool talked = false; // 대화창에서 부탁한 일
     };
     /** 새것부터 (백 개까지) */
     const std::deque<Did>& history() const { return history_; }
@@ -59,6 +62,8 @@ public:
 
     Tools& tools() { return tools_; }
     Endpoint& endpoint() { return endpoint_; }
+    /** 대화창의 AI 가 부른 도구. AI 앱이 부른 것과 같은 길을 간다: 허락한 만큼만 하고, 기록도 남는다 */
+    void call (const juce::String& tool, const juce::var& arguments, const juce::String& who, std::function<void (const Answer&, const Did&)> done);
 
 private:
     void timerCallback() override;
@@ -67,6 +72,7 @@ private:
     void changed();
     void keepAwake();
     void seen (const juce::String& client);
+    const Did& record (const juce::String& title, bool changes, const Answer&, const juce::String& who, bool talked);
     juce::String relayUrl() const;
 
     const juce::File store_;
@@ -78,12 +84,12 @@ private:
     bool on_ = false, nearby_ = false;
     Level level_ = Level::change;
     juce::String key_, relay_url_; // relay_url_: 파일에 적어 둔 다른 중계 서버 (시험 · 직접 여는 사람)
-    juce::String client_;          // 이 주소로 말을 건 AI 앱이 댄 이름
+    juce::StringArray clients_;    // 이 주소로 말을 건 AI 앱들이 댄 이름 (마지막에 말을 건 것이 맨 앞)
     struct Pretended { Relay::State state; juce::String client; };
     std::optional<Pretended> pretended_;
 
     bool away_ = false, resting_ = false, awake_ = false;
-    juce::int64 lastCall_ = 0, awakeSince_ = 0, leftAt_ = 0;
+    juce::int64 lastCall_ = 0, awakeSince_ = 0;
     juce::String shownNearby_;
     std::deque<Did> history_;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Link)

@@ -635,6 +635,8 @@ public:
     Snackbar() { setInterceptsMouseClicks (true, false); setVisible (false); setAlwaysOnTop (true); }
     /** 이 높이(부모 좌표) 아래는 덮지 않는다 (0 = 없음). 아래 영역이나 아래 막대의 위쪽 끝을 준다. */
     std::function<int()> avoidBelow;
+    /** 이 자리(부모 좌표)의 왼쪽도 덮지 않는다 (0 = 없음). 글을 적는 옆 칸의 오른쪽 끝을 준다. */
+    std::function<int()> avoidLeftOf;
 
     /** 알림 + 오른쪽 동작 단추 (예: "되돌리기"). 동작이 있으면 조금 더 오래 보인다. */
     void show (const juce::String& text, const juce::String& actionLabel, std::function<void()> action)
@@ -678,22 +680,23 @@ public:
                 }
         if (auto* p = getParentComponent())
         {
-            // 글자 + 동작 단추만큼만 (짧은 알림이 화면 가운데 넓은 띠로 뜨지 않게). 길면 두 줄로 560 까지
-            const auto most = juce::jmin (560, p->getWidth() - 32);
-            const auto textW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label), text_));
-            const auto actionW = actionLabel_.isEmpty() ? 0 : actionWidth() + 8;
-            const auto w = juce::jlimit (juce::jmin (200, most), most, textW + 32 + actionW + 8);
             // 아래에서 올라온 시트 · 메뉴가 떠 있으면 그 위를 덮지 않게 화면 위쪽에
             bool overlayOpen = false;
             for (auto* c : p->getChildren())
                 overlayOpen = overlayOpen || (c != this && c->isVisible() && c->getProperties()["pdOverlay"]);
+            const auto room = p->getLocalBounds().withLeft (! overlayOpen && avoidLeftOf ? avoidLeftOf() : 0);
+            // 글자 + 동작 단추만큼만 (짧은 알림이 화면 가운데 넓은 띠로 뜨지 않게). 길면 두 줄로 560 까지
+            const auto most = juce::jmin (560, room.getWidth() - 32);
+            const auto textW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label), text_));
+            const auto actionW = actionLabel_.isEmpty() ? 0 : actionWidth() + 8;
+            const auto w = juce::jlimit (juce::jmin (200, most), most, textW + 32 + actionW + 8);
             // 눕힌 휴대폰처럼 낮으면 맨 아래에: 88 을 띄우면 화면 한가운데, 피아노 롤의 음 위에 뜬다
             auto y = overlayOpen ? 12 : p->getHeight() - 48 - (p->getHeight() < 520 ? 12 : 88);
             // 아래 영역(건반 · 피아노 롤)이 열려 있으면 그 위로: 알림이 건반을 덮어 첫 음이 안 눌렸다
             if (! overlayOpen && avoidBelow)
                 if (const auto limit = avoidBelow(); limit > 0)
                     y = juce::jmax (12, juce::jmin (y, limit - 48 - 8));
-            setBounds (p->getLocalBounds().withSizeKeepingCentre (w, 48).withY (y));
+            setBounds (room.withSizeKeepingCentre (w, 48).withY (y));
             toFront (false);
         }
     }

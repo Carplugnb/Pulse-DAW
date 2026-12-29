@@ -171,7 +171,7 @@ void Tools::Impl::next()
         return refuse ("There is no tool called \"" + job.name + "\".");
     const auto changes = tool->kind == Kind::changes || tool->kind == Kind::removes;
     if (changes && ! job.mayChange)
-        return refuse (u8 ("The person has allowed looking at the song but not changing it. They can allow changes in Pulse under Settings > AI 연결 (고치기까지)."));
+        return refuse (u8 ("The person has allowed looking at the song but not changing it. They can allow changes in Pulse under 설정 > AI (고치기까지)."));
     if (const auto wrong = check (tool->schema, job.arguments); wrong.isNotEmpty())
         return refuse (wrong);
     if (session.isExporting())

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 구글 백업에 넣지 않는 것: Splice 로그인 (src/net/Mcp.cpp 의 토큰), AI 연결의 열쇠 (src/ai/Link.cpp).
+<!-- 구글 백업에 넣지 않는 것: Splice 로그인 (src/net/Mcp.cpp 의 토큰), AI 연결의 열쇠 (src/ai/Link.cpp), AI 서비스의 키와 로그인 (src/ai/Accounts.cpp).
      열쇠가 다른 기기로 따라가면 두 기기가 한 주소를 두고 서로 밀어낸다 -->
 <full-backup-content>
     <exclude domain="root" path="PocketDAW/splice.account" />
     <exclude domain="root" path="PocketDAW/ai.json" />
+    <exclude domain="root" path="PocketDAW/ai.accounts" />
+    <exclude domain="root" path="PocketDAW/ai-chat.json" />
 </full-backup-content>

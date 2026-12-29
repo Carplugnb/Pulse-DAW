@@ -142,6 +142,7 @@ struct Tools::Impl
     juce::String turn (te::Plugin&, const juce::String& name, const juce::var& value);
     juce::String choosePreset (te::Plugin&, const juce::String& name);
     te::Plugin& putEffect (te::AudioTrack&, const Args&);
+    juce::String here() const;
     juce::String describeTrack (te::AudioTrack&, bool everything) const;
     juce::String describeRegion (te::Clip&) const;
     juce::String describeEffect (te::Plugin&) const;

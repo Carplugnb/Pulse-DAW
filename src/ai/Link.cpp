@@ -18,6 +18,8 @@ static juce::String nameOf (const juce::String& client)
         return "Claude";
     if (c.contains ("openai") || c.contains ("chatgpt"))
         return "ChatGPT";
+    if (c.contains ("gemini") || c.contains ("google"))
+        return "Gemini";
     return client.isEmpty() ? juce::String ("AI") : client.substring (0, 24);
 }
 
@@ -29,7 +31,7 @@ Link::Link (Session& session, juce::File store)
     nearby_ = saved.getProperty ("nearby", false);
     level_ = saved.getProperty ("level", {}).toString() == "look" ? Level::look : Level::change;
     key_ = saved.getProperty ("key", {}).toString();
-    client_ = saved.getProperty ("client", {}).toString();
+    clients_.addTokens (saved.getProperty ("client", {}).toString(), "\n", {}); // 한 줄에 하나
     relay_url_ = juce::SystemStats::getEnvironmentVariable ("PD_AI_RELAY", saved.getProperty ("relay", {}).toString());
     if (key_.length() != 43)
         key_ = {};
@@ -45,18 +47,7 @@ Link::Link (Session& session, juce::File store)
     {
         lastCall_ = now();
         seen (client);
-        Did d;
-        d.at = juce::Time::getCurrentTime();
-        d.changed = (tool.kind == Kind::changes || tool.kind == Kind::removes) && ! answer.failed;
-        d.failed = answer.failed;
-        d.what = answer.said.isNotEmpty() ? answer.said : tool.title;
-        d.client = nameOf (client);
-        history_.push_front (d);
-        if (history_.size() > 100)
-            history_.pop_back();
-        if (onDid)
-            onDid (d);
-        changed();
+        record (tool.title, tool.kind == Kind::changes || tool.kind == Kind::removes, answer, nameOf (client), false);
     };
     apply();
 }
@@ -64,8 +55,35 @@ Link::Link (Session& session, juce::File store)
 Link::~Link()
 {
     stopTimer();
-    if (away_)
-        service::stop();
+    service::enough (service::Why::link);
+}
+
+const Link::Did& Link::record (const juce::String& title, bool changes, const Answer& answer, const juce::String& who, bool talked)
+{
+    Did d;
+    d.at = juce::Time::getCurrentTime();
+    d.changed = changes && ! answer.failed;
+    d.failed = answer.failed;
+    d.what = answer.said.isNotEmpty() ? answer.said : title;
+    d.client = who;
+    d.talked = talked;
+    history_.push_front (d);
+    if (history_.size() > 100)
+        history_.pop_back();
+    if (onDid)
+        onDid (d);
+    changed();
+    return history_.front();
+}
+
+void Link::call (const juce::String& name, const juce::var& arguments, const juce::String& who, std::function<void (const Answer&, const Did&)> done)
+{
+    tools_.call (name, arguments, level_ == Level::change, [this, name, who, done = std::move (done)] (Answer a)
+    {
+        const auto* tool = Tools::find (name);
+        const auto d = record (tool != nullptr ? tool->title : name, tool != nullptr && (tool->kind == Kind::changes || tool->kind == Kind::removes), a, who, true);
+        done (a, d);
+    });
 }
 
 void Link::save() const
@@ -76,8 +94,8 @@ void Link::save() const
     o->setProperty ("nearby", nearby_);
     o->setProperty ("level", level_ == Level::look ? "look" : "change");
     o->setProperty ("key", key_);
-    if (client_.isNotEmpty())
-        o->setProperty ("client", client_);
+    if (! clients_.isEmpty())
+        o->setProperty ("client", clients_.joinIntoString ("\n"));
     if (relay_url_.isNotEmpty() && juce::SystemStats::getEnvironmentVariable ("PD_AI_RELAY", {}).isEmpty())
         o->setProperty ("relay", relay_url_);
     store_.getParentDirectory().createDirectory();
@@ -96,16 +114,25 @@ bool Link::canReachRelay() const { return pretended_ || net::Wire::canBeSecure()
 
 juce::String Link::aiApp() const
 {
-    const auto& client = pretended_ ? pretended_->client : client_;
+    const auto client = pretended_ ? pretended_->client : clients_[0];
     return client.isEmpty() ? juce::String() : nameOf (client);
+}
+
+bool Link::hasApp (const juce::String& name) const
+{
+    if (pretended_)
+        return pretended_->client.isNotEmpty() && nameOf (pretended_->client) == name;
+    return std::any_of (clients_.begin(), clients_.end(), [&] (auto& c) { return nameOf (c) == name; });
 }
 
 void Link::seen (const juce::String& client)
 {
-    if (client.isEmpty() || client == client_)
+    if (client.isEmpty() || client == clients_[0])
         return;
-    const auto first = client_.isEmpty();
-    client_ = client;
+    const auto first = std::none_of (clients_.begin(), clients_.end(), [&] (auto& c) { return nameOf (c) == nameOf (client); });
+    clients_.removeString (client);
+    clients_.insert (0, client.removeCharacters ("\r\n"));
+    clients_.removeRange (8, clients_.size());
     save();
     if (first && onLinked)
         onLinked (nameOf (client));
@@ -138,12 +165,16 @@ void Link::apply()
     resting_ = false;
     lastCall_ = now();
     if (on_)
+    {
         startTimer (1000);
+        service::want (service::Why::link, [this] { setOn (false); });
+    }
     else
     {
         stopTimer();
-        service::stop();
-        awake_ = false;
+        service::enough (service::Why::link);
+        if (std::exchange (awake_, false))
+            service::stayAwake (false);
     }
     changed();
 }
@@ -176,7 +207,7 @@ void Link::setNearby (bool nearby)
 void Link::renewAddress()
 {
     key_ = net::randomSecret();
-    client_ = {}; // 새 주소에는 아직 아무도 오지 않았다
+    clients_.clear(); // 새 주소에는 아직 아무도 오지 않았다
     save();
     apply();
 }
@@ -186,13 +217,10 @@ void Link::setAway (bool away)
     if (std::exchange (away_, away) == away || ! on_)
         return;
     lastCall_ = now();
-    if (away)
-        leftAt_ = now(); // 서비스는 조금 뒤에 (timerCallback): 파일 고르기처럼 금방 돌아올 때는 알림이 번쩍이지 않게
-    else
+    if (! away)
     {
-        leftAt_ = 0;
-        service::stop();
-        awake_ = false;
+        if (std::exchange (awake_, false))
+            service::stayAwake (false);
         if (resting_)
             apply();
         else
@@ -213,15 +241,6 @@ void Link::keepAwake()
 
 void Link::timerCallback()
 {
-    if (service::takeOffAsked())
-        return setOn (false);
-    // 안드로이드는 앱이 뒤로 간 지 5초가 지나면 서비스를 시작하지 못하게 한다
-    if (leftAt_ > 0 && now() - leftAt_ > 1000)
-    {
-        leftAt_ = 0;
-        service::start();
-    }
-
     keepAwake();
     // 뒤에 있는데 한참 부르지 않으면 연결도 서비스도 접는다. 앱으로 돌아오면 다시 잇는다
     if (away_ && ! resting_ && ! awake_ && now() - lastCall_ > 30 * 60 * 1000)
@@ -229,7 +248,7 @@ void Link::timerCallback()
         resting_ = true;
         relay_.stop();
         server_ = nullptr;
-        service::stop();
+        service::enough (service::Why::link);
     }
     if (const auto here = nearbyAddress(); here != shownNearby_)
     {

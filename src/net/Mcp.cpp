@@ -362,7 +362,7 @@ juce::String Account::token (bool forceRefresh)
 }
 
 //==============================================================================
-LoopbackListener::LoopbackListener() : juce::Thread ("Sign-in callback")
+LoopbackListener::LoopbackListener (juce::String appAddress) : juce::Thread ("Sign-in callback"), appAddress_ (std::move (appAddress))
 {
     // 등록한 주소가 다음에도 같도록 늘 같은 문부터 써 본다
     for (int port = 47811; port < 47821 && port_ == 0; ++port)
@@ -406,9 +406,12 @@ void LoopbackListener::run()
         }
         const auto path = head.upToFirstOccurrenceOf ("\r\n", false, false).fromFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf (" ", false, false);
         const auto ours = path.startsWith ("/callback?");
+        // 저절로 앱으로 넘어가 보고, 브라우저가 막으면 단추로
+        const auto back = u8 ("<p>Pulse 로 돌아가면 마무리돼요.</p><p><a href='") + appAddress_
+                          + u8 ("' style='display:inline-block;padding:.8em 1.8em;border-radius:2em;background:#0b57d0;color:#fff;text-decoration:none'>Pulse 로 돌아가기</a></p><script>location.href='") + appAddress_ + "'</script>";
         const auto page = u8 ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Pulse</title>"
-                              "<p style='font:18px sans-serif;margin:15vh auto;max-width:22em;text-align:center'>")
-                          + (ours ? u8 ("이 창을 닫고 Pulse로 돌아가세요.") : u8 ("없는 주소예요.")) + "</p>";
+                              "<body style='font:18px sans-serif;margin:15vh auto;max-width:22em;text-align:center'>")
+                          + (! ours ? u8 ("<p>없는 주소예요.</p>") : appAddress_.isNotEmpty() ? back : u8 ("<p>이 창을 닫고 Pulse로 돌아가세요.</p>"));
         const auto answer = juce::String (ours ? "HTTP/1.1 200 OK" : "HTTP/1.1 404 Not Found")
                             + "\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: " + juce::String ((int) page.getNumBytesAsUTF8()) + "\r\n\r\n" + page;
         client->write (answer.toRawUTF8(), (int) answer.getNumBytesAsUTF8());

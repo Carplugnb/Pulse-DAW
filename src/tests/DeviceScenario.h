@@ -25,7 +25,7 @@ public:
 
     /** 안드로이드: 게임 루프로 켜졌는지 (TEST_LOOP 인텐트). */
     static bool launchedAsTestLoop();
-    /** 몇 번 시나리오인지 (게임 루프 인텐트의 scenario, PC 는 PD_SCENARIO): 1 조작성 · 2 Windows 플러그인 · 3 곡 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 · 8 뒤로 갔다 오기 · 9 멈춤 기록 · 10~99 켜고 닫기 · 100 AI 연결 */
+    /** 몇 번 시나리오인지 (게임 루프 인텐트의 scenario, PC 는 PD_SCENARIO): 1 조작성 · 2 Windows 플러그인 · 3 곡 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 · 8 뒤로 갔다 오기 · 9 멈춤 기록 · 10~99 켜고 닫기 · 100 AI 연결 · 101 AI 대화창 */
     static int scenarioNumber();
     /** 결과 폴더: 안드로이드는 /sdcard/Android/data/<패키지>/files/scenario (Test Lab 이 가져간다). */
     static juce::File defaultOutputFolder();
@@ -57,6 +57,7 @@ private:
     void buildStuck();  // 9: 멈춘 화면을 적는지
     void buildLeave();  // 10 부터 99: 켜고 바로 닫기
     void buildAi();     // 100: AI 연결 (DeviceScenarioAi.cpp)
+    void buildChat();   // 101: AI 대화창 (DeviceScenarioChat.cpp)
     void busySong();
     int rounds_ = 0;
     std::future<std::pair<int, juce::String>> chord_; // 뒤에서 치는 첫 화음: 끊긴 음의 수와 자세한 것

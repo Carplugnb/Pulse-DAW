@@ -103,9 +103,16 @@ jobs:
       - name: --selftest
         continue-on-error: ${{ inputs.sanitize != null && inputs.sanitize != '' && inputs.sanitize != 'none' }}
         run: |
-          export XDG_RUNTIME_DIR=/tmp/xdg && mkdir -p $XDG_RUNTIME_DIR
+          export XDG_RUNTIME_DIR=/tmp/xdg PD_AI_KEEP=/tmp/ai-asked && mkdir -p $XDG_RUNTIME_DIR
           set -o pipefail
           xvfb-run -a -s "-screen 0 1920x1080x24" build/PocketDAW_artefacts/Release/PocketDAW --selftest 2>&1 | tee selftest.log
+      # AI 대화창이 회사들의 서버에 보낼 글: 시험의 흉내 서버가 받은 것을 공식 SDK 의 타입과 맞춰 본다 (버전은 확인한 것으로 묶어 둔다)
+      - name: AI 서비스에 보내는 글이 규격에 맞는지
+        if: always() && env.SANITIZE == 'none' && matrix.edition == 'open'
+        run: |
+          python3 -m venv /tmp/ai-sdk
+          /tmp/ai-sdk/bin/pip install -q openai==3.76.1 anthropic==2.25.0 google-genai==3.12.0
+          /tmp/ai-sdk/bin/python tools/check_ai_requests.py /tmp/ai-asked
       - name: --uitest
         if: always()
         continue-on-error: ${{ inputs.sanitize != null && inputs.sanitize != '' && inputs.sanitize != 'none' }}

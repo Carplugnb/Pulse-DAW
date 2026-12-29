@@ -82,11 +82,12 @@ private:
     juce::int64 startedAt_ = 0;
 };
 
-/** 데스크톱에서 브라우저가 돌아올 곳: 이 컴퓨터 안에서만 열리는 작은 문. */
+/** 브라우저가 돌아올 곳: 이 기기 안에서만 열리는 작은 문. */
 class LoopbackListener : private juce::Thread
 {
 public:
-    LoopbackListener();
+    /** appAddress: 돌아온 화면에 놓을 '앱으로 돌아가기' 의 주소 (안드로이드). 비우면 창을 닫으라고만 한다 */
+    explicit LoopbackListener (juce::String appAddress = {});
     ~LoopbackListener() override;
     /** http://127.0.0.1:포트/callback. 열지 못했으면 빈 글. */
     juce::String address() const;
@@ -95,6 +96,7 @@ public:
 
 private:
     void run() override;
+    const juce::String appAddress_;
     juce::StreamingSocket socket_;
     int port_ = 0;
 };
