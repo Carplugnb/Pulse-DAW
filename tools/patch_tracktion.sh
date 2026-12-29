@@ -1377,3 +1377,26 @@ grep -q "restFromSpinning" "$T/3rd_party/crill/seqlock_object.h"
 grep -q "restFromSpinning" "$T/3rd_party/crill/progressive_backoff_wait.h"
 grep -q "pulseNoCrashTracer" "$T/tracktion_engine/utilities/tracktion_CrashTracer.h"
 echo "Tracktion 자물쇠 기다리기 패치 완료"
+
+# 16) 뒤에서 하는 일(거꾸로 · 타이밍을 고친 리전의 사본, 박자 찾기)을 그만두거나 막 끝냈을 때, 화면 스레드가 그 일이 "돌고 있지 않다" 만 보고
+#     지웠다. 차례를 기다리던 일은 줄(ThreadPool)에 남은 채 지워져서 다음 차례에 없는 것을 부르게 되고, 방금 끝난 일은 줄에서 빼던 스레드가
+#     아직 만지는 사이에 지워질 수 있었다. → 줄에서 빠진 다음에 지운다 (50 ms 마다 다시 본다). 표시: pulseJobLeavesPool
+python3 - "$T/tracktion_engine/model/export/tracktion_RenderManager.cpp" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+if 'pulseJobLeavesPool' not in s:
+    a = """            if (isRunning())
+            {
+                const juce::ScopedLock sl (messageLock);
+"""
+    assert s.count(a) == 1, 'handleMessage'
+    s = s.replace(a, """            // pulseJobLeavesPool: a job that isn't running can still be waiting in the pool's queue, or be on its way out of it
+            if (isRunning() || engine.getBackgroundJobs().getPool().contains (this))
+            {
+                const juce::ScopedLock sl (messageLock);
+""")
+    open(p, 'w', encoding='utf-8').write(s)
+PY
+grep -q "pulseJobLeavesPool" "$T/tracktion_engine/model/export/tracktion_RenderManager.cpp"
+echo "Tracktion 뒤에서 하는 일 패치 완료"

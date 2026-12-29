@@ -2927,6 +2927,7 @@ inline int runSelfTest()
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "lifetime")
     {
         selfTestParamLifetime (check);
+        selfTestWaitingJobs (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST(lifetime)");
     }
@@ -7320,6 +7321,7 @@ inline int runSelfTest()
     selfTestStemsAddUp (check);
     selfTestExportAfterAnything (check);
     selfTestParamLifetime (check);
+    selfTestWaitingJobs (check);
     selfTestSavedSong (check);
     selfTestFrozenPlayback (check);
     selfTestHearWhatYouExport (check);
