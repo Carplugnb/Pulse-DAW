@@ -177,8 +177,9 @@ public:
         auto r = getLocalBounds();
         if (sheet_)
             r.removeFromTop (12);
-        header_ = r.removeFromTop (short_ ? 26 : 46);
-        if (! short_)
+        const auto low = ! short_ && r.getHeight() < 180; // 눕힌 휴대폰에서 자판이 올라왔다: 적는 칸과 마지막 말만
+        header_ = r.removeFromTop (short_ ? 26 : low ? 0 : 46);
+        if (! short_ && ! low)
         {
             auto h = header_.reduced (theme::space::s, 4);
             close_.setBounds (h.removeFromRight (h.getHeight()));
@@ -187,10 +188,10 @@ public:
             const auto w = juce::roundToInt (juce::GlyphArrangement::getStringWidth (theme::font (theme::type::label, true), who_.getButtonText())) + 48;
             who_.setBounds (h.removeFromLeft (juce::jmin (w, h.getWidth())));
         }
-        for (auto* b : std::initializer_list<juce::Component*> { &close_, &view_ })
-            b->setVisible (! short_);
+        view_.setVisible (! short_);
+        close_.setVisible (! short_ && ! low);
         for (auto* b : std::initializer_list<juce::Component*> { &who_, &fresh_ })
-            b->setVisible (! short_ && accounts_.any());
+            b->setVisible (! short_ && ! low && accounts_.any());
         if (accounts_.any())
         {
             const auto lines = juce::jlimit (1, short_ ? 2 : 5, fieldLines (r.getWidth()));

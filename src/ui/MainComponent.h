@@ -143,6 +143,9 @@ public:
     ChatView& chatView() { return *chatView_; }
     /** AI 와 대화하는 칸을 연다 */
     void showChat();
+    /** 화면 자판이 올라오거나 내려갔다 (visible: 위에서부터 자판에 안 덮이는 높이, 0 = 자판이 없다).
+        field 가 대화 칸의 것이면 그 칸의 아래 끝을 자판 위로 당기고 true: 화면을 밀어 올리지 않아도 된다 */
+    bool fitChat (juce::Component* field, int visible);
     void showTempoPad(); // 빠르기: 적기 · 하나씩 · 탭해서 재기
     /** 코드 트랙의 코드 고르기 시트 (index -1 = 그 박에 새 코드). */
     void showChordSheet (double beat, int index);
@@ -361,6 +364,8 @@ private:
     std::unique_ptr<juce::Component> makeAiPage (ui::Sheet&);
     /** 폰을 세운 화면에서 대화 칸은 옆이 아니라 아래에서 올라온다: 그때의 자리 (아니면 빈 것) */
     juce::Rectangle<int> chatSheet() const;
+    int chatHeight() const;
+    int chatBottom_ = 0; // 대화 칸에 적는 동안 화면 자판의 위 끝 (0 = 자판이 없다)
     std::unique_ptr<ai::Link> ai_;
     std::unique_ptr<ai::Accounts> accounts_;
     std::unique_ptr<ai::Chat> chat_;

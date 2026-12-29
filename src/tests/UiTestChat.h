@@ -261,6 +261,18 @@ void uiTestChat (Session& session, MainComponent& main, test::Checker& check, co
         if (upright)
             check (view.getY() >= main.getHeight() / 5 && view.getBottom() <= bar.getY() + 1 && view.getWidth() == w, n + ": the tracks are still seen above it");
         snapshot (n + "-empty");
+        // 화면 자판이 올라오면: 적는 칸은 그 위에, 앞의 말과 트랙도 함께 보인다. 다른 칸에 적을 때는 이 칸이 움직이지 않는다
+        {
+            const auto before = view.getBounds();
+            const auto visible = h - (upright ? h * 38 / 100 : h * 55 / 100);
+            check (! main.fitChat (&main.browser().searchBox(), visible) && view.getBounds() == before, n + ": typing elsewhere leaves it alone");
+            const auto fits = main.fitChat (&view.field(), visible);
+            const auto line = main.getLocalArea (&view.field(), view.field().getLocalBounds());
+            check (fits && line.getBottom() <= visible && line.getHeight() >= 36 && view.getY() >= main.getLocalArea (&main.arrange(), main.arrange().getLocalBounds()).getY() - 60 && view.viewport().getHeight() >= (upright ? 110 : 30),
+                   n + ": with the keyboard up the line being typed is right above it: to " + juce::String (line.getBottom()) + " of " + juce::String (visible) + ", the talk has " + juce::String (view.viewport().getHeight()));
+            snapshot (n + "-typing");
+            check (! main.fitChat (nullptr, 0) && view.getBounds() == before, n + ": and goes back when the keyboard does");
+        }
         view.field().grabKeyboardFocus();
         minds.next ({ { u8 ("만들어 볼게요.") }, { { "add_tracks", juce::String::fromUTF8 (R"({"tracks":[{"sound":"warm pad","name":"패드"}]})") }, { "write_notes", juce::String::fromUTF8 (R"({"track":"패드","phrase":"A3+C4+E4/4 | F3+A3+C4/4 | C4+E4+G4/4 | G3+B3+D4/4 |"})") } } });
         minds.next ({ {}, { { "show", juce::String::fromUTF8 (R"({"what":"piano_roll","track":"패드"})") } } });

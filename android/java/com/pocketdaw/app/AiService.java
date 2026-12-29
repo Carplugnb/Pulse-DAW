@@ -42,7 +42,7 @@ public final class AiService extends Service
         NotificationManager manager = (NotificationManager) context.getSystemService (NOTIFICATION_SERVICE);
         if (manager.getNotificationChannel (CHANNEL) != null)
             return;
-        NotificationChannel channel = new NotificationChannel (CHANNEL, "AI 연결", NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel channel = new NotificationChannel (CHANNEL, "AI 와 만들기", NotificationManager.IMPORTANCE_LOW);
         channel.setShowBadge (false);
         manager.createNotificationChannel (channel);
     }

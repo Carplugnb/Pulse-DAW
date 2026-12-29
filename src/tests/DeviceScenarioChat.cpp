@@ -109,6 +109,8 @@ void DeviceScenario::buildChat()
             const auto edge = juce::roundToInt (d->logicalBounds.getBottom()) - keyboard;
             const auto field = view.field().getScreenBounds();
             check (field.getBottom() <= edge + 1, "the line being typed stays above the on-screen keyboard (ends at " + juce::String (field.getBottom()) + ", keyboard from " + juce::String (edge) + ")");
+            const auto songTop = main_.getScreenBounds().getY();
+            check (songTop >= 0 && view.viewport().getHeight() >= 30, "and the song and the talk stay in sight (screen from " + juce::String (songTop) + ", " + juce::String (view.viewport().getHeight()) + " for the talk)");
         }
         else
             log ("no on-screen keyboard here");
@@ -214,26 +216,8 @@ void DeviceScenario::buildChat()
         waitUntil ("an answer on the plan", 15000, idle, 20);
         then (100, [this, s, line] { check (line (0) == "Hello from the plan." && s->minds.asked().back().headers["Authorization"].startsWith ("Bearer plan-"), "it talks on the plan: " + line (0)); });
 
-        // 진짜 브라우저로도 (있으면): 흉내 로그인 화면이 바로 돌려보낸다. 브라우저의 첫 안내 화면이 막으면 적어 두기만 한다
-        then (100, [this, s, &accounts]
-        {
-            accounts.forget (Who::chatgpt);
-            accounts.onBrowser = s->openBrowser;
-            s->since = juce::Time::getMillisecondCounterHiRes();
-           #if JUCE_ANDROID
-            accounts.signIn (true);
-           #else
-            juce::ignoreUnused (this);
-           #endif
-        });
-       #if JUCE_ANDROID
-        waitUntil ("the real browser", 45000, [&accounts, s] { return accounts.of (Who::chatgpt).connected || juce::Time::getMillisecondCounterHiRes() - s->since > 40000.0; }, 100);
-        then (100, [this, s, &accounts]
-        {
-            log (juce::String ("a real browser ") + (accounts.of (Who::chatgpt).connected ? "came back after " + juce::String (juce::Time::getMillisecondCounterHiRes() - s->since, 0) + " ms" : juce::String ("did not come back (its first-run page, or there is none)"))
-                 + (main_.isAway() ? ", the app is still behind it" : ", the app is in front"));
-        });
-       #endif
+        // 진짜 크롬으로 다녀오는 것은 여기서 볼 수 없다: 새 기기의 크롬은 첫 안내 화면부터 띄우고, 앱은 그 뒤에 남는다
+        then (100, [s, &accounts] { accounts.onBrowser = s->openBrowser; });
     }
 
     // 끝: 넣은 것을 모두 지운다

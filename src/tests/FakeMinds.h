@@ -396,12 +396,6 @@ private:
         const auto q = [&] (const char* n) { return net::valueIn ("?" + r.body, n); };
         if (what == "keys")
             return send (s, keys());
-        if (what == "authorize") // 진짜 브라우저가 왔다: 로그인하고 허락한 셈 치고 돌려보낸다
-        {
-            const auto back = approve (r.path);
-            write (s, "HTTP/1.1 302 Found\r\nLocation: " + back + "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-            return;
-        }
         if (what == "revoke")
         {
             ++revokes;

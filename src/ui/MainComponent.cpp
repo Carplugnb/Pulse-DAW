@@ -990,11 +990,8 @@ void MainComponent::setUpAi()
         chatView_->refresh();
         accounts_->isWaitingForBrowser() ? ai::service::want (ai::service::Why::signIn, [this] { accounts_->cancel (ai::Who::chatgpt); }) : ai::service::enough (ai::service::Why::signIn);
     };
-    accounts_->onBrowser = [this] (const juce::String& address)
-    {
-        ai::service::prepare(); // 브라우저에 가 있는 동안 돌아올 문을 열어 두려면 알림이 하나 뜬다
-        juce::URL::createWithoutParsing (address).launchInDefaultBrowser();
-    };
+    // 알림을 허락해 달라는 창은 여기서 띄우지 않는다: 브라우저 뒤에 깔렸다가 돌아왔을 때 나타난다. 허락이 없어도 돌아올 문은 열려 있다 (AiService.java)
+    accounts_->onBrowser = [] (const juce::String& address) { juce::URL::createWithoutParsing (address).launchInDefaultBrowser(); };
     accounts_->onReady = [this] (ai::Who w)
     {
         // 키를 넣던 시트를 닫고 바로 대화로
@@ -1925,8 +1922,27 @@ juce::Rectangle<int> MainComponent::chatSheet() const
     if (chatView_ == nullptr || getWidth() >= 700 || (side_ != Side::none ? side_ : shownSide_) != Side::chat)
         return {};
     const auto r = middleArea();
-    // 위로 트랙이 몇 줄은 보이게. 화면 자판이 올라오면 이 판이 통째로 그 위에 놓인다
-    return r.withTop (r.getBottom() - (chatView_->isShort() ? ChatView::shortHeight : juce::jmax (r.getHeight() * 62 / 100, juce::jmin (300, r.getHeight()))));
+    const auto height = chatHeight();
+    if (chatBottom_ <= 0 || chatBottom_ >= r.getBottom())
+        return r.withTop (r.getBottom() - height);
+    // 자판 바로 위에 (아래 막대들은 자판 밑에 있다). 도구 줄 · 눈금자와 트랙 한 줄은 남기되, 말이 두세 줄은 보이게
+    const auto top = juce::jmax (r.getY(), chatBottom_ - height, juce::jmin (r.getY() + 165, chatBottom_ - 234));
+    return { r.getX(), top, r.getWidth(), chatBottom_ - top };
+}
+
+/** 위로 트랙이 몇 줄은 보이게 */
+int MainComponent::chatHeight() const
+{
+    const auto h = middleArea().getHeight();
+    return chatView_->isShort() ? ChatView::shortHeight : juce::jmax (h * 62 / 100, juce::jmin (300, h));
+}
+
+bool MainComponent::fitChat (juce::Component* field, int visible)
+{
+    const auto mine = field != nullptr && field == &chatView_->field() && side_ == Side::chat && overlay_ == nullptr && visible > 0 && visible < getHeight();
+    if (const auto bottom = mine ? visible : 0; std::exchange (chatBottom_, bottom) != bottom)
+        resized();
+    return mine;
 }
 
 int MainComponent::sideWidth() const
@@ -2081,8 +2097,8 @@ void MainComponent::resized()
         inspectorView_.setBounds (sideBounds);
         if (const auto sheet = chatSheet(); chatView_ != nullptr)
         {
-            chatView_->setSheet (! sheet.isEmpty(), sheet.getY() - r.getY() < 120);
-            chatView_->setBounds (sheet.isEmpty() ? sideBounds : sheet.translated (0, juce::roundToInt ((float) sheet.getHeight() * (1.0f - sideOpen_.get()))));
+            chatView_->setSheet (! sheet.isEmpty(), middleArea().getHeight() - chatHeight() < 120);
+            chatView_->setBounds (sheet.isEmpty() ? sideBounds.withBottom (chatBottom_ > 0 ? juce::jmin (chatBottom_, sideBounds.getBottom()) : sideBounds.getBottom()) : sheet.translated (0, juce::roundToInt ((float) sheet.getHeight() * (1.0f - sideOpen_.get()))));
             if (side_ == Side::chat && ! sheet.isEmpty() && chatView_->isShort())
                 r.removeFromBottom (sheet.getHeight());
         }

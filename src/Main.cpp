@@ -195,7 +195,10 @@ public:
                 top->setTopLeftPosition (top->getX(), juce::jmax (safeInsets().getTop() + 8, edge - top->getHeight()));
             return;
         }
-        const auto lift = cover > 0 ? ui::liftForKeyboard (*content, field, content->getHeight() - cover) : 0;
+        // AI 대화 칸은 스스로 자판 위로 줄어든다: 적는 동안에도 앞의 말과 곡이 보인다
+        auto* main = dynamic_cast<MainComponent*> (content);
+        const auto fits = main != nullptr && main->fitChat (field, cover > 0 ? content->getHeight() - cover : 0);
+        const auto lift = cover > 0 && ! fits ? ui::liftForKeyboard (*content, field, content->getHeight() - cover) : 0;
         if (std::exchange (lift_, lift) != lift)
             resized();
     }
