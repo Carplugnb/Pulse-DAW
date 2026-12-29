@@ -39,6 +39,7 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
     const auto send = [&] (juce::Point<float> at, bool down)
     {
         juce::Desktop::setMousePosition (main.localPointToGlobal (at.roundToInt())); // 단추는 진짜 포인터가 제 위에 있는지도 본다
+        pump (4); // 포인터를 옮긴 소식이 먼저 지나가게: 느린 기계에서는 누른 뒤에 와서 끈 것이 되었다
         test::finger (*peer, at, down);
         pump (12);
     };

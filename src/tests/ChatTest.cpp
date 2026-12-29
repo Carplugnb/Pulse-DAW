@@ -91,8 +91,13 @@ namespace
                     if (head != std::string::npos && all.size() >= head + 4 + (size_t) juce::String (all.substr (0, head)).fromFirstOccurrenceOf ("Content-Length: ", false, false).getIntValue())
                         break;
                 }
-                got = juce::String::fromUTF8 (all.data(), (int) all.size());
-                for (const auto& piece : pieces)
+                std::vector<std::string> now;
+                {
+                    const juce::ScopedLock sl (guard);
+                    heard = juce::String::fromUTF8 (all.data(), (int) all.size());
+                    now = pieces;
+                }
+                for (const auto& piece : now)
                 {
                     s->write (piece.data(), (int) piece.size());
                     wait (pause);
@@ -109,10 +114,17 @@ namespace
             x.address = "http://127.0.0.1:" + juce::String (port) + x.address;
             return aside ([x, &stopper, onBytes] { return net::exchange (x, stopper, onBytes); });
         }
+        void say (std::vector<std::string> p) { const juce::ScopedLock sl (guard); pieces = std::move (p); }
+        juce::String got() const { const juce::ScopedLock sl (guard); return heard; }
+
         juce::StreamingSocket socket;
-        int port = 0, pause = 1, holdMs = 0;
+        int port = 0;
+        std::atomic<int> pause { 1 }, holdMs { 0 };
+
+    private:
+        juce::CriticalSection guard; // 답할 글과 들은 글: 시험과 서버가 함께 쓴다
         std::vector<std::string> pieces;
-        juce::String got;
+        juce::String heard;
     };
 
     void streams (test::Checker& check)
@@ -137,7 +149,7 @@ namespace
         net::Stopper stopper;
         std::string live;
         const auto keep = [&live] (const char* b, int n) { live.append (b, (size_t) n); };
-        server.pieces = { "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-Two: a\r\nX-Two: b\r\n\r\n5;x=1\r\nhel", "lo\r\n", "6\r\n world\r\n0\r\n\r\n" };
+        server.say ({ "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-Two: a\r\nX-Two: b\r\n\r\n5;x=1\r\nhel", "lo\r\n", "6\r\n world\r\n0\r\n\r\n" });
         net::Exchange x;
         x.address = "/v1/thing?a=1";
         x.method = "POST";
@@ -145,22 +157,22 @@ namespace
         x.body = u8 ("{\"말\": 1}");
         auto r = server.ask (x, stopper, keep);
         check (r.status == 200 && r.whole && live == "hello world" && r.body.isEmpty() && r.headers["x-two"] == "a,b", "a chunked answer arrives piece by piece: " + juce::String (live));
-        check (server.got.startsWith ("POST /v1/thing?a=1 HTTP/1.1\r\nHost: 127.0.0.1:" + juce::String (server.port) + "\r\n") && server.got.contains ("\r\nContent-Length: 10\r\n") && server.got.contains ("\r\nAuthorization: Bearer k\r\n")
-                   && ! server.got.contains ("\r\nInjected") && server.got.endsWith (u8 ("{\"말\": 1}")),
-               "the request is well formed: " + server.got.upToFirstOccurrenceOf ("\r\n\r\n", false, false).replace ("\r\n", " / "));
+        check (server.got().startsWith ("POST /v1/thing?a=1 HTTP/1.1\r\nHost: 127.0.0.1:" + juce::String (server.port) + "\r\n") && server.got().contains ("\r\nContent-Length: 10\r\n") && server.got().contains ("\r\nAuthorization: Bearer k\r\n")
+                   && ! server.got().contains ("\r\nInjected") && server.got().endsWith (u8 ("{\"말\": 1}")),
+               "the request is well formed: " + server.got().upToFirstOccurrenceOf ("\r\n\r\n", false, false).replace ("\r\n", " / "));
         live.clear();
-        server.pieces = { "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n" };
+        server.say ({ "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n" });
         r = server.ask (x, stopper, keep);
         check (r.status == 200 && ! r.whole && live == "hello", "an answer that breaks off is not taken as whole");
-        server.pieces = { "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 429 Slow\r\nContent-Length: 7\r\nRetry-After: 12\r\n\r\n{\"a\":1}" };
+        server.say ({ "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 429 Slow\r\nContent-Length: 7\r\nRetry-After: 12\r\n\r\n{\"a\":1}" });
         live.clear();
         r = server.ask (x, stopper, keep);
         check (r.status == 429 && r.whole && live.empty() && (int) r.json()["a"] == 1 && r.headers["retry-after"] == "12", "a refusal's body is kept, not streamed");
-        server.pieces = { "HTTP/1.1 200 OK\r\n\r\nto the ", "end" };
+        server.say ({ "HTTP/1.1 200 OK\r\n\r\nto the ", "end" });
         r = server.ask (x, stopper);
         check (r.whole && r.body == "to the end", "without a length it reads to the end");
         x.silenceMs = 600;
-        server.pieces = { "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc" };
+        server.say ({ "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc" });
         server.holdMs = 4000;
         auto start = nowMs();
         r = server.ask (x, stopper);
