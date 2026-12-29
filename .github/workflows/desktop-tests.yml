@@ -201,5 +201,7 @@ jobs:
       - name: 검사기가 찾은 것이 없는지
         if: always() && env.SANITIZE != 'none'
         run: |
-          grep -hE "ERROR: AddressSanitizer|WARNING: ThreadSanitizer" reports/* 2>/dev/null | sed 's/==[0-9]*==//; s/0x[0-9a-f]*/…/g; s/(pid=[0-9]*)//' | sort | uniq -c | sort -rn | head -40
-          [ "$SANITIZE" != address ] || ! grep -qs "ERROR: AddressSanitizer" reports/*
+          grep -hE "ERROR: (Address|Thread)Sanitizer|WARNING: ThreadSanitizer" reports/* 2>/dev/null | sed 's/==[0-9]*==//; s/0x[0-9a-f]*/…/g; s/(pid=[0-9]*)//' | sort | uniq -c | sort -rn | head -40
+          # 도중에 죽어도 검사기는 0 을 돌려준다: 끝까지 갔는지도 본다
+          for t in SELFTEST:selftest.log UITEST:uitest.log; do grep -q "^${t%%:*} " "${t##*:}" || { echo "::error::${t##*:} 이 끝까지 가지 못했다"; bad=1; }; done
+          [ -z "$bad" ] && ! grep -qsE "ERROR: (Address|Thread)Sanitizer" reports/*

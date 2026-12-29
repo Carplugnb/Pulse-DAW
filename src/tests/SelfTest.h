@@ -898,7 +898,7 @@ inline void selfTestSidechain (test::Checker& check)
     comp->releaseMs.getParameter().setParameter (40.0f, juce::sendNotificationSync);
     session.setSidechainSource (*comp, kick);
     check (session.sidechainSource (*comp) == kick && comp->useSidechainTrigger.get(), "the kick drives the pad's compressor");
-    kick->setMute (true); // 킥은 들리지 않아도 사이드체인으로는 보낸다
+    session.setMute (*kick, true); // 킥은 들리지 않아도 사이드체인으로는 보낸다
 
     auto justHit = 0.0; // 킥이 친 바로 뒤
     const auto measure = [&] (double& onLevel, double& offLevel)
@@ -936,11 +936,12 @@ inline void selfTestSidechain (test::Checker& check)
     check (off > 0.05 && on < off * 0.5, "the pad ducks only while the kick plays (" + juce::String (on, 3) + " vs " + juce::String (off, 3) + ")");
     session.undo(); // 뮤트
     session.undo(); // 사이드체인
-    kick->setMute (true);
-    check (session.sidechainSource (*comp) == nullptr && ! comp->useSidechainTrigger.get(), "undo removes the sidechain");
+    session.setMute (*kick, true);
+    if (! check (session.effectsOf (*pad).contains (comp) && session.sidechainSource (*comp) == nullptr && ! comp->useSidechainTrigger.get(), "undo removes the sidechain and nothing else"))
+        return;
     double on2 = 0, off2 = 0;
     measure (on2, off2);
-    check (std::abs (on2 - off2) < off2 * 0.15, "without it the compressor only hears the pad (" + juce::String (on2, 3) + " vs " + juce::String (off2, 3) + ")");
+    check (off2 < off * 0.5 && std::abs (on2 - off2) < off2 * 0.15, "without it the compressor only hears the pad (" + juce::String (on2, 3) + " vs " + juce::String (off2, 3) + ")");
     session.removePlugin (*comp);
 
     // 트랙 하나만 소리로 만들 때 (얼리기 · 리전을 오디오로 · 트랙별 내보내기) 도 다른 트랙을 듣는다
