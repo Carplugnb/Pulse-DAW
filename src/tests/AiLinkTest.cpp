@@ -434,6 +434,11 @@ void selfTestAiLink (test::Checker& check)
                 link.renewAddress();
                 check (before == "Claude Code" && link.aiApp().isEmpty(), "and so does the app that used it, until the address changes");
                 check (link.address() != first && link.isOn(), "a new address on request");
+                link.endpoint().call ("get_song", {}, "codex-mcp-client", [] (juce::var) {});
+                const auto codex = link.aiApp();
+                link.endpoint().call ("get_song", {}, "gemini-cli-mcp-client", [] (juce::var) {});
+                link.endpoint().call ("get_song", {}, "mcp-test-client", [] (juce::var) {}); // 이어지는지만 재 보는 것은 앱으로 치지 않는다
+                check (codex == "Codex" && link.aiApp() == "Gemini CLI", "the tools on a computer go by their own names: " + codex + ", " + link.aiApp());
                 link.setOn (false);
                 check (link.state() == ai::Relay::State::off && link.nearbyAddress().isEmpty() && ! link.address().isEmpty(), "off closes both ways");
             }

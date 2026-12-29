@@ -35,7 +35,7 @@ public:
             mark();
         };
         again_.onClick = [this] { again_.copy (link_.address()); };
-        command_.onClick = [this] { command_.copy ("claude mcp add --transport http pulse " + link_.nearbyAddress()); };
+        command_.onClick = [this] { command_.copy (apps()[(size_t) app_].command + link_.nearbyAddress()); };
         plain_.onClick = [this] { plain_.copy (link_.nearbyAddress()); };
         renew_.onClick = [this] { askRenew(); };
         for (auto* b : std::initializer_list<juce::TextButton*> { &open_, &first_, &again_, &command_, &plain_, &renew_ })
@@ -43,7 +43,6 @@ public:
 
         // 화면 읽기(TalkBack)에는 단추만 따로 들린다: 무엇을 복사하고 여는지까지
         copy_.setTitle (u8 ("주소 복사"));
-        command_.setTitle (u8 ("Claude Code 명령 복사"));
         plain_.setTitle (u8 ("같은 Wi-Fi 의 주소 복사"));
         first_.setTitle (u8 ("부탁할 말 복사"));
 
@@ -82,6 +81,7 @@ public:
     juce::TextButton& copyButton() { return copy_; }
     juce::TextButton& openButton() { return open_; }
     juce::TextButton& renewButton() { return renew_; }
+    juce::TextButton& commandButton() { return command_; }
     juce::TextButton& exampleButton (int i) { return asks_[(size_t) i].copy; }
     juce::String statusText() const { return status_.title(); }
     juce::String stepText() const { return step2_.title() + " " + step2_.detail(); }
@@ -93,18 +93,22 @@ private:
     {
         const char *name, *where, *put, *how, *ask, *asking;
         const char* limits; // 그 회사가 정한 조건
+        const char *tool, *command; // 같은 회사의 컴퓨터용 도구와, 주소를 붙여 한 줄로 넣는 명령
     };
     static const std::array<App, 3>& apps()
     {
         static const std::array<App, 3> all { {
             { "Claude", "https://claude.ai/customize/connectors", "claude.ai 에 붙여 넣어요", "추가(Add) › 사용자 지정 커넥터(custom connector)\n이름은 Pulse, 로그인은 없음(No sign-in)",
-              "Claude 앱에서 부탁해요", "도구를 써도 되는지 물으면 허락해요.", "" },
+              "Claude 앱에서 부탁해요", "도구를 써도 되는지 물으면 허락해요.", "",
+              "Claude Code", "claude mcp add --scope user --transport http pulse " },
             { "ChatGPT", "https://chatgpt.com/plugins", "chatgpt.com 에 붙여 넣어요", "플러그인(Plugins) › + › Add custom MCP server\n이름은 Pulse, 인증은 없음(No authentication)",
               "ChatGPT 웹에서 부탁해요", "입력칸에 @ 를 적고 Pulse 를 골라요.",
-              "OpenAI 의 안내(2026년 12월)로는 Business · Enterprise · Edu 요금제에서 되고, Pro 는 보기만 돼요. 휴대폰 앱에서는 안 돼요. 다른 요금제라면 Pulse 안에서 바로 대화하는 쪽이 쉬워요." },
+              "OpenAI 의 안내(2026년 12월)로는 Business · Enterprise · Edu 요금제에서 되고, Pro 는 보기만 돼요. 휴대폰 앱에서는 안 돼요. 다른 요금제라면 Pulse 안에서 바로 대화하는 쪽이 쉬워요.",
+              "Codex", "codex mcp add pulse --url " },
             { "Gemini", "https://gemini.google.com/app", "gemini.google.com 에 붙여 넣어요", "설정(Settings) › Connected Apps › Add a custom app",
               "Gemini 앱에서 부탁해요", "입력칸에 @ 를 적고 Pulse 를 골라요.",
-              "Google 의 안내(2026년 12월)로는 미국에 사는 18세 이상의 개인 계정에서, 영어로만 돼요. 다른 나라에서는 Pulse 안에서 바로 대화하는 쪽을 쓰세요." } } };
+              "Google 의 안내(2026년 12월)로는 미국에 사는 18세 이상의 개인 계정에서, 영어로만 돼요. 다른 나라에서는 Pulse 안에서 바로 대화하는 쪽을 쓰세요.",
+              "Gemini CLI", "gemini mcp add --scope user --transport http pulse " } } };
         return all;
     }
 
@@ -179,7 +183,8 @@ private:
         {
             const auto here = link_.nearbyAddress();
             const auto place = here.isEmpty() ? u8 ("Wi-Fi 에 붙어 있지 않아요") : here.fromFirstOccurrenceOf ("//", false, false).upToFirstOccurrenceOf ("/", false, false);
-            form->addRow (u8 ("Claude Code 에 넣을 명령"), command_, 100, place);
+            form->addRow (app.tool + u8 (" 에 넣을 명령"), command_, 100, place);
+            command_.setTitle (app.tool + u8 (" 명령 복사")); // 화면 읽기에는 단추만 따로 들린다
             form->addRow (u8 ("다른 도구에 넣을 주소"), plain_, 100, u8 ("MCP 를 HTTP 로 받는 도구에"));
             command_.setEnabled (here.isNotEmpty());
             plain_.setEnabled (here.isNotEmpty());

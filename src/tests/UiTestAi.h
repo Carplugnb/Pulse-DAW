@@ -131,6 +131,17 @@ void uiTestAi (Session& session, MainComponent& main, test::Checker& check, cons
     page->nearbySwitch().setToggleState (true, juce::sendNotificationSync);
     pump (400);
     check (link.nearby(), "and the nearby way: " + link.nearbyAddress().upToFirstOccurrenceOf ("/mcp", false, false));
+    for (const auto& [index, command] : { std::pair (0, "claude mcp add --scope user --transport http pulse "), std::pair (1, "codex mcp add pulse --url "), std::pair (2, "gemini mcp add --scope user --transport http pulse ") })
+    {
+        page->appControl().setSelected (index);
+        page->appControl().onChange (index);
+        pump (350);
+        page->commandButton().onClick();
+        check (juce::SystemClipboard::getTextFromClipboard() == command + link.nearbyAddress(), "one line for that company's tool on a computer: " + juce::String (command));
+    }
+    page->appControl().setSelected (0);
+    page->appControl().onChange (0);
+    pump (350);
     // AI 앱이 처음 말을 걸면 알리고, 걸음 대신 부탁해 볼 말이 나온다
     main.snackbar().setVisible (false);
     ask ("get_song", "{}");

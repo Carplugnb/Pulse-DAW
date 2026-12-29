@@ -16,8 +16,12 @@ static juce::String nameOf (const juce::String& client)
         return "Claude Code";
     if (c.contains ("claude") || c.contains ("anthropic"))
         return "Claude";
+    if (c.contains ("codex"))
+        return "Codex";
     if (c.contains ("openai") || c.contains ("chatgpt"))
         return "ChatGPT";
+    if (c.contains ("gemini-cli"))
+        return "Gemini CLI";
     if (c.contains ("gemini") || c.contains ("google"))
         return "Gemini";
     return client.isEmpty() ? juce::String ("AI") : client.substring (0, 24);
@@ -127,7 +131,7 @@ bool Link::hasApp (const juce::String& name) const
 
 void Link::seen (const juce::String& client)
 {
-    if (client.isEmpty() || client == clients_[0])
+    if (client.isEmpty() || client == clients_[0] || client == "mcp-test-client") // 끝의 것: Gemini CLI 가 이어지는지만 재 볼 때 대는 이름
         return;
     const auto first = std::none_of (clients_.begin(), clients_.end(), [&] (auto& c) { return nameOf (c) == nameOf (client); });
     clients_.removeString (client);

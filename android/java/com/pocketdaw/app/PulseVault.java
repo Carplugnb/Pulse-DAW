@@ -1,10 +1,12 @@
 package com.pocketdaw.app;
 
 import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.util.Arrays;
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -69,20 +71,30 @@ public final class PulseVault
     {
         if (sealed.length <= NONCE)
             return null;
-        try
+        for (int attempt = 0; attempt < 3; ++attempt)
         {
-            SecretKey k = key (false);
-            if (k == null)
+            try
+            {
+                SecretKey k = key (false);
+                if (k == null)
+                    return null;
+                Cipher c = Cipher.getInstance ("AES/GCM/NoPadding");
+                c.init (Cipher.DECRYPT_MODE, k, new GCMParameterSpec (TAG, sealed, 0, NONCE));
+                return c.doFinal (sealed, NONCE, sealed.length - NONCE);
+            }
+            catch (AEADBadTagException | KeyPermanentlyInvalidatedException e)
+            {
+                android.util.Log.i ("Pulse", "PulseVault: " + e.getClass().getSimpleName());
                 return null;
-            Cipher c = Cipher.getInstance ("AES/GCM/NoPadding");
-            c.init (Cipher.DECRYPT_MODE, k, new GCMParameterSpec (TAG, sealed, 0, NONCE));
-            return c.doFinal (sealed, NONCE, sealed.length - NONCE);
+            }
+            catch (Exception e)
+            {
+                // 키스토어는 기기가 바쁘면 잠깐 답하지 않기도 한다: 여기서 포기하면 다음에 적을 때 앞의 키를 잃는다
+                android.util.Log.i ("Pulse", "PulseVault: " + e.getClass().getSimpleName());
+                android.os.SystemClock.sleep (200);
+            }
         }
-        catch (Exception e)
-        {
-            android.util.Log.i ("Pulse", "PulseVault: " + e.getClass().getSimpleName());
-            return null;
-        }
+        return null;
     }
 
     private static void forget()

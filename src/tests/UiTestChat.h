@@ -237,15 +237,20 @@ void uiTestChat (Session& session, MainComponent& main, test::Checker& check, co
         pump (250);
         auto& bar = main.viewBar();
         juce::String crowded;
+        juce::Array<juce::Component*> buttons;
         for (auto* c : bar.getChildren())
-            if (c->isVisible())
-            {
-                if (! bar.getLocalBounds().contains (c->getBounds()) || juce::jmin (c->getWidth(), c->getHeight()) < 34)
-                    crowded << c->getName() << " " << c->getBounds().toString() << "; ";
-                for (auto* o : bar.getChildren())
-                    if (o != c && o->isVisible() && o->getBounds().intersects (c->getBounds()))
-                        crowded << c->getName() << " over " << o->getName() << "; ";
-            }
+            if (dynamic_cast<IconButton*> (c) != nullptr && c->isVisible()) // 손가락 몫의 여백(TouchMargin)은 겹쳐도 된다
+                buttons.add (c);
+        for (auto* c : buttons)
+        {
+            if (! bar.getLocalBounds().contains (c->getBounds()) || juce::jmin (c->getWidth(), c->getHeight()) < 34)
+                crowded << c->getName() << " " << c->getBounds().toString() << "; ";
+            for (auto* o : buttons)
+                if (o != c && o->getBounds().intersects (c->getBounds()))
+                    crowded << c->getName() << " over " << o->getName() << "; ";
+        }
+        if (buttons.size() != 7)
+            crowded << buttons.size() << " buttons";
         check (crowded.isEmpty() && bar.chatButton().isVisible(), n + ": seven buttons fit: " + (crowded.isEmpty() ? bar.chatButton().getBounds().toString() : crowded));
         snapshot (n + "-bar");
 

@@ -325,6 +325,9 @@ void Accounts::signIn (bool another)
         {
             const juce::ScopedLock sl (locker->lock);
             locker->load();
+            net::Stopper stopper;
+            if (another && locker->saved.refresh.isNotEmpty())
+                plan::signOut (locker->saved, locker->places(), stopper); // 앞 계정의 토큰을 남겨 두지 않는다
             attempt = plan::begin (locker->saved, locker->places(), redirect, another);
             locker->save();
         }

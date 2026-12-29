@@ -5,7 +5,7 @@
 ```
  ① Pulse 안의 대화창 ───HTTPS, 앱이 바로──▶ ChatGPT · Gemini · Claude
  ② 쓰던 AI 앱 ──MCP──▶ 중계 서버 ◀──WebSocket, 앱이 건다── Pulse
-    같은 Wi-Fi 의 Claude Code ──────MCP, 바로──────▶ Pulse
+    같은 Wi-Fi 의 Claude Code · Codex · Gemini CLI ──MCP, 바로──▶ Pulse
 ```
 
 처음에는 둘 다 꺼져 있다. AI 를 잇거나 스위치를 켜기 전에는 이 일로 밖에 아무 연결도 하지 않는다.
@@ -41,9 +41,12 @@
   곡을 고치는 도구를 처음 쓸 때는 Claude 가 허락을 묻는다. 읽기만 하는 도구에는 그렇다고 적어 두었다 (`readOnlyHint`).
 - **ChatGPT**: 웹(chatgpt.com)에서만 넣고 쓴다. OpenAI 의 안내(2026년 12월)로는 Business · Enterprise · Edu 요금제에서 되고 Pro 는 읽기만 된다.
 - **Gemini**: Google 의 안내(2026년 12월)로는 미국의 18세 이상 개인 계정에서 영어로만 된다. 로그인 없는 서버를 받는지는 확인하지 못했다.
-- **같은 Wi-Fi 의 컴퓨터에서**: '바로 잇기' 를 켜고 복사한 명령을 붙여 넣는다: `claude mcp add --transport http pulse http://…:8737/mcp/…`
+- **같은 Wi-Fi 의 컴퓨터에서**: '바로 잇기' 를 켜고 복사한 명령을 붙여 넣는다. 중계 서버를 지나지 않아서 요금제나 나라의 조건도 없다 (그 도구를 쓸 수 있으면 된다)
+  - Claude Code: `claude mcp add --scope user --transport http pulse http://…:8737/mcp/…`
+  - Codex (ChatGPT): `codex mcp add pulse --url http://…:8737/mcp/…`
+  - Gemini CLI: `gemini mcp add --scope user --transport http pulse http://…:8737/mcp/…` (믿는 폴더에서 켠다: 처음 여는 폴더면 Gemini CLI 가 먼저 묻는다)
 
-ChatGPT 와 Gemini 는 이 길이 좁아서, 대부분은 ① 이 쉽다.
+ChatGPT 와 Gemini 의 앱에서는 이 길이 좁아서, 휴대폰 하나로 하려면 ① 이 쉽다.
 
 '보기만' 이면 두 길 모두 곡을 읽고 트는 것까지만 되고, 고치는 도구는 부를 때 거절한다.
 
