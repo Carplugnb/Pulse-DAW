@@ -159,6 +159,8 @@ constexpr int touchTarget = 44;
 
 /** 본문 글꼴 (Pretendard, iOS 기본 글꼴과 비슷한 산세리프). */
 juce::Font font (float height, bool semibold = false);
+/** 글 속의 굵은 말. font (…, true) 는 라틴 글자만 굵어진다 (한글은 늘 보통 굵기) */
+juce::Font strong (float height);
 /** LCD 숫자 글꼴 (고정폭 숫자). */
 juce::Font display (float height);
 /** 작은 라벨 글꼴. */

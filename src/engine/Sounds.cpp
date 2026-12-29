@@ -33,11 +33,26 @@ juce::String parameterName (te::AutomatableParameter& p)
         if (const auto* wave = innerOf<wave::PulseWaveProcessor> (p.getPlugin()))
             if (const auto now = wave->macroName (juce::jlimit (0, 3, name.getTrailingIntValue() - 1)); now.isNotEmpty())
                 return now;
+    // 엔진이 플러그인마다 붙이는 두 손잡이: 그대로 지나가는 소리와 플러그인을 거친 소리
+    if (isEngineLevel (p))
+    {
+        auto& ext = *static_cast<te::ExternalPlugin*> (p.getPlugin());
+        return juce::String::fromUTF8 (&p == ext.dryGain.get() ? "원래 소리 (Dry)" : ext.isSynth() ? "악기 음량" : "이펙트 소리 (Wet)");
+    }
     return p.getParameterName();
+}
+
+bool isEngineLevel (te::AutomatableParameter& p)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (p.getPlugin());
+    return ext != nullptr && (&p == ext->dryGain.get() || &p == ext->wetGain.get());
 }
 
 bool isUnusedParameter (te::AutomatableParameter& p)
 {
+    // 악기에는 지나갈 소리가 없다
+    if (isEngineLevel (p))
+        return static_cast<te::ExternalPlugin*> (p.getPlugin())->isSynth() && &p == static_cast<te::ExternalPlugin*> (p.getPlugin())->dryGain.get();
     const auto i = macroIndex (p);
     return i >= 0 && soundsOf (p.getPlugin())->macroName (i).isEmpty();
 }

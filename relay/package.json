@@ -1,0 +1,21 @@
+{
+  "name": "pulse-relay",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "description": "Pulse 와 AI 앱 사이의 중계 서버 (Cloudflare Worker)",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "deploy": "wrangler deploy",
+    "check": "tsc --noEmit",
+    "test": "node --test test/relay.test.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.0",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.170.0",
+    "ws": "^8.18.0"
+  }
+}

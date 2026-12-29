@@ -137,7 +137,7 @@ public:
         };
 
         label (trackLabel_, "트랙", trackFolded_);
-        label (clipLabel_, "클립", clipFolded_);
+        label (clipLabel_, "리전", clipFolded_);
         if (clipFolded_)
             return;
 
@@ -179,7 +179,7 @@ public:
         {
             g.setColour (theme::textDim);
             g.setFont (theme::font (13.0f));
-            g.drawText (juce::String::fromUTF8 ("클립을 고르면 여기서 바꿀 수 있어요."), clipInfo_, juce::Justification::centredLeft, true);
+            g.drawText (juce::String::fromUTF8 ("리전을 고르면 여기서 바꿀 수 있어요."), clipInfo_, juce::Justification::centredLeft, true);
         }
         g.setColour (theme::text);
         g.setFont (theme::font (12.5f));

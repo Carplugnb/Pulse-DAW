@@ -11,7 +11,7 @@ inline juce::String titleFor (const juce::String& name)
 {
     static const std::map<juce::String, const char*> names {
         { "Add track", "트랙 추가" }, { "Back", "뒤로" }, { "Browser", "브라우저" }, { "Bypass", "켜기 끄기" },
-        { "Copy", "복사 (누른 채로 끌면 복사)" }, { "Cycle", "구간 반복" }, { "Editor", "편집기" }, { "Expression", "표현 덧입히기" },
+        { "Close", "닫기" }, { "Copy", "복사 (누른 채로 끌면 복사)" }, { "AI", "AI 와 대화" }, { "New chat", "새 대화" }, { "Cycle", "구간 반복" }, { "Editor", "편집기" }, { "Expression", "표현 덧입히기" },
         { "Fold audition", "미리 듣기 접기" }, { "Fold stack", "묶음 접기" }, { "Fold thumb bar", "엄지 레일 접기" }, { "Fold tools", "도구 접기" },
         { "Forward", "앞으로" }, { "Go to start", "처음으로" }, { "Inspector", "인스펙터" }, { "Loop Grid", "Loop Grid" },
         { "Loop play", "반복 재생" }, { "Maximize", "크게 보기" }, { "Metronome", "메트로놈" }, { "Mixer", "믹서" },

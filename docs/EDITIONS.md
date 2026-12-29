@@ -13,6 +13,7 @@
 | VitaRM · Dexed · OB-Xf · Dragonfly | 있음 | **없음** (GPL) |
 | Ableton Link | 있음 | **없음** (GPL. Ableton 과 따로 계약하면 넣을 수 있다: `PULSE_LINK=1`) |
 | Windows 플러그인 | 앱 안에서 (Wine · Winlator X 서버) | 따로 까는 앱에서 |
+| ChatGPT 요금제로 로그인 (AI 대화창) | 있음 | 소스를 열어 둔 동안 있음. 소스를 닫고 팔려면 OpenAI 의 승인을 먼저 받거나 끈다: `PULSE_CHATGPT_PLAN=0` (키로 쓰는 길은 남는다) |
 | 그 밖의 모든 것 | 같다 | 같다 |
 
 여기에 어디로 나가는지가 하나 더 있다: `direct`(직접 내려받는 APK) 와 `play`(구글 플레이). 구글 플레이판은 스스로 업데이트하지 않고,

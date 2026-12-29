@@ -289,6 +289,42 @@ inline void selfTestVoice (test::Checker& check)
         check (lost.problem().isNotEmpty() && db (sing (lost, 0.0, 1.0), 0.55, 0.95) > -45.0f, "a missing voice is reported and the robot sings instead (" + lost.problem() + ")");
         folder.deleteRecursively();
     }
+    // '다 됐다' 는 마지막 부탁까지 되었을 때만: 내보내기가 이 말을 믿고 첫 블록을 쓴다. 일하는 스레드가 막 쉬려던 참에 새 악보가 와도
+    {
+        const auto has = [] (const P& p, int pitch)
+        {
+            const auto plan = p.plan();
+            return plan != nullptr && ! plan->steps.empty() && std::abs (plan->steps.front().pitch - (float) pitch) < 0.01f;
+        };
+        int early = 0;
+        P p;
+        p.waitUntilReady (20000);
+        const auto began = juce::Time::getHighResolutionTicks();
+        for (int i = 0; i < 50; ++i)
+        {
+            p.setScore (melody ({ { "ら", 40 + i } }));
+            p.waitUntilReady (20000);
+        }
+        const auto each = (int) juce::jlimit ((juce::int64) 1000, (juce::int64) 5000000, (juce::Time::getHighResolutionTicks() - began) / 50);
+        juce::Random dice (7);
+        for (int i = 0; i < 12000; ++i)
+        {
+            const auto pitch = 48 + i % 24;
+            p.setScore (melody ({ { "ら", pitch - 12 } }));
+            for (const auto until = juce::Time::getHighResolutionTicks() + dice.nextInt (each * 3 / 2); juce::Time::getHighResolutionTicks() < until;) {}
+            p.setScore (melody ({ { "ら", pitch } }));
+            p.waitUntilReady (20000);
+            early += has (p, pitch) ? 0 : 1;
+        }
+        for (int i = 0; i < 300; ++i)
+        {
+            P fresh;
+            fresh.setScore (melody ({ { "ら", 60 } }));
+            fresh.waitUntilReady (20000);
+            early += has (fresh, 60) ? 0 : 1;
+        }
+        check (early == 0, "it says it is ready only when the last thing asked for is there (" + juce::String (early) + " times too early)");
+    }
 }
 
 /** 곡 안에서: 가사를 음에 적고, 리전 설정을 따르고, 저장되고, 내보낸다 */

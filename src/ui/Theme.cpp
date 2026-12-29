@@ -63,6 +63,11 @@ juce::Font font (float height, bool semibold)
     return withHangul (semibold ? sansMedium() : sansRegular(), height);
 }
 
+juce::Font strong (float height)
+{
+    return juce::Font (juce::FontOptions (LookAndFeel::semiboldTypeface()).withHeight (height));
+}
+
 juce::Font display (float height)
 {
     return withHangul (sansDisplay(), height * 1.04f);
@@ -586,13 +591,15 @@ static float editorCorner (const juce::TextEditor& e, int height) { return e.isM
 
 void LookAndFeel::fillTextEditorBackground (juce::Graphics& g, int width, int height, juce::TextEditor& e)
 {
+    if ((bool) e.getProperties()["bare"]) // 둘러싼 쪽이 바탕을 그린다 (AI 대화 칸)
+        return;
     g.setColour (e.findParentComponentOfClass<ui::Sheet>() != nullptr ? surfaceHighest : surfaceHigh); // 대화상자는 바탕이 surfaceHigh 라 칸이 안 보였다
     g.fillRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height), editorCorner (e, height));
 }
 
 void LookAndFeel::drawTextEditorOutline (juce::Graphics& g, int width, int height, juce::TextEditor& e)
 {
-    if (e.hasKeyboardFocus (true))
+    if (e.hasKeyboardFocus (true) && ! (bool) e.getProperties()["bare"])
     {
         g.setColour (primary);
         g.drawRoundedRectangle (juce::Rectangle<float> ((float) width, (float) height).reduced (1.0f), editorCorner (e, height) - 1.0f, 2.0f);

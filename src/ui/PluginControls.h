@@ -137,14 +137,14 @@ public:
             g.drawFittedText (name_, r.removeFromLeft (getWidth() * 2 / 5).reduced (4, 0), juce::Justification::centredLeft, 1, 0.7f);
             g.setColour (theme::textDim);
             g.setFont (theme::small (11.0f));
-            g.drawText (param_->getCurrentValueAsString(), r.removeFromRight (70).reduced (4, 0), juce::Justification::centredRight);
+            g.drawText (valueText (*param_), r.removeFromRight (70).reduced (4, 0), juce::Justification::centredRight);
         }
         else
         {
             g.drawFittedText (name_, r.removeFromBottom (28).removeFromTop (14), juce::Justification::centred, 1, 0.6f);
             g.setColour (theme::textDim);
             g.setFont (theme::small (10.5f));
-            g.drawFittedText (param_->getCurrentValueAsString(), getLocalBounds().removeFromBottom (14), juce::Justification::centred, 1, 0.6f);
+            g.drawFittedText (valueText (*param_), getLocalBounds().removeFromBottom (14), juce::Justification::centred, 1, 0.6f);
         }
     }
 
@@ -536,9 +536,10 @@ private:
         rows_.clear();
         if (auto* s = soundsOf (plugin_.get()))
             patch_ = s->patch();
-        for (auto* p : plugin_->getAutomatableParameters())
-            if (! isUnusedParameter (*p))
-                content_.addAndMakeVisible (rows_.add (new ParamKnob (*p, true, false)));
+        for (const auto engines : { false, true })
+            for (auto* p : plugin_->getAutomatableParameters())
+                if (isEngineLevel (*p) == engines && ! isUnusedParameter (*p))
+                    content_.addAndMakeVisible (rows_.add (new ParamKnob (*p, true, false)));
     }
 
     te::Plugin::Ptr plugin_;

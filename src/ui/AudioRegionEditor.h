@@ -889,7 +889,7 @@ private:
         {
             lastPlayhead_ = pos;
             // 재생 위치 따라가기: 확대한 파형에서 재생 위치가 화면 밖으로 나가면 한 쪽 넘긴다
-            if (session_.isPlaying() && settings::catchPlayhead() && ! inDrag_ && zoom_ > 1.0 + 1.0e-6
+            if (session_.isPlaying() && settings::catchPlayhead() && ! inDrag_ && ! pointer_.held() && zoom_ > 1.0 + 1.0e-6
                 && pos >= startBeat() && pos <= startBeat() + lengthBeats())
             {
                 const auto a = waveArea();

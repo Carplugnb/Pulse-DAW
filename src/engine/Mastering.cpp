@@ -129,6 +129,23 @@ master::PulseMasterProcessor* innerMaster (te::Plugin* plugin)
 }
 } // namespace
 
+std::array<float, 9> Session::toneAgainstPop (const juce::AudioBuffer<float>& source, double rate)
+{
+    auto levels = octaveLevels (source, rate);
+    float mean = 0.0f;
+    int counted = 0;
+    for (size_t b = 0; b < levels.size(); ++b)
+        if (! std::isnan (levels[b]))
+        {
+            levels[b] -= referenceCurve[b];
+            mean += levels[b];
+            ++counted;
+        }
+    for (auto& l : levels)
+        l -= counted > 0 ? mean / (float) counted : 0.0f; // nan 은 nan 으로 남는다
+    return levels;
+}
+
 Session::MasterPlan Session::planMaster (const juce::AudioBuffer<float>& source, double rate, float targetLufs, float ceilingDb)
 {
     MasterPlan plan;
@@ -148,19 +165,10 @@ Session::MasterPlan Session::planMaster (const juce::AudioBuffer<float>& source,
         return plan;
     }
 
-    // 톤: 보통 곡선과의 차이 (전체 높낮이는 빼고), 반만 고친다
-    const auto levels = octaveLevels (source, rate);
-    float meanDev = 0.0f;
-    int counted = 0;
+    // 톤: 보통 곡선과의 차이를 반만 고친다
+    const auto levels = toneAgainstPop (source, rate);
     for (size_t b = 0; b < levels.size(); ++b)
-        if (! std::isnan (levels[b]))
-        {
-            meanDev += levels[b] - referenceCurve[b];
-            ++counted;
-        }
-    meanDev = counted > 0 ? meanDev / (float) counted : 0.0f;
-    for (size_t b = 0; b < levels.size(); ++b)
-        plan.bandDeviation[b] = std::isnan (levels[b]) ? 0.0f : levels[b] - referenceCurve[b] - meanDev;
+        plan.bandDeviation[b] = std::isnan (levels[b]) ? 0.0f : levels[b];
     const auto fix = [&plan, &levels] (std::initializer_list<int> bands)
     {
         float sum = 0.0f;
@@ -236,57 +244,24 @@ te::Plugin* Session::masterChainPlugin() const
     return nullptr;
 }
 
-Session::MasterPlan Session::masterAssist (float targetLufs, float ceilingDb)
+bool readRendered (const juce::File& file, juce::AudioBuffer<float>& audio, double& rate)
 {
-    MasterPlan plan;
-    plan.targetLufs = targetLufs;
-    if (edit_ == nullptr)
-        return plan;
-    if (isPlaying())
-        togglePlay();
+    juce::AudioFormatManager formats; // 뒤의 스레드에서도 읽는다: 엔진의 것을 빌리지 않는다
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+        return false;
+    rate = reader->sampleRate;
+    audio.setSize (2, (int) std::min<juce::int64> (reader->lengthInSamples, (juce::int64) (rate * 60 * 20)));
+    reader->read (&audio, 0, audio.getNumSamples(), 0, true, reader->numChannels > 1);
+    if (reader->numChannels == 1)
+        audio.copyFrom (1, 0, audio, 0, 0, audio.getNumSamples());
+    return true;
+}
 
-    // 1) 렌더 (이미 있는 Pulse Master 는 빼고 듣는다)
-    auto* existing = masterChainPlugin();
-    const auto wasEnabled = existing != nullptr && existing->isEnabled();
-    if (existing != nullptr)
-        existing->setEnabled (false);
-    const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pulse-master-listen", ".wav");
-    ExportOptions o;
-    o.bitDepth = 32;
-    o.tailSeconds = 1.0;
-    const auto rendered = exportAudio (temp, o);
-    if (existing != nullptr)
-        existing->setEnabled (wasEnabled);
-    if (! rendered)
-    {
-        plan.error = juce::String::fromUTF8 ("곡을 렌더하지 못했어요.");
-        return plan;
-    }
-
-    juce::AudioBuffer<float> audio;
-    double rate = 44100.0;
-    {
-        std::unique_ptr<juce::AudioFormatReader> reader (engine_.getAudioFileFormatManager().readFormatManager.createReaderFor (temp));
-        if (reader == nullptr || reader->lengthInSamples <= 0)
-        {
-            temp.deleteFile();
-            plan.error = juce::String::fromUTF8 ("렌더한 소리를 읽지 못했어요.");
-            return plan;
-        }
-        rate = reader->sampleRate;
-        audio.setSize (2, (int) std::min<juce::int64> (reader->lengthInSamples, (juce::int64) (rate * 60 * 20)));
-        reader->read (&audio, 0, audio.getNumSamples(), 0, true, reader->numChannels > 1);
-        if (reader->numChannels == 1)
-            audio.copyFrom (1, 0, audio, 0, 0, audio.getNumSamples());
-    }
-    temp.deleteFile();
-
-    // 2) 듣고 정한다. 마스터 볼륨(페이더 · 팬)은 마스터 체인 뒤에 걸리므로, 렌더한 소리에서 빼고 듣고 목표에서도 뺀다
-    float postL = 1.0f, postR = 1.0f;
-    if (auto vp = edit_->getMasterVolumePlugin())
-        te::getGainsFromVolumeFaderPositionAndPan (vp->getSliderPos(), vp->getPan(), vp->getPanLaw(), postL, postR);
-    postL = std::abs (postL);
-    postR = std::abs (postR);
+/** 마스터 볼륨(페이더 · 팬)은 마스터 체인 뒤에 걸리므로, 렌더한 소리에서 빼고 듣고 목표에서도 뺀다. 어느 스레드에서나 */
+static Session::MasterPlan planBefore (juce::AudioBuffer<float>& audio, double rate, float targetLufs, float ceilingDb, float postL, float postR)
+{
     const auto postLoudDb = juce::Decibels::gainToDecibels (std::sqrt (0.5f * (postL * postL + postR * postR)), -100.0f);
     const auto postPeakDb = juce::Decibels::gainToDecibels (juce::jmax (postL, postR), -100.0f);
     if (postL > 1.0e-4f && postR > 1.0e-4f)
@@ -294,7 +269,7 @@ Session::MasterPlan Session::masterAssist (float targetLufs, float ceilingDb)
         audio.applyGain (0, 0, audio.getNumSamples(), 1.0f / postL);
         audio.applyGain (1, 0, audio.getNumSamples(), 1.0f / postR);
     }
-    plan = planMaster (audio, rate, targetLufs - postLoudDb, ceilingDb - juce::jmax (0.0f, postPeakDb));
+    auto plan = Session::planMaster (audio, rate, targetLufs - postLoudDb, ceilingDb - juce::jmax (0.0f, postPeakDb));
     if (! plan.ok)
         return plan;
     plan.targetLufs = targetLufs;
@@ -303,8 +278,21 @@ Session::MasterPlan Session::masterAssist (float targetLufs, float ceilingDb)
     plan.beforePeakDb += postPeakDb;
     plan.afterLufs += postLoudDb;
     plan.afterPeakDb += postPeakDb;
+    return plan;
+}
 
-    // 3) 마스터에 넣는다 (있던 것은 같은 자리에서 바꿔 끼운다: 되돌리면 예전 값이 그대로 돌아온다)
+static std::pair<float, float> gainAfterMaster (te::Edit& edit)
+{
+    float l = 1.0f, r = 1.0f;
+    if (auto vp = edit.getMasterVolumePlugin())
+        te::getGainsFromVolumeFaderPositionAndPan (vp->getSliderPos(), vp->getPan(), vp->getPanLaw(), l, r);
+    return { std::abs (l), std::abs (r) };
+}
+
+/** 마스터에 넣는다 (있던 것은 같은 자리에서 바꿔 끼운다: 되돌리면 예전 값이 그대로 돌아온다) */
+void Session::useMasterPlan (MasterPlan& plan)
+{
+    newTransaction ("Mastering assistant"); // 만들기 앞에: 엔진은 플러그인을 만들면서도 되돌릴 것을 적는다 (createExternal)
     const auto* info = findBuiltIn ("pulse-master");
     auto created = info != nullptr ? createExternal (describe (*info)) : nullptr;
     auto* proc = innerMaster (created.get());
@@ -312,12 +300,11 @@ Session::MasterPlan Session::masterAssist (float targetLufs, float ceilingDb)
     {
         plan.ok = false;
         plan.error = juce::String::fromUTF8 ("Pulse Master 를 만들지 못했어요.");
-        return plan;
+        return;
     }
-    newTransaction ("Mastering assistant");
     auto& list = edit_->getMasterPluginList();
     int index = -1;
-    if (existing != nullptr)
+    if (auto* existing = masterChainPlugin())
     {
         index = list.indexOf (existing);
         existing->deleteFromParent();
@@ -334,10 +321,110 @@ Session::MasterPlan Session::masterAssist (float targetLufs, float ceilingDb)
             }
     }
     setPlan (*proc, plan);
-    proc->ceiling() = ceilingDb - juce::jmax (0.0f, postPeakDb);
-    list.insertPlugin (created, index, nullptr);
+    const auto [l, r] = gainAfterMaster (*edit_);
+    proc->ceiling() = plan.ceilingDb - juce::jmax (0.0f, juce::Decibels::gainToDecibels (juce::jmax (l, r), -100.0f));
+    // 값을 먼저 적고 넣는다. 거꾸로 하면, 되돌리고 1초쯤 뒤에 다시 할 때 (엔진이 지운 플러그인을 새로 만들 때) 적힌 값이 아직 없어 기본값으로 살아난다
     static_cast<te::Plugin*> (created.get())->flushPluginStateToValueTree();
+    list.insertPlugin (created, index, nullptr);
+}
+
+/** 마스터링할 소리를 렌더하는 동안 이미 있는 Pulse Master 는 빼고 듣는다 */
+struct Session::MasterBypass
+{
+    explicit MasterBypass (te::Plugin* p) : plugin (p), wasOn (p != nullptr && p->isEnabled())
+    {
+        if (plugin != nullptr)
+            plugin->setEnabled (false);
+    }
+    ~MasterBypass()
+    {
+        if (plugin != nullptr)
+            plugin->setEnabled (wasOn);
+    }
+    te::Plugin::Ptr plugin;
+    const bool wasOn;
+};
+
+static Session::ExportOptions masterListening()
+{
+    Session::ExportOptions o;
+    o.bitDepth = 32;
+    o.tailSeconds = 1.0;
+    return o;
+}
+
+Session::MasterPlan Session::masterAssist (float targetLufs, float ceilingDb)
+{
+    MasterPlan plan;
+    plan.targetLufs = targetLufs;
+    if (edit_ == nullptr)
+        return plan;
+    if (isPlaying())
+        togglePlay();
+
+    const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pulse-master-listen", ".wav");
+    const auto rendered = [&] { const MasterBypass bypass (masterChainPlugin()); return exportAudio (temp, masterListening()); }();
+    if (! rendered)
+    {
+        plan.error = juce::String::fromUTF8 ("곡을 렌더하지 못했어요.");
+        return plan;
+    }
+    juce::AudioBuffer<float> audio;
+    double rate = 44100.0;
+    const auto readable = readRendered (temp, audio, rate);
+    temp.deleteFile();
+    if (! readable)
+    {
+        plan.error = juce::String::fromUTF8 ("렌더한 소리를 읽지 못했어요.");
+        return plan;
+    }
+    const auto [l, r] = gainAfterMaster (*edit_);
+    plan = planBefore (audio, rate, targetLufs, ceilingDb, l, r);
+    if (plan.ok)
+        useMasterPlan (plan);
     return plan;
+}
+
+void Session::startMasterAssist (float targetLufs, float ceilingDb, std::function<void (MasterPlan)> done)
+{
+    if (isPlaying())
+        togglePlay();
+    const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pulse-master-listen", ".wav");
+    auto bypass = std::make_shared<std::optional<MasterBypass>>();
+    bypass->emplace (masterChainPlugin());
+    startExport (temp, masterListening(), false, [this, temp, targetLufs, ceilingDb, bypass, done = std::move (done)] (juce::Array<juce::File> files, juce::String error) mutable
+    {
+        bypass->reset();
+        if (files.isEmpty())
+        {
+            temp.deleteFile();
+            MasterPlan plan;
+            plan.stopped = error.isEmpty();
+            plan.error = plan.stopped ? juce::String::fromUTF8 ("멈췄어요 · 곡은 그대로예요") : error;
+            done (plan);
+            return;
+        }
+        // 재고 맞춰 보는 일(같은 처리를 여섯 번까지 돌린다)은 뒤에서
+        juce::Thread::launch ([this, temp, targetLufs, ceilingDb, gains = gainAfterMaster (*edit_), alive = alive_, done = std::move (done)]() mutable
+        {
+            MasterPlan plan;
+            juce::AudioBuffer<float> audio;
+            double rate = 44100.0;
+            if (alive->load() && readRendered (temp, audio, rate))
+                plan = planBefore (audio, rate, targetLufs, ceilingDb, gains.first, gains.second);
+            else
+                plan.error = juce::String::fromUTF8 ("렌더한 소리를 읽지 못했어요.");
+            temp.deleteFile();
+            juce::MessageManager::callAsync ([this, plan, alive, done = std::move (done)]() mutable
+            {
+                if (! alive->load())
+                    return;
+                if (plan.ok)
+                    useMasterPlan (plan);
+                done (plan);
+            });
+        });
+    });
 }
 
 } // namespace pd

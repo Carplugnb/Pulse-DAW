@@ -36,6 +36,11 @@ public:
         guides_.onClick = [this] { if (onGuides) onGuides(); };
         addRow (ui::u8 ("따라 하기"), guides_, 100, ui::u8 (edition::windowsHere ? "화면의 단추를 가리키며 한 걸음씩 알려 줘요 (첫 곡 · 비트 · 녹음 · Windows 플러그인 · Splice)" : "화면의 단추를 가리키며 한 걸음씩 알려 줘요 (첫 곡 · 비트 · 녹음 · Splice)"));
 
+        addSection ("AI");
+        ui::style (ai_, ui::Variant::secondary);
+        ai_.onClick = [this] { if (onAi) onAi(); };
+        addRow (ui::u8 ("AI 와 만들기"), ai_, 100, ui::u8 ("ChatGPT · Gemini · Claude 에게 말로 부탁해서 열어 둔 곡을 함께 만들어요"));
+
         addSection (ui::u8 ("오디오"));
         ui::style (audio_, ui::Variant::secondary);
         audio_.onClick = [this] { sheet_.push (ui::u8 ("오디오"), std::make_unique<AudioSettingsPage> (session_)); };
@@ -138,6 +143,13 @@ public:
         preview_.setToggleState (settings::browserPreview(), juce::dontSendNotification);
         preview_.onClick = [this] { settings::setBrowserPreview (preview_.getToggleState()); };
         addRow (ui::u8 ("브라우저 미리듣기"), preview_, 60, ui::u8 ("악기 · 프리셋을 고르면 도-미-솔-도로 짧게 들려줘요 (재생 중에는 조용히)"));
+        turn_.setSelected (settings::turn() == "wide" ? 1 : settings::turn() == "tall" ? 2 : 0);
+        turn_.onChange = [] (int i)
+        {
+            settings::setTurn (i == 1 ? "wide" : i == 2 ? "tall" : "auto");
+            settings::applyTurn();
+        };
+        addRow (ui::u8 ("화면 방향"), turn_, 260, ui::u8 ("자동: 기기를 돌리는 대로. 기기의 자동 회전이 꺼져 있으면 기기가 정한 방향으로 떠요"));
         immersive_.setToggleState (settings::immersive(), juce::dontSendNotification);
         immersive_.onClick = [this]
         {
@@ -269,11 +281,12 @@ public:
 
     UpdateButton& updateButton() { return update_; }
 
-    std::function<void()> onGuides;
+    std::function<void()> onGuides, onAi;
     std::function<void()> onRendererChanged;
     std::function<void()> onLayoutChanged, onDiagnosticsChanged;
     juce::Button& guidesButton() { return guides_; }
     juce::Button& syncButton() { return sync_; }
+    juce::Button& aiButton() { return ai_; }
     ui::Segmented& thumbControl() { return thumb_; }
     ui::Segmented& countInControl() { return countIn_; }
     ui::Stepper& clickVolumeControl() { return clickVolume_; }
@@ -294,7 +307,7 @@ private:
     Session& session_;
     ui::Sheet& sheet_;
     std::function<void()> restyle_;
-    juce::TextButton guides_ { ui::u8 ("열기") }, audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") }, sync_ { ui::u8 ("열기") }, news_ { ui::u8 ("보기") };
+    juce::TextButton guides_ { ui::u8 ("열기") }, audio_ { ui::u8 ("열기") }, licenses_ { ui::u8 ("보기") }, perf_, midiMap_ { ui::u8 ("열기") }, sync_ { ui::u8 ("열기") }, ai_ { ui::u8 ("열기") }, news_ { ui::u8 ("보기") };
     juce::String signatureText() const { return juce::String (session_.timeSigNumerator()) + "/" + juce::String (session_.timeSigDenominator()); }
 
     ui::Toggle metronome_, punch_, gpu_, diag_, accent_, recOnly_, pulse_, haptic_, dynamic_, autoFreeze_, adapt_, catch_, merge_, immersive_, preview_, runtimeAuto_;
@@ -302,6 +315,7 @@ private:
     ui::Segmented countIn_ { juce::StringArray { juce::String::fromUTF8 ("없음"), juce::String::fromUTF8 ("1마디"), juce::String::fromUTF8 ("2마디") } };
     ui::Stepper clickVolume_ { 2, 10, [] (int v) { return juce::String (v * 10) + "%"; } };
     juce::TextButton signature_;
+    ui::Segmented turn_ { juce::StringArray { juce::String::fromUTF8 ("자동"), juce::String::fromUTF8 ("가로"), juce::String::fromUTF8 ("세로") } };
     ui::Segmented density_ { juce::StringArray { juce::String::fromUTF8 ("자동"), juce::String::fromUTF8 ("촘촘"), juce::String::fromUTF8 ("넉넉") } };
     ui::Segmented thumb_ { juce::StringArray { juce::String::fromUTF8 ("왼쪽"), juce::String::fromUTF8 ("오른쪽"), juce::String::fromUTF8 ("끄기") } };
     juce::TextButton battery_, appInfo_ { juce::String::fromUTF8 ("열기") };

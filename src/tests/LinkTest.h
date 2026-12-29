@@ -85,7 +85,7 @@ inline void selfTestLink (Checker& check)
     std::vector<Click> clicks;
     std::mutex guard;
     double quietSince = 0.0;
-    ClockedAudioDevice::tap() = [&] (const juce::AudioBuffer<float>& b, double heardMs, double rate)
+    ClockedAudioDevice::listen ([&] (const juce::AudioBuffer<float>& b, double heardMs, double rate)
     {
         const auto* d = b.getReadPointer (0);
         for (int i = 0; i < b.getNumSamples(); ++i)
@@ -100,7 +100,7 @@ inline void selfTestLink (Checker& check)
             quietSince = ms;
             clicks.back().peak = juce::jmax (clicks.back().peak, level);
         }
-    };
+    });
     const auto listen = [&]
     {
         const std::scoped_lock sl (guard);
@@ -215,7 +215,7 @@ inline void selfTestLink (Checker& check)
     session.stopAndRewind();
     check (until (6000, [&] { return peer.peers() == 0; }), "and the other app sees this one leave");
 
-    ClockedAudioDevice::tap() = nullptr;
+    ClockedAudioDevice::listen (nullptr);
     ClockedAudioDevice::clockScale() = 1.0;
    #else
     juce::ignoreUnused (check);

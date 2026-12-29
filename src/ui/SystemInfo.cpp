@@ -136,6 +136,15 @@ static bool askActivity (const char* question)
 bool isClosing() { return askActivity ("isFinishing"); }
 bool isInFront() { return askActivity ("hasWindowFocus"); }
 
+bool hasKeyboard()
+{
+    return call ([] (JNIEnv* env, jclass cls) -> bool
+    {
+        auto m = env->GetStaticMethodID (cls, "hasKeyboard", "(Landroid/content/Context;)Z");
+        return m != nullptr && env->CallStaticBooleanMethod (cls, m, juce::getAppContext().get());
+    }, false);
+}
+
 bool coverForTest (bool cover)
 {
     return call ([cover] (JNIEnv* env, jclass cls) -> bool
@@ -308,6 +317,7 @@ juce::StringArray takeSharedFiles() { auto out = sharedForTest(); sharedForTest(
 void pretendShared (const juce::String& url) { sharedForTest().add (url); }
 bool isClosing() { return false; }
 bool isInFront() { return true; }
+bool hasKeyboard() { return true; }
 bool coverForTest (bool) { return false; }
 juce::File copyContentUri (const juce::String&, const juce::File&) { return {}; }
 juce::StringArray deviceAndChip()

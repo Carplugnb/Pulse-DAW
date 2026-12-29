@@ -1,0 +1,27 @@
+# AI 중계 서버(relay/)의 시험: 타입을 보고, 진짜 Workers 런타임에 띄워 가짜 Pulse 와 공식 MCP 클라이언트를 붙여 본다.
+# 배포는 여기서 하지 않는다: Cloudflare 가 main 의 relay/ 를 보고 스스로 한다 (relay/README.md).
+name: Relay tests
+
+on:
+  pull_request:
+    paths: ['relay/**', '.github/workflows/relay.yml']
+  push:
+    branches: [main]
+    paths: ['relay/**']
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run check
+      - run: npm test

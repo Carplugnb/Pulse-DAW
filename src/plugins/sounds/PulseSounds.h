@@ -24,6 +24,8 @@ public:
     void loadPatch (const juce::String& id);
     const Patch* patch() const { return shown_.load(); }
     juce::String patchId() const;
+    /** 지금 정말 나는 소리 (고른 것이 아직 열리는 중이면 앞의 것) */
+    const Patch* playing() const { const juce::SpinLock::ScopedLockType sl (lock_); return rack_.patch(); }
     bool isLoading() const { return loading_.load(); }
     /** 지금 쓰는 녹음 묶음 (합성하는 소리면 nullptr) */
     std::shared_ptr<SoundPack> pack() const { const juce::ScopedLock sl (info_); return pack_; }

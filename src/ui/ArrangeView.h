@@ -299,6 +299,8 @@ public:
     juce::RectangleList<int> playheadStripsForTest (double fromBeat, double toBeat) const { return playheadStrips (beatToX (fromBeat), beatToX (toBeat)); }
     /** 그 줄들(first..last)이 다 보이게 위아래로 스크롤한다 (이미 보이면 그대로). 새로 생긴 트랙을 보여 줄 때. */
     void revealRows (int first, int last);
+    /** 그 자리(박)가 보이게 옆으로 스크롤한다 (이미 보이면 그대로). */
+    void revealBeat (double beat);
     /** 이 줄이 보이게 (두 줄이 들어가면 한 줄 위부터). */
     void scrollToTrackForTest (int row)
     {
@@ -537,6 +539,10 @@ private:
     double pixelsPerBeat_ = 22.0;
     double scrollBeats_ = 0.0;
     double scrollY_ = 0.0;
+    double lastViewHeight_ = 0.0;               // 지난번에 놓을 때 트랙이 보이던 높이
+    bool chosenSeen_ = false;                   // 그때 고른 트랙(lastChosen_)이 보이고 있었는지 (트랙이 다 덮여 있으면 덮이기 전)
+    te::EditItemID lastChosen_;
+    double pushedFrom_ = -1.0, pushedTo_ = 0.0; // 고른 트랙이 보이게 밀어 두었으면: 밀기 전 자리 (-1 = 안 밀었다), 민 자리
     double trackHeight_ = 76.0; // 손가락으로 M·S를 누르기 좋은 높이 (큰 화면은 60)
     bool trackHeightChosen_ = false; // 핀치로 직접 바꿨으면 밀도 기본값을 덮어쓰지 않는다
     int headerWidth_ = 190;

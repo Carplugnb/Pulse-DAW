@@ -135,6 +135,16 @@ inline void setBrowserPreview (bool on) { file().setValue ("browserPreview", on)
 /** 전체 화면: 상태 막대 · 내비게이션(작업 표시줄) 막대를 숨기고 그 자리까지 앱을 그린다 (가장자리에서 쓸면 잠깐 나온다). */
 inline bool immersive() { return file().getBoolValue ("immersive", true); }
 inline void setImmersive (bool on) { file().setValue ("immersive", on); file().saveIfNeeded(); }
+/** 화면 방향: "auto" = 기기를 따라 (기기의 자동 회전 설정도 그대로 지킨다), "wide" = 늘 가로로, "tall" = 늘 세로로 */
+inline juce::String turn() { return file().getValue ("turn", "auto"); }
+inline void setTurn (const juce::String& t) { file().setValue ("turn", t); file().saveIfNeeded(); }
+inline void applyTurn()
+{
+    using D = juce::Desktop;
+    const auto t = turn();
+    D::getInstance().setOrientationsEnabled (t == "wide" ? D::rotatedClockwise + D::rotatedAntiClockwise
+                                             : t == "tall" ? D::upright + D::upsideDown : D::allOrientations);
+}
 /** 전체 화면을 바꾼 것을 창에 알린다 (Main.cpp 가 정한다) */
 inline std::function<void()>& onImmersiveChanged() { static std::function<void()> f; return f; }
 inline void setCatchPlayhead (bool on) { file().setValue ("catchPlayhead", on); file().saveIfNeeded(); }

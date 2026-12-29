@@ -289,6 +289,29 @@ inline void selfTestSounds (Checker& check)
                 first = i;
         check (first >= 299 && first < 420, "a note in the middle of a block starts there (" + juce::String (first) + ")");
     }
+    // 녹음한 소리를 여는 사이에 합성하는 소리를 고르면 나중에 고른 것이 남는다
+    {
+        PulseSoundsProcessor keeps, p; // keeps: 묶음을 쥐고 있어서 다시 여는 일이 짧다
+        for (auto* x : { &keeps, &p })
+            x->prepareToPlay (48000.0, 256);
+        keeps.loadPatch ("grand");
+        keeps.waitUntilLoaded (60000);
+        juce::Random dice (11);
+        int old = 0;
+        const auto tick = juce::Time::getHighResolutionTicksPerSecond() / 1000000;
+        for (int i = 0; i < 3000; ++i)
+        {
+            p.loadPatch ("grand");
+            for (const auto until = juce::Time::getHighResolutionTicks() + dice.nextInt (60) * tick; juce::Time::getHighResolutionTicks() < until;) {}
+            p.loadPatch ("sub");
+            if (i % 4 == 0)
+                juce::Thread::sleep (1);
+            else
+                for (const auto until = juce::Time::getHighResolutionTicks() + 200 * tick; juce::Time::getHighResolutionTicks() < until;) {}
+            old += p.playing() == bank.find ("sub") ? 0 : 1;
+        }
+        check (old == 0, "the sound chosen last is the one that plays, however quickly it was chosen (" + juce::String (old) + " times the one before)");
+    }
 
     //==============================================================================
     // 5. 프로젝트: 트랙 만들기 · 소리 바꾸기 · 되돌리기 · 저장

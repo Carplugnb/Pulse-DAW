@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 상태 표시줄의 아이콘: 앱 아이콘의 맥박과 삼각형을 가장자리까지 채워서 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="88" android:viewportHeight="88">
+    <group android:translateX="-11" android:translateY="-11">
+        <path android:pathData="M16,56 H34 L42,34 L52,76 L60,46 L64,56 H68"
+            android:strokeColor="#FFFFFF" android:strokeWidth="7.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+        <path android:pathData="M72,40 L94,56 L72,72 Z"
+            android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineJoin="round"/>
+    </group>
+</vector>

@@ -1,4 +1,5 @@
 #include "RoundTripTest.h"
+#include "AiCaller.h"
 #include "BusySong.h"
 #include "../engine/TrackSets.h"
 #include "../ui/SoundMenu.h"
@@ -198,6 +199,19 @@ namespace
         test::pumpMessages (300);
     }
 
+    /** AI 가 도구 하나를 부른다. {리전} 자리에는 첫 트랙의 첫 리전, {녹음} 자리에는 첫 녹음의 id 가 들어간다 */
+    std::function<void (Session&)> asked (const char* tool, const char* arguments)
+    {
+        return [tool, arguments] (Session& s)
+        {
+            test::AiCaller call (s);
+            const auto a = call (tool, juce::String::fromUTF8 (arguments).replace ("REGION", "R" + midi (s, 0).itemID.toString()).replace ("TAPE", "R" + tape (s, 0).itemID.toString())
+                                           .replace ("EFFECT", "E" + effect (s, 0).itemID.toString()));
+            if (a.failed)
+                std::cout << "       AI " << tool << ": " << a.text << std::endl;
+        };
+    }
+
     std::vector<Deed> deeds (const juce::File& folder)
     {
         using Bus = Session::Bus;
@@ -359,6 +373,49 @@ namespace
             { "find chords", [] (Session& s) { s.detectChords (midi (s, 0)); } },
             { "forget a controller", [] (Session& s) { s.removeMidiMapping (0); } },
             { "forget all controllers", [] (Session& s) { s.clearMidiMappings(); } },
+
+            { "AI: song settings", asked ("set_song", R"({"bpm": 97, "key": "D minor", "sections": ["1 A", "2 B"]})") },
+            { "AI: tempo and meter later on", asked ("set_song", R"({"bpm": 80, "meter": "3/4", "at": "3"})") },
+            { "AI: gliding tempo", asked ("set_song", R"({"bpm": 150, "at": "2", "gradual": true})") },
+            { "AI: chords", asked ("set_chords", R"({"chords": "Dm | G7 C | Am7", "from": "2"})") },
+            { "AI: find chords", asked ("set_chords", R"({"detect": "REGION"})") },
+            { "AI: add tracks", asked ("add_tracks", R"({"tracks": [{"sound": "warm pad", "volume_db": -9, "pan": 30, "reverb": 40}, {"sound": "kit:house", "delay": 20}, {"sound": "audio"}]})") },
+            { "AI: change tracks", asked ("change_tracks", R"({"tracks": [{"track": "1", "volume_db": -20, "pan": 50, "reverb": 5, "mute": true}, {"track": "4", "change_db": 3, "solo": true, "transpose": 2}, {"track": "master", "volume_db": -3}]})") },
+            { "AI: change a sound", asked ("change_tracks", R"({"tracks": [{"track": "1", "sound": "warm pad", "name": "Pad"}]})") },
+            { "AI: change a sound to another instrument", asked ("change_tracks", R"({"tracks": [{"track": "1", "sound": "wave:통통 베이스"}]})") },
+            { "AI: change a drum kit", asked ("change_tracks", R"({"tracks": [{"track": "4", "sound": "kit:jazz"}]})") },
+            { "AI: reorder tracks", asked ("change_tracks", R"({"tracks": [{"track": "3", "place": 1}]})") },
+            { "AI: write a grid", asked ("write_notes", R"({"track": "4", "grid": "kick: x...x...x...x...\nhat: x.x.x.x.x.x.x.x.", "times": 4, "swing": 40, "humanize": 20})") },
+            { "AI: write a phrase past the region", asked ("write_notes", R"({"track": "1", "phrase": "C4/1 D4 E4 F4 | G4/4 |", "from": "2", "times": 2})") },
+            { "AI: write into the middle of a held note", asked ("write_notes", R"({"track": "1", "notes": "1:2.5 C5 1 90\n1:3 E5 0.5"})") },
+            { "AI: write a song line", asked ("write_notes", R"({"track": "3", "phrase": "A4/1 B4 C5 A4", "lyrics": "안녕하세"})") },
+            { "AI: tidy notes", asked ("edit_notes", R"({"track": "1", "transpose": 2, "in_key": true, "quantize": 0.5, "velocity_change": 10, "length_scale": 0.5})") },
+            { "AI: move notes away", asked ("edit_notes", R"({"track": "1", "move": 16})") },
+            { "AI: legato and new words", asked ("edit_notes", R"({"track": "3", "legato": true, "lyrics": "나는 노래해"})") },
+            { "AI: copy a region", asked ("edit_regions", R"({"regions": ["REGION"], "move_to": "5", "copy": true})") },
+            { "AI: copy a region to another track", asked ("edit_regions", R"({"regions": ["REGION"], "to_track": "2", "move_to": "5", "copy": true, "name": "Copy"})") },
+            { "AI: move and trim a region", asked ("edit_regions", R"({"regions": ["REGION"], "move_to": "3", "end": "4", "mute": true})") },
+            { "AI: repeat a region", asked ("edit_regions", R"({"regions": ["REGION"], "repeat": 2})") },
+            { "AI: split a region", asked ("edit_regions", R"({"regions": ["REGION"], "split_at": "1:3"})") },
+            { "AI: change a recording", asked ("edit_regions", R"({"regions": ["TAPE"], "pitch": 3, "speed": 0.8, "gain_db": -3, "fade_in": 0.5, "fade_out": 0.5, "reverse": true})") },
+            { "AI: insert bars", asked ("arrange_bars", R"({"action": "insert", "at": "2", "bars": 2})") },
+            { "AI: copy bars", asked ("arrange_bars", R"({"action": "copy", "from": "1", "to": "2", "at": "3", "times": 2})") },
+            { "AI: copy bars in between", asked ("arrange_bars", R"({"action": "copy", "from": "1", "to": "2", "at": "2", "push": true})") },
+            { "AI: cut bars out", asked ("remove", R"({"bars": true, "from": "2", "to": "3"})") },
+            { "AI: cut the first bar out", asked ("remove", R"({"bars": true, "from": "1", "to": "2"})") },
+            { "AI: a band part", asked ("add_band_part", R"({"part": "drums", "style": "House", "from": "1", "to": "5"})") },
+            { "AI: a band part over notes", asked ("add_band_part", R"({"part": "keys", "track": "1", "from": "2", "to": "4"})") },
+            { "AI: add effects", asked ("add_effects", R"({"track": "1", "effects": [{"effect": "pulse-comp", "knobs": {"threshold": -30}}, {"effect": "pulse-delay"}], "place": 1})") },
+            { "AI: a ready-made chain", asked ("add_effects", R"({"track": "3", "chain": "리드"})") },
+            { "AI: turn knobs", asked ("set_device", R"({"track": "6", "device": "pulse-comp", "knobs": {"threshold": -40, "mix": "50%"}, "sidechain": "4"})") },
+            { "AI: switch an effect off", asked ("set_device", R"({"track": "1", "device": "EFFECT", "on": false})") },
+            { "AI: draw volume", asked ("automate", R"({"track": "1", "control": "volume", "points": ["1:1 -40", "2:1 0"]})") },
+            { "AI: draw a send that isn't there yet", asked ("automate", R"({"track": "3", "control": "delay", "points": ["1:1 0", "2:1 60"]})") },
+            { "AI: draw a knob", asked ("automate", R"({"track": "6", "device": "pulse-comp", "control": "threshold", "points": ["1:1 -10", "2:1 -40"], "shape": "step"})") },
+            { "AI: clear a movement", asked ("automate", R"({"track": "2", "control": "volume", "clear": true})") },
+            { "AI: remove several things", asked ("remove", R"({"tracks": ["2", "5"], "effects": ["EFFECT"], "chords": true, "from": "1", "to": "3"})") },
+            { "AI: remove notes", asked ("remove", R"({"notes_of": "4", "pitches": "kick, C#2-D2", "from": "1", "to": "2"})") },
+            { "AI: master", asked ("master", R"({"loudness": -10})") },
         };
     }
 } // namespace
@@ -366,8 +423,8 @@ namespace
 void selfTestUndoExact (test::Checker& check)
 {
     const auto folder = test::freshFolder ("undo-exact");
-    juce::StringArray notUndone, notRedone, nothing;
-    int tried = 0;
+    juce::StringArray notUndone, notRedone, nothing, inSteps;
+    int tried = 0, waited = 0;
     const auto only = juce::SystemStats::getEnvironmentVariable ("PD_DEED", {});
     {
         Session session (folder, false);
@@ -392,10 +449,32 @@ void selfTestUndoExact (test::Checker& check)
                 continue;
             session.setTrackName (track (session, 2), "Voice " + juce::String (++tried)); // 앞서 한 일: 되돌릴 때 딸려 가면 안 된다
             test::pumpMessages (30);
+            session.undoManager().beginNewTransaction(); // 엔진은 바뀐 뒤 350ms 가 지나면 이름 없는 단계를 연다: 사람은 늘 그 뒤에 다음 일을 한다
+            const auto stepsBefore = session.undoManager().getUndoDescriptions().size();
             const auto before = linesOf (session);
-            deed.act (session);
+            // 곡에서 빠진 플러그인을 엔진은 1초 안에 지운다 (PluginCache). 사람은 바뀐 것을 들어 보고 나서 되돌리거나 다시 하므로 지워진 뒤에 한다:
+            // 그때는 곡에 적힌 것만으로 다시 살아나야 한다
+            const auto pluginsNow = [&session] { return te::getAllPlugins (session.edit(), true).size(); };
+            const auto letGo = [&] (int had)
+            {
+                if (pluginsNow() >= had)
+                    return;
+                test::pumpMessages (1200);
+                ++waited;
+            };
+            const auto pluginsBefore = pluginsNow();
+            {
+                std::unique_ptr<Watcher> during; // PD_SHOW=이름: 일을 하는 동안 곡에 적히는 것도 본다
+                if (juce::SystemStats::getEnvironmentVariable ("PD_SHOW", {}) == deed.name)
+                    during = std::make_unique<Watcher> (session);
+                deed.act (session);
+                if (during != nullptr)
+                    check.note (juce::String (deed.name) + " writes: " + during->log.joinIntoString ("; ").substring (0, 6000));
+            }
             Watcher watcher (session);
             const auto steps = session.undoManager().getUndoDescriptions();
+            if (steps.size() > stepsBefore + 1) // 막 돌린 손잡이는 조금 뒤에 적히므로 아직 없을 수 있다
+                inSteps.add (juce::String (deed.name) + ": " + steps.joinIntoString (" | ", 0, steps.size() - stepsBefore));
             test::pumpMessages (30);
             auto after = linesOf (session);
             for (auto last = juce::StringArray(); last != after;)
@@ -412,6 +491,8 @@ void selfTestUndoExact (test::Checker& check)
                 session.undo();
                 continue;
             }
+            letGo (pluginsBefore);
+            const auto pluginsAfter = pluginsNow();
             session.undo();
             test::pumpMessages (30);
             const auto settled = [&session] (const juce::StringArray& wanted) // 노래의 악보처럼 조금 뒤에 따라오는 것도 있다
@@ -431,6 +512,7 @@ void selfTestUndoExact (test::Checker& check)
                 notUndone.add (juce::String (deed.name) + difference (before, undone) + "\n      steps " + steps.joinIntoString (" | ").substring (0, 200)
                                + "\n      then  " + watcher.log.joinIntoString ("; ").substring (0, 1500)
                                + "\n      now   " + session.undoManager().getUndoDescriptions().joinIntoString (" | ").substring (0, 200) + " / " + session.undoManager().getRedoDescription());
+            letGo (pluginsAfter);
             const auto next = session.undoManager().getRedoDescription();
             session.redo();
             test::pumpMessages (30);
@@ -445,8 +527,9 @@ void selfTestUndoExact (test::Checker& check)
                 session.open (file); // 다음 것은 깨끗한 곡에서
         }
         check (nothing.isEmpty(), "every deed of the undo test does something (" + juce::String (tried) + " deeds" + (nothing.isEmpty() ? juce::String() : ", nothing: " + nothing.joinIntoString (", ")) + ")");
+        check (inSteps.isEmpty(), "no deed takes more than one step to undo" + (inSteps.isEmpty() ? juce::String() : ", but:\n    " + inSteps.joinIntoString ("\n    ")));
         check (notUndone.isEmpty(), "one undo brings the song back exactly" + (notUndone.isEmpty() ? juce::String() : ":\n    " + notUndone.joinIntoString ("\n    ")));
-        check (notRedone.isEmpty(), "and redo does the same thing again" + (notRedone.isEmpty() ? juce::String() : ":\n    " + notRedone.joinIntoString ("\n    ")));
+        check (notRedone.isEmpty(), "and redo does the same thing again, even after the engine let go of the plug-ins (" + juce::String (waited) + " times)" + (notRedone.isEmpty() ? juce::String() : ":\n    " + notRedone.joinIntoString ("\n    ")));
         const auto apart = test::apartDb (sound, test::renderToBuffer (session, rate, true));
         check (apart < -100.0f, "after all that undoing the song still sounds the same (off by " + juce::String (apart, 1) + " dB)");
 

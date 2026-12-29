@@ -17,14 +17,16 @@ namespace pd
 //==============================================================================
 void Session::seedDemo()
 {
-    // 4마디, Am - Am - F - G. 뽕짝 옥타브 베이스 + 뒷박 건반 + 패드 + 리드.
-    const int roots[] = { 45, 45, 41, 43 };
+    // 4마디, Am - Am - F - G. 8분음으로 미는 베이스 + 엇박을 섞은 일렉 피아노 + 패드 + 리드.
+    // 베이스는 마디의 마지막 두 음으로 다음 마디의 근음에 다가간다.
+    const int bassline[4][8] = { { 45, 45, 45, 45, 45, 45, 43, 44 }, { 45, 45, 45, 45, 45, 45, 45, 43 },
+                                 { 41, 41, 41, 41, 41, 41, 41, 42 }, { 43, 43, 43, 43, 43, 43, 43, 44 } };
     const int chords[4][3] = { { 57, 60, 64 }, { 57, 60, 64 }, { 53, 57, 60 }, { 55, 59, 62 } };
 
     auto* bass = addSoundTrack ("finger", "Bass");
-    auto* keys = addSoundTrack ("accordion", "Keys");
+    auto* keys = addSoundTrack ("tine", "Keys");
     auto* pad = addSoundTrack ("stringmachine", "Pad");
-    auto* lead = addSoundTrack ("sax-soprano", "Lead");
+    auto* lead = addSoundTrack ("softlead", "Lead");
     setVolumeDb (*pad, -4.0f, false);
 
     auto* bassClip = createClip (*bass, 0.0, 16.0);
@@ -35,12 +37,13 @@ void Session::seedDemo()
     for (int bar = 0; bar < 4; ++bar)
     {
         for (int i = 0; i < 8; ++i)
-            bassClip->getSequence().addNote (roots[bar] + (i % 2 == 0 ? 0 : 12), beatPos (bar * 4.0 + i * 0.5), beatLen (0.25),
-                                             i % 2 == 0 ? 112 : 90, 0, nullptr);
+            bassClip->getSequence().addNote (bassline[bar][i], beatPos (bar * 4.0 + i * 0.5), beatLen (i % 2 == 0 ? 0.45 : 0.35),
+                                             i % 4 == 0 ? 112 : i % 2 == 0 ? 100 : 88, 0, nullptr);
 
-        for (int beat = 0; beat < 4; ++beat)
+        const double comping[4][3] = { { 0.0, 1.25, 86 }, { 1.5, 0.9, 78 }, { 2.5, 0.5, 72 }, { 3.5, 0.4, 80 } }; // 박, 길이, 세기
+        for (const auto& hit : comping)
             for (auto pitch : chords[bar])
-                keysClip->getSequence().addNote (pitch, beatPos (bar * 4.0 + beat + 0.5), beatLen (0.25), 84, 0, nullptr);
+                keysClip->getSequence().addNote (pitch, beatPos (bar * 4.0 + hit[0]), beatLen (hit[1]), (int) hit[2], 0, nullptr);
 
         for (auto pitch : chords[bar])
             padClip->getSequence().addNote (pitch, beatPos (bar * 4.0), beatLen (4.0), 70, 0, nullptr);

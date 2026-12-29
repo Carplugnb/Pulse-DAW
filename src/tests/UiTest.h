@@ -11,8 +11,11 @@
 #include "UiTestPhones.h"
 #include "UiTestScreens.h"
 #include "UiTestTouch.h"
+#include "UiTestTyping.h"
 #include "UiTestOwn.h"
 #include "../Edition.h"
+#include "UiTestAi.h"
+#include "UiTestChat.h"
 #include "UiTestFlows.h"
 #include "../ui/MainComponent.h"
 #include "../ui/MenuSheet.h"
@@ -174,7 +177,7 @@ inline int runUiTest (const juce::File& outDir)
 
     if (const auto only = juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}); only == "upright" || only == "sideways")
     {
-        uiTestPhones (session, *main, check, snapshot, pump, only == "sideways", false);
+        uiTestPhones (session, *main, check, snapshot, pump, only == "sideways", true);
         main.reset();
         folder.deleteRecursively();
         return check.finish ("UITEST(phones)");
@@ -196,12 +199,30 @@ inline int runUiTest (const juce::File& outDir)
         return check.finish ("UITEST(touch)");
     }
 
+    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "typing")
+    {
+        uiTestTyping (session, *main, check, pump);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(typing)");
+    }
+
     if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "flows")
     {
         uiTestFlows (session, *main, check, snapshot, pump);
         main.reset();
         folder.deleteRecursively();
         return check.finish ("UITEST(flows)");
+    }
+    if (const auto only = juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}); only == "ai" || only == "flows+ai")
+    {
+        if (only != "ai")
+            uiTestFlows (session, *main, check, snapshot, pump); // 앞의 것이 남긴 것이 있어도 되는지
+        uiTestAi (session, *main, check, snapshot, pump);
+        uiTestChat (session, *main, check, snapshot, pump, lastMenu);
+        main.reset();
+        folder.deleteRecursively();
+        return check.finish ("UITEST(ai)");
     }
 
     /** 창이 화면에 올라가 있지 않아도 (시험) 보이는지: 자기와 조상이 모두 보이면 참. */
@@ -1134,10 +1155,16 @@ inline int runUiTest (const juce::File& outDir)
             // 많이 고르면 손잡이는 마지막에 만진 것 하나에만 (노트를 다 가리지 않게)
             focusEditor();
             main->perform (Action::selectAll);
+            const auto highest = (int) roll.topPitch() - 1;
+            auto lowest = highest;
+            while (lowest > 0 && roll.pointFor (0.0, lowest - 1).y < (float) roll.getHeight())
+                --lowest;
+            roll.showPitchRange (36, 60); // 데모의 베이스가 보이는 자리로
             int shown = 0;
             for (auto* n : seq.getNotes())
                 shown += roll.noteHandle (*n, E::end).isEmpty() ? 0 : 1;
             check (roll.selectedNotes().size() == (size_t) seq.getNumNotes() && shown > 0, "select-all works with handles around");
+            roll.showPitchRange (lowest, highest);
 
             const auto length = session.clipLengthBeats (*region);
             roll.panZoomFromLane ({ 400.0f, 0.0f }, (float) (-(length - 12.0) * roll.pixelsPerBeat()), 1.0f);
@@ -1768,9 +1795,7 @@ inline int runUiTest (const juce::File& outDir)
                         const auto send = [&] (juce::Point<float> p, bool down)
                         {
                             // 리눅스에는 터치 입력 소스가 없어서 마우스로 같은 입력 경로(피어 → 변환 → Vial)를 확인한다
-                            peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, p,
-                                                    down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(), 1.0f,
-                                                    juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+                            test::finger (*peer, p, down);
                             pump (30);
                         };
                         send (centre, true);
@@ -2194,11 +2219,9 @@ inline int runUiTest (const juce::File& outDir)
                 const auto gap = peer->globalToLocal (juce::Point<float> ((float) (a.getRight() + b.getX()) * 0.5f, (float) a.getCentreY()));
                 const auto press = [&] (juce::Point<float> at)
                 {
-                    peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys::leftButtonModifier, 1.0f,
-                                            juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+                    test::finger (*peer, at, true);
                     pump (20);
-                    peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys(), 1.0f,
-                                            juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+                    test::finger (*peer, at, false);
                     pump (30);
                 };
                 press (gap);
@@ -4597,7 +4620,7 @@ inline int runUiTest (const juce::File& outDir)
                 pump (60);
             }
 
-            // 빈 레인을 길게 눌렀다 떼면: 트랙 메뉴 → 여기에 새 클립
+            // 빈 레인을 길게 눌렀다 떼면: 트랙 메뉴 → 여기에 새 리전
             const auto before = t->getClips().size();
             const auto shown = menusNow();
             const auto emptyAt = arr.pointFor (0.0, visibleRow).withX ((float) arr.getWidth() - 30.0f); // 화면 오른쪽 끝 (곡이 끝난 뒤)
@@ -4611,7 +4634,7 @@ inline int runUiTest (const juce::File& outDir)
                 check (false, "(the empty-lane hold landed on a region)");
             else
             {
-                check (menusNow() == shown + 1 && pickFromMenu (ui::u8 ("여기에 새 클립")),
+                check (menusNow() == shown + 1 && pickFromMenu (ui::u8 ("여기에 새 리전")),
                        "holding an empty lane offers a new region there (" + texts.joinIntoString (" | ") + ")");
                 pump (100);
                 check (t->getClips().size() == before + 1, "and makes one");
@@ -5199,7 +5222,26 @@ inline int runUiTest (const juce::File& outDir)
             {
                 check (! page->knob (1).isEnabled(), "before listening there is nothing to tweak");
                 snapshot ("mastering-before");
-                page->runNow();
+                // 멈추면 곡은 그대로다
+                const auto covered = [&]
+                {
+                    for (auto* c : main->getChildren())
+                        if (dynamic_cast<ProgressCard*> (c) != nullptr)
+                            return true;
+                    return false;
+                };
+                const auto untilDone = [&]
+                {
+                    for (int i = 0; i < 1200 && ! page->runButton().isEnabled(); ++i)
+                        pump (25);
+                };
+                page->runButton().onClick();
+                const auto coveredThen = covered();
+                main->backPressed();
+                untilDone();
+                check (coveredThen && ! covered() && page->lastPlan().stopped && session.masterChainPlugin() == nullptr && main->overlay() == sheet, "back stops the listening, and nothing is changed: " + page->loudnessText());
+                page->runButton().onClick();
+                untilDone();
                 pump (100);
                 const auto& plan = page->lastPlan();
                 check (plan.ok && std::abs (plan.afterLufs + 14.0f) < 0.8f && plan.afterPeakDb <= -0.8f,
@@ -5472,10 +5514,13 @@ inline int runUiTest (const juce::File& outDir)
     uiTestMixScreens (session, *main, check, snapshot, pump);
     uiTestMoving (session, *main, check, snapshot, pump);
     uiTestFlows (session, *main, check, snapshot, pump);
+    uiTestAi (session, *main, check, snapshot, pump);
+    uiTestChat (session, *main, check, snapshot, pump, lastMenu);
     for (const auto sideways : { true, false })
-        uiTestPhones (session, *main, check, snapshot, pump, sideways, false); // 앱은 아직 가로로만 뜬다
+        uiTestPhones (session, *main, check, snapshot, pump, sideways, true);
     uiTestScreens (session, *main, check, snapshot, pump);
     uiTestTouch (session, *main, check, pump);
+    uiTestTyping (session, *main, check, pump);
 
     // 지금까지 뜬 모든 메뉴: 눌러도 아무 일도 안 하는 항목이 없는지 (글자 없는 항목도)
     {

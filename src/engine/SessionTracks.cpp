@@ -175,6 +175,8 @@ void Session::removeInstruments (te::AudioTrack& track)
             p->deleteFromParent();
 }
 
+/** 되돌리기 단계(newTransaction)를 먼저 연 다음에 부른다: 엔진은 플러그인을 만들면서도 되돌릴 것을 적는다. 거꾸로 하면 그것이
+    이름 없는 단계로 따로 남아, 되돌리기를 한 번 더 눌러야 앞의 일로 간다 */
 te::Plugin::Ptr Session::createExternal (const juce::PluginDescription& desc)
 {
     lastPluginError_.clear();
@@ -203,11 +205,11 @@ bool Session::setInstrumentPlugin (te::AudioTrack& track, const juce::PluginDesc
     if (! desc.isInstrument)
         return false;
 
+    newTransaction ("Change instrument");
     auto created = createExternal (desc);
     if (created == nullptr)
         return false;
 
-    newTransaction ("Change instrument");
     removeInstruments (track);
     track.pluginList.insertPlugin (created, 0, nullptr);
     track.state.removeProperty (presetProperty, &undoManager());
@@ -250,11 +252,11 @@ te::AudioTrack* Session::addPluginTrack (const juce::PluginDescription& desc)
 
 te::Plugin* Session::addEffectPlugin (te::AudioTrack& t, const juce::PluginDescription& desc)
 {
+    newTransaction ("Add effect");
     auto plugin = createExternal (desc);
     if (plugin == nullptr)
         return nullptr;
 
-    newTransaction ("Add effect");
     const auto plugins = t.pluginList.getPlugins();
     int index = plugins.size();
     for (int i = 0; i < plugins.size(); ++i)
@@ -605,11 +607,10 @@ bool Session::pasteChannelStrip (te::AudioTrack& t, bool withInstrument)
 
 te::Plugin* Session::addEffect (te::AudioTrack& t, const juce::String& type)
 {
+    newTransaction ("Add effect");
     auto plugin = edit_->getPluginCache().createNewPlugin (type, {});
     if (plugin == nullptr)
         return nullptr;
-
-    newTransaction ("Add effect");
 
     // 볼륨·팬 플러그인 바로 앞에 넣는다.
     const auto plugins = t.pluginList.getPlugins();

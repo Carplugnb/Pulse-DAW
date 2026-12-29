@@ -798,8 +798,7 @@ bool Session::undo()
 {
     recordTurnedKnobs();
     const BeatKeeper keep (*this);
-    // 리전 파라미터는 재생 그래프를 다시 만들어야 들린다
-    const auto rebuild = undoManager().getUndoDescription() == regionParamsTransaction || undoManager().getUndoDescription() == trackParamsTransaction;
+    const auto played = playParamsMark();
     const auto sounds = soundMarks();
     const auto ok = undoManager().undo();
     if (ok)
@@ -807,7 +806,7 @@ bool Session::undo()
         syncParametersFromState (*edit_);
         restoreSounds (sounds);
     }
-    if (ok && rebuild)
+    if (ok && playParamsMark() != played)
         edit_->restartPlayback();
     return ok;
 }
@@ -815,7 +814,7 @@ bool Session::undo()
 bool Session::redo()
 {
     const BeatKeeper keep (*this);
-    const auto rebuild = undoManager().getRedoDescription() == regionParamsTransaction || undoManager().getRedoDescription() == trackParamsTransaction;
+    const auto played = playParamsMark();
     const auto sounds = soundMarks();
     const auto ok = undoManager().redo();
     if (ok)
@@ -823,7 +822,7 @@ bool Session::redo()
         syncParametersFromState (*edit_);
         restoreSounds (sounds);
     }
-    if (ok && rebuild)
+    if (ok && playParamsMark() != played)
         edit_->restartPlayback();
     return ok;
 }

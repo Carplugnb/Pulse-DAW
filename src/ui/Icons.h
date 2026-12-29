@@ -14,7 +14,7 @@ namespace icons
     enum class Kind { play, pause, stop, cycle, metronome, undo, redo, menu, piano, mixer, keyboard, plus, record, browser, inspector, plugins, settings, power, close, left, right, rewind, expand, collapse, back, magnet, selectMod, copyMod,
                       trimTool, pencilTool, brushTool, velocityTool, splitTool, automationTool,
                       chevronUp, chevronDown, chevronLeft, chevronRight,
-                      home, refresh, popOut, dock, liveLoops, tracksView, more, download, zoomIn, zoomOut, hand, pointer };
+                      home, refresh, popOut, dock, liveLoops, tracksView, more, download, zoomIn, zoomOut, hand, pointer, chat };
 
     inline juce::Path make (Kind kind)
     {
@@ -321,6 +321,26 @@ namespace icons
                 juce::Path thumb;
                 thumb.addRoundedRectangle (-0.05f, 0.0f, 0.1f, 0.34f, 0.05f);
                 p.addPath (thumb, juce::AffineTransform::rotation (-0.72f).translated (0.17f, 0.46f));
+                break;
+            }
+            case Kind::chat: // 말풍선 (AI 와 대화)
+            {
+                juce::Path b;
+                b.startNewSubPath (0.3f, 0.2f);
+                b.lineTo (0.7f, 0.2f);
+                b.quadraticTo (0.84f, 0.2f, 0.84f, 0.34f);
+                b.lineTo (0.84f, 0.52f);
+                b.quadraticTo (0.84f, 0.66f, 0.7f, 0.66f);
+                b.lineTo (0.46f, 0.66f);
+                b.lineTo (0.28f, 0.82f);
+                b.lineTo (0.28f, 0.66f);
+                b.quadraticTo (0.16f, 0.64f, 0.16f, 0.52f);
+                b.lineTo (0.16f, 0.34f);
+                b.quadraticTo (0.16f, 0.2f, 0.3f, 0.2f);
+                b.closeSubPath();
+                juce::PathStrokeType (0.085f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (p, b);
+                for (int i = 0; i < 3; ++i)
+                    p.addEllipse (0.32f + (float) i * 0.145f, 0.395f, 0.075f, 0.075f);
                 break;
             }
             case Kind::pointer: // 화살표 (조작)

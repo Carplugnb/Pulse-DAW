@@ -1,8 +1,10 @@
 #pragma once
 
 #include "TestUtils.h"
+#include "ClockedAudioDevice.h"
 #include "../ui/ChordSheet.h"
 #include "../ui/RegionParamsSheet.h"
+#include "../ui/TempoSheet.h"
 
 namespace pd
 {
@@ -37,9 +39,8 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
     const auto send = [&] (juce::Point<float> at, bool down)
     {
         juce::Desktop::setMousePosition (main.localPointToGlobal (at.roundToInt())); // 단추는 진짜 포인터가 제 위에 있는지도 본다
-        juce::ModifierKeys::currentModifiers = down ? juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier) : juce::ModifierKeys();
-        peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys::currentModifiers, 1.0f,
-                                juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis(), {}, 0);
+        pump (4); // 포인터를 옮긴 소식이 먼저 지나가게: 느린 기계에서는 누른 뒤에 와서 끈 것이 되었다
+        test::finger (*peer, at, down);
         pump (12);
     };
     const auto middle = [&] (juce::Component& c) { return main.getLocalArea (&c, c.getLocalBounds()).getCentre().toFloat(); };
@@ -56,11 +57,14 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
         }
         return nullptr;
     };
-    const auto swipe = [&] (juce::Point<float> from, juce::Point<float> by)
+    const auto swipe = [&] (juce::Point<float> from, juce::Point<float> by, int msEach = 0)
     {
         send (from, true);
         for (int i = 1; i <= 8; ++i)
+        {
             send (from + by * ((float) i / 8.0f), true);
+            pump (juce::jmax (1, msEach));
+        }
         send (from + by, false);
         // 미끄러지다 멈출 때까지
         auto* view = dynamic_cast<ui::Sheet*> (main.overlay()) != nullptr ? findView (*main.overlay()) : nullptr;
@@ -193,6 +197,41 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
     }
     main.showOverlay (nullptr);
 
+    // 누르고 있으면 되풀이되는 − · + 단추: 그 위에서 천천히 밀어도 값이 달라지지 않고, 누르고 있으면 여전히 되풀이된다
+    main.showTempoTrack();
+    pump (400);
+    if (auto* sheet = dynamic_cast<ui::Sheet*> (main.overlay()); check (sheet != nullptr, "(the tempo sheet)"))
+    {
+        auto* page = dynamic_cast<TempoPage*> (sheet->content());
+        juce::TextButton* plus = nullptr;
+        for (auto* c : page->bpmStepperForTest (0).getChildren())
+            if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->getButtonText() == "+")
+                plus = b;
+        if (check (plus != nullptr, "(its + button)"))
+        {
+            auto* view = plus->findParentComponentOfClass<juce::Viewport>();
+            const auto bpm = page->bpmStepperForTest (0).value(), top = view->getViewPositionY();
+            swipe (middle (*plus), { 0.0f, -90.0f }, 110);
+            check (view->getViewPositionY() != top && page->bpmStepperForTest (0).value() == bpm,
+                   "scrolling slowly with the finger on a + button does not count up (" + String (bpm) + " -> " + String (page->bpmStepperForTest (0).value()) + ")");
+            for (int still = 0, i = 0; still < 4 && i < 40; ++i) // 미끄러지던 것이 다 멎을 때까지 (아직이면 제자리로 다시 밀려 간다)
+            {
+                view->setViewPosition (0, 0);
+                pump (60);
+                still = view->getViewPositionY() == 0 ? still + 1 : 0;
+            }
+            // 앞의 밀기에서 옮긴 포인터의 신호는 창에서 다른 신호(그리기가 끝났다는 것)가 올 때에야 읽힌다. 누르고 있는 중에 읽히면 옛 자리까지 민 것이 된다
+            juce::Desktop::setMousePosition (main.localPointToGlobal (middle (*plus).roundToInt()));
+            main.repaint();
+            pump (200);
+            send (middle (*plus), true);
+            pump (900);
+            send (middle (*plus), false);
+            check (page->bpmStepperForTest (0).value() >= bpm + 3, "and holding it still does (" + String (page->bpmStepperForTest (0).value()) + ")");
+        }
+    }
+    main.showOverlay (nullptr);
+
     // 막 뜬 알림: 그 밑을 누르려던 손가락과 길게 누른 손가락은 알림의 동작을 일으키지 않는다. 보고 나서 톡 하면 된다
     {
         int done = 0;
@@ -213,6 +252,80 @@ void uiTestTouch (Session& session, MainComponent& main, test::Checker& check, c
         tap (action());
         check (early == 0 && longPress == 0 && stays && done == 1 && ! notice.isVisible(),
                "a finger already on its way to something underneath does not press a notice's button; a tap a moment later does (" + String (early) + " " + String (longPress) + " " + String (done) + ")");
+    }
+
+    // 스텝 칸: 재생하는 동안 쪽이 따라가다가, 칸을 만지면 그 재생 동안은 머문다
+    if (auto* drums = session.addBuiltInTrack ("drums"))
+    {
+        auto* clip = session.createClip (*drums, 0.0, 16.0);
+        session.select (drums, clip);
+        main.showPanel (MainComponent::Panel::editor);
+        main.editorPanel().setStepMode (true);
+        pump (300);
+        auto& grid = main.editorPanel().stepGrid();
+        if (check (test::useClockedAudio (session, 512), "(a clocked output, so that the song really plays)"))
+        {
+            const auto pageBeats = grid.stepsPerPage() * 0.25;
+            const auto stop = [&] { if (session.isPlaying()) session.togglePlay(); pump (200); };
+            /** 쪽이 바뀌기 조금 전부터 틀어, 넘어간 뒤의 쪽을 본다. touch = 넘어가기 전에 칸 하나를 만진다 */
+            const auto pageAfter = [&] (bool touch)
+            {
+                stop();
+                session.seek (pageBeats - 1.5);
+                pump (100);
+                session.togglePlay();
+                pump (250);
+                if (touch)
+                {
+                    grid.pressAt (grid.cellBounds (0, grid.page() * grid.stepsPerPage() + 2).getCentre());
+                    grid.release();
+                }
+                test::pumpUntil ([&] { return session.positionBeats() > pageBeats + 0.5; }, 4000);
+                pump (120);
+                return grid.page();
+            };
+            const auto followed = pageAfter (false), stayed = pageAfter (true), again = pageAfter (false);
+            stop();
+            check (followed == 1 && stayed == 0 && again == 1,
+                   "the step grid follows the song until a step is touched, and follows again the next time it plays (pages " + String (followed) + " " + String (stayed) + " " + String (again) + ")");
+
+            // 많이 벌린 화면: 재생 위치를 따라 넘긴 쪽은 거의 다 앞으로 나올 자리다 (누르고 있는 동안에는 넘기지 않는다)
+            main.showPanel (MainComponent::Panel::none);
+            pump (200);
+            auto& arrange = main.arrange();
+            while (arrange.pixelsPerBeat() < 180.0 && arrange.perform (Action::zoomIn)) {}
+            const auto page = (arrange.getWidth() - (double) arrange.pointFor (arrange.scrollBeats(), 0).x) / arrange.pixelsPerBeat();
+            const auto leadAfterFlip = [&] (bool holding)
+            {
+                stop();
+                session.seek (0.0);
+                arrange.setScrollBeatsForTest (0.0);
+                pump (100);
+                session.seek (page - 1.0);
+                session.togglePlay();
+                const auto hold = main.getLocalPoint (&arrange, arrange.pointFor (arrange.scrollBeats() + page * 0.4, 0).withY (((float) arrange.getHeight() + arrange.rulerHeightForTest()) * 0.5f)).toFloat();
+                if (holding)
+                    send (hold, true);
+                test::pumpUntil ([&] { return holding ? session.positionBeats() > page + 0.3 : arrange.scrollBeats() > 0.0; }, 4000);
+                const auto scrolled = arrange.scrollBeats();
+                const auto lead = (session.positionBeats() - scrolled) / page;
+                if (holding)
+                    send (hold, false);
+                return scrolled > 0.0 ? lead : -1.0;
+            };
+            const auto held = leadAfterFlip (true), lead = leadAfterFlip (false);
+            stop();
+            check (held < 0.0 && lead >= 0.0 && lead < 0.35,
+                   "zoomed in, the page turns with the song and shows what comes next; it waits while a finger is down (" + String (page, 1) + " beats a page, playhead at " + String (lead, 2) + ", held " + String (held, 2) + ")");
+            while (arrange.pixelsPerBeat() > 24.0 && arrange.perform (Action::zoomOut)) {}
+            session.seek (0.0);
+            arrange.setScrollBeatsForTest (0.0);
+            session.deviceManager().closeAudioDevice();
+        }
+        main.editorPanel().setStepMode (false);
+        main.showPanel (MainComponent::Panel::none);
+        session.deleteTrack (*drums);
+        pump (100);
     }
 
     // 슬라이더를 끄는 동안에는 밀리지 않는다

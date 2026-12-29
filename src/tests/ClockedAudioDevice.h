@@ -137,11 +137,19 @@ public:
     int getXRunCount() const noexcept override { return late_; }
 
     /** 시험에서 나간 소리를 듣는다: (블록, 그 첫 소리가 들리는 때 ms, 샘플레이트). 지연은 엔진에 알린 그대로 (버퍼 + 장치) */
-    static std::function<void (const juce::AudioBuffer<float>&, double, double)>& tap() { static std::function<void (const juce::AudioBuffer<float>&, double, double)> f; return f; }
+    using Tap = std::function<void (const juce::AudioBuffer<float>&, double, double)>;
+    static void listen (Tap f)
+    {
+        const juce::ScopedLock sl (tapGuard()); // 소리 스레드가 부르는 중이면 끝날 때까지
+        tap() = std::move (f);
+    }
     /** 이 장치의 시계가 컴퓨터보다 이만큼 느리다 (1.0002 = 0.02 %) */
     static double& clockScale() { static double s = 1.0; return s; }
 
 private:
+    static Tap& tap() { static Tap f; return f; }
+    static juce::CriticalSection& tapGuard() { static juce::CriticalSection c; return c; }
+
     void run() override
     {
         juce::AudioBuffer<float> out (2, block_);
@@ -159,8 +167,11 @@ private:
             out.clear();
             ++started;
             callback_->audioDeviceIOCallbackWithContext (nullptr, 0, out.getArrayOfWritePointers(), juce::jmin (2, active_.countNumberOfSetBits()), block_, {});
-            if (tap() != nullptr)
-                tap() (out, due - period + 2000.0 * block_ / rate_, rate_);
+            {
+                const juce::ScopedLock sl (tapGuard());
+                if (tap() != nullptr)
+                    tap() (out, due - period + 2000.0 * block_ / rate_, rate_);
+            }
             const auto now = juce::Time::getMillisecondCounterHiRes();
             if (now > due + period) // 장치의 버퍼가 비었을 만큼 늦었다
             {

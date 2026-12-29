@@ -436,7 +436,7 @@ void Session::setTrackPlayParams (te::AudioTrack& track, const TrackPlayParams& 
     // 슬라이더를 끄는 동안은 한 단계로
     if (undoManager().getUndoDescription() != trackParamsTransaction || lastTrackParamsTrack_ != track.itemID
         || juce::Time::getMillisecondCounterHiRes() - lastTrackParamsMs_ > 1500.0)
-        undoManager().beginNewTransaction (trackParamsTransaction);
+        newTransaction (trackParamsTransaction.toRawUTF8()); // 묶음(batch) 안에서는 묶음의 한 단계로
     lastTrackParamsTrack_ = track.itemID;
     lastTrackParamsMs_ = juce::Time::getMillisecondCounterHiRes();
     auto* um = &undoManager();
@@ -472,7 +472,7 @@ void Session::setClipPlayParams (te::Clip& clip, const ClipPlayParams& wanted)
     // 슬라이더를 끄는 동안은 한 단계로 (같은 리전 · 같은 이름이면 이어 붙인다)
     if (undoManager().getUndoDescription() != regionParamsTransaction || lastRegionParamsClip_ != clip.itemID
         || juce::Time::getMillisecondCounterHiRes() - lastRegionParamsMs_ > 1500.0)
-        undoManager().beginNewTransaction (regionParamsTransaction);
+        newTransaction (regionParamsTransaction.toRawUTF8());
     lastRegionParamsClip_ = clip.itemID;
     lastRegionParamsMs_ = juce::Time::getMillisecondCounterHiRes();
     auto* um = &undoManager();
@@ -503,6 +503,30 @@ void Session::setClipPlayParams (te::Clip& clip, const ClipPlayParams& wanted)
         audio->setPitchChange (std::round (audio->getPitchChange()) + (float) p.fineCents / 100.0f);
     }
     edit_->restartPlayback();
+}
+
+juce::int64 Session::playParamsMark() const
+{
+    juce::int64 mark = 17;
+    const auto mix = [&mark] (const juce::var& v) { mark = mark * 31 + (v.isVoid() ? 7 : v.toString().hashCode64()); };
+    for (auto* t : tracks())
+    {
+        for (const auto& id : { idTrackTranspose, idTrackVelocity, idKeyLow, idKeyHigh })
+            mix (t->state[id]);
+        for (auto* c : t->getClips())
+        {
+            for (const auto& id : { idVelocityOffset, idPlayTranspose, idDelayMs })
+                mix (c->state[id]);
+            if (auto* midi = dynamic_cast<te::MidiClip*> (c))
+            {
+                mix (midi->getQuantisation().getType (false));
+                mix (midi->getQuantisation().getProportion());
+            }
+            else if (auto* audio = dynamic_cast<te::AudioClipBase*> (c))
+                mix (audio->getPitchChange());
+        }
+    }
+    return mark;
 }
 
 //==============================================================================

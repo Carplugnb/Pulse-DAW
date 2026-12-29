@@ -247,17 +247,53 @@ void ArrangeView::setHeadersFolded (bool f)
 
 void ArrangeView::resized()
 {
+    // 고른 트랙이 보이고 있었으면, 아래 칸이 올라오거나 기기를 돌려 좁아져도 보이게 밀어 둔다. 다시 넓어지면 밀기 전 자리로
+    auto* track = session_.selectedTrack();
+    const auto chosen = rows().indexOf (track);
+    const auto pushed = pushedFrom_ >= 0.0 && juce::approximatelyEqual (scrollY_, pushedTo_); // 그 뒤로 사람이 밀지 않았다
+    const auto middle = (chosen + 0.5) * trackHeight_;
+    // 눕힌 휴대폰에서 피아노 롤이 다 덮은 동안에는 덮이기 전에 보이던 것을 기억한다. 그동안 다른 트랙을 골랐으면 그 트랙을 보여 준다
+    const auto covered = lastViewHeight_ < trackHeight_ * 0.5;
+    if (! covered)
+        chosenSeen_ = pushed || (middle > scrollY_ && middle < scrollY_ + lastViewHeight_);
+    else if (track != nullptr && track->itemID != lastChosen_)
+        chosenSeen_ = true;
+    lastChosen_ = track != nullptr ? track->itemID : te::EditItemID();
+    const auto keep = chosen >= 0 && chosenSeen_;
+    if (pushed)
+        scrollY_ = pushedFrom_;
+    pushedFrom_ = -1.0;
+
     // 사용자가 핀치로 바꾸기 전에는 화면 밀도에 맞춘 기본 높이 (큰 화면은 트랙이 더 많이 보이게)
     if (! trackHeightChosen_)
-        {
+    {
         // 8인치 태블릿 가로처럼 낮은 화면은 트랙이 한 줄이라도 더 보이게 (M·S 단추는 그대로 손가락 크기)
         auto* top = getTopLevelComponent();
         const auto screenH = top != nullptr && top != this ? top->getHeight() : 800;
-        trackHeight_ = screenH < 700 ? 60.0 : theme::density::pick (76.0, 64.0);
+        const auto wanted = screenH < 700 ? 60.0 : theme::density::pick (76.0, 64.0);
+        scrollY_ *= wanted / trackHeight_; // 기기를 돌려 줄 높이가 바뀌어도 맨 위에 보던 트랙은 그대로
+        trackHeight_ = wanted;
     }
     rulerBand_ = theme::density::pick (44.0f, 36.0f);
     rulerHeight = rulerBand_ + chordLaneHeightNow();
+    // 트랙이 다 들어갈 만큼 커지면 맨 위부터 (첫 트랙이 반쯤 가려진 채로 남지 않게)
+    if (headers_.size() * trackHeight_ <= getHeight() - rulerHeight)
+        scrollY_ = 0.0;
     clampView();
+    lastViewHeight_ = getHeight() - (double) rulerHeight;
+    if (keep && lastViewHeight_ >= trackHeight_ * 0.25)
+    {
+        // 한 줄도 다 안 들어가면 (눕힌 휴대폰에서 플러그인 칸이 올라왔을 때) 그 줄의 이름이 보이게 위를 맞춘다
+        const auto rowTop = chosen * trackHeight_;
+        const auto to = lastViewHeight_ >= trackHeight_ ? juce::jlimit (juce::jmax (0.0, rowTop + trackHeight_ - lastViewHeight_), rowTop, scrollY_) : rowTop;
+        if (std::abs (to - scrollY_) > 0.5)
+        {
+            pushedFrom_ = scrollY_;
+            scrollY_ = to;
+            clampView();
+            pushedTo_ = scrollY_;
+        }
+    }
     layoutHeaders();
     updateAutoTools();
 }
@@ -297,6 +333,17 @@ void ArrangeView::revealRows (int first, int last)
     scrollY_ = bottom - top <= view ? juce::jmin (top, juce::jmax (0.0, bottom - view)) : top;
     if (bottom - top <= view && top < scrollY_)
         scrollY_ = top;
+    clampView();
+    layoutHeaders();
+    repaint();
+}
+
+void ArrangeView::revealBeat (double beat)
+{
+    const auto x = beatToX (beat), width = (float) getWidth() - lanesLeft();
+    if (x >= lanesLeft() && x <= lanesLeft() + width * 0.85f)
+        return;
+    scrollBeats_ = juce::jmax (0.0, beat - juce::jmin (session_.beatsPerBarAt (beat), width / pixelsPerBeat_ * 0.15)); // 앞의 한 마디쯤을 남긴다
     clampView();
     layoutHeaders();
     repaint();
@@ -618,12 +665,13 @@ void ArrangeView::timerCallback()
         bool scrolled = false;
 
         // 재생 중에 재생 위치가 화면 밖으로 나가면 한 페이지 넘긴다.
-        if (session_.isPlaying() && drag_ == Drag::none && settings::catchPlayhead())
+        if (session_.isPlaying() && drag_ == Drag::none && ! pointer_.held() && settings::catchPlayhead())
         {
             const auto x = beatToX (pos);
             if (x > getWidth() - 24.0f || x < lanesLeft())
             {
-                scrollBeats_ = juce::jmax (0.0, pos - 2.0);
+                // 지나온 두 박을 남긴다. 많이 벌렸거나 폭이 좁으면 두 박이 화면의 거의 다라, 넘기자마자 또 넘어갔다
+                scrollBeats_ = juce::jmax (0.0, pos - juce::jmin (2.0, (getWidth() - headerWidth_) / pixelsPerBeat_ * 0.1));
                 clampView();
                 scrolled = true;
             }

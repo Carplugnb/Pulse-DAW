@@ -34,6 +34,7 @@ void uiTestPhones (Session& session, MainComponent& main, test::Checker& check, 
         juce::StringArray bad;
         test::outside (main, bad);
         test::squeezed (main, bad);
+        test::cutChoices (main, bad);
         test::barelyScrolls (main, bad);
         return bad.joinIntoString ("; ").substring (0, 400);
     };
@@ -227,11 +228,64 @@ void uiTestPhones (Session& session, MainComponent& main, test::Checker& check, 
     look ("loop-grid");
     main.tracksArea().setLiveLoopsShown (false);
 
+    if (turning)
+    {
+        // 고른 트랙은 아래 칸이 올라와도 보이고, 닫으면 보던 자리로 돌아온다
+        auto& arr = main.arrange();
+        main.setSize (lying[0].w, lying[0].h);
+        pump (300);
+        arr.scrollToTrackForTest (0);
+        pump (60);
+        const auto row = 3;
+        const auto view = [&] { return juce::Range<float> (arr.trackTopForTest (row), arr.trackTopForTest (row + 1)); };
+        const auto whole = [&] { return view().getStart() >= arr.rulerHeightForTest() - 0.5f && view().getEnd() <= (float) arr.getHeight() + 0.5f; };
+        const auto top = arr.trackTopForTest (0);
+        auto* chosen = session.tracks()[row];
+        session.select (chosen, nullptr);
+        pump (60);
+        const auto before = whole();
+        main.showPanel (Panel::plugins);
+        pump (500);
+        const auto header = view();
+        const auto seen = juce::jmin (header.getEnd(), (float) arr.getHeight()) - juce::jmax (header.getStart(), arr.rulerHeightForTest());
+        const auto room = (float) arr.getHeight() - arr.rulerHeightForTest();
+        main.showPanel (Panel::none);
+        pump (500);
+        check (before && seen >= juce::jmin (room, header.getLength()) - 1.0f && std::abs (arr.trackTopForTest (0) - top) < 1.0f,
+               "on a phone held sideways the chosen track stays in view when a panel comes up, and the tracks go back where they were (" + String (seen, 0) + " px of it, room for "
+                   + String (room, 0) + ")");
+        main.setSize (upright[0].w, upright[0].h);
+        pump (300);
+        main.setSize (lying[0].w, lying[0].h);
+        pump (300);
+        check (whole(), "and when the phone is turned");
+
+        // 피아노 롤이 휴대폰을 다 쓰다가 트랙과 나누는 칸으로 옮기면, 고른 트랙이 보인다. 사람이 밀어 내보낸 것은 그대로 둔다
+        const auto partly = [&] { return view().getEnd() > arr.rulerHeightForTest() + 12.0f && view().getStart() < (float) arr.getHeight() - 12.0f; };
+        main.showPanel (Panel::editor);
+        pump (500);
+        const auto covered = (float) arr.getHeight() - arr.rulerHeightForTest() < 20.0f;
+        main.showPanel (Panel::keyboard);
+        pump (500);
+        const auto shown = partly();
+        arr.scrollToTrackForTest (0);
+        pump (60);
+        const auto away = ! partly();
+        main.showPanel (Panel::editor);
+        pump (500);
+        main.showPanel (Panel::keyboard);
+        pump (500);
+        check (covered && shown && away && ! partly(), "coming from the piano roll that filled the phone, the chosen track is in view, unless it was scrolled away before (" + String ((int) covered) + String ((int) shown) + String ((int) away) + String ((int) partly()) + ")");
+        main.showPanel (Panel::none);
+        pump (300);
+    }
+
     // 옆 칸
     session.select (wave, waveClip);
     main.showSide (Side::inspector);
     look ("inspector");
     main.showSide (Side::browser);
+    main.browser().showInstruments (true); // 앞에서 보던 쪽을 기억한다
     look ("browser-sounds");
     for (const auto& [name, tab] : { std::pair ("effects", "이펙트"), std::pair ("presets", "프리셋"), std::pair ("samples", "샘플") })
         if (check (press (main, tab), String ("(the browser's ") + name + " tab)"))

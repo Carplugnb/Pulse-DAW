@@ -196,6 +196,7 @@ public:
     void setPage (int p)
     {
         page_ = juce::jlimit (0, numPages() - 1, p);
+        firstShown_ = page_ * stepsPerPage();
         followPlayhead_ = false; // 직접 넘겼으면 재생을 따라가지 않는다
         resized();
         repaint();
@@ -439,7 +440,7 @@ public:
         next_.setBounds (top.removeFromRight (40).reduced (2));
         pageLabel_ = top.removeFromRight (getWidth() < 420 ? 40 : 52);
         prev_.setBounds (top.removeFromRight (40).reduced (2));
-        page_ = juce::jlimit (0, numPages() - 1, page_);
+        page_ = juce::jlimit (0, numPages() - 1, firstShown_ / stepsPerPage()); // 돌려서 한 쪽의 칸 수가 바뀌어도 보던 박이 그대로 보이게
     }
 
     void mouseDown (const juce::MouseEvent& e) override { pressAt (e.position); }
@@ -450,6 +451,7 @@ public:
     void pressAt (juce::Point<float> pos)
     {
         const auto cell = cellAt (pos);
+        touchedWhilePlaying_ = session_.isPlaying(); // 치는 동안 쪽이 넘어가면 엉뚱한 칸을 찍는다
         painting_ = false;
         pendingOff_ = false;
         longPressed_ = false;
@@ -583,7 +585,7 @@ private:
         if (id != shownClip_)
         {
             shownClip_ = id;
-            page_ = 0;
+            page_ = firstShown_ = 0;
             followPlayhead_ = true;
             // 드럼 킷은 C1(킥)부터, 다른 악기는 리전의 가장 낮은 음이 있는 옥타브부터
             if (isDrums())
@@ -617,14 +619,17 @@ private:
             cycleVelocity (heldCell_.first, heldCell_.second);
         }
 
+        if (! session_.isPlaying())
+            touchedWhilePlaying_ = false;
         const auto step = playheadStep();
         if (step != lastPlayStep_)
         {
             lastPlayStep_ = step;
-            // 재생 중에는 재생 위치가 있는 쪽을 따라간다
-            if (followPlayhead_ && session_.isPlaying() && step >= 0 && step / stepsPerPage() != page_)
+            // 재생 중에는 재생 위치가 있는 쪽을 따라간다 (칸을 만지기 전까지. 세워 든 휴대폰은 쪽마다 1초쯤이라 더 그렇다)
+            if (followPlayhead_ && ! touchedWhilePlaying_ && session_.isPlaying() && step >= 0 && step / stepsPerPage() != page_)
             {
                 page_ = juce::jlimit (0, numPages() - 1, step / stepsPerPage());
+                firstShown_ = page_ * stepsPerPage();
                 resized();
             }
             repaint();
@@ -645,6 +650,8 @@ private:
     juce::TextButton prev_ { "<" }, next_ { ">" }, down_ { "-" }, up_ { "+" };
     juce::Rectangle<int> pageLabel_;
     te::EditItemID shownClip_;
+    int firstShown_ = 0; // 이 쪽의 첫 칸
+    bool touchedWhilePlaying_ = false;
     int base_ = 36, page_ = 0, editCount_ = 0, previewing_ = -1, lastPlayStep_ = -2, lastNoteCount_ = -1;
     bool painting_ = false, paintOn_ = true, transactionOpen_ = false, followPlayhead_ = true, longPressed_ = false, pendingOff_ = false;
     std::pair<int, int> lastPainted_ { -1, -1 }, heldCell_ { -1, -1 };

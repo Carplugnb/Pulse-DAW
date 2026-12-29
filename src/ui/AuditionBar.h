@@ -164,7 +164,7 @@ private:
         if (auto* clip = session_.selectedAnyClip())
         {
             const auto a = session_.clipStartBeat (*clip), b = a + session_.clipLengthBeats (*clip);
-            m.addItem (juce::String::fromUTF8 ("고른 클립"), [this, a, b] { setRange (a, b); });
+            m.addItem (juce::String::fromUTF8 ("고른 리전"), [this, a, b] { setRange (a, b); });
         }
         m.addItem (juce::String::fromUTF8 ("곡 전체"), [this] { setRange (0.0, session_.songLengthBeats()); });
         ui::showMenu (m, juce::PopupMenu::Options().withTargetComponent (&range_));

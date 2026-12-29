@@ -44,6 +44,7 @@ enum class Action
     quantize,
     toggleBrowser,
     toggleInspector,
+    toggleChat,
     togglePlugins,
     closeAllPanels
 };
@@ -109,6 +110,7 @@ public:
         m.bind (K ('q', 0, 0), Action::quantize);
         m.bind (K ('y', 0, 0), Action::toggleBrowser);
         m.bind (K ('i', 0, 0), Action::toggleInspector);
+        m.bind (K ('t', 0, 0), Action::toggleChat);         // AI 와 대화 (이어 두었을 때)
         m.bind (K ('b', 0, 0), Action::togglePlugins);      // Plug-ins 영역
         m.bind (K ('s', cmd, 0), Action::save);
         m.bind (K ('o', cmd, 0), Action::showProjects);

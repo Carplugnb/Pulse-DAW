@@ -20,6 +20,7 @@
 #include "ExportTest.h"
 #include "LifetimeTest.h"
 #include "RoundTripTest.h"
+#include "AiTest.h"
 #include "VoiceTest.h"
 #include "ScoreTest.h"
 #include "../Edition.h"
@@ -897,7 +898,7 @@ inline void selfTestSidechain (test::Checker& check)
     comp->releaseMs.getParameter().setParameter (40.0f, juce::sendNotificationSync);
     session.setSidechainSource (*comp, kick);
     check (session.sidechainSource (*comp) == kick && comp->useSidechainTrigger.get(), "the kick drives the pad's compressor");
-    kick->setMute (true); // 킥은 들리지 않아도 사이드체인으로는 보낸다
+    session.setMute (*kick, true); // 킥은 들리지 않아도 사이드체인으로는 보낸다
 
     auto justHit = 0.0; // 킥이 친 바로 뒤
     const auto measure = [&] (double& onLevel, double& offLevel)
@@ -935,11 +936,12 @@ inline void selfTestSidechain (test::Checker& check)
     check (off > 0.05 && on < off * 0.5, "the pad ducks only while the kick plays (" + juce::String (on, 3) + " vs " + juce::String (off, 3) + ")");
     session.undo(); // 뮤트
     session.undo(); // 사이드체인
-    kick->setMute (true);
-    check (session.sidechainSource (*comp) == nullptr && ! comp->useSidechainTrigger.get(), "undo removes the sidechain");
+    session.setMute (*kick, true);
+    if (! check (session.effectsOf (*pad).contains (comp) && session.sidechainSource (*comp) == nullptr && ! comp->useSidechainTrigger.get(), "undo removes the sidechain and nothing else"))
+        return;
     double on2 = 0, off2 = 0;
     measure (on2, off2);
-    check (std::abs (on2 - off2) < off2 * 0.15, "without it the compressor only hears the pad (" + juce::String (on2, 3) + " vs " + juce::String (off2, 3) + ")");
+    check (off2 < off * 0.5 && std::abs (on2 - off2) < off2 * 0.15, "without it the compressor only hears the pad (" + juce::String (on2, 3) + " vs " + juce::String (off2, 3) + ")");
     session.removePlugin (*comp);
 
     // 트랙 하나만 소리로 만들 때 (얼리기 · 리전을 오디오로 · 트랙별 내보내기) 도 다른 트랙을 듣는다
@@ -2891,6 +2893,23 @@ inline int runSelfTest()
         folder.deleteRecursively();
         return check.finish ("SELFTEST(audioedit)");
     }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "ai")
+    {
+        selfTestAiText (check);
+        selfTestAiTools (check);
+        selfTestAiListening (check);
+        selfTestAiEndpoint (check);
+        selfTestAiLink (check);
+        selfTestAiChat (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(ai)");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "chat")
+    {
+        selfTestAiChat (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(chat)");
+    }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "undo")
     {
         selfTestUndoExact (check);
@@ -2908,6 +2927,7 @@ inline int runSelfTest()
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "lifetime")
     {
         selfTestParamLifetime (check);
+        selfTestWaitingJobs (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST(lifetime)");
     }
@@ -3927,8 +3947,8 @@ inline int runSelfTest()
                 session.setProgram (*inst, 5);
                 check (session.currentProgram (*inst) == 5, "change Dexed program");
                 const auto b = test::renderToBuffer (session, sr, true);
-                check (test::rms (b) > 0.002f && std::abs (test::rms (a) - test::rms (b)) > 1.0e-4f,
-                       "another program sounds different (" + programs[5].trim() + ")");
+                check (test::rms (b) > 0.002f && test::colourDifference (a, b, sr) > 1.0f,
+                       "another program sounds different (" + programs[5].trim() + ", by " + juce::String (test::colourDifference (a, b, sr), 1) + " dB)");
 
                 if (auto* wrapped = dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (inst)->getAudioPluginInstance()))
                 {
@@ -4036,6 +4056,8 @@ inline int runSelfTest()
                                 beats.add (c->getBeatPosition().inBeats());
                         return beats;
                     };
+                    for (int i = 0; i < 100 && generated().size() < 2; ++i) // 메시지로 한 박자 늦게 만든다: 느린 기계에서는 더 늦다
+                        test::pumpMessages (20);
                     const auto g1 = generated();
                     check (g1.size() == 2 && g1.contains (0.0) && g1.contains (2.0), "each note with an articulation gets a hidden poly aftertouch at its start");
 
@@ -4050,7 +4072,8 @@ inline int runSelfTest()
 
                     // 노트를 옮기면 숨은 이벤트도 따라간다
                     loud->setStartAndLength (beatPos (3.0), beatLen (0.5), nullptr);
-                    pump();
+                    for (int i = 0; i < 100 && ! generated().contains (3.0); ++i)
+                        test::pumpMessages (20);
                     const auto g2 = generated();
                     check (g2.size() == 2 && g2.contains (3.0) && ! g2.contains (2.0), "moving a note moves its articulation event");
 
@@ -4149,8 +4172,8 @@ inline int runSelfTest()
                 session.setProgram (*inst, target);
                 check (session.currentProgram (*inst) == target, "load an OB-Xf patch (" + programs[target] + ")");
                 const auto b = test::renderToBuffer (session, sr, true);
-                check (test::rms (b) > 0.002f && std::abs (test::rms (a) - test::rms (b)) > 1.0e-4f,
-                       "another OB-Xf patch sounds different (rms " + juce::String (test::rms (a), 4) + " → " + juce::String (test::rms (b), 4) + ")");
+                check (test::rms (b) > 0.002f && test::colourDifference (a, b, sr) > 1.0f,
+                       "another OB-Xf patch sounds different (by " + juce::String (test::colourDifference (a, b, sr), 1) + " dB)");
 
                 if (auto* wrapped = dynamic_cast<WrappedProcessor*> (dynamic_cast<te::ExternalPlugin*> (inst)->getAudioPluginInstance()))
                 {
@@ -4616,8 +4639,8 @@ inline int runSelfTest()
                     const auto b = test::renderToBuffer (session, sr, true);
                     const auto peakB = b.getNumSamples() > 0 ? b.getMagnitude (0, b.getNumSamples()) : 0.0f;
                     check (session.currentProgram (*inst) == p && std::isfinite (peakB) && test::rms (b) > 0.001f && peakB < 2.0f
-                               && std::abs (test::rms (a) - test::rms (b)) > 1.0e-4f,
-                           "Vial preset " + programs[p] + " sounds (rms " + juce::String (test::rms (b), 4) + ")");
+                               && test::colourDifference (a, b, sr) > 1.0f,
+                           "Vial preset " + programs[p] + " sounds (rms " + juce::String (test::rms (b), 4) + ", " + juce::String (test::colourDifference (a, b, sr), 1) + " dB from the first)");
                 }
 
                 // 상태(프리셋 이름 포함)가 플러그인 상태로 저장되고 되돌아오는지
@@ -6747,7 +6770,7 @@ inline int runSelfTest()
         if (auto* pad = soundsOf (session.instrumentOf (*session.tracks()[2])))
             pad->getParameters()[0]->setValueNotifyingHost (0.31f);
         session.applyPreset (*session.tracks()[3], InstrumentPreset::pad);
-        session.setTrackName (*session.tracks()[0], juce::String::fromUTF8 ("뽕짝 베이스"));
+        session.setTrackName (*session.tracks()[0], juce::String::fromUTF8 ("둥근 베이스"));
         session.setBpm (128.0);
         session.setMetronomeEnabled (true);
         const juce::String savedSynth = edition::gplParts ? "dexed" : "pulse-wave";
@@ -6789,7 +6812,7 @@ inline int runSelfTest()
         check (reopened.size() == 4, "reopened project has 4 tracks (" + juce::String (reopened.size()) + ")");
         if (reopened.size() == 4)
         {
-            check (reopened[0]->getName() == juce::String::fromUTF8 ("뽕짝 베이스"), "Korean track name survives save/load");
+            check (reopened[0]->getName() == juce::String::fromUTF8 ("둥근 베이스"), "Korean track name survives save/load");
             check (std::abs (session.volumeDb (*reopened[2]) + 9.0f) < 0.1f, "track volume survives save/load");
             check (std::abs (session.pan (*reopened[3]) + 0.5f) < 0.01f, "track pan survives save/load");
             auto* padSounds = soundsOf (session.instrumentOf (*reopened[2]));
@@ -7298,10 +7321,17 @@ inline int runSelfTest()
     selfTestStemsAddUp (check);
     selfTestExportAfterAnything (check);
     selfTestParamLifetime (check);
+    selfTestWaitingJobs (check);
     selfTestSavedSong (check);
     selfTestFrozenPlayback (check);
     selfTestHearWhatYouExport (check);
     selfTestUndoExact (check);
+    selfTestAiText (check);
+    selfTestAiTools (check);
+    selfTestAiListening (check);
+    selfTestAiEndpoint (check);
+    selfTestAiLink (check);
+    selfTestAiChat (check);
     test::selfTestFiles (check);
     test::selfTestDawProject (check);
     test::selfTestSynthVoices (check);

@@ -277,7 +277,7 @@ add("dantranh", "단짜인", "world", pack="world", arts=[art("sus", "기본", "
     values={"play.openness": 1.4, "play.bendRange": 3, "play.neighbours": 1, "play.human": 0.35, "play.vibratoRate": 5.8, "play.vibratoDelay": 0.25, "fx.room": 0, "fx.reverbTime": 1.3})
 add("erhu", "얼후", "world", pack="world", arts=[art("sus", "길게", "Sus", "erhu"), art("stac", "짧게", "Stac", "erhu stac", play__mono=0, play__release=0.2)], macros=SOLO_KNOBS(0.3, 0.35), values={**WIND, "play.glide": 0.07}, about="해금을 닮은 중국의 두 줄 악기", tags="erhu haegeum 해금 동양", keys=(57, 88))
 add("harmonica", "하모니카", "world", pack="world", arts=[art("sus", "길게", "Sus", "harmonica", play__mono=0)], macros=SOLO_KNOBS(0.2, 0.0) + [knob("거칠게", 0.15, ("fx.drive", 0, 22))], values=WIND, about="포크송의 하모니카", tags="harmonica folk blues 포크 블루스", keys=(60, 96))
-add("accordion", "아코디언", "world", pack="world", arts=[art("sus", "기본", "", "accordion")], about="항구의 술집 같은", tags="accordion tango 탱고 트로트", keys=(53, 93),
+add("accordion", "아코디언", "world", pack="world", arts=[art("sus", "기본", "", "accordion")], about="항구의 술집 같은", tags="accordion tango 탱고", keys=(53, 93),
     macros=[bright(8), knob("떨림", 0.35, ("fx.chorus", 0, 1)), knob("부드럽게", 0.1, ("play.attack", 0, 0.5, 2), unit="s"), verb(0.16), release(0.03, 0.5, 0.35), width()],
     values={"play.range": 14, "play.openness": 0.6, "play.modVibrato": 15, "fx.chorusRate": 5.2, "fx.chorusDepth": 0.08, "fx.room": 0, "fx.reverbTime": 1.0})
 add("ukulele", "우쿨렐레", "guitar", pack="world", arts=[art("sus", "기본", "", "ukulele")], macros=[bright(8), verb(0.16), knob("고르게", 0.4, ("play.range", 34, 10)), release(0.05, 1.5, 0.45), knob("사람 손", 0.5, ("play.human", 0, 1)), width()],
@@ -353,7 +353,7 @@ synth("analogbass", "아날로그 베이스", "synbass", [CUT(0.36, 80, 5000), k
       synth__wave1=0, synth__wave2=1, synth__level2=0.7, synth__cents2=6, synth__mono=1, synth__sustain=0.55, synth__release=0.06, synth__follow=0.25)
 synth("fmbass", "FM 베이스", "synbass", [knob("쇳소리", 0.5, ("synth.fm", 0, 8)), knob("줄어들기", 0.4, ("synth.fmDecay", 0.03, 1.2, 2), unit="s"), BODY(0.6, 0.1, 3), DIRT(0.2), squeeze(0.4), knob("서브", 0.3, ("synth.sub", 0, 0.8))], "80년대 디지털의 단단한 베이스", "fm slap 80s 시티팝 퓨처펑크", (24, 60),
       synth__wave1=3, synth__fmRatio=1, synth__fmHold=0.12, synth__sustain=0.25, synth__release=0.06, synth__velCut=0.3, synth__drift=0.05)
-synth("donk", "동크 베이스", "synbass", [knob("딱딱하게", 0.55, ("synth.fm", 0, 14)), knob("줄어들기", 0.35, ("synth.fmDecay", 0.02, 0.4, 2), unit="s"), BODY(0.42, 0.05, 1), knob("때리기", 0.3, ("synth.drop", 0, 24)), DIRT(0.25), squeeze(0.5)], "엇박에 넣는 통통 튀는 베이스", "donk bounce hardhouse 하드하우스 바운스 뽕짝", (28, 67),
+synth("donk", "동크 베이스", "synbass", [knob("딱딱하게", 0.55, ("synth.fm", 0, 14)), knob("줄어들기", 0.35, ("synth.fmDecay", 0.02, 0.4, 2), unit="s"), BODY(0.42, 0.05, 1), knob("때리기", 0.3, ("synth.drop", 0, 24)), DIRT(0.25), squeeze(0.5)], "엇박에 넣는 통통 튀는 베이스", "donk bounce hardhouse 하드하우스 바운스", (28, 67),
       synth__wave1=3, synth__fmRatio=2, synth__sustain=0, synth__dropTime=0.02, synth__release=0.05, synth__velCut=0, synth__drift=0)
 synth("wobble", "워블 베이스", "synbass", [CUT(0.34, 80, 6000), knob("울렁임", 0.65, ("synth.lfoCut", 0, 4)), knob("빠르기", 0.5, ("synth.lfoBeats", 1.0, 0.17)), RES(0.4), DIRT(0.5), knob("서브", 0.5, ("synth.sub", 0, 0.8)), WIDE(0.3), squeeze(0.4)], "박자에 맞춰 울렁거려요", "wobble dubstep 덥스텝 UKG", (24, 60),
       synth__wave1=0, synth__wave2=1, synth__level2=0.8, synth__unison=3, synth__spread=0.4, synth__mono=1, synth__lfoShape=1, synth__release=0.06, synth__follow=0.1)

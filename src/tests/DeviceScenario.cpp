@@ -258,6 +258,10 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
         buildAway();
     else if (number_ == 9)
         buildStuck();
+    else if (number_ == 100)
+        buildAi();
+    else if (number_ == 101)
+        buildChat();
     else if (number_ >= 10)
         buildLeave();
     else
@@ -276,7 +280,7 @@ DeviceScenario::DeviceScenario (Session& s, MainComponent& m, juce::File outDir,
             juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle ("Test notice").withMessage ("hello").withButton ("OK", 1),
                                           juce::ModalCallbackFunction::create ([] (int) {}));
         });
-    startTimer (number_ >= 10 ? 1500 : 4000); // 앱이 다 뜰 때까지
+    startTimer (number_ >= 10 && number_ < 100 ? 1500 : 4000); // 앱이 다 뜰 때까지
 }
 
 DeviceScenario::~DeviceScenario()
@@ -443,6 +447,11 @@ void DeviceScenario::tapOn (juce::Component& c)
     // 그 부품이 있는 창으로 (알림 창처럼 따로 뜬 창도)
     const auto pos = toPeer (c, c.getLocalBounds().getCentre().toFloat());
     auto* target = c.getPeer();
+    // 그 자리를 다른 것이 덮고 있으면 손가락은 그것을 누른다 (까닭을 찾을 수 있게 적어 둔다)
+    if (auto* window = c.getTopLevelComponent())
+        if (auto* hit = window->getComponentAt (window->getLocalPoint (&c, c.getLocalBounds().getCentre())); hit != &c && hit != nullptr && ! c.isParentOf (hit))
+            log ("  something covers what is tapped: " + juce::String (typeid (*hit).name()) + " " + hit->getTitle() + " " + window->getLocalArea (hit, hit->getLocalBounds()).toString()
+                 + " over " + juce::String (typeid (c).name()) + " " + c.getTitle() + " " + window->getLocalArea (&c, c.getLocalBounds()).toString());
     send (pos, true, 0, juce::ModifierKeys::leftButtonModifier, target);
     steps_.push_front ({ 80, [this, pos, target] { send (pos, false, 0, juce::ModifierKeys::leftButtonModifier, target); }, {}, 0, "touch" });
 }
@@ -723,7 +732,8 @@ void DeviceScenario::auditTouchTargets (const juce::String& screen)
             const auto touchArea = ui::TouchMargin::touchBoundsOf (c);
             auto w = (double) touchArea.getWidth() * mm, h = (double) touchArea.getHeight() * mm;
             if (auto* seg = dynamic_cast<ui::Segmented*> (&c))
-                w /= juce::jmax (1, seg->numOptions());
+                for (int i = 0; i < seg->numOptions(); ++i)
+                    w = juce::jmin (w, (double) seg->cellAt ((float) i).getWidth() * mm);
             if (juce::jmin (w, h) < 6.8)
                 small.add (describe (c) + " " + juce::String (w, 1) + "x" + juce::String (h, 1) + "mm");
         }
@@ -947,8 +957,10 @@ void DeviceScenario::build()
     // 4. 두 손가락 벌려 확대
     then (500, [this]
     {
+        // 두 손가락 모두 마디가 있는 자리에 (세운 작은 폰에서는 화면 한가운데에서 벌리면 한 손가락이 트랙 이름 위였다)
         auto& arrange = main_.arrange();
-        pinchCentre_ = toPeer (arrange, arrange.getLocalBounds().getCentre().toFloat());
+        const auto lanes = arrange.pointFor (arrange.scrollBeats(), 0).x;
+        pinchCentre_ = toPeer (arrange, { (lanes + (float) arrange.getWidth()) * 0.5f, (float) arrange.getHeight() * 0.5f });
         zoomBefore_ = arrange.pixelsPerBeat();
         touch (pinchCentre_.translated (-60.0f, 0.0f), true, 0);
         touch (pinchCentre_.translated (60.0f, 0.0f), true, 1);
@@ -1018,6 +1030,7 @@ void DeviceScenario::build()
         auto& arrange = main_.arrange();
         const auto row = session_.visibleTracks().indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
         arrange.setScrollBeatsForTest (0.0);
+        arrange.trackAdded(); // 파일을 가져올 때처럼: 줄을 만들고, 알림이 뜰 자리를 비우고 보여 준다
         arrange.scrollToTrackForTest (row);
         arrange.finishMotionForTest();
         menus_ = 0;

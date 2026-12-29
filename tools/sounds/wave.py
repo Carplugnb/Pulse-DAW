@@ -177,7 +177,7 @@ P("오르간 베이스 (90년대)", C, a="organ", links=[("env2", "a_pos", 0.3)]
   a_pos=0.22, a_random=0, b_on=1, b_pos=0, b_semi=12, b_level=0.35, sub_level=0.35, f1_kind=LP12, f1_cut=3000, e1_a=0.001, e1_d=0.35, e1_s=0.25, e1_r=0.05, e2_d=0.05, mode=MONO, drive=0.18, velocity=0.3)
 P("개러지 워프 베이스", C, a="sine-saw", links=[("env3", "tune", 0.42), ("env2", "f1_cut", 0.2)], macros=[bright(0.25), ("휘청", [("e3_d", 0.25)]), dirt(0.4), press(0.4)],
   a_pos=0.35, a_random=0, a_voices=1, sub_level=0.7, sub_octave=0, f1_kind=LP24, f1_cut=500, f1_reso=0.3, e1_a=0.001, e1_d=0.5, e1_s=0.6, e1_r=0.06, e2_d=0.2, e3_d=0.07, mode=LEGATO, glide=0.07, drive=0.2, velocity=0.2)
-P("뽕짝 베이스", C, a="worn-square", links=[("env2", "f1_cut", 0.22), ("velocity", "f1_cut", 0.1)], macros=[bright(0.25), ("튕김", [("e2_d", 0.2)]), dirt(0.4), ("서브", [("sub_level", 0.4)])],
+P("통통 베이스", C, a="worn-square", links=[("env2", "f1_cut", 0.22), ("velocity", "f1_cut", 0.1)], macros=[bright(0.25), ("튕김", [("e2_d", 0.2)]), dirt(0.4), ("서브", [("sub_level", 0.4)])],
   a_pos=0.25, a_random=0, b_on=1, b_pos=SAW, b_level=0.35, sub_level=0.4, sub_octave=0, f1_kind=LADDER, f1_cut=700, f1_reso=0.15, e1_a=0.001, e1_d=0.24, e1_s=0.2, e1_r=0.04, e2_d=0.08, mode=MONO, velocity=0.3)
 P("신스웨이브 베이스", C, a="warm-saw", links=[("env2", "f1_cut", 0.24)], macros=[bright(0.2), ("길게", [("e1_d", 0.3), ("e2_d", 0.3)]), dirt(0.4), wide(0.2, 0)],
   a_pos=0.5, a_voices=2, a_detune=8, a_spread=0.3, b_on=1, b_pos=SQR, b_semi=-12, b_level=0.5, f1_kind=LADDER, f1_cut=420, f1_reso=0.22, e1_a=0.001, e1_d=0.35, e1_s=0.35, e1_r=0.06, e2_d=0.18, chorus_mix=0.12, velocity=0.35)

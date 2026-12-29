@@ -5,6 +5,7 @@
 #include "../plugins/BuiltIns.h"
 #include "Components.h"
 #include "Theme.h"
+#include "ValueText.h"
 
 namespace pd
 {
@@ -130,7 +131,7 @@ public:
         g.drawFittedText (label_, text.removeFromTop (line), juce::Justification::centred, 1, 0.7f);
         g.setColour (theme::textDim);
         g.setFont (theme::small (theme::type::caption));
-        g.drawFittedText (param_ != nullptr ? param_->getCurrentValueAsString() : juce::String(), text, juce::Justification::centred, 1, 0.6f);
+        g.drawFittedText (param_ != nullptr ? valueText (*param_) : juce::String(), text, juce::Justification::centred, 1, 0.6f);
     }
 
     void resized() override

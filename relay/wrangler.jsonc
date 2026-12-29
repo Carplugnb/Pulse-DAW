@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pulse-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+
+  "rules": [{ "type": "Data", "globs": ["**/*.png"], "fallthrough": true }],
+
+  // 앱이 아는 주소 (src/ai/Link.h 의 relayHost 와 같게)
+  "routes": [{ "pattern": "pulse-relay.semanti-symptom.org", "custom_domain": true }],
+  "workers_dev": false,
+
+  // 앱 하나에 방 하나. SQLite 를 쓰는 Durable Object 라서 무료 요금제에서도 된다
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+
+  // 주소에 비밀이 들어 있다: 요청 기록을 남기지 않는다
+  "observability": { "enabled": false }
+}

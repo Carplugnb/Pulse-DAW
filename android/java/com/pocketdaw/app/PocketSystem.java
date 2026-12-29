@@ -226,6 +226,13 @@ public final class PocketSystem
         return l;
     }
 
+    /** 글자를 치는 키보드가 달려 있고 펼쳐져 있는지 */
+    public static boolean hasKeyboard (Context context)
+    {
+        Configuration c = context.getResources().getConfiguration();
+        return c.keyboard == Configuration.KEYBOARD_QWERTY && c.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES;
+    }
+
     /** 기기 전체 메모리 (MB). */
     public static long totalMemoryMB (Context context)
     {

@@ -362,12 +362,12 @@ private:
     ui::FoldStrip strip_ { juce::String::fromUTF8 ("트랙 도구"), icons::Kind::chevronDown };
     bool toolsFolded_ = false;
     IconButton add_ { "Add track", icons::Kind::plus };
-    ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 클립 선택·이동·길이 조절"), 3001, icons::Kind::trimTool },
-               split_ { "Split", juce::String::fromUTF8 ("Split: 클립을 누른 자리에서 자르기"), 3001, icons::Kind::splitTool },
+    ModeButton trim_ { "Trim", juce::String::fromUTF8 ("Trim: 리전 선택·이동·길이 조절"), 3001, icons::Kind::trimTool },
+               split_ { "Split", juce::String::fromUTF8 ("Split: 리전을 누른 자리에서 자르기"), 3001, icons::Kind::splitTool },
                auto_ { "Auto", juce::String::fromUTF8 ("오토메이션: 빈 곳을 톡 = 점 찍기 · 점을 끌어 옮기기 · 길게 누르거나 두 번 톡 = 지우기"), 3001, icons::Kind::automationTool };
     juce::TextButton autoParam_ { juce::String::fromUTF8 ("음량") };
     juce::TextButton autoWrite_ { juce::String::fromUTF8 ("읽기") };
-    ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 클립 여러 개 고르기 (Shift)"), icons::Kind::selectMod },
+    ModifierButton select_ { "Select", juce::String::fromUTF8 ("Select: 누르고 있는 동안 리전 여러 개 고르기 (Shift)"), icons::Kind::selectMod },
                    copy_ { "Copy", juce::String::fromUTF8 ("Copy: 끌면 복사 (Alt)"), icons::Kind::copyMod };
     SnapButton snap_ { { { "Auto", 0.0 }, { "Bar", 4.0 }, { "Beat", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 } }, 0 };
     ToolPill toolPill_ { *this, { &trim_, &split_, &auto_ } }; // 고른 도구를 따라 미끄러지는 바탕

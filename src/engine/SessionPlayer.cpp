@@ -477,6 +477,15 @@ te::MidiClip* Session::createSessionPlayer (te::AudioTrack& track, const PlayerS
     return clip;
 }
 
+void Session::forgetPlayer (te::MidiClip& clip)
+{
+    if (! isSessionPlayer (clip))
+        return;
+    newTransaction ("Pulse Band");
+    for (const auto& id : { pKind, pStyle, pComplexity, pIntensity, pSwing, pFills, pSeed, pHalfTime, pSimpleKit, pOctave })
+        clip.state.removeProperty (id, &undoManager());
+}
+
 void Session::setPlayerSettings (te::MidiClip& clip, const PlayerSettings& settings)
 {
     const auto now = playerSettings (clip);

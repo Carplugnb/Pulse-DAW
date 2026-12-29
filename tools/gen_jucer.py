@@ -47,9 +47,16 @@ manifest_xml = quoteattr(f'<manifest><application android:label="{"Pulse 공개�
                          + ('' if store else '<receiver android:name="com.pocketdaw.app.PocketUpdate$Receiver" android:exported="false"/>')
                          # 다른 앱의 부탁으로 Windows 플러그인을 돌려 주는 서비스 (HostService.java: 허락한 앱만)
                          + ('<service android:name="com.pocketdaw.app.HostService" android:exported="true"><intent-filter><action android:name="com.pocketdaw.winhost.HOST"/></intent-filter></service>' if windows_here else '') +
-                         # 게임 루프 시나리오 수: 1 조작성 · 2 Windows 플러그인(Wine+Box64) · 3 곡 하나 끝까지 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 · 6 다른 앱에 플러그인 빌려주기 · 7 빌려 쓰기 · 8 뒤로 갔다 오기 · 10~99 켜고 닫기
-                         '<meta-data android:name="com.google.test.loops" android:value="99"/>'
-                         '<activity><intent-filter><action android:name="android.intent.action.MAIN"/>'
+                         # AI 연결을 켜 둔 채 다른 앱(Claude …)으로 갔을 때 얼지 않게 (AiService.java)
+                         '<service android:name="com.pocketdaw.app.AiService" android:exported="false" android:foregroundServiceType="dataSync|mediaPlayback"/>'
+                         # 게임 루프 시나리오 수: 1 조작성 · 2 Windows 플러그인(Wine+Box64) · 3 곡 하나 끝까지 만들기 · 4 한계 재기 · 5 노래와 직접 만든 악기 · 6 다른 앱에 플러그인 빌려주기 · 7 빌려 쓰기 · 8 뒤로 갔다 오기 · 10~99 켜고 닫기 · 100 AI 연결
+                         '<meta-data android:name="com.google.test.loops" android:value="101"/>'
+                         # 여기 적지 않은 것이 바뀌면 안드로이드가 액티비티를 새로 만들고, JUCE 앱은 그대로 끝난다: 폴드를 펴거나 외부 화면(DeX)에 꽂아
+                         # 화소 밀도가 바뀔 때, 글자 크기 · 언어를 바꿨을 때, 배경화면이 바뀌어 시스템 색이 달라졌을 때(assetsPaths: 안드로이드 16 부터 듣는다)도
+                         # 곡이 닫히지 않게 모두 받는다 (화면은 src/Main.cpp 가 다시 놓는다)
+                         '<activity android:configChanges="keyboard|keyboardHidden|orientation|screenSize|navigation|smallestScreenSize|screenLayout|uiMode'
+                         '|density|fontScale|fontWeightAdjustment|locale|layoutDirection|grammaticalGender|colorMode|assetsPaths|touchscreen|mcc|mnc">'
+                         '<intent-filter><action android:name="android.intent.action.MAIN"/>'
                          '<category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
                          '<intent-filter><action android:name="com.google.intent.action.TEST_LOOP"/>'
                          '<category android:name="android.intent.category.DEFAULT"/>'
@@ -234,6 +241,9 @@ for m in juce_modules + tracktion_modules:
 # 구글 플레이판은 Windows 플러그인을 이 앱에서 돌리지 않으므로 targetSdk 를 최신으로 두고, 앱을 까는 권한과 저장소 권한을 뺀다.
 permissions = [] if store else ["android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"]
 permissions += ["android.permission.ACCESS_NETWORK_STATE"]
+# AI 연결 (AiService.java): 뒤에 있는 동안의 알림과, 부른 일을 하는 동안 깨어 있기
+permissions += ["android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+                "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK"]
 if gpl_parts:
     permissions += ["android.permission.CHANGE_WIFI_MULTICAST_STATE"]  # Ableton Link 가 같은 와이파이에서 서로를 찾을 때
 java_folders = ["android/java", "android/java-hostcalls"] + ([] if store else ["android/java-update"])
@@ -242,7 +252,7 @@ target_sdk = 36 if store else 28
 x += ('  </MODULES>\n  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1"/>\n  <EXPORTFORMATS>\n'
       '    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidTargetSDK="' + str(target_sdk) + '"\n'
       '                   extraCompilerFlags="-fno-char8_t -include AppConfig.h -fno-math-errno -ffp-contract=fast-honor-pragmas"\n'
-      '                   androidScreenOrientation="landscape" androidInternetNeeded="1"\n'
+      '                   androidScreenOrientation="unspecified" androidInternetNeeded="1"\n'
       '                   androidBluetoothNeeded="1" microphonePermissionNeeded="1"\n'
       '                   androidVibratePermissionNeeded="1" androidExternalReadNeeded="' + ("0" if store else "1") + '"\n'
       f'                   androidOtherPermissions="{" ".join(permissions)}"\n'

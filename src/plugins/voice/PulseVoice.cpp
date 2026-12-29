@@ -28,7 +28,7 @@ std::vector<own::Preset> PulseVoiceProcessor::presets()
     return {
         { "꾸밈없이", {} },
         { "또렷한 팝", { { "glide", 0.06f }, { "tension", 0.25f }, { "vibrato", 0.3f }, { "scoop", 0.4f }, { "double", 0.35f } } },
-        { "트로트 꺾기", { { "glide", 0.11f }, { "turn", 1.3f }, { "scoop", 1.2f }, { "vibrato", 0.75f }, { "vibrato_rate", 6.1f }, { "vibrato_from", 0.18f }, { "tension", 0.35f }, { "energy", 9 } } },
+        { "꺾어 부르기", { { "glide", 0.11f }, { "turn", 1.3f }, { "scoop", 1.2f }, { "vibrato", 0.75f }, { "vibrato_rate", 6.1f }, { "vibrato_from", 0.18f }, { "tension", 0.35f }, { "energy", 9 } } },
         { "발라드", { { "glide", 0.14f }, { "breath", 0.22f }, { "tension", -0.2f }, { "vibrato", 0.45f }, { "vibrato_rate", 5.2f }, { "vibrato_from", 0.5f }, { "scoop", 0.8f } } },
         { "보컬로이드처럼 곧게", { { "glide", 0.035f }, { "vibrato", 0.15f }, { "sway", 0.01f }, { "tension", 0.2f } } },
         { "딱딱한 로봇", { { "glide", 0.02f }, { "vibrato", 0 }, { "sway", 0 }, { "energy", 0 } } },
@@ -158,11 +158,15 @@ void PulseVoiceProcessor::work()
                 folder = folder_;
                 lyric = live_;
             }
+            else
+            {
+                // 같은 자물쇠 안에서 '다 됐다' 고 한다: 놓은 뒤에 하면 그 사이에 온 새 부탁을 덮어서, 내보내기가 앞 악보로(또는 조용히) 시작했다
+                busy_ = false;
+                done_.signal();
+            }
         }
         if (round == made_)
         {
-            busy_ = false;
-            done_.signal();
             wake_.wait (-1);
             continue;
         }

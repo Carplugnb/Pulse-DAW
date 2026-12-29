@@ -141,9 +141,13 @@ void PulseSoundsProcessor::choose (const Patch* p)
 void PulseSoundsProcessor::open (const Patch* p)
 {
     opened_once_ = true;
-    const auto serial = ++serial_;
-    loading_ = true;
-    opened_.reset();
+    int serial = 0;
+    {
+        const juce::ScopedLock sl (info_);
+        serial = ++serial_;
+        loading_ = true;
+        opened_.reset();
+    }
     if (p->pack.isEmpty())
         finishOpening (p, serial); // 합성하는 소리는 읽을 것이 없다
     else
@@ -169,15 +173,18 @@ void PulseSoundsProcessor::finishOpening (const Patch* p, int serial)
         }
     }
     {
+        // 고른 것이 그대로인지 보고 넣고 '다 됐다' 고 하기까지 한 자물쇠로: 그 사이에 다른 소리를 고르면 앞의 것이 나중 것을 덮었다
         const juce::ScopedLock sl (info_);
+        if (serial != serial_.load())
+            return;
         pack_ = pack;
+        {
+            const juce::SpinLock::ScopedLockType spin (lock_);
+            old = rack_.load (p, std::move (pack));
+        }
+        loading_ = false;
+        opened_.signal();
     }
-    {
-        const juce::SpinLock::ScopedLockType sl (lock_);
-        old = rack_.load (p, std::move (pack));
-    }
-    loading_ = false;
-    opened_.signal();
     triggerAsyncUpdate();
 }
 

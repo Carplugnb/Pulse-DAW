@@ -27,8 +27,8 @@ fi
 
 # Projucer는 compileSdk를 targetSdk(28)와 같게 만드는데, JUCE의 매니페스트·자바 코드는 더 새 SDK가 있어야 컴파일된다.
 # (targetSdk는 28로 둔다: Wine 브리지 때문. tools/gen_jucer.py 참고)
-sdk=35
-[ "$store" = play ] && sdk=36 # 플레이판은 targetSdk 가 36 이다 (구글 플레이가 새 앱에 요구하는 값)
+# 36: 플레이판의 targetSdk 이기도 하고, 매니페스트의 assetsPaths 가 여기부터 있다.
+sdk=36
 sed -i "s/compileSdk([0-9]*)/compileSdk($sdk)/" "$here/Builds/Android/app/build.gradle"
 # 앱의 이름표: 판마다 다르다 (src/Edition.h). 자바 꾸러미 이름(namespace)은 그대로 둔다
 app_id="$(grep -o 'android:scheme=&quot;[^&]*' "$here/PocketDAW.jucer" | tail -1 | sed 's/.*&quot;//')"

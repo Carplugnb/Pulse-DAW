@@ -206,8 +206,8 @@ inline void selfTestDrums (Checker& check)
         std::weak_ptr<const DrumKit> left (a);
         a.reset();
         b.reset();
-        for (int i = 0; i < 200 && ! left.expired(); ++i)
-            juce::Thread::sleep (10); // 풀던 중이면 일꾼이 놓을 때까지
+        for (int i = 0; i < 2000 && ! left.expired(); ++i)
+            juce::Thread::sleep (10); // 풀던 중이면 일꾼이 놓을 때까지 (검사기를 붙인 느린 실행에서는 몇 초)
         check (shared && left.expired(), "tracks share one copy of a kit, and it is freed when nobody plays it");
     }
     // 9. 가볍다: 촘촘한 박자 10초를 얼마 만에
