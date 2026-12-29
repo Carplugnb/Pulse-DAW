@@ -425,12 +425,18 @@ public:
         rows_.push_back ({ {}, &control, false, {}, -1, height });
     }
 
-    /** 여러 줄의 작은 설명. 줄 수는 너비에 따라 저절로 */
+    /** 라벨 없이 한 줄. 높이는 너비에 따라 (여러 줄로 접히는 것) */
+    void addTall (juce::Component& control, std::function<int (int width)> heightFor)
+    {
+        addAndMakeVisible (control);
+        rows_.push_back ({ {}, &control, false, {}, -1, 0, std::move (heightFor) });
+    }
+
+    /** 여러 줄의 작은 설명 */
     void addText (const juce::String& text)
     {
         auto* p = texts_.emplace_back (std::make_unique<Paragraph> (text)).get();
-        addAndMakeVisible (*p);
-        rows_.push_back ({ {}, p, false, {}, -1, 0, p });
+        addTall (*p, [p] (int width) { return p->heightFor (width); });
     }
 
     int preferredHeight() const { return heightFor (getWidth()); }
@@ -485,7 +491,7 @@ public:
             if (r.control != nullptr)
             {
                 auto area = juce::Rectangle<int> (0, y, getWidth(), h).reduced (theme::space::l, 0);
-                if (r.height > 0 || r.text != nullptr)
+                if (r.height > 0 || r.tall != nullptr)
                     r.control->setBounds (area);
                 else if (r.controlWidth < 0)
                     r.control->setBounds (area.withSizeKeepingCentre (area.getWidth(), theme::size::control + theme::space::xs));
@@ -510,7 +516,7 @@ private:
         juce::String hint;
         int controlWidth = 0;
         int height = 0;
-        const Paragraph* text = nullptr;
+        std::function<int (int)> tall;
     };
 
     int labelWidth() const { return juce::jlimit (110, 220, getWidth() / 3); }
@@ -536,8 +542,8 @@ private:
     {
         if (r.height > 0)
             return r.height;
-        if (r.text != nullptr)
-            return r.text->heightFor (juce::jmax (1, width - 2 * theme::space::l));
+        if (r.tall != nullptr)
+            return r.tall (juce::jmax (1, width - 2 * theme::space::l));
         if (r.section)
             return theme::space::xxl + theme::space::s;
         if (r.hint.isEmpty())

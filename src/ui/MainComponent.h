@@ -355,6 +355,7 @@ private:
     /** 곡을 듣고 재는 동안 덮어서 만지지 못하게 한다 (빈 글자: 걷는다). 취소하거나 뒤로 가면 그 일을 멈춘다 */
     void coverSong (const juce::String& title);
     int aiChangesAway_ = 0;
+    juce::String aiLinkedAway_; // 뒤에 있는 동안 처음 이어진 AI 앱
     bool workSeen_ = false;
     std::unique_ptr<ui::FloatingWindow> spliceWindow_;
     void raiseFloating();

@@ -48,6 +48,7 @@ class App {
   constructor(key, { run = randomBytes(8).toString("hex"), calls = [], onCall = () => "ok", tools = TOOLS, deaf = false } = {}) {
     this.calls = [];
     this.got = [];
+    this.seen = [];
     this.pongs = 0;
     this.closed = new Promise((r) => (this.onClosed = r));
     this.welcome = new Promise((resolve, reject) => {
@@ -57,7 +58,11 @@ class App {
         const text = data.toString();
         if (text === "pong") return void ++this.pongs;
         const m = JSON.parse(text);
-        if (m.type === "welcome") resolve(this);
+        if (m.type === "welcome") {
+          this.client = m.client;
+          resolve(this);
+        }
+        if (m.type === "seen") this.seen.push(m.client);
         if (m.type === "got") this.got.push(m.id);
         if (m.type === "call") {
           this.calls.push(m);
@@ -181,6 +186,23 @@ test("지금 방식: 요청마다 판 번호를 적는다", async () => {
   await wrong(modern(url, "initialize"), 404, -32601);
   assert.equal(app.calls.length, 2); // 틀린 요청은 앱까지 가지 않는다
   await app.close();
+});
+
+test("AI 앱이 처음 말을 걸면 Pulse 에 알린다", async () => {
+  const key = newKey(), url = addressOf(key);
+  const app = await new App(key).welcome;
+  assert.equal(app.client, "");
+  const hello = (name) => post(url, old("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name, version: "1" } }));
+  await hello("claude-ai");
+  await hello("claude-ai");
+  await modern(url, "tools/list");
+  await modern(url, "tools/list");
+  while (app.seen.length < 2) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(app.seen, ["claude-ai", "test"], "바뀔 때만");
+  await app.close();
+  const back = await new App(key).welcome;
+  assert.equal(back.client, "test", "다시 붙으면 인사에 들어 있다");
+  await back.close();
 });
 
 test("HTTP 의 예의", async () => {

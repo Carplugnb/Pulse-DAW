@@ -958,6 +958,13 @@ void MainComponent::setUpAi()
     screen.show = [this] (const juce::String& what, te::AudioTrack* t, te::Clip* c, double beat) { return showForAi (what, t, c, beat); };
     screen.busy = [this] (bool on) { coverSong (on ? ui::u8 ("AI 가 곡을 듣고 재는 중…") : juce::String()); };
     ai_->onDid = [this] (const ai::Link::Did& d) { tellAiDid (d); };
+    ai_->onLinked = [this] (const juce::String& app)
+    {
+        if (away_) // 주소를 넣는 동안에는 브라우저를 보고 있다
+            aiLinkedAway_ = app;
+        else
+            snackbar_.show (app + ui::u8 (" 와 이어졌어요"));
+    };
 }
 
 bool MainComponent::showForAi (const juce::String& what, te::AudioTrack* track, te::Clip* clip, double beat)
@@ -1681,6 +1688,8 @@ void MainComponent::setAway (bool away)
     ai_->setAway (away);
     if (const auto n = away ? 0 : std::exchange (aiChangesAway_, 0); n > 0)
         snackbar_.show (ui::u8 ("그동안 AI 가 ") + juce::String (n) + ui::u8 ("가지를 바꿨어요"), ui::u8 ("보기"), [safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->showAi(); });
+    else if (const auto app = away ? juce::String() : std::exchange (aiLinkedAway_, {}); app.isNotEmpty())
+        snackbar_.show (app + ui::u8 (" 와 이어졌어요"));
 }
 
 void MainComponent::dropGpuIfNeeded()

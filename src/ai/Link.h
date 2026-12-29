@@ -32,9 +32,13 @@ public:
     juce::String address() const;
     /** 같은 네트워크에서 바로 붙는 주소. 꺼 두었거나 네트워크가 없으면 빈 글자 */
     juce::String nearbyAddress() const;
-    Relay::State state() const { return relay_.state(); }
+    Relay::State state() const { return pretended_ ? pretended_->state : relay_.state(); }
     /** 이 기기에서 중계 서버에 붙을 수 있는지 (데스크톱 시험판에서는 안 된다) */
     bool canReachRelay() const;
+    /** 이 주소로 말을 건 적이 있는 AI 앱 ("Claude"). 아직 없으면 빈 글자 */
+    juce::String aiApp() const;
+    /** 화면 시험: 이렇게 이어진 것처럼 보인다 */
+    void pretendForTest (Relay::State state, const juce::String& client) { pretended_ = Pretended { state, client }; changed(); }
 
     struct Did
     {
@@ -51,6 +55,7 @@ public:
 
     std::function<void()> onChange;          // 화면을 다시 그릴 만한 것이 바뀌었다
     std::function<void (const Did&)> onDid;
+    std::function<void (const juce::String& app)> onLinked; // 이 주소로 AI 앱이 처음 말을 걸었다
 
     Tools& tools() { return tools_; }
     Endpoint& endpoint() { return endpoint_; }
@@ -61,6 +66,7 @@ private:
     void save() const;
     void changed();
     void keepAwake();
+    void seen (const juce::String& client);
     juce::String relayUrl() const;
 
     const juce::File store_;
@@ -72,6 +78,9 @@ private:
     bool on_ = false, nearby_ = false;
     Level level_ = Level::change;
     juce::String key_, relay_url_; // relay_url_: 파일에 적어 둔 다른 중계 서버 (시험 · 직접 여는 사람)
+    juce::String client_;          // 이 주소로 말을 건 AI 앱이 댄 이름
+    struct Pretended { Relay::State state; juce::String client; };
+    std::optional<Pretended> pretended_;
 
     bool away_ = false, resting_ = false, awake_ = false;
     juce::int64 lastCall_ = 0, awakeSince_ = 0, leftAt_ = 0;

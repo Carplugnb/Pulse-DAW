@@ -29,6 +29,7 @@ Link::Link (Session& session, juce::File store)
     nearby_ = saved.getProperty ("nearby", false);
     level_ = saved.getProperty ("level", {}).toString() == "look" ? Level::look : Level::change;
     key_ = saved.getProperty ("key", {}).toString();
+    client_ = saved.getProperty ("client", {}).toString();
     relay_url_ = juce::SystemStats::getEnvironmentVariable ("PD_AI_RELAY", saved.getProperty ("relay", {}).toString());
     if (key_.length() != 43)
         key_ = {};
@@ -38,9 +39,12 @@ Link::Link (Session& session, juce::File store)
         keepAwake(); // 화면이 꺼져 있어도 막 온 일은 끝낸다
         changed();
     };
+    relay_.onSeen = [this] (const juce::String& client) { seen (client); };
+    endpoint_.onHello = [this] (const juce::String& client) { seen (client); };
     endpoint_.onCalled = [this] (const Tool& tool, const Answer& answer, const juce::String& client)
     {
         lastCall_ = now();
+        seen (client);
         Did d;
         d.at = juce::Time::getCurrentTime();
         d.changed = (tool.kind == Kind::changes || tool.kind == Kind::removes) && ! answer.failed;
@@ -72,6 +76,8 @@ void Link::save() const
     o->setProperty ("nearby", nearby_);
     o->setProperty ("level", level_ == Level::look ? "look" : "change");
     o->setProperty ("key", key_);
+    if (client_.isNotEmpty())
+        o->setProperty ("client", client_);
     if (relay_url_.isNotEmpty() && juce::SystemStats::getEnvironmentVariable ("PD_AI_RELAY", {}).isEmpty())
         o->setProperty ("relay", relay_url_);
     store_.getParentDirectory().createDirectory();
@@ -86,7 +92,25 @@ void Link::changed()
 
 juce::String Link::relayUrl() const { return relay_url_.isNotEmpty() ? relay_url_ : "wss://" + juce::String (relayHost); }
 
-bool Link::canReachRelay() const { return net::Wire::canBeSecure() || relayUrl().startsWith ("ws://"); }
+bool Link::canReachRelay() const { return pretended_ || net::Wire::canBeSecure() || relayUrl().startsWith ("ws://"); }
+
+juce::String Link::aiApp() const
+{
+    const auto& client = pretended_ ? pretended_->client : client_;
+    return client.isEmpty() ? juce::String() : nameOf (client);
+}
+
+void Link::seen (const juce::String& client)
+{
+    if (client.isEmpty() || client == client_)
+        return;
+    const auto first = client_.isEmpty();
+    client_ = client;
+    save();
+    if (first && onLinked)
+        onLinked (nameOf (client));
+    changed();
+}
 
 juce::String Link::address() const
 {
@@ -152,6 +176,7 @@ void Link::setNearby (bool nearby)
 void Link::renewAddress()
 {
     key_ = net::randomSecret();
+    client_ = {}; // 새 주소에는 아직 아무도 오지 않았다
     save();
     apply();
 }

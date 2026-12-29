@@ -19,7 +19,7 @@ export interface Host {
   hello(): Promise<Hello | null>;
   /** client: AI 앱의 이름. 예전 방식의 앱은 인사할 때만 이름을 대므로 빈 글자로 온다 */
   call(tool: string, args: Json, client: string): Promise<Fields>;
-  /** 예전 방식의 앱이 인사하며 댄 이름 */
+  /** AI 앱이 댄 이름 (예전 방식은 인사할 때만, 지금 방식은 요청마다) */
   greeted(client: string): Promise<void>;
 }
 
@@ -106,6 +106,10 @@ export async function answer(request: Request, host: Host): Promise<Response> {
     return fail(400, -32600, `Unsupported protocol version ${version}.`);
   }
 
+  // AI 앱이 이 주소를 쓰기 시작했다는 것을 Pulse 의 화면이 알게 한다
+  const client = wordOf(fieldsOf(modern ? meta[CLIENT] : params.clientInfo).name).slice(0, 80);
+  if (client !== "") await host.greeted(client);
+
   const answered = (result: Fields, fresh = 0) =>
     reply(200, {
       jsonrpc: "2.0",
@@ -123,7 +127,6 @@ export async function answer(request: Request, host: Host): Promise<Response> {
     case "initialize":
       if (!modern) {
         const wanted = wordOf(params.protocolVersion);
-        await host.greeted(wordOf(fieldsOf(params.clientInfo).name).slice(0, 80));
         return answered({
           protocolVersion: LEGACY.includes(wanted) ? wanted : LEGACY[0],
           capabilities: { tools: { listChanged: false } },
@@ -146,7 +149,6 @@ export async function answer(request: Request, host: Host): Promise<Response> {
     case "tools/call": {
       const name = wordOf(params.name);
       if (!hello.tools.some((t) => t.name === name)) return fail(200, -32602, `Unknown tool: ${name}`);
-      const client = wordOf(fieldsOf(meta[CLIENT]).name);
       return answered(await host.call(name, isFields(params.arguments) ? params.arguments : {}, client));
     }
   }

@@ -31,6 +31,8 @@ public:
     /** 도구를 돌리는 중이거나, 답을 아직 못 보냈다 */
     bool isBusy() const;
     std::function<void()> onChange;
+    /** 이 주소로 말을 건 AI 앱의 이름을 알게 되었다 (붙을 때마다, 그리고 새 앱이 처음 왔을 때) */
+    std::function<void (const juce::String& client)> onSeen;
 
 private:
     struct Line;

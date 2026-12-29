@@ -213,8 +213,10 @@ inline int runUiTest (const juce::File& outDir)
         folder.deleteRecursively();
         return check.finish ("UITEST(flows)");
     }
-    if (juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}) == "ai")
+    if (const auto only = juce::SystemStats::getEnvironmentVariable ("PD_UITEST_ONLY", {}); only == "ai" || only == "flows+ai")
     {
+        if (only != "ai")
+            uiTestFlows (session, *main, check, snapshot, pump); // 앞의 것이 남긴 것이 있어도 되는지
         uiTestAi (session, *main, check, snapshot, pump);
         main.reset();
         folder.deleteRecursively();
@@ -4620,7 +4622,7 @@ inline int runUiTest (const juce::File& outDir)
                 pump (60);
             }
 
-            // 빈 레인을 길게 눌렀다 떼면: 트랙 메뉴 → 여기에 새 클립
+            // 빈 레인을 길게 눌렀다 떼면: 트랙 메뉴 → 여기에 새 리전
             const auto before = t->getClips().size();
             const auto shown = menusNow();
             const auto emptyAt = arr.pointFor (0.0, visibleRow).withX ((float) arr.getWidth() - 30.0f); // 화면 오른쪽 끝 (곡이 끝난 뒤)
@@ -4634,7 +4636,7 @@ inline int runUiTest (const juce::File& outDir)
                 check (false, "(the empty-lane hold landed on a region)");
             else
             {
-                check (menusNow() == shown + 1 && pickFromMenu (ui::u8 ("여기에 새 클립")),
+                check (menusNow() == shown + 1 && pickFromMenu (ui::u8 ("여기에 새 리전")),
                        "holding an empty lane offers a new region there (" + texts.joinIntoString (" | ") + ")");
                 pump (100);
                 check (t->getClips().size() == before + 1, "and makes one");

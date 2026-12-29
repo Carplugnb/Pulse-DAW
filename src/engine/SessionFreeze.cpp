@@ -81,7 +81,7 @@ juce::String Session::whyNotFreeze (te::AudioTrack& t) const
     if (t.getOutput().getDestinationTrack() != nullptr)
         return juce::String::fromUTF8 ("다른 트랙으로 보내는 트랙은 얼릴 수 없어요");
     if (t.getClips().isEmpty())
-        return juce::String::fromUTF8 ("얼릴 클립이 없어요");
+        return juce::String::fromUTF8 ("얼릴 리전이 없어요");
     if (freezeIndex (t) < 0)
         return juce::String::fromUTF8 ("다른 트랙을 듣고 움직이는 이펙트가 맨 앞이라 미리 만들어 둘 소리가 없어요");
     return {};

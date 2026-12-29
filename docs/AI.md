@@ -10,9 +10,10 @@ MCP 커넥터를 넣을 수 있는 앱이면 어느 것이든 붙는다. 처음�
 
 ## 쓰는 법
 
-설정 → AI → AI 연결에서 켠다.
+설정 → AI → AI 연결에서 켠다. 처음에는 주소를 넣는 세 걸음이 보이고, AI 앱이 그 주소로 처음 말을 걸면 '이어져 있어요' 와 부탁해 볼 말로 바뀐다.
+('준비됐어요' 는 중계 서버까지만 이어진 것이다. AI 앱이 왔는지는 중계 서버가 알려 준다: `seen`)
 
-- **Claude 앱에서**: '주소 복사' → 브라우저로 `claude.ai/customize/connectors` → 추가(Add) › 사용자 지정 커넥터(Add custom connector)에 붙여 넣는다. 로그인 방식은 'No sign-in'. 한 번 넣으면 휴대폰의 Claude 앱에서도 보인다. 무료 계정은 사용자 지정 커넥터를 하나만 넣을 수 있다.
+- **Claude 앱에서**: 주소를 복사 → 브라우저로 `claude.ai/customize/connectors` → 추가(Add) › 사용자 지정 커넥터(Add custom connector)에 붙여 넣는다. 로그인 방식은 'No sign-in'. 한 번 넣으면 휴대폰의 Claude 앱에서도 보인다. 무료 계정은 사용자 지정 커넥터를 하나만 넣을 수 있다.
   곡을 고치는 도구를 처음 쓸 때는 Claude 가 허락을 묻는다. 읽기만 하는 도구에는 그렇다고 적어 두었다 (`readOnlyHint`).
 - **같은 Wi-Fi 의 컴퓨터에서**: '바로 잇기' 를 켜고 복사한 명령을 붙여 넣는다: `claude mcp add --transport http pulse http://…:8737/mcp/…`
 

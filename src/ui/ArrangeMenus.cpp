@@ -429,7 +429,7 @@ void ArrangeView::contextRequested (const PointerEvent& ev)
         session_.select (hit.track, nullptr);
 
         if (! session_.isStack (*hit.track))
-            m.addItem (u8 ("여기에 새 클립"), [this, trackId, start]
+            m.addItem (u8 ("여기에 새 리전"), [this, trackId, start]
             {
                 if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (session_.edit(), trackId)))
                     session_.createClip (*t, start, session_.beatsPerBarAt (start));
@@ -747,7 +747,7 @@ void ArrangeView::renameClip (te::EditItemID id)
     if (clip == nullptr)
         return;
 
-    auto* w = new juce::AlertWindow (u8 ("클립 이름"), {}, juce::MessageBoxIconType::NoIcon, this);
+    auto* w = new juce::AlertWindow (u8 ("리전 이름"), {}, juce::MessageBoxIconType::NoIcon, this);
     w->addTextEditor ("name", clip->getName());
     w->addButton (u8 ("바꾸기"), 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton (u8 ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));

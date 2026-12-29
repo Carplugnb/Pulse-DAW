@@ -3,7 +3,8 @@
  *
  * 앱과 주고받는 말 (글자 한 덩이에 JSON 하나):
  *   앱 → 방   hello   { run, server, instructions, tools, calls }   붙자마자 한 번
- *   방 → 앱   welcome
+ *   방 → 앱   welcome { client }                                    client: 이 주소를 마지막으로 쓴 AI 앱 (아직 없으면 빈 글자)
+ *   방 → 앱   seen    { client }                                    AI 앱이 처음 말을 걸었다 (또는 다른 앱으로 바뀌었다)
  *   방 → 앱   call    { id, tool, arguments, client }
  *   앱 → 방   took    { id }                                        받았다 (일을 시작하기 전에 곧바로)
  *   앱 → 방   result  { id, result: { content, isError } }
@@ -63,7 +64,9 @@ export class Room extends DurableObject<Env> {
       hello: async () => (await this.ctx.storage.get<Hello>("hello")) ?? null,
       call: async (tool, args, client) => this.#call(tool, args, client || ((await this.ctx.storage.get<string>("client")) ?? "")),
       greeted: async (client) => {
-        if ((await this.ctx.storage.get("client")) !== client) await this.ctx.storage.put("client", client);
+        if ((await this.ctx.storage.get("client")) === client) return;
+        await this.ctx.storage.put("client", client);
+        this.#app()?.send(JSON.stringify({ type: "seen", client }));
       },
     });
   }
@@ -145,9 +148,10 @@ export class Room extends DurableObject<Env> {
       const hello = { server: message.server ?? {}, instructions: message.instructions, tools: message.tools } as Hello;
       if (JSON.stringify(await this.ctx.storage.get("hello")) !== JSON.stringify(hello)) await this.ctx.storage.put("hello", hello);
       await this.ctx.storage.setAlarm(Date.now() + FORGET_MS);
+      const client = (await this.ctx.storage.get<string>("client")) ?? "";
       const run = typeof message.run === "string" ? message.run.slice(0, 64) : "";
       ws.serializeAttachment({ run } satisfies App);
-      ws.send(JSON.stringify({ type: "welcome" }));
+      ws.send(JSON.stringify({ type: "welcome", client }));
       this.#giveUp((w) => w.run !== run); // 껐다 켠 앱은 하던 일을 모른다
       const known = Array.isArray(message.calls) ? message.calls : [];
       for (const [id, w] of this.#waiting)

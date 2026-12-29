@@ -1644,8 +1644,8 @@ void PianoRoll::paint (juce::Graphics& g)
         g.setFont (theme::font (15.0f));
         auto* track = session_.selectedTrack();
         const auto hint = session_.clipToOpen() != nullptr
-                              ? u8 ("여기를 누르면 “") + track->getName() + u8 ("” 트랙의 클립이 열려요.")
-                              : u8 ("위쪽 트랙의 빈 곳을 두 번 누르면 새 클립이 생겨요.");
+                              ? u8 ("여기를 누르면 “") + track->getName() + u8 ("” 트랙의 리전이 열려요.")
+                              : u8 ("위쪽 트랙의 빈 곳을 두 번 누르면 새 리전이 생겨요.");
         g.drawFittedText (hint,
                           getLocalBounds().withTrimmedLeft ((int) keyWidth).withTrimmedTop ((int) rulerHeight).reduced (20),
                           juce::Justification::centred, 3);

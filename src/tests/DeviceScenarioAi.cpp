@@ -103,7 +103,7 @@ void DeviceScenario::buildAi()
         if (s->address.isEmpty()) // 네트워크가 없는 기기: 주소는 이 기기 안에서만 쓰므로 자리만 있으면 된다
             log ("this device has no home network address");
         check (main_.aiLink().isOn() && s->address.isNotEmpty(), "the AI link is on, with an address for the same network (" + s->address.upToFirstOccurrenceOf ("/mcp", false, false) + ")");
-        log ("relay: " + aiStatusText (main_.aiLink()));
+        log ("relay state " + juce::String ((int) main_.aiLink().state()));
         snap ("ai2-page-on");
     });
     then (200, [this] { main_.showOverlay (nullptr); });
@@ -207,7 +207,7 @@ void DeviceScenario::buildAi()
             check (s->tls->good, s->tls->text);
         else
             log ("outside: " + s->tls->text);
-        log ("relay: " + aiStatusText (main_.aiLink()));
+        log ("relay state " + juce::String ((int) main_.aiLink().state()));
         main_.aiLink().setOn (false);
         check (main_.aiLink().nearbyAddress().isEmpty() && main_.aiLink().state() == ai::Relay::State::off, "and off is off");
         main_.showOverlay (nullptr);

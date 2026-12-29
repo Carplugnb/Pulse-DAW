@@ -27,6 +27,7 @@ struct Relay::Line : std::enable_shared_from_this<Relay::Line>
 
     // 메시지 스레드에서만
     std::function<void()> onState;
+    std::function<void (const juce::String& client)> onSeen;
     std::function<void (const juce::String& id, const juce::String& tool, const juce::var& arguments, const juce::String& client)> onCall;
 
     void set (State s)
@@ -83,6 +84,8 @@ struct Relay::Line : std::enable_shared_from_this<Relay::Line>
     void take (const juce::var& message, const std::shared_ptr<net::WebSocketClient>& ws, int& failures)
     {
         const auto type = message["type"].toString(), id = message["id"].toString();
+        if (const auto client = message["client"].toString(); (type == "welcome" || type == "seen") && client.isNotEmpty())
+            juce::MessageManager::callAsync ([self = shared_from_this(), client] { if (self->onSeen) self->onSeen (client); });
         if (type == "welcome")
         {
             failures = 0;
@@ -228,6 +231,7 @@ void Relay::start (const juce::String& address, const juce::String& key)
     net::Wire::prepare();
     line_ = std::make_shared<Line> (address, key);
     line_->onState = [this] { if (onChange) onChange(); };
+    line_->onSeen = [this] (const juce::String& client) { if (onSeen) onSeen (client); };
     line_->onCall = [this, weak = std::weak_ptr<Line> (line_)] (const juce::String& id, const juce::String& tool, const juce::var& arguments, const juce::String& client)
     {
         endpoint_.call (tool, arguments, client, [weak, id] (juce::var result)
@@ -247,6 +251,7 @@ void Relay::stop()
     if (line_ == nullptr)
         return;
     line_->onState = nullptr;
+    line_->onSeen = nullptr;
     line_->onCall = nullptr;
     line_->stopping = true;
     line_->retry.signal();

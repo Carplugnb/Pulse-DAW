@@ -309,6 +309,8 @@ void selfTestAiLink (test::Checker& check)
             endpoint.onCalled = [&] (const ai::Tool& t, const ai::Answer&, const juce::String& client) { called.add (client + " " + t.name); };
             FakeRelay server;
             ai::Relay relay (endpoint);
+            juce::StringArray clients;
+            relay.onSeen = [&] (const juce::String& client) { clients.add (client); };
             check (relay.state() == ai::Relay::State::off, "the relay link starts out off");
             relay.start (server.address(), "the-key");
             check (until (5000, [&] { return relay.state() == ai::Relay::State::connected; }) && server.request().contains ("Authorization: Bearer the-key"), "it connects with its key");
@@ -321,6 +323,8 @@ void selfTestAiLink (test::Checker& check)
             const auto answer = juce::JSON::parse (server.last());
             check (answer["type"].toString() == "result" && answer["id"].toString() == "one" && answer["result"]["content"][0]["text"].toString().contains ("120 BPM") && ! (bool) answer["result"]["isError"] && called.joinIntoString (",") == "claude-ai get_song", "a call is answered");
             check (server.took == 1, "after saying that it was received");
+            server.send (juce::String (R"({"type":"seen","client":"claude-ai"})"));
+            check (until (2000, [&] { return clients.size() == 1; }) && clients[0] == "claude-ai", "the relay tells when an AI app calls for the first time");
             check (relay.isBusy(), "the answer is kept until the relay says it has it");
             server.send (juce::String (R"({"type":"got","id":"one"})"));
             check (until (2000, [&] { return ! relay.isBusy(); }), "and then forgotten");
@@ -410,6 +414,8 @@ void selfTestAiLink (test::Checker& check)
                 link.setNearby (true);
                 check (link.nearbyAddress().isEmpty() || link.nearbyAddress().startsWith ("http://"), "the nearby address: " + link.nearbyAddress());
                 int told = 0;
+                juce::String linked;
+                link.onLinked = [&] (const juce::String& app) { linked << app; };
                 link.onDid = [&] (const ai::Link::Did&) { ++told; };
                 link.endpoint().call ("set_song", juce::JSON::parse (R"({"bpm": 111})"), "claude-ai", [] (juce::var) {});
                 link.setLevel (ai::Level::change);
@@ -418,12 +424,15 @@ void selfTestAiLink (test::Checker& check)
                 const auto& h = link.history();
                 check (told == 3 && h.size() == 3 && ! h[0].changed && h[0].client == "AI" && h[1].changed && h[1].client == "Claude Code" && h[1].what.contains ("111 BPM") && h[2].failed && ! h[2].changed && h[2].client == "Claude" && std::abs (session.bpm() - 111.0) < 1.0e-6,
                        "what the AI did is kept, newest first: " + h[1].what);
+                check (linked == "Claude" && link.aiApp() == "Claude Code", "the first app that calls is told, and the last one is remembered: " + linked + ", " + link.aiApp());
                 link.setLevel (ai::Level::look);
             }
             {
                 ai::Link link (session, store);
                 check (link.isOn() && link.nearby() && link.level() == ai::Level::look && link.address() == first, "the settings and the address stay after a restart");
+                const auto before = link.aiApp();
                 link.renewAddress();
+                check (before == "Claude Code" && link.aiApp().isEmpty(), "and so does the app that used it, until the address changes");
                 check (link.address() != first && link.isOn(), "a new address on request");
                 link.setOn (false);
                 check (link.state() == ai::Relay::State::off && link.nearbyAddress().isEmpty() && ! link.address().isEmpty(), "off closes both ways");

@@ -189,8 +189,9 @@ bool use (Session& session, te::AudioTrack& track, const Sound& sound)
     return true;
 }
 
-te::AudioTrack* addTrack (Session& session, const Sound& sound, const juce::String& name)
+te::AudioTrack* addTrack (Session& session, const Sound& sound, const juce::String& given)
 {
+    const auto name = given.isNotEmpty() ? given : sound.name; // "Pulse Drums" 보다 "스튜디오 킷"
     const auto rest = sound.id.fromFirstOccurrenceOf (":", false, false);
     if (sound.id.startsWith ("wave:"))
     {

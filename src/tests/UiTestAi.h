@@ -24,6 +24,7 @@ void uiTestAi (Session& session, MainComponent& main, test::Checker& check, cons
     const auto wasOn = link.isOn(), wasNearby = link.nearby();
     const auto wasLevel = link.level();
     link.setOn (false);
+    link.renewAddress(); // 앞서 돌린 시험에서 말을 건 AI 앱을 잊는다
     link.setNearby (false);
     link.setLevel (ai::Level::change);
 
@@ -61,8 +62,6 @@ void uiTestAi (Session& session, MainComponent& main, test::Checker& check, cons
     settingsPage->aiButton().onClick();
     pump (300);
     auto* page = sheet != nullptr ? dynamic_cast<AiPage*> (sheet->content()) : nullptr;
-    if (! check (page != nullptr && ! link.isOn() && page->statusText() == u8 ("꺼짐") && ! page->copyButton().isEnabled(), "it leads to the AI page, where everything is off"))
-        return;
     // 정말로 눈에 보이는지: 부모가 모두 보이고, 놓인 자리가 화면 안이다
     const auto inView = [] (juce::Component& c, juce::Component& in)
     {
@@ -71,17 +70,23 @@ void uiTestAi (Session& session, MainComponent& main, test::Checker& check, cons
                 return false;
         return in.getLocalBounds().contains (in.getLocalArea (&c, c.getLocalBounds()));
     };
-    check (inView (page->onSwitch(), *page) && inView (page->levelControl(), *page) && inView (page->copyButton(), *page) && page->copyButton().getWidth() > 100, "with its switches and buttons in view");
+    if (! check (page != nullptr && ! link.isOn() && page->statusText() == u8 ("꺼짐") && inView (page->onSwitch(), *page) && ! inView (page->copyButton(), *page), "it leads to the AI page, where there is only the switch and what it means"))
+        return;
     snapshot ("121-ai-off");
 
     page->onSwitch().setToggleState (true, juce::sendNotificationSync);
     pump (400);
-    check (link.isOn() && page->copyButton().isEnabled() && page->statusText().isNotEmpty() && page->statusText() != u8 ("꺼짐"), "one switch turns it on: " + page->statusText());
+    check (link.isOn() && page->statusText().isNotEmpty() && page->statusText() != u8 ("꺼짐") && inView (page->levelControl(), *page) && inView (page->copyButton(), *page) && inView (page->openButton(), *page),
+           "one switch turns it on, and the steps are there: " + page->statusText() + ", " + page->getBounds().toString() + ", " + page->getLocalArea (&page->openButton(), page->openButton().getLocalBounds()).toString());
+    link.pretendForTest (ai::Relay::State::connected, {});
+    pump (400);
+    check (page->statusText() == u8 ("준비됐어요") && inView (page->copyButton(), *page), "connected to the relay is not yet connected to an AI: " + page->statusText());
+    snapshot ("122-ai-steps");
     page->copyButton().onClick();
     pump (60);
     check (juce::SystemClipboard::getTextFromClipboard() == link.address() && page->copyButton().getButtonText() == u8 ("복사했어요"), "the address goes to the clipboard");
     const auto first = link.address();
-    page->renewButton().onClick();
+    page->renew();
     check (link.address() != first && link.address().startsWith ("https://"), "and can be made anew");
     page->levelControl().onChange (0);
     pump (350);
@@ -89,7 +94,21 @@ void uiTestAi (Session& session, MainComponent& main, test::Checker& check, cons
     page->nearbySwitch().setToggleState (true, juce::sendNotificationSync);
     pump (400);
     check (link.nearby(), "and the nearby way: " + link.nearbyAddress().upToFirstOccurrenceOf ("/mcp", false, false));
-    snapshot ("122-ai-on");
+    // AI 앱이 처음 말을 걸면 알리고, 걸음 대신 부탁해 볼 말이 나온다
+    main.snackbar().setVisible (false);
+    ask ("get_song", "{}");
+    link.pretendForTest (ai::Relay::State::connected, "claude-ai");
+    pump (400);
+    check (page->statusText() == u8 ("Claude 와 이어져 있어요") && main.snackbar().isVisible() && main.snackbar().text() == u8 ("Claude 와 이어졌어요") && ! inView (page->copyButton(), *page) && inView (page->exampleButton (1), *page), "once an AI has called, the page says so and has things to ask");
+    snapshot ("122-ai-linked");
+    page->exampleButton (1).onClick();
+    check (juce::SystemClipboard::getTextFromClipboard().contains (u8 ("믹스")), "one tap copies what to ask: " + juce::SystemClipboard::getTextFromClipboard());
+    link.pretendForTest (ai::Relay::State::waiting, "claude-ai");
+    pump (400);
+    check (page->statusText() == u8 ("서버에 닿지 못했어요"), "and when the relay can't be reached: " + page->statusText());
+    snapshot ("122-ai-waiting");
+    link.pretendForTest (ai::Relay::State::connected, "claude-ai");
+    main.snackbar().setVisible (false);
 
     // 보기만: 거절한다
     auto a = ask ("add_tracks", R"({"tracks":[{"sound":"warm pad"}]})");
@@ -171,22 +190,25 @@ void uiTestAi (Session& session, MainComponent& main, test::Checker& check, cons
         snapshot ("126-ai-history");
     }
 
-    // 휴대폰 크기 (눕힌 것과 세운 것)
+    // 휴대폰 크기 (눕힌 것과 세운 것): 이어지기 전과 뒤
     for (const auto& [w, h, name] : { std::tuple (780, 360, "127-ai-phone"), std::tuple (384, 800, "128-ai-phone-upright") })
-    {
-        main.setSize (w, h);
-        main.showAi();
-        pump (400);
-        snapshot (name);
-        if (auto* s = dynamic_cast<ui::Sheet*> (main.overlay()))
-            if (auto* p = dynamic_cast<AiPage*> (s->content()))
-            {
-                check (inView (p->onSwitch(), *p) && inView (p->levelControl(), *p), juce::String (name) + ": the switches are in view");
-                p->viewport().setViewPosition (0, 260);
-                pump (80);
-                snapshot (juce::String (name) + "-steps");
-            }
-    }
+        for (const auto linked : { false, true })
+        {
+            main.setSize (w, h);
+            link.pretendForTest (ai::Relay::State::connected, linked ? "claude-ai" : "");
+            main.showAi();
+            pump (400);
+            const auto shot = juce::String (name) + (linked ? "-linked" : "-steps");
+            snapshot (shot);
+            if (auto* s = dynamic_cast<ui::Sheet*> (main.overlay()))
+                if (auto* p = dynamic_cast<AiPage*> (s->content()))
+                {
+                    check (inView (p->onSwitch(), *p) && (h < 500 || (inView (p->levelControl(), *p) && inView (linked ? p->exampleButton (0) : p->copyButton(), *p))), shot + ": the switch and the next thing to do are in view");
+                    p->viewport().setViewPosition (0, 300);
+                    pump (80);
+                    snapshot (shot + "-more");
+                }
+        }
     main.setSize (1280, 800);
     main.showOverlay (nullptr);
     link.setOn (wasOn);
