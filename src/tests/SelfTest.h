@@ -50,6 +50,7 @@
 #include "../ui/Version.h"
 #include "../engine/Presets.h"
 #include "../ui/SystemInfo.h"
+#include "DspTest.h"
 #include "NamTestModel.h"
 #include "../engine/PresetCatalog.h"
 #include "../engine/Articulations.h"
@@ -2952,6 +2953,12 @@ inline int runSelfTest()
         selfTestStandIns (check);
         folder.deleteRecursively();
         return check.finish ("SELFTEST");
+    }
+    if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "dsp")
+    {
+        test::selfTestDsp (check);
+        folder.deleteRecursively();
+        return check.finish ("SELFTEST(dsp)");
     }
     if (juce::SystemStats::getEnvironmentVariable ("PD_SELFTEST_ONLY", {}) == "own")
     {
@@ -7309,6 +7316,7 @@ inline int runSelfTest()
     test::selfTestSplice (check);
     test::selfTestDrums (check);
     test::selfTestSounds (check);
+    test::selfTestDsp (check);
     test::selfTestApkDelta (check);
     test::selfTestStream (check);
     test::selfTestCores (check);

@@ -61,10 +61,22 @@ public:
         rate_ = rate;
         size_ = rate > 50000.0f ? 4096 : 2048;
         ring_.assign ((size_t) size_ * 2, 0.0f);
-        spectrum_.assign ((size_t) size_, {});
-        work_.assign ((size_t) size_, {});
-        folded_.assign ((size_t) smallest, {});
-        logs_.assign ((size_t) smallest / 2 + 1, {});
+        wave_.assign ((size_t) size_, 0.0f);
+        for (auto* bins : { &spectrumRe_, &spectrumIm_, &noiseRe_, &noiseIm_, &lean_, &foot_ })
+            bins->assign ((size_t) size_ / 2 + 5, 0.0f); // 넷씩 셈하므로 조금 더
+        logRe_.assign ((size_t) smallest / 2 + 1, 0.0f);
+        logIm_.assign ((size_t) smallest / 2 + 1, 0.0f);
+        // 주파수마다 늘 같은 것은 미리: 1.5 kHz 를 가운데로 한 기울기, 60 Hz 아래 줄이기
+        const auto binHz = rate / (float) size_;
+        top_ = 0;
+        for (int k = 0; k <= size_ / 2; ++k)
+        {
+            const auto hz = (float) k * binHz;
+            lean_[(size_t) k] = 0.35f * std::log2 (std::max (0.25f, hz / 1500.0f));
+            foot_[(size_t) k] = hz < 60.0f ? hz / 60.0f : 1.0f;
+            if (hz <= 23000.0f)
+                top_ = k;
+        }
         clear();
     }
     void clear()
@@ -86,11 +98,13 @@ public:
         {
             // 다음 울림까지는 이미 놓은 것이 흘러나온다
             const auto wait = std::min (n - done, (int) toNext_);
-            for (int i = 0; i < wait; ++i)
+            for (int i = 0; i < wait;)
             {
-                out[done + i] = ring_[(size_t) at_];
-                ring_[(size_t) at_] = 0.0f;
-                at_ = (at_ + 1) % (int) ring_.size();
+                const auto m = std::min (wait - i, (int) ring_.size() - at_);
+                std::copy_n (ring_.data() + at_, m, out + done + i);
+                std::fill_n (ring_.data() + at_, m, 0.0f);
+                at_ = at_ + m == (int) ring_.size() ? 0 : at_ + m;
+                i += m;
             }
             done += wait;
             toNext_ -= wait;
@@ -114,21 +128,19 @@ public:
     }
 
 private:
-    using Complex = std::complex<float>;
-
     /** 굵기 → 로그 스펙트럼(실수: 크기, 허수: 위상). 켑스트럼을 접어 한 번에 푼다: 가장 덜 늦는 위상이 저절로 나온다 */
     void unfold()
     {
-        std::fill (folded_.begin(), folded_.end(), Complex());
-        folded_[0] = moment_.shape[0];
+        float folded[smallest] {};
+        folded[0] = moment_.shape[0];
         for (int i = 1; i < cepstrumSize; ++i)
-            folded_[(size_t) i] = 2.0f * moment_.shape[(size_t) i];
-        wave::fft (folded_, false);
-        std::copy (folded_.begin(), folded_.begin() + smallest / 2 + 1, logs_.begin());
+            folded[i] = 2.0f * moment_.shape[(size_t) i];
+        wave::realToBins (folded, logRe_.data(), logIm_.data(), smallest);
     }
 
     void pulse (const Character& c, float fraction, float period)
     {
+        using namespace dsp;
         // 목소리의 모양은 5 ms 에 한 번만 다시 푼다: 울림마다 할 일을 줄인다
         since_ -= period;
         if (fresh_ || since_ <= 0.0f)
@@ -142,71 +154,95 @@ private:
         const auto half = size_ / 2;
         const auto length = std::min (half, (int) std::lround (period + noiseLeft_));
         noiseLeft_ += period - (float) length;
-        std::fill (work_.begin(), work_.end(), Complex());
+        std::fill (wave_.begin(), wave_.end(), 0.0f);
         for (int i = 0; i < length; ++i)
-            work_[(size_t) i] = dice_.bi() * 1.7320508f; // 힘이 1 인 하얀 소리
-        wave::fft (work_, false);
+            wave_[(size_t) i] = dice_.bi() * 1.7320508f; // 힘이 1 인 하얀 소리
+        wave::realToBins (wave_.data(), noiseRe_.data(), noiseIm_.data(), size_);
 
-        const auto step = dsp::twoPi / (float) size_;
-        const auto turn = std::polar (1.0f, -step * (fraction + (float) ahead));
-        const auto noiseTurn = std::polar (1.0f, -step * (float) ahead);
-        auto spin = Complex (1.0f), noiseSpin = Complex (1.0f);
+        const auto step = twoPi / (float) size_;
         const auto level = c.gain * std::sqrt (rate_ / reference); // 표본화율이 달라도 같은 크기로
         const auto pulseGain = std::sqrt (period) * level;
         const auto binHz = rate_ / (float) size_;
         const auto scale = 1.0f / std::max (0.25f, c.size), toRow = binHz * scale * (float) smallest / reference;
         constexpr int lastRow = smallest / 2;
         // 숨 손잡이: 가운데까지는 높은 데부터 바람이 섞이고, 끝으로 가면 낮은 데까지 떨림이 사라져 속삭임이 된다
-        const auto most = dsp::clamp ((c.breath - 0.55f) / 0.4f, 0.0f, 1.0f), whisper = most * most * (3.0f - 2.0f * most);
-        for (int k = 0; k <= half; ++k)
+        const auto most = clamp ((c.breath - 0.55f) / 0.4f, 0.0f, 1.0f), whisper = most * most * (3.0f - 2.0f * most);
+        // 늦추기: 주파수마다 조금씩 더 도는 것을 네 칸씩 건너뛰며 곱해 나간다
+        struct Spin
         {
-            // 포먼트 옮기기: 주파수 축을 늘이고 줄여 읽는다
-            const auto hz = (float) k * binHz;
-            if (hz > 23000.0f)
+            F4 re, im;
+            float stepRe, stepIm;
+            explicit Spin (float angle) noexcept
+                : re { 1.0f, std::cos (angle), std::cos (2.0f * angle), std::cos (3.0f * angle) },
+                  im { 0.0f, std::sin (angle), std::sin (2.0f * angle), std::sin (3.0f * angle) },
+                  stepRe (std::cos (4.0f * angle)), stepIm (std::sin (4.0f * angle)) {}
+            void next() noexcept
             {
-                spectrum_[(size_t) k] = 0.0f;
-                continue;
+                const auto r = re * stepRe - im * stepIm;
+                im = re * stepIm + im * stepRe;
+                re = r;
             }
-            const auto place = std::min ((float) lastRow - 0.001f, (float) k * toRow);
-            const auto i = (int) place;
-            const auto log = logs_[(size_t) i] + (logs_[(size_t) i + 1] - logs_[(size_t) i]) * (place - (float) i);
-            const auto tilt = c.tension * 0.35f * std::log2 (std::max (0.25f, hz / 1500.0f)); // 1.5 kHz 를 가운데로
-            const auto voice = std::exp (log.real() + tilt) * Complex (std::cos (log.imag()), std::sin (log.imag()));
-            auto b = breathAt (hz * scale);
-            b += (1.0f - b) * c.breath * (dsp::clamp (hz / 5000.0f, 0.04f, 0.9f) * (1.0f - whisper) + whisper);
-            const auto low = hz < 60.0f ? hz / 60.0f : 1.0f;
-            const auto clear = std::sqrt (std::max (0.0f, 1.0f - b * b)) * pulseGain * low;
-            spectrum_[(size_t) k] = voice * (spin * clear + work_[(size_t) k] * noiseSpin * (b * level * low));
-            spin *= turn;
-            noiseSpin *= noiseTurn;
-        }
-        spectrum_[0] = 0.0f;
-        spectrum_[(size_t) half] = spectrum_[(size_t) half].real();
-        for (int k = 1; k < half; ++k)
-            spectrum_[(size_t) (size_ - k)] = std::conj (spectrum_[(size_t) k]);
-        wave::fft (spectrum_, true);
-        const auto total = (int) ring_.size();
-        const auto norm = 1.0f / (float) size_;
-        for (int i = 0; i < size_; ++i)
-        {
-            // 끝자락은 부드럽게 0 으로 (잘린 자리가 딱딱거리지 않게)
-            const auto fade = i < size_ - 256 ? 1.0f : (float) (size_ - i) / 256.0f;
-            ring_[(size_t) ((at_ + i) % total)] += spectrum_[(size_t) i].real() * norm * fade;
-        }
-    }
+        };
+        Spin spin (-step * (fraction + (float) ahead)), noiseSpin (-step * (float) ahead);
+        // 숨의 많고 적음: 0 Hz 와 3 kHz 마다의 값을 곧게 잇는다. 3 kHz 아래는 맑다 (숨뿐인 소리(1)는 끝까지 숨이다)
+        float airy[breathBands + 1];
+        airy[0] = moment_.breath[0] > 0.9f ? moment_.breath[0] : moment_.breath[0] * 0.35f;
+        std::copy (moment_.breath.begin(), moment_.breath.end(), airy + 1);
 
-    float breathAt (float hz) const noexcept
-    {
-        const auto x = dsp::clamp (hz / 3000.0f - 1.0f, -1.0f, (float) breathBands - 1.0f);
-        if (x <= 0.0f)
+        std::fill (spectrumRe_.begin(), spectrumRe_.end(), 0.0f);
+        std::fill (spectrumIm_.begin(), spectrumIm_.end(), 0.0f);
+        for (int k = 0; k <= top_; k += 4)
         {
-            // 3 kHz 아래: 아주 낮은 곳은 맑다. 숨뿐인 소리(1)는 끝까지 숨이다
-            const auto b = moment_.breath[0];
-            const auto low = b > 0.9f ? b : b * 0.35f;
-            return low + (b - low) * (x + 1.0f);
+            const auto at = F4 { 0.0f, 1.0f, 2.0f, 3.0f } + (float) k;
+            const auto hz = at * binHz;
+            // 포먼트 옮기기: 주파수 축을 늘이고 줄여 읽는다
+            const auto place = clamp (at * toRow, 0.0f, (float) lastRow - 0.001f);
+            const auto row = __builtin_convertvector (place, I4);
+            const auto band = clamp (hz * (scale / 3000.0f), 0.0f, (float) breathBands);
+            const auto knot = __builtin_convertvector (clamp (band, 0.0f, (float) breathBands - 1.0f), I4);
+            F4 re0, re1, im0, im1, air0, air1;
+            for (int j = 0; j < 4; ++j)
+            {
+                const auto i = (size_t) row[j];
+                re0[j] = logRe_[i]; re1[j] = logRe_[i + 1];
+                im0[j] = logIm_[i]; im1[j] = logIm_[i + 1];
+                air0[j] = airy[knot[j]]; air1[j] = airy[knot[j] + 1];
+            }
+            const auto f = place - __builtin_convertvector (row, F4);
+            const auto size = dsp::exp (re0 + (re1 - re0) * f + c.tension * load (&lean_[(size_t) k]));
+            F4 sin, cos;
+            dsp::sinCos ((im0 + (im1 - im0) * f) * (1.0f / twoPi), sin, cos);
+            auto b = air0 + (air1 - air0) * (band - __builtin_convertvector (knot, F4));
+            b += (1.0f - b) * c.breath * (clamp (hz * (1.0f / 5000.0f), 0.04f, 0.9f) * (1.0f - whisper) + whisper);
+            const auto low = load (&foot_[(size_t) k]);
+            const auto clear = root (pick (b * b < 1.0f, 1.0f - b * b, splat (0.0f))) * (pulseGain * low), air = b * (level * low);
+            const auto nr = load (&noiseRe_[(size_t) k]), ni = load (&noiseIm_[(size_t) k]);
+            const auto r = spin.re * clear + (nr * noiseSpin.re - ni * noiseSpin.im) * air;
+            const auto i = spin.im * clear + (nr * noiseSpin.im + ni * noiseSpin.re) * air;
+            store (&spectrumRe_[(size_t) k], size * (cos * r - sin * i));
+            store (&spectrumIm_[(size_t) k], size * (cos * i + sin * r));
+            spin.next();
+            noiseSpin.next();
         }
-        const auto i = std::min (breathBands - 2, (int) x);
-        return moment_.breath[(size_t) i] + (moment_.breath[(size_t) i + 1] - moment_.breath[(size_t) i]) * (x - (float) i);
+        for (int k = top_ + 1; k < top_ + 5; ++k)
+            if (k < (int) spectrumRe_.size())
+                spectrumRe_[(size_t) k] = spectrumIm_[(size_t) k] = 0.0f;
+        spectrumRe_[0] = spectrumIm_[0] = spectrumIm_[(size_t) half] = 0.0f;
+        wave::binsToReal (spectrumRe_.data(), spectrumIm_.data(), wave_.data(), size_);
+        // 끝자락은 부드럽게 0 으로 (잘린 자리가 딱딱거리지 않게)
+        for (int i = size_ - 256; i < size_; ++i)
+            wave_[(size_t) i] *= (float) (size_ - i) / 256.0f;
+        const auto norm = 1.0f / (float) size_;
+        const auto total = (int) ring_.size();
+        for (int i = 0; i < size_;)
+        {
+            const auto to = (at_ + i) % total, m = std::min (size_ - i, total - to);
+            auto* __restrict ring = ring_.data() + to;
+            const auto* from = wave_.data() + i;
+            for (int j = 0; j < m; ++j)
+                ring[j] += from[j] * norm;
+            i += m;
+        }
     }
 
     float rate_ = 48000.0f, since_ = 0.0f, noiseLeft_ = 0.0f;
@@ -216,7 +252,8 @@ private:
     double toNext_ = 0.0;
     bool fresh_ = true;
     Moment moment_;
-    std::vector<Complex> spectrum_, work_, folded_, logs_;
+    std::vector<float> wave_, spectrumRe_, spectrumIm_, noiseRe_, noiseIm_, logRe_, logIm_, lean_, foot_;
+    int top_ = 0; // 23 kHz 까지
     dsp::Dice dice_;
 };
 

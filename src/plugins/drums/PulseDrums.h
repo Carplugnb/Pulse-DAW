@@ -4,6 +4,7 @@
 #include "KitPlayer.h"
 #include "SynthKit.h"
 #include "../BlockLock.h"
+#include "../sounds/Dsp.h"
 
 namespace pd::drums
 {
@@ -284,18 +285,25 @@ private:
         const auto high = juce::Decibels::decibelsToGain (tilt);
         const auto drive = 1.0f + drive_->get() * 5.0f;
         const auto level = level_->get() / std::tanh (drive);
-        float* out[2] = { l, r };
-        for (size_t c = 0; c < 2; ++c)
+        // 두 채널의 두 표본씩 한꺼번에: 필터는 차례대로, 포화는 넷을 함께
+        namespace dsp = sounds::dsp;
+        auto lowL = toneLow_[0], lowR = toneLow_[1];
+        const auto tone1 = [&] (float& low, float x) { low += toneCoefficient_ * (x - low); return (low + (x - low) * high) * drive; };
+        for (int i = 0; i < n; i += 2)
         {
-            auto low = toneLow_[c];
-            for (int i = 0; i < n; ++i)
+            const auto last = i + 1 < n ? i + 1 : i; // 홀수로 끝나면 마지막 것만
+            const auto a = tone1 (lowL, l[i]), b = tone1 (lowR, r[i]);
+            const auto c = last > i ? tone1 (lowL, l[last]) : 0.0f, d = last > i ? tone1 (lowR, r[last]) : 0.0f;
+            const auto y = dsp::tanh (dsp::F4 { a, b, c, d }) * level;
+            l[i] = y[0];
+            r[i] = y[1];
+            if (last > i)
             {
-                const auto x = out[c][i];
-                low += toneCoefficient_ * (x - low);
-                out[c][i] = std::tanh ((low + (x - low) * high) * drive) * level;
+                l[last] = y[2];
+                r[last] = y[3];
             }
-            toneLow_[c] = low;
         }
+        toneLow_ = { lowL, lowR };
     }
 
     juce::SpinLock lock_; // 킷을 바꾸는 순간만 잡는다 (오디오 쪽은 기다리지 않고 한 토막 쉰다)

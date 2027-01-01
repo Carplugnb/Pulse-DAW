@@ -248,20 +248,85 @@ public:
     void render (float* left, float* right, int n, const SynthPlay& p, float bpm)
     {
         const auto lfo = p.lfoBeats > 0.01f ? bpm / 60.0f / p.lfoBeats : p.lfoRate;
+        if (sounding() > 0)
+            settle (p);
         for (int at = 0; at < n; at += chunk)
         {
             const auto m = std::min (chunk, n - at);
             bend_ += (bendGoal_ - bend_) * 0.3f;
             sweep_.rate (p.sweepRate, rate_);
             sweep_.advance (m);
+            if (shared_.length != m)
+                pace (m, p);
+            // 목소리마다 파형을 먼저 다 만들어 두고, 필터는 네 줄씩 함께, 그다음에 더한다
+            int ready = 0;
             for (auto& v : voices_)
                 if (v.on)
-                    render (v, left + at, right + at, m, p, lfo);
+                    oscillate (v, rendered_[(size_t) ready++], m, p, lfo);
+            if (shared_.count == 1)
+                together (ready, m, p);
+            filter (ready, m, p);
+            for (int i = 0; i < ready; ++i)
+                mix (rendered_[(size_t) i], left + at, right + at, m, p);
         }
     }
 
 private:
     static constexpr int chunk = 32;
+
+    /** 한 묶음(render 한 번) 동안 모든 목소리가 함께 쓰는 값 */
+    struct Shared
+    {
+        int count = 1, length = 0;                                                     // 겹 수 · fall 들을 구한 토막의 길이
+        float off[maxUnison] {}, gl[maxUnison] {}, gr[maxUnison] {};                   // 겹마다: 음높이의 배수 · 좌우 크기
+        float ratio2 = 1, push = 1, pull = 1;                                          // 둘째 오실레이터 · 필터 앞에서 밀기
+        float seconds = 0, glideFall = 0, dropFall = 0, modFall = 0;                   // 토막마다 줄어드는 정도
+        float decayFall = 0, releaseFall = 0, fDecayFall = 0, fReleaseFall = 0;
+    };
+    /** 파형까지 만든 목소리 하나 */
+    struct Voice;
+    struct Rendered
+    {
+        Voice* voice = nullptr;
+        float wave = 0, cutoff = 1000;
+        float step[2] {}, index = 0, width = 0.5f;
+        bool wide = false;              // 좌우가 다르다 (아니면 왼쪽만 셈한다)
+        alignas (16) float l[chunk], r[chunk];
+    };
+
+    void settle (const SynthPlay& p) noexcept
+    {
+        auto& s = shared_;
+        s.length = 0;
+        s.count = std::clamp ((int) std::lround (p.unison), 1, maxUnison);
+        const auto norm = 1.0f / std::sqrt ((float) s.count);
+        for (int u = 0; u < s.count; ++u)
+        {
+            const auto place = s.count == 1 ? 0.0f : 2.0f * (float) u / (float) (s.count - 1) - 1.0f;
+            s.off[u] = std::exp2 (place * p.detune / 1200.0f + (s.count > 2 ? 0.13f * p.detune / 1200.0f * std::sin (2.4f * (float) u) : 0.0f));
+            const auto angle = (place * p.spread * (u % 2 == 0 ? 1.0f : -1.0f) + 1.0f) * dsp::pi * 0.25f;
+            s.gl[u] = std::cos (angle) * 1.41421356f * norm;
+            s.gr[u] = std::sin (angle) * 1.41421356f * norm;
+        }
+        if (s.count == 1)
+            s.gr[0] = s.gl[0]; // 가운데: 좌우가 꼭 같다
+        s.ratio2 = std::exp2 ((p.semis2 + p.cents2 * 0.01f) / 12.0f);
+        s.push = dsp::lin (p.push);
+        s.pull = 1.0f / std::pow (s.push, 0.7f);
+    }
+    void pace (int n, const SynthPlay& p) noexcept
+    {
+        auto& s = shared_;
+        s.length = n;
+        s.seconds = (float) n / rate_;
+        s.glideFall = p.glide > 0.001f ? std::exp (-5.0f * s.seconds / p.glide) : 0.0f;
+        s.dropFall = std::exp (-4.0f * s.seconds / std::max (0.002f, p.dropTime));
+        s.modFall = std::exp (-4.0f * s.seconds / std::max (0.01f, p.fmDecay));
+        s.decayFall = std::exp (-4.0f * s.seconds / std::max (0.002f, p.decay));
+        s.releaseFall = std::exp (-5.5f * s.seconds / std::max (0.003f, p.release));
+        s.fDecayFall = std::exp (-4.0f * s.seconds / std::max (0.002f, p.fDecay));
+        s.fReleaseFall = std::exp (-5.5f * s.seconds / std::max (0.003f, p.fRelease));
+    }
 
     struct Voice
     {
@@ -305,7 +370,7 @@ private:
     }
 
     /** 봉투 한 걸음: 0 오르기 · 1 내리기 · 2 머물기 · 3 사라지기 */
-    static void envelope (int& stage, float& level, float a, float d, float s, float r, float seconds)
+    static void envelope (int& stage, float& level, float a, float s, float seconds, float decayFall, float releaseFall)
     {
         switch (stage)
         {
@@ -314,20 +379,21 @@ private:
                 if (level >= 1.0f) { level = 1.0f; stage = 1; }
                 break;
             case 1:
-                level = s + (level - s) * std::exp (-4.0f * seconds / std::max (0.002f, d));
+                level = s + (level - s) * decayFall;
                 break;
             case 3:
-                level *= std::exp (-5.5f * seconds / std::max (0.003f, r));
+                level *= releaseFall;
                 break;
             default: break;
         }
     }
 
-    void render (Voice& v, float* left, float* right, int n, const SynthPlay& p, float lfoRate)
+    /** 목소리 하나의 봉투 · 음높이를 한 걸음 옮기고 파형을 만든다 */
+    void oscillate (Voice& v, Rendered& out, int n, const SynthPlay& p, float lfoRate)
     {
-        const auto seconds = (float) n / rate_;
-        envelope (v.stage, v.amp, p.attack, p.decay, p.sustain, p.release, seconds);
-        envelope (v.fStage, v.cut, p.fAttack, p.fDecay, p.fSustain, p.fRelease, seconds);
+        const auto& s = shared_;
+        envelope (v.stage, v.amp, p.attack, p.sustain, s.seconds, s.decayFall, s.releaseFall);
+        envelope (v.fStage, v.cut, p.fAttack, p.fSustain, s.seconds, s.fDecayFall, s.fReleaseFall);
         if (v.dying)
             v.killed *= v.killMul;
 
@@ -339,141 +405,342 @@ private:
 
         // 음높이
         if (std::abs (v.slide) > 1.0e-3f && p.glide > 0.001f)
-            v.slide *= std::exp (-5.0f * seconds / p.glide);
+            v.slide *= s.glideFall;
         else
             v.slide = 0.0f;
-        v.drop *= std::exp (-4.0f * seconds / std::max (0.002f, p.dropTime));
+        v.drop *= s.dropFall;
         v.wobble += (dice_.bi() - v.wobble) * 0.002f;
         const auto cents = p.lfoPitch * wave + mod_ * p.vibrato * v.lfo.sine() + v.wobble * p.drift * 6.0f;
         const auto pitch = v.pitch + v.slide + v.drop + p.tune + bend_ * p.bend + cents * 0.01f;
         const auto hz = 440.0f * std::exp2 ((pitch - 69.0f) / 12.0f);
         const auto step = std::min (0.45f, hz / rate_);
-        const auto step2 = std::min (0.45f, step * std::exp2 ((p.semis2 + p.cents2 * 0.01f) / 12.0f));
+        const auto step2 = std::min (0.45f, step * s.ratio2);
 
         // FM: 사인 하나가 첫 오실레이터의 위상을 흔든다
-        v.mod *= std::exp (-4.0f * seconds / std::max (0.01f, p.fmDecay));
+        v.mod *= s.modFall;
         const auto index = p.fm * (p.fmHold + (1.0f - p.fmHold) * v.mod) * (0.35f + 0.65f * v.velocity) * 0.159155f;
-
-        const auto count = std::clamp ((int) std::lround (p.unison), 1, maxUnison);
-        const auto norm = 1.0f / std::sqrt ((float) count);
-        const auto wave1 = (int) p.wave1, wave2 = (int) p.wave2;
-        float outL[chunk] {}, outR[chunk] {};
         const auto pw = dsp::clamp (p.width + 0.42f * p.sweep * sweep_.triangle(), 0.06f, 0.94f);
 
-        for (int u = 0; u < count; ++u)
+        out.voice = &v;
+        out.wave = wave;
+        out.wide = s.count > 1 || p.noise > 0.001f;
+        out.step[0] = step;
+        out.step[1] = step2;
+        out.index = index;
+        out.width = pw;
+        if (s.count > 1)
         {
-            const auto place = count == 1 ? 0.0f : 2.0f * (float) u / (float) (count - 1) - 1.0f;
-            const auto off = std::exp2 (place * p.detune / 1200.0f + (count > 2 ? 0.13f * p.detune / 1200.0f * std::sin (2.4f * (float) u) : 0.0f));
-            const auto angle = (place * p.spread * (u % 2 == 0 ? 1.0f : -1.0f) + 1.0f) * dsp::pi * 0.25f;
-            const auto gl = std::cos (angle) * 1.41421356f * norm, gr = std::sin (angle) * 1.41421356f * norm;
-            const auto s1 = step * off, s2 = step2 * off;
-            const auto* t1 = tables_->table (wave1 == 1 ? 0 : wave1, s1);
-            const auto* t2 = tables_->table (wave2 == 1 ? 0 : wave2, s2);
-            const auto* sine = tables_->table (3, s1);
-            auto a = v.phase1[u], b = v.phase2[u];
-            auto fmPhase = v.phaseS;
+            dsp::F4 left[chunk] {}, right[chunk] {};
+            stack (out, 0, p, left, right, n);
+            stack (out, 1, p, left, right, n);
             for (int i = 0; i < n; ++i)
-            {
-                float x = 0.0f;
-                if (p.level1 > 0.001f)
-                {
-                    auto q = a;
-                    if (index > 0.0002f)
-                    {
-                        q += index * WaveTables::read (sine, fmPhase);
-                        q -= std::floor (q);
-                        fmPhase += s1 * p.fmRatio;
-                        fmPhase -= (float) (int) fmPhase;
-                    }
-                    x += p.level1 * (wave1 == 1 ? pulse (t1, q, pw) : WaveTables::read (t1, q));
-                }
-                if (p.level2 > 0.001f)
-                    x += p.level2 * (wave2 == 1 ? pulse (t2, b, pw) : WaveTables::read (t2, b));
-                outL[i] += x * gl;
-                outR[i] += x * gr;
-                a += s1;
-                a -= (float) (int) a;
-                b += s2;
-                b -= (float) (int) b;
-            }
-            v.phase1[u] = a;
-            v.phase2[u] = b;
-            if (u == count - 1 && index > 0.0002f)
-                v.phaseS = fmPhase;
+                dsp::sums (left[i], right[i], out.l[i], out.r[i]);
         }
+        else // 한 겹이면 나중에 다른 목소리들과 함께 (together)
+        {
+            std::fill (out.l, out.l + n, 0.0f);
+            std::fill (out.r, out.r + n, 0.0f);
+        }
+
         if (p.sub > 0.001f)
         {
             const auto* sine = tables_->table (3, step);
             for (int i = 0; i < n; ++i)
             {
                 v.phaseSub += step * 0.5f;
-                v.phaseSub -= (float) (int) v.phaseSub;
+                v.phaseSub -= v.phaseSub >= 1.0f ? 1.0f : 0.0f;
                 const auto x = p.sub * WaveTables::read (sine, v.phaseSub);
-                outL[i] += x;
-                outR[i] += x;
+                out.l[i] += x;
+                out.r[i] += x;
             }
         }
         if (p.noise > 0.001f)
             for (int i = 0; i < n; ++i)
             {
-                outL[i] += p.noise * 0.5f * dice_.bi();
-                outR[i] += p.noise * 0.5f * dice_.bi();
+                out.l[i] += p.noise * 0.5f * dice_.bi();
+                out.r[i] += p.noise * 0.5f * dice_.bi();
             }
-
-        // 필터
         const auto octaves = p.envCut * v.cut + p.lfoCut * wave + p.follow * (pitch - 60.0f) / 12.0f + p.velCut * 2.5f * (v.velocity - 1.0f);
-        const auto fc = dsp::clamp (p.cutoff * std::exp2 (octaves), 25.0f, std::min (20000.0f, rate_ * 0.45f));
-        const auto push = dsp::lin (p.push), pull = 1.0f / std::pow (push, 0.7f);
-        if (p.filterType < 0.5f)
+        out.cutoff = dsp::clamp (p.cutoff * std::exp2 (octaves), 25.0f, std::min (20000.0f, rate_ * 0.45f));
+    }
+
+    static bool quiet (const SynthPlay& p, int which) noexcept { return (which == 0 ? p.level1 : p.level2) <= 0.001f; }
+    /** 들리지 않아도 위상은 흐른다 */
+    static void drift (float& phase, float step, int n) noexcept
+    {
+        phase += step * (float) n;
+        phase -= (float) (int) phase;
+    }
+
+    /** 오실레이터 하나의 겹들을 네 겹씩 */
+    void stack (Rendered& out, int which, const SynthPlay& p, dsp::F4* left, dsp::F4* right, int n) noexcept
+    {
+        const auto& s = shared_;
+        auto& v = *out.voice;
+        auto* phase = which == 0 ? v.phase1 : v.phase2;
+        if (quiet (p, which))
         {
-            // 네 단 사다리 (되먹임을 그 자리에서 푼다)
-            const auto g = std::tan (dsp::pi * fc / rate_), G = g / (1.0f + g), k = 3.95f * p.reso;
-            const auto G4 = G * G * G * G;
-            const auto makeup = 1.0f + 0.55f * k * 0.5f;
-            for (int c = 0; c < 2; ++c)
+            for (int u = 0; u < s.count; ++u)
+                drift (phase[u], out.step[which] * s.off[u], n);
+            return;
+        }
+        const auto level = which == 0 ? p.level1 : p.level2;
+        const auto modulated = which == 0 && out.index > 0.0002f;
+        auto last = v.phaseS;
+        for (int u = 0; u < s.count; u += 4)
+        {
+            Lanes o;
+            const auto some = std::min (4, s.count - u);
+            dsp::F4 gl {}, gr {};
+            for (int j = 0; j < some; ++j)
             {
-                auto* x = c == 0 ? outL : outR;
-                auto* z = v.ladder[c];
+                o.set (j, *tables_, (int) (which == 0 ? p.wave1 : p.wave2), phase[u + j], out.step[which] * s.off[u + j], out.width, out.index, v.phaseS);
+                gl[j] = level * s.gl[u + j];
+                gr[j] = level * s.gr[u + j];
+            }
+            o.rest (some);
+            o.start (p.fmRatio, (int) (which == 0 ? p.wave1 : p.wave2) == 1, modulated, n, [&] (int i, dsp::F4 x)
+            {
+                left[i] += x * gl;
+                right[i] += x * gr;
+            });
+            for (int j = 0; j < some; ++j)
+                phase[u + j] = o.phase[j];
+            last = o.fmPhase[some - 1];
+        }
+        if (modulated)
+            v.phaseS = last;
+    }
+
+    /** 한 겹짜리 목소리들의 오실레이터를 네 목소리씩 */
+    void together (int ready, int n, const SynthPlay& p) noexcept
+    {
+        for (int at = 0; at < ready; at += 4)
+        {
+            const auto some = std::min (4, ready - at);
+            auto* r = rendered_.data() + at;
+            dsp::F4 heard[chunk] {}; // 자리마다 목소리 하나
+            for (int which = 0; which < 2; ++which)
+            {
+                const auto phase = [which] (Rendered& x) -> float& { return which == 0 ? x.voice->phase1[0] : x.voice->phase2[0]; };
+                if (quiet (p, which))
+                {
+                    for (int j = 0; j < some; ++j)
+                        drift (phase (r[j]), r[j].step[which], n);
+                    continue;
+                }
+                const auto shape = (int) (which == 0 ? p.wave1 : p.wave2);
+                const auto fm = [which] (const Rendered& x) { return which == 0 && x.index > 0.0002f; };
+                auto modulated = false;
+                Lanes o;
+                for (int j = 0; j < some; ++j)
+                {
+                    o.set (j, *tables_, shape, phase (r[j]), r[j].step[which], r[j].width, fm (r[j]) ? r[j].index : 0.0f, r[j].voice->phaseS);
+                    modulated = modulated || fm (r[j]);
+                }
+                o.rest (some);
+                const auto level = (which == 0 ? p.level1 : p.level2) * shared_.gl[0];
+                o.start (p.fmRatio, shape == 1, modulated, n, [&heard, level] (int i, dsp::F4 x) { heard[i] += x * level; });
+                for (int j = 0; j < some; ++j)
+                {
+                    phase (r[j]) = o.phase[j];
+                    if (fm (r[j]))
+                        r[j].voice->phaseS = o.fmPhase[j];
+                }
+            }
+            for (int j = 0; j < some; ++j)
                 for (int i = 0; i < n; ++i)
                 {
-                    const auto S = (G * G * G * z[0] + G * G * z[1] + G * z[2] + z[3]) / (1.0f + g);
-                    auto u = (x[i] * push - k * S) / (1.0f + k * G4);
-                    u = dsp::soft (u);
-                    for (int s = 0; s < 4; ++s)
+                    r[j].l[i] += heard[i][j];
+                    r[j].r[i] += heard[i][j];
+                }
+        }
+    }
+
+    /** 오실레이터 넷을 한꺼번에. 자리마다 위상이 흐르는 셈은 하나씩 할 때와 같다 */
+    struct Lanes
+    {
+        dsp::F4 phase {}, step {}, width {}, index {}, fmPhase {}, fmStep {};
+        const float *table[4], *sine[4];
+
+        void set (int j, const WaveTables& t, int shape, float at, float by, float w, float push, float fmAt) noexcept
+        {
+            phase[j] = at;
+            step[j] = by;
+            width[j] = w;
+            index[j] = push;
+            fmPhase[j] = fmAt;
+            table[j] = t.table (shape == 1 ? 0 : shape, by);
+            sine[j] = t.table (3, by);
+        }
+        /** 빈자리도 읽기는 하므로 아무 표나 가리키게 */
+        void rest (int from) noexcept
+        {
+            for (int j = from; j < 4; ++j)
+            {
+                table[j] = table[0];
+                sine[j] = sine[0];
+            }
+        }
+        template <typename Sink>
+        void start (float ratio, bool pulse, bool modulated, int n, const Sink& sink) noexcept
+        {
+            fmStep = step * ratio;
+            if (pulse)
+                modulated ? run<true, true> (n, sink) : run<true, false> (n, sink);
+            else
+                modulated ? run<false, true> (n, sink) : run<false, false> (n, sink);
+        }
+
+    private:
+        static dsp::F4 whole (dsp::F4 x) noexcept { return __builtin_convertvector (__builtin_convertvector (x, dsp::I4), dsp::F4); }
+        static dsp::F4 wrap (dsp::F4 x) noexcept { return x - dsp::pick (x >= 1.0f, dsp::splat (1.0f), dsp::splat (0.0f)); }
+        /** 표 넷에서 한 자리씩, 이웃과 곧게 이어서 */
+        static dsp::F4 read (const float* const (&t)[4], dsp::F4 at) noexcept
+        {
+            using D2 = double __attribute__ ((vector_size (16)));
+            const auto x = at * (float) WaveTables::size;
+            const auto k = __builtin_convertvector (x, dsp::I4);
+            const auto f = x - __builtin_convertvector (k, dsp::F4);
+            double pair[4];
+            for (int j = 0; j < 4; ++j)
+                std::memcpy (&pair[j], t[j] + k[j], 8);
+            const auto a = (dsp::F4) D2 { pair[0], pair[1] }, b = (dsp::F4) D2 { pair[2], pair[3] };
+            const auto here = __builtin_shufflevector (a, b, 0, 2, 4, 6), next = __builtin_shufflevector (a, b, 1, 3, 5, 7);
+            return here + (next - here) * f;
+        }
+        template <bool Pulse, bool Fm, typename Sink>
+        void run (int n, const Sink& sink) noexcept
+        {
+            auto p = phase, m = fmPhase;
+            for (int i = 0; i < n; ++i)
+            {
+                auto q = p;
+                if constexpr (Fm)
+                {
+                    q += index * read (sine, m);
+                    q -= whole (q);                                                  // 0 쪽으로 자르고
+                    q += dsp::pick (q < 0.0f, dsp::splat (1.0f), dsp::splat (0.0f)); // 음수면 하나 더한다 (내림과 같다)
+                    m += fmStep;
+                    m -= whole (m);
+                }
+                auto x = read (table, q);
+                if constexpr (Pulse) // 톱니 두 개를 어긋나게 빼면 폭이 바뀌는 네모가 된다
+                    x = 0.62f * (x - read (table, wrap (q + width)));
+                sink (i, x);
+                p = wrap (p + step);
+            }
+            phase = p;
+            fmPhase = m;
+        }
+    };
+
+    /** 모든 목소리의 필터. 목소리 · 채널 넷을 한 줄에 */
+    void filter (int ready, int n, const SynthPlay& p) noexcept
+    {
+        struct Job { float* x; float* ladder; dsp::Svf* svf; int channel; float cutoff; };
+        Job jobs[2 * maxVoices];
+        int count = 0;
+        for (int i = 0; i < ready; ++i)
+        {
+            auto& r = rendered_[(size_t) i];
+            for (int c = 0; c < (r.wide ? 2 : 1); ++c)
+                jobs[count++] = { c == 0 ? r.l : r.r, r.voice->ladder[c], &r.voice->svf, c, r.cutoff };
+        }
+        alignas (16) float nothing[chunk];
+        const auto& s = shared_;
+        const auto ladder = p.filterType < 0.5f;
+        const auto q = 0.6f + 8.0f * p.reso * p.reso;
+        const auto type = (int) std::lround (p.filterType);
+        for (int at = 0; at < count; at += 4)
+        {
+            const auto some = std::min (4, count - at);
+            float* x[4];
+            dsp::F4 g;
+            for (int j = 0; j < 4; ++j)
+            {
+                x[j] = j < some ? jobs[at + j].x : nothing;
+                g[j] = j == 1 && some > 1 && jobs[at].svf == jobs[at + 1].svf ? g[0] // 한 목소리의 좌우
+                       : j < some ? std::tan (dsp::pi * (ladder ? jobs[at + j].cutoff : std::min (jobs[at + j].cutoff, rate_ * 0.47f)) / rate_) : 0.1f;
+            }
+            if (some < 4)
+                std::fill (std::begin (nothing), std::end (nothing), 0.0f);
+            if (ladder)
+            {
+                // 네 단 사다리 (되먹임을 그 자리에서 푼다)
+                dsp::F4 z[4] {};
+                for (int j = 0; j < some; ++j)
+                    for (int k = 0; k < 4; ++k)
+                        z[k][j] = jobs[at + j].ladder[k];
+                const auto k = 3.95f * p.reso;
+                const auto G = g / (1.0f + g), G2 = G * G, G3 = G2 * G, G4 = G3 * G;
+                const auto inner = 1.0f / (1.0f + g), outer = 1.0f / (1.0f + k * G4);
+                const auto makeup = s.pull * (1.0f + 0.55f * k * 0.5f);
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto S = (G3 * z[0] + G2 * z[1] + G * z[2] + z[3]) * inner;
+                    auto u = dsp::soft ((dsp::F4 { x[0][i], x[1][i], x[2][i], x[3][i] } * s.push - k * S) * outer);
+                    for (auto& stage : z)
                     {
-                        const auto d = (u - z[s]) * G;
-                        const auto y = d + z[s];
-                        z[s] = y + d;
+                        const auto d = (u - stage) * G, y = d + stage;
+                        stage = y + d;
                         u = y;
                     }
-                    x[i] = u * pull * makeup;
+                    u *= makeup;
+                    for (int j = 0; j < 4; ++j)
+                        x[j][i] = u[j];
                 }
+                for (int j = 0; j < some; ++j)
+                    for (int l = 0; l < 4; ++l)
+                        jobs[at + j].ladder[l] = z[l][j];
             }
-        }
-        else
-        {
-            v.svf.set (fc, 0.6f + 8.0f * p.reso * p.reso, rate_);
-            const auto type = (int) std::lround (p.filterType);
-            for (int c = 0; c < 2; ++c)
+            else
             {
-                auto* x = c == 0 ? outL : outR;
+                dsp::F4 z1 {}, z2 {};
+                for (int j = 0; j < some; ++j)
+                {
+                    z1[j] = jobs[at + j].svf->ic1[jobs[at + j].channel];
+                    z2[j] = jobs[at + j].svf->ic2[jobs[at + j].channel];
+                }
+                const auto k = 1.0f / q;
+                const auto a1 = 1.0f / (1.0f + g * (g + k)), a2 = g * a1, a3 = g * a2;
                 for (int i = 0; i < n; ++i)
                 {
-                    const auto in = dsp::soft (x[i] * push) * pull;
-                    const auto low = v.svf.low (c, in);
-                    x[i] = type == 1 ? low : type == 2 ? v.svf.band * v.svf.k * 1.4f : in - v.svf.k * v.svf.band - low;
+                    const auto in = dsp::soft (dsp::F4 { x[0][i], x[1][i], x[2][i], x[3][i] } * s.push) * s.pull;
+                    const auto v3 = in - z2, v1 = a1 * z1 + a2 * v3, v2 = z2 + a2 * z1 + a3 * v3;
+                    z1 = 2.0f * v1 - z1;
+                    z2 = 2.0f * v2 - z2;
+                    const auto y = type == 1 ? v2 : type == 2 ? v1 * k * 1.4f : in - k * v1 - v2;
+                    for (int j = 0; j < 4; ++j)
+                        x[j][i] = y[j];
+                }
+                for (int j = 0; j < some; ++j)
+                {
+                    jobs[at + j].svf->ic1[jobs[at + j].channel] = z1[j];
+                    jobs[at + j].svf->ic2[jobs[at + j].channel] = z2[j];
                 }
             }
         }
+    }
 
-        const auto level = v.amp * v.killed * v.gain * (1.0f - p.lfoAmp * 0.5f * (1.0f + wave)) * 0.32f;
+    void mix (Rendered& x, float* left, float* right, int n, const SynthPlay& p) noexcept
+    {
+        auto& v = *x.voice;
+        if (! x.wide) // 나중에 겹이 늘어도 오른쪽이 이어지게
+        {
+            std::copy (std::begin (v.ladder[0]), std::end (v.ladder[0]), v.ladder[1]);
+            v.svf.ic1[1] = v.svf.ic1[0];
+            v.svf.ic2[1] = v.svf.ic2[0];
+        }
+        const auto level = v.amp * v.killed * v.gain * (1.0f - p.lfoAmp * 0.5f * (1.0f + x.wave)) * 0.32f;
         auto g = v.last;
         const auto dg = (level - g) / (float) n;
+        const auto* from = x.wide ? x.r : x.l;
         for (int i = 0; i < n; ++i)
         {
             g += dg;
-            left[i] += outL[i] * g;
-            right[i] += outR[i] * g;
+            left[i] += x.l[i] * g;
+            right[i] += from[i] * g;
         }
         v.last = level;
         v.age += n;
@@ -481,19 +748,13 @@ private:
             v.on = false;
     }
 
-    /** 톱니 두 개를 어긋나게 빼면 폭이 바뀌는 네모가 된다 */
-    static float pulse (const float* saw, float phase, float width) noexcept
-    {
-        auto q = phase + width;
-        q -= (float) (int) q;
-        return 0.62f * (WaveTables::read (saw, phase) - WaveTables::read (saw, q));
-    }
-
     float rate_ = 48000.0f, bend_ = 0, bendGoal_ = 0, mod_ = 0, last_ = -1.0f;
     bool sustain_ = false;
     std::uint32_t clock_ = 0;
     const WaveTables* tables_ = nullptr;
     std::array<Voice, maxVoices> voices_;
+    Shared shared_;
+    std::array<Rendered, maxVoices> rendered_;
     std::vector<int> held_;
     dsp::Dice dice_;
     dsp::Wave sweep_;

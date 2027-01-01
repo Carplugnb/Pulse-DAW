@@ -106,35 +106,27 @@ public:
     void process (float* l, float* r, int n)
     {
         const auto d = lin (drive_.next (0.25f));
-        tight_.process (l, r, n);
-        pre_.process (l, r, n);
+        Biquad::process ({ &tight_, &pre_ }, l, r, n);
         const auto bias = type_ == 0 || type_ == 5 ? 0.06f : type_ == 4 ? 0.12f : 0.18f; // 짝수 배음
         // 세게 밀면 천장에 닿아 커지지 않는다: 여린 소리 기준으로 크기를 맞춘다
         const auto make = type_ == 3 ? 0.42f / std::pow (d, 0.25f) : 1.0f / std::pow (d, 0.62f);
-        for (int c = 0; c < 2; ++c)
+        const auto offset = soft (bias);
+        Halfband::Both half (half_);
+        for (int i = 0; i < n; ++i)
         {
-            auto* x = c == 0 ? l : r;
-            const auto offset = shape (bias);
-            for (int i = 0; i < n; ++i)
-            {
-                float a, b;
-                half_.upsample (c, x[i] * d, a, b);
-                a = shape (a + bias) - offset;
-                b = shape (b + bias) - offset;
-                if (type_ == 3) // 두 번째 단
-                {
-                    a = shape (a * 3.0f - 0.1f);
-                    b = shape (b * 3.0f - 0.1f);
-                }
-                x[i] = dc_[c].high (half_.downsample (c, a, b)) * make;
-            }
+            auto x = soft (half.upsample (l[i] * d, r[i] * d) + bias) - offset;
+            if (type_ == 3) // 두 번째 단
+                x = soft (x * 3.0f - 0.1f);
+            float left, right;
+            half.downsample (x, left, right);
+            l[i] = dc_[0].high (left) * make;
+            r[i] = dc_[1].high (right) * make;
         }
-        for (auto* b : { &bass_, &mid_, &treble_, &cabLow_, &cabBump_, &cabDip_, &cabBite_, &cabTop_, &cabTop2_ })
-            b->process (l, r, n);
+        half.end (half_);
+        Biquad::process ({ &bass_, &mid_, &treble_, &cabLow_, &cabBump_, &cabDip_, &cabBite_, &cabTop_, &cabTop2_ }, l, r, n);
     }
 
 private:
-    static float shape (float x) noexcept { return soft (x); }
     float rate_ = 48000.0f, b_ = 0, m_ = 0, t_ = 0;
     int type_ = -1;
     bool first_ = true;
@@ -176,31 +168,42 @@ public:
         quick_.rate (6.1f, rate_);
         const auto depth = (strings ? 1.9f : 0.4f + 2.6f * f.chorusDepth) * 0.001f * rate_, mid = (strings ? 9.0f : 7.5f) * 0.001f * rate_;
         const auto dry = 1.0f - 0.3f * wet;
-        for (int i = 0; i < n; ++i)
+        for (int at = 0; at < n; at += chunk)
         {
-            slow_.advance (1);
-            quick_.advance (1);
-            line_[0].push (l[i]);
-            line_[1].push (r[i]);
-            float a, b;
-            if (strings)
+            const auto m = std::min (chunk, n - at);
+            auto *x = l + at, *y = r + at;
+            line_[0].push (x, m);
+            line_[1].push (y, m);
+            for (int i = 0; i < m; ++i)
             {
-                const auto wobble = [&] (float o) { return mid + depth * slow_.sine (o) + 0.22f * depth * quick_.sine (o); };
-                const auto x = wobble (0.0f), y = wobble (0.333f), z = wobble (0.667f);
-                a = 0.62f * (line_[0].tap (x) + 0.8f * line_[1].tap (y) + 0.5f * line_[0].tap (z));
-                b = 0.62f * (line_[1].tap (z) + 0.8f * line_[0].tap (y) + 0.5f * line_[1].tap (x));
+                slow_.advance (1);
+                quick_.advance (1);
+                const auto back = m - 1 - i; // 이 표본 뒤로 이미 넣은 수
+                float a = 0.0f, b = 0.0f;
+                if (strings)
+                {
+                    const auto third = F4 { 0.0f, 0.333f, 0.667f, 0.0f };
+                    const auto far = mid + depth * sine (slow_.p + third) + 0.22f * depth * sine (quick_.p + third);
+                    float a1, b1, a2, b2, a3, b3;
+                    Line::tapTwo (line_[0], line_[1], far[0], back, a1, b1);
+                    Line::tapTwo (line_[0], line_[1], far[1], back, a2, b2);
+                    Line::tapTwo (line_[0], line_[1], far[2], back, a3, b3);
+                    a = 0.62f * (a1 + 0.8f * b2 + 0.5f * a3);
+                    b = 0.62f * (b3 + 0.8f * a2 + 0.5f * b1);
+                }
+                else
+                {
+                    a = line_[0].tap (mid + depth * slow_.triangle(), back);
+                    b = line_[1].tap (mid + depth * slow_.triangle (0.5f), back);
+                }
+                x[i] = x[i] * dry + tone_[0].low (a) * wet * 0.85f;
+                y[i] = y[i] * dry + tone_[1].low (b) * wet * 0.85f;
             }
-            else
-            {
-                a = line_[0].tap (mid + depth * slow_.triangle());
-                b = line_[1].tap (mid + depth * slow_.triangle (0.5f));
-            }
-            l[i] = l[i] * dry + tone_[0].low (a) * wet * 0.85f;
-            r[i] = r[i] * dry + tone_[1].low (b) * wet * 0.85f;
         }
     }
 
 private:
+    static constexpr int chunk = 32;
     float rate_ = 48000.0f;
     Line line_[2];
     Wave slow_, quick_;
@@ -221,24 +224,37 @@ public:
         {
             const auto m = std::min (16, n - at);
             wave_.advance (m);
+            float k2[2];
             for (int c = 0; c < 2; ++c)
             {
                 const auto freq = 350.0f * std::exp2 (1.6f + 1.6f * f.phaserDepth * wave_.sine (c * 0.12f));
                 const auto t = std::tan (pi * std::min (freq, rate_ * 0.45f) / rate_);
-                const auto k = (t - 1.0f) / (t + 1.0f);
-                auto* x = (c == 0 ? l : r) + at;
-                for (int i = 0; i < m; ++i)
+                k2[c] = (t - 1.0f) / (t + 1.0f);
+            }
+            const auto k = F4 { k2[0], k2[1], 0.0f, 0.0f };
+            F4 z[6], back { back_[0], back_[1], 0.0f, 0.0f };
+            for (int s = 0; s < 6; ++s)
+                z[s] = F4 { z_[0][s], z_[1][s], 0.0f, 0.0f };
+            for (int i = at; i < at + m; ++i)
+            {
+                const auto x = F4 { l[i], r[i], 0.0f, 0.0f };
+                auto y = x + back * f.phaserFeedback;
+                for (auto& s : z)
                 {
-                    auto y = x[i] + back_[c] * f.phaserFeedback;
-                    for (auto& z : z_[c])
-                    {
-                        const auto out = k * y + z;
-                        z = y - k * out;
-                        y = out;
-                    }
-                    back_[c] = y;
-                    x[i] = x[i] * (1.0f - 0.35f * wet) + y * wet;
+                    const auto out = k * y + s;
+                    s = y - k * out;
+                    y = out;
                 }
+                back = y;
+                y = x * (1.0f - 0.35f * wet) + y * wet;
+                l[i] = y[0];
+                r[i] = y[1];
+            }
+            for (int c = 0; c < 2; ++c)
+            {
+                back_[c] = back[c];
+                for (int s = 0; s < 6; ++s)
+                    z_[c][s] = z[s][c];
             }
         }
     }
@@ -288,10 +304,11 @@ public:
             horn_.push (split_[1].tick (0, x));
             drum_.push (split_[0].tick (0, x));
             float out[2];
-            for (int m = 0; m < 2; ++m) // 마이크 둘 (90도쯤 벌려)
+            // 마이크 둘 (90도쯤 벌려): { 나팔 1, 나팔 2, 북 1, 북 2 } 의 코사인 (사인을 반의반 바퀴 앞서)
+            const auto turn = sine (F4 { hornPhase_ + 0.25f, hornPhase_ + 0.56f, drumPhase_ + 0.35f, drumPhase_ + 0.64f });
+            for (int m = 0; m < 2; ++m)
             {
-                const auto a = twoPi * (hornPhase_ + (m == 0 ? 0.0f : 0.31f)), b = -twoPi * (drumPhase_ + (m == 0 ? 0.1f : 0.39f));
-                const auto ca = std::cos (a), cb = std::cos (b);
+                const auto ca = turn[m], cb = turn[2 + m];
                 const auto h = horn_.linear ((0.00095f + 0.00055f * ca) * rate_ + 2.0f) * (0.66f + 0.34f * -ca);
                 const auto d = drum_.linear ((0.0011f + 0.0003f * cb) * rate_ + 2.0f) * (0.86f + 0.14f * -cb);
                 out[m] = tone_.tick (m, h * 1.15f) + d;
@@ -434,61 +451,112 @@ public:
         const auto early = kind_ == 0 ? 0.75f : kind_ == 1 ? 0.4f : 0.0f;
         const auto wet = f.reverb;
         const auto dry = 1.0f - 0.35f * wet;
-        for (int i = 0; i < n; ++i)
+        const auto wob = 7.0f * rate_ / 48000.0f;
+        // 가장 짧은 되먹임보다 짧은 토막으로: 한 토막 안에서는 모든 지연이 이미 넣은 것만 읽으므로 단마다 한꺼번에 셈한다
+        const Now now { decay, early, wet, dry, wob, pre };
+        for (int at = 0; at < n; at += chunk_)
         {
-            const auto x0 = 0.5f * (l[i] + r[i]);
-            pre_.push (band_.low (lowCut_.high (x0)));
-            const auto x1 = pre_.tap (pre);
-            // 처음 되돌아오는 소리 (좌우가 다르다)
-            float eL = 0.0f, eR = 0.0f;
-            if (early > 0.0f)
-            {
-                early_.push (x1);
-                for (int k = 0; k < 6; ++k)
-                {
-                    eL += early_.tap (earlyAt_[0][k]) * earlyGain_[k];
-                    eR += early_.tap (earlyAt_[1][k]) * earlyGain_[k];
-                }
-            }
-            // 입구: 흩뜨리기 넷
-            auto x = x1;
-            for (int k = 0; k < 4; ++k)
-            {
-                const auto g = k < 2 ? 0.75f : 0.625f;
-                const auto d = in_[k].tap (inLen_[k]);
-                const auto y = x - g * d;
-                in_[k].push (y);
-                x = d + g * y;
-            }
-            // 울림통: 두 갈래가 서로의 끝을 받아 돈다
-            wave_.advance (1);
-            const auto wob = 7.0f * rate_ / 48000.0f;
-            const auto endL = delay_[1].tap (len_[1]), endR = delay_[3].tap (len_[3]);
-            float in[2] = { x + decay * endR, x + decay * endL };
-            for (int s = 0; s < 2; ++s)
-            {
-                auto& first = ap_[s * 2];
-                const auto d = first.linear ((float) apLen_[s * 2] + wob * wave_.sine (s * 0.25f));
-                const auto y = in[s] + 0.7f * d;
-                first.push (y);
-                delay_[s * 2].push (d - 0.7f * y);
-                auto z = damp_[s].low (delay_[s * 2].tap (len_[s * 2])) * decay;
-                auto& second = ap_[s * 2 + 1];
-                const auto e = second.tap (apLen_[s * 2 + 1]);
-                const auto v = z - 0.5f * e;
-                second.push (v);
-                delay_[s * 2 + 1].push (e + 0.5f * v);
-            }
-            auto oL = delay_[2].tap (tap_[0]) + delay_[2].tap (tap_[1]) - ap_[3].tap (tap_[2]) + delay_[3].tap (tap_[3])
-                      - delay_[0].tap (tap_[4]) - ap_[1].tap (tap_[5]) - delay_[1].tap (tap_[6]);
-            auto oR = delay_[0].tap (tap_[7]) + delay_[0].tap (tap_[8]) - ap_[1].tap (tap_[9]) + delay_[1].tap (tap_[10])
-                      - delay_[2].tap (tap_[11]) - ap_[3].tap (tap_[12]) - delay_[3].tap (tap_[13]);
-            l[i] = l[i] * dry + (oL * 0.6f + eL * early) * wet;
-            r[i] = r[i] * dry + (oR * 0.6f + eR * early) * wet;
+            const auto m = std::min (chunk_, n - at);
+            if (m == longest)
+                slice<longest> (l + at, r + at, m, now);
+            else
+                slice<0> (l + at, r + at, m, now);
         }
     }
 
 private:
+    struct Now { float decay, early, wet, dry, wob; int pre; };
+    template <int whole> // 거의 늘 꽉 찬 토막이다: 길이를 미리 아는 것으로 따로 만들어 두면 고리를 다 펼 수 있다
+    void slice (float* __restrict left, float* __restrict right, int given, const Now& now) noexcept
+    {
+        const auto m = whole > 0 ? whole : given;
+        const auto [decay, early, wet, dry, wob, pre] = now;
+        float x[longest], spare[longest + 1];
+        for (int i = 0; i < m; ++i)
+            x[i] = band_.low (lowCut_.high (0.5f * (left[i] + right[i])));
+        pre_.push (x, m);
+        pre_.take (pre + m - 1, x, m);
+        // 처음 되돌아오는 소리 (좌우가 다르다)
+        float eL[longest] {}, eR[longest] {};
+        if (early > 0.0f)
+        {
+            early_.push (x, m);
+            for (int k = 0; k < 6; ++k)
+            {
+                add (eL, early_.see (earlyAt_[0][k] + m - 1, m, spare), earlyGain_[k], m);
+                add (eR, early_.see (earlyAt_[1][k] + m - 1, m, spare), earlyGain_[k], m);
+            }
+        }
+        // 입구: 흩뜨리기 넷
+        for (int k = 0; k < 4; ++k)
+        {
+            const auto g = k < 2 ? 0.75f : 0.625f;
+            float d[longest], y[longest];
+            in_[k].take (inLen_[k], d, m);
+            for (int i = 0; i < m; ++i)
+            {
+                y[i] = x[i] - g * d[i];
+                x[i] = d[i] + g * y[i];
+            }
+            in_[k].push (y, m);
+        }
+        // 울림통: 두 갈래가 서로의 끝을 받아 돈다
+        float end[2][longest], turn[longest + 4] {};
+        wave_.walk (turn, m);
+        delay_[3].take (len_[3], end[0], m);
+        delay_[1].take (len_[1], end[1], m);
+        for (int s = 0; s < 2; ++s)
+        {
+            auto& first = ap_[s * 2];
+            float d[longest], y[longest], z[longest];
+            for (int i = 0; i < m; i += 4)
+            {
+                const auto far = (float) apLen_[s * 2] + wob * sine (load (turn + i) + s * 0.25f);
+                for (int j = 0; j < std::min (4, m - i); ++j)
+                    d[i + j] = first.linear (far[j], -(i + j));
+            }
+            for (int i = 0; i < m; ++i)
+            {
+                y[i] = x[i] + decay * end[s][i] + 0.7f * d[i];
+                d[i] = d[i] - 0.7f * y[i];
+            }
+            first.push (y, m);
+            delay_[s * 2].push (d, m);
+            delay_[s * 2].take (len_[s * 2] + m - 1, z, m);
+            for (int i = 0; i < m; ++i)
+                z[i] = damp_[s].low (z[i]) * decay;
+            auto& second = ap_[s * 2 + 1];
+            second.take (apLen_[s * 2 + 1], d, m);
+            for (int i = 0; i < m; ++i)
+            {
+                y[i] = z[i] - 0.5f * d[i];
+                d[i] = d[i] + 0.5f * y[i];
+            }
+            second.push (y, m);
+            delay_[s * 2 + 1].push (d, m);
+        }
+        // 나가는 소리: 울림통의 여러 자리에서
+        struct Tap { const Line& from; float sign; };
+        const Tap taps[2][7] = { { { delay_[2], 1.0f }, { delay_[2], 1.0f }, { ap_[3], -1.0f }, { delay_[3], 1.0f }, { delay_[0], -1.0f }, { ap_[1], -1.0f }, { delay_[1], -1.0f } },
+                                 { { delay_[0], 1.0f }, { delay_[0], 1.0f }, { ap_[1], -1.0f }, { delay_[1], 1.0f }, { delay_[2], -1.0f }, { ap_[3], -1.0f }, { delay_[3], -1.0f } } };
+        for (int c = 0; c < 2; ++c)
+        {
+            float o[longest] {};
+            for (int k = 0; k < 7; ++k)
+                add (o, taps[c][k].from.see (tap_[c * 7 + k] + m - 1, m, spare), taps[c][k].sign, m);
+            auto* to = c == 0 ? left : right;
+            const auto* e = c == 0 ? eL : eR;
+            for (int i = 0; i < m; ++i)
+                to[i] = to[i] * dry + (o[i] * 0.6f + e[i] * early) * wet;
+        }
+    }
+
+    static constexpr int longest = 32;
+    [[gnu::always_inline]] static void add (float* __restrict to, const float* x, float gain, int n) noexcept
+    {
+        for (int i = 0; i < n; ++i)
+            to[i] += x[i] * gain;
+    }
     void build (int kind)
     {
         kind_ = kind;
@@ -501,12 +569,17 @@ private:
         for (int k = 0; k < 4; ++k)
         {
             inLen_[k] = std::max (1, (int) ((float) in[k] * (kind == 0 ? 0.7f : 1.0f) * spread));
-            in_[k].resize (inLen_[k] + 4);
+            in_[k].resize (inLen_[k] + longest);
             apLen_[k] = std::max (24, (int) ((float) ap[k] * size));
-            ap_[k].resize (apLen_[k] + 40);
+            ap_[k].resize (apLen_[k] + 40 + longest);
             len_[k] = std::max (8, (int) ((float) d[k] * size));
-            delay_[k].resize (len_[k] + 4);
+            delay_[k].resize (len_[k] + longest);
         }
+        // 되먹임 가운데 가장 짧은 것 (ap 는 흔들려 짧아질 수 있다)
+        auto shortest = longest;
+        for (int k = 0; k < 4; ++k)
+            shortest = std::min ({ shortest, inLen_[k], len_[k], apLen_[k] - (int) (7.0f * rate_ / 48000.0f) - 1 });
+        chunk_ = std::max (1, shortest);
         for (int k = 0; k < 14; ++k)
             tap_[k] = std::max (1, (int) ((float) taps[k] * size));
         // 벽에서 처음 되돌아오는 소리 (밀리초): 방은 촘촘하게, 홀은 성기게
@@ -521,7 +594,7 @@ private:
     }
 
     float rate_ = 48000.0f;
-    int kind_ = -1, inLen_[4] {}, apLen_[4] {}, len_[4] {}, tap_[14] {}, earlyAt_[2][6] {};
+    int kind_ = -1, chunk_ = 1, inLen_[4] {}, apLen_[4] {}, len_[4] {}, tap_[14] {}, earlyAt_[2][6] {};
     float earlyGain_[6] {};
     Line pre_, early_, in_[4], ap_[4], delay_[4];
     OnePole damp_[2], band_, lowCut_;
@@ -551,33 +624,80 @@ public:
             tone_[k] = 0.0f;
         }
         gate_ = 0.0f;
+        quiet_ = 0;
+        asleep_ = false;
     }
     void process (float* l, float* r, int n, float amount, bool pedal)
     {
+        if (pedal)
+            asleep_ = false;
+        else if (asleep_)
+            return; // 페달을 뗀 지 오래라 줄이 다 멎었다
         const auto goal = pedal ? 1.0f : 0.0f;
         const auto a = 1.0f - std::exp (-1.0f / (0.04f * rate_));
         const auto back = pedal ? 0.9965f : 0.93f;
-        for (int i = 0; i < n; ++i)
+        auto loudest = 0.0f;
+        for (int at = 0; at < n; at += chunk)
         {
-            gate_ += (goal - gate_) * a;
-            const auto x = (l[i] + r[i]) * 0.5f * gate_ * 0.055f;
-            float a0 = 0.0f, b0 = 0.0f;
-            for (int k = 0; k < count; ++k)
+            const auto m = std::min (chunk, n - at);
+            float x[chunk];
+            for (int i = 0; i < m; ++i)
             {
-                const auto y = line_[k].linear (length_[k] - 0.5f);
-                tone_[k] += 0.42f * (y - tone_[k]);
-                line_[k].push (x + tone_[k] * back);
-                a0 += tone_[k] * side_[k];
-                b0 += tone_[k] * (1.0f - side_[k]);
+                gate_ += (goal - gate_) * a;
+                x[i] = (l[at + i] + r[at + i]) * 0.5f * gate_ * 0.055f;
             }
-            l[i] += a0 * amount;
-            r[i] += b0 * amount;
+            // 줄은 저마다 토막보다 훨씬 길어서 (400 표본 넘게) 읽는 것은 모두 앞서 넣은 것이다. 네 줄씩
+            F4 left[chunk] {}, right[chunk] {};
+            for (int k = 0; k < count; k += 4)
+            {
+                float y[4][chunk + 1], back4[4][chunk];
+                for (int j = 0; j < 4; ++j)
+                {
+                    const auto far = length_[k + j] - 0.5f;
+                    const auto whole = (int) far;
+                    const auto f = far - (float) whole;
+                    line_[k + j].take (whole + 1, y[j], m + 1);
+                    for (int i = 0; i < m; ++i)
+                        y[j][i] = y[j][i + 1] * (1.0f - f) + y[j][i] * f;
+                }
+                auto tone = load (tone_ + k);
+                const auto side = load (side_ + k);
+                for (int i = 0; i < m; ++i)
+                {
+                    tone += 0.42f * (F4 { y[0][i], y[1][i], y[2][i], y[3][i] } - tone);
+                    const auto next = x[i] + tone * back;
+                    for (int j = 0; j < 4; ++j)
+                        back4[j][i] = next[j];
+                    left[i] += tone * side;
+                    right[i] += tone * (1.0f - side);
+                }
+                store (tone_ + k, tone);
+                for (int j = 0; j < 4; ++j)
+                    line_[k + j].push (back4[j], m);
+            }
+            for (int i = 0; i < m; ++i)
+            {
+                float a0, b0;
+                sums (left[i], right[i], a0, b0);
+                l[at + i] += a0 * amount;
+                r[at + i] += b0 * amount;
+                loudest = std::max (loudest, std::max (std::abs (a0), std::abs (b0)));
+            }
+        }
+        // 가장 긴 줄을 몇 바퀴 도는 동안(0.1초) -160 dB 아래였으면 멎은 것이다
+        quiet_ = pedal || loudest > 1.0e-8f ? 0 : quiet_ + n;
+        if ((float) quiet_ > 0.1f * rate_)
+        {
+            clear();
+            asleep_ = true;
         }
     }
 
 private:
-    static constexpr int count = 12;
+    static constexpr int count = 12, chunk = 32;
     float rate_ = 48000.0f, length_[count] {}, tone_[count] {}, side_[count] {}, gate_ = 0.0f;
+    int quiet_ = 0;
+    bool asleep_ = false;
     Line line_[count];
 };
 } // namespace fx
@@ -624,8 +744,7 @@ public:
             strings_.process (l, r, n, f.strings, pedal);
         if (amp_.active())
             amp_.process (l, r, n);
-        for (auto& b : eq_)
-            b.process (l, r, n);
+        dsp::Biquad::process ({ &eq_[0], &eq_[1], &eq_[2], &eq_[3], &eq_[4] }, l, r, n);
         if (f.squeeze > 0.001f)
             squeeze_.process (l, r, n, f.squeeze);
         if (f.phaser > 0.001f)
@@ -684,13 +803,18 @@ private:
     void shake (float* l, float* r, int n, const Fx& f)
     {
         wave_.rate (f.tremoloRate, rate_);
-        for (int i = 0; i < n; ++i)
+        for (int at = 0; at < n; at += 4)
         {
-            wave_.advance (1);
-            const auto s = wave_.sine();
+            const auto m = std::min (4, n - at);
+            float turn[4] {};
+            wave_.walk (turn, m);
+            const auto s = dsp::sine (dsp::load (turn));
             const auto a = 1.0f - f.tremolo * 0.5f * (1.0f + s), b = 1.0f - f.tremolo * 0.5f * (1.0f + (f.pan ? -s : s));
-            l[i] *= a;
-            r[i] *= b;
+            for (int i = 0; i < m; ++i)
+            {
+                l[at + i] *= a[i];
+                r[at + i] *= b[i];
+            }
         }
     }
 

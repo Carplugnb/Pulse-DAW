@@ -143,33 +143,54 @@ public:
             for (auto& g : goal_) // 한 바퀴에 여러 건반이 매달리면 그만큼 커지지는 않는다
                 g = g > 1.0f ? 1.0f + 0.55f * (g - 1.0f) : g;
 
-            float mono[chunk] {};
             const auto leak = p.leak * 0.0035f * (any ? 1.0f : 0.0f);
+            // 도는 바퀴만 추려서 넷씩
+            int turning[wheels + 3], count = 0;
             for (int w = 0; w < wheels; ++w)
             {
                 const auto i = (size_t) w;
-                const auto goal = goal_[i] + leak;
-                if (goal < 1.0e-6f && level_[i] < 1.0e-5f)
+                goal_[i] += leak;
+                if (goal_[i] < 1.0e-6f && level_[i] < 1.0e-5f)
                 {
                     level_[i] = 0.0f;
                     phase_[i] += step_[i] * (float) m;
                     phase_[i] -= std::floor (phase_[i]);
-                    continue;
                 }
-                auto ph = phase_[i];
-                auto lv = level_[i];
-                const auto st = step_[i], r = rough_[i];
+                else
+                    turning[count++] = w;
+            }
+            dsp::F4 heard[chunk] {};
+            for (int at4 = 0; at4 < count; at4 += 4)
+            {
+                const auto some = std::min (4, count - at4);
+                dsp::F4 ph {}, lv {}, st {}, r {}, goal {};
+                for (int j = 0; j < some; ++j)
+                {
+                    const auto i = (size_t) turning[at4 + j];
+                    ph[j] = phase_[i];
+                    lv[j] = level_[i];
+                    st[j] = step_[i];
+                    r[j] = rough_[i];
+                    goal[j] = goal_[i];
+                }
                 for (int s = 0; s < m; ++s)
                 {
                     lv += (goal - lv) * snap;
                     ph += st;
-                    ph -= (float) (int) ph;
+                    ph -= dsp::pick (ph >= 1.0f, dsp::splat (1.0f), dsp::splat (0.0f));
                     const auto x = sine (ph);
-                    mono[s] += lv * (x + r * x * x * x);
+                    heard[s] += lv * (x + r * x * x * x);
                 }
-                phase_[i] = ph;
-                level_[i] = lv;
+                for (int j = 0; j < some; ++j)
+                {
+                    const auto i = (size_t) turning[at4 + j];
+                    phase_[i] = ph[j];
+                    level_[i] = lv[j];
+                }
             }
+            float mono[chunk];
+            for (int s = 0; s < m; ++s)
+                mono[s] = dsp::sum (heard[s]);
             quiet_ = any ? 0 : quiet_ + m;
 
             // 스캐너 비브라토: 짧은 지연 줄을 초마다 일곱 번 훑는다
@@ -211,11 +232,11 @@ private:
         for (auto& w : k.wait)
             w = std::max (1, (int) (dice_.unit() * 0.0025f * rate_));
     }
-    static float sine (float p) noexcept // p 0 … 1
+    static dsp::F4 sine (dsp::F4 p) noexcept // p 0 … 1
     {
         // 5차 다항식 (오차 0.02% 안쪽)
-        auto x = p < 0.5f ? p : p - 1.0f;           // -0.5 … 0.5
-        x = x > 0.25f ? 0.5f - x : x < -0.25f ? -0.5f - x : x;
+        auto x = dsp::pick (p < 0.5f, p, p - 1.0f); // -0.5 … 0.5
+        x = dsp::pick (x > 0.25f, 0.5f - x, dsp::pick (x < -0.25f, -0.5f - x, x));
         const auto y = x * dsp::twoPi, q = y * y;
         return y * (1.0f + q * (-0.16666657f + q * (0.0083329f - q * 0.000195f)));
     }

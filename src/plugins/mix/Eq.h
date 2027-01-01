@@ -303,47 +303,94 @@ public:
             madeQ_ = now_.q;
             made_ = true;
         }
-        for (int k = 0; k < count_; ++k)
-        {
-            const auto c = coefs_[k];
-            const auto run = [&c, n] (float* x, double& z1, double& z2)
+        int k = 0;
+        for (; k + 2 <= count_; k += 2)
+            runTwo (k, a, one ? a : b, n);
+        if (k < count_)
+            runOne (k, a, one ? a : b, n);
+
+        const auto slope = (level_ - from) / (float) n;
+        if (one)
+            for (int i = 0; i < n; ++i)
             {
-                auto s1 = z1, s2 = z2;
-                for (int i = 0; i < n; ++i)
-                {
-                    const double in = x[i], out = c.b0 * in + s1;
-                    s1 = c.b1 * in - c.a1 * out + s2;
-                    s2 = c.b2 * in - c.a2 * out;
-                    x[i] = (float) out;
-                }
-                z1 = s1;
-                z2 = s2;
-            };
-            run (a, z1_[k][0], z2_[k][0]);
-            if (! one)
-                run (b, z1_[k][1], z2_[k][1]);
-        }
-        for (int i = 0; i < n; ++i)
-        {
-            const auto mix = from + (level_ - from) * (float) (i + 1) / (float) n;
-            if (one)
-            {
-                const auto d = (a[i] - 0.5f * (middle ? l[i] + r[i] : l[i] - r[i])) * mix;
+                const auto d = (a[i] - 0.5f * (middle ? l[i] + r[i] : l[i] - r[i])) * (from + slope * (float) (i + 1));
                 l[i] += d;
                 r[i] += middle ? d : -d;
             }
-            else
+        else if (from >= 1.0f && level_ >= 1.0f) // 다 켜져 있으면 섞을 것이 없다
+        {
+            std::copy (a, a + n, l);
+            std::copy (b, b + n, r);
+        }
+        else
+            for (int i = 0; i < n; ++i)
             {
+                const auto mix = from + slope * (float) (i + 1);
                 l[i] += (a[i] - l[i]) * mix;
                 r[i] += (b[i] - r[i]) * mix;
             }
-        }
     }
 
     /** 움직이는 대역이 지금 더한 양 (dB) */
     float offset() const noexcept { return offset_; }
 
 private:
+    /** 두 채널을 한꺼번에 (배정밀도 둘이 한 줄에 탄다). 한 줄만 고칠 때는 x 와 y 가 같은 곳이다 */
+    using D2 = double __attribute__ ((vector_size (16)));
+    struct Section
+    {
+        D2 b0, b1, b2, a1, a2, z1, z2;
+        D2 tick (D2 x) noexcept
+        {
+            const auto y = b0 * x + z1;
+            z1 = b1 * x - a1 * y + z2;
+            z2 = b2 * x - a2 * y;
+            return y;
+        }
+    };
+    Section section (int k) const noexcept
+    {
+        const auto& c = coefs_[k];
+        const auto both = [] (double v) { return D2 { v, v }; };
+        return { both (c.b0), both (c.b1), both (c.b2), both (c.a1), both (c.a2), D2 { z1_[k][0], z1_[k][1] }, D2 { z2_[k][0], z2_[k][1] } };
+    }
+    void keep (int k, const Section& s) noexcept
+    {
+        z1_[k][0] = s.z1[0]; z1_[k][1] = s.z1[1];
+        z2_[k][0] = s.z2[0]; z2_[k][1] = s.z2[1];
+    }
+    void runOne (int k, float* x, float* y, int n) noexcept
+    {
+        auto s = section (k);
+        for (int i = 0; i < n; ++i)
+        {
+            const auto out = s.tick (D2 { (double) x[i], (double) y[i] });
+            x[i] = (float) out[0];
+            y[i] = (float) out[1];
+        }
+        keep (k, s);
+    }
+    /** 이어진 둘: 뒤의 것이 한 표본 늦게 따라가면 서로 기다리지 않는다 */
+    void runTwo (int k, float* x, float* y, int n) noexcept
+    {
+        auto s = section (k), t = section (k + 1);
+        const auto cut = [] (D2 v) { return D2 { (double) (float) v[0], (double) (float) v[1] }; }; // 단 사이는 배정밀도가 아니라 소리의 정밀도로
+        auto between = cut (s.tick (D2 { (double) x[0], (double) y[0] }));
+        for (int i = 1; i < n; ++i)
+        {
+            const auto next = cut (s.tick (D2 { (double) x[i], (double) y[i] }));
+            const auto out = t.tick (between);
+            x[i - 1] = (float) out[0];
+            y[i - 1] = (float) out[1];
+            between = next;
+        }
+        const auto out = t.tick (between);
+        x[n - 1] = (float) out[0];
+        y[n - 1] = (float) out[1];
+        keep (k, s);
+        keep (k + 1, t);
+    }
+
     void follow (const float* a, const float* b, int n, bool one) noexcept
     {
         if (! now_.moves())
@@ -360,14 +407,25 @@ private:
         const auto q = shelf ? 0.7f : std::max (0.3f, now_.q);
         probe_.set (now_.freq, q, (float) rate_);
         auto sum = 0.0f;
-        for (int i = 0; i < n; ++i)
+        {
+            const auto ofX = shelf && high ? 1.0f : 0.0f, ofBand = ! shelf ? 1.0f / q : high ? -1.0f / q : 0.0f, ofLow = ! shelf ? 0.0f : high ? -1.0f : 1.0f;
+            dsp::F4 ic1 { probe_.ic1[0], probe_.ic1[1], 0.0f, 0.0f }, ic2 { probe_.ic2[0], probe_.ic2[1], 0.0f, 0.0f }, sums {};
+            for (int i = 0; i < n; ++i)
+            {
+                const auto x = dsp::F4 { a[i], one ? 0.0f : b[i], 0.0f, 0.0f };
+                const auto v3 = x - ic2, v1 = probe_.a1 * ic1 + probe_.a2 * v3, v2 = ic2 + probe_.a2 * ic1 + probe_.a3 * v3;
+                ic1 = 2.0f * v1 - ic1;
+                ic2 = 2.0f * v2 - ic2;
+                const auto y = ofX * x + ofBand * v1 + ofLow * v2;
+                sums += y * y;
+            }
             for (int c = 0; c < (one ? 1 : 2); ++c)
             {
-                const auto x = c == 0 ? a[i] : b[i];
-                const auto low = probe_.low (c, x), band = probe_.band;
-                const auto y = ! shelf ? band / q : high ? x - band / q - low : low;
-                sum += y * y;
+                probe_.ic1[c] = ic1[c];
+                probe_.ic2[c] = ic2[c];
+                sum += sums[c];
             }
+        }
         const auto now = sum / (float) (n * (one ? 1 : 2)) + 1.0e-12f;
         const auto cycle = 1.0f / std::max (30.0f, now_.freq);
         const auto time = now > power_ ? std::max (0.003f, cycle * 1.0f) : 0.09f + cycle * 3.0f;
@@ -462,7 +520,9 @@ public:
             out_.to (s.output + makeup_);
             if (out_.now < -900.0f)
                 out_.now = out_.goal;
-            const auto from = dsp::lin (out_.now), to = dsp::lin (out_.next (k));
+            const auto before = out_.now, after = out_.next (k);
+            const auto from = dsp::lin (before), to = after == before ? from : dsp::lin (after);
+            if (from != 1.0f || to != 1.0f)
             for (int i = 0; i < m; ++i)
             {
                 const auto g = from + (to - from) * (float) (i + 1) / (float) m;

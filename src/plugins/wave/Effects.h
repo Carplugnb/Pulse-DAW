@@ -36,14 +36,31 @@ public:
         }
         const auto from = amount_;
         amount_ = amount;
-        for (int i = 0; i < n; ++i)
+        for (int at = 0; at < n; at += chunk)
+            slice (l + at, r + at, std::min (chunk, n - at), kind, from, amount, mix, at, n);
+    }
+
+private:
+    /** 모두 whole 표본인 묶음에서 first 부터 n 표본 */
+    void slice (float* l, float* r, int n, int kind, float from, float amount, float mix, int first, int whole) noexcept
+    {
+        auto a = amount, push = std::exp2 (a * 6.0f), pull = 1.0f / std::pow (push, 0.62f);
+        /** 양이 움직이는 동안만 표본마다 새로 셈한다 */
+        const auto move = [&] (int i)
         {
-            const auto a = from + (amount - from) * (float) (i + 1) / (float) n;
-            const auto push = std::exp2 (a * 6.0f), pull = 1.0f / std::pow (push, 0.62f);
-            float x[2] = { l[i], r[i] };
-            if (kind == 4)
+            if (from == amount)
+                return;
+            a = from + (amount - from) * (float) (first + i + 1) / (float) whole;
+            push = std::exp2 (a * 6.0f);
+            pull = 1.0f / std::pow (push, 0.62f);
+        };
+        float wet[2][chunk];
+        if (kind == 4)
+            for (int i = 0; i < n; ++i)
             {
                 // 비트 줄이기: 표본을 건너뛰며 붙잡고, 칸을 성기게
+                move (i);
+                const float x[2] = { l[i], r[i] };
                 count_ += 1.0f / (1.0f + a * a * 38.0f);
                 if (count_ >= 1.0f)
                 {
@@ -53,31 +70,36 @@ public:
                         held_[c] = std::round (x[c] * steps) / steps;
                 }
                 for (int c = 0; c < 2; ++c)
-                    x[c] = x[c] + (held_[c] - x[c]) * std::min (1.0f, a * 12.0f);
+                    wet[c][i] = x[c] + (held_[c] - x[c]) * std::min (1.0f, a * 12.0f);
             }
-            else
-                for (int c = 0; c < 2; ++c)
-                {
-                    float a0, a1;
-                    half_.upsample (c, x[c] * push, a0, a1);
-                    x[c] = half_.downsample (c, shape (kind, a0, a), shape (kind, a1, a)) * pull;
-                }
-            for (int c = 0; c < 2; ++c)
-                x[c] = dc_.tick (c, tone_.tick (c, x[c]));
-            l[i] += (x[0] - l[i]) * mix;
-            r[i] += (x[1] - r[i]) * mix;
+        else
+        {
+            dsp::Halfband::Both half (half_);
+            for (int i = 0; i < n; ++i)
+            {
+                move (i);
+                half.downsample (shape (kind, half.upsample (l[i] * push, r[i] * push), a), wet[0][i], wet[1][i]);
+                wet[0][i] *= pull;
+                wet[1][i] *= pull;
+            }
+            half.end (half_);
+        }
+        dsp::Biquad::process (tone_, dc_, wet[0], wet[1], n);
+        for (int i = 0; i < n; ++i)
+        {
+            l[i] += (wet[0][i] - l[i]) * mix;
+            r[i] += (wet[1][i] - r[i]) * mix;
         }
     }
-
-private:
-    static float shape (int kind, float x, float a) noexcept
+    static dsp::F4 shape (int kind, dsp::F4 x, float a) noexcept
     {
+        using dsp::pick, dsp::splat;
         switch (kind)
         {
-            case 1: { const auto y = x + 0.35f * a; const auto s = y > 0.0f ? 1.0f - std::exp (-y) : -1.6f * (1.0f - std::exp (y / 1.6f)); return s - (1.0f - std::exp (-0.35f * a)); }
+            case 1: { const auto y = x + 0.35f * a; const auto up = y > 0.0f; const auto e = 1.0f - dsp::exp (pick (up, -y, y * (1.0f / 1.6f))); return pick (up, e, -1.6f * e) - (1.0f - std::exp (-0.35f * a)); }
             case 2: return dsp::clamp (x, -1.0f, 1.0f);
-            case 3: return std::sin (x * 1.5f);
-            case 5: { const auto s = x > 0.0f ? 1.0f : -1.0f; return s * (1.0f - std::exp (-3.0f * std::abs (x))) * (std::abs (x) > 0.02f ? 1.0f : std::abs (x) * 50.0f); }
+            case 3: { dsp::F4 s, c; dsp::sinCos (x * (1.5f / dsp::twoPi), s, c); return s; }
+            case 5: { const auto size = pick (x < 0.0f, -x, x), y = (1.0f - dsp::exp (-3.0f * size)) * pick (size > 0.02f, splat (1.0f), size * 50.0f); return pick (x > 0.0f, y, -y); }
             default: return dsp::soft (x);
         }
     }
@@ -100,6 +122,12 @@ public:
             split_[2][s].set (dsp::Biquad::Kind::lowpass, 2500.0f, 0.7071f, 0.0f, rate);
             split_[3][s].set (dsp::Biquad::Kind::highpass, 2500.0f, 0.7071f, 0.0f, rate);
         }
+        static constexpr float attack[3] = { 0.030f, 0.012f, 0.006f }, release[3] = { 0.18f, 0.12f, 0.09f };
+        for (int b = 0; b < 3; ++b)
+        {
+            up_[b] = 1.0f - std::exp (-1.0f / (attack[b] * rate_));
+            down_[b] = 1.0f - std::exp (-1.0f / (release[b] * rate_));
+        }
         clear();
     }
     void clear() noexcept
@@ -117,30 +145,33 @@ public:
             return;
         }
         idle_ = false;
-        static constexpr float attack[3] = { 0.030f, 0.012f, 0.006f }, release[3] = { 0.18f, 0.12f, 0.09f };
+        for (int at = 0; at < n; at += chunk)
+            slice (l + at, r + at, std::min (chunk, n - at), amount);
+    }
+
+private:
+    void slice (float* l, float* r, int n, float amount) noexcept
+    {
         static constexpr float makeup[3] = { 1.05f, 0.95f, 1.0f };
-        float up[3], down[3];
-        for (int b = 0; b < 3; ++b)
-        {
-            up[b] = 1.0f - std::exp (-1.0f / (attack[b] * rate_));
-            down[b] = 1.0f - std::exp (-1.0f / (release[b] * rate_));
-        }
+        // 세 대역: 낮은 것 · (나머지에서) 가운데 · 높은 것
+        float split[3][2][chunk];
+        for (int c = 0; c < 2; ++c)
+            for (const auto b : { 0, 2 })
+                std::copy_n (c == 0 ? l : r, n, split[b][c]);
+        dsp::Biquad::process (split_[0][0], split_[0][1], split[0][0], split[0][1], n);
+        dsp::Biquad::process (split_[1][0], split_[1][1], split[2][0], split[2][1], n);
+        for (int c = 0; c < 2; ++c)
+            std::copy_n (split[2][c], n, split[1][c]);
+        dsp::Biquad::process (split_[2][0], split_[2][1], split[1][0], split[1][1], n);
+        dsp::Biquad::process (split_[3][0], split_[3][1], split[2][0], split[2][1], n);
         for (int i = 0; i < n; ++i)
         {
-            float band[3][2];
-            const float in[2] = { l[i], r[i] };
-            for (int c = 0; c < 2; ++c)
-            {
-                band[0][c] = split_[0][1].tick (c, split_[0][0].tick (c, in[c]));
-                const auto rest = split_[1][1].tick (c, split_[1][0].tick (c, in[c]));
-                band[1][c] = split_[2][1].tick (c, split_[2][0].tick (c, rest));
-                band[2][c] = split_[3][1].tick (c, split_[3][0].tick (c, rest));
-            }
+            const float band[3][2] = { { split[0][0][i], split[0][1][i] }, { split[1][0][i], split[1][1][i] }, { split[2][0][i], split[2][1][i] } };
             float out[2] = { 0, 0 };
             for (int b = 0; b < 3; ++b)
             {
                 const auto e = std::max (band[b][0] * band[b][0], band[b][1] * band[b][1]);
-                env_[b] += (e - env_[b]) * (e > env_[b] ? up[b] : down[b]);
+                env_[b] += (e - env_[b]) * (e > env_[b] ? up_[b] : down_[b]);
                 if (((i + b * 5) & 15) == 0)
                 {
                     const auto db = 10.0f * std::log10 (env_[b] + 1.0e-9f);
@@ -160,8 +191,7 @@ public:
         }
     }
 
-private:
-    float rate_ = 48000.0f, env_[3] {}, gain_[3] { 1, 1, 1 }, goal_[3] { 1, 1, 1 };
+    float rate_ = 48000.0f, up_[3] {}, down_[3] {}, env_[3] {}, gain_[3] { 1, 1, 1 }, goal_[3] { 1, 1, 1 };
     dsp::Biquad split_[4][2];
     bool idle_ = true;
 };
@@ -256,8 +286,7 @@ public:
             eq_[2].set (dsp::Biquad::Kind::highShelf, 5500.0f, 0.7f, want[2], rate_);
             std::copy (std::begin (want), std::end (want), std::begin (lastEq_));
         }
-        for (auto& e : eq_)
-            e.process (l, r, n);
+        dsp::Biquad::process ({ &eq_[0], &eq_[1], &eq_[2] }, l, r, n);
 
         const auto goal = dsp::lin (v[volume]);
         const auto from = volume_ < 0.0f ? goal : volume_;

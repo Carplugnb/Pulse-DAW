@@ -209,9 +209,16 @@ public:
         {
             const auto m = std::min (step, n - at);
             bend_ += (bendGoal_ - bend_) * 0.35f;
+            // 넷씩 모아서: 읽기는 따로, 필터는 함께, 더하기는 차례대로
+            Part parts[together];
+            int count = 0;
             for (auto& v : voices_)
-                if (v.on())
-                    render (v, left + at, right + at, m, plays[v.art]);
+                if (v.on() && read (v, parts[count], m, plays[v.art]) && ++count == together)
+                {
+                    finish (parts, count, left + at, right + at, m);
+                    count = 0;
+                }
+            finish (parts, count, left + at, right + at, m);
             at += m;
         }
     }
@@ -221,7 +228,8 @@ public:
 
 private:
     static constexpr int step = 48;      // 이만큼마다 한 번 모양(봉투 · 흔들림)을 새로 셈한다
-    static constexpr int taps = 8, phases = 512;
+    static constexpr int taps = 8, phaseBits = 9, phases = 1 << phaseBits;
+    static constexpr int together = 4;
 
     struct Voice
     {
@@ -235,6 +243,8 @@ private:
         float env = 0.0f, last = 0.0f;    // 봉투 (선형), 앞 토막 끝의 크기
         float attackStep = 0.0f, decayTo = 1.0f, releaseMul = 1.0f, killMul = 1.0f;
         float open = 0.0f, detune = 0.0f;
+        float bend = 1.0e9f, speed = 1.0f; // 앞 토막의 음높이(반음)와 그 빠르기: 그대로면 다시 셈하지 않는다
+        float bright = -1.0f, edge = -1.0f; // 필터를 마지막으로 맞춘 자리와 울림
         int wait = 0;
         std::int64_t age = 0;
         bool released = false, pedalled = false, noise = false, dying = false, filtered = false;
@@ -453,12 +463,22 @@ private:
     }
 
     //==============================================================================
-    void render (Voice& v, float* left, float* right, int n, const Play& p)
+    /** 목소리 하나가 이번 토막에 낸 소리 (필터와 크기는 아직) */
+    struct Part
+    {
+        Voice* voice;
+        float level;
+        bool stereo, filtered;
+        alignas (16) float out[2][step];
+    };
+
+    /** 녹음에서 이번 토막만큼 읽는다. 낼 소리가 없으면 false */
+    bool read (Voice& v, Part& part, int n, const Play& p)
     {
         if (v.wait > 0)
         {
             v.wait -= n;
-            return;
+            return false;
         }
         // 봉투
         if (v.env < 1.0f && ! v.released && ! v.dying && v.attackStep > 0.0f)
@@ -480,7 +500,8 @@ private:
         float shape = v.env;
         if (s.loopEnd > 0 && s.fall > 0.0f && v.pos > s.loopStart)
             shape *= dsp::lin (-s.fall * (float) ((v.pos - s.loopStart) / pack_->rate));
-        const auto level = shape * v.gain;
+        part.voice = &v;
+        part.level = shape * v.gain;
 
         // 음높이
         if (v.slide != 0.0f)
@@ -491,7 +512,12 @@ private:
         const auto depth = p.vibrato * dsp::clamp (((float) v.age / (float) rate_ - p.vibratoDelay) * 3.0f, 0.0f, 1.0f) + mod_ * p.modVibrato;
         if (depth > 0.1f && ! v.noise)
             bend += depth * 0.01f * std::sin (dsp::twoPi * p.vibratoRate * (float) v.age / (float) rate_);
-        const auto speed = dsp::semis (bend) * (float) (pack_->rate / rate_);
+        if (bend != v.bend)
+        {
+            v.bend = bend;
+            v.speed = dsp::semis (bend) * (float) (pack_->rate / rate_);
+        }
+        const auto speed = v.speed;
 
         // 원본에서 필요한 만큼 꺼낸다
         const auto whole = (std::int64_t) v.pos;
@@ -507,41 +533,16 @@ private:
             // 아직 안 풀렸다: 첫머리면 기다리고, 가운데면 조용히 줄인다
             ++dropouts_;
             if (whole == 0 && s.headReady.load() < std::min (s.headFrames, count))
-                return;
+                return false;
         }
 
         const auto& kernel = kernels()[speed <= 1.2f ? 0 : speed <= 1.7f ? 1 : speed <= 2.6f ? 2 : 3];
-        float outL[step], outR[step];
-        const auto stereo = s.channels > 1;
-        auto frac = (float) (v.pos - (double) whole);
-        int at = 0;
-        for (int i = 0; i < n; ++i)
-        {
-            const auto ph = frac * (float) phases;
-            const auto k = std::min (phases - 1, (int) ph);
-            const auto mix = ph - (float) k;
-            const auto* a = kernel.c[k];
-            const auto* b = kernel.c[k + 1];
-            float c[taps];
-            for (int t = 0; t < taps; ++t)
-                c[t] = a[t] + (b[t] - a[t]) * mix;
-            float l = 0.0f, r = 0.0f;
-            const auto* x = srcL + at;
-            for (int t = 0; t < taps; ++t)
-                l += x[t] * c[t];
-            if (stereo)
-            {
-                const auto* y = srcR + at;
-                for (int t = 0; t < taps; ++t)
-                    r += y[t] * c[t];
-            }
-            outL[i] = l;
-            outR[i] = r;
-            frac += speed;
-            const auto whole2 = (int) frac;
-            at = std::min (at + whole2, count - taps);
-            frac -= (float) whole2;
-        }
+        part.stereo = s.channels > 1;
+        const auto frac = v.pos - (double) whole;
+        if (part.stereo)
+            resample<true> (kernel, srcL, srcR, count - taps, frac, speed, part.out[0], part.out[1], n);
+        else
+            resample<false> (kernel, srcL, srcR, count - taps, frac, speed, part.out[0], part.out[1], n);
         v.pos += (double) speed * n;
         s.want.store (std::max (s.want.load (std::memory_order_relaxed), (int) std::min<double> (v.pos, s.frames)), std::memory_order_relaxed);
 
@@ -553,31 +554,108 @@ private:
             if (f < 17000.0f || v.filtered)
             {
                 v.filtered = true;
-                v.filter.set (dsp::clamp (f, 60.0f, 20000.0f), p.resonance, (float) rate_);
-                for (int i = 0; i < n; ++i)
-                    outL[i] = v.filter.low (0, outL[i]);
-                if (stereo)
-                    for (int i = 0; i < n; ++i)
-                        outR[i] = v.filter.low (1, outR[i]);
+                if (f != v.bright || p.resonance != v.edge)
+                {
+                    v.bright = f;
+                    v.edge = p.resonance;
+                    v.filter.set (dsp::clamp (f, 60.0f, 20000.0f), p.resonance, (float) rate_);
+                }
+            }
+        }
+        part.filtered = v.filtered && ! v.noise;
+        return true;
+    }
+
+    /** 여덟 표본을 이어 읽는다. 자리는 32비트 정수에 32비트 소수: 표본마다 더하기 한 번이면 된다 */
+    template <bool stereo>
+    static void resample (const Kernel& kernel, const float* srcL, const float* srcR, int last, double frac, float speed, float* outL, float* outR, int n) noexcept
+    {
+        constexpr auto one = 4294967296.0;
+        constexpr int below = 32 - phaseBits;
+        auto pos = (std::uint64_t) (frac * one);
+        const auto forward = (std::uint64_t) ((double) speed * one);
+        for (int i = 0; i < n; ++i)
+        {
+            const auto at = (int) std::min<std::uint64_t> (pos >> 32, (std::uint64_t) last);
+            const auto part = (std::uint32_t) pos;
+            const auto k = part >> below;
+            const auto mix = (float) (int) (part & ((1u << below) - 1)) * (1.0f / (float) (1u << below));
+            const auto *a = kernel.c[k], *b = kernel.c[k + 1];
+            const auto a0 = dsp::load (a), a1 = dsp::load (a + 4);
+            const auto c0 = a0 + (dsp::load (b) - a0) * mix, c1 = a1 + (dsp::load (b + 4) - a1) * mix;
+            const auto l = dsp::load (srcL + at) * c0 + dsp::load (srcL + at + 4) * c1;
+            if constexpr (stereo)
+                dsp::sums (l, dsp::load (srcR + at) * c0 + dsp::load (srcR + at + 4) * c1, outL[i], outR[i]);
+            else
+                outL[i] = dsp::sum (l);
+            pos += forward;
+        }
+    }
+
+    /** 모은 목소리의 필터를 넷씩 함께 돌리고, 크기를 곱해 더한다 */
+    void finish (Part* parts, int count, float* left, float* right, int n)
+    {
+        struct { dsp::Svf* f; int c; float* x; } lanes[together * 2];
+        int used = 0;
+        for (int i = 0; i < count; ++i)
+            if (parts[i].filtered)
+                for (int c = 0; c < (parts[i].stereo ? 2 : 1); ++c)
+                    lanes[used++] = { &parts[i].voice->filter, c, parts[i].out[c] };
+        for (int at = 0; at < used; at += 4)
+        {
+            const auto some = std::min (4, used - at);
+            dsp::F4 a1 {}, a2 {}, a3 {}, ic1 {}, ic2 {};
+            float nothing[step] {}, *x[4] { nothing, nothing, nothing, nothing };
+            for (int j = 0; j < some; ++j)
+            {
+                const auto& w = lanes[at + j];
+                a1[j] = w.f->a1; a2[j] = w.f->a2; a3[j] = w.f->a3;
+                ic1[j] = w.f->ic1[w.c]; ic2[j] = w.f->ic2[w.c];
+                x[j] = w.x;
+            }
+            for (int i = 0; i < n; ++i)
+            {
+                const auto v3 = dsp::F4 { x[0][i], x[1][i], x[2][i], x[3][i] } - ic2;
+                const auto v1 = a1 * ic1 + a2 * v3, v2 = ic2 + a2 * ic1 + a3 * v3;
+                ic1 = 2.0f * v1 - ic1;
+                ic2 = 2.0f * v2 - ic2;
+                x[0][i] = v2[0]; x[1][i] = v2[1]; x[2][i] = v2[2]; x[3][i] = v2[3];
+            }
+            for (int j = 0; j < some; ++j)
+            {
+                const auto& w = lanes[at + j];
+                w.f->ic1[w.c] = ic1[j];
+                w.f->ic2[w.c] = ic2[j];
             }
         }
 
-        // 더하기
-        auto g = v.last;
-        const auto dg = (level - v.last) / (float) n;
-        const auto* rightIn = stereo ? outR : outL;
-        for (int i = 0; i < n; ++i)
+        for (int k = 0; k < count; ++k)
         {
-            g += dg;
-            left[i] += outL[i] * g * v.left;
-            right[i] += rightIn[i] * g * v.right;
-        }
-        v.last = level;
-        v.age += n;
+            auto& v = *parts[k].voice;
+            const auto level = parts[k].level, from = v.last, dg = (level - from) / (float) n;
+            const auto *l = parts[k].out[0], *r = parts[k].stereo ? parts[k].out[1] : l;
+            int i = 0;
+            const auto ramp = dsp::F4 { 1.0f, 2.0f, 3.0f, 4.0f };
+            for (; i + 4 <= n; i += 4)
+            {
+                const auto g = from + dg * (ramp + (float) i);
+                dsp::store (left + i, dsp::load (left + i) + dsp::load (l + i) * g * v.left);
+                dsp::store (right + i, dsp::load (right + i) + dsp::load (r + i) * g * v.right);
+            }
+            for (; i < n; ++i)
+            {
+                const auto g = from + dg * (float) (i + 1);
+                left[i] += l[i] * g * v.left;
+                right[i] += r[i] * g * v.right;
+            }
+            v.last = level;
+            v.age += n;
 
-        const auto ended = s.loopEnd == 0 && v.pos >= (double) s.frames;
-        if (ended || (v.env < 1.0e-4f && (v.released || v.dying)) || (level < 3.0e-6f && v.age > step * 8 && (v.attackStep <= 0.0f || v.released || v.dying)))
-            free (v);
+            const auto& s = *v.sample;
+            const auto ended = s.loopEnd == 0 && v.pos >= (double) s.frames;
+            if (ended || (v.env < 1.0e-4f && (v.released || v.dying)) || (level < 3.0e-6f && v.age > step * 8 && (v.attackStep <= 0.0f || v.released || v.dying)))
+                free (v);
+        }
     }
 
     const SoundPack* pack_ = nullptr;
