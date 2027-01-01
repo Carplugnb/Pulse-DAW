@@ -308,19 +308,13 @@ public:
         }
 
        #if JUCE_MODAL_LOOPS_PERMITTED
-        if (commandLine.contains ("--paintbench"))
-        {
-            setApplicationReturnValue (benchMain (true));
-            quit();
-            return;
-        }
-
-        if (commandLine.contains ("--perfbench"))
-        {
-            setApplicationReturnValue (benchMain (false));
-            quit();
-            return;
-        }
+        for (const auto* which : { "paint", "perf", "dsp" })
+            if (commandLine.contains (juce::String ("--") + which + "bench"))
+            {
+                setApplicationReturnValue (benchMain (which));
+                quit();
+                return;
+            }
 
         if (commandLine.contains ("--uitest"))
         {

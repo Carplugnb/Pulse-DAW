@@ -31,7 +31,12 @@ struct Table
     static int levelFor (float step) noexcept
     {
         const auto need = step * (float) harmonics / 0.583f;
-        return need <= 1.0f ? 0 : std::min (levels - 1, (int) std::ceil (2.0f * std::log2 (need)));
+        if (need <= 1.0f)
+            return 0;
+        // 2 log2(need) 를 올린 것: 제곱의 지수만 보면 된다 (겹친 소리마다 묶음마다 하므로 로그를 부르지 않는다)
+        int power = 0;
+        const auto rest = std::frexp (need * need, &power); // rest × 2^power, rest 는 0.5 … 1
+        return std::min (levels - 1, rest > 0.5f ? power : power - 1);
     }
 };
 

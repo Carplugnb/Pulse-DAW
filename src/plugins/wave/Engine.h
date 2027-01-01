@@ -441,11 +441,17 @@ private:
         }
         const auto touch = 1.0f - m[velocity] * (1.0f - v.velocity);
         const auto level = s[env1] * std::max (0.0f, v.killed) * touch * touch * 0.34f;
-        auto g = v.last;
-        const auto dg = (level - g) / (float) n;
-        for (int i = 0; i < n; ++i)
+        const auto dg = (level - v.last) / (float) n;
+        int i = 0;
+        for (; i + 4 <= n; i += 4)
         {
-            g += dg;
+            const auto g = v.last + dg * (dsp::F4 { 1, 2, 3, 4 } + (float) i);
+            dsp::store (left + i, dsp::load (left + i) + (dsp::load (in[0][0] + i) + dsp::load (in[1][0] + i) + dsp::load (in[3][0] + i)) * g);
+            dsp::store (right + i, dsp::load (right + i) + (dsp::load (in[0][1] + i) + dsp::load (in[1][1] + i) + dsp::load (in[3][1] + i)) * g);
+        }
+        for (; i < n; ++i)
+        {
+            const auto g = v.last + dg * (float) (i + 1);
             left[i] += (in[0][0][i] + in[1][0][i] + in[3][0][i]) * g;
             right[i] += (in[0][1][i] + in[1][1][i] + in[3][1][i]) * g;
         }

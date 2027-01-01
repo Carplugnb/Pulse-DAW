@@ -1,6 +1,9 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <atomic>
+#include <bit>
+#include <deque>
 #include <vector>
 
 namespace pd::own
@@ -92,14 +95,28 @@ public:
             }
             addParameter (p);
             params_.push_back (p);
+            floats_.push_back (dynamic_cast<juce::AudioParameterFloat*> (p));
+            seen_.emplace_back (~juce::uint64 {});
         }
     }
 
     /** 지금 값 (소리 스레드에서 불러도 된다) */
     float get (int index) const
     {
+        // 값은 0 … 1 로 바꿨다가 되돌린 것이다 (저장하고 읽어 들일 때와 같은 반올림). 로그와 지수가 드는데 소리 묶음마다 손잡이를
+        // 백 개 넘게 읽으므로, 본디 값이 그대로면 지난번에 바꿔 둔 것을 준다. 두 값을 한 덩이로 두어 여러 스레드가 함께 읽어도 된다
         const auto* p = params_[(size_t) index];
-        return p->convertFrom0to1 (p->getValue());
+        const auto* f = floats_[(size_t) index];
+        if (f == nullptr)
+            return p->convertFrom0to1 (p->getValue());
+        auto& seen = seen_[(size_t) index];
+        const auto raw = f->get();
+        const auto now = (juce::uint64) std::bit_cast<juce::uint32> (raw);
+        if (const auto was = seen.load (std::memory_order_relaxed); (was >> 32) == now)
+            return std::bit_cast<float> ((juce::uint32) was);
+        const auto v = p->convertFrom0to1 (p->convertTo0to1 (raw));
+        seen.store (now << 32 | std::bit_cast<juce::uint32> (v), std::memory_order_relaxed);
+        return v;
     }
     int indexOf (const juce::String& id) const
     {
@@ -215,6 +232,8 @@ private:
     const std::vector<Knob> knobs_;
     const std::vector<Preset> presets_;
     std::vector<juce::RangedAudioParameter*> params_;
+    std::vector<juce::AudioParameterFloat*> floats_; // 값이 이어지는 손잡이만 (고르기 · 켜고 끄기는 nullptr)
+    mutable std::deque<std::atomic<juce::uint64>> seen_; // 앞 32 비트는 본디 값, 뒤 32 비트는 get() 이 줄 값
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Processor)
 };

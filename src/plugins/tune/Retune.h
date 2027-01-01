@@ -80,9 +80,10 @@ private:
     {
         used_ = window;
         const auto length = window + maxLag_ + 2;
-        float x[size];
+        float x[size + 16]; // 열여섯씩 견주느라 끝을 조금 넘겨 읽는다
         for (int i = 0; i < length; ++i)
             x[i] = ring_[(at_ - length + i) & (size - 1)];
+        std::fill (x + length, x + length + 16, 0.0f);
 
         // 가장 새로운 창 [끝 - window, 끝) 과, 그보다 lag 만큼 앞의 창을 견준다. 앞 창의 에너지는 하나씩 더하고 빼며 잇는다
         const auto* now = x + length - window;
@@ -95,13 +96,26 @@ private:
             return false;
         }
         float before = energy;
+        constexpr int together = 16; // 열여섯 자리를 한꺼번에: 자리마다 더하는 차례는 하나씩 할 때와 같다
+        float alike[size / 2 + together];
+        for (int from = 0; from <= maxLag_ + 1; from += together)
+        {
+            dsp::F4 sum[together / 4] {};
+            const auto top = std::min (from + together - 1, maxLag_ + 1); // 이 묶음에서 가장 먼 자리
+            const auto* then = now - top;
+            for (int j = 0; j < window; ++j)
+                for (int v = 0; v < together / 4; ++v)
+                    sum[v] += dsp::load (then + j + 4 * v) * now[j];
+            float r[together];
+            for (int v = 0; v < together / 4; ++v)
+                dsp::store (r + 4 * v, sum[v]);
+            for (int lag = from; lag <= top; ++lag)
+                alike[lag] = r[top - lag];
+        }
         for (int lag = 0; lag <= maxLag_ + 1; ++lag)
         {
             const auto* then = now - lag;
-            float r = 0.0f;
-            for (int j = 0; j < window; ++j)
-                r += now[j] * then[j];
-            n_[lag] = 2.0f * r / (energy + before + 1.0e-12f);
+            n_[lag] = 2.0f * alike[lag] / (energy + before + 1.0e-12f);
             if (lag <= maxLag_)
                 before += then[-1] * then[-1] - then[window - 1] * then[window - 1];
         }

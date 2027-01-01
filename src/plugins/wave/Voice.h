@@ -17,7 +17,12 @@ struct Link
 constexpr int maxLinks = 32;
 
 /** 손잡이의 범위 (모듈레이션이 넘지 않게) */
-struct Range { float low = 0, high = 1; bool log = false; };
+struct Range
+{
+    float low = 0, high = 1;
+    bool log = false;
+    float octaves = log ? std::log2 (high / std::max (1.0e-3f, low)) : 0.0f; // 로그 손잡이의 끝에서 끝까지
+};
 
 /** 소리 스레드가 한 묶음 동안 쓰는 것 전부 */
 struct Patch
@@ -39,7 +44,7 @@ inline float moved (const Range& r, float base, float by) noexcept
     if (r.log)
     {
         const auto low = std::max (1.0e-3f, r.low);
-        return dsp::clamp (std::max (low, base) * std::exp2 (by * std::log2 (r.high / low)), r.low, r.high);
+        return dsp::clamp (std::max (low, base) * std::exp2 (by * r.octaves), r.low, r.high);
     }
     return dsp::clamp (base + by * (r.high - r.low), r.low, r.high);
 }
@@ -205,10 +210,13 @@ public:
             std::memcpy (dry[1], r, sizeof (float) * (size_t) n);
         }
         if (driveDb > 0.05f && kind != ladder)
-            for (int i = 0; i < n; ++i)
+            for (auto* x : { l, r })
             {
-                l[i] = dsp::soft (l[i] * push) * pull;
-                r[i] = dsp::soft (r[i] * push) * pull;
+                int i = 0;
+                for (; i + 4 <= n; i += 4)
+                    dsp::store (x + i, dsp::soft (dsp::load (x + i) * push) * pull);
+                for (; i < n; ++i)
+                    x[i] = dsp::soft (x[i] * push) * pull;
             }
         // 묶음 안에서 절반씩 두 번에 나눠 움직인다 (빠른 엔벨로프에서 계단 소리가 나지 않게)
         const auto half = n / 2;
@@ -235,72 +243,133 @@ private:
         c.a3 = c.g * c.a2;
         return c;
     }
-    /** 상태 변수 필터 한 단. low · band 를 준다 */
-    static void tick (const Coefficients& c, float (&z)[2], float x, float& low, float& band) noexcept
+    using F4 = dsp::F4;
+    /** 상태 변수 필터 한 단을 네 자리 함께. low · band 를 준다 */
+    struct Stage
     {
-        const auto v3 = x - z[1], v1 = c.a1 * z[0] + c.a2 * v3, v2 = z[1] + c.a2 * z[0] + c.a3 * v3;
-        z[0] = 2.0f * v1 - z[0];
-        z[1] = 2.0f * v2 - z[1];
-        low = v2;
-        band = v1;
+        F4 a1, a2, a3, z0, z1;
+        void tick (F4 x, F4& low, F4& band) noexcept
+        {
+            const auto v3 = x - z1, v1 = a1 * z0 + a2 * v3, v2 = z1 + a2 * z0 + a3 * v3;
+            z0 = 2.0f * v1 - z0;
+            z1 = 2.0f * v2 - z1;
+            low = v2;
+            band = v1;
+        }
+    };
+    /** 두 채널을 앞 두 자리와 뒤 두 자리에: a 단과 b 단 (같아도 된다) */
+    Stage stage (const Coefficients& a, int unitA, const Coefficients& b, int unitB) const noexcept
+    {
+        return { F4 { a.a1, a.a1, b.a1, b.a1 }, F4 { a.a2, a.a2, b.a2, b.a2 }, F4 { a.a3, a.a3, b.a3, b.a3 },
+                 F4 { z_[0][unitA][0], z_[1][unitA][0], z_[0][unitB][0], z_[1][unitB][0] }, F4 { z_[0][unitA][1], z_[1][unitA][1], z_[0][unitB][1], z_[1][unitB][1] } };
+    }
+    void keep (const Stage& s, int unitA, int unitB) noexcept
+    {
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            z_[ch][unitB][0] = s.z0[2 + ch]; z_[ch][unitB][1] = s.z1[2 + ch];
+            z_[ch][unitA][0] = s.z0[ch];     z_[ch][unitA][1] = s.z1[ch];
+        }
+    }
+    /** 울림에 따라 달라지는 것 (거듭제곱): 손잡이가 그대로면 다시 셈하지 않는다 */
+    void sharpen (float reso) noexcept
+    {
+        if (reso == lastReso_)
+            return;
+        lastReso_ = reso;
+        sharp12_ = 0.7071f * std::pow (28.0f, reso * reso * 0.35f + reso * 0.65f);
+        sharp24_ = 1.3066f * std::pow (12.0f, reso);
     }
 
     void run (float* l, float* r, int n, int kind, float hz, float reso, float push, float pull) noexcept
     {
+        if (n < 1)
+            return;
         float* x[2] = { l, r };
-        const auto q = 0.7071f * std::pow (28.0f, reso * reso * 0.35f + reso * 0.65f);
         switch (kind)
         {
             case low12: case high12: case band12: case notch:
             {
-                const auto c = svf (hz, q);
-                for (int ch = 0; ch < 2; ++ch)
-                    for (int i = 0; i < n; ++i)
-                    {
-                        const auto in = x[ch][i];
-                        float low, band;
-                        tick (c, z_[ch][0], in, low, band);
-                        x[ch][i] = kind == low12 ? low : kind == high12 ? in - c.k * band - low : kind == band12 ? band * c.k * (1.0f + reso) : in - c.k * band;
-                    }
+                sharpen (reso);
+                const auto c = svf (hz, sharp12_);
+                auto s = stage (c, 0, c, 0);
+                // 나가는 소리 = 들어온 것 · 대역 · 저역을 이만큼씩
+                const auto in = kind == low12 || kind == band12 ? 0.0f : 1.0f, mid = kind == low12 ? 0.0f : kind == band12 ? c.k * (1.0f + reso) : -c.k;
+                const auto bass = kind == low12 ? 1.0f : kind == high12 ? -1.0f : 0.0f;
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto v = F4 { l[i], r[i], 0.0f, 0.0f };
+                    F4 low, band;
+                    s.tick (v, low, band);
+                    const auto y = in * v + mid * band + bass * low;
+                    l[i] = y[0];
+                    r[i] = y[1];
+                }
+                keep (s, 0, 0);
                 break;
             }
             case low24: case high24:
             {
-                // 네 단: 앞 단은 판판하게, 뒤 단에 울림을 준다
-                const auto c0 = svf (hz, 0.5412f + 0.16f * reso), c1 = svf (hz, 1.3066f * std::pow (12.0f, reso));
+                // 네 단: 앞 단은 판판하게, 뒤 단에 울림을 준다. 뒤 단은 한 표본 늦게 따라가며 같은 줄에 탄다
+                sharpen (reso);
+                const auto c0 = svf (hz, 0.5412f + 0.16f * reso), c1 = svf (hz, sharp24_);
                 const auto tame = 1.0f / (1.0f + 0.9f * reso);
-                for (int ch = 0; ch < 2; ++ch)
-                    for (int i = 0; i < n; ++i)
-                    {
-                        const auto in = x[ch][i];
-                        float low, band;
-                        tick (c0, z_[ch][0], in, low, band);
-                        const auto y = kind == low24 ? low : in - c0.k * band - low;
-                        tick (c1, z_[ch][1], y, low, band);
-                        x[ch][i] = (kind == low24 ? low : y - c1.k * band - low) * tame;
-                    }
+                const auto high = kind == high24;
+                const auto in = high ? 1.0f : 0.0f, bass = high ? -1.0f : 1.0f;
+                const auto mid = high ? F4 { -c0.k, -c0.k, -c1.k, -c1.k } : F4 {};
+                auto s = stage (c0, 0, c1, 1);
+                const auto pass = [&] (F4 v) noexcept
+                {
+                    F4 low, band;
+                    s.tick (v, low, band);
+                    return in * v + mid * band + bass * low;
+                };
+                const auto half = [&] (F4 v, bool second) noexcept // 처음과 끝: 한 단만 나아간다
+                {
+                    const auto z0 = s.z0, z1 = s.z1;
+                    const auto y = pass (v);
+                    const auto moves = second ? dsp::I4 { 0, 0, -1, -1 } : dsp::I4 { -1, -1, 0, 0 };
+                    s.z0 = dsp::pick (moves, s.z0, z0);
+                    s.z1 = dsp::pick (moves, s.z1, z1);
+                    return y;
+                };
+                auto y = half (F4 { l[0], r[0], 0.0f, 0.0f }, false);
+                for (int i = 1; i < n; ++i)
+                {
+                    y = pass (F4 { l[i], r[i], y[0], y[1] });
+                    l[i - 1] = y[2] * tame;
+                    r[i - 1] = y[3] * tame;
+                }
+                y = half (F4 { 0.0f, 0.0f, y[0], y[1] }, true);
+                l[n - 1] = y[2] * tame;
+                r[n - 1] = y[3] * tame;
+                keep (s, 0, 1);
                 break;
             }
             case ladder:
             {
                 const auto g = std::tan (dsp::pi * hz / rate_), G = g / (1.0f + g), k = 4.05f * reso, G4 = G * G * G * G;
                 const auto makeup = 1.0f + 0.3f * k;
-                for (int ch = 0; ch < 2; ++ch)
+                const auto s0 = k * G * G * G / (1.0f + g), s1 = k * G * G / (1.0f + g), s2 = k * G / (1.0f + g), s3 = k / (1.0f + g);
+                const auto in = push * 1.15f, ease = 1.0f / (1.0f + k * G4), out = pull * makeup * 0.87f;
+                F4 z[4];
+                for (int s = 0; s < 4; ++s)
+                    z[s] = F4 { all_[0][s], all_[1][s], 0.0f, 0.0f };
+                for (int i = 0; i < n; ++i)
                 {
-                    auto& z = all_[ch];
-                    for (int i = 0; i < n; ++i)
+                    auto u = dsp::soft ((F4 { l[i], r[i], 0.0f, 0.0f } * in - (s0 * z[0] + s1 * z[1] + (s2 * z[2] + s3 * z[3]))) * ease);
+                    for (auto& s : z)
                     {
-                        const auto S = (G * G * G * z[0] + G * G * z[1] + G * z[2] + z[3]) / (1.0f + g);
-                        auto u = dsp::soft ((x[ch][i] * push * 1.15f - k * S) / (1.0f + k * G4));
-                        for (int s = 0; s < 4; ++s)
-                        {
-                            const auto d = (u - z[s]) * G, y = d + z[s];
-                            z[s] = y + d;
-                            u = y;
-                        }
-                        x[ch][i] = u * pull * makeup * 0.87f;
+                        const auto d = (u - s) * G, y = d + s;
+                        s = y + d;
+                        u = y;
                     }
+                    l[i] = u[0] * out;
+                    r[i] = u[1] * out;
                 }
+                for (int s = 0; s < 4; ++s)
+                    for (int ch = 0; ch < 2; ++ch)
+                        all_[ch][s] = z[s][ch];
                 break;
             }
             case comb: case combInverse:
@@ -337,40 +406,57 @@ private:
                 const auto i0 = std::min (3, (int) p);
                 const auto f = p - (float) i0;
                 const auto width = 4.0f + 14.0f * reso;
-                float out[2][chunk] {};
+                Coefficients c[3];
+                float g[3];
                 for (int k = 0; k < 3; ++k)
                 {
-                    const auto c = svf (hz3[i0][k] + (hz3[i0 + 1][k] - hz3[i0][k]) * f, width * (k == 0 ? 0.8f : 1.2f));
-                    const auto g = dsp::lin (db3[i0][k] + (db3[i0 + 1][k] - db3[i0][k]) * f) * c.k * (1.6f + 1.4f * reso);
-                    for (int ch = 0; ch < 2; ++ch)
-                        for (int i = 0; i < n; ++i)
-                        {
-                            float low, band;
-                            tick (c, z_[ch][k], x[ch][i], low, band);
-                            out[ch][i] += g * band;
-                        }
+                    c[k] = svf (hz3[i0][k] + (hz3[i0 + 1][k] - hz3[i0][k]) * f, width * (k == 0 ? 0.8f : 1.2f));
+                    g[k] = dsp::lin (db3[i0][k] + (db3[i0 + 1][k] - db3[i0][k]) * f) * c[k].k * (1.6f + 1.4f * reso);
                 }
-                for (int ch = 0; ch < 2; ++ch)
-                    std::memcpy (x[ch], out[ch], sizeof (float) * (size_t) n);
+                auto a = stage (c[0], 0, c[1], 1), b = stage (c[2], 2, c[2], 2);
+                const auto ga = F4 { g[0], g[0], g[1], g[1] };
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto v = F4 { l[i], r[i], l[i], r[i] };
+                    F4 low, band, band2;
+                    a.tick (v, low, band);
+                    b.tick (v, low, band2);
+                    band *= ga;
+                    l[i] = band[0] + band[2] + g[2] * band2[0];
+                    r[i] = band[1] + band[3] + g[2] * band2[1];
+                }
+                keep (a, 0, 1);
+                keep (b, 2, 2);
                 break;
             }
             case phaserFilter:
             {
                 const auto g = std::tan (dsp::pi * hz / rate_), a = (g - 1.0f) / (g + 1.0f);
                 const auto feed = 0.9f * reso;
-                for (int ch = 0; ch < 2; ++ch)
-                    for (int i = 0; i < n; ++i)
+                F4 z[6], last { combLow_[0], combLow_[1], 0.0f, 0.0f };
+                for (int s = 0; s < 6; ++s)
+                    z[s] = F4 { all_[0][s], all_[1][s], 0.0f, 0.0f };
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto in = F4 { l[i], r[i], 0.0f, 0.0f };
+                    auto y = in + feed * dsp::soft (last);
+                    for (auto& s : z)
                     {
-                        auto y = x[ch][i] + feed * dsp::soft (combLow_[ch]);
-                        for (int s = 0; s < 6; ++s)
-                        {
-                            const auto v = a * y + all_[ch][s];
-                            all_[ch][s] = y - a * v;
-                            y = v;
-                        }
-                        combLow_[ch] = y;
-                        x[ch][i] = 0.62f * (x[ch][i] + y);
+                        const auto v = a * y + s;
+                        s = y - a * v;
+                        y = v;
                     }
+                    last = y;
+                    y = 0.62f * (in + y);
+                    l[i] = y[0];
+                    r[i] = y[1];
+                }
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    combLow_[ch] = last[ch];
+                    for (int s = 0; s < 6; ++s)
+                        all_[ch][s] = z[s][ch];
+                }
                 break;
             }
             default: break;
@@ -389,6 +475,7 @@ public:
 
 private:
     float rate_ = 48000.0f, last_ = 1000.0f;
+    float lastReso_ = -1.0f, sharp12_ = 0.7071f, sharp24_ = 1.3066f;
     float z_[2][3][2] {}, all_[2][8] {}, combLow_[2] {};
     std::vector<float> line_[2];
     int mask_ = 63, at_ = 0;
@@ -413,6 +500,7 @@ public:
             phase_[u] = (std::uint32_t) (t * 4294967040.0f);
         }
         half_.clear();
+        spreadFor_ = {};
         lastOther_ = 0.0f;
         first_ = true;
     }
@@ -447,15 +535,8 @@ public:
         lastFrame_ = frame;
         lastPart_ = part;
 
-        float gains[most], pans[most], total = 0.0f;
-        for (int u = 0; u < count; ++u)
-        {
-            const auto x = count == 1 ? 0.0f : 2.0f * (float) u / (float) (count - 1) - 1.0f;
-            const auto centre = std::abs (x) < 1.01f / (float) std::max (1, count - 1);
-            gains[u] = count < 3 ? 1.0f : centre ? std::min (1.0f, 2.0f * (1.0f - p[aBlend]) + 0.15f) : std::min (1.0f, 2.0f * p[aBlend]);
-            total += gains[u] * gains[u];
-            pans[u] = dsp::clamp (p[aPan] + x * p[aSpread] * (u % 2 == 0 ? 1.0f : -1.0f), -1.0f, 1.0f);
-        }
+        spread (count, p);
+        const auto total = total_;
         const auto level = p[aLevel] * p[aLevel] / std::sqrt (std::max (1.0e-6f, total)) * 1.2f;
         const auto level0 = first_ ? level : lastLevel_;
         lastLevel_ = level;
@@ -476,11 +557,8 @@ public:
         std::fill (bufferR_, bufferR_ + many, 0.0f);
         for (int u = 0; u < count; ++u)
         {
-            const auto x = count == 1 ? 0.0f : 2.0f * (float) u / (float) (count - 1) - 1.0f;
-            const auto off = count == 1 ? 1.0f : std::exp2 ((x + (count > 2 ? 0.12f * std::sin (2.4f * (float) u) : 0.0f)) * p[aDetune] / 1200.0f);
-            const auto s = std::min (0.45f, step * off);
+            const auto s = std::min (0.45f, step * off_[u]);
             const auto lvl = Table::levelFor (s * stretch);
-            const auto angle = (pans[u] + 1.0f) * dsp::pi * 0.25f;
             Job j;
             j.a = table.at (frame, lvl);
             j.b = table.at (std::min (table.frames - 1, frame + 1), lvl);
@@ -490,8 +568,8 @@ public:
             j.partStep = (part - part0) / (float) many;
             j.warp = amount0;
             j.warpStep = (amount - amount0) / (float) many;
-            j.gl = std::cos (angle) * 1.41421356f * gains[u];
-            j.gr = std::sin (angle) * 1.41421356f * gains[u];
+            j.gl = gainL_[u];
+            j.gr = gainR_[u];
             j.other = other != nullptr && twice ? otherTwice_ : other;
             switch (kind)
             {
@@ -506,11 +584,12 @@ public:
             }
         }
         if (twice)
+        {
+            dsp::Halfband::Both half (half_);
             for (int i = 0; i < n; ++i)
-            {
-                bufferL_[i] = half_.downsample (0, bufferL_[2 * i], bufferL_[2 * i + 1]);
-                bufferR_[i] = half_.downsample (1, bufferR_[2 * i], bufferR_[2 * i + 1]);
-            }
+                half.downsample (F4 { bufferL_[2 * i], bufferL_[2 * i + 1], bufferR_[2 * i], bufferR_[2 * i + 1] }, bufferL_[i], bufferR_[i]);
+            half.end (half_);
+        }
         const auto slope = (level - level0) / (float) n;
         const auto even = 1.0f / std::sqrt (std::max (1.0e-6f, total));
         if ((kind == ringWarp || kind == amWarp) && other != nullptr)
@@ -521,7 +600,15 @@ public:
                 bufferL_[i] *= g;
                 bufferR_[i] *= g;
             }
-        for (int i = 0; i < n; ++i)
+        int i = 0;
+        for (; i + 4 <= n; i += 4)
+        {
+            const auto g = level0 + slope * (F4 { 1, 2, 3, 4 } + (float) i), l = dsp::load (bufferL_ + i), r = dsp::load (bufferR_ + i);
+            dsp::store (left + i, dsp::load (left + i) + l * g);
+            dsp::store (right + i, dsp::load (right + i) + r * g);
+            dsp::store (mono + i, 0.70710678f * (l + r) * even);
+        }
+        for (; i < n; ++i)
         {
             const auto g = level0 + slope * (float) (i + 1);
             left[i] += bufferL_[i] * g;
@@ -531,6 +618,28 @@ public:
     }
 
 private:
+    /** 겹친 소리들의 음높이 · 크기 · 자리. 손잡이가 그대로면 앞에서 셈한 것을 쓴다 */
+    void spread (int count, const float* p) noexcept
+    {
+        const std::array<float, 5> now { (float) count, p[aBlend], p[aPan], p[aSpread], p[aDetune] };
+        if (now == spreadFor_)
+            return;
+        spreadFor_ = now;
+        total_ = 0.0f;
+        for (int u = 0; u < count; ++u)
+        {
+            const auto x = count == 1 ? 0.0f : 2.0f * (float) u / (float) (count - 1) - 1.0f;
+            const auto centre = std::abs (x) < 1.01f / (float) std::max (1, count - 1);
+            const auto gain = count < 3 ? 1.0f : centre ? std::min (1.0f, 2.0f * (1.0f - p[aBlend]) + 0.15f) : std::min (1.0f, 2.0f * p[aBlend]);
+            total_ += gain * gain;
+            const auto pan = dsp::clamp (p[aPan] + x * p[aSpread] * (u % 2 == 0 ? 1.0f : -1.0f), -1.0f, 1.0f);
+            const auto angle = (pan + 1.0f) * dsp::pi * 0.25f;
+            gainL_[u] = std::cos (angle) * 1.41421356f * gain;
+            gainR_[u] = std::sin (angle) * 1.41421356f * gain;
+            off_[u] = count == 1 ? 1.0f : std::exp2 ((x + (count > 2 ? 0.12f * std::sin (2.4f * (float) u) : 0.0f)) * p[aDetune] / 1200.0f);
+        }
+    }
+
     struct Job
     {
         const float *a, *b, *other;
@@ -663,6 +772,8 @@ private:
     std::uint32_t phase_[most] {};
     float bufferL_[2 * chunk + 4] {}, bufferR_[2 * chunk + 4] {}, otherTwice_[2 * chunk + 4] {};
     dsp::Halfband half_;
+    std::array<float, 5> spreadFor_ {}; // 아래를 셈한 손잡이 값 (겹침 수가 0 이면 아직)
+    float off_[most] {}, gainL_[most] {}, gainR_[most] {}, total_ = 0;
     float lastOther_ = 0, lastAmount_ = 0, lastPart_ = 0, lastLevel_ = 0;
     int lastFrame_ = -1;
     bool first_ = true;
